@@ -7,6 +7,7 @@ import lombok.Data;
  */
 @Data
 public class FactorHorizonAnalysis {
+    private java.util.List<Double> groupMeanReturns = java.util.List.of();
     private int horizonDays;
     private int sampleCount;
     private int totalEligibleDays;

@@ -168,23 +168,37 @@ def assets(db, through=None, asset=None):
         item.setdefault("studies", []).append(evidence)
         item.setdefault("references", [])
     if through is None:
-        uses = db.execute("""SELECT u.*,json_extract(c.program,'$.name') AS name FROM paper_factor_use u
+        uses = db.execute("""SELECT u.*,json_extract(c.program,'$.name') AS name,
+              CASE WHEN json_extract(v.history,'$.selectedCandidate')=u.ordinal THEN v.id END AS deployed
+              FROM paper_factor_use u JOIN paper_job j ON j.id=u.job LEFT JOIN paper_version v ON v.id=j.version
               JOIN paper_candidate c ON c.job=u.job AND c.ordinal=u.ordinal ORDER BY u.job DESC,u.ordinal""")
         for r in uses:
             if r["asset"] in result:
                 result[r["asset"]]["references"].append(
-                    dict(job=r["job"], candidate=r["ordinal"], strategy=r["name"])
+                    dict(job=r["job"], candidate=r["ordinal"], strategy=r["name"], publishedVersion=r["deployed"])
                 )
     return result
 
 
 def catalog(db):
     backfill(db)
-    return [
-        dict(r)
-        for r in db.execute("""SELECT a.id,a.name,a.version,count(*) AS studies,
-        max(o.knowledge) AS lastKnowledge,
-        (SELECT count(*) FROM paper_factor_use u WHERE u.asset=a.id) AS uses
-        FROM paper_factor_asset a JOIN paper_factor_observation o ON o.asset=a.id
-        GROUP BY a.id ORDER BY max(o.job) DESC,a.name,a.version DESC""")
-    ]
+    rows = db.execute("""
+        WITH ranked AS (
+          SELECT o.*,count(*) OVER (PARTITION BY asset) AS studies,
+            row_number() OVER (PARTITION BY asset ORDER BY job DESC,ordinal DESC) AS rn
+          FROM paper_factor_observation o
+        ), edges AS (
+          SELECT asset,job,ordinal FROM paper_factor_observation
+          UNION SELECT asset,job,ordinal FROM paper_factor_use
+        ), published AS (
+          SELECT e.asset,v.id FROM edges e JOIN paper_job j ON j.id=e.job
+          JOIN paper_version v ON v.id=j.version
+          WHERE json_extract(v.history,'$.selectedCandidate')=e.ordinal
+        )
+        SELECT a.id,a.name,a.version,o.studies,o.knowledge AS lastKnowledge,
+          json_extract(o.report,'$.horizons."1d".rankIC') AS rankIC,
+          (SELECT count(*) FROM paper_factor_use u WHERE u.asset=a.id) AS uses,
+          (SELECT json_group_array(DISTINCT id) FROM published p WHERE p.asset=a.id) AS versions
+        FROM paper_factor_asset a JOIN ranked o ON o.asset=a.id AND o.rn=1
+        ORDER BY o.job DESC,o.ordinal DESC,a.name,a.version DESC""")
+    return [dict(dict(row), versions=json.loads(row["versions"])) for row in rows]

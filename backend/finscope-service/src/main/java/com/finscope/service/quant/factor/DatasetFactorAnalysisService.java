@@ -8,6 +8,7 @@ import com.finscope.domain.quant.data.QuantDailyBar;
 import com.finscope.domain.quant.data.QuantFundamentalSnapshot;
 import com.finscope.domain.quant.data.QuantUniverseMember;
 import com.finscope.domain.quant.factor.FactorAnalysis;
+import com.finscope.domain.quant.factor.FactorHorizonAnalysis;
 import com.finscope.domain.quant.data.QuantDataset;
 import com.finscope.common.exception.BusinessException;
 import com.finscope.common.exception.ErrorCode;
@@ -94,7 +95,9 @@ public class DatasetFactorAnalysisService {
                 if (!Double.isFinite(ic)) continue;
                 accumulator.dailyIc.add(ic);
                 accumulator.dailySpread.add(analysis.quantileSpread(factorValues, futureReturns));
-                accumulator.dailyMonotonicity.add(analysis.quantileMonotonicity(factorValues, futureReturns));
+                List<Double> groups = analysis.quantileReturns(factorValues, futureReturns);
+                accumulator.dailyMonotonicity.add(analysis.groupMonotonicity(groups));
+                accumulator.addGroups(groups);
                 accumulator.minCrossSection = Math.min(accumulator.minCrossSection, factorValues.size());
                 if (horizon == 1) factorSnapshots.add(eligibleFactors);
             }
@@ -109,8 +112,10 @@ public class DatasetFactorAnalysisService {
         List<com.finscope.domain.quant.factor.FactorHorizonAnalysis> horizons = new ArrayList<com.finscope.domain.quant.factor.FactorHorizonAnalysis>();
         for (Map.Entry<Integer, HorizonAccumulator> entry : evidenceByHorizon.entrySet()) {
             HorizonAccumulator value = entry.getValue();
-            horizons.add(analysis.summarizeHorizon(entry.getKey(), value.dailyIc, value.totalEligibleDays,
-                    value.minCrossSection, value.dailySpread, value.dailyMonotonicity));
+            FactorHorizonAnalysis summary = analysis.summarizeHorizon(entry.getKey(), value.dailyIc, value.totalEligibleDays,
+                    value.minCrossSection, value.dailySpread, value.dailyMonotonicity);
+            summary.setGroupMeanReturns(value.groupMeanReturns());
+            horizons.add(summary);
         }
         result.setHorizons(horizons);
         result.setRobustness(analysis.robustness(primary.dailyIc, factorSnapshots));
@@ -122,6 +127,25 @@ public class DatasetFactorAnalysisService {
         private final List<Double> dailyIc = new ArrayList<Double>();
         private final List<Double> dailySpread = new ArrayList<Double>();
         private final List<Double> dailyMonotonicity = new ArrayList<Double>();
+        private final double[] groupSums = new double[5];
+        private int groupedDays;
+
+        private void addGroups(List<Double> groups) {
+            if (groups.size() == groupSums.length) {
+                for (int i = 0; i < groups.size(); i++) {
+                    groupSums[i] += groups.get(i);
+                }
+                groupedDays++;
+            }
+        }
+
+        private List<Double> groupMeanReturns() {
+            if (groupedDays == 0) {
+                return List.of();
+            }
+            return Arrays.stream(groupSums).map(sum -> sum / groupedDays).boxed().toList();
+        }
+
         private int totalEligibleDays;
         private int minCrossSection = Integer.MAX_VALUE;
     }

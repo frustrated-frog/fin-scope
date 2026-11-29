@@ -22,6 +22,7 @@ public class FactorResearchSchemaMigrator implements InitializingBean {
     private static final int DATASET_METADATA_VERSION = 202;
     private static final int RESEARCH_DRAFT_VERSION = 203;
     private static final int RESEARCH_AGENT_RUN_VERSION = 204;
+    private static final int FACTOR_DIAGNOSTIC_VERSION = 205;
 
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
@@ -44,6 +45,17 @@ public class FactorResearchSchemaMigrator implements InitializingBean {
         migrateVersion(DATASET_METADATA_VERSION, "quant dataset research metadata", this::upgradeDatasetSchema);
         migrateVersion(RESEARCH_DRAFT_VERSION, "capital behavior research drafts", this::createResearchDraftSchema);
         migrateVersion(RESEARCH_AGENT_RUN_VERSION, "controlled factor research agent runs", this::createResearchAgentRunSchema);
+        migrateVersion(FACTOR_DIAGNOSTIC_VERSION, "factor diagnostic evidence by frozen dataset", this::createDiagnosticArchive);
+    }
+
+    private void createDiagnosticArchive() {
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS factor_diagnostic_report (
+                    dataset_id INTEGER NOT NULL REFERENCES quant_dataset(id) ON DELETE CASCADE,
+                    fingerprint TEXT NOT NULL, namespace TEXT NOT NULL, code TEXT NOT NULL, version TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL, report TEXT NOT NULL,
+                    PRIMARY KEY(dataset_id, fingerprint, namespace, code, version))
+                """);
     }
 
     private void createResearchAgentRunSchema() {

@@ -34,6 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({ApiExceptionHandler.class, FinScopeProperties.class, CorsConfig.class})
 class FactorResearchControllerTest {
     @Autowired private MockMvc mockMvc;
+    @MockBean private com.finscope.service.factorresearch.FactorDiagnosticService diagnostics;
     @MockBean private ResearchFactorCatalog catalog;
     @MockBean private CapitalFlowFreezeService freezeService;
 

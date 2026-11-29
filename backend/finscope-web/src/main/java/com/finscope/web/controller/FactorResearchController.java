@@ -17,6 +17,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.finscope.domain.factorresearch.FactorDiagnosticReport;
+import com.finscope.service.factorresearch.FactorDiagnosticService;
+import org.springframework.web.bind.annotation.RequestParam;
 import javax.annotation.Resource;
 import java.util.List;
 import com.finscope.common.exception.BizErrorCode;
@@ -26,6 +29,29 @@ import com.finscope.common.exception.BizErrorCode;
 public class FactorResearchController {
     @Resource private ResearchFactorCatalog catalog;
     @Resource private CapitalFlowFreezeService freezeService;
+    @Resource private FactorDiagnosticService diagnostics;
+
+    @GetMapping("/diagnostics")
+    public ApiResponse<List<FactorDiagnosticReport>> diagnostics(@RequestParam long datasetId) {
+        return ApiResponses.success(diagnostics.list(datasetId));
+    }
+
+    @PostMapping("/diagnostics/{code}")
+    public ApiResponse<FactorDiagnosticReport> evaluate(@PathVariable String code, @RequestParam long datasetId) {
+        return ApiResponses.success(diagnostics.evaluate(datasetId, code));
+    }
+
+    @PostMapping("/diagnostics/{code}/lesson")
+    public ApiResponse<String> dailyLesson(@PathVariable String code, @RequestParam long datasetId, @RequestParam int days) {
+        return ApiResponses.success(diagnostics.dailyLesson(datasetId, code, days));
+    }
+
+    @PostMapping("/frozen/{id:[a-f0-9]{64}}/lesson")
+    public ApiResponse<String> frozenLesson(@PathVariable String id, @RequestParam long job,
+                                            @RequestParam int candidate, @RequestParam String horizon) {
+        return ApiResponses.success(diagnostics.frozenLesson(id, job, candidate, horizon));
+    }
+
 
     /**
      * 查询研究因子定义列表。

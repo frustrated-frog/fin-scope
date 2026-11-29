@@ -113,6 +113,7 @@ class DatasetFactorAnalysisServiceTest {
         assertEquals(Arrays.asList(1, 3, 5, 10, 20), result.getHorizons().stream()
                 .map(value -> value.getHorizonDays()).collect(java.util.stream.Collectors.toList()));
         assertTrue(result.getHorizons().get(0).getSampleCount() > result.getHorizons().get(4).getSampleCount());
+        assertEquals(5, result.getHorizons().get(0).getGroupMeanReturns().size());
         assertNotNull(result.getRobustness());
         assertTrue(result.getRobustness().getInSampleCount() > 0);
         assertTrue(result.getRobustness().getOutOfSampleCount() > 0);

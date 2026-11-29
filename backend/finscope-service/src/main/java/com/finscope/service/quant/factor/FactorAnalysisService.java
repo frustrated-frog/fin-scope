@@ -46,14 +46,29 @@ public class FactorAnalysisService {
     }
 
     public double quantileMonotonicity(List<Double> factors, List<Double> returns) {
-        if (!validPair(factors, returns) || factors.size() < 10) return Double.NaN;
-        List<Integer> order = order(factors); List<Double> groups = new ArrayList<Double>();
+        return groupMonotonicity(quantileReturns(factors, returns));
+    }
+
+    public double groupMonotonicity(List<Double> groups) {
+        return rankIc(List.of(1d, 2d, 3d, 4d, 5d), groups);
+    }
+
+    public List<Double> quantileReturns(List<Double> factors, List<Double> returns) {
+        if (!validPair(factors, returns) || factors.size() < 10) {
+            return List.of();
+        }
+        List<Integer> order = order(factors);
+        List<Double> groups = new ArrayList<>();
         for (int bucket = 0; bucket < 5; bucket++) {
-            int from = bucket * order.size() / 5, to = (bucket + 1) * order.size() / 5; double sum = 0d;
-            for (int i = from; i < to; i++) sum += returns.get(order.get(i));
+            int from = bucket * order.size() / 5;
+            int to = (bucket + 1) * order.size() / 5;
+            double sum = 0d;
+            for (int i = from; i < to; i++) {
+                sum += returns.get(order.get(i));
+            }
             groups.add(sum / (to - from));
         }
-        return rankIc(java.util.Arrays.asList(1d, 2d, 3d, 4d, 5d), groups);
+        return groups;
     }
 
     public void attachQuantileEvidence(FactorAnalysis result, List<Double> spreads, List<Double> monotonicities) {
