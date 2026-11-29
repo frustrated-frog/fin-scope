@@ -61,6 +61,10 @@ public class PythonPaperClient {
         return call("/capital-studies/" + id + "/accounts", json.createObjectNode());
     }
 
+    public JsonNode portfolioAllocation(JsonNode request) {
+        return call("/portfolio-allocation", request);
+    }
+
     public JsonNode financialStatistics(JsonNode request) {
         return call("/financial-statistics", request);
     }
@@ -201,6 +205,10 @@ public class PythonPaperClient {
             }
             if (suffix.startsWith("/learning/") && "HTTP_404".equals(error.getErrorType())) {
                 throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "策略版本或学习记录不存在", error);
+            }
+            if ("/portfolio-allocation".equals(suffix) && "HTTP_422".equals(error.getErrorType())) {
+                throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID,
+                        "请检查配置目标、资金权重、现金、换手和风险预算的取值", error);
             }
             if (suffix.startsWith("/strategy-baskets") && "HTTP_422".equals(error.getErrorType())) {
                 throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID,

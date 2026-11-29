@@ -3,6 +3,8 @@ package com.finscope.web.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.finscope.common.api.ApiResponse;
 import com.finscope.domain.quant.statistics.FinancialStatisticsInput;
+import com.finscope.domain.quant.statistics.PortfolioAllocationInput;
+import com.finscope.service.quant.statistics.PortfolioAllocationService;
 import com.finscope.service.quant.statistics.FinancialStatisticsService;
 import com.finscope.web.response.ApiResponses;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -15,6 +17,14 @@ import javax.annotation.Resource;
 public class FinancialStatisticsController {
     @Resource
     private FinancialStatisticsService statistics;
+
+    @Resource
+    private PortfolioAllocationService allocation;
+
+    @PostMapping("/api/quant/portfolio-allocation")
+    public ApiResponse<JsonNode> allocate(@RequestBody PortfolioAllocationInput input) {
+        return ApiResponses.success(allocation.analyze(input));
+    }
 
     @PostMapping("/api/quant/financial-statistics")
     public ApiResponse<JsonNode> analyze(@RequestBody FinancialStatisticsInput input) {
