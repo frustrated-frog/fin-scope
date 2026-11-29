@@ -1,3 +1,4 @@
+import { ForwardPerformanceLedger, PerformanceLedger } from './PerformanceLedger';
 import { LedgerFactorRisk } from './FactorRiskPanel';
 import { AccountPortfolioRisk } from './AccountPortfolioRisk';
 import { BacktestOverview, PortfolioOverview } from './QuantAnalytics';
@@ -792,6 +793,8 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
                 </div>}
                 {accountsOnly && book && detail && <PortfolioOverview book={book} capital={spec.capital} daily={detail.daily}
                   performance={detail.forwardPerformance} name={stockName}/>}
+                {accountsOnly && detail && <ForwardPerformanceLedger version={active.id} stockNames={detail.stockNames}
+                  latestClose={detail.daily?.filter(p => p.at.slice(11,16) === '15:00').slice(-1)[0]?.at}/>}
                 {accountsOnly && detail && <ForwardFactorDisclosure version={active.id} day={detail.day}/>}
                 {accountsOnly && book && <AccountPortfolioRisk key={active.id} version={active.id}
                   day={day || detail?.day || book.last?.slice(0,10) || ''} days={detail?.days ?? []}
@@ -855,7 +858,10 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
                   {analysisView==='参数实验' && classic && <ParameterGrid key={active.id} version={active.id} recipe={classic}
                     capital={spec.capital} onResult={onAnalysisResult ?? onExperiment}/>}
                   {analysisView==='风险暴露' && <LedgerFactorRisk version={active.id} source="HISTORY" />}
-                  {analysisView==='收益归因' && <ReturnAttribution key={active.id} version={active} onCompare={onCompare}/>}
+                  {analysisView==='收益归因' && <>
+                    <PerformanceLedger key={active.id} version={active.id} source="HISTORY" stockNames={detail.stockNames}/>
+                    <ReturnAttribution key={'comparison-' + active.id} version={active} onCompare={onCompare}/>
+                  </>}
                   {analysisView==='同数据对照' && detail.history.comparison && <section className="qh-comparison">
                     <h5>同一份冻结行情 · 实验 #{detail.history.comparison.version} 与 #{active.id}</h5>
                     <table><thead><tr><th>指标</th><th>原实验 #{detail.history.comparison.version}</th><th>本次实验 #{active.id}</th></tr></thead>
