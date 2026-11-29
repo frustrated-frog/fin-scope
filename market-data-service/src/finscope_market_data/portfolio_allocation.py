@@ -1,0 +1,185 @@
+"""Long-only allocation against a single aligned sample. All weights refer to total equity."""
+from typing import Literal
+
+import numpy as np
+from pydantic import BaseModel, ConfigDict, Field
+from scipy.optimize import LinearConstraint, linprog, minimize
+
+from .portfolio_statistics import PortfolioMoments, TRADING_YEAR
+
+
+class AllocationPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    method: Literal["MIN_VARIANCE", "TARGET_RETURN", "MAX_SHARPE", "RISK_BUDGET"] = "MIN_VARIANCE"
+    cash: float = Field(default=0, ge=0, le=1)
+    cap: float = Field(default=1, gt=0, le=1)
+    sectorCap: float | None = Field(default=None, gt=0, le=1)
+    maxTurnover: float = Field(default=1, ge=0, le=1)
+    costBps: float = Field(default=0, ge=0, le=1000)
+    targetReturn: float = Field(default=0, ge=-5, le=10)
+    riskFree: float = Field(default=0, ge=0, le=0.25)
+
+
+class AllocationUnavailable(ValueError):
+    """The requested objective or constraints do not yield a usable allocation."""
+
+
+class FeasiblePortfolio:
+    """Variables are risky weights and their absolute changes from the reference weights."""
+
+    def __init__(self, current, policy, sectors):
+        self.n = n = len(current)
+        self.exposure = 1 - policy.cash
+        self.current = current
+        self.bounds = [(0, policy.cap)] * n + [(0, 1)] * n
+        self.total = np.r_[np.ones(n), np.zeros(n)]
+        eye = np.eye(n)
+        a = [*np.column_stack((eye, -eye)), *np.column_stack((-eye, -eye))]
+        b = [*current, *(-current)]
+        if self.exposure > n * policy.cap + 1e-10:
+            raise AllocationUnavailable("单项上限合计不足以达到目标总仓位。可提高上限或增加预留现金。")
+        if policy.sectorCap is not None:
+            if any(not group for group in sectors):
+                raise AllocationUnavailable("所选标的缺少截止日可核验的行业归属。可调整标的或取消行业上限。")
+            for sector in sorted(set(sectors)):
+                a.append(np.r_[[float(s == sector) for s in sectors], np.zeros(n)])
+                b.append(policy.sectorCap)
+        self.a, self.b = np.array(a), np.array(b)
+        trades = np.r_[np.zeros(n), np.ones(n)]
+        closest = self.linear(trades)
+        if not closest.success:
+            raise AllocationUnavailable("行业与单项上限合计无法覆盖目标仓位。可放宽上限或增加预留现金。")
+        cash_change = abs(self.exposure - sum(current))
+        minimum = (closest.fun + cash_change) / 2
+        if minimum > policy.maxTurnover + 1e-8:
+            raise AllocationUnavailable(f"达到仓位和集中度要求至少需要单边换手 {minimum:.2%}，超过当前换手上限。")
+        self.a = np.vstack((self.a, trades))
+        self.b = np.r_[self.b, max(0., 2 * policy.maxTurnover - cash_change)]
+        self.initial = closest.x
+
+    def linear(self, objective, *, fixed_loadings=(), values=()):
+        return linprog(objective, A_ub=self.a, b_ub=self.b, A_eq=[self.total, *fixed_loadings],
+                       b_eq=[self.exposure, *values], bounds=self.bounds, method="highs")
+
+    def minimize(self, objective, start, extra=()):
+        constraints = [LinearConstraint(self.total, self.exposure, self.exposure),
+                       LinearConstraint(self.a, -np.inf, self.b), *extra]
+        def evaluate(x):
+            value, gradient = objective(x[:self.n])
+            return value, np.r_[gradient, np.zeros(self.n)]
+        result = minimize(evaluate, start, method="SLSQP", jac=True, bounds=self.bounds,
+                          constraints=constraints, options={"ftol": 1e-12, "maxiter": 350})
+        if not result.success or not np.isfinite(result.x).all():
+            raise AllocationUnavailable("求解器未收敛。请检查样本波动与配置约束。")
+        for constraint in constraints:
+            value = constraint.A @ result.x
+            if np.any(value > constraint.ub + 1e-7) or np.any(value < constraint.lb - 1e-7):
+                raise AllocationUnavailable("求解结果未通过约束复核。")
+        return result.x
+
+
+def allocate(matrix, current, budgets, sectors, policy):
+    moments = PortfolioMoments(matrix)
+    current, budgets = np.asarray(current, dtype=float), np.asarray(budgets, dtype=float)
+    n = len(moments.mean)
+    if current.shape != (n,) or not np.isfinite(current).all() or np.min(current) < 0 or sum(current) > 1 + 1e-9:
+        raise ValueError("参考权重须与标的一一对应，非负且总和不超过 100%")
+    if budgets.shape != (n,) or not np.isfinite(budgets).all() or np.min(budgets) <= 0 or len(sectors) != n:
+        raise ValueError("风险预算须为正数，且预算与行业须对应每个标的")
+    budgets = budgets / budgets.sum()
+    feasible = FeasiblePortfolio(current, policy, sectors)
+    mu = TRADING_YEAR * moments.mean
+    cov = moments.covariance / max(1e-16, moments.covariance.diagonal().max())
+    def variance(w):
+        marginal = cov @ w
+        return w @ marginal, 2 * marginal
+
+    start = feasible.initial
+    minimum = feasible.minimize(variance, start)
+    maximize_mean = np.r_[-mu, np.zeros(n)]
+    maximum = feasible.linear(maximize_mean)
+    if not maximum.success:
+        raise AllocationUnavailable("在给定约束下无法确定收益上界。")
+    high_return = float(-maximum.fun)
+    # Two minimum-variance solutions may differ along the covariance null space.
+    # Only the one with the highest mean belongs to the efficient frontier.
+    eigenvalues, axes = np.linalg.eigh(cov)
+    positive = eigenvalues > max(1., eigenvalues[-1]) * n * np.finfo(float).eps
+    if not all(positive):
+        loadings = np.pad(axes[:, positive].T, ((0, 0), (0, n)))
+        tied = feasible.linear(maximize_mean, fixed_loadings=loadings, values=loadings @ minimum)
+        if tied.success:
+            minimum = tied.x
+    low_return = float(minimum[:n] @ mu)
+
+    def for_return(target, seed):
+        if target <= low_return + 1e-10:
+            return minimum
+        if target > high_return + 1e-8:
+            raise AllocationUnavailable(f"目标年化收益超过该样本和约束允许的上限 {high_return:.2%}。")
+        return feasible.minimize(variance, seed, [LinearConstraint(np.r_[mu, np.zeros(n)], target, np.inf)])
+
+    selected = minimum
+    if policy.method == "TARGET_RETURN":
+        selected = for_return(policy.targetReturn, maximum.x)
+    elif policy.method == "MAX_SHARPE":
+        if high_return <= policy.riskFree + 1e-10:
+            raise AllocationUnavailable("可行组合均无正的样本超额收益，无法比较正夏普配置。")
+        if low_return > policy.riskFree and moments.weighted_risk(minimum[:n])[0] < 1e-8:
+            raise AllocationUnavailable("样本存在近零波动的正超额收益组合，夏普比率无法可靠估计。")
+        def negative_sharpe(w):
+            risk_sq, grad = variance(w)
+            risk = np.sqrt(max(risk_sq, 1e-18))
+            premium = w @ mu - policy.riskFree
+            return -premium / risk, -mu / risk + premium * grad / (2 * risk**3)
+        selected = feasible.minimize(negative_sharpe, maximum.x)
+        if moments.weighted_risk(selected[:n])[0] < 1e-8:
+            raise AllocationUnavailable("样本存在近零波动的正超额收益组合，夏普比率无法可靠估计。")
+    elif policy.method == "RISK_BUDGET":
+        if feasible.exposure == 0 or np.any(moments.daily_vol < 1e-10):
+            raise AllocationUnavailable("零仓位或零波动标的无法承担正风险预算。")
+        def budget_loss(w):
+            marginal = cov @ w
+            v = float(w @ marginal)
+            if v <= 1e-16:
+                return 10., np.zeros(n)
+            shares = w * marginal / v
+            gap = shares - budgets
+            derivative = (np.diag(marginal) + w[:, None] * cov - 2 * np.outer(shares, marginal)) / v
+            return gap @ gap, 2 * gap @ derivative
+        # A corner can be stationary for uncorrelated assets. Start inside the feasible set.
+        eye = np.eye(n)
+        corners = [feasible.linear(np.r_[-axis, np.zeros(n)]).x for axis in eye]
+        interior = np.mean(corners, axis=0)
+        selected = feasible.minimize(budget_loss, interior)
+        if moments.weighted_risk(selected[:n])[2] is None:
+            raise AllocationUnavailable("可行组合波动接近零，风险贡献无法分解。")
+
+    def metrics(weights):
+        vol, _, shares = moments.weighted_risk(weights)
+        gross = float(sum(abs(weights - current)))
+        cash = float(np.clip(1 - weights.sum(), 0, 1))
+        return dict(weights=weights.tolist(), cash=cash, annualReturn=float(weights @ mu),
+                    annualVol=vol, riskShares=shares.tolist() if shares is not None else None,
+                    turnover=(gross + abs(cash - (1 - sum(current)))) / 2,
+                    cost=gross * policy.costBps / 10000)
+    target = metrics(selected[:n])
+    active = []
+    for i, w in enumerate(target["weights"]):
+        if abs(w - policy.cap) < 1e-6:
+            active.append(dict(kind="CAP", index=i))
+    if policy.sectorCap is not None:
+        for sector in sorted(set(sectors)):
+            amount = sum(w for w, group in zip(target["weights"], sectors) if group == sector)
+            if abs(amount - policy.sectorCap) < 1e-6:
+                active.append(dict(kind="SECTOR", sector=sector))
+    if abs(target["turnover"] - policy.maxTurnover) < 1e-6:
+        active.append(dict(kind="TURNOVER"))
+    frontier = []
+    seed = minimum
+    for r in np.linspace(low_return, high_return, 13 if high_return > low_return + 1e-8 else 1):
+        seed = for_return(r, seed)
+        w = seed[:n]
+        frontier.append(dict(annualReturn=float(w @ mu), annualVol=moments.weighted_risk(w)[0]))
+    return dict(reference=metrics(current), target=target, frontier=frontier, active=active,
+                budgets=budgets.tolist(), correlation=[[moments.correlation(i, j) for j in range(n)] for i in range(n)])

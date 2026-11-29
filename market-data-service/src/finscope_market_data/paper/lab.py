@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from finscope_market_data.models import DataCapability, MinutePriceBar, StockSymbol
 from . import classic_study, classic_universe, learning, performance
 from .. import financial_statistics
-from . import account_risk, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
+from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
 from .classic_recipe import ClassicRequest
 from .tail_experiment import RidgeRequest
 from .timeframes import ForwardFeatures
@@ -668,6 +668,10 @@ class PaperLab:
         @router.post("/versions/capital-studies/{study_id}/accounts")
         def deploy_capital(study_id: int):
             return capital_study.deploy(self, study_id)
+
+        @router.post("/versions/portfolio-allocation")
+        def portfolio_allocation(query: allocation_view.AllocationQuery):
+            return allocation_view.analyze(self, query)
 
         @router.post("/versions/financial-statistics")
         def financial_study(value: financial_statistics.StatisticsQuery):
