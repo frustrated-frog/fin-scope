@@ -7,8 +7,9 @@ from math import ceil, isfinite, sqrt
 from fastapi import HTTPException
 import numpy as np
 
-from finscope_market_data.financial_statistics import BENCHMARK, TRADING_YEAR, daily_sample
+from finscope_market_data.financial_statistics import BENCHMARK, daily_sample
 from finscope_market_data.forecast.trading_calendar import previous_session
+from finscope_market_data.portfolio_statistics import TRADING_YEAR, PortfolioMoments, common_return_days
 from .engine import SHANGHAI, money
 
 
@@ -99,12 +100,13 @@ def history(store, symbol, start, end, window):
 
 
 def factor_risk(rows, samples, benchmark):
-    common = sorted(set.intersection(*(set(s) for s in samples)))
+    common = common_return_days(*samples)
+    market_days = {d for d in common if d in benchmark and benchmark[d][0] == samples[0][d][0]}
     result = dict(
         days=len(common),
         first=str(common[0]) if common else None,
         last=str(common[-1]) if common else None,
-        marketDays=sum(d in benchmark for d in common),
+        marketDays=len(market_days),
         annualVol=None,
         beta=None,
         systematicShare=None,
@@ -121,23 +123,19 @@ def factor_risk(rows, samples, benchmark):
     matrix = np.asarray([[s[d][1] for s in samples] for d in common])
     weights = np.array([r["weight"] for r in rows])
     portfolio = matrix @ weights
-    covariance = np.atleast_2d(np.cov(matrix, rowvar=False, ddof=1))
-    variance = float(np.var(portfolio, ddof=1))
-    result["annualVol"] = sqrt(variance * TRADING_YEAR)
+    moments = PortfolioMoments(matrix)
+    result["annualVol"], marginal_vol, risk_share = moments.weighted_risk(weights)
     for i, row in enumerate(rows):
-        row["annualVol"] = sqrt(max(0.0, covariance[i, i]) * TRADING_YEAR)
-        if variance > 1e-18:
-            covariance_to_portfolio = float(covariance[i] @ weights)
-            row["marginalVol"] = covariance_to_portfolio * sqrt(TRADING_YEAR / variance)
-            row["riskShare"] = weights[i] * covariance_to_portfolio / variance
+        row["annualVol"] = float(moments.daily_vol[i] * sqrt(TRADING_YEAR))
+        if risk_share is not None:
+            row["marginalVol"] = float(marginal_vol[i])
+            row["riskShare"] = float(risk_share[i])
     best = None
     for i, left in enumerate(rows):
         for j in range(i):
-            denominator = sqrt(max(0.0, covariance[i, i] * covariance[j, j]))
-            if denominator > 1e-16:
-                rho = float(np.clip(covariance[i, j] / denominator, -1, 1))
-                if best is None or abs(rho) > abs(best["rho"]):
-                    best = dict(left=left["code"], right=rows[j]["code"], rho=rho)
+            rho = moments.correlation(i, j)
+            if rho is not None and (best is None or abs(rho) > abs(best["rho"])):
+                best = dict(left=left["code"], right=rows[j]["code"], rho=rho)
     result["strongestPair"] = best
     worst = int(np.argmin(portfolio))
     result["worst"] = dict(day=str(common[worst]), change=float(portfolio[worst]))
@@ -148,8 +146,7 @@ def factor_risk(rows, samples, benchmark):
         full = int(mass)
         result["var95"] = max(0.0, float(losses[len(losses) - ceil(0.95 * len(losses))]))
         result["es95"] = max(0.0, float((sum(losses[:full]) + (mass - full) * losses[full]) / mass))
-    ids = [i for i, d in enumerate(common) if d in benchmark]
-    result["marketDays"] = len(ids)
+    ids = [i for i, d in enumerate(common) if d in market_days]
     if len(ids) >= 20:
         x = np.array([benchmark[common[i]][1] for i in ids])
         y = portfolio[ids]

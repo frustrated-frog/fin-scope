@@ -4,13 +4,13 @@ from collections import defaultdict
 from datetime import date
 from functools import lru_cache
 import json
-from statistics import correlation
 from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, model_validator
 
 from finscope_market_data.financial_statistics import BENCHMARK
+from finscope_market_data.portfolio_statistics import PortfolioMoments
 from finscope_market_data.forecast.trading_calendar import (
     consecutive_observed_sessions,
     next_session,
@@ -268,21 +268,16 @@ def diagnostics(curve, series):
                     week = candidate
         else:
             streak = 0
+    moments = PortfolioMoments(daily) if len(daily) >= 3 else None
     pairs = []
     for i in range(len(series)):
         for j in range(i):
-            x, y = [d[i] for d in daily], [d[j] for d in daily]
-            rho = (
-                correlation(x, y)
-                if len(daily) >= 3 and len(set(x)) > 1 and len(set(y)) > 1
-                else None
-            )
             pairs.append(
                 dict(
                     left=series[j]["version"],
                     right=series[i]["version"],
-                    rho=rho,
-                    bothDown=sum(a < 0 and b < 0 for a, b in zip(x, y)),
+                    rho=moments.correlation(i, j) if moments is not None else None,
+                    bothDown=sum(row[i] < 0 and row[j] < 0 for row in daily),
                 )
             )
     return dict(

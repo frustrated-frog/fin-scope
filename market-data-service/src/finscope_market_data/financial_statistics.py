@@ -9,9 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .forecast.trading_calendar import consecutive_observed_sessions
 from .models import DataCapability, StockSymbol
+from .portfolio_statistics import TRADING_YEAR, PortfolioMoments, common_return_days
 
 BENCHMARK = "SH:000300"
-TRADING_YEAR = 252
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
@@ -112,7 +112,7 @@ def distribution(series):
 
 
 def regression(asset, market, annual_rf):
-    common = sorted(asset.keys() & market.keys())
+    common = common_return_days(asset, market)
     result = dict(n=len(common), beta=None, annualAlpha=None, rSquared=None)
     if len(common) < 3:
         return result
@@ -128,7 +128,7 @@ def regression(asset, market, annual_rf):
 
 
 def pair_analysis(left, right, window):
-    dates = sorted(left.keys() & right.keys())
+    dates = common_return_days(left, right)
     a, b = [np.array([s[d][1] for d in dates]) for s in (left,right)]
     rolling, streak = [], 0
     for i,day in enumerate(dates):
@@ -136,18 +136,21 @@ def pair_analysis(left, right, window):
         start = i+1-window
         value = pearson(a[start:i+1],b[start:i+1]) if streak>=window else None
         rolling.append(dict(day=str(day),value=value))
-    result = dict(n=len(dates), correlation=pearson(a,b), rolling=rolling, frontier=None)
+    result = dict(n=len(dates), correlation=None, rolling=rolling, frontier=None)
     if len(dates) < 3:
         return result
-    cov = np.cov(a,b)
+    moments = PortfolioMoments(np.column_stack((a, b)))
+    result["correlation"] = moments.correlation(0, 1)
+    cov = moments.covariance
     spread = float(np.var(a-b,ddof=1))
     # Equal variances along the entire segment: the higher-mean endpoint dominates.
     low = float(np.clip((cov[1,1]-cov[0,1])/spread,0,1)) if spread>1e-18 else float(a.mean() >= b.mean())
     high = low if abs(a.mean()-b.mean())<1e-14 else float(a.mean() > b.mean())
     def portfolio(w):
         weights = np.array([w,1-w])
-        return dict(weight=float(w), annualReturn=float((w*a.mean()+(1-w)*b.mean())*TRADING_YEAR),
-                    annualVol=sqrt(max(0.,float(weights@cov@weights))*TRADING_YEAR))
+        annual_vol, _, _ = moments.weighted_risk(weights)
+        return dict(weight=float(w), annualReturn=float(weights @ moments.mean * TRADING_YEAR),
+                    annualVol=annual_vol)
     result["frontier"] = dict(minimum=portfolio(low), allocations=[portfolio(i/100) for i in range(101)],
                               points=[portfolio(w) for w in np.linspace(low,high,21 if low!=high else 1)])
     return result
@@ -173,7 +176,7 @@ def analyze(store, query):
     left, right, market = (samples[k] for k in (query.asset,query.peer,BENCHMARK))
     if not left:
         raise ValueError("所选资产在区间内没有可核验的连续收盘收益，请调整日期或标的")
-    common = sorted(left.keys() & market.keys())
+    common = common_return_days(left, market)
     regimes = []
     for name,sign in (("上涨",1),("下跌",-1),("持平",0)):
         values = [left[d][1] for d in common if np.sign(market[d][1]) == sign]
