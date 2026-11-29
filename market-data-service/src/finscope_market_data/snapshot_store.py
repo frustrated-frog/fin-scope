@@ -185,6 +185,16 @@ class SnapshotStore:
                 (snapshot.business_date, snapshot.model_dump_json()),
             )
 
+    def observed_breadth(self, first: str, last: str) -> list[tuple[str, str, float]]:
+        with self._connect() as connection:
+            return connection.execute("""
+                SELECT business_date, json_extract(payload_json,'$.retrieved_at'), json_extract(payload_json,'$.advance_ratio')
+                FROM market_breadth_snapshot WHERE business_date BETWEEN ? AND ?
+                    AND json_extract(payload_json,'$.quality_status') IN ('FRESH_PRIMARY','FRESH_FALLBACK')
+                    AND json_extract(payload_json,'$.valid_count') > 0
+                ORDER BY business_date
+                """, (first, last)).fetchall()
+
     def load_market_breadth(
         self,
         business_date: str,

@@ -95,7 +95,7 @@ def history(store, symbol, start, end, window):
         return {}
     bars = store.daily_history_as_of(symbol, str(end), window + 3)
     bars = [bar for bar in bars if bar.volume > 0]
-    return daily_sample(bars, start, end)[0]
+    return daily_sample(bars, start, end, symbol=symbol)[0]
 
 
 def factor_risk(rows, samples, benchmark):

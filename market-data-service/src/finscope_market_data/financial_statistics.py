@@ -41,7 +41,11 @@ def session_return(prior, day, before, after):
     return after / before - 1
 
 
-def daily_sample(bars, start, end):
+# Known price indices have no individual-stock ex-dividend jumps.
+PRICE_INDICES = {BENCHMARK, "SH:000001", "SH:000852", "SZ:399001", "SZ:399006"}
+
+
+def daily_sample(bars, start, end, *, symbol=None):
     # Do not bridge a suspension, missing price, duplicate date or adjustment change.
     observed = {}
     for bar in bars:
@@ -56,7 +60,7 @@ def daily_sample(bars, start, end):
         left, right = observed[prior], observed[day]
         if not all(b and b.is_complete for b in (left, right)):
             continue
-        if left.adjustment != right.adjustment:
+        if left.adjustment != right.adjustment or (right.adjustment == "NONE" and symbol not in PRICE_INDICES):
             continue
         value = session_return(prior, day, left.close, right.close)
         if value is not None:
@@ -158,7 +162,7 @@ def analyze(store, query):
         symbol = StockSymbol(market=exchange,code=code)
         envelope = store.load(DataCapability.DAILY_BARS,symbol) if store else None
         bars = envelope.data if envelope and envelope.data else []
-        sequence, basis = daily_sample(bars,start,end)
+        sequence, basis = daily_sample(bars,start,end,symbol=key)
         samples[key] = sequence
         digest = sha256()
         for day,(prior,value) in sequence.items():
