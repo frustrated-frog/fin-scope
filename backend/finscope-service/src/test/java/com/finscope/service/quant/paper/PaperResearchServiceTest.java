@@ -59,7 +59,7 @@ class PaperResearchServiceTest {
         when(watchlist.findByTypes(List.of("STOCK"))).thenReturn(List.of(stock, stock));
         when(llm.isConfigured()).thenReturn(true);
         when(llm.completeText(anyString(), anyString(), org.mockito.ArgumentMatchers.eq(2400))).thenReturn("{\"name\":\"动量\"}");
-        service.generate(new PaperResearchInput("研究动量", PaperUniverse.WATCHLIST, BigDecimal.TEN, null, null, null, true));
+        service.generate(new PaperResearchInput("研究动量", PaperUniverse.WATCHLIST, BigDecimal.TEN, null, null, true));
         ArgumentCaptor<JsonNode> payload = ArgumentCaptor.forClass(JsonNode.class);
         verify(paper).research(payload.capture(), eq(true));
         assertEquals(1, payload.getValue().path("codes").size());
@@ -74,7 +74,7 @@ class PaperResearchServiceTest {
         when(watchlist.findByTypes(List.of("STOCK"))).thenReturn(List.of(stock));
         var token = java.util.UUID.randomUUID();
         service.submitCoding(new PaperResearchInput("", PaperUniverse.WATCHLIST,
-                BigDecimal.TEN, null, null, null, true), true, token);
+                BigDecimal.TEN, null, null, true), true, token);
         ArgumentCaptor<JsonNode> payload = ArgumentCaptor.forClass(JsonNode.class);
         verify(paper).submitJob(payload.capture());
         JsonNode job = payload.getValue();
@@ -88,7 +88,7 @@ class PaperResearchServiceTest {
     @Test
     void submitsDatedCohortExperimentWithExplicitCapital() {
         var token = java.util.UUID.randomUUID();
-        service.submitRidge(new PaperResearchInput(null, null, BigDecimal.TEN, null, null, null, false), token);
+        service.submitRidge(new PaperResearchInput(null, null, BigDecimal.TEN, null, null, false), token);
         ArgumentCaptor<JsonNode> payload = ArgumentCaptor.forClass(JsonNode.class);
         verify(paper).submitJob(payload.capture());
         assertEquals("RIDGE", payload.getValue().path("researchMode").asText());
@@ -179,7 +179,7 @@ class PaperResearchServiceTest {
     @Test
     void refusesEmptyPoolBeforeGenerating() {
         assertThrows(BusinessException.class, () -> service.generate(
-                new PaperResearchInput("研究动量", PaperUniverse.WATCHLIST, BigDecimal.TEN, null, null, null, true)));
+                new PaperResearchInput("研究动量", PaperUniverse.WATCHLIST, BigDecimal.TEN, null, null, true)));
         verifyNoInteractions(llm, paper);
     }
 }

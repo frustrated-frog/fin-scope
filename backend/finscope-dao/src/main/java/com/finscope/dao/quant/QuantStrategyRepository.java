@@ -60,11 +60,6 @@ public class QuantStrategyRepository {
         return values.isEmpty() ? Optional.empty() : Optional.of(values.get(0));
     }
 
-    public void markDraftBuildFailed(Long id, String issue) {
-        jdbcTemplate.update("UPDATE quant_strategy_draft SET status=?,validation_issues=? WHERE id=?",
-                QuantStrategyDraftStatus.BUILD_FAILED.name(), issue, id);
-    }
-
     public QuantStrategyVersion saveVersion(QuantStrategyVersion value) {
         LocalDateTime now = LocalDateTime.now(); KeyHolder keys = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {

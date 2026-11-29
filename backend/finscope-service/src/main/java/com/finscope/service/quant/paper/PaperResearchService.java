@@ -8,7 +8,6 @@ import com.finscope.common.enums.quant.PaperUniverse;
 import com.finscope.common.exception.BusinessException;
 import com.finscope.common.exception.ErrorCode;
 import com.finscope.dao.instrument.WatchlistRepository;
-import com.finscope.dao.quant.QuantStrategyRepository;
 import com.finscope.dao.quant.PaperStockNameRepository;
 import com.finscope.domain.quant.discovery.StockDiscoveryRun;
 import com.finscope.domain.quant.paper.LearningEntryInput;
@@ -17,7 +16,6 @@ import com.finscope.domain.quant.paper.PaperResearchInput;
 import com.finscope.domain.quant.paper.ClassicPaperResearchInput;
 import com.finscope.domain.quant.paper.ClassicGridInput;
 import com.finscope.domain.quant.paper.WalkForwardInput;
-import com.finscope.domain.quant.strategy.QuantStrategyVersion;
 import com.finscope.rpc.llm.LunaResponsesClient;
 import com.finscope.rpc.quant.PythonPaperClient;
 import com.finscope.service.quant.discovery.StockDiscoveryService;
@@ -38,8 +36,6 @@ public class PaperResearchService {
     private WatchlistRepository watchlist;
     @Resource
     private StockDiscoveryService discoveries;
-    @Resource
-    private QuantStrategyRepository strategies;
     @Resource
     private PaperStockNameRepository stockNames;
     @Resource
@@ -385,20 +381,13 @@ public class PaperResearchService {
         String origin = input.hypothesis() == null || input.hypothesis().isBlank()
                 ? "请自主提出一个可用五分钟价量数据检验的研究假设，解释理由并设计对应的因子和调仓规则。"
                 : input.hypothesis().strip();
-        if (input.academyVersionId() != null) {
-            QuantStrategyVersion version = strategies.findVersion(input.academyVersionId()).orElseThrow(() -> invalid("学院策略版本不存在"));
-            origin = "学院策略 #" + version.getId() + " 的盘中衍生实验 · " + origin;
-            spec.put("origin", origin);
-            origin += "\n原策略定义：" + version.getSpecJson();
-        } else {
-            if (input.factorCode() != null && input.factorCode().length() > 100) {
-                throw invalid("因子标识过长");
-            }
-            if (input.factorCode() != null) {
-                origin = "因子 " + input.factorCode() + " 的盘中研究 · " + origin;
-            }
-            spec.put("origin", origin);
+        if (input.factorCode() != null && input.factorCode().length() > 100) {
+            throw invalid("因子标识过长");
         }
+        if (input.factorCode() != null) {
+            origin = "因子 " + input.factorCode() + " 的盘中研究 · " + origin;
+        }
+        spec.put("origin", origin);
         if (coding) {
             spec.remove("rule");
             if (input.factorCode() != null && input.factorCode().startsWith("paper:")) {
@@ -409,16 +398,12 @@ public class PaperResearchService {
                 spec.put("requiredFactor", id);
             }
             spec.put("generatedDirection", (input.hypothesis() == null || input.hypothesis().isBlank())
-                    && input.academyVersionId() == null && input.factorCode() == null);
+                    && input.factorCode() == null);
             if (requestId != null) {
                 spec.put("requestId", requestId.toString());
             }
             spec.put("autoStart", input.autoStart());
             spec.put("autoIterate", autoIterate);
-            if (input.academyVersionId() != null) {
-                String feedback = spec.path("feedback").asText("") + "\n" + origin;
-                spec.put("feedback", feedback.substring(0, Math.min(feedback.length(), 12000)));
-            }
             return paper.submitJob(spec);
         }
         ObjectNode rule = generateRule(origin, parent);

@@ -17,20 +17,9 @@ import org.springframework.web.bind.annotation.*;
 import javax.annotation.Resource;
 import java.util.List;
 import com.finscope.common.exception.BusinessException;
-import com.finscope.common.exception.ErrorCode;
 import org.springframework.http.ResponseEntity;
 import java.net.URI;
-import com.finscope.domain.quant.catalog.QuantStrategyCandidate;
-import com.finscope.domain.quant.catalog.QuantStrategyCatalogSource;
-import com.finscope.domain.quant.catalog.QuantStrategyCatalogSyncResult;
-import com.finscope.service.quant.catalog.QuantStrategyCandidateDraftService;
-import com.finscope.service.quant.catalog.QuantStrategyCatalogService;
-import com.finscope.web.request.quant.CreateCatalogStrategyDraftRequest;
 import com.finscope.common.exception.BizErrorCode;
-import com.finscope.domain.quant.academy.QuantStrategyAcademyBuildResult;
-import com.finscope.domain.quant.academy.QuantStrategyAcademyCard;
-import com.finscope.service.quant.academy.QuantStrategyAcademyService;
-import com.finscope.web.request.quant.BuildStrategyAcademyRequest;
 
 @RestController
 @RequestMapping("/api/quant")
@@ -44,96 +33,6 @@ public class QuantController {
     private DatasetFactorAnalysisService datasetFactorAnalysisService;
     @Resource
     private QuantExperimentService quantExperimentService;
-    @Resource
-    private QuantStrategyCatalogService quantStrategyCatalogService;
-    @Resource
-    private QuantStrategyCandidateDraftService quantStrategyCandidateDraftService;
-    @Resource
-    private QuantStrategyAcademyService quantStrategyAcademyService;
-
-    @GetMapping("/academy/cards")
-    public ApiResponse<List<QuantStrategyAcademyCard>> academyCards(
-            @RequestParam(value = "datasetId", required = false) Long datasetId) {
-        return ApiResponses.success(quantStrategyAcademyService.cards(datasetId));
-    }
-
-    @PostMapping("/academy/build")
-    public ResponseEntity<ApiResponse<QuantStrategyAcademyBuildResult>> buildAcademy(
-            @RequestBody BuildStrategyAcademyRequest request) {
-        if (request == null || request.getDatasetId() == null) {
-            throw new BusinessException(BizErrorCode.DATASET_REQUIRED);
-        }
-        return ResponseEntity.accepted().body(ApiResponses.success(
-                quantStrategyAcademyService.build(request.getDatasetId())));
-    }
-
-    /**
-     * 同步策略素材库。
-     *
-     * @return 策略素材库同步结果，包含新增和更新的候选数量。
-     */
-    @PostMapping("/catalog/sync")
-    public ApiResponse<QuantStrategyCatalogSyncResult> syncCatalog() {
-        return ApiResponses.success(quantStrategyCatalogService.sync());
-    }
-
-    /**
-     * 查询策略素材库来源信息。
-     *
-     * @return 策略素材库来源；若尚未同步则抛出资源不存在异常。
-     */
-    @GetMapping("/catalog/source")
-    public ApiResponse<QuantStrategyCatalogSource> catalogSource() {
-        return ApiResponses.success(quantStrategyCatalogService.source().orElseThrow(() ->
-                new BusinessException(BizErrorCode.STRATEGY_MATERIAL_LIBRARY_NOT_SYNCED)));
-    }
-
-    /**
-     * 查询策略候选列表。
-     *
-     * @param compatibility 兼容状态过滤条件，取值 ADAPTABLE、NEEDS_FACTOR 或 UNSUPPORTED，可为空。
-     * @param query 关键词过滤条件，可为空。
-     * @return 符合条件的策略候选列表。
-     */
-    @GetMapping("/catalog/candidates")
-    public ApiResponse<List<QuantStrategyCandidate>> catalogCandidates(
-            @RequestParam(required = false) String compatibility,
-            @RequestParam(required = false) String query) {
-        if (compatibility != null && !compatibility.trim().isEmpty()
-                && !java.util.Arrays.asList("ADAPTABLE", "NEEDS_FACTOR", "UNSUPPORTED").contains(compatibility.trim())) {
-            throw new BusinessException(BizErrorCode.UNKNOWN_COMPATIBILITY_STATE);
-        }
-        return ApiResponses.success(quantStrategyCatalogService.list(compatibility, query));
-    }
-
-    /**
-     * 查询策略候选详情。
-     *
-     * @param id 策略候选 ID。
-     * @return 指定策略候选详情；若不存在则抛出资源不存在异常。
-     */
-    @GetMapping("/catalog/candidates/{id}")
-    public ApiResponse<QuantStrategyCandidate> catalogCandidate(@PathVariable Long id) {
-        return ApiResponses.success(quantStrategyCatalogService.find(id).orElseThrow(() ->
-                new BusinessException(BizErrorCode.STRATEGY_CANDIDATE_NOT_FOUND)));
-    }
-
-    /**
-     * 基于策略候选生成策略草稿。
-     *
-     * @param id 策略候选 ID。
-     * @param request 草稿生成请求，包含数据集 ID。
-     * @return 生成的量化策略草稿。
-     */
-    @PostMapping("/catalog/candidates/{id}/drafts")
-    public ApiResponse<QuantStrategyDraft> generateCatalogDraft(@PathVariable Long id,
-                                                                 @RequestBody CreateCatalogStrategyDraftRequest request) {
-        if (request == null || request.getDatasetId() == null) {
-            throw new BusinessException(BizErrorCode.DATASET_REQUIRED);
-        }
-        return ApiResponses.success(quantStrategyCandidateDraftService.generate(id, request.getDatasetId()));
-    }
-
     /**
      * 根据数据集和提示词生成量化策略草稿。
      *
