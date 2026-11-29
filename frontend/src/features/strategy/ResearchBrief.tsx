@@ -33,10 +33,12 @@ export function ResearchBrief({
   onStudies,
   onStatistics,
   onCapital,
+  onBasket,
 }: {
   onStudies: (id?: number) => void;
   onStatistics: () => void;
   onCapital?: () => void;
+  onBasket?: () => void;
 }) {
   const [study, setStudy] = useState<Study>();
   const [status, setStatus] = useState('正在读取已发表的研究…');
@@ -105,6 +107,10 @@ export function ResearchBrief({
           ))}
         </div>
       )}
+      {onBasket && <button className="fs-open" onClick={onBasket}>
+        <strong>多策略组合观察 ↗</strong>
+        <small>组合净值 · 持仓穿透 · 盈亏贡献</small>
+      </button>}
       {onCapital && <button className="fs-open" onClick={onCapital}>
         <strong>择时与资金管理 ↗</strong>
         <small>仓位对照 · 模拟观察</small>
