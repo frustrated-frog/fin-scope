@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { api } from '../../shared/api/client';
 import './StrategyBasket.css';
+import { PortfolioAllocation } from './PortfolioAllocation';
 
 const endpoint = '/api/quant/strategy-baskets';
 type Mode = 'HISTORY' | 'FORWARD';
@@ -775,6 +776,14 @@ export function StrategyBasket({ onBack }: { onBack: () => void }) {
         </div>
       ) : (
         !error && <p role="status">正在读取策略账本…</p>
+      )}
+      {draft && catalog && (
+        <PortfolioAllocation
+          key={'allocation-' + JSON.stringify(draft)}
+          source={draft.mode}
+          names={Object.fromEntries(sources.map(s => [String(s.id), s.name + ' · #' + s.id]))}
+          initial={draft.sleeves.map(s => ({ key: String(s.version), weight: s.bps / 100 }))}
+        />
       )}
       {dirty && report && <p>下方仍显示上次计算的组合。调整完成后点击「计算组合」更新结果。</p>}
       {loading && <p role="status">正在对齐收盘并核对各策略账本…</p>}

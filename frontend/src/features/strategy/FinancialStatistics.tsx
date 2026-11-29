@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../shared/api/client';
 import './FinancialStatistics.css';
+import { PortfolioAllocation } from './PortfolioAllocation';
 
 const indices: Record<string, string> = {
   'SH:000001': '上证指数',
@@ -488,6 +489,14 @@ export function FinancialStatistics({ onBack }: { onBack: () => void }) {
         </div>
         <button onClick={onBack}>返回研究总览</button>
       </header>
+      <PortfolioAllocation
+        key={'allocation-' + JSON.stringify(query)}
+        source="STOCK"
+        names={names}
+        asOf={query.asOf}
+        days={query.days}
+        initial={[{ key: query.asset, weight: 50 }, { key: query.peer, weight: 50 }]}
+      />
       <form onSubmit={submit} className="fs-form">
         {(['asset', 'peer'] as const).map((key, i) => (
           <label key={key}>

@@ -1,0 +1,269 @@
+.pa-work {
+  --pa-accent: var(--fs-cyan, var(--sb-aqua, #70d8ce));
+  --pa-ink: var(--ink, #e1ebf2);
+  --pa-muted: var(--muted, #a3b6c6);
+  --pa-line: color-mix(in srgb, var(--pa-muted) 24%, transparent);
+  --pa-amber: #ddac76;
+  color: var(--pa-ink);
+  background: linear-gradient(108deg, #347d8117, transparent 65%);
+  border: 1px solid var(--pa-line);
+  border-inline-start: 3px solid var(--pa-accent);
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.pa-work > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 20px;
+  cursor: pointer;
+  list-style: none;
+}
+.pa-work > summary::-webkit-details-marker {
+  display: none;
+}
+.pa-work > summary strong {
+  font-size: 1.06rem;
+}
+.pa-work > summary small {
+  margin-inline-start: 18px;
+  color: var(--pa-muted);
+  font-size: 0.8rem;
+}
+.pa-work > summary::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--pa-accent);
+  border-bottom: 2px solid var(--pa-accent);
+  transform: rotate(45deg);
+  transition: transform 0.18s;
+}
+.pa-work[open] > summary::after {
+  transform: rotate(225deg);
+}
+.pa-work > form,
+.pa-result {
+  padding: 18px 20px;
+  border-top: 1px solid var(--pa-line);
+}
+.pa-inputs,
+.pa-comparison {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.85fr) minmax(390px, 1.3fr);
+  gap: 25px;
+}
+.pa-work h4,
+.pa-work figure {
+  margin: 0;
+}
+.pa-work .pa-assets,
+.pa-work .pa-fields {
+  margin: 12px 0;
+}
+.pa-assets > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--pa-line);
+}
+.pa-assets > div > span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.pa-assets label,
+.pa-fields label {
+  font-size: 0.78rem;
+  color: var(--pa-muted);
+}
+.pa-assets input {
+  width: 58px;
+}
+.pa-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+.pa-fields label {
+  display: grid;
+  gap: 4px;
+}
+.pa-work :is(select, input, button) {
+  font: inherit;
+  color: var(--pa-ink);
+  background: var(--panel, #192734);
+  border: 1px solid var(--pa-line);
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+.pa-fields :is(select, input) {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.pa-work :focus-visible {
+  outline: 2px solid var(--pa-accent);
+  outline-offset: 3px;
+}
+.pa-work :is(button, select, summary) {
+  cursor: pointer;
+}
+.pa-work button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.pa-work form footer,
+.pa-result > header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+.pa-work form footer button {
+  background: #418f8b22;
+  border-color: var(--pa-accent);
+  color: var(--pa-accent);
+  padding: 8px 15px;
+}
+.pa-work :is(p, small),
+.pa-work form footer span,
+.pa-result > header span {
+  color: var(--pa-muted);
+  font-size: 0.79rem;
+}
+.pa-work .pa-notice {
+  padding: 10px 14px;
+  border-inline-start: 2px solid var(--pa-amber);
+  color: var(--pa-ink);
+}
+.pa-result > header {
+  margin-top: 0;
+}
+.pa-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 16px 0 20px;
+  padding: 14px 0;
+  border-block: 1px solid var(--pa-line);
+}
+.pa-metrics > div {
+  display: grid;
+  gap: 4px;
+  padding-inline: 15px;
+  border-inline-start: 1px solid var(--pa-line);
+}
+.pa-metrics > div:first-child {
+  padding-inline-start: 0;
+  border: 0;
+}
+.pa-metrics strong {
+  font-size: clamp(1.35rem, 2vw, 2rem);
+  letter-spacing: -0.035em;
+  font-weight: 600;
+}
+.pa-metrics > div:first-child strong,
+.pa-target {
+  color: var(--pa-accent);
+}
+.pa-metrics span {
+  font-size: 0.75rem;
+  color: var(--pa-muted);
+}
+.pa-frontier {
+  padding: 14px;
+  border-radius: 8px;
+  background: linear-gradient(140deg, #47888818, transparent);
+  border: 1px solid var(--pa-line);
+  align-self: start;
+}
+.pa-frontier figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.pa-frontier figcaption span {
+  color: var(--pa-muted);
+  font-size: 0.73rem;
+}
+.pa-frontier svg {
+  width: 100%;
+  display: block;
+}
+.pa-frontier line {
+  stroke: var(--pa-line);
+  stroke-dasharray: 4 6;
+}
+.pa-frontier polyline {
+  stroke: var(--pa-accent);
+  stroke-width: 1.7;
+}
+.pa-frontier circle {
+  fill: var(--pa-accent);
+}
+.pa-frontier .pa-before {
+  fill: none;
+  stroke: var(--pa-amber);
+  stroke-width: 2;
+}
+.pa-frontier text {
+  fill: var(--pa-muted);
+  font-size: 11px;
+}
+.pa-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin: 0 3px 0 10px;
+  border-radius: 50%;
+  background: var(--pa-accent);
+}
+.pa-ref {
+  background: transparent;
+  border: 1.5px solid var(--pa-amber);
+}
+.pa-scroll {
+  overflow-x: auto;
+}
+.pa-work table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-block: 10px;
+  font-size: 0.8rem;
+}
+.pa-work :is(th, td) {
+  padding: 7px 9px;
+  text-align: right;
+  border-bottom: 1px solid var(--pa-line);
+}
+.pa-work th:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.pa-work th small {
+  display: block;
+  font-weight: normal;
+}
+.pa-work thead {
+  color: var(--pa-muted);
+}
+.pa-result > details {
+  padding-block: 10px;
+  border-top: 1px solid var(--pa-line);
+  font-size: 0.82rem;
+}
+.pa-result > details:first-of-type {
+  margin-top: 15px;
+}
+.pa-source {
+  display: inline-block;
+  margin: 8px 15px 0 0;
+  color: var(--pa-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pa-work > summary::after {
+    transition: none;
+  }
+}
