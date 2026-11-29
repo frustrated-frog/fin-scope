@@ -29,6 +29,13 @@ public class PaperResearchController {
     @Resource
     private PaperPortfolioRiskService portfolioRisk;
 
+    @GetMapping("/{version}/performance-ledger")
+    public ApiResponse<JsonNode> performanceLedger(@PathVariable long version, @RequestParam PaperLedgerSource source,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end) {
+        return ApiResponses.success(service.performanceLedger(version, source, start, end));
+    }
+
     @GetMapping("/{version}/factor-risk")
     public ApiResponse<JsonNode> ledgerFactorRisk(@PathVariable long version, @RequestParam PaperLedgerSource source,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate day) {

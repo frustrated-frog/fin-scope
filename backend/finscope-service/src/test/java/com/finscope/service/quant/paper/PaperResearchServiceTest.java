@@ -2,6 +2,7 @@ package com.finscope.service.quant.paper;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.finscope.common.enums.quant.PaperLedgerSource;
 import com.finscope.common.enums.quant.PaperUniverse;
 import com.finscope.common.exception.BusinessException;
 import com.finscope.dao.instrument.WatchlistRepository;
@@ -34,6 +35,23 @@ class PaperResearchServiceTest {
     @Mock private LunaResponsesClient llm;
     @Spy private ObjectMapper json = new ObjectMapper();
     @InjectMocks private PaperResearchService service;
+
+    @Test
+    void performanceLedgerPreservesUnpricedDaysAndResolvesStockNamesOnce() throws Exception {
+        var end = java.time.LocalDate.parse("2026-11-27");
+        var start = end.minusDays(2);
+        var payload = json.readTree("""
+                {"rows":[{"stocks":[{"code":"600001"}]},{"stocks":null},{"stocks":[{"code":"600001"}]}],"market":null}
+                """);
+        when(paper.performanceLedger(8, PaperLedgerSource.HISTORY, start, end)).thenReturn(payload);
+        when(stockNames.findNames(List.of("600001"))).thenReturn(java.util.Map.of("600001", "示例股票"));
+        var report = service.performanceLedger(8, PaperLedgerSource.HISTORY, start, end);
+        assertEquals("示例股票", report.at("/names/600001").asText());
+        assertTrue(report.at("/rows/1/stocks").isNull());
+        assertTrue(report.path("market").isNull());
+        assertThrows(BusinessException.class, () -> service.performanceLedger(8, PaperLedgerSource.HISTORY, end, start));
+        verifyNoInteractions(llm);
+    }
 
     @Test
     void walkLessonOffersOnlyAFeasibleSingleChangeForTheCompletedRun() throws Exception {

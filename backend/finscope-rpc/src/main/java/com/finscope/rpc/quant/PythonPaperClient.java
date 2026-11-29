@@ -110,6 +110,17 @@ public class PythonPaperClient {
         return call("/grids/" + version, input);
     }
 
+    public JsonNode performanceLedger(long version, PaperLedgerSource source, LocalDate start, LocalDate end) {
+        String path = "/" + version + "/performance-ledger?source=" + source.name();
+        if (start != null) {
+            path += "&start=" + start;
+        }
+        if (end != null) {
+            path += "&end=" + end;
+        }
+        return call(path, null);
+    }
+
     public JsonNode ledgerFactorRisk(long version, PaperLedgerSource source, LocalDate day) {
         return call("/" + version + "/factor-risk?source=" + source.name() + (day == null ? "" : "&day=" + day), null);
     }

@@ -106,7 +106,7 @@ def intervals(closes, days, marks, fills, levels):
             stock.update(openingValue=prior["positionValues"].get(code, 0), closingValue=point["positionValues"].get(code, 0),
                          stale=code in stale)
         rows.append(dict(start=left, end=right, daily=consecutive_observed_sessions(date.fromisoformat(left), date.fromisoformat(right)),
-                         opening=prior["equity"], closing=point["equity"], net=net, market=market,
+                         opening=prior["equity"], closing=point["equity"], net=net, market=market, marketClosing=levels.get(right),
                          gap=money(net - market) if market is not None else None,
                          cash=closes[right].get("cash") if right not in marks else marks[right][1],
                          stocks=stocks, fees=fees, fills=len(changes) if fees is not None else None,
@@ -159,5 +159,5 @@ def analyze(lab, version, source, start=None, end=None):
     market = money(levels[days[-1]] - opening) if days[-1] in levels else None
     return dict(**metadata, state="READY", start=days[0], end=days[-1], opening=opening, closing=closing,
                 net=net, market=market, gap=money(net - market) if market is not None else None,
-                maxDrawdown=drawdown, covered=sum(r["market"] is not None for r in rows),
+                marketOpening=levels.get(days[0]), maxDrawdown=drawdown, covered=sum(r["market"] is not None for r in rows),
                 fees=money(sum(r["fees"] for r in rows)) if fills is not None else None, rows=rows)

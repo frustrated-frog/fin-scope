@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.finscope.common.enums.quant.PaperAccountState;
+import com.finscope.common.enums.quant.PaperLedgerSource;
 import com.finscope.common.enums.quant.PaperUniverse;
 import com.finscope.common.exception.BusinessException;
 import com.finscope.common.exception.ErrorCode;
@@ -171,6 +172,24 @@ public class PaperResearchService {
         ObjectNode body = json.valueToTree(input);
         body.put("requestId", requestId.toString());
         return paper.runGrid(version, body);
+    }
+
+    public JsonNode performanceLedger(long version, PaperLedgerSource source, LocalDate start, LocalDate end) {
+        if (version <= 0 || source == null || (start != null && end != null && !start.isBefore(end))) {
+            throw invalid("请选择有效账本，期末收盘日须晚于期初");
+        }
+        ObjectNode report = (ObjectNode) paper.performanceLedger(version, source, start, end);
+        Set<String> codes = new LinkedHashSet<>();
+        for (JsonNode day : report.path("rows")) {
+            for (JsonNode stock : day.path("stocks")) {
+                addCode(codes, stock.path("code").asText());
+            }
+        }
+        ObjectNode names = report.putObject("names");
+        if (!codes.isEmpty()) {
+            stockNames.findNames(List.copyOf(codes)).forEach(names::put);
+        }
+        return report;
     }
 
     public JsonNode attribution(long version) {
