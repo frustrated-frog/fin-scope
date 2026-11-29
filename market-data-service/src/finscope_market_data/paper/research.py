@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from . import classic_study, factor_library, tail_experiment
 from .classic_recipe import ClassicRequest, Recipe
+from .capital_policy import Policy
 from .actions import annotate
 from .analysis import coverage, evaluate, frames, observe_close
 from .engine import ENGINE, LEGACY_ENGINE, SHANGHAI, advance, new_book
@@ -43,6 +44,7 @@ class PythonRule(Program):
     kind: Literal["python"]
     sdkVersion: Literal[1, 2, 3, 4] = 1
     recipe: Recipe | None = None
+    capitalPolicy: Policy | None = None
     executionVersion: Literal[1, 2] = 1
     exDateAccounting: bool = False
     factorDiagnostics: bool = False
@@ -385,7 +387,10 @@ class ResearchJobs:
                 ).fetchone()[0]
             )
         self.update(job, "BACKTEST", "按原始源码、运行镜像和冻结行情复验")
-        if spec.rule.recipe:
+        if spec.rule.capitalPolicy:
+            from . import capital_study
+            actual = await asyncio.to_thread(capital_study.verify, self.lab, spec.rule.capitalPolicy)
+        elif spec.rule.recipe:
             actual = await asyncio.to_thread(classic_study.simulate, self, saved["classicSnapshots"],
                                              saved["universeTimeline"], spec.rule, spec.rule.image, spec.capital,
                                              spec.rule.recipe if spec.rule.executionVersion == 2 else None)

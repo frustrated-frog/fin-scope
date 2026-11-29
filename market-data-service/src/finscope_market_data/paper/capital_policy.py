@@ -3,6 +3,7 @@
 A market observation belongs to the previous completed exchange session. No
 cross-sectional score, order or fill is used to set the market exposure signal.
 """
+
 from collections import deque
 from datetime import date, datetime, time
 from math import prod, sqrt
@@ -57,10 +58,16 @@ def market_series(store, end, limit=1260):
         if len(recent) < 20:
             continue
         momentum = prod(1 + value for value in recent) - 1
-        state = "UP" if momentum > .02 else "DOWN" if momentum < -.02 else "RANGE"
+        state = "UP" if momentum > 0.02 else "DOWN" if momentum < -0.02 else "RANGE"
         observed, ratio = breadth.get(str(day), (None, None))
-        rows[str(day)] = dict(day=str(day), trend=state, return20=momentum, vol20=stdev(recent) * sqrt(252),
-                              breadth=ratio, breadthAt=observed)
+        rows[str(day)] = dict(
+            day=str(day),
+            trend=state,
+            return20=momentum,
+            vol20=stdev(recent) * sqrt(252),
+            breadth=ratio,
+            breadthAt=observed,
+        )
     return dict(list(rows.items())[-limit:])
 
 
@@ -73,13 +80,13 @@ def timing(method, market):
     if not market:
         return None
     if method == "TREND":
-        return {"UP": 1., "RANGE": .65, "DOWN": .35}[market["trend"]]
+        return {"UP": 1.0, "RANGE": 0.65, "DOWN": 0.35}[market["trend"]]
     if method == "VOLATILITY":
-        return min(1., .15 / market["vol20"]) if market["vol20"] > 0 else 1.
+        return min(1.0, 0.15 / market["vol20"]) if market["vol20"] > 0 else 1.0
     if method == "BREADTH":
         breadth = market["breadth"]
         if breadth is not None:
-            return 1. if breadth >= .6 else .35 if breadth <= .4 else .65
+            return 1.0 if breadth >= 0.6 else 0.35 if breadth <= 0.4 else 0.65
     return None
 
 
@@ -90,19 +97,38 @@ def scale_selection(selection, method, leg, fixed, market):
     base = selection["targets"]
     ceiling = sum(base.values())
     signal = timing(method, market)
-    decision = dict(method=method, leg=leg, marketDay=market["day"] if market else None,
-                    ceiling=ceiling, signal=signal, target=None)
+    decision = dict(
+        method=method,
+        leg=leg,
+        marketDay=market["day"] if market else None,
+        ceiling=ceiling,
+        signal=signal,
+        target=None,
+    )
     if signal is None and ceiling > 0:
-        return {**selection, "targets": {}, "skipped": "前一交易日的择时数据不足，保留持仓", "capital": decision}
-    budget = 1. if leg == "FIXED" else fixed if leg == "MATCHED" else signal or 0.
+        return {
+            **selection,
+            "targets": {},
+            "skipped": "前一交易日的择时数据不足，保留持仓",
+            "capital": decision,
+        }
+    budget = 1.0 if leg == "FIXED" else fixed if leg == "MATCHED" else signal or 0.0
     target = min(budget, ceiling)
     decision["target"] = target
-    return {**selection, "capital": decision,
-            "targets": {code: target * weight / ceiling for code, weight in base.items()} if ceiling else {}}
+    risk = dict(selection.get("risk") or {})
+    if risk.get("annualVol") is not None and ceiling:
+        risk["annualVol"] *= target / ceiling
+    return {
+        **selection,
+        "capital": decision,
+        "risk": risk,
+        "targets": {code: target * weight / ceiling for code, weight in base.items()} if ceiling else {},
+    }
 
 
 class ManagedSelection:
     """Adapter shared by the historical paper matcher and the ongoing paper account."""
+
     def __init__(self, runtime, method, leg, fixed, series):
         self.runtime, self.method, self.leg = runtime, method, leg
         self.fixed, self.series = fixed, series
@@ -112,5 +138,7 @@ class ManagedSelection:
         state = book.get("strategyState", {})
         selection = state.get("selection", {})
         if selection.get("at") == at.isoformat():
-            state["selection"] = scale_selection(selection, self.method, self.leg, self.fixed, as_of(self.series, at))
+            state["selection"] = scale_selection(
+                selection, self.method, self.leg, self.fixed, as_of(self.series, at)
+            )
         return {}, scores

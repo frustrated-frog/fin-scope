@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from finscope_market_data.models import DataCapability, MinutePriceBar, StockSymbol
 from . import classic_study, classic_universe, learning, performance
 from .. import financial_statistics
-from . import account_risk, autonomous_quant, parameter_grid, walk_forward
+from . import account_risk, autonomous_quant, capital_policy, capital_study, parameter_grid, walk_forward
 from .classic_recipe import ClassicRequest
 from .tail_experiment import RidgeRequest
 from .timeframes import ForwardFeatures
@@ -503,6 +503,10 @@ class PaperLab:
                 def classic_tick():
                     if end.strftime("%H:%M") == "14:45":
                         with PythonStrategy(spec.rule.code, spec.rule.image, sdk_version=4) as runtime:
+                            policy = spec.rule.capitalPolicy
+                            if policy:
+                                market = capital_policy.market_series(self.index_store, end.date(), 5)
+                                runtime = capital_policy.ManagedSelection(runtime, policy.method, policy.leg, policy.fixed, market)
                             return classic_study.step(book, history, entry, end, seen, spec.capital, runtime, stamp, execution=execution)
                     return classic_study.step(book, history, entry, end, seen, spec.capital, decision_clock=stamp, execution=execution)
                 point = await asyncio.to_thread(classic_tick)
@@ -622,6 +626,29 @@ class PaperLab:
             if window not in (20, 60, 120):
                 raise HTTPException(422, "风险窗口应为 20、60 或 120 个交易日")
             return account_risk.analyze(self, version, day, window)
+
+        @router.get("/versions/capital-studies")
+        def capital_catalog():
+            return capital_study.catalog(self)
+
+        @router.get("/versions/capital-studies/market")
+        def capital_market():
+            return list(capital_policy.market_series(self.index_store, stamp().date()).values())
+
+        @router.post("/versions/capital-studies/source/{version}")
+        def run_capital(version: int, method: capital_policy.Method):
+            try:
+                return capital_study.run(self, version, method)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+
+        @router.get("/versions/capital-studies/{study_id}")
+        def read_capital(study_id: int):
+            return capital_study.read(self, study_id)
+
+        @router.post("/versions/capital-studies/{study_id}/accounts")
+        def deploy_capital(study_id: int):
+            return capital_study.deploy(self, study_id)
 
         @router.post("/versions/financial-statistics")
         def financial_study(value: financial_statistics.StatisticsQuery):
