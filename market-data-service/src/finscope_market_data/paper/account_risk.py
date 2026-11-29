@@ -10,6 +10,7 @@ import numpy as np
 from finscope_market_data.financial_statistics import BENCHMARK, daily_sample
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.portfolio_statistics import TRADING_YEAR, PortfolioMoments, common_return_days
+from finscope_market_data.risk_factors import fit_excess_returns
 from .engine import SHANGHAI, money
 
 
@@ -150,12 +151,10 @@ def factor_risk(rows, samples, benchmark):
     if len(ids) >= 20:
         x = np.array([benchmark[common[i]][1] for i in ids])
         y = portfolio[ids]
-        if np.var(x) > 1e-18:
-            beta = float(np.cov(x, y)[0, 1] / np.var(x, ddof=1))
-            result["beta"] = beta
-            if np.var(y) > 1e-18:
-                share = float(np.clip(beta**2 * np.var(x) / np.var(y), 0, 1))
-                result.update(systematicShare=share, residualShare=1 - share)
+        _, risk = fit_excess_returns(y, x[:, None])
+        if risk is not None:
+            result.update(beta=risk["betas"][0], systematicShare=risk["rSquared"],
+                          residualShare=risk["residualShare"])
     return result
 
 

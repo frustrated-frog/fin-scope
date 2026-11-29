@@ -1,8 +1,7 @@
 """Descriptive research on completed daily closes. Rates and portfolio weights are fractions."""
 from datetime import date, datetime, timedelta
 from hashlib import sha256
-from math import expm1, isfinite, log1p, sqrt
-from zoneinfo import ZoneInfo
+from math import expm1, isfinite, sqrt
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -11,8 +10,7 @@ from .forecast.trading_calendar import consecutive_observed_sessions
 from .models import DataCapability, StockSymbol
 from .portfolio_statistics import TRADING_YEAR, PortfolioMoments, common_return_days
 
-BENCHMARK = "SH:000300"
-SHANGHAI = ZoneInfo("Asia/Shanghai")
+from .risk_factors import BENCHMARK, SHANGHAI, close_cutoff, factor_report, market_factor
 
 
 class StatisticsQuery(BaseModel):
@@ -112,19 +110,15 @@ def distribution(series):
 
 
 def regression(asset, market, annual_rf):
-    common = common_return_days(asset, market)
-    result = dict(n=len(common), beta=None, annualAlpha=None, rSquared=None)
-    if len(common) < 3:
-        return result
-    rf = expm1(log1p(annual_rf)/TRADING_YEAR)
-    x = np.array([market[d][1]-rf for d in common])
-    y = np.array([asset[d][1]-rf for d in common])
-    if np.ptp(x) < 1e-14:
-        return result
-    beta = float(np.cov(x,y)[0,1]/np.var(x,ddof=1))
-    rho = pearson(x,y)
-    return dict(n=len(common), beta=beta, annualAlpha=float((y.mean()-beta*x.mean())*TRADING_YEAR),
-                rSquared=rho**2 if rho is not None else None)
+    end = max(asset, default=date.today())
+    report = factor_report(asset, [market_factor(market)], close_cutoff(end), annual_rf, minimum=3)
+    return pricing_summary(report)
+
+
+def pricing_summary(report):
+    risk = report["risk"] or {}
+    return dict(n=report["n"], beta=report["factors"][0]["beta"],
+                annualAlpha=risk.get("annualAlpha"), rSquared=risk.get("rSquared"))
 
 
 def pair_analysis(left, right, window):
@@ -181,6 +175,9 @@ def analyze(store, query):
     for name,sign in (("上涨",1),("下跌",-1),("持平",0)):
         values = [left[d][1] for d in common if np.sign(market[d][1]) == sign]
         regimes.append(dict(label=name,n=len(values),mean=float(np.mean(values)) if values else None))
+    model = factor_report(left, [market_factor(market, sources[BENCHMARK]["provider"])], close_cutoff(end), query.annualRiskFree)
+    # Preserve the original three-observation CAPM contract for existing consumers.
+    pricing = regression(left, market, query.annualRiskFree) if 3 <= model["n"] < model["minimum"] else pricing_summary(model)
     return dict(start=str(start), end=str(end), benchmark=BENCHMARK, sources=sources, distribution=distribution(left),
-                pair=pair_analysis(left,right,query.window), pricing=regression(left,market,query.annualRiskFree),
+                pair=pair_analysis(left,right,query.window), pricing=pricing, factorModel=model,
                 regimes=regimes, daily=[dict(day=str(d),prior=str(p),value=v) for d,(p,v) in left.items()])
