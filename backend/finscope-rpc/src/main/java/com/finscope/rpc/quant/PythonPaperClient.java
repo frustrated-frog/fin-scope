@@ -3,6 +3,7 @@ package com.finscope.rpc.quant;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finscope.common.enums.quant.PaperAccountState;
+import com.finscope.common.enums.quant.CapitalTimingMethod;
 import com.finscope.common.exception.BusinessException;
 import com.finscope.common.exception.ErrorCode;
 import com.finscope.common.exception.ExternalServiceException;
@@ -27,6 +28,26 @@ public class PythonPaperClient {
     private String baseUrl;
     @Value("${finscope.python-market-data.evaluation-timeout-ms:30000}")
     private int timeoutMs;
+
+    public JsonNode capitalCatalog() {
+        return call("/capital-studies", null);
+    }
+
+    public JsonNode capitalMarket() {
+        return call("/capital-studies/market", null);
+    }
+
+    public JsonNode capitalStudy(long id) {
+        return call("/capital-studies/" + id, null);
+    }
+
+    public JsonNode runCapitalStudy(long version, CapitalTimingMethod method) {
+        return call("/capital-studies/source/" + version + "?method=" + method.name(), json.createObjectNode());
+    }
+
+    public JsonNode deployCapitalStudy(long id) {
+        return call("/capital-studies/" + id + "/accounts", json.createObjectNode());
+    }
 
     public JsonNode financialStatistics(JsonNode request) {
         return call("/financial-statistics", request);
@@ -168,6 +189,10 @@ public class PythonPaperClient {
             }
             if (suffix.startsWith("/learning/") && "HTTP_404".equals(error.getErrorType())) {
                 throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "策略版本或学习记录不存在", error);
+            }
+            if (suffix.startsWith("/capital-studies/") && "HTTP_422".equals(error.getErrorType())) {
+                throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID,
+                        "冻结行情、选股时点或前一交易日的择时输入不足，请更换策略或方法", error);
             }
             if ("HTTP_422".equals(error.getErrorType())) {
                 throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID,
