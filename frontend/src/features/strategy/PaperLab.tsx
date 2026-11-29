@@ -1,3 +1,4 @@
+import { LedgerFactorRisk } from './FactorRiskPanel';
 import { AccountPortfolioRisk } from './AccountPortfolioRisk';
 import { BacktestOverview, PortfolioOverview } from './QuantAnalytics';
 import { FormEvent, useEffect, useId, useRef, useState } from 'react';
@@ -791,6 +792,7 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
                 </div>}
                 {accountsOnly && book && detail && <PortfolioOverview book={book} capital={spec.capital} daily={detail.daily}
                   performance={detail.forwardPerformance} name={stockName}/>}
+                {accountsOnly && detail && <ForwardFactorDisclosure version={active.id} day={detail.day}/>}
                 {accountsOnly && book && <AccountPortfolioRisk key={active.id} version={active.id}
                   day={day || detail?.day || book.last?.slice(0,10) || ''} days={detail?.days ?? []}
                   tick={detail?.daySummary?.at} onDay={setDay} name={stockName}/>}
@@ -843,7 +845,7 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
                     </small>
                   </header>
                   <nav className="qh-tabs" aria-label="回测分析维度">
-                    {['总览', '收益归因', ...(detail.history.comparison ? ['同数据对照'] : []), ...(classic ? ['组合与交易'] : []), ...(canReplay ? ['参数实验','滚动验证'] : []), '研究依据'].map(view=>
+                    {['总览', '风险暴露', '收益归因', ...(detail.history.comparison ? ['同数据对照'] : []), ...(classic ? ['组合与交易'] : []), ...(canReplay ? ['参数实验','滚动验证'] : []), '研究依据'].map(view=>
                       <button key={view} aria-pressed={view===analysisView} onClick={()=>setAnalysisView(view)}>{view}</button>)}
                   </nav>
                   {analysisView==='总览' && <BacktestOverview history={detail.history} capital={spec.capital}>
@@ -852,6 +854,7 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
                   {analysisView==='滚动验证' && classic && <WalkForward key={active.id} version={active.id} recipe={classic}/>}
                   {analysisView==='参数实验' && classic && <ParameterGrid key={active.id} version={active.id} recipe={classic}
                     capital={spec.capital} onResult={onAnalysisResult ?? onExperiment}/>}
+                  {analysisView==='风险暴露' && <LedgerFactorRisk version={active.id} source="HISTORY" />}
                   {analysisView==='收益归因' && <ReturnAttribution key={active.id} version={active} onCompare={onCompare}/>}
                   {analysisView==='同数据对照' && detail.history.comparison && <section className="qh-comparison">
                     <h5>同一份冻结行情 · 实验 #{detail.history.comparison.version} 与 #{active.id}</h5>
@@ -1019,4 +1022,12 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
       </div>}
     </section>
   );
+}
+
+function ForwardFactorDisclosure({ version, day }: { version: number; day?: string }) {
+  const [opened, setOpened] = useState(false);
+  return <details onToggle={e => setOpened(e.currentTarget.open)}>
+    <summary>模拟净值的风险暴露</summary>
+    {opened && <LedgerFactorRisk version={version} source="FORWARD" day={day} />}
+  </details>;
 }

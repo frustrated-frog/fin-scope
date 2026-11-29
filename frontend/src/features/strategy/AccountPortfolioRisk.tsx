@@ -1,3 +1,4 @@
+import { FactorRiskPanel, type FactorModel } from './FactorRiskPanel';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import './AccountPortfolioRisk.css';
@@ -23,6 +24,7 @@ interface Industry {
   riskShare: Metric;
 }
 interface Risk {
+  factorModel?: FactorModel;
   days: number;
   marketDays: number;
   first: string | null;
@@ -221,27 +223,31 @@ function MarketRisk({ report, name }: { report: Report; name: (code: string) => 
           <strong>{percent(risk.es95, 2)}</strong>
         </div>
       </div>
-      <div className="arp-decomposition">
-        <h6>市场能解释多少组合波动？</h6>
-        {risk.systematicShare !== null ? (
-          <>
-            <div className="arp-split">
-              <i style={{ width: percent(risk.systematicShare) }} />
-            </div>
-            <div className="arp-line">
-              <span>
-                沪深 300 可解释的方差 <b>{percent(risk.systematicShare)}</b>
-              </span>
-              <span>
-                剩余方差 <b>{percent(risk.residualShare)}</b>
-              </span>
-            </div>
-          </>
-        ) : (
-          <p>需要至少 20 个与基准对齐的交易日，并且两组收益均有波动。</p>
+      {risk.factorModel ? (
+        <FactorRiskPanel model={risk.factorModel} subject="按所选时点持仓权重估算" />
+      ) : (
+        <div className="arp-decomposition">
+          <h6>市场能解释多少组合波动？</h6>
+          {risk.systematicShare !== null ? (
+            <>
+              <div className="arp-split">
+                <i style={{ width: percent(risk.systematicShare) }} />
+              </div>
+              <div className="arp-line">
+                <span>
+                  沪深 300 可解释的方差 <b>{percent(risk.systematicShare)}</b>
+                </span>
+                <span>
+                  剩余方差 <b>{percent(risk.residualShare)}</b>
+                </span>
+              </div>
+            </>
+          ) : (
+            <p>需要至少 20 个与基准对齐的交易日，并且两组收益均有波动。</p>
         )}
         <p>Beta 衡量组合对指数的历史敏感度。剩余方差还可能包含行业因素。</p>
       </div>
+      )}
       {pair && (
         <div className="arp-pair">
           <span>相关性绝对值最高</span>

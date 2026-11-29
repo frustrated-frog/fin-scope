@@ -1,0 +1,38 @@
+.factor-risk {
+  --fr-accent: #78d9cb;
+  --fr-muted: var(--muted, #abbece);
+  --fr-edge: color-mix(in srgb, var(--fr-accent) 24%, transparent);
+  min-width: 0;
+  padding: 20px 24px 14px;
+  border: 1px solid var(--fr-edge);
+  border-radius: 12px;
+  background: linear-gradient(115deg, #24545330, #26384e19 65%, #40375124);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+.factor-risk .fr-heading,
+.factor-risk .fr-variance > div:not(.fr-track),
+.factor-risk .fr-metrics { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.factor-risk .fr-heading h4 { font: inherit; font-weight: 650; font-size: 1.16rem; margin: 3px 0; color: var(--ink, #e3eef3); }
+.factor-risk .fr-heading small { color: var(--fr-accent); font-size: .76rem; }
+.factor-risk .fr-heading > span, .factor-risk .fr-period, .factor-risk .fr-metrics small {
+  color: var(--fr-muted); font-size: .76rem; margin: 0;
+}
+.factor-risk .fr-readings { display: grid; grid-template-columns: minmax(145px, 1fr) 2fr; align-items: center; gap: 36px; margin-block: 20px; }
+.factor-risk .fr-exposures { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.factor-risk .fr-exposures span, .factor-risk .fr-variance span { display: block; color: var(--fr-muted); font-size: .83rem; }
+.factor-risk .fr-exposures strong { display: block; color: var(--fr-accent); font-size: 1.9rem; line-height: 1.2; letter-spacing: -.03em; }
+.factor-risk .fr-variance b { color: var(--ink, #e3eef3); }
+.factor-risk .fr-track { height: 8px; margin: 8px 0; background: #8279ad; border-radius: 8px; overflow: hidden; }
+.factor-risk .fr-track i { display: block; height: 100%; background: linear-gradient(90deg, #399caa, #80e0ca); }
+.factor-risk .fr-metrics { justify-content: flex-start; flex-wrap: wrap; gap: 6px 22px; font-size: .8rem; color: var(--fr-muted); }
+.factor-risk .fr-metrics b { margin-left: 4px; color: var(--ink, #e3eef3); }
+.factor-risk .fr-empty { margin: 16px 0; border-left: 2px solid #c5a877; padding-left: 10px; }
+.factor-risk details { margin: 14px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--fr-edge); background: transparent; }
+.factor-risk details summary { color: var(--fr-accent); cursor: pointer; font-size: .8rem; }
+.factor-risk details p, .factor-risk .fr-empty { font-size: .82rem; line-height: 1.6; color: var(--fr-muted); }
+.factor-risk details p { margin: 6px 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .factor-risk .fr-track i { transform-origin: left; animation: fr-enter .3s ease-out both; }
+  @keyframes fr-enter { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+}

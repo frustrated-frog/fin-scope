@@ -1,3 +1,4 @@
+import { FactorRiskPanel, type FactorModel } from './FactorRiskPanel';
 import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { api } from '../../shared/api/client';
@@ -48,6 +49,7 @@ type Exposure = {
   industries: { industry: string | null; weight: number }[];
 };
 type Report = {
+  factorModel?: FactorModel;
   mode: Mode;
   common: number;
   sleeves: Sleeve[];
@@ -429,6 +431,7 @@ function Results({ report, definition }: { report: Report; definition: Definitio
             </div>
           </div>
           <Curves report={report} index={index} pick={setIndex} window={window} />
+          {report.factorModel && <FactorRiskPanel model={report.factorModel} subject={modeName[report.mode] + ' · 固定份额组合净值'} />}
         </>
       )}
       {!last && (

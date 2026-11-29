@@ -1,3 +1,4 @@
+import { FactorRiskPanel, type FactorModel } from './FactorRiskPanel';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../shared/api/client';
 import './FinancialStatistics.css';
@@ -64,6 +65,7 @@ type Result = {
     rolling: { day: string; value: Scalar }[];
     frontier: { minimum: Point; points: Point[]; allocations: Point[] } | null;
   };
+  factorModel?: FactorModel;
   pricing: { n: number; beta: Scalar; annualAlpha: Scalar; rSquared: Scalar };
   regimes: { label: string; n: number; mean: Scalar }[];
   marketStages: { stage: string; n: number; mean: number }[];
@@ -352,16 +354,20 @@ function Findings({ r, q, names }: { r: Result; q: Query; names: Record<string, 
       )}
       {view === '定价与组合' && (
         <>
-          <div className="fs-metrics">
-            <Metric label="市场 Beta" value={fmt(r.pricing.beta)} note="相对沪深300" />
-            <Metric label="回归 Alpha · 年化" value={pct(r.pricing.annualAlpha)} note="日截距 × 252" />
-            <Metric
-              label="市场解释度 R²"
-              value={pct(r.pricing.rSquared)}
-              note={r.pricing.n + ' 个与基准共同收益日'}
-            />
-            <Metric label="年无风险利率假设" value={pct(q.annualRiskFree)} note="回归使用日等效利率" />
-          </div>
+          {r.factorModel ? (
+            <FactorRiskPanel model={r.factorModel} subject={names[q.asset]} />
+          ) : (
+            <div className="fs-metrics">
+              <Metric label="市场 Beta" value={fmt(r.pricing.beta)} note="相对沪深300" />
+              <Metric label="回归 Alpha · 年化" value={pct(r.pricing.annualAlpha)} note="日截距 × 252" />
+              <Metric
+                label="市场解释度 R²"
+                value={pct(r.pricing.rSquared)}
+                note={r.pricing.n + ' 个与基准共同收益日'}
+              />
+              <Metric label="年无风险利率假设" value={pct(q.annualRiskFree)} note="回归使用日等效利率" />
+            </div>
+          )}
           <div className="fs-grid">
             {r.pair.frontier ? (
               <Frontier frontier={r.pair.frontier} asset={names[q.asset]} peer={names[q.peer]} />
