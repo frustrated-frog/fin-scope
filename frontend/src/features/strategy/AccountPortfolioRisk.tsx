@@ -252,7 +252,7 @@ function MarketRisk({ report, name }: { report: Report; name: (code: string) => 
         </div>
       )}
       <p className="arp-note">
-        VaR 是历史单日损失的 95% 分位数，ES 是最差 5% 样本的平均损失。两者至少需要 60 个共同收益日。
+        个股使用前复权收盘收益。VaR 是历史单日损失的 95% 分位数，ES 是最差 5% 样本的平均损失。两者至少需要 60 个共同收益日。
       </p>
     </>
   );

@@ -25,6 +25,7 @@ export interface ClassicRecipe {
 export const defaultRecipe: ClassicRecipe = { family: 'TREND', base: 'COHORT', period: '15m', window: 6,
   holdings: 3, poolSize: 12, allocation: 'EQUAL', rebalance: 'DAILY', exposure: .95, maxWeight: .4, minTurnover: 0 };
 export interface Selection {at: string; knownAt: string; base: string[]; candidates: string[]; targets: Record<string, number>; skipped?: string;
+  capital?:{marketDay:string|null; method:string;target:number|null;ceiling:number};
   risk?:{days?:number; through?:string; annualVol?:number; scale?:number; contributions?:Record<string,number>; strongestPair?:{left:string;right:string;correlation:number}}}
 export interface ClassicTrade {at: string; available: string; code: string; action: string; side: string; quantity?: number; price?: number; fee?: number; reason: string}
 export interface ClassicRecord {decisions?: Selection[]; trades?: ClassicTrade[]; firstDay?: string; lastDay?: string;
@@ -94,6 +95,7 @@ export function ClassicSelection({value, name}: {value: Selection; name: (c:stri
   return <div className="classic-selection"><p>名单可用时间 {value.knownAt.slice(0,16).replace('T',' ')} · 基础 {value.base.length} 只 · 合格候选 {value.candidates.length} 只</p>
     <details><summary>当时的股票名单</summary><p>基础名单 · {value.base.map(name).join('、') || '空'}</p>
       <p>流动性筛选后 · {value.candidates.map(name).join('、') || '空'}</p></details>
+    {value.capital && <p>账户仓位决策 · 前一收盘日 {value.capital.marketDay ?? '资料不足'} · 原组合上限 {percent(value.capital.ceiling)} · 目标总仓位 {value.capital.target == null ? '等待数据' : percent(value.capital.target)}</p>}
     {value.skipped ? <p>{value.skipped}</p> : <div className="classic-targets">{Object.entries(value.targets).map(([code,w])=><span key={code}>{name(code)} <b>{percent(w)}</b></span>)}
       {!Object.keys(value.targets).length && <span>目标为空仓</span>}</div>}
     {value.risk?.annualVol != null && <details><summary>目标组合的风险估计</summary>

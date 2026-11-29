@@ -385,7 +385,7 @@ function Findings({ r, q, names }: { r: Result; q: Query; names: Record<string, 
       <details className="fs-sources">
         <summary>行情来源与计算口径</summary>
         <p>
-          取本机最新归档的已完成收盘价，只保留同一价格口径、可核验的相邻交易日。历史行情修订后结果可能变化。复合收益只连乘有效样本。年化采用
+          取本机最新归档的已完成收盘价，只保留同一价格口径、可核验的相邻交易日。个股采用前复权价格，已识别的价格指数也可使用原始收盘点位。历史行情修订后结果可能变化。复合收益只连乘有效样本。年化采用
           252 个交易日。
         </p>
         <table>

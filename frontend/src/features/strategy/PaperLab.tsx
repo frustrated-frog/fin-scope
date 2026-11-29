@@ -35,6 +35,7 @@ interface PythonRule {
   kind: 'python';
   recipe?: ClassicRecipe;
   executionVersion?: number;
+  capitalPolicy?: {study: number; method: string; leg: string; fixed: number} | null;
   exDateAccounting?: boolean;
   name: string;
   hypothesis: string;
@@ -540,7 +541,7 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
   const active = versions.find((v) => v.id === id);
   const spec = active?.spec;
   const classic = spec?.rule.kind === 'python' ? spec.rule.recipe : undefined;
-  const canReplay = !!classic && spec?.rule.kind==='python' && spec.rule.executionVersion===2;
+  const canReplay = !!classic && spec?.rule.kind==='python' && spec.rule.executionVersion===2 && !spec.rule.capitalPolicy;
   const analysisView = !canReplay && ['滚动验证','参数实验'].includes(requestedView) ? '总览' : requestedView;
   const book = active?.book;
   useEffect(() => {
@@ -778,7 +779,7 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
                       {spec.parent ? '启动对照模拟' : '启动模拟'}
                     </button>
                   )}
-                  {!accountsOnly && <button className="quant-action" onClick={() => onCompare(active)}>{classic ? '沿用数据做对照' : spec.rule.kind === 'python' ? '衍生对照策略' : '新建因子对照'}</button>}
+                  {!accountsOnly && !(spec.rule.kind === 'python' && spec.rule.capitalPolicy) && <button className="quant-action" onClick={() => onCompare(active)}>{classic ? '沿用数据做对照' : spec.rule.kind === 'python' ? '衍生对照策略' : '新建因子对照'}</button>}
                 </header>
                 {accountsOnly && active.started && <div className="paper-account-actions">
                   {(!active.lifecycle || active.lifecycle === 'RUNNING') &&

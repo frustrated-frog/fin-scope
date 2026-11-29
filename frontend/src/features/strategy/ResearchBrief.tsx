@@ -32,9 +32,11 @@ function briefValues(study?: Study) {
 export function ResearchBrief({
   onStudies,
   onStatistics,
+  onCapital,
 }: {
   onStudies: (id?: number) => void;
   onStatistics: () => void;
+  onCapital?: () => void;
 }) {
   const [study, setStudy] = useState<Study>();
   const [status, setStatus] = useState('正在读取已发表的研究…');
@@ -103,6 +105,10 @@ export function ResearchBrief({
           ))}
         </div>
       )}
+      {onCapital && <button className="fs-open" onClick={onCapital}>
+        <strong>择时与资金管理 ↗</strong>
+        <small>仓位对照 · 模拟观察</small>
+      </button>}
       <button className="fs-open" onClick={onStatistics}>
         <strong>金融统计与组合研究 ↗</strong>
         <small>收益分布 · 市场状态 · 资产定价</small>
