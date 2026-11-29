@@ -60,6 +60,10 @@ def ledger_sample(db, version, source, start, end):
     for stamp, equity in rows:
         day = date.fromisoformat(stamp)
         closes[day] = None if day in closes else equity
+    return close_returns(closes, start)
+
+
+def close_returns(closes, start):
     days = sorted(closes)
     sample = {}
     for prior, day in zip(days, days[1:]):

@@ -1,21 +1,25 @@
-from datetime import date
+from datetime import date, timedelta
 import json
 
 import numpy as np
 import pytest
+from finscope_market_data.risk_factors import close_cutoff
+
+CUTOFF = close_cutoff(date(2026, 11, 1))
 
 from finscope_market_data.paper import account_risk
 from finscope_market_data.paper.lab import PaperLab
 
 
 def sample(values):
-    return {i: (i - 1, v) for i, v in enumerate(values)}
+    start = date(2025, 1, 1)
+    return {start + timedelta(days=i+1): (start + timedelta(days=i), v) for i, v in enumerate(values)}
 
 
 def test_cash_weighted_euler_and_market_decomposition_with_a_hedge():
     market = np.linspace(-0.03, 0.03, 60)
     rows = [{"code": "A", "weight": 0.5}, {"code": "B", "weight": 0.25}]
-    risk = account_risk.factor_risk(rows, [sample(2 * market), sample(-market)], sample(market))
+    risk = account_risk.factor_risk(rows, [sample(2 * market), sample(-market)], sample(market), CUTOFF)
     pnl = 0.75 * market
     assert risk["beta"] == pytest.approx(0.75)
     assert risk["annualVol"] == pytest.approx(np.std(pnl, ddof=1) * np.sqrt(252))
@@ -30,11 +34,11 @@ def test_cash_weighted_euler_and_market_decomposition_with_a_hedge():
 def test_sparse_samples_are_explicit_and_constant_series_have_no_risk_share():
     rows = [{"code": "a", "weight": 1, "riskShare": None}]
     short = sample([0] * 11)
-    result = account_risk.factor_risk(rows, [short], short)
+    result = account_risk.factor_risk(rows, [short], short, CUTOFF)
     assert result["marketDays"] == result["days"] == 11
     assert result["annualVol"] is None
     flat = sample([0] * 21)
-    result = account_risk.factor_risk(rows, [flat], flat)
+    result = account_risk.factor_risk(rows, [flat], flat, CUTOFF)
     assert result["annualVol"] == 0 and rows[0]["riskShare"] is None
     assert result["beta"] is None and result["var95"] is None
 

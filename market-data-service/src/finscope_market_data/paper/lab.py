@@ -20,7 +20,7 @@ from .classic_recipe import ClassicRequest
 from .tail_experiment import RidgeRequest
 from .timeframes import ForwardFeatures
 from .datasets import ResearchDatasets
-from . import attribution, forward_attribution
+from . import attribution, forward_attribution, ledger_factor_risk
 from .actions import read_actions, verified_dates
 from .engine import ENGINE, INTERVAL, SHANGHAI, Rule, advance, money, new_book, valid_bar
 
@@ -627,6 +627,10 @@ class PaperLab:
         router.get("/versions/pending-reviews")(self.pending_reviews)
 
         router.get("/versions/jobs")(self.jobs.list)
+
+        @router.get("/versions/{version}/factor-risk")
+        def ledger_risk(version: int, source: Literal["HISTORY", "FORWARD"], day: date | None = None):
+            return ledger_factor_risk.analyze(self, version, source, day)
 
         @router.get("/versions/{version}/portfolio-risk")
         def portfolio_risk(version: int, day: date | None = None, window: int = 60):

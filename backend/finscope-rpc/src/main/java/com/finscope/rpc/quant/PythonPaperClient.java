@@ -1,6 +1,7 @@
 package com.finscope.rpc.quant;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.finscope.common.enums.quant.PaperLedgerSource;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finscope.common.enums.quant.PaperAccountState;
 import com.finscope.common.enums.quant.CapitalTimingMethod;
@@ -107,6 +108,10 @@ public class PythonPaperClient {
 
     public JsonNode runGrid(long version, JsonNode input) {
         return call("/grids/" + version, input);
+    }
+
+    public JsonNode ledgerFactorRisk(long version, PaperLedgerSource source, LocalDate day) {
+        return call("/" + version + "/factor-risk?source=" + source.name() + (day == null ? "" : "&day=" + day), null);
     }
 
     public JsonNode portfolioRisk(long version, LocalDate day, int window) {

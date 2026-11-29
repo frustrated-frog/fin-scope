@@ -145,3 +145,46 @@ def test_historical_marks_reconcile_and_identify_carried_price(lab, monkeypatch)
     )
     series["closes"]["2026-11-17"]["equity"] += 1
     assert basket.historical_holdings(lab, series, "2026-11-17") is None
+
+
+def test_factor_risk_uses_closing_nav_and_distinguishes_ledgers_and_fixed_units(lab):
+    from types import SimpleNamespace
+    from finscope_market_data.forecast.trading_calendar import next_session
+    from finscope_market_data.paper.ledger_factor_risk import analyze
+
+    days = [date(2026, 3, 2)]
+    for _ in range(31):
+        days.append(next_session(days[-1]))
+    prices, bars, levels = [], [], [100., 100., 100.]
+    curves = [[], [], []]
+    for i, day in enumerate(days):
+        change = (.01, -.02, .005)[i % 3]
+        prices.append((prices[-1] * (1 + change)) if i else 100.)
+        bars.append(SimpleNamespace(trade_date=str(day), close=prices[-1], volume=10, adjustment="NONE", is_complete=True))
+        for j, beta in enumerate((2., -.5, .25)):
+            if i:
+                levels[j] *= 1 + beta * change
+            curves[j].append(dict(at=f"{day}T15:00:00+08:00", equity=levels[j], events=[]))
+    lab.index_store = SimpleNamespace(daily_history_as_of=lambda key, end, limit: bars)
+    with lab.db() as db:
+        for version in (1, 2):
+            history = dict(curve=curves[version-1], trades=[], fills=0, fees=0)
+            db.execute("UPDATE paper_version SET history=? WHERE id=?", (json.dumps(history), version))
+        db.execute("INSERT INTO paper_account(id,started,book,status) VALUES(1,?,?,?)", (str(days[0]), "{}", "OK"))
+        for p in curves[2]:
+            db.execute("INSERT INTO paper_point VALUES(1,?,?)", (p["at"], json.dumps(p)))
+        early = dict(at=f"{days[-1]}T14:55:00+08:00", equity=1)
+        db.execute("INSERT INTO paper_point VALUES(1,?,?)", (early["at"], json.dumps(early)))
+    hist = analyze(lab, 1, "HISTORY", None)
+    forward = analyze(lab, 1, "FORWARD", days[-2])
+    assert hist["n"] == 31 and hist["factors"][0]["beta"] == pytest.approx(2)
+    assert forward["n"] == 30 and forward["factors"][0]["beta"] == pytest.approx(.25)
+    group = basket.analyze(lab, query())
+    from numpy import cov, diff, var
+    nav = [p["nav"] for p in group["curve"]]
+    x = diff(prices) / prices[:-1]
+    expected = cov(diff(nav) / nav[:-1], x)[0, 1] / var(x, ddof=1)
+    assert group["factorModel"]["factors"][0]["beta"] == pytest.approx(expected)
+    assert analyze(lab, 1, "HISTORY", days[5])["state"] == "INSUFFICIENT_DATA"
+    with pytest.raises(HTTPException):
+        analyze(lab, 2, "FORWARD", None)

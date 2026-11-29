@@ -1,6 +1,7 @@
 package com.finscope.service.quant.paper;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.finscope.common.enums.quant.PaperLedgerSource;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.finscope.common.exception.BusinessException;
@@ -27,6 +28,13 @@ public class PaperPortfolioRiskService {
     private PythonPaperClient paper;
     @Resource
     private PaperStockNameRepository stocks;
+
+    public JsonNode ledgerFactorRisk(long version, PaperLedgerSource source, LocalDate day) {
+        if (version <= 0 || source == null || (day != null && day.isAfter(LocalDate.now(ZoneId.of("Asia/Shanghai"))))) {
+            throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID, "请选择有效账本和截止日期");
+        }
+        return paper.ledgerFactorRisk(version, source, day);
+    }
 
     public JsonNode analyze(long version, LocalDate day, int window) {
         if (version <= 0 || !List.of(20, 60, 120).contains(window)) {

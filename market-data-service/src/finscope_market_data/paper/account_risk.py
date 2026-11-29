@@ -10,7 +10,7 @@ import numpy as np
 from finscope_market_data.financial_statistics import BENCHMARK, daily_sample
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.portfolio_statistics import TRADING_YEAR, PortfolioMoments, common_return_days
-from finscope_market_data.risk_factors import fit_excess_returns
+from finscope_market_data.risk_factors import factor_report, market_factor
 from .engine import SHANGHAI, money
 
 
@@ -100,18 +100,24 @@ def history(store, symbol, start, end, window):
     return daily_sample(bars, start, end, symbol=symbol)[0]
 
 
-def factor_risk(rows, samples, benchmark):
+def factor_risk(rows, samples, benchmark, cutoff):
     common = common_return_days(*samples)
-    market_days = {d for d in common if d in benchmark and benchmark[d][0] == samples[0][d][0]}
+    weights = np.array([r["weight"] for r in rows])
+    matrix = np.array([[s[d][1] for s in samples] for d in common]).reshape(-1, len(samples))
+    portfolio = matrix @ weights
+    subject = {d: (samples[0][d][0], value) for d, value in zip(common, portfolio)}
+    model = factor_report(subject, [market_factor(benchmark)], cutoff)
+    decomposition = model["risk"] or {}
     result = dict(
         days=len(common),
         first=str(common[0]) if common else None,
         last=str(common[-1]) if common else None,
-        marketDays=len(market_days),
+        marketDays=model["n"],
+        factorModel=model,
         annualVol=None,
-        beta=None,
-        systematicShare=None,
-        residualShare=None,
+        beta=model["factors"][0]["beta"],
+        systematicShare=decomposition.get("rSquared"),
+        residualShare=decomposition.get("residualShare"),
         var95=None,
         es95=None,
         worst=None,
@@ -121,9 +127,6 @@ def factor_risk(rows, samples, benchmark):
         row["days"] = len(series)
     if len(common) < 20:
         return result
-    matrix = np.asarray([[s[d][1] for s in samples] for d in common])
-    weights = np.array([r["weight"] for r in rows])
-    portfolio = matrix @ weights
     moments = PortfolioMoments(matrix)
     result["annualVol"], marginal_vol, risk_share = moments.weighted_risk(weights)
     for i, row in enumerate(rows):
@@ -147,14 +150,6 @@ def factor_risk(rows, samples, benchmark):
         full = int(mass)
         result["var95"] = max(0.0, float(losses[len(losses) - ceil(0.95 * len(losses))]))
         result["es95"] = max(0.0, float((sum(losses[:full]) + (mass - full) * losses[full]) / mass))
-    ids = [i for i, d in enumerate(common) if d in market_days]
-    if len(ids) >= 20:
-        x = np.array([benchmark[common[i]][1] for i in ids])
-        y = portfolio[ids]
-        _, risk = fit_excess_returns(y, x[:, None])
-        if risk is not None:
-            result.update(beta=risk["betas"][0], systematicShare=risk["rSquared"],
-                          residualShare=risk["residualShare"])
     return result
 
 
@@ -231,7 +226,7 @@ def analyze(lab, version, day, window):
         for r in rows
     ]
     benchmark = history(lab.index_store, BENCHMARK, start, end, window)
-    risk = result["risk"] = factor_risk(rows, samples, benchmark)
+    risk = result["risk"] = factor_risk(rows, samples, benchmark, at)
     if risk["beta"] is not None:
         result["shocks"].append(dict(kind="MARKET", shock=-0.05, change=-0.05 * risk["beta"]))
     if risk["worst"]:

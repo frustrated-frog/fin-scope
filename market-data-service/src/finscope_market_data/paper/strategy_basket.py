@@ -9,7 +9,9 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, model_validator
 
-from finscope_market_data.financial_statistics import BENCHMARK
+from finscope_market_data.financial_statistics import BENCHMARK, daily_sample
+from finscope_market_data.risk_factors import close_cutoff, factor_report, market_factor
+from .allocation_view import close_returns
 from finscope_market_data.portfolio_statistics import PortfolioMoments
 from finscope_market_data.forecast.trading_calendar import (
     consecutive_observed_sessions,
@@ -101,13 +103,18 @@ def load_series(db, sleeve, mode):
         )
     )
     closes, fees, missed = {}, defaultdict(float), defaultdict(int)
+    ambiguous = set()
     for p in ticks:
         day = p["at"][:10]
         if p["at"][11:16] == "15:00" and p["equity"] > 0:
+            if day in closes:
+                ambiguous.add(day)
             closes[day] = p
         if mode == "FORWARD":
             fees[day] += sum(e["fee"] for e in p["events"] if e["action"] == "成交")
             missed[day] += p.get("missedBars", 0)
+    for day in ambiguous:
+        closes.pop(day)
     fills = [e for e in history.get("trades", []) if e["action"] == "成交"]
     verified = mode == "FORWARD" or (
         "trades" in history
@@ -304,12 +311,15 @@ def observation_days(series):
 
 def benchmark(lab, days):
     if not lab.index_store:
-        return {}
+        return {}, {}
     count = (date.fromisoformat(days[-1]) - date.fromisoformat(days[0])).days + 2
     bars = lab.index_store.daily_history_as_of(BENCHMARK, days[-1], count)
-    prices = {str(b.trade_date): b.close for b in bars if b.close > 0 and b.volume > 0}
+    bars = [b for b in bars if b.volume > 0]
+    prices = {str(b.trade_date): b.close for b in bars if b.close > 0 and b.is_complete}
+    sample, _ = daily_sample(bars, date.fromisoformat(days[0]), date.fromisoformat(days[-1]), symbol=BENCHMARK)
     first = prices.get(days[0])
-    return {d: prices[d] / first for d in days if d in prices} if first else {}
+    levels = {d: prices[d] / first for d in days if d in prices} if first else {}
+    return levels, sample
 
 
 def analyze(lab, query):
@@ -336,7 +346,7 @@ def analyze(lab, query):
         if selected not in days:
             raise HTTPException(422, "所选日期缺少共同收盘估值")
         scales = [s["initial"] / s["closes"][days[0]]["equity"] for s in series]
-        market = benchmark(lab, days)
+        market, index_returns = benchmark(lab, days)
         for day in days:
             ratios = [
                 s["closes"][day]["equity"] / s["closes"][days[0]]["equity"]
@@ -351,6 +361,9 @@ def analyze(lab, query):
                 )
             )
         curve = result["curve"]
+        closes = {date.fromisoformat(p["day"]): p["nav"] for p in curve}
+        result["factorModel"] = factor_report(close_returns(closes, min(closes)), [market_factor(index_returns)],
+                                             close_cutoff(max(closes)))
         last = curve[-1]
         for leg, s, scale, ratio in zip(legs, series, scales, last["legs"]):
             leg.update(

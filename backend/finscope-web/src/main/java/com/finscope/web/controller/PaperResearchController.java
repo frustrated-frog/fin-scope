@@ -1,6 +1,7 @@
 package com.finscope.web.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.finscope.common.enums.quant.PaperLedgerSource;
 import com.finscope.common.api.ApiResponse;
 import com.finscope.common.enums.quant.PaperAccountState;
 import com.finscope.domain.quant.paper.LearningEntryInput;
@@ -27,6 +28,12 @@ public class PaperResearchController {
 
     @Resource
     private PaperPortfolioRiskService portfolioRisk;
+
+    @GetMapping("/{version}/factor-risk")
+    public ApiResponse<JsonNode> ledgerFactorRisk(@PathVariable long version, @RequestParam PaperLedgerSource source,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate day) {
+        return ApiResponses.success(portfolioRisk.ledgerFactorRisk(version, source, day));
+    }
 
     @GetMapping("/{version}/portfolio-risk")
     public ApiResponse<JsonNode> portfolioRisk(@PathVariable long version,
