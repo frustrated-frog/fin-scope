@@ -23,7 +23,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 
-from . import classic_study, factor_library, tail_experiment
+from . import classic_study, factor_library, forward_attribution, tail_experiment
 from .classic_recipe import ClassicRequest, Recipe
 from .capital_policy import Policy
 from .actions import annotate
@@ -228,7 +228,7 @@ def simulate(
         split = datetime.fromisoformat(validation_start).date()
         if split not in days or split == days[0]:
             raise ValueError("留出段起点无效")
-    curve, metrics = [], {}
+    curve, fills, metrics = [], [], {}
     deadline = time.monotonic() + 600
     with ExitStack() as stack:
         runtime = stack.enter_context(PythonStrategy(program.code, image, sdk_version=sdk_version))
@@ -266,7 +266,7 @@ def simulate(
                 decide=runtime.decide,
                 legacy=legacy, check_sellable=check_sellable,
             )
-            sample = {key: point[key] for key in ("at", "equity", "benchmark")}
+            sample = forward_attribution.historical_point(point, book) if valid else {}
             if other:
                 advance(
                     baseline,
@@ -282,6 +282,7 @@ def simulate(
                 sample["control"] = baseline["equity"]
             if valid:
                 curve.append(sample)
+                fills.extend(dict(event, at=point["at"]) for event in point["events"] if event["action"] == "成交")
         metrics.update(
             validationReturn=book["equity"] / capital - 1,
             validationBenchmark=curve[-1]["benchmark"] / capital - 1,
@@ -295,7 +296,7 @@ def simulate(
             if check_sellable:
                 metrics.update(controlFees=baseline["fees"], controlFills=baseline["fills"])
     return dict(
-        curve=curve,
+        curve=curve, trades=fills,
         fills=book["fills"],
         fees=book["fees"],
         engine=(LEGACY_ENGINE if legacy else ENGINE) + ("-python-v2" if check_sellable else "-python-v1"),

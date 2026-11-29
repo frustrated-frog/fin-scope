@@ -79,6 +79,16 @@ def save(lab, query):
         return dict(id=row["id"], **definition)
 
 
+def historical_fills(history):
+    trades = history.get("trades")
+    if trades is None or history.get("fees") is None:
+        return None
+    fills = [e for e in trades if e["action"] == "成交"]
+    if len(fills) != history.get("fills") or any(e.get("fee") is None for e in fills):
+        return None
+    return fills if abs(sum(e["fee"] for e in fills) - history["fees"]) < .011 else None
+
+
 def load_series(db, sleeve, mode):
     row = db.execute(
         """SELECT v.spec,v.history,a.book FROM paper_version v LEFT JOIN paper_account a
@@ -115,12 +125,9 @@ def load_series(db, sleeve, mode):
             missed[day] += p.get("missedBars", 0)
     for day in ambiguous:
         closes.pop(day)
-    fills = [e for e in history.get("trades", []) if e["action"] == "成交"]
-    verified = mode == "FORWARD" or (
-        "trades" in history
-        and len(fills) == history.get("fills")
-        and abs(sum(e["fee"] for e in fills) - history["fees"]) < 0.011
-    )
+    archived = historical_fills(history)
+    verified = mode == "FORWARD" or archived is not None
+    fills = archived or []
     for e in fills:
         fees[e["at"][:10]] += e["fee"]
     return dict(
@@ -151,52 +158,49 @@ def frozen_marks(jobs, digest):
 
 
 def historical_holdings(lab, series, day):
-    if series["fees"] is None or not series["snapshots"]:
-        return None
-    prices, events = {}, []
+    return historical_marks(lab, series, [day]).get(day)
+
+
+def historical_marks(lab, series, days):
+    """Replay archived cash flows once and retain only valuations that tie to the ledger."""
+    if not days or series["fees"] is None or not series["snapshots"]:
+        return {}
+    by_day = defaultdict(list)
+    quotes = defaultdict(dict)
     try:
         for digest in series["snapshots"]:
             closes, actions = frozen_marks(lab.jobs, digest)
-            for mark_day in sorted(d for d in closes if d <= day):
-                prices.update(closes[mark_day])
-            events.extend(
-                (at, 0, code, actions_at)
-                for at, code, actions_at in actions
-                if at[:10] <= day
-            )
-    except (FileNotFoundError, ValueError):
-        return None
-    events.extend(
-        (e["at"], 1, e["code"], e) for e in series["fills"] if e["at"][:10] <= day
-    )
+            for day, values in closes.items():
+                if day <= days[-1]:
+                    quotes[day].update(values)
+            for at, code, actions_at in actions:
+                if at[:10] <= days[-1]:
+                    by_day[at[:10]].append((at, 0, code, actions_at))
+    except (OSError, ValueError, KeyError, IndexError):
+        return {}
+    for fill in series["fills"]:
+        at = fill["at"]
+        if at[:10] <= days[-1]:
+            by_day[at[:10]].append((at, 1, fill["code"], fill))
     book = new_book(series["capital"])
-    for at, kind, code, payload in sorted(events, key=lambda e: (e[0], e[1])):
-        if kind == 0:
-            apply_entitlements(book, code, payload)
-        else:
-            book["anchors"][code] = 1
-            settle_fill(
-                book,
-                code,
-                payload["side"],
-                at[:10],
-                payload["quantity"],
-                money(payload["price"] * payload["quantity"]),
-                payload["fee"],
-            )
-    if not book["positions"].keys() <= prices.keys():
-        return None
-    values = {
-        code: money(sum(q for _, q in p["lots"]) * prices[code][1])
-        for code, p in book["positions"].items()
-    }
-    rights = book.get("dividendReceivable", 0)
-    if abs(
-        book["cash"] + sum(values.values()) + rights - series["closes"][day]["equity"]
-    ) > 0.011 + 0.005 * len(values):
-        return None
-    stale = {c for c in values if prices[c][0][:16] != day + "T15:00"}
-    return values, book["cash"], rights, stale
+    selected, prices, marks = set(days), {}, {}
+    for day in sorted(by_day.keys() | quotes.keys() | selected):
+        prices.update(quotes[day])
+        for _, kind, code, payload in sorted(by_day[day], key=lambda e: (e[0], e[1])):
+            if kind == 0:
+                apply_entitlements(book, code, payload)
+            else:
+                book["anchors"][code] = 1
+                settle_fill(book, code, payload["side"], day, payload["quantity"],
+                            money(payload["price"] * payload["quantity"]), payload["fee"])
+        if day not in selected or not book["positions"].keys() <= prices.keys():
+            continue
+        values = {c: money(sum(q for _, q in p["lots"]) * prices[c][1]) for c, p in book["positions"].items()}
+        rights = book.get("dividendReceivable", 0)
+        if abs(book["cash"] + sum(values.values()) + rights - series["closes"][day]["equity"]) <= 0.011 + 0.005 * len(values):
+            stale = {c for c in values if prices[c][0][:16] != day + "T15:00"}
+            marks[day] = values, book["cash"], rights, stale
+    return marks
 
 
 def look_through(lab, db, series, day, mode, scales, total):

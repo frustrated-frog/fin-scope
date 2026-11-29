@@ -9,6 +9,14 @@ def record_marks(book, point):
     point["receivable"] = book.get("dividendReceivable", 0)
 
 
+def historical_point(point, book):
+    sample = {k: point[k] for k in ("at", "equity", "benchmark")}
+    if point["at"][11:16] == "15:00":
+        sample.update(cash=book["cash"], stale=point.get("stale", []))
+        record_marks(book, sample)
+    return sample
+
+
 def summarize(points, prior, capital, net, fees):
     close = points[-1]
     opening = prior["equity"] if prior else capital

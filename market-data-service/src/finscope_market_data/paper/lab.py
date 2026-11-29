@@ -20,7 +20,7 @@ from .classic_recipe import ClassicRequest
 from .tail_experiment import RidgeRequest
 from .timeframes import ForwardFeatures
 from .datasets import ResearchDatasets
-from . import attribution, forward_attribution, ledger_factor_risk
+from . import attribution, forward_attribution, ledger_factor_risk, performance_ledger
 from .actions import read_actions, verified_dates
 from .engine import ENGINE, INTERVAL, SHANGHAI, Rule, advance, money, new_book, valid_bar
 
@@ -144,18 +144,19 @@ class PaperLab:
         panel = await self.panel(spec.codes)
         book = new_book(spec.capital)
         control = new_book(spec.capital) if parent else None
-        curve = []
+        curve, fills = [], []
         for end, history in self.frames(panel, now - timedelta(seconds=5)):
             available = end + timedelta(seconds=3)
             point = advance(book, spec.rule, history, end, available, spec.capital)
-            sample = {k:point[k] for k in ("at","equity","benchmark")}
+            sample = forward_attribution.historical_point(point, book)
+            fills.extend(dict(e, at=point["at"]) for e in point["events"] if e["action"] == "成交")
             if parent:
                 advance(control, parent.rule, history, end, available, spec.capital)
                 sample["control"] = control["equity"]
             curve.append(sample)
         if len(curve) <= max(t.window for t in spec.rule.terms):
             raise HTTPException(422, "股票池共同的历史五分钟行情不足，无法验证此版本")
-        summary = dict(curve=curve, fills=book["fills"], fees=book["fees"], engine=ENGINE)
+        summary = dict(curve=curve, trades=fills, fills=book["fills"], fees=book["fees"], engine=ENGINE)
         with self.db() as db:
             db.execute("INSERT INTO paper_version(fingerprint,spec,history,created) VALUES(?,?,?,?) ON CONFLICT(fingerprint) DO NOTHING",
                        (fingerprint, dumps(payload), dumps(summary), now.isoformat()))
@@ -627,6 +628,11 @@ class PaperLab:
         router.get("/versions/pending-reviews")(self.pending_reviews)
 
         router.get("/versions/jobs")(self.jobs.list)
+
+        @router.get("/versions/{version}/performance-ledger")
+        def ledger_performance(version: int, source: Literal["HISTORY", "FORWARD"],
+                               start: date | None = None, end: date | None = None):
+            return performance_ledger.analyze(self, version, source, start, end)
 
         @router.get("/versions/{version}/factor-risk")
         def ledger_risk(version: int, source: Literal["HISTORY", "FORWARD"], day: date | None = None):

@@ -7,7 +7,7 @@ import json
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from .analysis import frames
-from . import performance, rebalance
+from . import forward_attribution, performance, rebalance
 from .classic_recipe import FAMILIES, Recipe, archived_body, program, variant_code
 from .classic_universe import active_codes, as_of, schedule
 from .engine import ENGINE, SHANGHAI, advance, new_book
@@ -112,7 +112,7 @@ def simulate_panel(panel, timeline, code, image, capital, execution=None, *, fir
             if "selection" in point:
                 decisions.append(point["selection"])
             trades.extend(dict(at=point["at"], **e) for e in point["events"])
-            curve.append({k: point[k] for k in ("at", "equity", "benchmark")})
+            curve.append(forward_attribution.historical_point(point, book))
     if not curve or len({p["at"][:10] for p in curve}) < 3:
         raise ValueError("按实际入池时间过滤后，至少需要三个有行情的交易日")
     if not any(d["candidates"] for d in decisions):
