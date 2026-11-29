@@ -124,12 +124,20 @@
   min-width: 95px;
 }
 .sb-slot label {
+  display: inline-flex;
+  flex-flow: row nowrap;
+  align-items: center;
+  gap: 4px;
   white-space: nowrap;
   padding: 6px 7px;
   color: var(--sb-muted);
 }
-.sb-slot input {
-  width: 4em;
+.sb-work .sb-slot input {
+  width: 4.3em;
+  min-width: 0;
+  padding: 0;
+  box-shadow: none;
+  text-align: right;
   background: transparent;
   color: var(--sb-ink);
   border: 0;
@@ -147,8 +155,13 @@
 .sb-config p {
   margin-top: 8px;
 }
+.sb-work header > select {
+  width: auto;
+  max-width: 55%;
+}
 .sb-performance {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr 0.8fr;
   gap: clamp(20px, 5vw, 86px);
   padding: 8px 14px;
   align-items: baseline;
@@ -294,8 +307,8 @@
   padding: 3px 12px;
   margin-top: 16px;
 }
-.sb-lesson p {
-  white-space: pre-line;
+.sb-lesson p + p {
+  margin-top: 8px;
 }
 .sb-work [role='alert'] {
   color: #f0aa9d;

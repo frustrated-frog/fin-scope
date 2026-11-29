@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
 import { api } from '../../shared/api/client';
 import './StrategyBasket.css';
 
@@ -348,7 +349,9 @@ function Attribution({
           {lesson && (
             <div className="sb-lesson">
               <strong>AI 账本讲解</strong>
-              <p>{lesson}</p>
+              <ReactMarkdown allowedElements={['p', 'strong', 'em', 'ol', 'ul', 'li', 'code']} unwrapDisallowed>
+                {lesson}
+              </ReactMarkdown>
             </div>
           )}
           {error && <p role="alert">{error}</p>}
@@ -477,7 +480,11 @@ function Results({ report, definition }: { report: Report; definition: Definitio
             <p key={s.version}>
               #{s.version}　{s.first ?? '暂无收盘'}
               {s.last && ' 至 ' + s.last}　
-              {s.missing.length ? '缺少收盘 ' + s.missing.join('、') : '共同区间内无缺失收盘'}
+              {s.missing.length
+                ? '缺少收盘 ' + s.missing.join('、')
+                : report.common
+                  ? '共同区间内无缺失收盘'
+                  : '尚无共同区间'}
               {s.missedBars ? '　期间漏跑 ' + s.missedBars + ' 根行情' : ''}
             </p>
           ))}
