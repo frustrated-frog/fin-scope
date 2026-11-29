@@ -29,6 +29,18 @@ public class PythonPaperClient {
     @Value("${finscope.python-market-data.evaluation-timeout-ms:30000}")
     private int timeoutMs;
 
+    public JsonNode basketCatalog() {
+        return call("/strategy-baskets", null);
+    }
+
+    public JsonNode observeBasket(JsonNode input) {
+        return call("/strategy-baskets", input);
+    }
+
+    public JsonNode saveBasket(JsonNode input) {
+        return call("/strategy-baskets/save", input);
+    }
+
     public JsonNode capitalCatalog() {
         return call("/capital-studies", null);
     }
@@ -189,6 +201,10 @@ public class PythonPaperClient {
             }
             if (suffix.startsWith("/learning/") && "HTTP_404".equals(error.getErrorType())) {
                 throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "策略版本或学习记录不存在", error);
+            }
+            if (suffix.startsWith("/strategy-baskets") && "HTTP_422".equals(error.getErrorType())) {
+                throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID,
+                        "请检查策略、权重及所选日期的收盘记录", error);
             }
             if (suffix.startsWith("/capital-studies/") && "HTTP_422".equals(error.getErrorType())) {
                 throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID,
