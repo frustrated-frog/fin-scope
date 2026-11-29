@@ -40,7 +40,12 @@ export interface QuantFactorAnalysis {
   robustness?: FactorRobustnessReport;
 }
 
+export interface FactorDiagnosticReport {
+  namespace: string; version: string; recordedAt: string; analysis: QuantFactorAnalysis;
+}
+
 export interface FactorHorizonAnalysis {
+  groupMeanReturns?: number[];
   horizonDays: number; sampleCount: number; totalEligibleDays: number; minCrossSectionSize: number;
   coverageRatio: number; icMean: number; icStd: number; icIr: number;
   positiveIcRatio?: number; negativeIcRatio?: number; icMeanCiLower?: number; icMeanCiUpper?: number;

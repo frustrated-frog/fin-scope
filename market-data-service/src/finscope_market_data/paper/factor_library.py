@@ -142,6 +142,10 @@ def assets(db, through=None, asset=None):
     rows = db.execute(
         """SELECT a.id,a.name,a.version,a.source,o.job,o.ordinal,o.knowledge,o.report,
              json_extract(c.program,'$.factor') AS description,json_extract(c.program,'$.name') AS strategy,
+             json_extract(c.metrics,'$.developmentFrom') AS first_bar,
+             coalesce(json_extract(c.metrics,'$.developmentThrough'),json_extract(c.metrics,'$.information.dataThrough')) AS last_bar,
+             json_extract(j.request,'$.pool') AS pool,
+             json_array_length(json_extract(j.request,'$.codes')) AS pool_size,
              json_extract(c.decision,'$.action') AS decision, CASE WHEN json_extract(v.history,'$.selectedCandidate')=o.ordinal THEN v.id END AS deployed
              FROM paper_factor_observation o JOIN paper_factor_asset a ON a.id=o.asset
              JOIN paper_candidate c ON c.job=o.job AND c.ordinal=o.ordinal JOIN paper_job j ON j.id=o.job
@@ -164,7 +168,8 @@ def assets(db, through=None, asset=None):
         )
         # Historical research tools receive development evidence only.
         if through is None:
-            evidence.update(decision=r["decision"], publishedVersion=r["deployed"])
+            evidence.update(decision=r["decision"], publishedVersion=r["deployed"],
+                            dataFrom=r["first_bar"], dataThrough=r["last_bar"], pool=r["pool"], poolSize=r["pool_size"])
         item.setdefault("studies", []).append(evidence)
         item.setdefault("references", [])
     if through is None:
@@ -188,17 +193,18 @@ def catalog(db):
             row_number() OVER (PARTITION BY asset ORDER BY job DESC,ordinal DESC) AS rn
           FROM paper_factor_observation o
         ), edges AS (
-          SELECT asset,job,ordinal FROM paper_factor_observation
-          UNION SELECT asset,job,ordinal FROM paper_factor_use
+          SELECT asset,job,ordinal,'evaluated' AS relation FROM paper_factor_observation
+          UNION ALL SELECT asset,job,ordinal,'referenced' FROM paper_factor_use
         ), published AS (
-          SELECT e.asset,v.id FROM edges e JOIN paper_job j ON j.id=e.job
+          SELECT e.asset,v.id,e.relation FROM edges e JOIN paper_job j ON j.id=e.job
           JOIN paper_version v ON v.id=j.version
           WHERE json_extract(v.history,'$.selectedCandidate')=e.ordinal
         )
         SELECT a.id,a.name,a.version,o.studies,o.knowledge AS lastKnowledge,
           json_extract(o.report,'$.horizons."1d".rankIC') AS rankIC,
           (SELECT count(*) FROM paper_factor_use u WHERE u.asset=a.id) AS uses,
-          (SELECT json_group_array(DISTINCT id) FROM published p WHERE p.asset=a.id) AS versions
+          (SELECT json_group_array(DISTINCT id) FROM published p WHERE p.asset=a.id) AS versions,
+          (SELECT json_group_array(DISTINCT id) FROM published p WHERE p.asset=a.id AND p.relation='referenced') AS referenced
         FROM paper_factor_asset a JOIN ranked o ON o.asset=a.id AND o.rn=1
         ORDER BY o.job DESC,o.ordinal DESC,a.name,a.version DESC""")
-    return [dict(dict(row), versions=json.loads(row["versions"])) for row in rows]
+    return [dict(dict(row), versions=json.loads(row["versions"]), referenced=json.loads(row["referenced"])) for row in rows]

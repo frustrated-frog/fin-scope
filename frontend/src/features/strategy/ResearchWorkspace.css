@@ -201,7 +201,3 @@
 .paper-trace-pending strong { font-size: 14px; }
 .paper-trace-pending p { margin: 4px 0 0; font-size: 13px; line-height: 1.7; color: var(--muted); }
 .quant-workspace[data-research] .paper-metrics { overflow: visible; }
-.quant-workspace[data-research] :is(.quant-factor-plain, .quant-factor-why) p {
-  font-size: 13px;
-  line-height: 1.8;
-}

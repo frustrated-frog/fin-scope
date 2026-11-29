@@ -992,6 +992,9 @@ class ResearchJobs:
                     metrics["information"] = self.information_dates(
                         job, request, through
                     )
+                    metrics["developmentFrom"] = min(
+                        x["first"] for x in prompt["coverage"].values() if x["first"]
+                    )
                     metrics["developmentThrough"] = max(
                         x["last"] for x in prompt["coverage"].values() if x["last"]
                     )

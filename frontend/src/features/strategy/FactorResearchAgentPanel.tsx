@@ -59,10 +59,10 @@ export function FactorResearchAgentPanel({ factor, dataset, researchDraftId, ena
 
   return <section className="quant-research-agent" aria-labelledby="research-agent-title">
     <header>
-      <div><span>CONTROLLED RESEARCH AGENT</span><h5 id="research-agent-title">让 Agent 复核证据，但不给它越权空间</h5></div>
+      <div><h5 id="research-agent-title">复核因子证据</h5></div>
       <b>{run ? run.status : '尚未创建计划'}</b>
     </header>
-    <p>Agent 只能调用登记过的只读工具；先展示计划、再由你批准。结论必须服从确定性评价门禁，不能自动改因子状态、生成策略或启动回测。</p>
+    <p>核对样本、公式和历史诊断，生成可追溯的复核记录。</p>
     {!run && <div className="quant-agent-start">
       <div><strong>本次边界</strong><small>最多 4 次工具 · 0 次大模型 · 60 秒 · 0 次新实验</small></div>
       <button type="button" disabled={!enabled || busy} onClick={createPlan}>{busy ? '正在编制计划…' : '生成复核计划'}</button>

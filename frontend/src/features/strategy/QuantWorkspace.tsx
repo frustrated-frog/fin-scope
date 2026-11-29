@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { api } from '../../shared/api/client';
 import type { StockDiscoveryMarketContext } from '../../shared/types/marketContext';
-import { FactorAssets, DatasetArchive } from './PaperArchive';
+import { DatasetArchive } from './PaperArchive';
 import { PaperCodingJobs } from './PaperCodingJobs';
 import { ClassicLibrary, classicExperimentType } from './ClassicStrategies';
 import { lifecycleLabel, PaperLab, PaperLibrary, usePaperCatalog, type PaperVersion, type PaperSeed } from './PaperLab';
@@ -14,12 +14,13 @@ import { AutonomousStudies } from './AutonomousStudies';
 import { QuantHome } from './QuantHome';
 import { ResearchMap } from './ResearchMap';
 import { ResearchHeader } from './ResearchHeader';
-import { FactorGuide } from './FactorGuide';
+import { FactorWorkbench } from './FactorWorkbench';
+import { definitionKey } from './factorDirectory';
 import { ResearchDatasetWizard } from './ResearchDatasetWizard';
 import { SingleStockForecastPanel } from './SingleStockForecastPanel';
 import { StockDiscoveryPanel } from './StockDiscoveryPanel';
 import { OvernightStrategyPanel } from './OvernightStrategyPanel';
-import { QuantDataset, QuantDatasetQuality, QuantExperiment, QuantFactorAnalysis, QuantResearchEntryIntent, QuantStrategyDraft, QuantStrategySpec, QuantStrategyVersion, ResearchDraft, ResearchFactorDefinition } from './quantTypes';
+import { QuantDataset, QuantDatasetQuality, QuantExperiment, FactorDiagnosticReport, QuantResearchEntryIntent, QuantStrategyDraft, QuantStrategySpec, QuantStrategyVersion, ResearchDraft, ResearchFactorDefinition } from './quantTypes';
 
 type Pane = 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
 const studyViews: Record<string,string> = {walk:'滚动验证',grid:'参数实验',analysis:'收益归因',research:'总览',comparison:'同数据对照',portfolio:'组合与交易',evidence:'研究依据'};
@@ -61,6 +62,9 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     const params = new URLSearchParams(window.location.search);
     if (params.has('study') || window.location.hash === '#quant-learning') {
       return 'learning';
+    }
+    if (params.has('factorDesk')) {
+      return 'factors';
     }
     if (params.has('account')) {
       return 'paper';
@@ -109,31 +113,61 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
   }
   const [forecastCode, setForecastCode] = useState<string>();
   const [datasets, setDatasets] = useState<QuantDataset[]>([]);
+  const [definitionsError,setDefinitionsError] = useState('');
   const [researchFactors, setResearchFactors] = useState<ResearchFactorDefinition[]>([]);
   const [datasetQuality, setDatasetQuality] = useState<QuantDatasetQuality>();
-  const [selectedFactorCode, setSelectedFactorCode] = useState<string>();
+  const [factorKey,setFactorKey] = useState(params.get('factorDesk') || '');
+  const [factorFrom,setFactorFrom] = useState(Number(params.get('factorFrom')) || undefined);
+  const [returnView,setReturnView] = useState(params.get('factorReturn') ?? '总览');
+  const [dailyFrom,setDailyFrom] = useState(Number(params.get('dailyFrom')) || undefined);
+  function browseFactors() {
+    setEntryDraft(undefined);
+    setEntrySourceLabel(undefined);
+    setFactorFrom(undefined);
+    setDailyFrom(undefined);
+    setFactorKey('');
+    setPane('factors');
+  }
+  function inspectVersionFactors(id:number) {
+    setEntryDraft(undefined);
+    setEntrySourceLabel(undefined);
+    setFactorKey('');
+    setDailyFrom(undefined);
+    setFactorFrom(id);
+    setReturnView(initialAnalysis);
+    setPane('factors');
+  }
   const [entryDraft, setEntryDraft] = useState<ResearchDraft>();
   const [entrySourceLabel, setEntrySourceLabel] = useState<string>();
   const [strategies, setStrategies] = useState<QuantStrategyVersion[]>([]);
   const [experiments, setExperiments] = useState<QuantExperiment[]>([]);
-  const [selectedDatasetId, setSelectedDatasetId] = useState<number | null>(null);
+  const [selectedDatasetId, setSelectedDatasetId] = useState<number | null>(Number(params.get('factorDataset')) || null);
   const [selectedExperimentId, setSelectedExperimentId] = useState<number | null>(null);
   const [experimentDetail, setExperimentDetail] = useState<QuantExperiment>();
   const [draft, setDraft] = useState<QuantStrategyDraft>();
-  const [factorAnalyses, setFactorAnalyses] = useState<Record<string, QuantFactorAnalysis>>({});
+  const [reports,setReports] = useState<FactorDiagnosticReport[]>([]);
+  const [reportError,setReportError] = useState('');
+  const [readingReports,setReadingReports] = useState(false);
+  const [reportRevision,reloadReports] = useState(0);
   const [prompt, setPrompt] = useState('选择盈利收益率、ROE、低负债与20日动量，构建一套偏稳健的质量价值策略；每20个交易日调仓，重视回撤与交易成本。');
   const [busy, setBusy] = useState<string>();
 
   async function load() {
     const [datasetValues, researchFactorValues, strategyValues, experimentValues] = await Promise.all([
       api<QuantDataset[]>('/api/quant/datasets'),
-      api<ResearchFactorDefinition[]>('/api/factor-research/factors').catch(() => []),
+      api<ResearchFactorDefinition[]>('/api/factor-research/factors').then(values => {
+        setDefinitionsError('');
+        return values;
+      }).catch(err => {
+        setDefinitionsError(err instanceof Error ? err.message : '日频定义读取失败');
+        return [];
+      }),
       api<QuantStrategyVersion[]>('/api/quant/strategies'), api<QuantExperiment[]>('/api/quant/experiments')
     ]);
     const safeResearchFactors = Array.isArray(researchFactorValues) ? researchFactorValues : [];
     setDatasets(datasetValues); setResearchFactors(safeResearchFactors); setStrategies(strategyValues); setExperiments(experimentValues);
-    setSelectedFactorCode(current => current ?? safeResearchFactors[0]?.identity.code);
-    setSelectedDatasetId(current => current ?? datasetValues.find(item => item.status === 'READY')?.id ?? null);
+
+    setSelectedDatasetId(current => datasetValues.some(item=>item.id===current) ? current : datasetValues.find(item => item.status === 'READY')?.id ?? null);
     setSelectedExperimentId(current => current ?? experimentValues[0]?.id ?? null);
     setMessage('量化研究环境已同步');
   }
@@ -142,7 +176,9 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
   useEffect(() => {
     if (!entryIntent) return;
     setPane('factors');
-    setSelectedFactorCode(entryIntent.factorCode);
+    setFactorFrom(undefined);
+    setDailyFrom(undefined);
+    setFactorKey('code/'+entryIntent.factorCode);
     setEntrySourceLabel(entryIntent.sourceLabel);
     if (entryIntent.draftId) {
       api<ResearchDraft>(`/api/factor-research/research-drafts/${entryIntent.draftId}`)
@@ -154,7 +190,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     onEntryIntentConsumed?.();
   }, [entryIntent?.draftId, entryIntent?.factorCode]);
   useEffect(() => {
-    setFactorAnalyses({});
+    setDatasetQuality(undefined);
     if (!selectedDatasetId) { setDatasetQuality(undefined); return; }
     let cancelled = false;
     api<QuantDatasetQuality>(`/api/quant/datasets/${selectedDatasetId}/quality`)
@@ -212,11 +248,35 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     catch (error) { addToast(error instanceof Error ? error.message : '结果解读失败', 'error'); }
     finally { setBusy(undefined); }
   }
-  async function analyzeFactor(code: string) {
-    if (!selectedDatasetId) return; setBusy(`factor-${code}`);
-    try { const value = await api<QuantFactorAnalysis>(`/api/quant/factors/${code}/analysis?datasetId=${selectedDatasetId}`); setFactorAnalyses(current => ({ ...current, [`${value.datasetId}:${code}`]: value })); addToast(`${code} 因子诊断完成`, 'success'); }
-    catch (error) { addToast(error instanceof Error ? error.message : '因子诊断失败', 'error'); }
-    finally { setBusy(undefined); }
+  useEffect(() => {
+    let active = true;
+    setReports([]);
+    setReportError('');
+    setReadingReports(Boolean(pane === 'factors' && selectedDatasetId));
+    if (pane === 'factors' && selectedDatasetId) {
+      api<FactorDiagnosticReport[]>('/api/factor-research/diagnostics?datasetId='+selectedDatasetId)
+        .then(value => { if (active && Array.isArray(value)) { setReports(value); } })
+        .catch(err => { if (active) { setReportError(String(err)); } })
+        .finally(()=>{if (active) {setReadingReports(false);}});
+    }
+    return () => { active = false; };
+  }, [pane, selectedDatasetId, reportRevision]);
+  async function analyzeFactor(code:string) {
+    if (!selectedDatasetId) {
+      return false;
+    }
+    setBusy('factor-'+code);
+    try {
+      await api<FactorDiagnosticReport>('/api/factor-research/diagnostics/'+encodeURIComponent(code)+'?datasetId='+selectedDatasetId,{method:'POST'});
+      reloadReports(n=>n+1);
+      addToast('因子检验已保存', 'success');
+      return true;
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : '因子检验失败','error');
+      return false;
+    } finally {
+      setBusy(undefined);
+    }
   }
 
   const selectedDataset = datasets.find(item => item.id === selectedDatasetId);
@@ -226,11 +286,8 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
   const latestPositionDate = (experimentDetail?.result?.positions ?? []).reduce((latest, item) => item.tradeDate > latest ? item.tradeDate : latest, '');
   const latestPositions = (experimentDetail?.result?.positions ?? []).filter(item => item.tradeDate === latestPositionDate);
   const draftSpec = draft?.spec;
-  const availableFactors = useMemo(() => new Set(datasetQuality?.availableFactors ?? []), [datasetQuality]);
-  const selectedFactorAnalysis = selectedDatasetId && selectedFactorCode
-    ? factorAnalyses[`${selectedDatasetId}:${selectedFactorCode}`]
-    : undefined;
-
+  const availableFactors = useMemo(() => datasetQuality?.datasetId === selectedDatasetId && datasetQuality
+    ? new Set(datasetQuality.availableFactors) : undefined, [datasetQuality, selectedDatasetId]);
   const inLibrary = pane === 'catalog' || pane === 'factors';
   const inLab = ['experiments', 'intraday', 'dailyResult', 'laboratory'].includes(pane);
   const primary = inLibrary ? 'catalog' : inLab ? 'experiments' : (pane === 'basket' || pane === 'studies' || pane === 'statistics' || pane === 'capital') ? 'overview' : pane;
@@ -270,7 +327,23 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     } else {
       url.searchParams.delete('financialStatistics');
     }
-    if (pane==='intraday' && researchId && !paperSeed && !comparison) {
+    for (const key of ['factorDesk','factorFrom','dailyFrom','factorReturn','factorDataset']) {
+      url.searchParams.delete(key);
+    }
+    if (pane==='factors') {
+      url.searchParams.set('factorDesk',factorKey);
+      if (selectedDatasetId) {
+        url.searchParams.set('factorDataset',String(selectedDatasetId));
+      }
+      if (dailyFrom) {
+        url.searchParams.set('dailyFrom',String(dailyFrom));
+      }
+      if (factorFrom) {
+        url.searchParams.set('factorFrom',String(factorFrom));
+        url.searchParams.set('factorReturn',returnView);
+      }
+    }
+    if (pane==='intraday'  && researchId && !paperSeed && !comparison) {
       const key=Object.keys(studyViews).find(k=>studyViews[k]===initialAnalysis) ?? 'research';
       url.searchParams.set(key,String(researchId));
     } else if (pane==='paper' && paperId) {
@@ -279,10 +352,13 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     if (url.href!==window.location.href) {
       window.history.replaceState(window.history.state,'',url);
     }
-  },[pane,initialAnalysis,researchId,paperId,paperSeed,comparison]);
+  },[pane,initialAnalysis,researchId,paperId,paperSeed,comparison,factorKey,factorFrom,returnView,dailyFrom,selectedDatasetId]);
   const running = paperCatalog.rows.filter(item => lifecycleLabel(item) === '模拟中').length;
-  const linkedStrategies = pane === 'factors' && selectedFactorCode
-    ? strategies.filter(v => parseSpec(v)?.factors?.some(factor => factor.code === selectedFactorCode)) : [];
+  const handoff = factorKey.startsWith('code/') ? researchFactors.find(d=>d.identity.code===factorKey.slice(5)) : undefined;
+  function showDailyExperiment(id:number) {
+    setSelectedExperimentId(id);
+    setPane('dailyResult');
+  }
   const archive = [
     ...paperCatalog.rows.map(v => ({ key: 'paper-' + v.id, name: v.spec.rule.name,
       type: v.spec.rule.kind === 'python' && v.spec.rule.recipe ? `#${v.id} · ${classicExperimentType(v.spec.rule.recipe)}` : '盘中 · 五分钟',
@@ -292,6 +368,11 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       type: '日频 · 历史回测', status: statusText[v.status], date: v.createdAt,
       open: () => { setSelectedExperimentId(v.id); setPane('dailyResult'); } }))
   ].sort((a, b) => (Date.parse(b.date ?? '') || 0) - (Date.parse(a.date ?? '') || 0));
+
+  const librarySwitch = <nav className="quant-catalog-filters" aria-label="学习内容">
+      <button className={pane === 'catalog' ? 'active' : ''} aria-pressed={pane === 'catalog'} onClick={() => setPane('catalog')}>策略</button>
+      <button className={pane === 'factors' ? 'active' : ''} aria-pressed={pane === 'factors'} onClick={browseFactors}>因子</button>
+    </nav>;
 
   return <section className="quant-workspace" data-research={inLibrary || inLab || pane === 'paper' ? primary : undefined}>
     {pane === 'forecast' && <header className="quant-hero">
@@ -326,20 +407,17 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       window.history.replaceState(window.history.state,'',url);
       setPane('studies');
     }}/>} catalog={paperCatalog} dailyCount={experiments.length} dailyStrategies={strategies.length}
-      onBuild={() => openPaper({hypothesis:'',classic:'TREND'})} onFactors={() => setPane('factors')}
+      onBuild={() => openPaper({hypothesis:'',classic:'TREND'})} onFactors={browseFactors}
       onLearning={() => setPane('learning')} onAttribution={id=>showPaperVersion(id,'收益归因')}
       onAI={() => openPaper({hypothesis:''})} onAccount={showAccount} onVersion={showPaperVersion} onLab={() => setPane('experiments')}/>}
     {pane === 'learning' && <LearningWorkbench versions={paperCatalog.rows} loading={paperCatalog.loading} error={paperCatalog.error}
-      onAccount={showAccount} onVersion={showPaperVersion} onFactors={()=>setPane('factors')} onLab={()=>setPane('experiments')}
+      onAccount={showAccount} onVersion={showPaperVersion} onFactors={browseFactors} onLab={()=>setPane('experiments')}
       onCompare={(base,question)=>openPaper({hypothesis:question??''},base)} onReading={onReading}/>}
-    {(inLibrary || pane === 'experiments' || pane === 'paper') && <ResearchHeader section={inLibrary ? 'catalog' : pane === 'paper' ? 'paper' : 'experiments'}
+    {(pane === 'catalog' || pane === 'experiments' || pane === 'paper') && <ResearchHeader section={inLibrary ? 'catalog' : pane === 'paper' ? 'paper' : 'experiments'}
       count={paperCatalog.loading || paperCatalog.error ? undefined : inLibrary ? paperCatalog.rows.length : pane === 'paper' ? running : archive.length}>
       {pane==='experiments' && gridBases.length>0 && <button className="quant-action secondary" onClick={()=>showPaperVersion(gridBases[0].id,'参数实验')}>批量参数实验</button>}
       {pane === 'experiments' && <button className="quant-action research-create" onClick={() => openPaper({hypothesis: ''})}><span aria-hidden="true">＋</span>新建实验</button>}
-      {inLibrary && <nav className="quant-catalog-filters" aria-label="学习内容">
-      <button className={pane === 'catalog' ? 'active' : ''} aria-pressed={pane === 'catalog'} onClick={() => setPane('catalog')}>策略</button>
-      <button className={pane === 'factors' ? 'active' : ''} aria-pressed={pane === 'factors'} onClick={() => setPane('factors')}>因子</button>
-    </nav>}
+      {inLibrary && librarySwitch}
     </ResearchHeader>}
 
     {pane === 'experiments' && <ResearchMap versions={paperCatalog.rows} onExperiment={showPaperVersion} onAccount={showAccount}/>}
@@ -374,7 +452,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     {(pane === 'paper' || pane === 'intraday') && <PaperLab
       key={`${pane}-${pane==='paper'?paperId:researchId}-${comparison?.id ?? ''}`}
       seed={pane === 'intraday' ? paperSeed : undefined} initialId={pane==='paper'?paperId:researchId} initialAnalysis={initialAnalysis} onAnalysisChange={setInitialAnalysis} onAnalysisResult={id=>showPaperVersion(id,'收益归因')} initialDay={pane === 'paper' ? paperDay : undefined}
-      comparison={pane === 'intraday' ? comparison : undefined} accountsOnly={pane === 'paper'} catalog={paperCatalog}
+      onFactors={inspectVersionFactors} comparison={pane === 'intraday' ? comparison : undefined} accountsOnly={pane === 'paper'} catalog={paperCatalog}
       onChooseAccount={setPaperId} onBrowse={() => setPane('experiments')} onExperiment={showPaperVersion} onAccount={showAccount}
       onCompare={(base,question)=>openPaper({hypothesis:question??''},base)} />}
 
@@ -402,34 +480,33 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     </div>}
 
     {pane === 'factors' && <div className="quant-factor-page">
-      <header><h4>因子手册</h4><p>查看因子公式与数据可用时间，检验它能否把同一天的股票排出高低。</p></header>
       {(entryDraft || entrySourceLabel) && <section className="quant-research-entry" aria-label="资金行为研究上下文">
         <div><span>CAPITAL HAND-OFF</span><strong>{entryDraft ? `来源于资金行为研究草稿 #${entryDraft.id}` : '来源于资金行为观察'}</strong><p>{entryDraft ? `${entryDraft.instrumentName} · ${entryDraft.observedAt} · ${entryDraft.signalCode}` : entrySourceLabel}</p></div>
         <div><b>尚未运行诊断或回测</b>{entryDraft && <small>{entryDraft.requiredNextSteps.join(' → ')}</small>}</div>
       </section>}
-      <FactorAssets onUse={(asset,name) => openPaper({factorCode:"paper:"+asset,hypothesis:"检验 "+name+" 在次日可卖时点的表现。"})}/>
-      <PaperLibrary catalog={paperCatalog} factors onOpen={showPaperVersion} />
-      <div className="research-factor-actions"><button type="button" className="quant-action" onClick={()=>openPaper({hypothesis:'提出一个可用五分钟价量验证的新因子，解释它可能有效的市场条件。'})}>AI 寻找盘中因子</button>
-      {selectedFactorCode && <button className="quant-action" type="button" onClick={() => openPaper({factorCode:selectedFactorCode,
-        hypothesis:researchFactors.find(item=>item.identity.code===selectedFactorCode)?.hypothesis ?? selectedFactorCode})}>用此因子创建盘中实验</button>}</div>
-      {linkedStrategies.length > 0 && <div className="quant-readout"><header><h4>使用此因子的策略</h4></header>
-        <p>{linkedStrategies.map(v => v.name + ' v' + v.version).join(' · ')}</p></div>}
-      <FactorGuide
-        definitions={researchFactors}
-        selectedCode={selectedFactorCode}
-        onSelect={setSelectedFactorCode}
-        selectedDataset={selectedDataset}
-        availableFactors={availableFactors}
-        analysis={selectedFactorAnalysis}
-        busy={Boolean(selectedFactorCode && busy === `factor-${selectedFactorCode}`)}
-        onAnalyze={analyzeFactor}
-        researchDraftId={entryDraft && entryDraft.factor.code === selectedFactorCode ? entryDraft.id : undefined}
-        addToast={addToast}
-      />
+      {dailyFrom && <button className="quant-record-link" onClick={()=>showDailyExperiment(dailyFrom)}>← 返回日频实验 #{dailyFrom}</button>}
+      <FactorWorkbench navigation={librarySwitch} definitions={researchFactors} versions={paperCatalog.rows} datasets={datasets} dataset={selectedDataset}
+        available={availableFactors} chooseDataset={setSelectedDatasetId} reports={reports.filter(r=>r.analysis.datasetId===selectedDatasetId && r.analysis.datasetFingerprint===selectedDataset?.fingerprint)}
+        definitionsError={definitionsError} reloadDefinitions={()=>{load().catch(()=>addToast('数据读取失败','error'));}}
+        versionsError={paperCatalog.error} retryVersions={paperCatalog.refresh} readingReports={readingReports}
+        reportError={reportError} retryReports={()=>reloadReports(n=>n+1)} busy={busy} onAnalyze={analyzeFactor}
+        selected={handoff ? definitionKey(handoff) : factorKey} select={setFactorKey} from={factorFrom} leaveScope={browseFactors}
+        onReturn={()=>{if (factorFrom) {showPaperVersion(factorFrom,returnView);}}} onVersion={id=>showPaperVersion(id, id===factorFrom ? returnView : '研究依据')}
+        onUse={(asset,name)=>openPaper({factorCode:'paper:'+asset,hypothesis:'检验 '+name+' 在次日可卖时点的表现。'})}
+        onCompare={(version,question)=>openPaper({hypothesis:question,signalStudy:true},version)}
+        onDiscover={()=>openPaper({hypothesis:'提出一个可用五分钟价量验证的新因子，解释它可能有效的市场条件。'})}
+        draft={entryDraft} toast={addToast} dailyLinks={code=>strategies.filter(v=>parseSpec(v)?.factors.some(f=>f.code===code))
+          .map(v=>({name:v.name+' v'+v.version,experiments:experiments.filter(e=>e.strategyVersionId===v.id).map(e=>({id:e.id,open:()=>showDailyExperiment(e.id)}))}))}/>
     </div>}
 
     {pane === 'dailyResult' && <div>
-      <main className="quant-results">{experimentDetail && <section className="quant-readout"><header><div><span>DATA PROVENANCE</span><h4>{experimentDetail.datasetName ?? `数据集 #${experimentDetail.datasetId ?? '—'}`}</h4></div><b>{experimentDetail.dataKind === 'LEARNING_SAMPLE' ? '虚拟学习数据 · 不可用于实盘结论' : '真实研究数据'}</b></header><p>数据指纹 {experimentDetail.datasetFingerprint.slice(0, 16)} · 引擎 {experimentDetail.engineVersion}{selectedSpec ? ` · Top ${selectedSpec.portfolio.topN} · 每 ${selectedSpec.portfolio.rebalanceEvery} 日调仓` : ''}</p></section>}<div className="quant-metrics">{[['年化收益', selectedMetrics ? percent(selectedMetrics.annualizedReturn) : '—'],['最大回撤', selectedMetrics ? percent(selectedMetrics.maxDrawdown) : '—'],['Sharpe', selectedMetrics ? selectedMetrics.sharpeRatio.toFixed(2) : '—'],['超额收益', selectedMetrics ? percent(selectedMetrics.excessReturn) : '—']].map(([label,value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div><EquityChart experiment={experimentDetail}/>
+      <main className="quant-results">{experimentDetail && <section className="quant-readout"><header><div><span>DATA PROVENANCE</span><h4>{experimentDetail.datasetName ?? `数据集 #${experimentDetail.datasetId ?? '—'}`}</h4></div><b>{experimentDetail.dataKind === 'LEARNING_SAMPLE' ? '虚拟学习数据 · 不可用于实盘结论' : '真实研究数据'}</b></header><p>数据指纹 {experimentDetail.datasetFingerprint.slice(0, 16)} · 引擎 {experimentDetail.engineVersion}{selectedSpec ? ` · Top ${selectedSpec.portfolio.topN} · 每 ${selectedSpec.portfolio.rebalanceEvery} 日调仓` : ''}</p></section>}<div className="quant-metrics">{[['年化收益', selectedMetrics ? percent(selectedMetrics.annualizedReturn) : '—'],['最大回撤', selectedMetrics ? percent(selectedMetrics.maxDrawdown) : '—'],['Sharpe', selectedMetrics ? selectedMetrics.sharpeRatio.toFixed(2) : '—'],['超额收益', selectedMetrics ? percent(selectedMetrics.excessReturn) : '—']].map(([label,value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>{selectedSpec && <div className="factor-actions">{selectedSpec.factors.map(f=><button key={f.code} onClick={()=>{
+          setFactorFrom(undefined);
+          setDailyFrom(experimentDetail?.id);
+          setSelectedDatasetId(selectedSpec.datasetId);
+          setFactorKey('code/'+f.code);
+          setPane('factors');
+        }}>查看因子 · {researchFactors.find(d=>d.identity.code===f.code)?.name ?? f.code}</button>)}</div>}<EquityChart experiment={experimentDetail}/>
         {experimentDetail?.result && <section className="quant-readout"><header><div><span>EXECUTION EVIDENCE</span><h4>年度表现、交易与异常留痕</h4></div><b>{experimentDetail.result.trades.length} 笔成交</b></header>{experimentDetail.result.warnings.length > 0 && <ul>{experimentDetail.result.warnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}</ul>}<div className="quant-table-wrap"><table><caption>年度表现</caption><thead><tr><th>年度</th><th>策略</th><th>等权基准</th><th>超额</th><th>最大回撤</th></tr></thead><tbody>{experimentDetail.result.annualPerformance.map(year => <tr key={year.year}><td>{year.year}</td><td>{percent(year.portfolioReturn)}</td><td>{percent(year.benchmarkReturn)}</td><td>{percent(year.excessReturn)}</td><td>{percent(year.maxDrawdown)}</td></tr>)}</tbody></table></div><div className="quant-table-wrap"><table><caption>最近成交记录</caption><thead><tr><th>信号日</th><th>成交日</th><th>标的</th><th>方向</th><th>数量</th><th>价格</th><th>费用</th></tr></thead><tbody>{experimentDetail.result.trades.slice(-20).reverse().map((trade, index) => <tr key={`${trade.tradeDate}-${trade.instrumentCode}-${index}`}><td>{trade.signalDate}</td><td>{trade.tradeDate}</td><td>{trade.instrumentCode}</td><td>{trade.side}</td><td>{trade.quantity}</td><td>{trade.price.toFixed(2)}</td><td>{trade.fee.toFixed(2)}</td></tr>)}</tbody></table></div></section>}
         {latestPositions.length > 0 && <section className="quant-readout"><header><div><span>POSITION SNAPSHOT</span><h4>期末持仓 · {latestPositionDate}</h4></div><b>{latestPositions.length} 个标的</b></header><div className="quant-table-wrap"><table><caption>回测期末可复现持仓快照</caption><thead><tr><th>标的</th><th>数量</th><th>价格</th><th>市值</th><th>权重</th></tr></thead><tbody>{latestPositions.map(position => <tr key={position.instrumentCode}><td>{position.instrumentCode}</td><td>{position.quantity}</td><td>{position.price.toFixed(2)}</td><td>{position.marketValue.toFixed(2)}</td><td>{percent(position.weight)}</td></tr>)}</tbody></table></div></section>}
         <section className="quant-readout"><header><div><span>AGENT READOUT</span><h4>只解释结果，不替你下结论</h4></div><button type="button" className="quant-action" disabled={experimentDetail?.status !== 'SUCCEEDED' || busy === 'interpret'} onClick={interpret}>{busy === 'interpret' ? '正在归纳…' : '生成结果解读'}</button></header>{experimentDetail?.status === 'FAILED' ? <p className="quant-error">{experimentDetail.errorMessage}</p> : experimentDetail?.interpretation ? <pre>{JSON.stringify(JSON.parse(experimentDetail.interpretation), null, 2)}</pre> : <p>实验完成后，可让 Agent 从表现、风险与下一轮可验证实验三个角度生成结构化解读。</p>}</section>

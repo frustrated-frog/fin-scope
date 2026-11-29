@@ -27,26 +27,13 @@ function definition(overrides: Partial<ResearchFactorDefinition> = {}): Research
 test('lets a beginner find one factor and read the manual before running diagnostics', async () => {
   const user = userEvent.setup();
   const onAnalyze = vi.fn();
-  render(<FactorGuide
-    definitions={[
-      definition(),
-      definition({
-        identity: { namespace: 'capital', code: 'MAIN_FLOW_SHARE', version: '1.0.0' },
-        name: '主力流入强度', category: '资金行为', status: 'EXPLORATORY',
-        plainMeaning: '主力净流入占当日成交额的比例',
-        interpretationBoundary: '主力是供应商统计口径，不代表真实机构，也不是买卖信号'
-      })
-    ]}
-    selectedCode="EP"
-    onSelect={vi.fn()}
+  render(<FactorGuide factor={definition()}
     selectedDataset={{ id: 1, name: '学习样本', market: 'A_SHARE', dataKind: 'LEARNING_SAMPLE', status: 'READY' }}
     availableFactors={new Set(['EP'])}
     onAnalyze={onAnalyze}
   />);
 
-  expect(screen.getByRole('heading', { name: '盈利收益率' })).toBeInTheDocument();
-  expect(screen.getByText('它衡量什么')).toBeInTheDocument();
-  expect(screen.getByText(/最容易误读/)).toBeInTheDocument();
+  expect(screen.getByText('每一单位市值对应的会计盈利')).toBeInTheDocument();
   expect(screen.getByText(/不能证明真实市场有效性/)).toBeInTheDocument();
   expect(screen.getByText('1 / pe')).not.toBeVisible();
   await user.click(screen.getByText('公式、字段与版本'));
@@ -55,22 +42,6 @@ test('lets a beginner find one factor and read the manual before running diagnos
   await user.click(screen.getByRole('button', { name: '用当前数据集验证' }));
   expect(onAnalyze).toHaveBeenCalledWith('EP');
 
-  await user.type(screen.getByRole('searchbox', { name: '搜索因子' }), '主力');
-  expect(screen.getByRole('button', { name: /主力流入强度/ })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /盈利收益率/ })).not.toBeInTheDocument();
-});
-
-test('keeps the long factor directory focusable as its own scroll region', () => {
-  render(<FactorGuide
-    definitions={[definition()]}
-    selectedCode="EP"
-    onSelect={vi.fn()}
-    selectedDataset={{ id: 1, name: '学习样本', market: 'A_SHARE', dataKind: 'LEARNING_SAMPLE', status: 'READY' }}
-    availableFactors={new Set(['EP'])}
-    onAnalyze={vi.fn()}
-  />);
-
-  expect(screen.getByRole('navigation', { name: '可研究因子' })).toHaveAttribute('tabindex', '0');
 });
 
 test('blocks unsupported factors and explains a completed analysis before metrics', () => {
@@ -79,11 +50,10 @@ test('blocks unsupported factors and explains a completed analysis before metric
     sampleCount: 80, icMean: 0.05, icStd: 0.1, icIr: 0.5, positiveIcRatio: 0.65
   };
   const { rerender } = render(<FactorGuide
-    definitions={[definition({
+    factor={definition({
       identity: { namespace: 'capital', code: 'MAIN_FLOW_SHARE', version: '1.0.0' },
       name: '主力流入强度', category: '资金行为', status: 'EXPLORATORY'
-    })]}
-    selectedCode="MAIN_FLOW_SHARE" onSelect={vi.fn()}
+    })}
     selectedDataset={{ id: 2, name: '真实样本', market: 'A_SHARE', dataKind: 'REAL', status: 'READY' }}
     availableFactors={new Set()}
     onAnalyze={vi.fn()}
@@ -92,11 +62,10 @@ test('blocks unsupported factors and explains a completed analysis before metric
   expect(screen.getByText(/当前数据集没有可计算输入/)).toBeInTheDocument();
 
   rerender(<FactorGuide
-    definitions={[definition({
+    factor={definition({
       identity: { namespace: 'capital', code: 'MAIN_FLOW_SHARE', version: '1.0.0' },
       name: '主力流入强度', category: '资金行为', status: 'EXPLORATORY'
-    })]}
-    selectedCode="MAIN_FLOW_SHARE" onSelect={vi.fn()}
+    })}
     selectedDataset={{ id: 2, name: '真实样本', market: 'A_SHARE', dataKind: 'REAL', status: 'READY' }}
     availableFactors={new Set(['MAIN_FLOW_SHARE'])}
     analysis={analysis}
@@ -130,10 +99,11 @@ test('requires approval before the research agent runs and renders its auditable
     return apiResponse(plan, { status: 201 });
   }));
 
-  render(<FactorGuide definitions={[definition()]} selectedCode="EP" onSelect={vi.fn()}
+  render(<FactorGuide factor={definition()}
     selectedDataset={{ id: 1, name: '学习样本', market: 'A_SHARE', dataKind: 'LEARNING_SAMPLE', status: 'READY' }}
     availableFactors={new Set(['EP'])} onAnalyze={vi.fn()} />);
 
+  await user.click(screen.getByText('核对数据与历史研究记录'));
   await user.click(screen.getByRole('button', { name: '生成复核计划' }));
   expect(await screen.findByRole('button', { name: '批准并运行' })).toBeInTheDocument();
   expect(screen.getByText('0/4')).toBeInTheDocument();
@@ -158,10 +128,11 @@ test('survives an empty budget-exhausted finding and explains the stop', async (
     ? apiResponse({ ...plan, status: 'BUDGET_EXHAUSTED', findingJson: '{}', stopReason: 'TOOL_BUDGET_EXHAUSTED' })
     : apiResponse(plan, { status: 201 })));
 
-  render(<FactorGuide definitions={[definition()]} selectedCode="EP" onSelect={vi.fn()}
+  render(<FactorGuide factor={definition()}
     selectedDataset={{ id: 1, name: '研究样本', market: 'A_SHARE', dataKind: 'REAL', status: 'READY' }}
     availableFactors={new Set(['EP'])} onAnalyze={vi.fn()} />);
 
+  await user.click(screen.getByText('核对数据与历史研究记录'));
   await user.click(screen.getByRole('button', { name: '生成复核计划' }));
   await user.click(await screen.findByRole('button', { name: '批准并运行' }));
   expect(await screen.findByText(/预算耗尽.*TOOL_BUDGET_EXHAUSTED/)).toBeInTheDocument();
@@ -169,7 +140,7 @@ test('survives an empty budget-exhausted finding and explains the stop', async (
 
 test('explains multi-horizon, out-of-sample and cost evidence progressively', async () => {
   const user = userEvent.setup();
-  render(<FactorGuide definitions={[definition()]} selectedCode="EP" onSelect={vi.fn()}
+  render(<FactorGuide factor={definition()}
     selectedDataset={{ id: 2, name: '真实研究集', market: 'A_SHARE', dataKind: 'REAL', status: 'READY' }}
     availableFactors={new Set(['EP'])} onAnalyze={vi.fn()} analysis={{
       datasetId: 2, datasetFingerprint: 'fingerprint', factorCode: 'EP', sampleCount: 80,

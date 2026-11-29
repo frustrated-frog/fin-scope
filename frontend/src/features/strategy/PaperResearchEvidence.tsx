@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { FactorEvidenceChart, FactorLesson } from './FactorEvidenceChart';
 
 interface Horizon {
   observations: number; pairs: number; ic: number | null; rankIC: number | null;
@@ -22,12 +23,13 @@ const number = (value: number | null, percent = false) => value == null ? '—' 
 const horizonNames: Record<string,string> = { '5m':'5 分钟','30m':'30 分钟','1d':'1 日','3d':'3 日','5d':'5 日', tail_next_open:'尾盘 → 次日开盘', tail_next_close:'尾盘 → 次日收盘', intraday_first_sell:'盘中 → 次日首次可卖', next_day_mfe:'次日最高价', next_day_mae:'次日最低价' };
 const decisions = { FREEZE:'冻结', REVISE:'修订', STOP:'结束研究' };
 
-export function FactorStudy({ name, horizons, correlations }: {
-  name: string; horizons: Record<string,Horizon>; correlations: Record<string,number | null>;
+export function FactorStudy({ name, horizons, correlations, lessonPath }: {
+  name: string; horizons: Record<string,Horizon>; correlations: Record<string,number | null>; lessonPath?: (horizon:string)=>string;
 }) {
-  const [horizon,setHorizon] = useState('1d');
+  const [choice,setHorizon] = useState('1d');
+  const horizon = horizons[choice] ? choice : Object.keys(horizons)[0];
   const h = horizons[horizon];
-  if (!h) { return null; }
+  if (!h) { return <p>尚无分持有期的检验记录。</p>; }
   return <section className="paper-factor-study" aria-label={name + '的预测表现'}>
     <header><strong>{name}</strong><label>预测周期 <select aria-label={name + '的预测周期'} value={horizon} onChange={e => setHorizon(e.target.value)}>
       {Object.keys(horizons).map(k => <option key={k} value={k}>{horizonNames[k] ?? k}</option>)}</select></label></header>
@@ -37,7 +39,8 @@ export function FactorStudy({ name, horizons, correlations }: {
         '正 Rank IC 占比':number(h.positiveFraction,true), '日 Rank ICIR':number(h.dailyRankICIR),
         '近 20 日 Rank IC':number(h.recent20DayRankIC) }).map(([k,v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
     </dl>
-    <div className="paper-factor-groups">{h.groups.map((v,i) => <span key={i}>第 {i+1} 组 <b>{number(v,true)}</b></span>)}</div>
+    <FactorEvidenceChart values={h.groups}/>
+    {lessonPath && <FactorLesson key={lessonPath(horizon)} path={lessonPath(horizon)}/>}
     <small>从低分到高分分组 · 最高组减最低组 {number(h.spread,true)} · {h.pairs} 个标的观测</small>
     {h.upMarketRankIC !== undefined && <p>股票池过去一个交易日上涨时的 Rank IC 为 {number(h.upMarketRankIC)}，下跌时为 {number(h.downMarketRankIC ?? null)}。</p>}
     {h.partialRankIC && Object.keys(h.partialRankIC).length > 0 && <p>控制另一因子后的偏秩相关 · {Object.entries(h.partialRankIC).map(([k,v]) => k+' '+number(v)).join(' / ')}</p>}

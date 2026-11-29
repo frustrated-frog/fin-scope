@@ -13,6 +13,7 @@ import './PaperLab.css';
 
 export interface PaperSeed {
   classic?: Family;
+  signalStudy?: boolean;
   hypothesis: string;
   factorCode?: string;
 }
@@ -73,6 +74,9 @@ interface Book {
   last?: string;
 }
 export interface PaperVersion {
+  modelFeatures?:string[];
+  modelFormulas?:Record<string,{formula:string;reason:string}>;
+  modelWeights?:number[];
   comparisonId?: number | null;
   created?: string;
   id: number;
@@ -453,8 +457,7 @@ export function usePaperCatalog() {
 
 type PaperCatalog = ReturnType<typeof usePaperCatalog>;
 
-export function PaperLibrary({ factors, onOpen, catalog }: {
-  factors?: boolean;
+export function PaperLibrary({ onOpen, catalog }: {
   onOpen: (id: number) => void;
   catalog: PaperCatalog;
 }) {
@@ -462,8 +465,8 @@ export function PaperLibrary({ factors, onOpen, catalog }: {
   return (
     <details className="paper-library">
       <summary>
-        <span className="research-library-title">{factors ? '策略附带的因子说明' : 'AI 盘中策略库'}
-          <small>{factors ? '查看每项因子的计算窗口与权重' : '查看已回测的盘中规则与研究假设'}</small></span>
+        <span className="research-library-title">AI 盘中策略库
+          <small>查看已回测的盘中规则与研究假设</small></span>
         <span className="research-library-count">{catalog.loading || error ? '—' : rows.length} 个版本</span>
       </summary>
       {error && <p role="alert">{error}</p>}
@@ -474,19 +477,7 @@ export function PaperLibrary({ factors, onOpen, catalog }: {
         <button type="button" key={v.id} onClick={() => onOpen(v.id)}>
           <strong>{v.spec.rule.name}</strong>
           <span>
-            {factors
-              ? v.spec.rule.kind === 'python' ? v.spec.rule.factor : v.spec.rule.terms
-                  .map(
-                    (t) =>
-                      t.weight +
-                      ' × ' +
-                      features[t.feature] +
-                      '(' +
-                      t.window +
-                      ')',
-                  )
-                  .join(' + ')
-              : v.spec.rule.hypothesis}
+            {v.spec.rule.hypothesis}
           </span>
           <b>查看实验 ↗</b>
         </button>
@@ -495,8 +486,9 @@ export function PaperLibrary({ factors, onOpen, catalog }: {
   );
 }
 
-export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总览', onAnalysisChange, onAnalysisResult, onChooseAccount, comparison, catalog, accountsOnly = false,
+export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总览', onAnalysisChange, onFactors, onAnalysisResult, onChooseAccount, comparison, catalog, accountsOnly = false,
   onAccount, onExperiment, onCompare, onBrowse }: {
+  onFactors?: (id:number)=>void;
   seed?: PaperSeed;
   initialId?: number;
   initialDay?: string;
@@ -529,7 +521,7 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
     ...(originalRecipe ?? {...defaultRecipe, family:seed?.classic ?? defaultRecipe.family})});
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
-  const [autoStart, setAutoStart] = useState(!seed?.classic && !originalRecipe);
+  const [autoStart, setAutoStart] = useState(!seed?.classic && !originalRecipe && !seed?.signalStudy);
   const submission = useRef<{ body: string; token: string }>();
   const parent = comparison;
   const [engine, setEngine] = useState(originalRecipe || seed?.classic ? 'classic' : comparison && comparison.spec.rule.kind !== 'python' ? 'luna' : 'codex');
@@ -768,6 +760,7 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
                     <h4>{spec.rule.name}</h4>
                   </div>
                   {accountsOnly && <button className="quant-action" onClick={() => onExperiment(active.id)}>查看原实验</button>}
+                  {!accountsOnly && onFactors && <button className="quant-action" onClick={()=>onFactors(active.id)}>查看本实验因子</button>}
                   {!accountsOnly && active.started && <button className="quant-action" onClick={() => onAccount(active.id)}>查看模拟账户</button>}
                   {!active.started && (
                     <button
