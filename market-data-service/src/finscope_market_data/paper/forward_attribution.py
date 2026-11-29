@@ -1,5 +1,6 @@
 """Observed P&L bridge for a paper account, with optional archived position marks."""
 from collections import defaultdict
+from math import isfinite
 from .engine import money
 
 
@@ -15,6 +16,13 @@ def historical_point(point, book):
         sample.update(cash=book["cash"], stale=point.get("stale", []))
         record_marks(book, sample)
     return sample
+
+
+def has_execution_terms(fill):
+    price, quantity = fill.get("price"), fill.get("quantity")
+    return (bool(fill.get("code")) and fill.get("side") in ("BUY", "SELL")
+            and isinstance(price, (float, int)) and isfinite(price) and price > 0
+            and isinstance(quantity, int) and quantity > 0)
 
 
 def summarize(points, prior, capital, net, fees):
@@ -35,6 +43,8 @@ def summarize(points, prior, capital, net, fees):
         for event in point["events"]:
             if event["action"] != "成交":
                 continue
+            if not has_execution_terms(event):
+                return result
             code = event["code"]
             gross = money(event["quantity"] * event["price"])
             trading[code] += gross if event["side"] == "SELL" else -gross

@@ -145,6 +145,8 @@ def test_historical_marks_reconcile_and_identify_carried_price(lab, monkeypatch)
     )
     series["closes"]["2026-11-17"]["equity"] += 1
     assert basket.historical_holdings(lab, series, "2026-11-17") is None
+    fill["side"] = "SELL"
+    assert basket.historical_holdings(lab, series, "2026-11-17") is None
 
 
 def test_factor_risk_uses_closing_nav_and_distinguishes_ledgers_and_fixed_units(lab):

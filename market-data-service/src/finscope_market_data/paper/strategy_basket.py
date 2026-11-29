@@ -20,6 +20,7 @@ from finscope_market_data.forecast.trading_calendar import (
 from . import account_risk
 from .actions import apply_entitlements
 from .engine import money, new_book, settle_fill
+from .forward_attribution import has_execution_terms
 
 
 class Sleeve(BaseModel):
@@ -84,7 +85,7 @@ def historical_fills(history):
     if trades is None or history.get("fees") is None:
         return None
     fills = [e for e in trades if e["action"] == "成交"]
-    if len(fills) != history.get("fills") or any(e.get("fee") is None for e in fills):
+    if len(fills) != history.get("fills") or any(e.get("fee") is None or not e.get("at") for e in fills):
         return None
     return fills if abs(sum(e["fee"] for e in fills) - history["fees"]) < .011 else None
 
@@ -181,7 +182,7 @@ def historical_marks(lab, series, days):
     for fill in series["fills"]:
         at = fill["at"]
         if at[:10] <= days[-1]:
-            by_day[at[:10]].append((at, 1, fill["code"], fill))
+            by_day[at[:10]].append((at, 1, fill.get("code"), fill))
     book = new_book(series["capital"])
     selected, prices, marks = set(days), {}, {}
     for day in sorted(by_day.keys() | quotes.keys() | selected):
@@ -190,6 +191,12 @@ def historical_marks(lab, series, days):
             if kind == 0:
                 apply_entitlements(book, code, payload)
             else:
+                if not has_execution_terms(payload):
+                    return marks
+                if payload["side"] == "SELL":
+                    lots = book["positions"].get(code, {}).get("lots", [])
+                    if payload["quantity"] > sum(quantity for _, quantity in lots):
+                        return marks
                 book["anchors"][code] = 1
                 settle_fill(book, code, payload["side"], day, payload["quantity"],
                             money(payload["price"] * payload["quantity"]), payload["fee"])

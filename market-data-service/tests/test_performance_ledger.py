@@ -64,6 +64,16 @@ def test_index_gaps_and_duplicate_prices_do_not_fabricate_daily_or_period_excess
     assert r["market"] is None and r["gap"] is None and r["net"] == 16
 
 
+def test_fee_only_trade_preserves_interval_and_fee_without_stock_attribution(books):
+    lab, _ = books
+    with lab.db() as db:
+        db.execute("""UPDATE paper_version SET history=json_remove(history,'$.trades[0].price')""")
+    r = ledger.analyze(lab, 1, "HISTORY")
+    assert (r["net"], r["fees"], r["gap"]) == (16, 5, 136)
+    assert r["rows"][0]["stocks"] is None and r["rows"][0]["residual"] is None
+    assert r["rows"][1]["stocks"][0]["net"] == 7
+
+
 def test_missing_mark_fees_or_close_is_explicit(books):
     lab, _ = books
     with lab.db() as db:
