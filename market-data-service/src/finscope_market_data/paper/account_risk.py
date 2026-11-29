@@ -10,7 +10,7 @@ import numpy as np
 from finscope_market_data.financial_statistics import BENCHMARK, daily_sample
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.portfolio_statistics import TRADING_YEAR, PortfolioMoments, common_return_days
-from finscope_market_data.risk_factors import factor_report, market_factor
+from finscope_market_data.risk_factors import factor_report, market_factor, regress_intervals
 from .engine import SHANGHAI, money
 
 
@@ -100,22 +100,28 @@ def history(store, symbol, start, end, window):
     return daily_sample(bars, start, end, symbol=symbol)[0]
 
 
-def factor_risk(rows, samples, benchmark, cutoff):
+def factor_risk(rows, samples, benchmark, cutoff=None):
     common = common_return_days(*samples)
     weights = np.array([r["weight"] for r in rows])
     matrix = np.array([[s[d][1] for s in samples] for d in common]).reshape(-1, len(samples))
     portfolio = matrix @ weights
     subject = {d: (samples[0][d][0], value) for d, value in zip(common, portfolio)}
-    model = factor_report(subject, [market_factor(benchmark)], cutoff)
-    decomposition = model["risk"] or {}
+    if cutoff is None:
+        # Accept pre-aligned research series whose interval identifiers can be ordinals.
+        model = regress_intervals(subject, [benchmark], ["RAW_RETURN"], 0., minimum=20)
+        decomposition = model["risk"] or {}
+        beta = decomposition.get("betas", [None])[0]
+    else:
+        model = factor_report(subject, [market_factor(benchmark)], cutoff)
+        decomposition = model["risk"] or {}
+        beta = model["factors"][0]["beta"]
     result = dict(
         days=len(common),
         first=str(common[0]) if common else None,
         last=str(common[-1]) if common else None,
         marketDays=model["n"],
-        factorModel=model,
         annualVol=None,
-        beta=model["factors"][0]["beta"],
+        beta=beta,
         systematicShare=decomposition.get("rSquared"),
         residualShare=decomposition.get("residualShare"),
         var95=None,
@@ -123,6 +129,8 @@ def factor_risk(rows, samples, benchmark, cutoff):
         worst=None,
         strongestPair=None,
     )
+    if cutoff is not None:
+        result["factorModel"] = model
     for row, series in zip(rows, samples):
         row["days"] = len(series)
     if len(common) < 20:

@@ -72,6 +72,21 @@ def fit_excess_returns(y, x):
     )
 
 
+def regress_intervals(subject, samples, bases, annual_rf, minimum):
+    """Fit returns that have already passed the caller's availability checks."""
+    days = common_return_days(subject, *samples)
+    required = max(minimum, len(samples) + 2)
+    result = dict(state="INSUFFICIENT_DATA", minimum=required, subjectDays=len(subject), n=len(days),
+                  first=str(subject[days[0]][0]) if days else None, last=str(days[-1]) if days else None, risk=None)
+    if len(days) >= required:
+        rf = expm1(log1p(annual_rf) / TRADING_YEAR)
+        x = np.array([[s[d][1] for s in samples] for d in days], dtype=float)
+        x -= [rf if basis == "RAW_RETURN" else 0. for basis in bases]
+        y = np.array([subject[d][1] - rf for d in days])
+        result["state"], result["risk"] = fit_excess_returns(y, x)
+    return result
+
+
 def factor_report(asset, factors, cutoff, annual_rf=0., minimum=20):
     if not factors or len({f.key for f in factors}) != len(factors):
         raise ValueError("模型需要一组标识唯一的日频风险因子")
@@ -90,21 +105,10 @@ def factor_report(asset, factors, cutoff, annual_rf=0., minimum=20):
         columns.append(dict(key=factor.key, name=factor.name, source=factor.source, version=factor.version,
                             basis=factor.basis, frequency="DAILY", matched=len(common_return_days(subject, sample)),
                             beta=None, varianceShare=None))
-    days = common_return_days(subject, *samples)
-    required = max(minimum, len(factors) + 2)
-    report = dict(state="INSUFFICIENT_DATA", modelVersion="daily-ols-v1", asOf=cutoff.isoformat(),
-                  annualRiskFree=annual_rf, factors=columns, minimum=required, subjectDays=len(subject),
-                  n=len(days), first=str(subject[days[0]][0]) if days else None, last=str(days[-1]) if days else None,
-                  risk=None)
-    if len(days) < required:
-        return report
-    rf = expm1(log1p(annual_rf) / TRADING_YEAR)
-    x = np.array([[s[d][1] for s in samples] for d in days], dtype=float)
-    x -= [rf if f.basis == "RAW_RETURN" else 0. for f in factors]
-    y = np.array([subject[d][1] - rf for d in days])
-    report["state"], risk = fit_excess_returns(y, x)
+    report = regress_intervals(subject, samples, [f.basis for f in factors], annual_rf, minimum)
+    report.update(modelVersion="daily-ols-v1", asOf=cutoff.isoformat(), annualRiskFree=annual_rf, factors=columns)
+    risk = report["risk"]
     if risk is not None:
         for column, beta, share in zip(columns, risk.pop("betas"), risk.pop("varianceShares")):
             column.update(beta=beta, varianceShare=share)
-        report["risk"] = risk
     return report

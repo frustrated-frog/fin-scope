@@ -10,7 +10,7 @@ from .forecast.trading_calendar import consecutive_observed_sessions
 from .models import DataCapability, StockSymbol
 from .portfolio_statistics import TRADING_YEAR, PortfolioMoments, common_return_days
 
-from .risk_factors import BENCHMARK, SHANGHAI, close_cutoff, factor_report, market_factor
+from .risk_factors import BENCHMARK, SHANGHAI, close_cutoff, factor_report, market_factor, regress_intervals
 
 
 class StatisticsQuery(BaseModel):
@@ -110,14 +110,9 @@ def distribution(series):
 
 
 def regression(asset, market, annual_rf):
-    end = max(asset, default=date.today())
-    report = factor_report(asset, [market_factor(market)], close_cutoff(end), annual_rf, minimum=3)
-    return pricing_summary(report)
-
-
-def pricing_summary(report):
+    report = regress_intervals(asset, [market], ["RAW_RETURN"], annual_rf, minimum=3)
     risk = report["risk"] or {}
-    return dict(n=report["n"], beta=report["factors"][0]["beta"],
+    return dict(n=report["n"], beta=risk.get("betas", [None])[0],
                 annualAlpha=risk.get("annualAlpha"), rSquared=risk.get("rSquared"))
 
 
@@ -175,9 +170,15 @@ def analyze(store, query):
     for name,sign in (("上涨",1),("下跌",-1),("持平",0)):
         values = [left[d][1] for d in common if np.sign(market[d][1]) == sign]
         regimes.append(dict(label=name,n=len(values),mean=float(np.mean(values)) if values else None))
-    model = factor_report(left, [market_factor(market, sources[BENCHMARK]["provider"])], close_cutoff(end), query.annualRiskFree)
+    market_series = market_factor(market, sources[BENCHMARK]["provider"])
+    cutoff = close_cutoff(end)
+    model = factor_report(left, [market_series], cutoff, query.annualRiskFree)
     # Preserve the original three-observation CAPM contract for existing consumers.
-    pricing = regression(left, market, query.annualRiskFree) if 3 <= model["n"] < model["minimum"] else pricing_summary(model)
+    legacy = (factor_report(left, [market_series], cutoff, query.annualRiskFree, minimum=3)
+              if 3 <= model["n"] < model["minimum"] else model)
+    risk = legacy["risk"] or {}
+    pricing = dict(n=legacy["n"], beta=legacy["factors"][0]["beta"],
+                   annualAlpha=risk.get("annualAlpha"), rSquared=risk.get("rSquared"))
     return dict(start=str(start), end=str(end), benchmark=BENCHMARK, sources=sources, distribution=distribution(left),
                 pair=pair_analysis(left,right,query.window), pricing=pricing, factorModel=model,
                 regimes=regimes, daily=[dict(day=str(d),prior=str(p),value=v) for d,(p,v) in left.items()])
