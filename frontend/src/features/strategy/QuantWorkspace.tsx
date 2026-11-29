@@ -16,7 +16,6 @@ import { ResearchMap } from './ResearchMap';
 import { ResearchHeader } from './ResearchHeader';
 import { FactorGuide } from './FactorGuide';
 import { ResearchDatasetWizard } from './ResearchDatasetWizard';
-import { StrategyCatalogPanel } from './StrategyCatalogPanel';
 import { SingleStockForecastPanel } from './SingleStockForecastPanel';
 import { StockDiscoveryPanel } from './StockDiscoveryPanel';
 import { OvernightStrategyPanel } from './OvernightStrategyPanel';
@@ -385,8 +384,6 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
 
     {pane === 'catalog' && <ClassicLibrary onChoose={classic => openPaper({hypothesis:'',classic})}/>}
     {pane === 'catalog' && <PaperLibrary catalog={paperCatalog} onOpen={showPaperVersion} />}
-    {pane === 'catalog' && <StrategyCatalogPanel factorCodes={researchFactors.map(f => f.identity.code)}
-      onFactor={code => { setSelectedFactorCode(code); setPane('factors'); }} onPaper={openPaper} datasets={datasets} addToast={addToast} />}
 
     {pane === 'laboratory' && <div className="quant-lab-grid">
       <aside className="quant-dataset-panel quant-panel"><div className="quant-panel-title"><span>01 / DATASET</span><h4>研究样本</h4></div>

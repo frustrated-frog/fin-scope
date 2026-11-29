@@ -15,7 +15,6 @@ export interface PaperSeed {
   classic?: Family;
   hypothesis: string;
   factorCode?: string;
-  academyVersionId?: number;
 }
 interface Term {
   feature: string;
@@ -579,7 +578,7 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
       const coding = engine !== 'luna';
       const body = JSON.stringify(engine === 'classic' ? {recipe, question:hypothesis.trim() || undefined, reference:parent?.id, autoStart, capital:Number(capital),
         startDate:startDate || undefined, endDate:endDate || undefined} : engine === 'ridge' ? { autoStart, capital: Number(capital) } : { hypothesis, autoStart, capital: Number(capital), pool: parent ? undefined : pool, parent: parent?.id,
-        academyVersionId: seed?.academyVersionId, factorCode: seed?.factorCode });
+        factorCode: seed?.factorCode });
       const key = engine + body + autoIterate;
       if (coding && submission.current?.body !== key) {
         submission.current = {body: key, token: crypto.randomUUID()};
@@ -675,8 +674,8 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
           <label>研究方式
             <select aria-label="策略引擎" value={engine} disabled={!!parent || busy || seed?.factorCode?.startsWith('paper:')} onChange={e => {setEngine(e.target.value); if (e.target.value === 'classic') {setAutoStart(false);} }}>
               <option value="codex">自由编写策略 · Codex Python</option><option value="luna">验证因子规则 · Luna</option>
-              {(originalRecipe || (!parent && !seed?.academyVersionId && !seed?.factorCode)) && <option value="classic">组合策略组件 · 可视化构建</option>}
-              {!parent && !seed?.academyVersionId && !seed?.factorCode && <option value="ridge">对照因子权重 · Ridge 与等权</option>}
+              {(originalRecipe || (!parent && !seed?.factorCode)) && <option value="classic">组合策略组件 · 可视化构建</option>}
+              {!parent && !seed?.factorCode && <option value="ridge">对照因子权重 · Ridge 与等权</option>}
             </select>
           </label>
           {engine === 'classic' && <label>本次研究问题（选填）<textarea rows={2} maxLength={2000} value={hypothesis}
