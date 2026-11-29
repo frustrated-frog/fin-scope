@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from finscope_market_data.models import DataCapability, MinutePriceBar, StockSymbol
 from . import classic_study, classic_universe, learning, performance
 from .. import financial_statistics
-from . import account_risk, autonomous_quant, capital_policy, capital_study, parameter_grid, walk_forward
+from . import account_risk, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
 from .classic_recipe import ClassicRequest
 from .tail_experiment import RidgeRequest
 from .timeframes import ForwardFeatures
@@ -82,6 +82,8 @@ class PaperLab:
               CREATE TABLE IF NOT EXISTS paper_account (
                 id INTEGER PRIMARY KEY REFERENCES paper_version(id), started TEXT NOT NULL,
                 book TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS paper_strategy_basket (
+                id INTEGER PRIMARY KEY, definition TEXT NOT NULL UNIQUE);
               CREATE TABLE IF NOT EXISTS paper_run_interval (
                 id INTEGER NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL, PRIMARY KEY(id,started));
               CREATE TABLE IF NOT EXISTS paper_review (
@@ -626,6 +628,18 @@ class PaperLab:
             if window not in (20, 60, 120):
                 raise HTTPException(422, "风险窗口应为 20、60 或 120 个交易日")
             return account_risk.analyze(self, version, day, window)
+
+        @router.get("/versions/strategy-baskets")
+        def basket_sources():
+            return strategy_basket.catalog(self)
+
+        @router.post("/versions/strategy-baskets/save")
+        def save_basket(query: strategy_basket.Basket):
+            return strategy_basket.save(self, query)
+
+        @router.post("/versions/strategy-baskets")
+        def observe_basket(query: strategy_basket.Basket):
+            return strategy_basket.analyze(self, query)
 
         @router.get("/versions/capital-studies")
         def capital_catalog():
