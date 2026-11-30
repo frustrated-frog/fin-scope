@@ -1,3 +1,4 @@
+import type { RuleDecision, DecisionTracking } from './AllocationReview';
 import { InvestmentSignals, type JournalEntry, type SignalOutcome, type SignalStudy, type InvestmentPoint } from './InvestmentSignals';
 import { ExecutionSession } from './ExecutionSession';
 import { ForwardPerformanceLedger, PerformanceLedger } from './PerformanceLedger';
@@ -110,6 +111,8 @@ interface Decision {
   signalReason?: string;
 }
 export interface PaperPoint extends Tick, InvestmentPoint {
+  ruleDecision?:RuleDecision;
+  allocationReplay?:DecisionTracking;
   positionValues?:Record<string,number>;
   receivable?:number;
   rebalance?:RebalancePlan;
@@ -755,10 +758,8 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                 </div>}
                 {!accountsOnly && <p>{spec.rule.hypothesis}</p>}
                 {classic && <ResearchBasis recipe={classic}/>}
-                {accountsOnly && detail?.alphaResearch && <InvestmentSignals key={'signals-'+active.id} study={detail.alphaResearch} entries={detail.investmentJournal ?? []}
-                  outcomes={detail.signalOutcomes} point={detail.points[detail.points.length-1]} name={stockName}/>}
                 {accountsOnly && classic && researchFamily(classic.family) && detail && !detail.points.length &&
-                  <p className="classic-ai-pending">等待首个盘中观察。{classic.rebalance === 'DAILY' ? '10:15、14:45' : '调仓日 14:45'} 评估仓位，获准的目标进入五分钟模拟撮合。</p>}
+                  <p className="classic-ai-pending">等待首个盘中观察。09:35 读取上一交易日已收盘的日线。{classic.rebalance === 'DAILY' ? '10:15、14:45' : '调仓日 14:45'} 评估仓位，比较维持原仓、部分调仓和目标调仓。盘中每五分钟检查风控与模拟成交。</p>}
                 {classic && spec.origin && spec.origin!==spec.rule.name && <p>本次研究问题 · {spec.origin}</p>}
                 {accountsOnly && book && detail && <>
                   <ExecutionSession key={active.id+':'+detail.day} day={detail.day} days={detail.days} points={detail.points}
@@ -771,6 +772,8 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                         target.scrollIntoView({block:'center'});
                       }
                     }}/>
+                {accountsOnly && detail?.alphaResearch && <InvestmentSignals key={'signals-'+active.id} study={detail.alphaResearch} entries={detail.investmentJournal ?? []}
+                  outcomes={detail.signalOutcomes} point={detail.points[detail.points.length-1]} name={stockName}/>}
                   <details><summary>最新持仓配置与累计绩效　{book.last?.slice(0,16).replace('T',' ')}</summary>
                     <PortfolioOverview book={book} capital={spec.capital} daily={detail.daily} performance={detail.forwardPerformance} name={stockName}/>
                   </details>

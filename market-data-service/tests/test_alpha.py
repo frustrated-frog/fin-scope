@@ -166,3 +166,22 @@ def test_alternatives_are_sized_from_actual_shares_and_cash_after_t1_and_fees():
     later = at.replace(hour=14, minute=45)
     assert allocation_options.remaining_return(sig, 10.5, {"B":10.}, later) == 0
     assert allocation_options.remaining_return(sig, 10.5, {}, later) is None
+
+
+def test_replay_links_following_session_and_excludes_other_plans():
+    import json
+    import sqlite3
+    from finscope_market_data.paper import allocation_replay
+    from finscope_market_data.paper.classic_recipe import Recipe
+    stamp = "2026-11-25T14:45:00+08:00"
+    later = "2026-11-26T09:35:00+08:00"
+    point = dict(at=stamp, selection=dict(ai=dict(evidence=dict(alternatives=[{"key":"HOLD"}]))))
+    fill = dict(action="成交", code="A", side="BUY", quantity=100, fee=5, reason="模拟成交", planAt=stamp)
+    with sqlite3.connect(":memory:") as db:
+        db.execute("CREATE TABLE paper_point(id,at,point)")
+        db.execute("INSERT INTO paper_point VALUES (17,?,?)",
+                   (later,json.dumps(dict(events=[fill,dict(fill,planAt=later)],ruleEvents=[dict(fill,quantity=200)]))))
+        allocation_replay.attach(db,17,[point],Recipe(family="AI_TREND",period="1d"))
+    replay = point["allocationReplay"]
+    assert replay["through"] == later and replay["ai"]["A"]["fee"] == 5
+    assert replay["ai"]["A"]["filled"] == 100 and replay["rule"]["A"]["filled"] == 200

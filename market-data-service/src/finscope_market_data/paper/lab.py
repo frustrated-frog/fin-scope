@@ -16,7 +16,7 @@ from finscope_market_data.models import DataCapability, MinutePriceBar, StockSym
 from . import classic_study, classic_universe, learning, performance
 from .. import financial_statistics
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
-from . import alpha, alpha_outcomes, investment_budget, investment_journal
+from . import allocation_replay, alpha, alpha_outcomes, investment_budget, investment_journal
 from .alpha import FrozenAlpha
 from .classic_components import RESEARCH_FAMILIES, selection_clock
 from .live_allocation import LiveAllocation
@@ -333,6 +333,9 @@ class PaperLab:
             points = [json.loads(r[0]) for r in db.execute(
                 "SELECT point FROM paper_point WHERE id=? AND at>=? AND at<? ORDER BY at LIMIT 256",
                 (version, selected, selected+"Z"))]
+            recipe = getattr(spec.rule, "recipe", None)
+            if recipe and recipe.family in RESEARCH_FAMILIES:
+                allocation_replay.attach(db, version, points, recipe)
             closes = [json.loads(r[0]) for r in db.execute("""
                 SELECT p.point FROM paper_point p JOIN
                 (SELECT max(at) AS at FROM paper_point WHERE id=? GROUP BY substr(at,1,10)
@@ -369,7 +372,6 @@ class PaperLab:
             codes.update(e["code"] for e in point.get("events", []))
         if account:
             codes.update(json.loads(account["book"]).get("positions", {}))
-        recipe = getattr(spec.rule, "recipe", None)
         study = self.alpha.for_version(version) if recipe and recipe.family in RESEARCH_FAMILIES else None
         codes.update(r["code"] for r in journal)
         return dict(alphaResearch=study, investmentJournal=journal, signalOutcomes=maturities, stockNames=self.name_lookup(codes) if self.name_lookup else {},
@@ -537,7 +539,7 @@ class PaperLab:
                                 runtime = capital_policy.ManagedSelection(runtime, policy.method, policy.leg, policy.fixed, market)
                             if recipe.family in RESEARCH_FAMILIES:
                                 runtime = LiveAllocation(runtime, recipe, self.decision_url,
-                                                         study=self.alpha.for_version(row["id"]), rule_only=rule_only, clock=stamp)
+                                                         use_daily_signals=True, rule_only=rule_only, clock=stamp)
                             return classic_study.step(ledger, history, entry, end, seen, spec.capital, runtime, stamp, execution=execution)
                     return classic_study.step(ledger, history, entry, end, seen, spec.capital, decision_clock=stamp, execution=execution)
 
@@ -567,7 +569,7 @@ class PaperLab:
                                         if order["code"] == event["code"] and order["planAt"] == event["planAt"]:
                                             order["available"] = announced
                         if reference.get("selection", {}).get("option"):
-                            tick["ruleDecision"] = {k:reference["selection"][k] for k in ("option","targetShares","targets","optionReason")}
+                            tick["ruleDecision"] = {k:reference["selection"][k] for k in ("option","targetShares","targets","optionReason","optionEconomics")}
                         if reference["events"]:
                             tick["ruleEvents"] = reference["events"]
                         tick["ruleComparison"] = dict(equity=reference["equity"], fees=shadow["fees"], fills=shadow["fills"],

@@ -1,3 +1,4 @@
+import { AllocationReview } from './AllocationReview';
 import { useState } from 'react';
 import { amount, pct } from './deskPerformance';
 import { PlanReport } from './ExecutionReport';
@@ -56,7 +57,9 @@ export function ExecutionSession({
     peak = Math.max(peak, p.equity);
     return peak > 0 ? p.equity / peak - 1 : null;
   });
-  const latestAI = points.slice(0,i+1).reverse().find(p => p.selection?.ai)?.selection;
+  const decisionPoint = points.slice(0,i+1).reverse().find(p => p.selection?.ai);
+  const latestAI = decisionPoint?.selection;
+  const decisionTimes = points.filter(p=>p.selection?.ai?.evidence.alternatives);
   const all = points.flatMap((p) => (p.events ?? []).map((e) => ({ ...e, at: p.at })));
   const lines =
     chart === '权益'
@@ -119,6 +122,10 @@ export function ExecutionSession({
           ))}
         </dl>
       )}
+      {decisionTimes.length > 0 && <div className="qt-controls"><h5>仓位决策复盘</h5>
+        <div className="qt-toggle">{decisionTimes.map(p=><button key={p.at} aria-pressed={decisionPoint?.at===p.at}
+          onClick={()=>setPicked(p.at)}>{p.at.slice(11,16)}</button>)}</div></div>}
+      {decisionPoint && <AllocationReview point={decisionPoint} name={name}/>}
       {point && values[i] == null && (
         <small className="qt-caption">该时点缺少可对平的逐股估值，股票市值与仓位暂缺。</small>
       )}
@@ -159,7 +166,7 @@ export function ExecutionSession({
               <p className="qt-note">
                 {point.reason?.replace(/\b\d{6}(?:\.(?:SH|SZ|BJ))?\b/g, (c) => name(c.slice(0, 6)))}
               </p>
-              {latestAI && <AllocationReadout selection={latestAI} name={name}/>}
+              {latestAI && !latestAI.ai?.evidence.alternatives && <AllocationReadout selection={latestAI} name={name}/>}
               {point.selection && !point.selection.ai && !point.selection.skipped && (
                 <p className="qt-note">
                   目标权重　

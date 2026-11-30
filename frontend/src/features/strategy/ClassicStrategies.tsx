@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { AllocationSource, OptionKey } from './AllocationReview';
 import { PlanReport, type ExecutionCosts, type RebalancePlan, type Performance } from './ExecutionReport';
 import './ClassicStrategies.css';
 
@@ -52,12 +53,13 @@ export function ResearchBasis({recipe}: {recipe: ClassicRecipe}) {
 }
 
 interface AllocationAudit {
+  option?:OptionKey; modelReason?:string;
   proposed?: Record<string,number>; comparison?:{gain:number|null;cost:number;net:number|null;reason:string|null};
   model?: string; stance:'ALLOCATE'|'WAIT'|'UNAVAILABLE'; reason:string; answeredAt:string;
   ceilings: Record<string,number>; items?: {code:string; percentOfCeiling:number; reason:string}[];
-  evidence:{cash:number; equity:number; candidates: Record<string,{price:number; score:number|null; dailyMomentum:number|null; annualVol:number|null}>};
+  evidence:AllocationSource & {cash:number; equity:number; candidates: Record<string,{price:number|null; score:number|null; dailyMomentum:number|null; annualVol:number|null}>};
 }
-export interface Selection {ai?: AllocationAudit;at: string; knownAt: string; base: string[]; candidates: string[]; targets: Record<string, number>; skipped?: string;
+export interface Selection {option?:OptionKey;targetShares?:Record<string,number>;ai?: AllocationAudit;at: string; knownAt: string; base: string[]; candidates: string[]; targets: Record<string, number>; skipped?: string;
   capital?:{marketDay:string|null; method:string;target:number|null;ceiling:number};
   risk?:{days?:number; through?:string; annualVol?:number; scale?:number; contributions?:Record<string,number>; strongestPair?:{left:string;right:string;correlation:number}}}
 export interface ClassicTrade {signalReason?: string; at: string; available: string; code: string; action: string; side: string; quantity?: number; price?: number; fee?: number; reason: string}
@@ -137,7 +139,7 @@ export function AllocationReadout({selection:s, name}:{selection:Selection; name
   return <section className="classic-ai-readout">
     <header><strong>AI 仓位决策</strong><time>{s.at.slice(11,16)} 行情</time><b>{({ALLOCATE:'调整目标',WAIT:'继续观察',UNAVAILABLE:'决策不可用'})[ai.stance]}</b></header>
     <p>{names(ai.reason)}</p>
-    {Object.keys(ai.ceilings).length > 0 && <table aria-label="AI 仓位分配"><thead><tr><th>股票</th><th>规则上限</th>{ai.proposed && <th>AI 提议</th>}<th>{ai.proposed?'审核后目标':'AI 目标'}</th><th>判断依据</th></tr></thead>
+    {!ai.evidence.alternatives && Object.keys(ai.ceilings).length > 0 && <table aria-label="AI 仓位分配"><thead><tr><th>股票</th><th>规则上限</th>{ai.proposed && <th>AI 提议</th>}<th>{ai.proposed?'审核后目标':'AI 目标'}</th><th>判断依据</th></tr></thead>
       <tbody>{Object.entries(ai.ceilings).map(([code,cap])=><tr key={code}><th>{name(code)}</th><td>{percent(cap)}</td>
         {ai.proposed && <td>{percent(ai.proposed[code] ?? 0)}</td>}
         <td>{picked.has(code) ? percent(s.targets[code] ?? 0) : '—'}</td><td>{names(picked.get(code)?.reason ?? '暂停加仓')}</td></tr>)}</tbody></table>}
@@ -146,7 +148,7 @@ export function AllocationReadout({selection:s, name}:{selection:Selection; name
     <details><summary>查看决策时的行情和资金</summary>
       <p>现金 ¥ {ai.evidence.cash.toLocaleString()} · 权益 ¥ {ai.evidence.equity.toLocaleString()}</p>
       <table><thead><tr><th>观察股票</th><th>现价</th><th>窗口涨幅</th><th>年化波动率</th></tr></thead><tbody>
-        {Object.entries(ai.evidence.candidates).map(([c,v])=><tr key={c}><th>{name(c)}</th><td>{v.price.toFixed(2)}</td><td>{v.dailyMomentum==null?'—':percent(v.dailyMomentum)}</td><td>{v.annualVol==null?'—':percent(v.annualVol)}</td></tr>)}</tbody></table></details>
+        {Object.entries(ai.evidence.candidates).map(([c,v])=><tr key={c}><th>{name(c)}</th><td>{v.price?.toFixed(2) ?? '—'}</td><td>{v.dailyMomentum==null?'—':percent(v.dailyMomentum)}</td><td>{v.annualVol==null?'—':percent(v.annualVol)}</td></tr>)}</tbody></table></details>
     <small>{ai.model ?? '未取得有效模型答复'} · 处理完成 {ai.answeredAt.slice(11,19)}</small>
   </section>;
 }

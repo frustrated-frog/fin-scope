@@ -142,7 +142,7 @@ async def test_alpha_forward_commits_both_books_and_stock_journal_once(tmp_path,
     except (OSError, ValueError):
         pytest.skip("需要本地策略运行镜像")
     lab = paper.PaperLab(tmp_path/"paper.db", lambda: None)
-    times = ["10:15", "10:20", "10:25"]
+    times = ["09:35", "09:40", "10:15", "10:20", "10:25", "14:45"]
     clock = datetime(2026, 11, 25, 9, 30, tzinfo=SHANGHAI)
     monkeypatch.setattr(paper, "stamp", lambda: clock)
     codes = ["600001","600002","600003"]
@@ -154,7 +154,7 @@ async def test_alpha_forward_commits_both_books_and_stock_journal_once(tmp_path,
         return []
     monkeypatch.setattr(lab.features, "attach", features)
     monkeypatch.setattr(lab, "action_events", actions)
-    study = dict(through="2026-11-20",rows=[dict(group=i,clock="10:15",days=25,positiveDays=18,
+    study = dict(through="2026-11-20",rows=[dict(group=i,clock="09:35",days=25,positiveDays=18,
                   gross=.1,excess=.03,horizon=3,delay=0) for i in range(3)])
     monkeypatch.setattr(lab.alpha, "for_version", lambda version: study)
     calls = []
@@ -180,8 +180,15 @@ async def test_alpha_forward_commits_both_books_and_stock_journal_once(tmp_path,
             row=db.execute("SELECT a.*,v.spec FROM paper_account a JOIN paper_version v USING(id)").fetchone()
         await lab.update_account(row,data,clock,timelines=timeline)
     detail=lab.detail(1,"2026-11-25")
-    assert len(calls)==1 and calls[0]["candidates"][codes[0]]["signal"]["expectedReturn"] == .1
-    assert len(detail["points"])==3
+    assert len(calls)==2 and calls[0]["candidates"][codes[0]]["signal"]["expectedReturn"] == .1
+    assert len(detail["points"]) == len(times)
+    assert calls[0]["signalAt"] == calls[1]["signalAt"] == detail["points"][0]["at"]
+    assert len(detail["book"]["alphaForecasts"]) == 1
+    morning, afternoon = [p for p in detail["points"] if p.get("allocationReplay")]
+    assert morning["allocationReplay"]["ai"][codes[0]]["filled"] == 200
+    assert morning["allocationReplay"]["rule"][codes[0]]["filled"] == 400
+    assert afternoon["selection"]["ai"]["evidence"]["previous"]["option"] == "PARTIAL"
+    assert afternoon["selection"]["ai"]["evidence"]["positions"][codes[0]]["frozen"] == 200
     assert detail["points"][-1]["holdings"][codes[0]]==200
     assert detail["book"]["ruleShadow"]["positions"][codes[0]]["lots"][0][1]==400
     assert detail["points"][-1]["ruleComparison"]["fills"]==1

@@ -1,0 +1,22 @@
+.allocation-review {margin:10px 0 14px; padding:14px 16px; border:1px solid var(--qt-line,#355364);border-radius:8px;background:linear-gradient(115deg,#337b8612,transparent 65%);font-variant-numeric:tabular-nums}
+.allocation-review > header,.allocation-option header,.allocation-table-head {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.allocation-review :is(h4,h5,p,dl,dd) {margin:0}
+.allocation-review small,.allocation-option span,.allocation-change {color:var(--muted);font-size:.73rem}
+.allocation-clock {display:grid;gap:2px;text-align:right}
+.allocation-clock span,.allocation-reason strong,.allocation-control b {color:var(--accent,#76cfdd)}
+.allocation-review .allocation-reason {margin-block:8px;font-size:.84rem}
+.allocation-options {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-block:12px 4px;align-items:stretch}
+.allocation-option {padding:8px 12px;border:1px solid #59859850;border-radius:5px;display:flex;flex-flow:column;gap:5px}
+.allocation-option[data-chosen=true] {border-color:#4fa5b5;background:#379eb61c}
+.allocation-option > strong {font:600 1.35rem/1.2 var(--font-mono,monospace)}
+.allocation-option summary {cursor:pointer;color:var(--accent,#78bbc8);font-size:.76rem}
+.allocation-option dl > div {display:flex;justify-content:space-between;border-bottom:1px solid #59859830;font-size:.76rem;padding-block:3px}
+.allocation-option details p,.allocation-control {font-size:.76rem;padding-top:4px}
+.allocation-table-head {margin-top:14px}.allocation-table-head small {margin-right:auto}
+.allocation-table-head input {max-width:13rem}
+.allocation-rows {max-height:320px;overflow:auto;margin-top:6px}
+.allocation-rows table {width:100%;border-collapse:collapse;font-size:.8rem}
+.allocation-rows :is(th,td) {padding:5px 8px;text-align:right;border-bottom:1px solid #5985983c}
+.allocation-rows thead th {position:sticky;top:0;background:var(--surface,#182832);color:var(--muted);font-size:.73rem}
+.allocation-rows tr > :is(:first-child,:last-child) {text-align:left}
+.allocation-rows td small {display:block}

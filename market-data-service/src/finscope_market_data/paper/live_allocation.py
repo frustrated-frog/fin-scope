@@ -50,17 +50,17 @@ def observation(series, window):
 
 
 class LiveAllocation:
-    def __init__(self, runtime, recipe, url, *, ask=request_decision, clock=None, study=None, rule_only=False):
+    def __init__(self, runtime, recipe, url, *, ask=request_decision, clock=None, use_daily_signals=False, rule_only=False):
         self.runtime = runtime
         self.recipe = recipe
         self.url = url
-        self.study = study
+        self.use_daily_signals = use_daily_signals
         self.rule_only = rule_only
         self.ask = ask
         self.clock = clock or (lambda: datetime.now(SHANGHAI))
 
     def decide(self, histories, book, end, equity):
-        if self.study is not None:
+        if self.use_daily_signals:
             return self.decide_options(histories, book, end, equity)
         weights, scores = self.runtime.decide(histories, book, end, equity)
         selection = book.get("strategyState", {}).get("selection", {})
@@ -148,6 +148,7 @@ class LiveAllocation:
                         alternatives=options)
         selected = allocation_options.rule_choice(options)
         if self.rule_only:
+            selection["optionEconomics"] = {k:selected[k] for k in ("net","cost","annualVol","riskPenalty")}
             reason = "按预计净增益扣除增量风险代价排序，同值优先维持原仓"
         else:
             audit = dict(evidence=evidence, ceilings=ceilings, items=[])
