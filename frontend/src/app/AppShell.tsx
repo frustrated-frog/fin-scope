@@ -1,8 +1,10 @@
-import { ReactNode } from 'react';
+import { ReactNode, useState } from 'react';
 
 import { ToastHost } from '../shared/components/ToastHost';
 import { FlowField } from '../shared/visuals/fluid/FlowField';
 import { ToastItem, View } from '../shared/types';
+
+const sidebarPreference = 'finscope.sidebar.collapsed';
 
 const navGroups: Array<{
   label: string;
@@ -70,6 +72,23 @@ export function AppShell({
   onRefresh: () => void;
   children: ReactNode;
 }) {
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem(sidebarPreference) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const toggleLabel = collapsed ? '展开侧栏' : '收起侧栏';
+  function toggleSidebar() {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      window.localStorage.setItem(sidebarPreference, String(next));
+    } catch {
+      // The current layout still works when browser storage is unavailable.
+    }
+  }
   const workspaceClassName = view === 'industryChain'
     ? 'workspace workspace--flush-content'
     : view === 'agent'
@@ -77,7 +96,7 @@ export function AppShell({
       : 'workspace';
 
   return (
-    <div className="app-shell" data-theme={theme} data-view={view}>
+    <div className="app-shell" data-theme={theme} data-view={view} data-sidebar={collapsed ? 'collapsed' : 'expanded'}>
       <div className="shell-ambient" aria-hidden="true" />
       <FlowField mode="ambient" className="shell-flow" />
       <aside className="sidebar">
@@ -85,10 +104,16 @@ export function AppShell({
           <span className="brand-mark" aria-hidden="true">
             <img src="/favicon.svg" alt="" />
           </span>
-          <div>
-            <h1>FinScope</h1>
-            <p>Research Intelligence</p>
-          </div>
+          <h1>FinScope</h1>
+          <p>Research Intelligence</p>
+          <button className="sidebar-toggle" type="button" onClick={toggleSidebar}
+            title={toggleLabel} aria-label={toggleLabel} aria-expanded={!collapsed} aria-controls="workspace-navigation">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <rect x="2" y="3" width="16" height="14" rx="2.5" />
+              <path d="M7 3.5v13" />
+              <path d={collapsed ? 'm11 7.5 2.5 2.5-2.5 2.5' : 'm13.5 7.5-2.5 2.5 2.5 2.5'} />
+            </svg>
+          </button>
         </div>
         <div className="sidebar-signal">
           <span className="signal-label">Pipeline</span>
@@ -101,7 +126,7 @@ export function AppShell({
             <span />
           </div>
         </div>
-        <nav aria-label="Workspace">
+        <nav id="workspace-navigation" aria-label="Workspace">
           {navGroups.map((group) => (
             <section className="nav-group" key={group.label} aria-label={group.label}>
               <p className="nav-group-label">{group.label}</p>
@@ -110,6 +135,7 @@ export function AppShell({
                   key={item.id}
                   className={view === item.id ? 'nav-item active' : 'nav-item'}
                   aria-label={item.label}
+                  title={item.label + ' · ' + item.hint}
                   aria-current={view === item.id ? 'page' : undefined}
                   type="button"
                   onClick={() => onChangeView(item.id)}

@@ -29,14 +29,71 @@
 }
 
 .app-shell .brand {
+  display: grid;
+  grid-template: "mark name toggle" auto "mark tagline tagline" auto / 32px minmax(0, 1fr) auto;
+  gap: 1px 7px;
   padding-bottom: 16px;
   margin-bottom: 18px;
   border-bottom: 1px solid var(--nav-line);
 }
 
+.app-shell .brand-mark { grid-area: mark; width: 32px; height: 32px; }
+.app-shell .brand-mark img { width: 100%; height: 100%; }
+.app-shell .brand p { grid-area: tagline; margin: 0; white-space: nowrap; }
 .app-shell .brand h1 {
+  grid-area: name;
   color: var(--nav-ink);
   letter-spacing: -0.035em;
+}
+
+.sidebar-toggle {
+  grid-area: toggle;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 4px;
+  border: 1px solid var(--nav-line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--nav-muted);
+  cursor: pointer;
+}
+.sidebar-toggle svg { width: 18px; height: 18px; }
+.sidebar-toggle:hover, .sidebar-toggle:focus-visible {
+  background: var(--nav-hover);
+  color: var(--nav-accent);
+}
+.sidebar-toggle:focus-visible { outline: 2px solid var(--nav-accent); outline-offset: 2px; }
+
+@media (min-width: 981px) {
+  .app-shell .sidebar { min-width: 0; padding-inline: 8px; }
+  .app-shell .sidebar .nav-item {
+    grid-template-columns: 28px minmax(0, 1fr);
+    gap: 6px;
+    padding-inline: 6px;
+  }
+  .app-shell .sidebar .nav-code { width: 28px; height: 28px; }
+  .app-shell[data-sidebar="collapsed"] { --sidebar-width: 56px; }
+  .app-shell[data-sidebar="collapsed"] .sidebar { padding-inline: 5px; }
+  .app-shell[data-sidebar="collapsed"] .brand {
+    grid-template: "mark" auto "toggle" auto / 1fr;
+    justify-items: center;
+    gap: 9px;
+    padding: 0 0 10px;
+    margin-bottom: 8px;
+  }
+  .app-shell[data-sidebar="collapsed"] :is(.brand h1, .brand p, .sidebar-signal, .nav-group-label, .nav-copy) { display: none; }
+  .app-shell[data-sidebar="collapsed"] .sidebar > nav { padding: 0; scrollbar-gutter: auto; }
+  .app-shell[data-sidebar="collapsed"] .nav-group { margin: 0; gap: 3px; }
+  .app-shell[data-sidebar="collapsed"] .nav-group + .nav-group { padding-top: 6px; border-top: 1px solid var(--nav-line); }
+  .app-shell[data-sidebar="collapsed"] .nav-item {
+    grid-template-columns: 1fr;
+    place-items: center;
+    min-height: 36px;
+    padding: 3px 0;
+    border-radius: 8px;
+  }
 }
 
 .app-shell .brand p,
@@ -151,6 +208,7 @@
 }
 
 @media (max-width: 980px) {
+  .sidebar-toggle { display: none; }
   .app-shell .nav-item {
     grid-template-columns: 1fr;
     gap: 0;

@@ -608,7 +608,7 @@ a:focus-visible {
   position: relative;
   isolation: isolate;
   display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width, 192px) minmax(0, 1fr);
   min-height: 100vh;
   overflow: clip;
 }

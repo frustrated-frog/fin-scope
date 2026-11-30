@@ -125,3 +125,27 @@ test('removes the topbar gap for full-canvas workspaces', () => {
   expect(styles).toMatch(/\.workspace--flush-content > \.topbar\s*{[^}]*margin-top:\s*0[^}]*margin-bottom:\s*0/s);
   expect(styles).toMatch(/@media\s*\(max-width:\s*980px\)[\s\S]*\.workspace--flush-content\s*{[^}]*height:\s*auto[^}]*overflow:\s*visible/s);
 });
+
+test('restores the compact sidebar and keeps navigation and expansion available', () => {
+  const onChangeView = vi.fn();
+  const shell = <AppShell view="knowledge" currentTitle="投资认识工作台" theme="dark" topicsCount={0}
+    message="" toasts={[]} onChangeView={onChangeView} onToggleTheme={vi.fn()} onRefresh={vi.fn()}>
+    <div />
+  </AppShell>;
+  const { unmount } = render(shell);
+  const collapse = screen.getByRole('button', { name: '收起侧栏' });
+  expect(collapse).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(collapse);
+  expect(screen.getByRole('button', { name: '展开侧栏' })).toHaveAttribute('aria-expanded', 'false');
+  unmount();
+
+  render(shell);
+  const expand = screen.getByRole('button', { name: '展开侧栏' });
+  const nav = screen.getByRole('navigation', { name: 'Workspace' });
+  expect(nav.id).toEqual(expand.getAttribute('aria-controls'));
+  expect(within(nav).getByRole('button', { name: 'Facts & Knowledge' })).toHaveAttribute('aria-current', 'page');
+  fireEvent.click(within(nav).getByRole('button', { name: 'Watchlist' }));
+  expect(onChangeView).toHaveBeenCalledWith('watchlist');
+  fireEvent.click(expand);
+  expect(screen.getByRole('button', { name: '收起侧栏' })).toHaveAttribute('aria-expanded', 'true');
+});
