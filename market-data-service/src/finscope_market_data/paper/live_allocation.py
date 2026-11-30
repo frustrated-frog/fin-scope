@@ -110,7 +110,13 @@ class LiveAllocation:
         base = book["selectionBase"]
         # The frozen strategy sizes today's eligible names using this account's current buying power.
         # Restrict membership to the issued cohort before applying current liquidity/risk checks.
-        book["selectionBase"] = [c for c in base if c in signals]
+        matching = []
+        for c in base:
+            if c in signals and c in histories:
+                daily = getattr(histories[c][-1], "dailyWindow", ())
+                if daily and daily[-1]["at"][:10] == signals[c]["featureDay"]:
+                    matching.append(c)
+        book["selectionBase"] = matching
         try:
             _, scores = self.runtime.decide(histories, book, end, equity)
         finally:
@@ -120,8 +126,8 @@ class LiveAllocation:
             return {}, scores
         positions = position_details(book, end)
         cause = selection.get("skipped")
-        if not signals:
-            cause = "等待有效的日线信号"
+        if not matching:
+            cause = "等待有效信号与同批次的日线数据"
         ceilings = investment_budget.current_weights(book) if cause else selection["targets"].copy()
         refs = book.get("dailyAlphaReferences", {})
         options = allocation_options.build(book, ceilings, signals, histories, self.recipe, end, refs)

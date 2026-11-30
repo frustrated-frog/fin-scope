@@ -23,6 +23,13 @@ export interface DecisionTracking {
 export interface RuleDecision {option:OptionKey; targetShares:Record<string,number>; optionEconomics:{net:number|null}}
 const moment = (at?:string|null) => at?.slice(5,16).replace('T',' ') ?? '—';
 const allocation = (w:number|undefined) => w == null ? '—' : (100*w).toFixed(1)+'%';
+function progress(planned:number|undefined, actual:number, result?:Result) {
+  if (planned == null) return '未批准新委托';
+  const delta = planned - actual, filledShares = result?.filled ?? 0;
+  if (!delta && !filledShares) return actual ? '维持原仓' : '继续观察';
+  if (delta === filledShares) return '已达目标';
+  return filledShares ? '部分成交' : '尚未成交';
+}
 function filled(q?:number) {
   return q ? (q>0?'买 ':'卖 ')+Math.abs(q)+' 股' : '无成交';
 }
@@ -68,12 +75,15 @@ export function AllocationReview({point,name}:{point:PaperPoint;name:(c:string)=
       <tbody>{codes.map(c=>{
         const pos = data.positions?.[c], target = selection.targetShares?.[c] ?? 0;
         const leg = tracked?.ai[c];
+        const initialLeg = point.rebalance?.at===point.at ? point.rebalance.legs[c] : undefined;
+        const approved = initialLeg?.target ?? (selection.targetShares ? target : undefined);
+        const effective = leg?.target ?? approved;
         const reason = leg?.riskReason ?? chosen?.limits[c] ?? leg?.reason ?? (selection.skipped?ai.reason:
           !data.candidates[c]?'未进入本批信号':ai.ceilings[c]==null?'本次未纳入规则目标':
           target===(pos?.shares ?? 0)?'维持当前股数':'等待执行记录');
         return <tr key={c}><th>{name(c)}</th><td>{allocation(pos?.weight ?? 0)}<small>{pos?.shares ?? 0} 股</small></td>
-          <td>{chosen?allocation(chosen.weights[c] ?? 0):'—'}</td><td>{leg?.target ?? (selection.targetShares?target:'—')}</td>
-          <td>{tracked?filled(leg?.filled):'待记录'}{leg?.fee!=null && <small>费用 {amount(leg.fee)} 元</small>}</td>
+          <td>{chosen?allocation(chosen.weights[c] ?? 0):'—'}</td><td>{approved ?? '—'}{effective!==approved && <small>后续目标 {effective} 股</small>}</td>
+          <td>{tracked?filled(leg?.filled):'待记录'}{tracked && <small>{progress(effective,pos?.shares ?? 0,leg)}</small>}{leg?.fee!=null && <small>费用 {amount(leg.fee)} 元</small>}</td>
           <td>{rule?(rule.targetShares[c] ?? 0)+' 股 / '+filled(tracked?.rule[c]?.filled):'—'}</td>
           <td>{reason}{leg?.lastAt && <small>{moment(leg.lastAt)}</small>}</td></tr>;
       })}</tbody></table>{!codes.length && <p>没有匹配的股票。</p>}</div>

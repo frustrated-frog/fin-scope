@@ -160,7 +160,7 @@ def issue_daily(book, histories, entry, recipe, at, load_study):
         rows[code] = [dict(dailyWindow=daily, close=bar.close, high=bar.high, low=bar.low,
                            volume=None if getattr(bar, "estimated_volume", False) else bar.volume)]
     candidates, data, scores = selection(rows, recipe.model_dump(), entry["codes"])
-    if not scores:
+    if not scores or len(scores) < min(3, len(entry["codes"])):
         return None
     issued = signals(load_study(), scores, candidates, at, recipe.family)
     for code, signal in issued.items():

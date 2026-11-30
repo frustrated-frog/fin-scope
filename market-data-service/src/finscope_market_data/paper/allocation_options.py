@@ -57,6 +57,8 @@ def build(book, ceilings, signals, histories, recipe, at, references):
                 continue
             lot = 200 if c.startswith(("688", "689")) else 100
             goal = target_shares(c, ceilings.get(c, 0.), equity, price)
+            if goal == 0 and not shares and ceilings.get(c, 0.) > 0:
+                limits[c] = "规则仓位上限不足一个交易单位"
             gap = goal - shares
             delta = (1 if gap > 0 else -1) * int(abs(gap) * fraction / lot) * lot
             if goal == 0 and fraction == 1:
