@@ -135,9 +135,7 @@ function StockChart({
         <h4>
           {stock.name} <small>日线研究</small>
         </h4>
-        <span>
-          {history?.stock.asOf?.slice(0, 10) || labels[labels.length - 1]}　{history?.stock.sourceCode}
-        </span>
+        <time>{history?.stock.asOf?.slice(0, 10) || labels[labels.length - 1]}</time>
         <button onClick={forecast}>查看单股预测 ↗</button>
       </header>
       <div className="qt-split qt-instrument">

@@ -60,8 +60,10 @@
 .qt-session .qt-series svg {max-height:205px;}
 .qt-session {margin:6px 0 10px;}
 .qt-instrument {grid-template-columns:minmax(0,2.1fr) minmax(260px,1fr);}
-.qt-stock-content > header {margin-block:5px;}
-.qt-stock-content .watchlist-kline-svg {display:block;width:100%;height:auto;max-height:340px;}
+.qt-stock-content {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;}
+.qt-stock-content > .qt-controls {border:1px solid var(--line);border-radius:6px;}
+.qt-stock-content > .qt-controls time {color:var(--muted);font-size:12px;}
+.qt-stock-content > .qt-support {margin-top:0;}
 .qt-stock-side {display:grid;gap:8px;}
 .qt-list-row {width:100%;display:flex;align-items:center;gap:7px;text-align:left;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);padding:6px 3px;cursor:pointer;font-size:12px;}
 .qt-list-row time,.qt-readings time,.qt-note time {color:var(--muted);font-variant-numeric:tabular-nums;}
