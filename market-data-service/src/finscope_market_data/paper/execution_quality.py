@@ -18,7 +18,7 @@ def observed_close(histories, code, stamp):
     return None
 
 
-def capture(book, point, histories, source):
+def capture(book, point, histories, source, *, approved_at=None):
     """Match old fills first, close superseded instructions, then freeze new post-risk targets."""
     at = point["at"]
     active = book.setdefault("executionIntents", {})
@@ -85,10 +85,22 @@ def capture(book, point, histories, source):
             active[code] = intent
             fees = [money(x) for x in quote_cost(delta, price)] if price is not None else None
             emit(intent, "OPEN", before=held, target=leg["target"], side=side, quantity=abs(delta), price=price,
-                 until=expiry, estimate=money(sum(fees)) if fees else None,
+                 approvedAt=approved_at, until=expiry, estimate=money(sum(fees)) if fees else None,
                  estimateTerms=dict(zip(("commission","tax","slippage"),fees)) if fees else None,
                  reason=leg.get("riskReason") or leg.get("allocationReason") or point.get("selection", {}).get("optionReason"))
     return events
+
+
+def stop(book, at):
+    """Close outstanding instructions without inventing a trade or a price at an administrative time."""
+    events = []
+    for source, ledger in (("ai", book), ("rule", book.get("ruleShadow") or {})):
+        for intent in ledger.pop("executionIntents", {}).values():
+            events.append(dict(source=source, kind="CLOSE", code=intent["code"], planAt=intent["planAt"],
+                               start=intent["start"], end=min(at, intent["until"]), price=None,
+                               comparable=True, reason="账户已停止，剩余调仓取消"))
+    if events:
+        book["executionStop"] = dict(at=at, events=events)
 
 
 def summarize(opening, fills, close, through, reason):
@@ -152,7 +164,7 @@ def reports(stream, wanted, cutoff=None):
     return output
 
 
-def report(db, version, points, recipe, *, at_close=False):
+def report(db, version, points, recipe, *, at_close=False, stopped=None):
     wanted = {key(event) for p in points for event in p.get("executionQualityEvents", ())}
     if not wanted:
         return dict(cases=[], lesson=None, recorded=any("executionQualityEvents" in p for p in points))
@@ -175,4 +187,6 @@ def report(db, version, points, recipe, *, at_close=False):
                       approval=result["opening"], end=result["close"], fills=result["fills"],
                       components=result["components"], total=result["total"], largest=result["largest"], reason=result["reason"],
                       filled=result["filled"], remaining=result["remaining"])
+    if stopped and not at_close:
+        stream.append((stopped["at"], stopped["events"]))
     return dict(cases=day_cases if at_close else reports(stream, wanted), lesson=lesson, recorded=True)

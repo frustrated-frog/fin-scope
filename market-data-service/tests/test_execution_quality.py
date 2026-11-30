@@ -86,3 +86,24 @@ def test_hold_missing_benchmark_and_rule_only_replacement():
     assert "ai" not in case and case["rule"]["total"] is None
     assert case["rule"]["close"]["reason"] == "后续计划替换"
     assert read([dict(at=AT.isoformat())],[0]) == dict(cases=[],lesson=None,recorded=False)
+
+
+def test_stopping_both_books_ends_pending_targets_but_preserves_the_last_close_report():
+    ai = dict(rebalancePlan=plan(AT, 300))
+    rule = dict(rebalancePlan=plan(AT, 500))
+    point = tick(ai, AT, 10., 0)
+    point["executionQualityEvents"].extend(tick(rule, AT, 10., 0, source="rule")["executionQualityEvents"])
+    ai["ruleShadow"] = rule
+    stopped_at = (AT + timedelta(minutes=1)).isoformat()
+    quality.stop(ai, stopped_at)
+    quality.stop(ai, stopped_at)
+    assert len(ai["executionStop"]["events"]) == 2
+    with sqlite3.connect(":memory:") as db:
+        db.execute("CREATE TABLE paper_point (id,at,point)")
+        db.execute("INSERT INTO paper_point VALUES(17,?,?)", (point["at"],json.dumps(point)))
+        audit = quality.report(db,17,[point],SimpleNamespace(rebalance="DAILY"),stopped=ai["executionStop"])
+    for source in ("ai","rule"):
+        leg = audit["cases"][0][source]
+        assert leg["close"]["end"] == stopped_at and leg["total"] is None
+        assert leg["close"]["reason"] == "账户已停止，剩余调仓取消"
+    assert audit["lesson"]["end"] is None

@@ -25,7 +25,7 @@ const formulas: Record<Metric, string> = {
   estimate: '按全部批准股数与批准参考价估算滑点、佣金和印花税。',
 };
 interface Approval {
-  start: string; planAt: string; until: string; side: 'BUY' | 'SELL'; before: number; target: number;
+  start: string; approvedAt?: string | null; planAt: string; until: string; side: 'BUY' | 'SELL'; before: number; target: number;
   quantity: number; price: number | null; estimate: number | null;
   estimateTerms: { commission: number; tax: number; slippage: number } | null;
   reason?: string | null;
@@ -65,8 +65,8 @@ function Receipts({ opening, fills, end, through, remaining, explain }: {
 }) {
   return <div className="quality-receipts">
     <div className="quality-receipt">
-      <h6>批准{opening.side === 'BUY' ? '买入' : '卖出'} {opening.quantity} 股 <time>{time(opening.start)}</time></h6>
-      <p>持有 {opening.before} 股 → 目标 {opening.target} 股 · 参考收盘价 {price(opening.price)} 元</p>
+      <h6>批准{opening.side === 'BUY' ? '买入' : '卖出'} {opening.quantity} 股 <time>{time(opening.approvedAt ?? opening.start)}</time></h6>
+      <p>持有 {opening.before} 股 → 目标 {opening.target} 股 · 参考收盘价 {price(opening.price)} 元 · {time(opening.start)}</p>
       <p>原计划 {time(opening.planAt)} · 有效至 {time(opening.until)}</p>
       {opening.estimateTerms && <p>预估佣金 {amount(opening.estimateTerms.commission)} · 税 {amount(opening.estimateTerms.tax)} · 滑点 {amount(opening.estimateTerms.slippage)} 元</p>}
       {opening.reason && <p>{explain(opening.reason)}</p>}

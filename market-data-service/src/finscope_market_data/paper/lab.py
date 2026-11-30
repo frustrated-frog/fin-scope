@@ -233,9 +233,11 @@ class PaperLab:
             if row["lifecycle"] not in allowed[state]:
                 raise HTTPException(422, "账户状态不允许此操作")
             book = json.loads(row["book"])
-            for account in [book, book.get("control")]:
+            for account in [book, book.get("control"), book.get("ruleShadow")]:
                 if account:
                     account["pending"] = []
+            if state == "STOPPED":
+                execution_quality.stop(book, stamp().isoformat())
             if row["lifecycle"] == "RUNNING":
                 db.execute("INSERT INTO paper_run_interval VALUES(?,?,?)",
                            (version, book.get("resumedAt", row["started"]), stamp().isoformat()))
@@ -342,9 +344,11 @@ class PaperLab:
                 "SELECT point FROM paper_point WHERE id=? AND at>=? AND at<? ORDER BY at LIMIT 256",
                 (version, selected, selected+"Z"))]
             recipe = getattr(spec.rule, "recipe", None)
+            account = db.execute("SELECT book,started,lifecycle FROM paper_account WHERE id=?", (version,)).fetchone()
+            book = json.loads(account["book"]) if account else None
             quality = None
             if recipe and recipe.family in RESEARCH_FAMILIES:
-                quality = execution_quality.report(db, version, points, recipe)
+                quality = execution_quality.report(db, version, points, recipe, stopped=(book or {}).get("executionStop"))
                 allocation_replay.attach(db, version, points, recipe)
             closes = [json.loads(r[0]) for r in db.execute("""
                 SELECT p.point FROM paper_point p JOIN
@@ -356,7 +360,6 @@ class PaperLab:
             row = db.execute("SELECT review FROM paper_review WHERE id=? AND at>=? AND at<? ORDER BY at DESC LIMIT 1",
                              (version, selected, selected+"Z")).fetchone()
             evidence=db.execute("SELECT evidence FROM paper_forward_evidence WHERE version=?", (version,)).fetchone()
-            account = db.execute("SELECT book,started,lifecycle FROM paper_account WHERE id=?", (version,)).fetchone()
             health = self.execution_health(db, version, account, stamp())
             maturities = [v for r in db.execute("""SELECT json_extract(point,'$.maturedAlpha') FROM paper_point
                 WHERE id=? AND at<? AND json_type(point,'$.maturedAlpha')='array' ORDER BY at DESC LIMIT 24""",
@@ -366,7 +369,6 @@ class PaperLab:
                 FROM paper_investment_event WHERE version=? AND at<?)
                 WHERE recent<=24 ORDER BY at DESC,seq DESC""", (version, selected+"Z"))]
         history["performance"] = performance.report(history.get("curve", []), spec.capital, history.get("fees", 0), history.get("costs"))
-        book = json.loads(account["book"]) if account else None
         if history.get("classicSnapshots"):
             try:
                 parts = [self.jobs.classic_snapshot_coverage(d) for d in history["classicSnapshots"]]
@@ -574,7 +576,7 @@ class PaperLab:
                         book["ruleShadow"] = new_book(spec.capital)
                     issued = alpha.issue_daily(book, history, entry, recipe, end, lambda: self.alpha.for_version(row["id"]))
                     tick = run_classic(book)
-                    tick["executionQualityEvents"] = execution_quality.capture(book, tick, history, "ai")
+                    observations = [(book, tick, "ai")]
                     if issued:
                         tick["dailyAlpha"] = issued
                     tick["actualRisk"] = investment_budget.risk_of(investment_budget.current_weights(book), history, recipe)[1]
@@ -585,21 +587,24 @@ class PaperLab:
                         shadow["dailyAlpha"] = book.get("dailyAlpha", {})
                         shadow["dailyAlphaReferences"] = book.get("dailyAlphaReferences", {})
                         reference = run_classic(shadow, rule_only=True)
-                        tick["executionQualityEvents"].extend(execution_quality.capture(shadow, reference, history, "rule"))
-                        announced = stamp().isoformat()
-                        for ledger, observation in ((book, tick), (shadow, reference)):
-                            for event in observation["events"]:
-                                if event["action"] == "信号":
-                                    event["available"] = announced
-                                    for order in ledger["pending"]:
-                                        if order["code"] == event["code"] and order["planAt"] == event["planAt"]:
-                                            order["available"] = announced
+                        observations.append((shadow, reference, "rule"))
                         if reference.get("selection", {}).get("option"):
                             tick["ruleDecision"] = {k:reference["selection"][k] for k in ("option","targetShares","targets","optionReason","optionEconomics")}
                         if reference["events"]:
                             tick["ruleEvents"] = reference["events"]
                         tick["ruleComparison"] = dict(equity=reference["equity"], fees=shadow["fees"], fills=shadow["fills"],
                                                       aiEquity=tick["equity"], aiFees=book["fees"], aiFills=book["fills"])
+                    announced = stamp().isoformat()
+                    tick["executionQualityEvents"] = []
+                    for ledger, observation, source in observations:
+                        for event in observation["events"]:
+                            if event["action"] == "信号":
+                                event["available"] = announced
+                                for order in ledger["pending"]:
+                                    if order["code"] == event["code"] and order["planAt"] == event["planAt"]:
+                                        order["available"] = announced
+                        tick["executionQualityEvents"].extend(execution_quality.capture(
+                            ledger, observation, history, source, approved_at=announced))
                     return tick
                 point = await asyncio.to_thread(classic_tick)
             else:
