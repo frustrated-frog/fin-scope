@@ -13,7 +13,7 @@ from .engine import INTERVAL
 HORIZON = 3
 MIN_DAYS = 8
 CLOCKS = ("10:15", "14:45")
-WINDOWS = ((1, 0), (3, 0), (5, 0), (5, 1), (5, 3))
+WINDOWS = ((1, 0), (3, 0), (3, 1), (5, 0), (5, 1), (5, 3))
 
 
 def session_at(at, sessions):
@@ -76,11 +76,15 @@ def research(panel, timeline, recipe):
                         continue
                     gross = fmean(values)
                     samples[at.strftime("%H:%M"), group, horizon, delay].append(
-                        (gross, gross - benchmark, len(values), sum(g == group for g in buckets.values())))
+                        (gross, gross - benchmark, len(values), sum(g == group for g in buckets.values()), at, end))
     rows = []
     for (clock, group, horizon, delay), sample in sorted(samples.items()):
         days = len(sample)
-        rows.append(dict(clock=clock, group=group, horizon=horizon, delay=delay, days=days,
+        blocks = []
+        for obs in sample:
+            if not blocks or obs[4] >= blocks[-1][5]:
+                blocks.append(obs)
+        rows.append(dict(blocks=len(blocks), positiveBlocks=sum(obs[1] > 0 for obs in blocks), clock=clock, group=group, horizon=horizon, delay=delay, days=days,
                          observations=sum(s[2] for s in sample), eligible=sum(s[3] for s in sample), gross=fmean(s[0] for s in sample),
                          excess=fmean(s[1] for s in sample), positiveDays=sum(s[1] > 0 for s in sample)))
     return dict(protocol="rank-cohort-v1", through=through.isoformat() if through else None,
@@ -123,7 +127,11 @@ def signals(study, scores, candidates, at, family):
         row = estimates.get(group, {})
         days = row.get("days", 0)
         usable = days >= MIN_DAYS and expiry is not None
-        result[code] = dict(id=f"{family}/{code}/{at.isoformat()}", at=at.isoformat(),
+        delayed = next((r for r in rows if r["group"] == group and r["clock"] == at.strftime("%H:%M")
+                        and r["horizon"] == HORIZON and r["delay"] == 1 and r["days"] >= MIN_DAYS), {})
+        result[code] = dict(confidence="DESCRIPTIVE" if usable else "INSUFFICIENT",
+                            blocks=row.get("blocks", 0), positiveBlocks=row.get("positiveBlocks", 0),
+                            delayedExcess=delayed.get("excess"), id=f"{family}/{code}/{at.isoformat()}", at=at.isoformat(),
                             score=scores[code], group=group, direction="LONG" if scores[code] > 0 else "NEUTRAL",
                             horizon=HORIZON, expires=expiry.isoformat() if expiry else None,
                             expectedReturn=row["gross"] if usable else None, expectedExcess=row["excess"] if usable else None,

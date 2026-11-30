@@ -2,15 +2,21 @@
 from .classic_recipe import expires_at
 
 
-def protect(book, plan, histories, at, recipe, new_selection, capital):
+def protect(book, plan, histories, at, recipe, new_selection, capital, *, persistent=False):
     if not recipe.stopLoss and not recipe.drawdownStop:
         return plan
     equity = book["equity"]
     risk = book.setdefault("riskState", dict(peak=capital))
-    if new_selection and risk.pop("halted", False):
-        risk["peak"] = equity
+    if risk.get("halted") and new_selection:
+        can_resume = not book["positions"] and not any(order["side"] == "SELL" for order in book["pending"])
+        if not persistent or (can_resume and risk.get("haltedAt", at.isoformat())[:10] < str(at.date())):
+            risk.update(halted=False, peak=equity, recoveredAt=at.isoformat())
+    if persistent and risk.get("halted"):
+        risk.setdefault("haltedAt", at.isoformat())
     risk["peak"] = max(risk["peak"], equity)
     if recipe.drawdownStop and equity <= risk["peak"]*(1-recipe.drawdownStop):
+        if not risk.get("halted"):
+            risk["haltedAt"] = at.isoformat()
         risk["halted"] = True
     exits = {}
     if risk.get("halted"):

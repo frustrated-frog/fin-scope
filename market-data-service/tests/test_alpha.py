@@ -34,3 +34,60 @@ def test_ties_share_bucket_and_short_samples_do_not_predict():
     assert alpha.groups(dict(a=3,b=3))["a"] == alpha.groups(dict(a=3,b=3))["b"]
     study = dict(through="2026-10-30", rows=[dict(clock="10:15", group=2,horizon=3,delay=0,days=2,positiveDays=1)])
     assert alpha.signals(study, dict(a=4), ["a"], at, "trend")["a"]["expectedReturn"] is None
+
+
+def test_budget_gates_incremental_purchase_and_reprices_covariance():
+    from finscope_market_data.paper.classic_recipe import Recipe
+    from finscope_market_data.paper.investment_budget import approve, risk_of
+    cfg = Recipe(family="AI_TREND", period="1d", riskWindow=5, targetVol=.1)
+    prices = [10, 11, 10, 11, 10, 11]
+    daily = [dict(close=p, at=f"2026-11-{10+i}T15:00") for i,p in enumerate(prices)]
+    market = {"A": [SimpleNamespace(dailyWindow=daily)]}
+    book = dict(equity=100000., marks={"A":10.}, positions={})
+    proposed = {"A": .9}
+    approved, risk, costs = approve(book, proposed, {"A": dict(expectedReturn=.1)}, market, cfg)
+    assert 0 < approved["A"] < .9
+    assert abs(risk["annualVol"]-.1)<1e-10 and costs["net"]>0
+    assert risk_of(approved, market, cfg)[1]["annualVol"] == risk["annualVol"]
+    for forecast in (None, 0., -.1):
+        weights, risk, costs = approve(book, proposed, {"A": dict(expectedReturn=forecast)}, market, cfg)
+        assert weights["A"] == 0 and costs["reason"] and risk["annualVol"] == 0
+    assert approve(book, proposed, {"A": dict(expectedReturn=.1)}, {}, cfg)[0]["A"] == 0
+
+
+def test_drawdown_latch_survives_same_day_selection_and_t1_until_flat():
+    from finscope_market_data.paper.classic_recipe import Recipe
+    from finscope_market_data.paper.portfolio_risk import protect
+    cfg = Recipe(family="AI_TREND", period="1d", drawdownStop=.1)
+    at = datetime(2026, 11, 2, 10, 15, tzinfo=SHANGHAI)
+    book = dict(equity=8900., pending=[], positions={"A":{}}, riskState={"peak":10000.})
+    protect(book, None, {}, at, cfg, False, 10000., persistent=True)
+    assert book["riskState"]["halted"]
+    book["equity"] = 9001.
+    protect(book, None, {}, at.replace(hour=14), cfg, True, 10000., persistent=True)
+    next_day = alpha.session_at(at, 1)
+    protect(book, None, {}, next_day, cfg, True, 10000., persistent=True)
+    assert book["riskState"]["halted"] and book["riskState"]["peak"] == 10000.
+    book["positions"] = {}
+    protect(book, None, {}, next_day, cfg, True, 10000., persistent=True)
+    assert not book["riskState"]["halted"] and book["riskState"]["peak"] == 9001.
+
+
+def test_journal_tracks_unfilled_opportunity_entry_holding_exit_and_expiry():
+    from finscope_market_data.paper.investment_journal import record
+    at = datetime(2026, 11, 2, 10, 15, tzinfo=SHANGHAI)
+    def point(i, shares, **extra):
+        return dict(at=(at+timedelta(minutes=5*i)).isoformat(), holdings=shares, events=[], **extra)
+    sig = dict(expires=(at+timedelta(minutes=25)).isoformat(), score=4)
+    book = dict(rebalancePlan=dict(legs={"B":dict(remaining=200, reason="等待成交")}))
+    first = point(0, {}, selection=dict(signals={"A":sig, "B":sig}, targets={"B":.2}))
+    assert [e["stage"] for e in record(book,first)] == ["OBSERVE","READY"]
+    fill = dict(code="B", side="BUY", action="成交", quantity=200, price=10., fee=5.,reason="撮合")
+    book["rebalancePlan"]["legs"]["B"]["remaining"] = 0
+    assert record(book,dict(point(1, {"B":200}),events=[fill]))[0]["stage"] == "ENTER"
+    assert record(book,point(2, {"B":200}))[0]["stage"] == "HOLD"
+    assert record(book,point(3, {"B":200})) == []
+    exited = record(book,dict(point(4, {}),events=[dict(fill,side="SELL")]))
+    assert [e["stage"] for e in exited] == ["EXIT","REVIEW"]
+    assert [e["stage"] for e in record(book,point(5, {}))] == ["EXPIRED"]
+    assert record(book,point(6, {})) == []

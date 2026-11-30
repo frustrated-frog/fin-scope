@@ -127,3 +127,69 @@ async def test_forward_executes_frozen_classic_program_and_replaces_members(tmp_
     assert book["fills"] == 3 and list(book["positions"]) == ["600002"]
     assert detail["points"][0]["selection"]["base"] == ["600002"]
     assert {e["side"] for e in detail["points"][-1]["events"] if e["action"] == "成交"} == {"SELL","BUY"}
+
+
+@pytest.mark.asyncio
+async def test_alpha_forward_commits_both_books_and_stock_journal_once(tmp_path, monkeypatch):
+    from functools import partial
+    from finscope_market_data.models import MinutePriceBar, StockSymbol
+    from finscope_market_data.paper import lab as paper
+    from finscope_market_data.paper.live_allocation import AllocationDecision, LiveAllocation
+    from finscope_market_data.paper.python_runtime import image_id
+
+    try:
+        image = image_id()
+    except (OSError, ValueError):
+        pytest.skip("需要本地策略运行镜像")
+    lab = paper.PaperLab(tmp_path/"paper.db", lambda: None)
+    times = ["10:15", "10:20", "10:25"]
+    clock = datetime(2026, 11, 25, 9, 30, tzinfo=SHANGHAI)
+    monkeypatch.setattr(paper, "stamp", lambda: clock)
+    codes = ["600001","600002","600003"]
+    daily = [dict(at=f"2026-11-{d}T15:00:00+08:00",open=p,high=p+.1,low=p-.1,close=p,volume=50000)
+             for d,p in zip([16,17,18,19,20,23,24],[9,9.4,9.2,9.8,9.5,10.1,10.3])]
+    async def features(code, bars, end, **kwargs):
+        return [b.model_copy(update={"dailyWindow": daily}) for b in bars]
+    async def actions(*args):
+        return []
+    monkeypatch.setattr(lab.features, "attach", features)
+    monkeypatch.setattr(lab, "action_events", actions)
+    study = dict(through="2026-11-20",rows=[dict(group=i,clock="10:15",days=25,positiveDays=18,
+                  gross=.1,excess=.03,horizon=3,delay=0) for i in range(3)])
+    monkeypatch.setattr(lab.alpha, "for_version", lambda version: study)
+    calls = []
+    def ask(url,evidence):
+        calls.append(evidence)
+        return AllocationDecision(model="test",stance="ALLOCATE",reason="使用一半仓位",
+                                  items=[dict(code=c,percentOfCeiling=50,reason="保留现金") for c in evidence["ceilings"]])
+    monkeypatch.setattr(paper,"LiveAllocation",partial(LiveAllocation,ask=ask))
+    recipe = Recipe(family="AI_TREND",period="1d",window=3,holdings=1)
+    frozen = program(recipe)
+    request = dict(pool="COHORT",source="test",capital=10000,codes=codes,origin="test",
+                   autoStart=True,recipe=recipe.model_dump(),executionVersion=2)
+    job = lab.jobs.submit(request)["jobId"]
+    lab.jobs.save_version(job,request,frozen,image,"a"*64,{})
+    timeline = {"COHORT":[dict(at=clock.isoformat(),codes=codes)]}
+    data = {c:[] for c in codes}
+    for minute in times:
+        end=datetime.fromisoformat("2026-11-25T"+minute).replace(tzinfo=SHANGHAI)
+        clock=end+timedelta(seconds=5)
+        for c in codes:
+            data[c].append(MinutePriceBar(symbol=StockSymbol(code=c,market="SH"),frequency_minutes=5,
+                           observed_at=end,open=10,close=10,high=10.1,low=9.9,volume=50000))
+        with lab.db() as db:
+            row=db.execute("SELECT a.*,v.spec FROM paper_account a JOIN paper_version v USING(id)").fetchone()
+        await lab.update_account(row,data,clock,timelines=timeline)
+    detail=lab.detail(1,"2026-11-25")
+    assert len(calls)==1 and calls[0]["candidates"][codes[0]]["signal"]["expectedReturn"] == .1
+    assert len(detail["points"])==3
+    assert detail["points"][-1]["holdings"][codes[0]]==200
+    assert detail["book"]["ruleShadow"]["positions"][codes[0]]["lots"][0][1]==400
+    assert detail["points"][-1]["ruleComparison"]["fills"]==1
+    assert {"OBSERVE","READY","ENTER"} <= {r["stage"] for r in detail["investmentJournal"]}
+    assert lab.detail(1,"2026-11-24")["investmentJournal"]==[]
+    # A restarted poll sees the same bar and never duplicates a committed transition.
+    with lab.db() as db:
+        latest=db.execute("SELECT a.*,v.spec FROM paper_account a JOIN paper_version v USING(id)").fetchone()
+    await lab.update_account(latest,data,clock,timelines=timeline)
+    assert lab.detail(1,"2026-11-25")["investmentJournal"] == detail["investmentJournal"]

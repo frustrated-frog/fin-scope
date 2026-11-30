@@ -1,8 +1,9 @@
 """Execute a frozen classic target in board lots until filled, replaced or expired."""
 from datetime import time
 
-from .classic_components import selection_clock
+from .classic_components import RESEARCH_FAMILIES, selection_clock
 from .classic_recipe import expires_at
+from .investment_budget import target_shares
 from .portfolio_risk import protect
 from .engine import COMMISSION_RATE, INTERVAL, MIN_COMMISSION, SELL_TAX, money, sellable_shares
 
@@ -11,6 +12,13 @@ def expire(book, at, histories, *, before_fill=False):
     plan = book.get("rebalancePlan")
     if not plan or plan["status"] != "进行中":
         return
+    for code, leg in plan["legs"].items():
+        expiry = leg.get("signalExpiry")
+        if expiry and at.isoformat() >= expiry:
+            actual = sum(q for _, q in book["positions"].get(code, {}).get("lots", []))
+            if leg["target"] > actual:
+                leg.update(target=actual, allocationReason="信号到期，撤销剩余加仓")
+                book["pending"] = [o for o in book["pending"] if o["code"] != code or o["side"] != "BUY"]
     reason = ""
     effective = at-INTERVAL if before_fill else at
     if effective.isoformat() >= plan["expires"]:
@@ -27,12 +35,16 @@ def create(book, selection, scores, at, frequency):
     for code in sorted(selection["targets"].keys() | book["positions"].keys()):
         target = selection["targets"].get(code, 0.)
         price = book["marks"].get(code)
-        lot = 200 if code.startswith(("688", "689")) else 100
-        shares = int(book["equity"] * target / price) // lot * lot if target else 0
+        shares = target_shares(code, target, book["equity"], price)
         legs[code] = dict(weight=target, target=shares, score=scores.get(code, 0.))
+        if signal := selection.get("signals", {}).get(code):
+            legs[code].update(signalId=signal["id"], signalExpiry=signal["expires"])
         if audit := selection.get("ai"):
             rationale = next((item["reason"] for item in audit["items"] if item["code"] == code),
                              "本次批准的组合未纳入该持仓，退出原仓位")
+            check = audit.get("comparison") or {}
+            if check.get("reason") and abs(audit.get("proposed", {}).get(code, 0)-target) > 1e-8:
+                rationale = check["reason"]
             legs[code]["allocationReason"] = rationale
     return dict(at=at.isoformat(), expires=expires_at(at, frequency).isoformat(), legs=legs,
                 status="进行中", fills=0, fees=0., updated=at.isoformat())
@@ -143,8 +155,10 @@ def advance_plan(book, point, histories, entry, at, available, runtime, recipe, 
                     point["previousPlan"] = plan.copy()
                 plan = book["rebalancePlan"] = create(book, selection, scores, at, recipe.rebalance)
         selection.pop("ai", None)  # Archive evidence in the point, outside the next sandbox input.
+        selection.pop("signals", None)
         book.pop("signalReasons", None)
-    plan = protect(book, plan, histories, at, recipe, new_selection, capital)
+    plan = protect(book, plan, histories, at, recipe, new_selection, capital,
+                   persistent=bool(clock and recipe.family in RESEARCH_FAMILIES))
     if plan and plan["status"] == "进行中":
         orders = reconcile(book, plan, histories, (entry or {}).get("codes", []), at, recipe.maxFeeBps)
         seen = (clock() if clock else available).isoformat()

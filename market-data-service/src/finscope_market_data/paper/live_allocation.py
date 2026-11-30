@@ -7,6 +7,8 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..forecast.trading_calendar import previous_session
+from . import alpha, investment_budget
 from .engine import COMMISSION_RATE, INTERVAL, MIN_COMMISSION, SELL_TAX, SHANGHAI, position_details
 
 
@@ -41,10 +43,12 @@ def observation(series, window):
 
 
 class LiveAllocation:
-    def __init__(self, runtime, recipe, url, *, ask=request_decision, clock=None):
+    def __init__(self, runtime, recipe, url, *, ask=request_decision, clock=None, study=None, rule_only=False):
         self.runtime = runtime
         self.recipe = recipe
         self.url = url
+        self.study = study
+        self.rule_only = rule_only
         self.ask = ask
         self.clock = clock or (lambda: datetime.now(SHANGHAI))
 
@@ -58,10 +62,40 @@ class LiveAllocation:
         observed = list(dict.fromkeys([*ceilings, *positions, *sorted(scores, key=scores.get, reverse=True)[:6]]))
         rows = {c: dict(**observation(histories[c], self.recipe.window), score=scores.get(c), ceiling=ceilings.get(c, 0.))
                 for c in observed if c in histories}
+        signals = {}
+        if self.study is not None:
+            signals = alpha.signals(self.study, scores, selection.get("candidates", []), end, self.recipe.family)
+            for code, signal in signals.items():
+                if code in histories:
+                    signal["annualVol"] = observation(histories[code], self.recipe.window)["annualVol"]
+                    daily = getattr(histories[code][-1], "dailyWindow", ())
+                    vintage = daily[-1]["at"][:10] if daily else None
+                    signal["featureDay"] = vintage
+                    if vintage != str(previous_session(end.date())):
+                        signal.update(expectedReturn=None, expectedExcess=None, delayedExcess=None, confidence="STALE")
+                    prior = book.get("investmentState", {}).get(code, {}).get("signal") or {}
+                    if vintage and prior.get("featureDay") == vintage:
+                        signal.update(id=prior["id"], issuedAt=prior.get("issuedAt", prior["at"]))
+                    else:
+                        signal["issuedAt"] = signal["at"]
+            selection["signals"] = signals
+            for code, row in rows.items():
+                signal = signals.get(code)
+                row["signal"] = {k: signal[k] for k in ("group", "expectedReturn", "expectedExcess", "delayedExcess",
+                                  "confidence", "blocks", "positiveBlocks", "expires", "sampleDays", "observations", "eligible", "positiveDays")} if signal else None
+                prior = book.get("investmentState", {}).get(code, {})
+                row["prior"] = {k: prior[k] for k in ("stage", "since", "reason") if k in prior}
+        if self.rule_only:
+            targets, risk, _ = investment_budget.approve(book, ceilings, signals, histories, self.recipe)
+            selection.update(targets=targets, risk=risk)
+            return targets, scores
         evidence = dict(at=end.isoformat(), family=self.recipe.family, equity=equity, cash=book["cash"],
                         positions=positions, candidates=rows, ceilings=ceilings, risk=selection.get("risk", {}),
                         peakEquity=book.get("riskState", {}).get("peak", equity), limits=self.recipe.model_dump(),
                         fees=dict(minCommission=MIN_COMMISSION, commissionRate=COMMISSION_RATE, sellTax=SELL_TAX))
+        if self.study is not None:
+            evidence["ruleVsHold"] = investment_budget.compare(book, ceilings, signals, histories)
+            evidence["estimateBasis"] = "同评分组未来三交易日价格收益，现金收益按零计算。同日期等权，期限重叠；positiveDays 是跑赢可核验股票等权基准的日期数。"
         audit = dict(evidence=evidence, ceilings=ceilings)
         try:
             answer = self.ask(self.url, evidence)
@@ -76,9 +110,16 @@ class LiveAllocation:
         audit["answeredAt"] = self.clock().isoformat()
         selection["ai"] = audit
         if audit["stance"] == "ALLOCATE":
-            selection["targets"] = {v.code: ceilings[v.code]*v.percentOfCeiling/100 for v in answer.items}
+            proposed = {v.code: ceilings[v.code]*v.percentOfCeiling/100 for v in answer.items}
+            audit["proposed"] = proposed
+            if self.study is not None:
+                targets, risk, comparison = investment_budget.approve(book, proposed, signals, histories, self.recipe, ceilings)
+                selection.update(targets=targets, risk=risk)
+                audit["comparison"] = comparison
+            else:
+                selection["targets"], selection["risk"] = investment_budget.risk_of(proposed, histories, self.recipe, cap=True)
             return selection["targets"], scores
-        selection.update(targets={}, skipped=audit["reason"])
+        selection.update(targets={}, risk={}, skipped=audit["reason"])
         # Older buys must not keep increasing risk while the model is observing.
         for code, leg in (book.get("rebalancePlan") or {}).get("legs", {}).items():
             shares = positions.get(code, {}).get("shares", 0)

@@ -16,6 +16,7 @@ from finscope_market_data.models import DataCapability, MinutePriceBar, StockSym
 from . import classic_study, classic_universe, learning, performance
 from .. import financial_statistics
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
+from . import investment_budget, investment_journal
 from .alpha import FrozenAlpha
 from .classic_components import RESEARCH_FAMILIES, selection_clock
 from .live_allocation import LiveAllocation
@@ -93,6 +94,10 @@ class PaperLab:
                 id INTEGER NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL, PRIMARY KEY(id,started));
               CREATE TABLE IF NOT EXISTS paper_review (
                 id INTEGER NOT NULL, at TEXT NOT NULL, review TEXT NOT NULL, PRIMARY KEY(id,at));
+              CREATE TABLE IF NOT EXISTS paper_investment_event (
+                version INTEGER NOT NULL, at TEXT NOT NULL, seq INTEGER NOT NULL, code TEXT NOT NULL,
+                event TEXT NOT NULL, PRIMARY KEY(version,at,seq));
+              CREATE INDEX IF NOT EXISTS paper_investment_stock ON paper_investment_event(version,code,at);
               CREATE TABLE IF NOT EXISTS paper_point (
                 id INTEGER NOT NULL, at TEXT NOT NULL, point TEXT NOT NULL, PRIMARY KEY(id,at));
             """)
@@ -340,6 +345,10 @@ class PaperLab:
             evidence=db.execute("SELECT evidence FROM paper_forward_evidence WHERE version=?", (version,)).fetchone()
             account = db.execute("SELECT book,started,lifecycle FROM paper_account WHERE id=?", (version,)).fetchone()
             health = self.execution_health(db, version, account, stamp())
+            journal = [json.loads(r[0]) for r in db.execute("""SELECT event FROM (
+                SELECT event, at, seq, row_number() OVER (PARTITION BY code ORDER BY at DESC, seq DESC) AS recent
+                FROM paper_investment_event WHERE version=? AND at<?)
+                WHERE recent<=24 ORDER BY at DESC,seq DESC""", (version, selected+"Z"))]
         history["performance"] = performance.report(history.get("curve", []), spec.capital, history.get("fees", 0), history.get("costs"))
         book = json.loads(account["book"]) if account else None
         if history.get("classicSnapshots"):
@@ -359,7 +368,8 @@ class PaperLab:
             codes.update(json.loads(account["book"]).get("positions", {}))
         recipe = getattr(spec.rule, "recipe", None)
         study = self.alpha.for_version(version) if recipe and recipe.family in RESEARCH_FAMILIES else None
-        return dict(alphaResearch=study, stockNames=self.name_lookup(codes) if self.name_lookup else {},
+        codes.update(r["code"] for r in journal)
+        return dict(alphaResearch=study, investmentJournal=journal, stockNames=self.name_lookup(codes) if self.name_lookup else {},
                     executionHealth=health,forwardEvidence=json.loads(evidence[0]) if evidence else None,history=history, days=days, day=selected, points=points, daily=daily, spec=spec.model_dump(),
                     daySummary=self.day_summary(points, json.loads(prior[0]) if prior else None, spec.capital),
                     forwardPerformance=performance.report(daily, spec.capital, book["fees"], book.get("executionCosts")) if book else None,
@@ -441,7 +451,7 @@ class PaperLab:
                     self.action_queries.pop(key, None)
                     # Same-day prices need no overnight adjustment. Retain unresolved prior
                     # ledger entitlements for the next verified observation.
-                    ledgers = (book, book.get("control", {}))
+                    ledgers = (book, book.get("control", {}), book.get("ruleShadow", {}))
                     if observed >= today or all(code not in ledger.get("anchors", {}) for ledger in ledgers):
                         current = [b for b in bars if b.observed_at.date() == end.date()]
                         current[-1] = current[-1].model_copy(update={"windowClipped": True, "shortHistory": True})
@@ -450,7 +460,7 @@ class PaperLab:
                 for event in sorted(events, key=lambda item: item["ex_date"]):
                     boundary = max(boundary, event["ex_date"])
                     if observed < event["ex_date"] <= today:
-                        held = any(code in account.get("positions", {}) for account in (book, book.get("control", {})))
+                        held = any(code in account.get("positions", {}) for account in (book, book.get("control", {}), book.get("ruleShadow", {})))
                         if held and event.get("termsKnown") is False:
                             self.action_queries.pop(key, None)
                             return []
@@ -515,7 +525,7 @@ class PaperLab:
             if recipe:
                 entry = classic_universe.as_of(timeline, end)
                 execution = recipe if spec.rule.executionVersion == 2 else None
-                def classic_tick():
+                def run_classic(ledger, rule_only=False):
                     if selection_clock(recipe.family, recipe.rebalance, end.strftime("%H:%M")):
                         with PythonStrategy(spec.rule.code, spec.rule.image, sdk_version=4) as runtime:
                             policy = spec.rule.capitalPolicy
@@ -523,9 +533,33 @@ class PaperLab:
                                 market = capital_policy.market_series(self.index_store, end.date(), 5)
                                 runtime = capital_policy.ManagedSelection(runtime, policy.method, policy.leg, policy.fixed, market)
                             if recipe.family in RESEARCH_FAMILIES:
-                                runtime = LiveAllocation(runtime, recipe, self.decision_url)
-                            return classic_study.step(book, history, entry, end, seen, spec.capital, runtime, stamp, execution=execution)
-                    return classic_study.step(book, history, entry, end, seen, spec.capital, decision_clock=stamp, execution=execution)
+                                runtime = LiveAllocation(runtime, recipe, self.decision_url,
+                                                         study=self.alpha.for_version(row["id"]), rule_only=rule_only, clock=stamp)
+                            return classic_study.step(ledger, history, entry, end, seen, spec.capital, runtime, stamp, execution=execution)
+                    return classic_study.step(ledger, history, entry, end, seen, spec.capital, decision_clock=stamp, execution=execution)
+
+                def classic_tick():
+                    if recipe.family not in RESEARCH_FAMILIES:
+                        return run_classic(book)
+                    if "ruleShadow" not in book and not book["last"]:
+                        book["ruleShadow"] = new_book(spec.capital)
+                    tick = run_classic(book)
+                    tick["actualRisk"] = investment_budget.risk_of(investment_budget.current_weights(book), history, recipe)[1]
+                    tick["riskState"] = book.get("riskState", {}).copy()
+                    if "ruleShadow" in book:
+                        shadow = book["ruleShadow"]
+                        reference = run_classic(shadow, rule_only=True)
+                        announced = stamp().isoformat()
+                        for ledger, observation in ((book, tick), (shadow, reference)):
+                            for event in observation["events"]:
+                                if event["action"] == "信号":
+                                    event["available"] = announced
+                                    for order in ledger["pending"]:
+                                        if order["code"] == event["code"] and order["planAt"] == event["planAt"]:
+                                            order["available"] = announced
+                        tick["ruleComparison"] = dict(equity=reference["equity"], fees=shadow["fees"], fills=shadow["fills"],
+                                                      aiEquity=tick["equity"], aiFees=book["fees"], aiFills=book["fills"])
+                    return tick
                 point = await asyncio.to_thread(classic_tick)
             else:
                 point = await self.forward(book, spec.rule, spec, history, end, seen, decision_clock=stamp)
@@ -556,6 +590,7 @@ class PaperLab:
                 db.execute("UPDATE paper_account SET status=? WHERE id=? AND revision=?",
                            ("策略运行失败，本时点未执行",row["id"],row["revision"]))
             return
+        journal = investment_journal.record(book, point) if recipe and recipe.family in RESEARCH_FAMILIES else []
         forward_attribution.record_marks(book, point)
         point["previousAt"] = last
         previous = datetime.fromisoformat(last).astimezone(SHANGHAI)
@@ -571,6 +606,8 @@ class PaperLab:
                                  (dumps(book), "部分行情缺失，沿用最近估值" if book["stale"] else "已同步盘中行情", row["id"], row["revision"]))
             if changed.rowcount == 1:
                 db.execute("INSERT INTO paper_point VALUES(?,?,?)", (row["id"], point["at"], dumps(point)))
+                db.executemany("INSERT INTO paper_investment_event VALUES(?,?,?,?,?)",
+                               [(row["id"], point["at"], i, r["code"], dumps(r)) for i, r in enumerate(journal)])
 
     async def forward(self, book, rule, spec, history, end, seen, decision_clock=None):
         if isinstance(rule, PythonRule):
