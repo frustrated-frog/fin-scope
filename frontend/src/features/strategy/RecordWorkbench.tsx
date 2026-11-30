@@ -34,7 +34,7 @@ function RuleDetail({ record, result, onOpen, onAccount, onFactors }: Pick<Props
   const forward = v.book && v.spec.capital > 0 ? v.book.equity / v.spec.capital - 1 : null;
   return <section className="rw-panel rw-inspect"><header><h4>选中策略</h4><span>版本 #{v.id}</span></header>
     <div className="rw-body"><h5>{record.name}</h5><p>{v.spec.rule.hypothesis}</p>
-      <dl className="rw-keyvals">{['股票池','信号周期','观察窗口','调仓','持股上限','资金分配','本金'].filter(k => settings[k]).map(k =>
+      <dl className="rw-keyvals">{['股票池','信号周期','观察窗口','调仓','持股上限','资金分配','仓位方案','本金'].filter(k => settings[k]).map(k =>
         <div key={k}><dt>{k}</dt><dd>{settings[k]}</dd></div>)}</dl>
       <h6>选股因子与计算规则</h6>
       <div className="rw-signals">{signals.map(s => <button key={s.key} type="button" onClick={() => onFactors(v.id, s.key)}>
@@ -59,8 +59,34 @@ function ParameterDiff({ a, b }: { a: ResearchRecord; b?: ResearchRecord }) {
       : <p>表中登记参数相同。可在回测详情核对策略代码、行情快照和执行规则。</p>}</section>;
 }
 
+function intervalReturn(points: ResultSeries['curve']) {
+  return points[points.length - 1].equity / points[0].equity - 1;
+}
+
+function closeDrawdown(points: ResultSeries['curve']) {
+  let peak = points[0].equity, lowest = 0;
+  for (const point of points) {
+    peak = Math.max(peak, point.equity);
+    lowest = Math.min(lowest, point.equity / peak - 1);
+  }
+  return lowest;
+}
+
+function IntervalTable({ main, base, fees }: { main: ResultSeries['curve']; base: ResultSeries['curve']; fees?: [number, number] }) {
+  const rows = [
+    { name: '扣费收益', a: intervalReturn(main), b: intervalReturn(base) },
+    { name: '收盘最大回撤', a: closeDrawdown(main), b: closeDrawdown(base) },
+  ];
+  return <section className="rw-panel rw-params"><header><h4>共同区间表现</h4><span>差值为主实验减对照</span></header>
+    <table><thead><tr><th>指标</th><th>主实验</th><th>对照</th><th>差值</th></tr></thead><tbody>
+      {rows.map(row => <tr key={row.name}><th>{row.name}</th><td>{pct(row.a)}</td><td>{pct(row.b)}</td>
+        <td data-sign={Math.sign(row.a - row.b)}>{amount((row.a - row.b) * 100, true)} 个百分点</td></tr>)}
+      {fees && <tr><th>费用（元）</th><td>{amount(fees[0])}</td><td>{amount(fees[1])}</td><td>{amount(fees[0] - fees[1], true)}</td></tr>}
+    </tbody></table></section>;
+}
+
 function Comparison({ a, b, results }: { a: ResearchRecord; b?: ResearchRecord; results: Record<string, Result> }) {
-  const [aligned, setAligned] = useState<{ key: string; a?: ResultSeries['curve']; b?: ResultSeries['curve']; notice?: string }>();
+  const [aligned, setAligned] = useState<{ key: string; a?: ResultSeries['curve']; b?: ResultSeries['curve']; fees?: [number, number]; notice?: string }>();
   const [attempt, retry] = useState(0);
   const key = a.key + '/' + (b?.key ?? '') + '/' + attempt;
   const first = results[a.key], second = b && results[b.key];
@@ -74,7 +100,8 @@ function Comparison({ a, b, results }: { a: ResearchRecord; b?: ResearchRecord; 
     const ctrl = new AbortController();
     alignedLedgers(a.id, b.id, ctrl.signal).then(pair => {
       if (!ctrl.signal.aborted) {
-        setAligned({ key, a: pair.current && ledgerCurve(pair.current), b: pair.base && ledgerCurve(pair.base), notice: pair.notice });
+        setAligned({ key, a: pair.current && ledgerCurve(pair.current), b: pair.base && ledgerCurve(pair.base), fees: pair.current?.fees != null && pair.base?.fees != null ? [pair.current.fees, pair.base.fees] : undefined,
+          notice: pair.notice?.replace('，当前仅展示主实验', '') });
       }
     }).catch(() => {
       if (!ctrl.signal.aborted) {
@@ -95,26 +122,34 @@ function Comparison({ a, b, results }: { a: ResearchRecord; b?: ResearchRecord; 
   const usable = !!x && x.length > 1 && x[0].equity > 0 && (!b || (!!y && y.length > 1 && y[0].equity > 0));
   const normalized = usable && x ? withRebasedBenchmark(x) : [];
   const missing = first === null || first === 'error' || second === null || second === 'error';
-  return <section className="rw-panel rw-chart"><header><h4>{b ? '共同收盘日收益对照' : '实验收盘收益'}</h4>
+  let fees = same?.fees;
+  if (!needsRange && paperPair && primary?.fees != null && secondary?.fees != null) {
+    fees = [primary.fees, secondary.fees];
+  }
+  return <div className="rw-analysis"><section className="rw-panel rw-chart"><header><h4>{b ? '共同收盘日收益对照' : '实验收盘收益'}</h4>
     <span>{usable && x ? x[0].at + ' — ' + x[x.length - 1].at + ' · ' + x.length + ' 点' : '收盘账本'}</span></header>
     {usable && x ? <ExperimentReturnChart points={normalized} capital={x[0].equity} name={'主实验 #' + a.id}
       benchmarkLabel={'主实验基准 · ' + primary?.benchmark} base={b && y ? { curve: y, capital: y[0].equity, name: '对照 #' + b.id } : undefined}/> :
       <p role="status">{same?.notice || (missing ? '缺少可用的历史收盘记录。' : !primary || (b && !secondary) || (needsRange && !same) ? '正在读取收盘账本…' : '共同收盘日不足两个，无法绘制区间对照。')}
         {same?.notice?.includes('失败') && <button onClick={() => retry(n => n + 1)}>重试</button>}</p>}
-  </section>;
+  </section><div className="rw-side">
+    <ParameterDiff a={a} b={b}/>
+    {usable && x && y && b && <IntervalTable main={x} base={y} fees={fees}/>}
+  </div></div>;
 }
 
 export function RecordWorkbench({ mode, records, selected, select, onOpen, onAccount, onFactors, loading, error, retry }: Props) {
   const [filter, setFilter] = useState('');
-  const [offset, setOffset] = useState(0);
+  const [offset, setOffset] = useState<number>();
   const [reference, setReference] = useState<string | null>();
   const [override, setOverride] = useState<'main' | 'base'>('main');
   const matching = records.filter(r => (r.name + ' #' + r.id + ' ' + r.status).toLowerCase().includes(filter.trim().toLowerCase()));
-  const pageSize = 12;
-  const currentPage = Math.min(offset, Math.max(0, Math.ceil(matching.length / pageSize) - 1));
-  const visible = matching.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   const initial = mode === 'experiments' ? featured(records.flatMap(r => r.paper ? [r.paper] : [])) : undefined;
   const active = records.find(r => r.key === selected) ?? records.find(r => initial && r.paper?.id === initial.id) ?? records[0];
+  const pageSize = mode === 'experiments' ? 8 : 12;
+  const selectedPage = Math.floor(Math.max(0, matching.findIndex(r => r.key === active?.key)) / pageSize);
+  const currentPage = Math.min(offset ?? selectedPage, Math.max(0, Math.ceil(matching.length / pageSize) - 1));
+  const visible = matching.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   useEffect(() => {
     if (!selected && !loading && active) {
       select(active.key);
@@ -143,15 +178,17 @@ export function RecordWorkbench({ mode, records, selected, select, onOpen, onAcc
         <button aria-pressed={override === 'base'} onClick={() => setOverride('base')}>选对照</button></div>}
         <input aria-label="筛选研究记录" placeholder="搜索名称、编号、状态" value={filter} onChange={e => { setFilter(e.target.value); setOffset(0); }}/></div></header>
       {error && <p role="alert">{error} <button onClick={retry}>重新读取</button></p>}
-      <div className="rw-scroll"><table><thead><tr><th>策略 / 版本</th><th>调仓</th><th>扣费收益</th>
+      <div className="rw-scroll"><table><thead><tr><th>策略 / 版本</th><th>调仓</th><th>组合配置</th><th>扣费收益</th>
         {isLab ? <><th>相对基准¹</th><th>最大回撤</th><th>费用 / 元</th><th>样本区间</th></> : <><th>模拟收益</th><th>账户状态</th></>}
       </tr></thead><tbody>{visible.map(r => {
         const result = results[r.key], data = typeof result === 'object' ? result : null;
+        const settings = recordSettings(r);
+        const allocation = [settings['资金分配'], settings['持股上限'] && settings['持股上限'] !== '—' ? '至多 ' + settings['持股上限'] + ' 只' : ''].filter(Boolean).join(' · ');
         const sim = r.paper?.book && r.paper.spec.capital > 0 ? r.paper.book.equity / r.paper.spec.capital - 1 : null;
         return <tr key={r.key} data-pick={r.key === active?.key ? 'main' : isLab && r.key === b?.key ? 'base' : undefined} onClick={() => pick(r)}>
           <th><button aria-pressed={r.key === active?.key || (isLab && r.key === b?.key)} onClick={e => { e.stopPropagation(); pick(r); }}>
             <small>{r.daily ? '日频 ' : ''}#{r.id}</small><span>{r.name}</span></button></th>
-          <td>{recordSettings(r)['调仓'] ?? '盘中'}</td><td><ResultValue value={data?.net}/></td>
+          <td>{settings['调仓'] ?? '盘中'}</td><td>{allocation || '—'}</td><td><ResultValue value={data?.net}/></td>
           {isLab ? <><td title={data?.benchmark}><ResultValue value={data?.excess}/></td><td>{pct(data?.drawdown == null ? null : -data.drawdown)}</td><td>{amount(data?.fees ?? null)}</td>
             <td>{data ? data.start.slice(2) + ' → ' + data.end.slice(2) : result === 'error' ? '读取失败' : result === undefined ? '读取中' : r.daily?.status && r.daily.status !== 'SUCCEEDED' ? r.status : '收盘样本不足'}</td></> :
             <><td><ResultValue value={sim}/></td><td><Stamp value={r.status}/></td></>}
@@ -168,6 +205,6 @@ export function RecordWorkbench({ mode, records, selected, select, onOpen, onAcc
         {b && <span>对照 #{b.id}　{b.name} <button onClick={() => setReference(null)} aria-label="移除对照">×</button></span>}
         <div className="rw-actions"><button onClick={() => onOpen(active)}>回测详情 ↗</button>
           {active.paper?.started && <button onClick={() => onAccount(active.id)}>模拟账户 #{active.id} ↗</button>}</div></div>
-        <div className="rw-analysis"><Comparison a={active} b={b} results={results}/><ParameterDiff a={active} b={b}/></div></>)}
+        <Comparison a={active} b={b} results={results}/></>)}
   </div>;
 }

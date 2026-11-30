@@ -79,6 +79,9 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     if (params.has('factorDesk')) {
       return 'factors';
     }
+    if (params.has('dailyExperiment')) {
+      return 'dailyResult';
+    }
     if (params.has('account')) {
       return 'paper';
     }
@@ -106,7 +109,11 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
   const [paperSeed,setPaperSeed] = useState<PaperSeed>();
   const [paperId, setPaperId] = useState<number | undefined>(()=>Number(params.get('account') ?? params.get(studyKey)) || undefined);
   const [paperDay, setPaperDay] = useState<string | undefined>(() => params.get('accountDay') ?? undefined);
-  const [deskRecord, setDeskRecord] = useState<string | undefined>(() => params.get('record') ?? (paperId ? 'paper-' + paperId : undefined));
+  const [deskRecord, setDeskRecord] = useState<string | undefined>(() => {
+    const daily = params.get('dailyExperiment') || params.get('dailyFrom');
+    const version = params.get('factorFrom') || paperId;
+    return params.get('record') ?? (daily ? 'daily-' + daily : version ? 'paper-' + version : undefined);
+  });
   const paperCatalog = usePaperCatalog();
   const [comparison, setComparison] = useState<PaperVersion>();
   function showPaperVersion(id: number, view = '总览') {
@@ -162,7 +169,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
   const [strategies, setStrategies] = useState<QuantStrategyVersion[]>([]);
   const [experiments, setExperiments] = useState<QuantExperiment[]>([]);
   const [selectedDatasetId, setSelectedDatasetId] = useState<number | null>(Number(params.get('factorDataset')) || null);
-  const [selectedExperimentId, setSelectedExperimentId] = useState<number | null>(null);
+  const [selectedExperimentId, setSelectedExperimentId] = useState<number | null>(Number(params.get('dailyExperiment')) || null);
   const [experimentDetail, setExperimentDetail] = useState<QuantExperiment>();
   const [draft, setDraft] = useState<QuantStrategyDraft>();
   const [reports,setReports] = useState<FactorDiagnosticReport[]>([]);
@@ -257,7 +264,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
 
   async function runExperiment(strategyVersionId: number) {
     setBusy(`run-${strategyVersionId}`);
-    try { const value = await api<QuantExperiment>('/api/quant/experiments', { method: 'POST', body: JSON.stringify({ strategyVersionId }) }); await load(); setSelectedExperimentId(value.id); setPane('dailyResult'); addToast('实验已进入受控计算队列', 'success'); }
+    try { const value = await api<QuantExperiment>('/api/quant/experiments', { method: 'POST', body: JSON.stringify({ strategyVersionId }) }); await load(); showDailyExperiment(value.id); addToast('实验已进入受控计算队列', 'success'); }
     catch (error) { addToast(error instanceof Error ? error.message : '实验启动失败', 'error'); }
     finally { setBusy(undefined); }
   }
@@ -392,6 +399,11 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     } else if (pane==='paper' && paperId) {
       url.searchParams.set('account',String(paperId));
     }
+    if (pane === 'dailyResult' && selectedExperimentId) {
+      url.searchParams.set('dailyExperiment', String(selectedExperimentId));
+    } else {
+      url.searchParams.delete('dailyExperiment');
+    }
     if (pane === 'paper' && paperDay && paperId) {
       url.searchParams.set('accountDay', paperDay);
     } else {
@@ -410,7 +422,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     if (url.href!==window.location.href) {
       window.history.replaceState(window.history.state,'',url);
     }
-  },[pane,deskRecord,paperDay,requestedDaily,initialAnalysis,researchId,paperId,paperSeed,comparison,factorKey,factorFrom,returnView,dailyFrom,selectedDatasetId]);
+  },[pane,deskRecord,paperDay,requestedDaily,selectedExperimentId,initialAnalysis,researchId,paperId,paperSeed,comparison,factorKey,factorFrom,returnView,dailyFrom,selectedDatasetId]);
   const running = paperCatalog.rows.filter(item => lifecycleLabel(item) === '模拟中').length;
   const handoff = factorKey.startsWith('code/') ? researchFactors.find(d=>d.identity.code===factorKey.slice(5)) : undefined;
   function showDailyExperiment(id:number) {

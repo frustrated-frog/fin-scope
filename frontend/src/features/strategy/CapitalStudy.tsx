@@ -3,10 +3,10 @@ import { api } from '../../shared/api/client';
 import './CapitalStudy.css';
 
 const endpoint = '/api/quant/capital-studies';
-const methods = { TREND: '指数趋势', VOLATILITY: '波动率目标', BREADTH: '市场宽度' };
+export const methods = { TREND: '指数趋势', VOLATILITY: '波动率目标', BREADTH: '市场宽度' };
 type Method = keyof typeof methods;
 type Leg = 'DYNAMIC' | 'MATCHED' | 'FIXED';
-const legName: Record<Leg, string> = { DYNAMIC: '动态仓位', MATCHED: '匹配固定仓位', FIXED: '原策略上限' };
+export const legName: Record<Leg, string> = { DYNAMIC: '动态仓位', MATCHED: '匹配固定仓位', FIXED: '原策略上限' };
 const colors: Record<Leg, string> = { DYNAMIC: '#75ddcc', MATCHED: '#d2b0ff', FIXED: '#e4b77d' };
 const trends: Record<string, string> = { UP: '上涨', RANGE: '震荡', DOWN: '下跌' };
 const published: Record<string, string> = {

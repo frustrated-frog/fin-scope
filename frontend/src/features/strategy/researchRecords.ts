@@ -5,6 +5,7 @@ import type { EquityObservation } from './ExperimentReturnChart';
 import type { LedgerReport } from './PerformanceLedger';
 import type { PaperVersion } from './PaperLab';
 import type { QuantExperiment, QuantStrategySpec } from './quantTypes';
+import { legName, methods } from './CapitalStudy';
 import { allocations, bases, families, frequencies, intervals } from './ClassicStrategies';
 
 export interface ResearchRecord {
@@ -106,7 +107,9 @@ export function recordSettings(record: ResearchRecord): Record<string, string> {
       '因子': rule.terms.map(t => t.feature + '(' + t.window + ') × ' + t.weight).join(' / ') });
   }
   if (rule.kind === 'python' && rule.capitalPolicy) {
-    settings['仓位方法'] = rule.capitalPolicy.method;
+    const { method, leg } = rule.capitalPolicy;
+    settings['仓位方法'] = methods[method as keyof typeof methods] ?? method;
+    settings['仓位方案'] = legName[leg as keyof typeof legName] ?? leg;
     settings['固定仓位参数'] = pct(rule.capitalPolicy.fixed);
   }
   return settings;

@@ -65,7 +65,7 @@
 .rw-body .rw-actions button:hover,.rw-context button:hover,.rw-panel > footer button:hover { background: #355367; }
 .rw-disclosure { border: 1px solid var(--line); border-radius: 7px; }
 .rw-disclosure > summary { font-size: 12px; padding: 9px 42px 9px 12px; cursor: pointer; }
-.rw-experiments .rw-scroll { max-height: 305px; }
+.rw-side { display:grid; align-content:start; gap:9px; min-width:0; }
 .rw-scroll thead th { position: sticky; top: 0; z-index: 1; }
 .rw-inspect-curve { margin: 0 0 10px; }
 .rw-inspect-curve .return-plot { margin: 0; }
