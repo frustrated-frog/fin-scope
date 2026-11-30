@@ -43,7 +43,7 @@ function Calibration({study}:{study:SignalStudy}) {
   const top = rows.find(r=>r.group===2 && r.horizon===3 && r.delay===0);
   return <section className="alpha-panel" aria-label="历史信号校准">
     <header><div><h4>历史信号校准</h4><small>数据截至 {study.through?.slice(0,10) ?? '待核验'}</small></div>
-      <label>观察时点<select value={clock} onChange={e=>setClock(e.target.value)}><option>10:15</option><option>14:45</option></select></label>
+      <label>观察时点<select value={clock} onChange={e=>setClock(e.target.value)}><option>09:35</option><option>10:15</option><option>14:45</option></select></label>
       <label>收益口径<select value={metric} onChange={e=>setMetric(e.target.value as typeof metric)}>
         <option value="excess">相对股票池</option><option value="gross">成本前收益</option></select></label>
     </header>

@@ -18,7 +18,10 @@ def reference(histories, code, at):
 
 def update(book, point, histories, at):
     pending = book.setdefault("alphaForecasts", {})
-    signals = point.get("selection", {}).get("signals", {})
+    selection = point.get("selection", {})
+    signals = point.get("dailyAlpha", {}).get("signals", {})
+    if "signalAt" not in selection and not signals:
+        signals = selection.get("signals", {})
     if signals:
         members = {c: dict(expected=s["expectedExcess"], forecast=s["expectedReturn"], group=s["group"])
                    for c, s in signals.items() if s.get("expires")}

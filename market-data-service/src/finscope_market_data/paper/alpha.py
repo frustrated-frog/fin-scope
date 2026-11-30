@@ -5,14 +5,14 @@ from functools import lru_cache
 import json
 from statistics import fmean
 
-from ..forecast.trading_calendar import next_session
+from ..forecast.trading_calendar import next_session, previous_session
 from .classic_components import percentiles, selection
 from .classic_universe import as_of
 from .engine import INTERVAL
 
 HORIZON = 3
 MIN_DAYS = 8
-CLOCKS = ("10:15", "14:45")
+CLOCKS = ("09:35", "10:15", "14:45")
 WINDOWS = ((1, 0), (3, 0), (3, 1), (5, 0), (5, 1), (5, 3))
 
 
@@ -42,10 +42,11 @@ def research(panel, timeline, recipe):
             if not bar.actionsVerified or bar.actions:
                 unsafe[code].add(at.date())
             if at.strftime("%H:%M") in CLOCKS:
-                formation[at][code] = [dict(close=bar.close, volume=None if bar.estimated_volume else bar.volume,
+                formation[at][code] = [dict(close=bar.close, volume=None if getattr(bar, "estimated_volume", False) else bar.volume,
                                              high=bar.high, low=bar.low, dailyWindow=bar.dailyWindow)]
             elif (at - INTERVAL).strftime("%H:%M") in CLOCKS and bar.volume and bar.high > bar.low:
-                quotes[at - INTERVAL][code] = bar.open
+                if not getattr(bar, "estimated_volume", False):
+                    quotes[at - INTERVAL][code] = bar.open
     samples = defaultdict(list)
     for at, rows in sorted(formation.items()):
         base = as_of(timeline, at)
@@ -87,7 +88,7 @@ def research(panel, timeline, recipe):
         rows.append(dict(blocks=len(blocks), positiveBlocks=sum(obs[1] > 0 for obs in blocks), clock=clock, group=group, horizon=horizon, delay=delay, days=days,
                          observations=sum(s[2] for s in sample), eligible=sum(s[3] for s in sample), gross=fmean(s[0] for s in sample),
                          excess=fmean(s[1] for s in sample), positiveDays=sum(s[1] > 0 for s in sample)))
-    return dict(protocol="rank-cohort-v1", through=through.isoformat() if through else None,
+    return dict(protocol="daily-rank-cohort-v2", through=through.isoformat() if through else None,
                 minDays=MIN_DAYS, horizon=HORIZON, rows=rows)
 
 
@@ -138,3 +139,38 @@ def signals(study, scores, candidates, at, family):
                             sampleDays=days, observations=row.get("observations", 0), eligible=row.get("eligible", 0),
                             positiveDays=row.get("positiveDays", 0), calibratedThrough=through if rows else None)
     return result
+
+
+def issue_daily(book, histories, entry, recipe, at, load_study):
+    """Use the first observed calibrated clock with fresh daily inputs. Freeze its entire cohort."""
+    if not entry or at.strftime("%H:%M") not in CLOCKS:
+        return None
+    feature_day = str(previous_session(at.date()))
+    if (book.get("dailyAlpha") or {}).get("featureDay", "") >= feature_day:
+        return None
+    rows = {}
+    for code in entry["codes"]:
+        bars = histories.get(code)
+        if not bars:
+            continue
+        bar = bars[-1]
+        daily = getattr(bar, "dailyWindow", ())
+        if bar.observed_at != at or not daily or daily[-1]["at"][:10] != feature_day:
+            continue
+        rows[code] = [dict(dailyWindow=daily, close=bar.close, high=bar.high, low=bar.low,
+                           volume=None if getattr(bar, "estimated_volume", False) else bar.volume)]
+    candidates, data, scores = selection(rows, recipe.model_dump(), entry["codes"])
+    if not scores:
+        return None
+    issued = signals(load_study(), scores, candidates, at, recipe.family)
+    for code, signal in issued.items():
+        signal.update(featureDay=feature_day, issuedAt=at.isoformat(), formationPrice=rows[code][0]["close"],
+                      annualVol=data[code]["volatility"] * 252**.5)
+    book["dailyAlpha"] = dict(featureDay=feature_day, at=at.isoformat(), universeAt=entry["at"], signals=issued)
+    return book["dailyAlpha"]
+
+
+def active_signals(book, at):
+    return {c: s for c, s in book.get("dailyAlpha", {}).get("signals", {}).items()
+            if s["expires"] and s["at"] <= at.isoformat() < s["expires"]
+            and book.get("actionWindows", {}).get(c, {}).get("exDate", "") < s["at"][:10]}

@@ -119,3 +119,25 @@ def test_mature_untraded_forecasts_share_reference_and_do_not_fill_missing_price
     again = {}
     update(book, again, data, due)
     assert not again
+
+
+def test_one_daily_vintage_survives_afternoon_restart_without_extending_forecast():
+    import json
+    from finscope_market_data.paper.classic_recipe import Recipe
+    from finscope_market_data.paper.alpha_outcomes import update
+    cfg = Recipe(family="AI_TREND", period="1d", window=3)
+    at = datetime(2026, 11, 25, 9, 35, tzinfo=SHANGHAI)
+    daily = [dict(close=p, high=p+.1, low=p-.1, at=f"2026-11-{d}T15:00") for d,p in zip([19,20,23,24],[9,11,10,12])]
+    bar = SimpleNamespace(observed_at=at, close=12, high=13, low=11, dailyWindow=daily, volume=5000)
+    entry = dict(at=at.isoformat(), codes=["A"])
+    book = {}
+    issued = alpha.issue_daily(book, {"A":[bar]}, entry, cfg, at, lambda: {})
+    update(book, dict(dailyAlpha=issued), {}, at)
+    book = json.loads(json.dumps(book))
+    later = at.replace(hour=14, minute=45)
+    assert alpha.issue_daily(book, {"A":[bar]}, entry, cfg, later, lambda: 1/0) is None
+    signal = alpha.active_signals(book, later)["A"]
+    assert signal == issued["signals"]["A"] and signal["at"] == at.isoformat()
+    update(book, dict(selection=dict(signalAt=signal["at"], signals={"A":signal})), {}, later)
+    assert list(book["alphaForecasts"]) == [at.isoformat()]
+    assert alpha.active_signals(book, datetime.fromisoformat(signal["expires"])) == {}

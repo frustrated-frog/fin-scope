@@ -18,7 +18,7 @@ def record(book, point):
     at = point["at"]
     records = []
     selection = point.get("selection", {})
-    signals = selection.get("signals", {})
+    signals = selection.get("signals", {}) or point.get("dailyAlpha", {}).get("signals", {})
     ai = selection.get("ai", {})
     reasons = {v["code"]: v["reason"] for v in ai.get("items", [])}
     plan = book.get("rebalancePlan") or {}

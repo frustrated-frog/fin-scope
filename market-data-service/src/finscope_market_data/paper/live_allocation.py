@@ -7,7 +7,6 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..forecast.trading_calendar import previous_session
 from . import alpha, investment_budget
 from .engine import COMMISSION_RATE, INTERVAL, MIN_COMMISSION, SELL_TAX, SHANGHAI, position_details
 
@@ -64,20 +63,9 @@ class LiveAllocation:
                 for c in observed if c in histories}
         signals = {}
         if self.study is not None:
-            signals = alpha.signals(self.study, scores, selection.get("candidates", []), end, self.recipe.family)
-            for code, signal in signals.items():
-                if code in histories:
-                    signal["annualVol"] = observation(histories[code], self.recipe.window)["annualVol"]
-                    daily = getattr(histories[code][-1], "dailyWindow", ())
-                    vintage = daily[-1]["at"][:10] if daily else None
-                    signal["featureDay"] = vintage
-                    if vintage != str(previous_session(end.date())):
-                        signal.update(expectedReturn=None, expectedExcess=None, delayedExcess=None, confidence="STALE")
-                    prior = book.get("investmentState", {}).get(code, {}).get("signal") or {}
-                    if vintage and prior.get("featureDay") == vintage:
-                        signal.update(id=prior["id"], issuedAt=prior.get("issuedAt", prior["at"]))
-                    else:
-                        signal["issuedAt"] = signal["at"]
+            signals = alpha.active_signals(book, end)
+            ceilings = {c: w for c, w in ceilings.items() if c in signals}
+            selection["signalAt"] = book.get("dailyAlpha", {}).get("at")
             selection["signals"] = signals
             for code, row in rows.items():
                 signal = signals.get(code)

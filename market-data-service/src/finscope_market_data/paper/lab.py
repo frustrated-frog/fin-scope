@@ -16,7 +16,7 @@ from finscope_market_data.models import DataCapability, MinutePriceBar, StockSym
 from . import classic_study, classic_universe, learning, performance
 from .. import financial_statistics
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
-from . import alpha_outcomes, investment_budget, investment_journal
+from . import alpha, alpha_outcomes, investment_budget, investment_journal
 from .alpha import FrozenAlpha
 from .classic_components import RESEARCH_FAMILIES, selection_clock
 from .live_allocation import LiveAllocation
@@ -546,12 +546,16 @@ class PaperLab:
                         return run_classic(book)
                     if "ruleShadow" not in book and not book["last"]:
                         book["ruleShadow"] = new_book(spec.capital)
+                    issued = alpha.issue_daily(book, history, entry, recipe, end, lambda: self.alpha.for_version(row["id"]))
                     tick = run_classic(book)
+                    if issued:
+                        tick["dailyAlpha"] = issued
                     tick["actualRisk"] = investment_budget.risk_of(investment_budget.current_weights(book), history, recipe)[1]
                     tick["riskState"] = book.get("riskState", {}).copy()
                     alpha_outcomes.update(book, tick, history, end)
                     if "ruleShadow" in book:
                         shadow = book["ruleShadow"]
+                        shadow["dailyAlpha"] = book.get("dailyAlpha", {})
                         reference = run_classic(shadow, rule_only=True)
                         announced = stamp().isoformat()
                         for ledger, observation in ((book, tick), (shadow, reference)):
