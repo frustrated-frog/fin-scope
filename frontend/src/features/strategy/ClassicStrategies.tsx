@@ -52,6 +52,7 @@ export function ResearchBasis({recipe}: {recipe: ClassicRecipe}) {
 }
 
 interface AllocationAudit {
+  proposed?: Record<string,number>; comparison?:{gain:number|null;cost:number;net:number|null;reason:string|null};
   model?: string; stance:'ALLOCATE'|'WAIT'|'UNAVAILABLE'; reason:string; answeredAt:string;
   ceilings: Record<string,number>; items?: {code:string; percentOfCeiling:number; reason:string}[];
   evidence:{cash:number; equity:number; candidates: Record<string,{price:number; score:number|null; dailyMomentum:number|null; annualVol:number|null}>};
@@ -136,9 +137,12 @@ export function AllocationReadout({selection:s, name}:{selection:Selection; name
   return <section className="classic-ai-readout">
     <header><strong>AI 仓位决策</strong><time>{s.at.slice(11,16)} 行情</time><b>{({ALLOCATE:'调整目标',WAIT:'继续观察',UNAVAILABLE:'决策不可用'})[ai.stance]}</b></header>
     <p>{names(ai.reason)}</p>
-    {Object.keys(ai.ceilings).length > 0 && <table aria-label="AI 仓位分配"><thead><tr><th>股票</th><th>规则上限</th><th>AI 目标</th><th>判断依据</th></tr></thead>
+    {Object.keys(ai.ceilings).length > 0 && <table aria-label="AI 仓位分配"><thead><tr><th>股票</th><th>规则上限</th>{ai.proposed && <th>AI 提议</th>}<th>{ai.proposed?'审核后目标':'AI 目标'}</th><th>判断依据</th></tr></thead>
       <tbody>{Object.entries(ai.ceilings).map(([code,cap])=><tr key={code}><th>{name(code)}</th><td>{percent(cap)}</td>
-        <td>{picked.has(code) ? percent(s.targets[code]) : '—'}</td><td>{names(picked.get(code)?.reason ?? '暂停加仓')}</td></tr>)}</tbody></table>}
+        {ai.proposed && <td>{percent(ai.proposed[code] ?? 0)}</td>}
+        <td>{picked.has(code) ? percent(s.targets[code] ?? 0) : '—'}</td><td>{names(picked.get(code)?.reason ?? '暂停加仓')}</td></tr>)}</tbody></table>}
+    {ai.comparison && <p>相对维持原仓位，三日预计新增收益 {ai.comparison.gain==null?'待核验':'¥ '+ai.comparison.gain.toFixed(2)}，
+      预计调仓成本 ¥ {ai.comparison.cost.toFixed(2)}，预计净增量 {ai.comparison.net==null?'待核验':'¥ '+ai.comparison.net.toFixed(2)}。{ai.comparison.reason}</p>}
     <details><summary>查看决策时的行情和资金</summary>
       <p>现金 ¥ {ai.evidence.cash.toLocaleString()} · 权益 ¥ {ai.evidence.equity.toLocaleString()}</p>
       <table><thead><tr><th>观察股票</th><th>现价</th><th>窗口涨幅</th><th>年化波动率</th></tr></thead><tbody>

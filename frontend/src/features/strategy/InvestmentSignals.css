@@ -1,0 +1,26 @@
+.alpha-workbench {display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:10px;margin-block:12px;color:var(--text);font-variant-numeric:tabular-nums}
+.alpha-panel {min-width:0;align-self:stretch;padding:12px 14px;border:1px solid color-mix(in srgb,var(--muted,#9bb2c1) 30%,transparent);border-radius:7px;background:linear-gradient(122deg,#33819813,transparent 68%)}
+.alpha-panel > header {display:flex;align-items:center;gap:10px;padding-bottom:9px;border-bottom:1px solid #64899c40}
+.alpha-panel > header > div {flex:1}
+.alpha-panel h4 {font-size:.93rem;margin:0}
+.alpha-panel small,.alpha-panel p,.alpha-fields dt,.alpha-sample span,.alpha-timeline time,.alpha-state span {color:var(--muted,#a3b3c1);font-size:.76rem}
+.alpha-panel label {display:grid;gap:3px;font-size:.68rem;color:var(--muted)}
+.alpha-panel select {max-width:10rem;padding:.25rem .4rem;font-size:.76rem}
+.alpha-panel table {width:100%;font-size:.78rem;border-spacing:2px;table-layout:fixed}
+.alpha-panel caption {text-align:left;padding:9px 0 3px;font-weight:600}
+.alpha-panel :is(th,td) {padding:5px 3px;text-align:right}
+.alpha-panel tr > :first-child {text-align:left}
+.alpha-panel th {font-size:.72rem;color:var(--muted)}
+.alpha-matrix [data-tone="up"] {background:#cb716b23;color:var(--up,#e98e88)}
+.alpha-matrix [data-tone="down"] {background:#2bb49b20;color:var(--down,#67c7af)}
+.alpha-sample,.alpha-state {display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;margin-top:.6rem;font-size:.77rem}
+.alpha-panel details {margin-top:8px;font-size:.75rem}
+.alpha-panel summary {color:var(--accent,#76cfd9);cursor:pointer}
+.alpha-panel p {line-height:1.6}
+.alpha-state strong,.alpha-sample strong {color:var(--accent,#76cfd9)}
+.alpha-fields {display:grid;grid-template-columns:1fr 1fr;gap:5px 12px;margin-block:8px}
+.alpha-fields div {display:flex;align-items:baseline;justify-content:space-between;gap:4px;border-bottom:1px solid #63899c33}
+.alpha-fields dd {margin:0;font-size:.75rem;text-align:right}
+.alpha-timeline {padding:0;list-style:none;margin:0;max-height:185px;overflow:auto}
+.alpha-timeline li {display:grid;grid-template-columns:6.5rem 4rem 1fr;gap:6px;padding:5px 0;font-size:.76rem;border-bottom:1px solid #61879a33}
+.alpha-control {grid-column:1/-1}
