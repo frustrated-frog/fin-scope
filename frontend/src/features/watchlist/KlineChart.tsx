@@ -33,14 +33,15 @@ const DATA_GUTTER = 8;
  * 手写 SVG 日 K 图。以宽坐标系与自适应柱宽绘制，避免密集日线互相覆盖而显得模糊。
  * A 股配色沿用红涨绿跌，价格与成交量使用独立绘图区。
  */
-export function KlineChart({ bars, events = [], levels = [], showMovingAverages = true, visibleBars, selectedDay, onSelectDay }: {
+export function KlineChart({ bars, events = [], levels = [], showMovingAverages = true, visibleBars, selectedDay, onSelectDay, bands, markedDay }: {
   bars: DailyBarPoint[];
+  bands?:({low:number;high:number}|null)[]; markedDay?:string;
   visibleBars?: number; selectedDay?: string; onSelectDay?: (day:string)=>void;
   events?: StockMarketEvent[];
   levels?: StockPriceLevel[];
   showMovingAverages?: boolean;
 }) {
-  const geometry = useMemo(() => layout(bars,visibleBars), [bars,visibleBars]);
+  const geometry = useMemo(() => layout(bars,visibleBars,bands), [bars,visibleBars,bands]);
   if (!geometry) {
     return <p className="muted watchlist-kline-empty">暂无日线数据</p>;
   }
@@ -107,6 +108,12 @@ export function KlineChart({ bars, events = [], levels = [], showMovingAverages 
         <text key={tick.index} className="watchlist-kline-date" x={tick.x} y="489" textAnchor={tick.anchor}>{tick.label}</text>
       ))}
 
+      {bands && (['high','low'] as const).map(side=>{
+        const values=bands.slice(-candles.length);
+        const path=values.map((v,i)=>v?(i>0 && values[i-1]?'L':'M')+candles[i].x+' '+priceY(v[side],priceMin,priceMax):'').join(' ');
+        return <path key={side} d={path} fill="none" stroke="#89b1cd" strokeWidth="1.25" strokeDasharray="4 2"/>;
+      })}
+      {markedDay && candles.filter(c=>c.date===markedDay).map(c=><g key={c.date}><circle cx={c.x} cy={PRICE_TOP+4} r={4} fill="#edba77"/><title>{c.date} 模拟记录定位</title></g>)}
       {showMovingAverages && movingAverages.map((average) => (
         <path key={average.window} className={`watchlist-kline-ma watchlist-kline-ma-${average.window}`} d={average.path} />
       ))}
@@ -147,7 +154,7 @@ export function KlineChart({ bars, events = [], levels = [], showMovingAverages 
   );
 }
 
-function layout(bars: DailyBarPoint[], visibleBars?:number) {
+function layout(bars: DailyBarPoint[], visibleBars?:number,bands?:({low:number;high:number}|null)[]) {
   if (!bars || bars.length === 0) {
     return null;
   }
@@ -157,8 +164,9 @@ function layout(bars: DailyBarPoint[], visibleBars?:number) {
     return null;
   }
 
-  const rawMax = Math.max(...values.map((bar) => bar.high as number));
-  const rawMin = Math.min(...values.map((bar) => bar.low as number));
+  const bounds=bands?.slice(-values.length).filter((v):v is {low:number;high:number}=>v!==null)??[];
+  const rawMax = Math.max(...values.map((bar) => bar.high as number),...bounds.map(v=>v.high));
+  const rawMin = Math.min(...values.map((bar) => bar.low as number),...bounds.map(v=>v.low));
   const rawSpan = rawMax - rawMin || Math.max(rawMax * 0.02, 1);
   const padding = Math.max(rawSpan * 0.07, rawMax * 0.002, 0.01);
   const priceMax = rawMax + padding;

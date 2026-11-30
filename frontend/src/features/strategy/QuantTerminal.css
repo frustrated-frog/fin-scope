@@ -86,3 +86,9 @@
 .quant-workspace .paper-lab .qh-tabs {margin-block:4px;padding:2px;}
 .quant-workspace .rw-fleet .rw-tape {max-height:185px;overflow:auto;}
 .qt-session .qt-caption {margin:2px 0 6px;}
+.qt-stock-search {display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;}
+.qt-stock-search input {padding:4px 6px;flex:1;min-width:0;max-width:170px;font-size:12px;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:3px;}
+.qt-tickers {max-height:124px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;}
+.qt-tickers .qt-list-row {padding:5px 6px;}
+.qt-tickers [aria-pressed="true"] {box-shadow:inset 2px 0 #579fda;background:#528cc41c;}
+.qt-terminal .qt-pane select {max-width:100%;}
