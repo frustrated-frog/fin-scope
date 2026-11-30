@@ -33,13 +33,14 @@ const DATA_GUTTER = 8;
  * 手写 SVG 日 K 图。以宽坐标系与自适应柱宽绘制，避免密集日线互相覆盖而显得模糊。
  * A 股配色沿用红涨绿跌，价格与成交量使用独立绘图区。
  */
-export function KlineChart({ bars, events = [], levels = [], showMovingAverages = true }: {
+export function KlineChart({ bars, events = [], levels = [], showMovingAverages = true, visibleBars, selectedDay, onSelectDay }: {
   bars: DailyBarPoint[];
+  visibleBars?: number; selectedDay?: string; onSelectDay?: (day:string)=>void;
   events?: StockMarketEvent[];
   levels?: StockPriceLevel[];
   showMovingAverages?: boolean;
 }) {
-  const geometry = useMemo(() => layout(bars), [bars]);
+  const geometry = useMemo(() => layout(bars,visibleBars), [bars,visibleBars]);
   if (!geometry) {
     return <p className="muted watchlist-kline-empty">暂无日线数据</p>;
   }
@@ -67,6 +68,23 @@ export function KlineChart({ bars, events = [], levels = [], showMovingAverages 
       preserveAspectRatio="xMidYMid meet"
       role="img"
       aria-label={`最近 ${candles.length} 个交易日日 K 线`}
+      tabIndex={onSelectDay?0:undefined}
+      onKeyDown={e=>{
+        if (onSelectDay && ['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) {
+          e.preventDefault();
+          const i=candles.findIndex(c=>c.date===selectedDay);
+          const next=e.key==='Home'?0:e.key==='End'?candles.length-1:Math.min(candles.length-1,Math.max(0,i+(e.key==='ArrowLeft'?-1:1)));
+          onSelectDay(candles[next].date);
+        }
+      }}
+      onPointerMove={e=>{
+        const transform=e.currentTarget.getScreenCTM();
+        if (onSelectDay && transform) {
+          const x=new DOMPoint(e.clientX,e.clientY).matrixTransform(transform.inverse()).x;
+          const c=candles.reduce((a,b)=>Math.abs(a.x-x)<=Math.abs(b.x-x)?a:b);
+          onSelectDay(c.date);
+        }
+      }}
       shapeRendering="geometricPrecision"
     >
       <title>{`最近 ${candles.length} 个交易日日 K 线`}</title>
@@ -124,15 +142,17 @@ export function KlineChart({ bars, events = [], levels = [], showMovingAverages 
           <rect x={c.x - c.bodyWidth / 2} y={c.bodyTop} width={c.bodyWidth} height={Math.max(1.5, c.bodyHeight)} />
         </g>
       ))}
+      {candles.filter(c=>c.date===selectedDay).map(c=><line key={c.date} x1={c.x} x2={c.x} y1={PRICE_TOP} y2={VOLUME_BOTTOM} stroke="#88b8d3" strokeDasharray="3 4"/>)}
     </svg>
   );
 }
 
-function layout(bars: DailyBarPoint[]) {
+function layout(bars: DailyBarPoint[], visibleBars?:number) {
   if (!bars || bars.length === 0) {
     return null;
   }
-  const values = bars.filter((bar) => bar.high != null && bar.low != null && bar.open != null && bar.close != null);
+  const history = bars.filter((bar) => bar.high != null && bar.low != null && bar.open != null && bar.close != null);
+  const values=visibleBars?history.slice(-visibleBars):history;
   if (values.length === 0) {
     return null;
   }
@@ -186,8 +206,8 @@ function layout(bars: DailyBarPoint[]) {
   }));
 
   const movingAverages = [5, 20, 60]
-    .filter((window) => n >= window)
-    .map((window) => ({ window, path: movingAveragePath(values, window, candleX, priceMin, priceMax) }));
+    .filter((window) => history.length >= window)
+    .map((window) => ({ window, path: movingAveragePath(history, window, candleX, priceMin, priceMax, history.length - n) }));
 
   return { candles, priceMin, priceMax, ticks, dateTicks, movingAverages };
 }
@@ -197,7 +217,8 @@ function movingAveragePath(
   window: number,
   candleX: (index: number) => number,
   priceMin: number,
-  priceMax: number
+  priceMax: number,
+  offset: number
 ) {
   let rolling = 0;
   const points: string[] = [];
@@ -206,9 +227,9 @@ function movingAveragePath(
     if (index >= window) {
       rolling -= bars[index - window].close as number;
     }
-    if (index >= window - 1) {
+    if (index >= window - 1 && index >= offset) {
       const command = points.length === 0 ? 'M' : 'L';
-      points.push(`${command}${candleX(index).toFixed(2)},${priceY(rolling / window, priceMin, priceMax).toFixed(2)}`);
+      points.push(`${command}${candleX(index-offset).toFixed(2)},${priceY(rolling / window, priceMin, priceMax).toFixed(2)}`);
     }
   });
   return points.join(' ');

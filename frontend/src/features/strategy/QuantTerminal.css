@@ -60,3 +60,14 @@
 .qt-session .tape-scroll {max-height:140px;}
 .qt-session .qt-series svg {max-height:205px;}
 .qt-session {margin:6px 0 10px;}
+.qt-instrument {grid-template-columns:minmax(0,2.1fr) minmax(260px,1fr);}
+.qt-stock-content > header {margin-block:5px;}
+.qt-stock-content .watchlist-kline-svg {display:block;width:100%;height:auto;max-height:340px;}
+.qt-stock-side {display:grid;gap:8px;align-content:start;}
+.qt-list-row {width:100%;display:flex;align-items:center;gap:7px;text-align:left;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);padding:6px 3px;cursor:pointer;font-size:12px;}
+.qt-list-row time,.qt-readings time,.qt-note time {color:var(--muted);font-variant-numeric:tabular-nums;}
+.qt-list-row b {flex:1;font-weight:550;}
+.qt-list-row:hover {background:#5b95bc17;}
+.qt-scroll {max-height:135px;overflow:auto;}
+.qt-ma span:nth-child(1){color:#e4b462;}.qt-ma span:nth-child(2){color:#73c8ff;}.qt-ma span:nth-child(3){color:#bd95e4;}
+.qt-controls input {background:var(--surface-2);color:var(--ink);border:1px solid var(--line);padding:4px;border-radius:4px;}

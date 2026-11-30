@@ -28,10 +28,12 @@ import { QuantDataset, QuantDatasetQuality, QuantExperiment, FactorDiagnosticRep
 
 import { PortfolioRiskDesk } from './PortfolioRiskDesk';
 
-type Pane = 'portfolioRisk' | 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
+import { StockTerminal } from './StockTerminal';
+
+type Pane = 'instrument' | 'portfolioRisk' | 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
 const sections: { pane: Pane; label: string; children: [Pane, string][] }[] = [
   { pane: 'overview', label: '研究总览', children: [] },
-  { pane: 'discovery', label: '市场与个股', children: [['discovery', '股票发现'], ['overnight', '尾盘与盘后'], ['forecast', '单股预测']] },
+  { pane: 'instrument', label: '市场与个股', children: [['instrument','个股行情'], ['discovery', '股票发现'], ['overnight', '尾盘与盘后'], ['forecast', '单股预测']] },
   { pane: 'catalog', label: '策略与因子', children: [] },
   { pane: 'experiments', label: '回测实验', children: [] },
   { pane: 'portfolioRisk', label: '组合与风险', children: [['portfolioRisk','持仓风险'], ['basket', '策略组合'], ['capital', '仓位管理'], ['statistics', '金融统计']] },
@@ -140,6 +142,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     setPaperId(id);
     setPane('paper');
   }
+  const [symbol,setSymbol]=useState(params.get('symbol')??'');
   const [forecastCode, setForecastCode] = useState<string>();
   const [datasets, setDatasets] = useState<QuantDataset[]>([]);
   const [definitionsError,setDefinitionsError] = useState('');
@@ -351,6 +354,11 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     for (const key of [...Object.keys(studyViews),'account']) {
       url.searchParams.delete(key);
     }
+    if (pane==='instrument' && symbol) {
+      url.searchParams.set('symbol',symbol);
+    } else {
+      url.searchParams.delete('symbol');
+    }
     if (pane !== 'learning') {
       url.searchParams.delete('study');
       if (url.hash === '#quant-learning') {
@@ -424,7 +432,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     if (url.href!==window.location.href) {
       window.history.replaceState(window.history.state,'',url);
     }
-  },[pane,deskRecord,paperDay,requestedDaily,selectedExperimentId,initialAnalysis,researchId,paperId,paperSeed,comparison,factorKey,factorFrom,returnView,dailyFrom,selectedDatasetId]);
+  },[symbol, pane,deskRecord,paperDay,requestedDaily,selectedExperimentId,initialAnalysis,researchId,paperId,paperSeed,comparison,factorKey,factorFrom,returnView,dailyFrom,selectedDatasetId]);
   const running = paperCatalog.rows.filter(item => lifecycleLabel(item) === '模拟中').length;
   const handoff = factorKey.startsWith('code/') ? researchFactors.find(d=>d.identity.code===factorKey.slice(5)) : undefined;
   function showDailyExperiment(id:number) {
@@ -512,6 +520,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
           <button className={pane === 'laboratory' ? 'active' : ''} aria-pressed={pane === 'laboratory'} onClick={() => setPane('laboratory')}>日频策略</button>
         </nav>}
     </div>}
+    {pane === 'instrument' && <StockTerminal versions={paperCatalog.rows} initial={symbol} onSymbol={setSymbol} forecast={code=>{setForecastCode(code);setPane('forecast');}} experiment={showPaperVersion}/>}
     {pane === 'discovery' && <StockDiscoveryPanel addToast={addToast} setMessage={setMessage} marketContext={marketContext}
       onOpenResearch={code => { setForecastCode(code); setPane('forecast'); }} />}
 
