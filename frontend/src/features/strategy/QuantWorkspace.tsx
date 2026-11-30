@@ -12,6 +12,7 @@ import { FinancialStatistics } from './FinancialStatistics';
 import { ResearchBrief } from './ResearchBrief';
 import { AutonomousStudies } from './AutonomousStudies';
 import { QuantHome } from './QuantHome';
+import './QuantDesk.css';
 import { ResearchMap } from './ResearchMap';
 import { ResearchHeader } from './ResearchHeader';
 import { FactorWorkbench } from './FactorWorkbench';
@@ -23,6 +24,15 @@ import { OvernightStrategyPanel } from './OvernightStrategyPanel';
 import { QuantDataset, QuantDatasetQuality, QuantExperiment, FactorDiagnosticReport, QuantResearchEntryIntent, QuantStrategyDraft, QuantStrategySpec, QuantStrategyVersion, ResearchDraft, ResearchFactorDefinition } from './quantTypes';
 
 type Pane = 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
+const sections: { pane: Pane; label: string; children: [Pane, string][] }[] = [
+  { pane: 'overview', label: '研究总览', children: [] },
+  { pane: 'discovery', label: '市场与个股', children: [['discovery', '股票发现'], ['overnight', '尾盘与盘后'], ['forecast', '单股预测']] },
+  { pane: 'catalog', label: '策略与因子', children: [] },
+  { pane: 'experiments', label: '回测实验', children: [] },
+  { pane: 'basket', label: '组合与风险', children: [['basket', '策略组合'], ['capital', '仓位管理'], ['statistics', '金融统计']] },
+  { pane: 'paper', label: '模拟执行', children: [] },
+  { pane: 'learning', label: '学习与成果', children: [['learning', '量化学习'], ['studies', '自主研究成果']] },
+];
 const studyViews: Record<string,string> = {walk:'滚动验证',grid:'参数实验',risk:'风险暴露',analysis:'收益归因',research:'总览',comparison:'同数据对照',portfolio:'组合与交易',evidence:'研究依据'};
 type Toast = (message: string, type?: 'success' | 'error' | 'info') => void;
 const statusText: Record<string, string> = { EMPTY: '等待数据', QUALITY_PENDING: '等待质量门禁', BLOCKED: '质量阻断', READY: '质量通过', QUEUED: '排队中', RUNNING: '计算中', SUCCEEDED: '已完成', FAILED: '失败' };
@@ -81,7 +91,11 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     if (params.has('financialStatistics')) {
       return 'statistics';
     }
-    return params.has('quantStudy') || params.has('quantCenter') ? 'studies' : 'overview';
+    if (params.has('quantStudy') || params.has('quantCenter')) {
+      return 'studies';
+    }
+    const tab = params.get('quantTab');
+    return sections.flatMap(section => [section.pane, ...section.children.map(([id]) => id)]).find(id => id === tab) ?? 'overview';
   });
   const params = new URLSearchParams(window.location.search);
   const studyKey = Object.keys(studyViews).find(key=>params.has(key)) ?? 'research';
@@ -290,7 +304,8 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     ? new Set(datasetQuality.availableFactors) : undefined, [datasetQuality, selectedDatasetId]);
   const inLibrary = pane === 'catalog' || pane === 'factors';
   const inLab = ['experiments', 'intraday', 'dailyResult', 'laboratory'].includes(pane);
-  const primary = inLibrary ? 'catalog' : inLab ? 'experiments' : (pane === 'basket' || pane === 'studies' || pane === 'statistics' || pane === 'capital') ? 'overview' : pane;
+  const primary = inLibrary ? 'catalog' : inLab ? 'experiments' : pane;
+  const section = sections.find(item => item.pane === primary || item.children.some(([id]) => id === pane));
   const gridBases=paperCatalog.rows.filter(v=>v.spec.rule.kind==='python' && v.spec.rule.recipe && v.spec.rule.executionVersion===2);
   const fallbackVersion = initialAnalysis === '收益归因' ? paperCatalog.rows.find(v=>v.comparisonId) ?? paperCatalog.rows[0] : gridBases[0];
   const researchId = paperId ?? (!paperSeed && !comparison ? fallbackVersion?.id : undefined);
@@ -349,6 +364,11 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     } else if (pane==='paper' && paperId) {
       url.searchParams.set('account',String(paperId));
     }
+    if (sections.some(item => item.pane === pane || item.children.some(([id]) => id === pane)) && pane !== 'overview') {
+      url.searchParams.set('quantTab', pane);
+    } else {
+      url.searchParams.delete('quantTab');
+    }
     if (url.href!==window.location.href) {
       window.history.replaceState(window.history.state,'',url);
     }
@@ -375,24 +395,16 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     </nav>;
 
   return <section className="quant-workspace" data-research={inLibrary || inLab || pane === 'paper' ? primary : undefined}>
-    {pane === 'forecast' && <header className="quant-hero">
-      <div className="quant-hero-copy"><p className="quant-eyebrow">FinScope Quant · Research protocol</p><h3>把想法压进一条<br/><em>可复现的实验链</em></h3><p>数据快照、因子假设、T+1 执行与结果解读各自留痕。Agent 可以起草，但不会替你确认或偷偷运行。</p></div>
-      <div className="quant-protocol" aria-label="实验协议"><span>DATA</span><i/><span>FACTOR</span><i/><span>SPEC</span><i/><span>RUN</span><i/><span>READ</span></div>
-    </header>}
-
-    <nav className="quant-panes qa-navigation" aria-label="量化工作台页面">
-      {([
-        ['市场研究', [['discovery','股票发现'], ['overnight','尾盘与盘后'], ['forecast','单股预测']]],
-        ['量化工作空间', [['overview','研究总览'], ['learning','量化学习'], ['catalog','策略与因子'], ['experiments','实验室'], ['paper','模拟实盘']]]
-      ] as Array<[string, Array<[Pane,string]>]>).map(([group, links]) =>
-        <div className="qa-nav-group" role="group" aria-label={group} key={group}>
-          <span aria-hidden="true">{group}</span>
-          <div>{links.map(([id,label]) => <button type="button" aria-current={primary === id ? 'page' : undefined} key={id}
-            className={primary === id ? 'active' : ''} onClick={() => setPane(id)}>
-            {label}{id === 'paper' && running > 0 && <small>{running} 个运行中</small>}
-          </button>)}</div>
-        </div>)}
+    <nav className="quant-desk-nav" aria-label="量化工作台页面">
+      {sections.map(item => <button key={item.pane} type="button"
+        aria-current={section === item ? 'page' : undefined} onClick={() => setPane(item.pane)}>
+        {item.label}{item.pane === 'paper' && running > 0 && <small aria-label={running + ' 个运行中'}>{running}</small>}
+      </button>)}
     </nav>
+    {section && section.children.length > 0 && <nav className="quant-desk-subnav" aria-label={section.label}>
+      {section.children.map(([id, label]) => <button key={id} type="button" aria-pressed={id === pane}
+        onClick={() => setPane(id)}>{label}</button>)}
+    </nav>}
 
     {pane === 'basket' && <StrategyBasket onBack={()=>setPane('overview')} />}
     {pane === 'capital' && <CapitalStudy onBack={()=>setPane('overview')} onAccount={id=>{paperCatalog.refresh();showAccount(id);}}/>}

@@ -29,7 +29,7 @@ test('keeps dataset, agent confirmation and experiment actions explicit', async 
   const user = userEvent.setup();
   render(<QuantWorkspace addToast={vi.fn()} setMessage={vi.fn()} />);
   expect(screen.getByRole('button', { name: '研究总览' })).toHaveAttribute('aria-current', 'page');
-  await user.click(screen.getByRole('button', { name: '实验室' }));
+  await user.click(screen.getByRole('button', { name: '回测实验' }));
   await user.click(screen.getByRole('button', { name: '新建实验' }));
   await user.click(screen.getByRole('button', { name: '日频策略' }));
   expect(await screen.findByText('先建立一份学习样本')).toBeInTheDocument();

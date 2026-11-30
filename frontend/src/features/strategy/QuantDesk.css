@@ -1,0 +1,18 @@
+.workspace:has(.quant-workspace) > .topbar { display: none; }
+.workspace:has(.quant-workspace) .strategy-mode-shell { gap: 12px; }
+.quant-workspace { min-width: 0; }
+.quant-desk-nav, .quant-desk-subnav { display: flex; align-items: stretch; gap: 3px; }
+.quant-desk-nav { border-bottom: 1px solid var(--line); overflow-x: auto; }
+.quant-desk-nav button, .quant-desk-subnav button {
+  appearance: none; background: transparent; color: var(--muted); border: 0;
+  font: inherit; cursor: pointer; white-space: nowrap;
+}
+.quant-desk-nav button { position: relative; padding: 10px clamp(7px, 1.3vw, 22px) 13px; font-size: 14px; font-weight: 650; }
+.quant-desk-nav button:first-child { padding-left: 7px; }
+.quant-desk-nav button::after { content: ''; position: absolute; inset: auto 8px 0; height: 2px; background: #50bfcd; transform: scaleX(0); transition: transform .17s ease; }
+.quant-desk-nav button[aria-current], .quant-desk-nav button:hover, .quant-desk-subnav button:hover { color: var(--ink); }
+.quant-desk-nav button[aria-current]::after { transform: scaleX(1); }
+.quant-desk-nav small { font: 600 11px ui-monospace, monospace; margin-left: 5px; padding: 2px 5px; color: var(--quant-cyan); border: 1px solid #579ba34a; border-radius: 4px; }
+.quant-desk-subnav { gap: 5px; }
+.quant-desk-subnav button { padding: 5px 12px; border-radius: 5px; font-size: 13px; }
+.quant-desk-subnav button[aria-pressed=true] { color: var(--ink); background: #568eaa24; }
