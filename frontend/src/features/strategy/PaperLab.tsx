@@ -460,35 +460,6 @@ export function usePaperCatalog() {
 
 type PaperCatalog = ReturnType<typeof usePaperCatalog>;
 
-export function PaperLibrary({ onOpen, catalog }: {
-  onOpen: (id: number) => void;
-  catalog: PaperCatalog;
-}) {
-  const { rows, error } = catalog;
-  return (
-    <details className="paper-library">
-      <summary>
-        <span className="research-library-title">AI 盘中策略库
-          <small>查看已回测的盘中规则与研究假设</small></span>
-        <span className="research-library-count">{catalog.loading || error ? '—' : rows.length} 个版本</span>
-      </summary>
-      {error && <p role="alert">{error}</p>}
-      {!catalog.loading && !error && !rows.length && (
-        <p>完成首次盘中策略回测后，已验证的规则与因子公式会出现在这里。</p>
-      )}
-      {rows.map((v) => (
-        <button type="button" key={v.id} onClick={() => onOpen(v.id)}>
-          <strong>{v.spec.rule.name}</strong>
-          <span>
-            {v.spec.rule.hypothesis}
-          </span>
-          <b>查看实验 ↗</b>
-        </button>
-      ))}
-    </details>
-  );
-}
-
 export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总览', onAnalysisChange, onFactors, onAnalysisResult, onChooseAccount, comparison, catalog, accountsOnly = false,
   onAccount, onExperiment, onCompare, onBrowse }: {
   onFactors?: (id:number)=>void;

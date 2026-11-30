@@ -3,8 +3,8 @@ import { api } from '../../shared/api/client';
 import type { StockDiscoveryMarketContext } from '../../shared/types/marketContext';
 import { DatasetArchive } from './PaperArchive';
 import { PaperCodingJobs } from './PaperCodingJobs';
-import { ClassicLibrary, classicExperimentType } from './ClassicStrategies';
-import { lifecycleLabel, PaperLab, PaperLibrary, usePaperCatalog, type PaperVersion, type PaperSeed } from './PaperLab';
+import { ClassicLibrary } from './ClassicStrategies';
+import { lifecycleLabel, PaperLab, usePaperCatalog, type PaperVersion, type PaperSeed } from './PaperLab';
 import { LearningWorkbench } from './LearningWorkbench';
 import { CapitalStudy } from './CapitalStudy';
 import { StrategyBasket } from './StrategyBasket';
@@ -13,6 +13,8 @@ import { ResearchBrief } from './ResearchBrief';
 import { AutonomousStudies } from './AutonomousStudies';
 import { QuantHome } from './QuantHome';
 import './QuantDesk.css';
+import { RecordWorkbench } from './RecordWorkbench';
+import type { ResearchRecord } from './researchRecords';
 import { ResearchMap } from './ResearchMap';
 import { ResearchHeader } from './ResearchHeader';
 import { FactorWorkbench } from './FactorWorkbench';
@@ -103,9 +105,11 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
   const [paperSeed,setPaperSeed] = useState<PaperSeed>();
   const [paperId, setPaperId] = useState<number | undefined>(()=>Number(params.get('account') ?? params.get(studyKey)) || undefined);
   const [paperDay, setPaperDay] = useState<string>();
+  const [deskRecord, setDeskRecord] = useState<string | undefined>(() => params.get('record') ?? undefined);
   const paperCatalog = usePaperCatalog();
   const [comparison, setComparison] = useState<PaperVersion>();
   function showPaperVersion(id: number, view = '总览') {
+    setDeskRecord('paper-' + id);
     setInitialAnalysis(view);
     paperCatalog.refresh();
     setComparison(undefined);
@@ -121,6 +125,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     setPane('intraday');
   }
   function showAccount(id: number, day?: string) {
+    setDeskRecord('paper-' + id);
     setPaperDay(day);
     setPaperId(id);
     setPane('paper');
@@ -142,10 +147,10 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     setFactorKey('');
     setPane('factors');
   }
-  function inspectVersionFactors(id:number) {
+  function inspectVersionFactors(id:number, key = '') {
     setEntryDraft(undefined);
     setEntrySourceLabel(undefined);
-    setFactorKey('');
+    setFactorKey(key);
     setDailyFrom(undefined);
     setFactorFrom(id);
     setReturnView(initialAnalysis);
@@ -369,30 +374,38 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     } else {
       url.searchParams.delete('quantTab');
     }
+    if ((pane === 'catalog' || pane === 'experiments') && deskRecord) {
+      url.searchParams.set('record', deskRecord);
+    } else {
+      url.searchParams.delete('record');
+    }
     if (url.href!==window.location.href) {
       window.history.replaceState(window.history.state,'',url);
     }
-  },[pane,initialAnalysis,researchId,paperId,paperSeed,comparison,factorKey,factorFrom,returnView,dailyFrom,selectedDatasetId]);
+  },[pane,deskRecord,initialAnalysis,researchId,paperId,paperSeed,comparison,factorKey,factorFrom,returnView,dailyFrom,selectedDatasetId]);
   const running = paperCatalog.rows.filter(item => lifecycleLabel(item) === '模拟中').length;
   const handoff = factorKey.startsWith('code/') ? researchFactors.find(d=>d.identity.code===factorKey.slice(5)) : undefined;
   function showDailyExperiment(id:number) {
     setSelectedExperimentId(id);
     setPane('dailyResult');
   }
-  const archive = [
-    ...paperCatalog.rows.map(v => ({ key: 'paper-' + v.id, id: v.id, name: v.spec.rule.name,
-      pool: v.spec.codes?.length, positions: v.spec.rule.kind === 'python' ? v.spec.rule.recipe?.holdings : v.spec.rule.slots,
-      type: v.spec.rule.kind === 'python' && v.spec.rule.recipe ? classicExperimentType(v.spec.rule.recipe) : '盘中 · 五分钟',
-      status: lifecycleLabel(v), date: v.created, open: () => showPaperVersion(v.id) })),
-    ...experiments.map(v => {
-      const strategy = strategies.find(item => item.id === v.strategyVersionId);
-      const portfolio = strategy ? parseSpec(strategy)?.portfolio : undefined;
-      return { key: 'daily-' + v.id, id: v.id, pool: undefined, positions: portfolio?.topN,
-        name: strategy?.name ?? `日频实验 #${v.id}`,
-        type: portfolio?.rebalanceEvery ? `日频 · 每 ${portfolio.rebalanceEvery} 个交易日` : '日频 · 历史回测',
-        status: statusText[v.status], date: v.createdAt, open: () => showDailyExperiment(v.id) };
-    })
-  ].sort((a, b) => (Date.parse(b.date ?? '') || 0) - (Date.parse(a.date ?? '') || 0));
+  const archive: ResearchRecord[] = [
+    ...paperCatalog.rows.map(paper => ({ key: 'paper-' + paper.id, id: paper.id, name: paper.spec.rule.name,
+      status: lifecycleLabel(paper), created: paper.created, paper })),
+    ...experiments.map(daily => {
+      const strategy = strategies.find(item => item.id === daily.strategyVersionId);
+      return { key: 'daily-' + daily.id, id: daily.id, name: strategy?.name ?? '日频实验 #' + daily.id,
+        status: statusText[daily.status], created: daily.createdAt, daily, spec: strategy && parseSpec(strategy) };
+    }),
+  ].sort((a, b) => (Date.parse(b.created ?? '') || 0) - (Date.parse(a.created ?? '') || 0));
+  function openRecord(record: ResearchRecord) {
+    setDeskRecord(record.key);
+    if (record.daily) {
+      showDailyExperiment(record.id);
+    } else {
+      showPaperVersion(record.id);
+    }
+  }
 
   const librarySwitch = <nav className="quant-catalog-filters" aria-label="学习内容">
       <button className={pane === 'catalog' ? 'active' : ''} aria-pressed={pane === 'catalog'} onClick={() => setPane('catalog')}>策略</button>
@@ -437,16 +450,12 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       {inLibrary && librarySwitch}
     </ResearchHeader>}
 
-    {pane === 'experiments' && <ResearchMap versions={paperCatalog.rows} onExperiment={showPaperVersion} onAccount={showAccount}/>}
-    {pane === 'experiments' && <section className="quant-panel quant-archive">
-      <header className="quant-catalog-toolbar"><div className="quant-panel-title"><h4>最近实验</h4></div></header>
-      {paperCatalog.error && <p className="quant-error" role="alert">{paperCatalog.error} <button onClick={paperCatalog.refresh}>重试</button></p>}
-      {archive.length ? <div className="quant-table-wrap"><table><thead><tr><th>实验 / 策略</th><th>调仓与配置</th><th>冻结股票池</th><th>目标持股数</th><th>状态</th><th>创建时间</th></tr></thead>
-        <tbody>{archive.map(record => <tr key={record.key}><td><button className="quant-record-link" onClick={record.open}><small>#{record.id}</small> {record.name}</button></td>
-          <td>{record.type}</td><td>{record.pool == null ? '—' : record.pool + ' 只'}</td>
-          <td>{record.positions == null ? '—' : record.positions + ' 只'}</td><td><span className="research-record-status" data-running={record.status === '模拟中'}>{record.status}</span></td><td>{record.date?.slice(0,16).replace('T',' ') ?? '—'}</td></tr>)}</tbody></table></div>
-        : <div className="quant-empty"><strong>{paperCatalog.loading ? '正在读取实验' : '暂无实验记录'}</strong><p>新建实验后，可在这里查看规则、数据和回测结果。</p></div>}
-    </section>}
+    {(pane === 'experiments' || pane === 'catalog') && <RecordWorkbench key={pane} mode={pane}
+      records={pane === 'catalog' ? archive.filter(r => r.paper) : archive} selected={deskRecord} select={setDeskRecord}
+      loading={paperCatalog.loading} error={paperCatalog.error} retry={paperCatalog.refresh}
+      onOpen={openRecord} onAccount={showAccount} onFactors={inspectVersionFactors}/>}
+    {pane === 'experiments' && <details className="rw-disclosure"><summary>股票池与研究路径</summary>
+      <ResearchMap versions={paperCatalog.rows} onExperiment={showPaperVersion} onAccount={showAccount}/></details>}
 
     {pane === 'experiments' && <PaperCodingJobs onOpen={showPaperVersion}/>}
     {pane === 'experiments' && <DatasetArchive/>}
@@ -478,8 +487,8 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
 
     {pane === 'forecast' && <SingleStockForecastPanel addToast={addToast} setMessage={setMessage} initialCode={forecastCode} />}
 
-    {pane === 'catalog' && <ClassicLibrary onChoose={classic => openPaper({hypothesis:'',classic})}/>}
-    {pane === 'catalog' && <PaperLibrary catalog={paperCatalog} onOpen={showPaperVersion} />}
+    {pane === 'catalog' && <details className="rw-disclosure"><summary>从经典模板创建实验</summary>
+      <ClassicLibrary onChoose={classic => openPaper({hypothesis:'',classic})}/></details>}
 
     {pane === 'laboratory' && <div className="quant-lab-grid">
       <aside className="quant-dataset-panel quant-panel"><div className="quant-panel-title"><span>01 / DATASET</span><h4>研究样本</h4></div>

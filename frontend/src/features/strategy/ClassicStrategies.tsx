@@ -2,15 +2,15 @@ import { useState } from 'react';
 import { PlanReport, type ExecutionCosts, type RebalancePlan, type Performance } from './ExecutionReport';
 import './ClassicStrategies.css';
 
-const families = {
+export const families = {
   TREND: ['双均线趋势跟踪', '短均线高于长均线时，按两者距离选股。', '短均线 / 长均线 − 1'],
   MOMENTUM: ['截面动量', '在同一股票池中，优先选择窗口涨幅领先的股票。', '收盘价 / 窗口起点价 − 1'],
   REVERSION: ['均值回归', '价格低于均值时，寻找向下偏离程度较大的股票。', '−Z-Score（收盘价）'],
   MULTI: ['动量与低波多因子', '分别对涨幅与低波动率排名，再合成选股得分。', '½ 动量排名 ＋ ½ 低波排名'],
 } as const;
 export type Family = keyof typeof families;
-const bases = { COHORT: '登记研究池', DISCOVERY: '股票发现历史候选池', GEM: '登记研究池 · 创业板', SH_MAIN: '登记研究池 · 沪市主板' };
-const intervals = { '5m': '5 分钟', '15m': '15 分钟', '1d': '日线' };
+export const bases = { COHORT: '登记研究池', DISCOVERY: '股票发现历史候选池', GEM: '登记研究池 · 创业板', SH_MAIN: '登记研究池 · 沪市主板' };
+export const intervals = { '5m': '5 分钟', '15m': '15 分钟', '1d': '日线' };
 export const allocations = { EQUAL: '等权', SCORE: '得分排名加权', INVERSE_VOL: '逆波动率', MIN_VARIANCE:'最小方差', RISK_PARITY:'风险平价' };
 export const frequencies = { DAILY: '每个交易日', WEEKLY: '每周', MONTHLY: '每月' };
 export function classicExperimentType(recipe:ClassicRecipe) {
