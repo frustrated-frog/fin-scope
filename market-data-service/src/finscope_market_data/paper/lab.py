@@ -37,7 +37,15 @@ from .python_runtime import PythonStrategy
 log = logging.getLogger(__name__)
 
 
+class ExecutionLesson(BaseModel):
+    caseId: str = Field(min_length=1, max_length=160)
+    source: Literal["ai", "rule"]
+    asOf: str = Field(max_length=50)
+    text: str = Field(min_length=1, max_length=1200)
+
+
 class Review(BaseModel):
+    executionLesson: ExecutionLesson | None = None
     at: str = Field(max_length=50)
     text: str = Field(min_length=1, max_length=6000)
     model: str = Field(max_length=200)
@@ -389,8 +397,20 @@ class PaperLab:
             existing = db.execute("SELECT 1 FROM paper_point WHERE id=? AND at=?", (version, review.at)).fetchone()
             if not existing:
                 raise HTTPException(422, "没有对应行情时点的前向记录")
-            db.execute("INSERT OR IGNORE INTO paper_review(id,at,review) VALUES(?,?,?)",
-                       (version, review.at, review.model_dump_json()))
+            saved = review.model_dump(exclude_none=True)
+            if review.executionLesson:
+                spec = self.spec(db, version)
+                recipe = getattr(spec.rule, "recipe", None)
+                if not recipe or recipe.family not in RESEARCH_FAMILIES or review.executionLesson.asOf != review.at:
+                    raise HTTPException(422, "执行讲解与账户或复盘时点不符")
+                points = [json.loads(r[0]) for r in db.execute(
+                    "SELECT point FROM paper_point WHERE id=? AND at>=? AND at<=? ORDER BY at",
+                    (version, review.at[:10], review.at))]
+                lesson = execution_quality.report(db, version, points, recipe, at_close=True)["lesson"]
+                if not lesson or (lesson["caseId"], lesson["source"]) != (review.executionLesson.caseId, review.executionLesson.source):
+                    raise HTTPException(422, "复盘缺少对应的执行证据")
+                saved["executionLesson"]["evidence"] = lesson
+            db.execute("INSERT OR IGNORE INTO paper_review(id,at,review) VALUES(?,?,?)", (version,review.at,dumps(saved)))
             now = stamp()
             if review.at[:10] < str(now.date()) or (review.at[:10] == str(now.date()) and now.strftime("%H:%M") >= "15:10"):
                 self.jobs.after_review(db, version, review)

@@ -191,7 +191,12 @@ async def test_alpha_forward_commits_both_books_and_stock_journal_once(tmp_path,
     assert paired["ai"]["filled"] == 200 and paired["rule"]["filled"] == 400
     assert len(paired["ai"]["fills"]) == 1 and paired["ai"]["remaining"] == 0
     assert paired["ai"]["total"] == paired["ai"]["friction"] == 6
-    assert detail["executionQuality"]["lesson"]["asOf"] == detail["points"][-1]["at"]
+    lesson = detail["executionQuality"]["lesson"]
+    assert lesson["asOf"] == detail["points"][-1]["at"]
+    report = paper.Review(at=lesson["asOf"],model="test",text="收盘记录",
+                          executionLesson=dict(caseId=lesson["caseId"],source=lesson["source"],asOf=lesson["asOf"],text="模拟滑点影响成交。"))
+    assert lab.save_review(1,report)["executionLesson"]["evidence"] == lesson
+    assert lab.save_review(1,report) == lab.detail(1,"2026-11-25")["review"]
     assert afternoon["selection"]["ai"]["evidence"]["previous"]["option"] == "PARTIAL"
     assert afternoon["selection"]["ai"]["evidence"]["positions"][codes[0]]["frozen"] == 200
     assert detail["points"][-1]["holdings"][codes[0]]==200

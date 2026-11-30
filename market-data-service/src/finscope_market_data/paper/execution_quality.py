@@ -152,13 +152,13 @@ def reports(stream, wanted, cutoff=None):
     return output
 
 
-def report(db, version, points, recipe):
+def report(db, version, points, recipe, *, at_close=False):
     wanted = {key(event) for p in points for event in p.get("executionQualityEvents", ())}
     if not wanted:
         return dict(cases=[], lesson=None, recorded=any("executionQualityEvents" in p for p in points))
     # Include the first observed tick after the scheduled end, even after a long gap.
     cutoff = points[-1]["at"]
-    until = expires_at(datetime.fromisoformat(cutoff), recipe.rebalance).isoformat()
+    until = cutoff if at_close else expires_at(datetime.fromisoformat(cutoff), recipe.rebalance).isoformat()
     first = min(identity[1] for identity in wanted)
     rows = db.execute("""SELECT at,json_extract(point,'$.executionQualityEvents') FROM paper_point
         WHERE id=? AND at>=? AND at<=COALESCE((SELECT min(at) FROM paper_point WHERE id=? AND at>=?),?)
@@ -173,6 +173,6 @@ def report(db, version, points, recipe):
                                                            v[2]["filled"], v[1]=="ai"))
         lesson = dict(caseId=row["id"], code=row["code"], source=source, asOf=cutoff, start=row["start"],
                       approval=result["opening"], end=result["close"], fills=result["fills"],
-                      components=result["components"], total=result["total"], largest=result["largest"],
+                      components=result["components"], total=result["total"], largest=result["largest"], reason=result["reason"],
                       filled=result["filled"], remaining=result["remaining"])
-    return dict(cases=reports(stream, wanted), lesson=lesson, recorded=True)
+    return dict(cases=day_cases if at_close else reports(stream, wanted), lesson=lesson, recorded=True)

@@ -37,6 +37,31 @@ class PaperResearchServiceTest {
     @InjectMocks private PaperResearchService service;
 
     @Test
+    void archivesExecutionLessonWithTheCaseKnownAtTheReviewedClose() throws Exception {
+        var day = java.time.LocalDate.parse("2026-11-25");
+        var detail = json.readTree("""
+                {"spec":{"codes":["600001"],"rule":{}},"history":{},"day":"2026-11-25","daySummary":{"at":"close"},
+                 "executionQuality":{"cases":[{"code":"600001","laterPrice":"future-only"}],
+                 "lesson":{"caseId":"case-one","source":"rule","asOf":"close","total":17}}}
+                """);
+        when(paper.detail(17, day)).thenReturn(detail);
+        when(llm.isConfigured()).thenReturn(true);
+        when(llm.model()).thenReturn("test-model");
+        when(llm.completeText(anyString(), anyString(), eq(2400))).thenReturn("""
+                {"report":"观察期内有规则成交。","insight":"规则对照的剩余买单遇到价格上涨。"}
+                """);
+        when(paper.saveReview(eq(17L), any())).thenAnswer(call -> call.getArgument(1));
+        var review = service.review(17, day);
+        assertEquals("case-one", review.at("/executionLesson/caseId").asText());
+        assertEquals("rule", review.at("/executionLesson/source").asText());
+        assertEquals("close", review.at("/executionLesson/asOf").asText());
+        var evidence = ArgumentCaptor.forClass(String.class);
+        verify(llm).completeText(anyString(), evidence.capture(), eq(2400));
+        assertEquals(17, json.readTree(evidence.getValue()).at("/execution/total").intValue());
+        assertFalse(evidence.getValue().contains("future-only"));
+    }
+
+    @Test
     void teachesOnlyTheSelectedLedgerInterval() throws Exception {
         var end = java.time.LocalDate.parse("2026-11-27");
         var start = end.minusDays(2);

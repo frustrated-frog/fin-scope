@@ -61,6 +61,9 @@ public class PaperResearchService {
             codes.add(member.path("code").asText());
         }
         ObjectNode names = detail.with("stockNames");
+        for (JsonNode execution : detail.path("executionQuality").path("cases")) {
+            codes.add(execution.path("code").asText());
+        }
         stockNames.findNames(List.copyOf(codes)).forEach(names::put);
         return detail;
     }
@@ -141,18 +144,35 @@ public class PaperResearchService {
             evidence.set("historicalLast", curve.get(curve.size() - 1));
         }
         evidence.set("historicalFills", history.get("fills"));
+        String prompt = "作为量化学习助教，用中文基于给定数据复盘。以所选交易日的前向模拟为主，说明取样截止时刻，历史回测仅作背景。"
+                + "解释当天有哪些买卖信号、为何成交或未成交、费用和相对基准表现。区分信号与成交，缺行情不能猜测。保留原规则。"
+                + "观测不足要明确，禁止编造数据或据几天收益认定策略有效。提到个股时使用 stockNames 中的名称，名称缺失则仅描述其仓位。最多800字。";
+        ObjectNode review = json.createObjectNode();
         String report;
-        try {
-            report = llm.completeText("作为量化学习助教，用中文基于给定数据复盘。以所选交易日的前向模拟为主，说明取样截止时刻，历史回测仅作背景。"
-                    + "解释当天有哪些买卖信号、为何成交或未成交、费用和相对基准表现。区分信号与成交，缺行情不能猜测。保留原规则。"
-                    + "观测不足要明确，禁止编造数据或据几天收益认定策略有效。提到个股时使用 stockNames 中的名称，名称缺失则仅描述其仓位。最多800字，纯文本。", evidence.toString(), 2400);
-        } catch (Exception error) {
-            throw new BusinessException(ErrorCode.LLM_SERVICE_ERROR, "模拟账户复盘生成失败", error);
+        JsonNode execution = detail.path("executionQuality").path("lesson");
+        if (execution.isObject() && at.equals(execution.path("asOf").asText())) {
+            evidence.set("execution", execution);
+            ObjectNode answer = lessonFields(prompt + "返回 JSON，report 是当日账户复盘，insight 是所选单笔执行的短讲解。"
+                    + "insight 只用中文文字，具体数值由页面从原始账本列出。解释批准时已知的条件、随后发生了什么、最大影响项及可核验的局限。"
+                    + "source 为 rule 时明确是规则对照。实施缺口正值表示不利，负值表示有利。"
+                    + "无终点评价时只解释已观察部分，不得推算缺失金额。滑点来自五分钟模拟撮合。", evidence,
+                    List.of("report", "insight"), 2400);
+            report = answer.path("report").asText();
+            ObjectNode lesson = review.putObject("executionLesson");
+            lesson.set("caseId", execution.get("caseId"));
+            lesson.set("source", execution.get("source"));
+            lesson.put("asOf", at);
+            lesson.put("text", answer.path("insight").asText());
+        } else {
+            try {
+                report = llm.completeText(prompt + "纯文本。", evidence.toString(), 2400);
+            } catch (Exception error) {
+                throw new BusinessException(ErrorCode.LLM_SERVICE_ERROR, "模拟账户复盘生成失败", error);
+            }
         }
         if (report == null || report.isBlank() || report.length() > 6000) {
             throw invalid("模型复盘内容无效，请重试");
         }
-        ObjectNode review = json.createObjectNode();
         review.put("at", at);
         review.put("model", llm.model());
         review.put("text", report);
