@@ -3,6 +3,8 @@ import { PlanReport, type ExecutionCosts, type RebalancePlan, type Performance }
 import './ClassicStrategies.css';
 
 export const families = {
+  AI_TREND: ['AI 趋势确认与风险预算', '以日线正动量选股，模型决定每只股票实际使用的仓位。', '窗口涨幅 / 日收益波动率'],
+  AI_DEFENSIVE: ['AI 低波防御组合', '优先考察低波股票，由模型结合风险、持仓与成本决定配置。', '1 / 日收益波动率'],
   TREND: ['双均线趋势跟踪', '短均线高于长均线时，按两者距离选股。', '短均线 / 长均线 − 1'],
   MOMENTUM: ['截面动量', '在同一股票池中，优先选择窗口涨幅领先的股票。', '收盘价 / 窗口起点价 − 1'],
   REVERSION: ['均值回归', '价格低于均值时，寻找向下偏离程度较大的股票。', '−Z-Score（收盘价）'],
@@ -24,7 +26,37 @@ export interface ClassicRecipe {
 }
 export const defaultRecipe: ClassicRecipe = { family: 'TREND', base: 'COHORT', period: '15m', window: 6,
   holdings: 3, poolSize: 12, allocation: 'EQUAL', rebalance: 'DAILY', exposure: .95, maxWeight: .4, minTurnover: 0 };
-export interface Selection {at: string; knownAt: string; base: string[]; candidates: string[]; targets: Record<string, number>; skipped?: string;
+export function researchFamily(family: Family) {
+  return family === 'AI_TREND' || family === 'AI_DEFENSIVE';
+}
+export function chooseFamily(r: ClassicRecipe, family: Family): ClassicRecipe {
+  if (!researchFamily(family)) {
+    return {...r, family};
+  }
+  const trend = family === 'AI_TREND';
+  return {...r, family, period:'1d', window:10, riskWindow:10, poolSize:24, rebalance:'DAILY',
+    allocation:trend?'RISK_PARITY':'MIN_VARIANCE', holdings:3, exposure:trend ? .9 : .8, maxWeight:.4,
+    targetVol:trend ? .23 : .16, stopLoss:trend ? .08 : .06, drawdownStop:trend ? .12 : .10, maxFeeBps:60};
+}
+
+export function ResearchBasis({recipe}: {recipe: ClassicRecipe}) {
+  if (!researchFamily(recipe.family)) {
+    return null;
+  }
+  const trend = recipe.family === 'AI_TREND';
+  return <div className="classic-basis"><strong>研究依据</strong>
+    {trend ? <a href="https://www.aqr.com/Insights/Datasets/Time-Series-Momentum-Original-Paper-Data" target="_blank" rel="noreferrer">时间序列动量 · Moskowitz 等 ↗</a>
+      : <a href="https://repub.eur.nl/pub/10460" target="_blank" rel="noreferrer">低波动效应 · Blitz 与 van Vliet ↗</a>}
+    <a href="https://amoreira2.github.io/alan-moreira.github.io/VolPortfolios_published.pdf" target="_blank" rel="noreferrer">波动率管理 · Moreira 与 Muir ↗</a>
+    <p>本地实验采用 A 股多头与 {recipe.window} 日窗口。历史收益来自规则回测，AI 仓位决策从模拟账户启动后单独记账。</p></div>;
+}
+
+interface AllocationAudit {
+  model?: string; stance:'ALLOCATE'|'WAIT'|'UNAVAILABLE'; reason:string; answeredAt:string;
+  ceilings: Record<string,number>; items?: {code:string; percentOfCeiling:number; reason:string}[];
+  evidence:{cash:number; equity:number; candidates: Record<string,{price:number; score:number|null; dailyMomentum:number|null; annualVol:number|null}>};
+}
+export interface Selection {ai?: AllocationAudit;at: string; knownAt: string; base: string[]; candidates: string[]; targets: Record<string, number>; skipped?: string;
   capital?:{marketDay:string|null; method:string;target:number|null;ceiling:number};
   risk?:{days?:number; through?:string; annualVol?:number; scale?:number; contributions?:Record<string,number>; strongestPair?:{left:string;right:string;correlation:number}}}
 export interface ClassicTrade {signalReason?: string; at: string; available: string; code: string; action: string; side: string; quantity?: number; price?: number; fee?: number; reason: string}
@@ -65,9 +97,9 @@ export function ClassicEditor({recipe:r, onChange, fixedBase}: {recipe: ClassicR
     {title:'研究股票池', summary:bases[r.base], fields:<><label>基础股票池<select value={r.base} disabled={fixedBase} onChange={e=>onChange({...r,base:e.target.value as ClassicRecipe['base']})}>{options(bases)}</select></label>
       {number('poolSize','流动性候选数',r.holdings || 1,24)}
       {number('minTurnover','最低平均成交额估算（万元 / 根）',0,1e8,.0001,.01)}</>},
-    {title:'信号与因子', summary:families[r.family][0], fields:<><label>策略类型<select value={r.family} onChange={e=>onChange({...r,family:e.target.value as Family})}>
+    {title:'信号与因子', summary:families[r.family][0], fields:<><label>策略类型<select value={r.family} onChange={e=>onChange(chooseFamily(r,e.target.value as Family))}>
         {(Object.keys(families) as Family[]).map(f=><option key={f} value={f}>{families[f][0]}</option>)}</select></label>
-      <label>信号行情<select value={r.period} onChange={e=>onChange({...r,period:e.target.value as ClassicRecipe['period'],window:Math.min(r.window,e.target.value==='15m'?12:20)})}>{options(intervals)}</select></label>
+      <label>信号行情<select value={r.period} onChange={e=>onChange({...r,period:e.target.value as ClassicRecipe['period'],window:Math.min(r.window,e.target.value==='15m'?12:20)})}>{options(researchFamily(r.family) ? {'1d':'日线'} : intervals)}</select></label>
       {number('window','回看窗口（根）',3,r.period==='15m'?12:20)}
       <div className="classic-formula"><code>{families[r.family][2]}</code><span>{families[r.family][1]}</span></div></>},
     {title:'组合仓位', summary:allocations[r.allocation], fields:<><label>权重分配<select value={r.allocation} onChange={e=>onChange({...r,allocation:e.target.value as ClassicRecipe['allocation']})}>{options(allocations)}</select></label>
@@ -79,7 +111,7 @@ export function ClassicEditor({recipe:r, onChange, fixedBase}: {recipe: ClassicR
       {number('stopLoss','个股成本止损（%）',0,99.9,100,.1)}
       {number('drawdownStop','组合回撤清仓线（%）',0,99.9,100,.1)}</>},
     {title:'再平衡', summary:frequencies[r.rebalance], fields:<><label>调仓频率<select value={r.rebalance} onChange={e=>onChange({...r,rebalance:e.target.value as ClassicRecipe['rebalance']})}>{options(frequencies)}</select></label>
-      <p>周期内首个可用交易日 14:45 选股；未完成的股数目标持续到下一次调仓。</p></>},
+      <p>{researchFamily(r.family) && r.rebalance === 'DAILY' ? '每天 10:15 和 14:45 评估仓位，每五分钟检查风险。' : '周期内首个可用交易日 14:45 选股。'}</p></>},
     {title:'交易执行', summary:'五分钟撮合 · T+1', fields:<>{number('maxFeeBps','单笔费用上限（基点，0 表示不限）',0,10000,1,.1)}
       <p>先卖后买，成交受可卖股数、现金和实际成交量限制。费用上限按佣金及印花税计算。</p></>}
   ];
@@ -91,12 +123,37 @@ export function ClassicEditor({recipe:r, onChange, fixedBase}: {recipe: ClassicR
       <legend>{module.title}配置</legend><div className="classic-fields">{module.fields}</div></fieldset>)}</div>
   </div></section>;
 }
+export function namedRationale(value:string, name:(code:string)=>string) {
+  return value.replace(/(?<![.\d])\b\d{6}(?:\.(?:SH|SZ|BJ))?\b/g,c=>name(c.slice(0,6)));
+}
+export function AllocationReadout({selection:s, name}:{selection:Selection; name:(code:string)=>string}) {
+  const ai = s.ai;
+  if (!ai) {
+    return null;
+  }
+  const names = (v:string) => namedRationale(v, name);
+  const picked = new Map(ai.items?.map(item => [item.code,item]));
+  return <section className="classic-ai-readout">
+    <header><strong>AI 仓位决策</strong><time>{s.at.slice(11,16)} 行情</time><b>{({ALLOCATE:'调整目标',WAIT:'继续观察',UNAVAILABLE:'决策不可用'})[ai.stance]}</b></header>
+    <p>{names(ai.reason)}</p>
+    {Object.keys(ai.ceilings).length > 0 && <table aria-label="AI 仓位分配"><thead><tr><th>股票</th><th>规则上限</th><th>AI 目标</th><th>判断依据</th></tr></thead>
+      <tbody>{Object.entries(ai.ceilings).map(([code,cap])=><tr key={code}><th>{name(code)}</th><td>{percent(cap)}</td>
+        <td>{picked.has(code) ? percent(s.targets[code]) : '—'}</td><td>{names(picked.get(code)?.reason ?? '暂停加仓')}</td></tr>)}</tbody></table>}
+    <details><summary>查看决策时的行情和资金</summary>
+      <p>现金 ¥ {ai.evidence.cash.toLocaleString()} · 权益 ¥ {ai.evidence.equity.toLocaleString()}</p>
+      <table><thead><tr><th>观察股票</th><th>现价</th><th>窗口涨幅</th><th>年化波动率</th></tr></thead><tbody>
+        {Object.entries(ai.evidence.candidates).map(([c,v])=><tr key={c}><th>{name(c)}</th><td>{v.price.toFixed(2)}</td><td>{v.dailyMomentum==null?'—':percent(v.dailyMomentum)}</td><td>{v.annualVol==null?'—':percent(v.annualVol)}</td></tr>)}</tbody></table></details>
+    <small>{ai.model ?? '未取得有效模型答复'} · 处理完成 {ai.answeredAt.slice(11,19)}</small>
+  </section>;
+}
+
 export function ClassicSelection({value, name}: {value: Selection; name: (c:string)=>string}) {
   return <div className="classic-selection"><p>名单可用时间 {value.knownAt.slice(0,16).replace('T',' ')} · 基础 {value.base.length} 只 · 合格候选 {value.candidates.length} 只</p>
     <details><summary>当时的股票名单</summary><p>基础名单 · {value.base.map(name).join('、') || '空'}</p>
       <p>流动性筛选后 · {value.candidates.map(name).join('、') || '空'}</p></details>
+    {value.ai && <AllocationReadout selection={value} name={name}/>}
     {value.capital && <p>账户仓位决策 · 前一收盘日 {value.capital.marketDay ?? '资料不足'} · 原组合上限 {percent(value.capital.ceiling)} · 目标总仓位 {value.capital.target == null ? '等待数据' : percent(value.capital.target)}</p>}
-    {value.skipped ? <p>{value.skipped}</p> : <div className="classic-targets">{Object.entries(value.targets).map(([code,w])=><span key={code}>{name(code)} <b>{percent(w)}</b></span>)}
+    {value.ai ? null : value.skipped ? <p>{value.skipped}</p> : <div className="classic-targets">{Object.entries(value.targets).map(([code,w])=><span key={code}>{name(code)} <b>{percent(w)}</b></span>)}
       {!Object.keys(value.targets).length && <span>目标为空仓</span>}</div>}
     {value.risk?.annualVol != null && <details><summary>目标组合的风险估计</summary>
       <p>使用截至 {value.risk.through} 的 {value.risk.days} 个共同日收益，估算年化波动率 {percent(value.risk.annualVol)}。协方差向对角阵收缩 10%。</p>
@@ -108,7 +165,7 @@ export function ClassicEvidence({history:h,recipe:r,name}: {history: ClassicReco
   const days = Array.from(new Set([...(h.decisions??[]),...(h.trades??[]),...(h.plans??[])].map(e=>e.at.slice(0,10)))).sort().reverse();
   const [selected,select]=useState('');
   const day = days.includes(selected) ? selected : days[0];
-  const decision = h.decisions?.find(e=>e.at.startsWith(day));
+  const decisions = h.decisions?.filter(e=>e.at.startsWith(day)) ?? [];
   const plans = h.plans?.filter(p=>p.at.startsWith(day)) ?? [];
   const trades = h.trades?.filter(e=>e.at.startsWith(day)) ?? [];
   return <div className="classic-report"><p>{h.firstDay} 至 {h.lastDay} · {intervals[r.period]} × {r.window} 根 · {frequencies[r.rebalance]}调仓 · {allocations[r.allocation]}</p>
@@ -121,7 +178,7 @@ export function ClassicEvidence({history:h,recipe:r,name}: {history: ClassicReco
       {h.classicCoverage.unknownTerms > 0 && `区间内有 ${h.classicCoverage.unknownTerms} 次除权只有日期，权益估值可能不完整。`}</p>}
     {h.coverageError && <p>{h.coverageError}</p>}
     <details open><summary>历史调仓与逐笔交易</summary><label>查看日期 <select value={day??''} onChange={e=>select(e.target.value)}>{days.map(d=><option key={d}>{d}</option>)}</select></label>
-      {decision && <ClassicSelection value={decision} name={name}/>}
+      {decisions.map(decision=><div key={decision.at}><time>{decision.at.slice(11,16)}</time><ClassicSelection value={decision} name={name}/></div>)}
       {plans.map(plan=><PlanReport visual key={plan.at} plan={plan} name={name}/>)}
       {trades.map((e,i)=><p key={i}><time>{e.at.slice(11,16)}</time> · {e.side==='BUY'?'买入':'卖出'} {name(e.code)} · {e.action} · {e.quantity ? e.quantity+' 股 × ¥ '+e.price+'，费用 ¥ '+e.fee : e.reason}</p>)}
       {!trades.length && <p>此日没有委托或成交。</p>}

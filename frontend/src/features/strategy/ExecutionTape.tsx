@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ClassicTrade } from './ClassicStrategies';
+import { namedRationale, type ClassicTrade } from './ClassicStrategies';
 import './ExecutionTape.css';
 
 interface Props {
@@ -26,7 +26,7 @@ export function ExecutionTape({ events, name, onReplay, onInspect }: Props) {
       <b>{name(e.code)}</b><span>{e.side === 'BUY' ? '买入' : '卖出'}</span><em data-fill={e.action === '成交'}>{e.action}</em>
     </button>)}</div>
     {event ? <div className="tape-evidence"><strong>{event.side === 'BUY' ? '买入' : '卖出'} {name(event.code)} · {event.action}</strong>
-      <p>{event.reason}</p>{event.signalReason && event.signalReason !== event.reason && <p>{event.signalReason}</p>}<small>信号可用 {event.available?.slice(5,19).replace('T',' ') || '未记录'} · 执行检查 {event.at.slice(11,19)}</small>
+      <p>{event.reason}</p>{event.signalReason && event.signalReason !== event.reason && <p>{namedRationale(event.signalReason,name)}</p>}<small>信号可用 {event.available?.slice(5,19).replace('T',' ') || '未记录'} · 执行检查 {event.at.slice(11,19)}</small>
       {event.action === '成交' && <p>{event.quantity ?? '—'} 股 × ¥ {event.price ?? '—'} · 费用 ¥ {event.fee?.toFixed(2) ?? '—'}</p>}
       {onReplay && <button className="tape-replay" type="button" onClick={() => onReplay(event.at)}>查看此刻的决策依据 ↗</button>}
     </div> : <p>所选范围没有对应的信号或成交记录。</p>}

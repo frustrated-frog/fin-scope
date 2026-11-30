@@ -30,6 +30,10 @@ def create(book, selection, scores, at, frequency):
         lot = 200 if code.startswith(("688", "689")) else 100
         shares = int(book["equity"] * target / price) // lot * lot if target else 0
         legs[code] = dict(weight=target, target=shares, score=scores.get(code, 0.))
+        if audit := selection.get("ai"):
+            rationale = next((item["reason"] for item in audit["items"] if item["code"] == code),
+                             "本次批准的组合未纳入该持仓，退出原仓位")
+            legs[code]["allocationReason"] = rationale
     return dict(at=at.isoformat(), expires=expires_at(at, frequency).isoformat(), legs=legs,
                 status="进行中", fills=0, fees=0., updated=at.isoformat())
 
@@ -69,6 +73,8 @@ def reconcile(book, plan, histories, base, at, fee_limit):
             orders.append(dict(code=code, side=side, reason=reason, score=leg["score"],
                                rank=len(orders)+1, maxShares=quantity, budget=money(notional),
                                planAt=plan["at"], maxFeeBps=fee_limit))
+            if "allocationReason" in leg:
+                orders[-1]["signalReason"] = leg.get("riskReason") or leg["allocationReason"]
         leg["reason"] = reason
     # A sell may fund a buy on the same executable bar. Otherwise do not send an
     # order that cannot afford even one lot at the signal price.
@@ -127,7 +133,6 @@ def advance_plan(book, point, histories, entry, at, available, runtime, recipe, 
         selection = book.get("strategyState", {}).get("selection", {})
         if selection.get("at") == at.isoformat():
             point["selection"] = dict(**selection, base=entry["codes"], knownAt=entry["at"])
-            selection.pop("ai", None)  # Evidence belongs to this observation, outside the next sandbox input.
             point["scores"] = scores
             if not selection.get("skipped"):
                 new_selection = True
@@ -137,6 +142,7 @@ def advance_plan(book, point, histories, entry, at, available, runtime, recipe, 
                 if plan:
                     point["previousPlan"] = plan.copy()
                 plan = book["rebalancePlan"] = create(book, selection, scores, at, recipe.rebalance)
+        selection.pop("ai", None)  # Archive evidence in the point, outside the next sandbox input.
         book.pop("signalReasons", None)
     plan = protect(book, plan, histories, at, recipe, new_selection, capital)
     if plan and plan["status"] == "进行中":

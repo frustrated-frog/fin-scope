@@ -177,9 +177,10 @@ def test_forward_model_scales_lot_target_before_fill_and_leaves_auditable_observ
     assert "ai" not in book["strategyState"]["selection"]
     assert point["rebalance"]["legs"][B]["target"] == 300
     assert not book["fills"] and book["pending"][0]["available"] == agreed.isoformat()
+    assert book["pending"][0]["signalReason"] == "风险预算折扣"
     run_bar(book, at+timedelta(minutes=5), cfg=recipe)
     filled = run_bar(book, at+timedelta(minutes=10), cfg=recipe)
-    assert any(e.get("quantity") == 300 and e["action"] == "成交" for e in filled["events"])
+    assert any(e.get("quantity") == 300 and e["action"] == "成交" and e["signalReason"] == "风险预算折扣" for e in filled["events"])
 
 
 @pytest.mark.parametrize("mode", ["wait", "unknown", "duplicate", "unavailable", "late"])

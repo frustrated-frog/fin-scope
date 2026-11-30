@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { amount, pct } from './deskPerformance';
 import { PlanReport } from './ExecutionReport';
+import { AllocationReadout } from './ClassicStrategies';
 import { ExecutionTape } from './ExecutionTape';
 import { TerminalSeries } from './TerminalSeries';
 import type { PaperPoint } from './PaperLab';
@@ -55,6 +56,7 @@ export function ExecutionSession({
     peak = Math.max(peak, p.equity);
     return peak > 0 ? p.equity / peak - 1 : null;
   });
+  const latestAI = points.slice(0,i+1).reverse().find(p => p.selection?.ai)?.selection;
   const all = points.flatMap((p) => (p.events ?? []).map((e) => ({ ...e, at: p.at })));
   const lines =
     chart === '权益'
@@ -157,7 +159,8 @@ export function ExecutionSession({
               <p className="qt-note">
                 {point.reason?.replace(/\b\d{6}(?:\.(?:SH|SZ|BJ))?\b/g, (c) => name(c.slice(0, 6)))}
               </p>
-              {point.selection && (
+              {latestAI && <AllocationReadout selection={latestAI} name={name}/>}
+              {point.selection && !point.selection.ai && !point.selection.skipped && (
                 <p className="qt-note">
                   目标权重　
                   {Object.entries(point.selection.targets ?? {})

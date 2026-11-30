@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { amount, featured, ledgerCurve, alignedLedgers, pct } from './deskPerformance';
 import { ExperimentReturnChart } from './ExperimentReturnChart';
+import { ResearchBasis } from './ClassicStrategies';
 import { factorDirectory } from './factorDirectory';
 import { recordSettings, useRecordResults, type ResearchRecord, type ResultSeries } from './researchRecords';
 import './RecordWorkbench.css';
@@ -37,6 +38,7 @@ function RuleDetail({ record, result, onOpen, onAccount, onFactors }: Pick<Props
       <dl className="rw-keyvals">{['股票池','信号周期','观察窗口','调仓','持股上限','资金分配','仓位方案','本金'].filter(k => settings[k]).map(k =>
         <div key={k}><dt>{k}</dt><dd>{settings[k]}</dd></div>)}</dl>
       <h6>选股因子与计算规则</h6>
+      {v.spec.rule.kind === 'python' && v.spec.rule.recipe && <ResearchBasis recipe={v.spec.rule.recipe}/>}
       <div className="rw-signals">{signals.map(s => <button key={s.key} type="button" onClick={() => onFactors(v.id, s.key)}>
         <b>{s.name} ↗</b><span>{s.formula}</span></button>)}</div>
       <dl className="rw-pair-stats"><div><dt>历史扣费收益</dt><dd><ResultValue value={perf?.net}/></dd></div>

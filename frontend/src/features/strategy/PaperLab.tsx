@@ -6,7 +6,7 @@ import { BacktestOverview, PortfolioOverview } from './QuantAnalytics';
 import { FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { api } from '../../shared/api/client';
 import { PaperResearchEvidence, TrialFactorResults, type SymbolCoverage, type Trial } from './PaperResearchEvidence';
-import { ClassicEditor, ClassicEvidence, ClassicSelection, defaultRecipe, type ClassicRecipe, type ClassicRecord, type Family, type Selection } from './ClassicStrategies';
+import { ClassicEditor, ClassicEvidence, ClassicSelection, defaultRecipe, chooseFamily, namedRationale, ResearchBasis, researchFamily, type ClassicRecipe, type ClassicRecord, type Family, type Selection } from './ClassicStrategies';
 import { ForwardPnl, type ObservedPnl } from './ForwardPnl';
 import { WalkForward } from './WalkForward';
 import { ParameterGrid } from './ParameterGrid';
@@ -354,7 +354,7 @@ function DecisionList({events, stockName}: {events: Decision[]; stockName: (code
                   <time>信号 {e.available.slice(11, 19)}</time>
                 </div>
                 <p>{e.reason}</p>
-                {e.signalReason && e.signalReason !== e.reason && <p>{e.signalReason}</p>}
+                {e.signalReason && e.signalReason !== e.reason && <p>{namedRationale(e.signalReason,stockName)}</p>}
                 <div className="paper-decision-values">
                   <span>排名 <b>{e.rank}</b></span><span>得分 <b>{e.score.toFixed(4)}</b></span>
                   {e.quantity ? <span>{e.quantity} 股 × ¥{e.price?.toFixed(3)} · 费用 ¥{e.fee}</span> : null}
@@ -496,7 +496,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
   const [pool, setPool] = useState(comparison?.spec.pool ?? 'DISCOVERY');
   const originalRecipe = comparison?.spec.rule.kind === 'python' ? comparison.spec.rule.recipe : undefined;
   const [recipe, setRecipe] = useState<ClassicRecipe>({maxFeeBps:0, riskWindow:10, targetVol:0, stopLoss:0, drawdownStop:0,
-    ...(originalRecipe ?? {...defaultRecipe, family:seed?.classic ?? defaultRecipe.family})});
+    ...(originalRecipe ?? chooseFamily(defaultRecipe, seed?.classic ?? defaultRecipe.family))});
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [autoStart, setAutoStart] = useState(!seed?.classic && !originalRecipe && !seed?.signalStudy);
@@ -750,6 +750,9 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                   {active.lifecycle === 'STOPPED' && <button type="button" data-action="archive" disabled={busy} onClick={() => operate('state/ARCHIVED')}>归档账户</button>}
                 </div>}
                 {!accountsOnly && <p>{spec.rule.hypothesis}</p>}
+                {classic && <ResearchBasis recipe={classic}/>}
+                {accountsOnly && classic && researchFamily(classic.family) && detail && !detail.points.length &&
+                  <p className="classic-ai-pending">等待首个盘中观察。{classic.rebalance === 'DAILY' ? '10:15、14:45' : '调仓日 14:45'} 评估仓位，获准的目标进入五分钟模拟撮合。</p>}
                 {classic && spec.origin && spec.origin!==spec.rule.name && <p>本次研究问题 · {spec.origin}</p>}
                 {accountsOnly && book && detail && <>
                   <ExecutionSession key={active.id+':'+detail.day} day={detail.day} days={detail.days} points={detail.points}

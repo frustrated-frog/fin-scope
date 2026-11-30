@@ -49,6 +49,8 @@ function signals(v: PaperVersion): FactorRow[] {
     const period = periodNames[r.period] ?? r.period;
     const n = r.window;
     const components = {
+      AI_TREND:[['scaled-momentum','风险调整动量','窗口涨幅 / 日收益标准差']],
+      AI_DEFENSIVE:[['low-risk','低波动','1 / 日收益标准差']],
       TREND:[['trend','双均线距离','短均线 / 长均线 − 1']],
       MOMENTUM:[['momentum','截面动量','窗口收盘价涨幅']],
       REVERSION:[['reversal','均值偏离','−Z-Score（窗口收盘价）']],
