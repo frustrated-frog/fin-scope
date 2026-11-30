@@ -19,6 +19,9 @@ export interface JournalEntry {
   signal?:AlphaSignal; price?:number; quantity?:number; fee?:number;
 }
 export interface RuleComparison {equity:number; fees:number; fills:number; aiEquity:number; aiFees:number; aiFills:number}
+export interface SignalOutcome {
+  code:string; formed:string; due:string; expected:number|null; gross:number|null; excess:number|null; matched:number; eligible:number;
+}
 export interface InvestmentPoint {
   actualRisk?:{annualVol?:number;unavailable?:boolean}; riskState?:{halted?:boolean;haltedAt?:string};
   ruleComparison?:RuleComparison;
@@ -61,12 +64,13 @@ function Calibration({study}:{study:SignalStudy}) {
   </section>;
 }
 
-function Journal({entries,name}:{entries:JournalEntry[];name:(code:string)=>string}) {
+function Journal({entries,outcomes,name}:{entries:JournalEntry[];outcomes:SignalOutcome[];name:(code:string)=>string}) {
   const [selected,setSelected] = useState('');
   const codes = [...new Set(entries.map(r=>r.code))];
   const code = codes.includes(selected) ? selected : codes[0];
   const rows = entries.filter(r=>r.code===code);
   const latest = rows[0];
+  const matured = outcomes.filter(o=>o.code===code);
   const s = latest?.signal;
   return <section className="alpha-panel" aria-label="逐股观察记录">
     <header><div><h4>逐股观察记录</h4><small>{codes.length} 只股票</small></div>
@@ -86,15 +90,20 @@ function Journal({entries,name}:{entries:JournalEntry[];name:(code:string)=>stri
       <ol className="alpha-timeline" aria-label="最近的股票状态变化">{rows.map((r,i)=><li key={r.at+'-'+i}>
         <time>{time(r.at)}</time><strong>{stages[r.stage]}</strong><span>{namedRationale(r.reason,name)}
           {r.quantity != null && <> · {r.quantity} 股 × ¥ {money(r.price!)} · 费用 ¥ {money(r.fee!)}</>}</span></li>)}</ol>
+      {matured.length>0 && <details><summary>已到期信号 · {matured.length} 次核对</summary>
+        <table><thead><tr><th>形成时点</th><th>当时预计超额</th><th>实际超额</th><th>可核验股票</th></tr></thead>
+          <tbody>{matured.map(o=><tr key={o.formed}><th>{time(o.formed)}</th><td>{fmt(o.expected)}</td>
+            <td>{fmt(o.excess)}</td><td>{o.matched} / {o.eligible}</td></tr>)}</tbody></table>
+        <p>用预定到期时点的行情核对，包括只观察的股票。缺少对应行情、公司行为核验或可比较股票时，显示横线。</p></details>}
     </> : <p>首个盘中信号生成后，这里会记录观察理由、获准仓位与实际成交。未买入的股票也会留在记录中。</p>}
   </section>;
 }
 
-export function InvestmentSignals({study,entries,point,name}:{study:SignalStudy;entries:JournalEntry[];point?:InvestmentPoint;name:(code:string)=>string}) {
+export function InvestmentSignals({study,entries,outcomes=[],point,name}:{study:SignalStudy;entries:JournalEntry[];outcomes?:SignalOutcome[];point?:InvestmentPoint;name:(code:string)=>string}) {
   const pair=point?.ruleComparison;
   return <div className="alpha-workbench">
     <Calibration study={study}/>
-    <Journal entries={entries} name={name}/>
+    <Journal entries={entries} outcomes={outcomes} name={name}/>
     {pair && <section className="alpha-panel alpha-control"><header><div><h4>AI 与纯规则对照</h4><small>同一时点 · 分账撮合 · 扣费后权益</small></div></header>
       <table><thead><tr><th>决策方式</th><th>权益（元）</th><th>累计费用（元）</th><th>成交笔数</th></tr></thead><tbody>
         <tr><th>AI 调整仓位</th><td>{money(pair.aiEquity)}</td><td>{money(pair.aiFees)}</td><td>{pair.aiFills}</td></tr>

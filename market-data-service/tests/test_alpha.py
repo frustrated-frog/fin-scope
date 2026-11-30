@@ -80,7 +80,7 @@ def test_journal_tracks_unfilled_opportunity_entry_holding_exit_and_expiry():
     def point(i, shares, **extra):
         return dict(at=(at+timedelta(minutes=5*i)).isoformat(), holdings=shares, events=[], **extra)
     sig = dict(expires=(at+timedelta(minutes=25)).isoformat(), score=4)
-    book = dict(rebalancePlan=dict(legs={"B":dict(remaining=200, reason="等待成交")}))
+    book = dict(rebalancePlan=dict(status="进行中", legs={"B":dict(remaining=200, reason="等待成交")}))
     first = point(0, {}, selection=dict(signals={"A":sig, "B":sig}, targets={"B":.2}))
     assert [e["stage"] for e in record(book,first)] == ["OBSERVE","READY"]
     fill = dict(code="B", side="BUY", action="成交", quantity=200, price=10., fee=5.,reason="撮合")
@@ -92,3 +92,30 @@ def test_journal_tracks_unfilled_opportunity_entry_holding_exit_and_expiry():
     assert [e["stage"] for e in exited] == ["EXIT","REVIEW"]
     assert [e["stage"] for e in record(book,point(5, {}))] == ["EXPIRED"]
     assert record(book,point(6, {})) == []
+
+
+def test_mature_untraded_forecasts_share_reference_and_do_not_fill_missing_prices():
+    from finscope_market_data.paper.alpha_outcomes import update
+    at = datetime(2026, 11, 2, 10, 15, tzinfo=SHANGHAI)
+    expiry = alpha.session_at(at, 3)
+    codes = "ABCD"
+    book = dict(actionWindows={c:{"from":"2026-10-30","through":str(expiry.date()),"exDate":""} for c in codes})
+    sig = dict(expectedReturn=.02, expectedExcess=.01, group=2, expires=expiry.isoformat())
+    update(book, dict(selection=dict(signals={c:sig for c in codes})), {}, at)
+    def bars(t, increment):
+        return {c:[SimpleNamespace(observed_at=t, volume=500, open=10+i*increment, high=12,low=9)]
+                for i,c in enumerate(codes)}
+    entry = at+timedelta(minutes=5)
+    update(book, {}, bars(entry,0), entry)
+    due = expiry+timedelta(minutes=5)
+    data=bars(due,1)
+    del data["D"]
+    point={}
+    update(book, point, data, due)
+    rows=point["maturedAlpha"]
+    assert len(rows)==4 and not book["alphaForecasts"]
+    assert abs(rows[2]["excess"] - .1) < 1e-9 and rows[2]["matched"]==3
+    assert rows[3]["gross"] is None and rows[3]["excess"] is None
+    again = {}
+    update(book, again, data, due)
+    assert not again

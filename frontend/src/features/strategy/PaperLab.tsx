@@ -1,4 +1,4 @@
-import { InvestmentSignals, type JournalEntry, type SignalStudy, type InvestmentPoint } from './InvestmentSignals';
+import { InvestmentSignals, type JournalEntry, type SignalOutcome, type SignalStudy, type InvestmentPoint } from './InvestmentSignals';
 import { ExecutionSession } from './ExecutionSession';
 import { ForwardPerformanceLedger, PerformanceLedger } from './PerformanceLedger';
 import { LedgerFactorRisk } from './FactorRiskPanel';
@@ -146,6 +146,7 @@ const factorLabels: Record<string, string> = {
 interface Detail {
   alphaResearch?:SignalStudy|null;
   investmentJournal?:JournalEntry[];
+  signalOutcomes?:SignalOutcome[];
   forwardPerformance?:Performance;
   executionHealth?: {date:string; due:number; executed:number; days:{date:string; missed:number; missingTimes:string[]}[]} | null;
   daySummary?: { openingEquity?:number; attribution?: ObservedPnl; at: string; pnl: number; fills: number; fees: number } | null;
@@ -755,7 +756,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                 {!accountsOnly && <p>{spec.rule.hypothesis}</p>}
                 {classic && <ResearchBasis recipe={classic}/>}
                 {accountsOnly && detail?.alphaResearch && <InvestmentSignals key={'signals-'+active.id} study={detail.alphaResearch} entries={detail.investmentJournal ?? []}
-                  point={detail.points[detail.points.length-1]} name={stockName}/>}
+                  outcomes={detail.signalOutcomes} point={detail.points[detail.points.length-1]} name={stockName}/>}
                 {accountsOnly && classic && researchFamily(classic.family) && detail && !detail.points.length &&
                   <p className="classic-ai-pending">等待首个盘中观察。{classic.rebalance === 'DAILY' ? '10:15、14:45' : '调仓日 14:45'} 评估仓位，获准的目标进入五分钟模拟撮合。</p>}
                 {classic && spec.origin && spec.origin!==spec.rule.name && <p>本次研究问题 · {spec.origin}</p>}

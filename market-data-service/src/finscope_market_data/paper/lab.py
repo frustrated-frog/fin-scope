@@ -16,7 +16,7 @@ from finscope_market_data.models import DataCapability, MinutePriceBar, StockSym
 from . import classic_study, classic_universe, learning, performance
 from .. import financial_statistics
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
-from . import investment_budget, investment_journal
+from . import alpha_outcomes, investment_budget, investment_journal
 from .alpha import FrozenAlpha
 from .classic_components import RESEARCH_FAMILIES, selection_clock
 from .live_allocation import LiveAllocation
@@ -345,6 +345,9 @@ class PaperLab:
             evidence=db.execute("SELECT evidence FROM paper_forward_evidence WHERE version=?", (version,)).fetchone()
             account = db.execute("SELECT book,started,lifecycle FROM paper_account WHERE id=?", (version,)).fetchone()
             health = self.execution_health(db, version, account, stamp())
+            maturities = [v for r in db.execute("""SELECT json_extract(point,'$.maturedAlpha') FROM paper_point
+                WHERE id=? AND at<? AND json_type(point,'$.maturedAlpha')='array' ORDER BY at DESC LIMIT 24""",
+                (version, selected+"Z")) for v in json.loads(r[0])]
             journal = [json.loads(r[0]) for r in db.execute("""SELECT event FROM (
                 SELECT event, at, seq, row_number() OVER (PARTITION BY code ORDER BY at DESC, seq DESC) AS recent
                 FROM paper_investment_event WHERE version=? AND at<?)
@@ -369,7 +372,7 @@ class PaperLab:
         recipe = getattr(spec.rule, "recipe", None)
         study = self.alpha.for_version(version) if recipe and recipe.family in RESEARCH_FAMILIES else None
         codes.update(r["code"] for r in journal)
-        return dict(alphaResearch=study, investmentJournal=journal, stockNames=self.name_lookup(codes) if self.name_lookup else {},
+        return dict(alphaResearch=study, investmentJournal=journal, signalOutcomes=maturities, stockNames=self.name_lookup(codes) if self.name_lookup else {},
                     executionHealth=health,forwardEvidence=json.loads(evidence[0]) if evidence else None,history=history, days=days, day=selected, points=points, daily=daily, spec=spec.model_dump(),
                     daySummary=self.day_summary(points, json.loads(prior[0]) if prior else None, spec.capital),
                     forwardPerformance=performance.report(daily, spec.capital, book["fees"], book.get("executionCosts")) if book else None,
@@ -546,6 +549,7 @@ class PaperLab:
                     tick = run_classic(book)
                     tick["actualRisk"] = investment_budget.risk_of(investment_budget.current_weights(book), history, recipe)[1]
                     tick["riskState"] = book.get("riskState", {}).copy()
+                    alpha_outcomes.update(book, tick, history, end)
                     if "ruleShadow" in book:
                         shadow = book["ruleShadow"]
                         reference = run_classic(shadow, rule_only=True)

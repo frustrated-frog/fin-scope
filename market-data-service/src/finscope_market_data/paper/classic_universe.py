@@ -77,7 +77,8 @@ def active_codes(entry, book):
     plan = book.get("rebalancePlan", {})
     legs = plan.get("legs", {}) if plan.get("status") == "进行中" else ()
     shadow = active_codes(None, book["ruleShadow"]) if "ruleShadow" in book else []
-    return list(dict.fromkeys([*(entry or {}).get("codes", []), *shadow, *book.get("classicBenchmark", []),
+    tracking = (c for cohort in book.get("alphaForecasts", {}).values() for c in cohort["members"])
+    return list(dict.fromkeys([*(entry or {}).get("codes", []), *shadow, *tracking, *book.get("classicBenchmark", []),
                               *book["positions"], *(o["code"] for o in book["pending"]), *legs]))
 
 

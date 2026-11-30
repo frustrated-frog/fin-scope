@@ -21,7 +21,8 @@ def record(book, point):
     signals = selection.get("signals", {})
     ai = selection.get("ai", {})
     reasons = {v["code"]: v["reason"] for v in ai.get("items", [])}
-    legs = (book.get("rebalancePlan") or {}).get("legs", {})
+    plan = book.get("rebalancePlan") or {}
+    legs = plan.get("legs", {}) if plan.get("status") == "进行中" else {}
     actual = point["holdings"]
 
     def emit(code, stage, reason, *, signal=None, fill=None):
