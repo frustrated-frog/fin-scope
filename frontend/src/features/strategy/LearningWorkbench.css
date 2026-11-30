@@ -32,7 +32,7 @@
 .learn-periods button[aria-pressed=true] {color: #aaf5e9; background: #294b57; box-shadow: inset 0 -2px 0 #83e3d3}
 .learn-periods strong {font-size: clamp(.85rem,1.3vw,1.05rem)}
 .learn-periods small {font-size: .73rem}
-.learn-grid {display: grid; grid-template-columns: minmax(0,1.95fr) minmax(230px,1fr); gap: clamp(14px,2vw,28px); align-items: start}
+.learn-grid {display: grid; grid-template-columns: minmax(0,1.95fr) minmax(230px,1fr); gap: clamp(14px,2vw,28px); align-items: stretch}
 .learn-observe,.learn-journal {min-width: 0}
 .learn-observe>header>span {color: var(--learn-accent); font-size: .75rem}
 .learn-workbench .learn-observe>header h4 {color: #edf5fa; margin: 3px 0 15px; font-size: clamp(1.12rem,1.6vw,1.55rem)}
@@ -88,7 +88,7 @@
 .learn-journal>p+header {border-top:1px solid var(--learn-line);padding-top:12px}
 .learn-journal header button {color:#ace6df}
 .learn-workbench {scroll-margin-top:90px}
-.learn-aside {min-width:0;display:grid;gap:14px;align-content:start}
+.learn-aside {min-width:0;display:grid;gap:14px}
 .learn-reasons {border:1px solid var(--learn-line);border-radius:10px;padding:15px;background:#1e354544}
 .learn-reasons h5 {margin:0 0 10px}
 .learn-reason {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;padding:5px 0;font-size:.78rem;color:#b8cbd7}

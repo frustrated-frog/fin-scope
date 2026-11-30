@@ -13,7 +13,7 @@
 .factor-page-title h4,.factor-detail-title h4,.factor-workbench h5 {margin:0;color:var(--factor-ink)}
 .factor-page-title h4 {font-size:clamp(22px,1.8vw,32px);letter-spacing:.04em}
 .factor-page-title p,.factor-meaning {margin:8px 0 0;color:var(--factor-muted);line-height:1.7}
-.factor-layout {display:grid;grid-template-columns:minmax(320px,.82fr) minmax(0,1.5fr);align-items:start;gap:18px}
+.factor-layout {display:grid;grid-template-columns:minmax(320px,.82fr) minmax(0,1.5fr);align-items:stretch;gap:18px}
 .factor-directory,.factor-detail {min-width:0;background:var(--factor-panel);border:1px solid var(--factor-edge);border-radius:14px}
 .factor-directory {overflow:hidden;padding:18px 16px 10px}
 .factor-directory>header small,.factor-detail-title small,.factor-linked small,.factor-sample small {font:500 12px/1.6 var(--font-mono,monospace);color:var(--factor-muted)}

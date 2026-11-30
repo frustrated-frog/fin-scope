@@ -34,8 +34,9 @@
 .qd-heading > div { display: flex; gap: 18px; }
 .qd-heading span { display: flex; align-items: baseline; gap: 7px; color: var(--muted); font-size: 12px; }
 .qd-heading b { color: var(--ink); font: 650 17px ui-monospace, monospace; }
-.qd-layout { display: grid; grid-template-columns: minmax(0, 1.95fr) minmax(260px, 1fr); gap: 12px; align-items: start; }
+.qd-layout { display: grid; grid-template-columns: minmax(0, 1.95fr) minmax(260px, 1fr); gap: 12px; align-items: stretch; }
 .qd-analysis, .qd-sidebar { display: grid; min-width: 0; gap: 12px; }
+.qd-layout:has(.qd-analysis > :nth-child(3)) > :is(.qd-analysis, .qd-sidebar) { grid-row: span 3; grid-template-rows: subgrid; }
 .qd-panel { overflow: hidden; border: 1px solid var(--qd-line); border-radius: 10px; background: linear-gradient(120deg, #15232fed, #101a27f5 70%); min-width: 0; }
 .qd-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 39px; padding: 8px 15px; border-bottom: 1px solid var(--qd-soft-line); background: linear-gradient(100deg, #28404c55, #16233225); }
 .qd-panel-head h4 { margin: 0; color: var(--qd-ink); font-size: 14px; letter-spacing: .04em; line-height: 1.4; }

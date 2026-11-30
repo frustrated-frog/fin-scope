@@ -85,7 +85,7 @@
   display: grid;
   grid-template-columns: minmax(0, 3.1fr) minmax(205px, 1fr);
   gap: 18px;
-  align-items: start;
+  align-items: stretch;
   margin: 20px 0;
 }
 .qs-focus,

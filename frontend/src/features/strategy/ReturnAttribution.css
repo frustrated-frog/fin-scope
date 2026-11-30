@@ -21,7 +21,7 @@
 .att-head-result strong {color:var(--att-teal);font-size:clamp(1.6rem,3.1vw,2.7rem);font-family:'Barlow',system-ui,sans-serif}
 .att-head-result small {margin-left:6px;font-weight:500}
 .att-evidence-grid,.att-detail-grid {display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:14px}
-.att-detail-grid {margin-top:14px;align-items:start}
+.att-detail-grid {margin-top:14px;align-items:stretch}
 .att-card {min-width:0;padding:clamp(13px,1.6vw,22px);border:1px solid var(--att-line);border-radius:11px;background:linear-gradient(140deg,#223a48a3,#15273692)}
 .att-card h4 {font-size:1.02rem;color:var(--att-ink);margin:0}
 .att-card>header>span {color:var(--att-quiet);font-size:.76rem}

@@ -177,7 +177,6 @@
   border-radius: 8px;
   background: linear-gradient(140deg, #47888818, transparent);
   border: 1px solid var(--pa-line);
-  align-self: start;
 }
 .pa-frontier figcaption {
   display: flex;
