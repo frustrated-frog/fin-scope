@@ -38,5 +38,7 @@ def protect(book, plan, histories, at, recipe, new_selection, capital, *, persis
         leg = plan["legs"].setdefault(code, dict(target=0, weight=0., score=0.))
         if "riskReason" not in leg:
             leg.update(originalTarget=leg["target"], target=0, riskReason=reason)
+            if persistent:
+                leg["qualityRiskAt"] = at.isoformat()
     book["pending"] = [o for o in book["pending"] if o["side"] != "BUY" or o["code"] not in exits]
     return plan

@@ -16,7 +16,7 @@ from finscope_market_data.models import DataCapability, MinutePriceBar, StockSym
 from . import classic_study, classic_universe, learning, performance
 from .. import financial_statistics
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
-from . import allocation_replay, alpha, alpha_outcomes, investment_budget, investment_journal
+from . import allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
 from .alpha import FrozenAlpha
 from .classic_components import RESEARCH_FAMILIES, selection_clock
 from .live_allocation import LiveAllocation
@@ -334,7 +334,9 @@ class PaperLab:
                 "SELECT point FROM paper_point WHERE id=? AND at>=? AND at<? ORDER BY at LIMIT 256",
                 (version, selected, selected+"Z"))]
             recipe = getattr(spec.rule, "recipe", None)
+            quality = None
             if recipe and recipe.family in RESEARCH_FAMILIES:
+                quality = execution_quality.report(db, version, points, recipe)
                 allocation_replay.attach(db, version, points, recipe)
             closes = [json.loads(r[0]) for r in db.execute("""
                 SELECT p.point FROM paper_point p JOIN
@@ -374,7 +376,9 @@ class PaperLab:
             codes.update(json.loads(account["book"]).get("positions", {}))
         study = self.alpha.for_version(version) if recipe and recipe.family in RESEARCH_FAMILIES else None
         codes.update(r["code"] for r in journal)
-        return dict(alphaResearch=study, investmentJournal=journal, signalOutcomes=maturities, stockNames=self.name_lookup(codes) if self.name_lookup else {},
+        if quality:
+            codes.update(item["code"] for item in quality["cases"])
+        return dict(executionQuality=quality, alphaResearch=study, investmentJournal=journal, signalOutcomes=maturities, stockNames=self.name_lookup(codes) if self.name_lookup else {},
                     executionHealth=health,forwardEvidence=json.loads(evidence[0]) if evidence else None,history=history, days=days, day=selected, points=points, daily=daily, spec=spec.model_dump(),
                     daySummary=self.day_summary(points, json.loads(prior[0]) if prior else None, spec.capital),
                     forwardPerformance=performance.report(daily, spec.capital, book["fees"], book.get("executionCosts")) if book else None,
@@ -550,6 +554,7 @@ class PaperLab:
                         book["ruleShadow"] = new_book(spec.capital)
                     issued = alpha.issue_daily(book, history, entry, recipe, end, lambda: self.alpha.for_version(row["id"]))
                     tick = run_classic(book)
+                    tick["executionQualityEvents"] = execution_quality.capture(book, tick, history, "ai")
                     if issued:
                         tick["dailyAlpha"] = issued
                     tick["actualRisk"] = investment_budget.risk_of(investment_budget.current_weights(book), history, recipe)[1]
@@ -560,6 +565,7 @@ class PaperLab:
                         shadow["dailyAlpha"] = book.get("dailyAlpha", {})
                         shadow["dailyAlphaReferences"] = book.get("dailyAlphaReferences", {})
                         reference = run_classic(shadow, rule_only=True)
+                        tick["executionQualityEvents"].extend(execution_quality.capture(shadow, reference, history, "rule"))
                         announced = stamp().isoformat()
                         for ledger, observation in ((book, tick), (shadow, reference)):
                             for event in observation["events"]:

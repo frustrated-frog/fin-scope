@@ -187,6 +187,11 @@ async def test_alpha_forward_commits_both_books_and_stock_journal_once(tmp_path,
     morning, afternoon = [p for p in detail["points"] if p.get("allocationReplay")]
     assert morning["allocationReplay"]["ai"][codes[0]]["filled"] == 200
     assert morning["allocationReplay"]["rule"][codes[0]]["filled"] == 400
+    paired = next(r for r in detail["executionQuality"]["cases"] if r["start"] == morning["at"])
+    assert paired["ai"]["filled"] == 200 and paired["rule"]["filled"] == 400
+    assert len(paired["ai"]["fills"]) == 1 and paired["ai"]["remaining"] == 0
+    assert paired["ai"]["total"] == paired["ai"]["friction"] == 6
+    assert detail["executionQuality"]["lesson"]["asOf"] == detail["points"][-1]["at"]
     assert afternoon["selection"]["ai"]["evidence"]["previous"]["option"] == "PARTIAL"
     assert afternoon["selection"]["ai"]["evidence"]["positions"][codes[0]]["frozen"] == 200
     assert detail["points"][-1]["holdings"][codes[0]]==200
