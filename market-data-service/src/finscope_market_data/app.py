@@ -170,6 +170,7 @@ def create_app(
 
     paper = PaperLab(config.data_dir / "paper-trading.db", lambda: application.state.router, overnight.store,
                      history_backfill.provider, overnight.provider, name_lookup=tencent_market.cached_names,
+                     decision_url=config.paper_decision_url,
                      index_store=SnapshotStore(config.data_dir / "market-data-snapshots.db"))
 
     @asynccontextmanager

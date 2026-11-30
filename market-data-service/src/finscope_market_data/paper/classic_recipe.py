@@ -22,7 +22,7 @@ def expires_at(at, frequency):
 
 class Recipe(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    family: Literal["TREND", "MOMENTUM", "REVERSION", "MULTI"]
+    family: Literal["TREND", "MOMENTUM", "REVERSION", "MULTI", "AI_TREND", "AI_DEFENSIVE"]
     base: Literal["DISCOVERY", "COHORT", "GEM", "SH_MAIN"] = "COHORT"
     period: Literal["5m", "15m", "1d"] = "15m"
     window: int = Field(default=6, ge=3, le=20)
@@ -41,6 +41,8 @@ class Recipe(BaseModel):
 
     @model_validator(mode="after")
     def coherent(self):
+        if self.family in classic_components.RESEARCH_FAMILIES and self.period != "1d":
+            raise ValueError("论文策略使用已完成的日线")
         if self.holdings > self.poolSize:
             raise ValueError("持股数不能超过候选池容量")
         if self.period == "15m" and self.window > 12:
@@ -70,6 +72,8 @@ class ClassicRequest(BaseModel):
 
 
 FAMILIES = {
+    "AI_TREND": ("AI 趋势确认与风险预算", "以完成日线的正动量除以波动率排序。参考 Moskowitz、Ooi、Pedersen 的时间序列动量研究，本地缩短窗口并限于 A 股多头。"),
+    "AI_DEFENSIVE": ("AI 低波防御组合", "以完成日线的实现波动率从低到高选股，再约束组合风险。参考 Blitz 和 van Vliet 的低波动效应，使用本地短窗口研究池。"),
     "TREND": ("双均线趋势跟踪", "短均线高于长均线时，按两条均线的相对距离选股。"),
     "MOMENTUM": ("截面动量", "按同一观察期的价格涨幅排序，选择相对领先的股票。"),
     "REVERSION": ("均值回归", "在价格低于移动均值的股票中，优先选择向下偏离标准差倍数较高的股票。"),

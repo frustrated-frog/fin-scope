@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     )
 
     data_dir: Path = Path("data")
+    paper_decision_url: str = "http://127.0.0.1:8080/api/quant/paper/versions/allocation-decision"
     max_retries: int = Field(default=1, ge=0, le=5)
     retry_delay_seconds: float = Field(default=0.2, ge=0, le=5)
     request_budget_seconds: float = Field(default=40, ge=1, le=120)

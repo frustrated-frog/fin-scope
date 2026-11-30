@@ -2,6 +2,15 @@
 from math import sqrt
 
 
+RESEARCH_FAMILIES = ("AI_TREND", "AI_DEFENSIVE")
+
+
+def selection_clock(family, frequency, clock):
+    return clock == "14:45" or (
+        family in RESEARCH_FAMILIES and frequency == "DAILY" and clock == "10:15"
+    )
+
+
 def mean(values):
     return sum(values) / len(values)
 
@@ -86,9 +95,16 @@ def indicators(rows, recipe):
     returns = [b / a - 1 for a, b in zip(closes, closes[1:])]
     latest = bars[-1]
     # Use measured volume and price for the same liquidity proxy in both environments.
-    if any(b.get('volume') is None for b in bars[-n:]) or latest['volume'] <= 0:
-        return None
-    liquidity = mean([b['close'] * b['volume'] for b in bars[-n:]])
+    if recipe['family'] in RESEARCH_FAMILIES:
+        # The price signal uses closed days. Screen liquidity on the latest observed five-minute bar.
+        quote = rows[-1]
+        if not quote.get('volume'):
+            return None
+        liquidity = quote['close'] * quote['volume']
+    else:
+        if any(b.get('volume') is None for b in bars[-n:]) or latest['volume'] <= 0:
+            return None
+        liquidity = mean([b['close'] * b['volume'] for b in bars[-n:]])
     return dict(momentum=rate_of_change(closes), volatility=deviation(returns),
                 trend=mean(closes[-max(2, n//3):]) / mean(closes[-n:]) - 1,
                 reversal=-standard_score(closes[-n:]), liquidity=liquidity,
@@ -105,7 +121,10 @@ def selection(rows, recipe, base):
                 data[code] = values
     liquid = sorted(data, key=lambda c: (-data[c]['liquidity'], c))[:recipe['poolSize']]
     family = recipe['family']
-    if family == 'MULTI':
+    if family in RESEARCH_FAMILIES:
+        liquid = [c for c in liquid if data[c]['volatility'] > 0]
+        scores = {c: (data[c]['momentum'] if family == 'AI_TREND' else 1.) / data[c]['volatility'] for c in liquid}
+    elif family == 'MULTI':
         momentum = percentiles({c: data[c]['momentum'] for c in liquid})
         stability = percentiles({c: -data[c]['volatility'] for c in liquid})
         scores = {c: (momentum[c] + stability[c]) / 2 for c in liquid}
@@ -135,7 +154,10 @@ def decide(ctx):
     from datetime import date
     day = date.fromisoformat(ctx['at'][:10])
     period = {'DAILY': str(day), 'WEEKLY': str(day.isocalendar()[:2]), 'MONTHLY': str(day)[:7]}[cfg['rebalance']]
-    if ctx['at'][11:16] != '14:45' or state.get('cycle') == period:
+    clock = ctx['at'][11:16]
+    if cfg['family'] in RESEARCH_FAMILIES and cfg['rebalance'] == 'DAILY':
+        period += ' ' + clock
+    if not selection_clock(cfg['family'], cfg['rebalance'], clock) or state.get('cycle') == period:
         return dict(weights={}, scores={}, state=state)
     base = ctx.get('selectionBase', list(ctx['bars']))
     liquid, data, scores = selection(ctx['bars'], cfg, base)
@@ -143,7 +165,10 @@ def decide(ctx):
         return dict(weights={}, scores={}, state=dict(state, selection=dict(at=ctx['at'], candidates=[],
                     targets={}, skipped='本期没有符合条件的行情样本，保留持仓')))
     ordered = sorted(scores, key=lambda c: (-scores[c], c))
-    if cfg['family'] in ('TREND', 'REVERSION'):
+    if cfg['family'] in RESEARCH_FAMILIES:
+        ordered = [c for c in ordered if ctx['bars'][c][-1]['close'] * (200 if c.startswith(('688','689')) else 100) + 5
+                   <= ctx['equity'] * min(cfg['maxWeight'], cfg['exposure'])]
+    if cfg['family'] in ('TREND', 'REVERSION', 'AI_TREND'):
         ordered = [c for c in ordered if scores[c] > 0]
     if cfg['allocation'] == 'INVERSE_VOL':
         ordered = [c for c in ordered if data[c]['volatility'] > 0]

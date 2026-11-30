@@ -28,6 +28,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -62,6 +63,37 @@ public class PaperResearchService {
         ObjectNode names = detail.with("stockNames");
         stockNames.findNames(List.copyOf(codes)).forEach(names::put);
         return detail;
+    }
+
+    public JsonNode allocationDecision(JsonNode evidence) {
+        if (evidence == null || !Set.of("AI_TREND", "AI_DEFENSIVE").contains(evidence.path("family").asText())
+                || !evidence.path("ceilings").isObject() || evidence.path("ceilings").size() > 10
+                || !evidence.path("candidates").isObject() || !evidence.path("at").isTextual()
+                || evidence.toString().length() > 24000) {
+            throw invalid("模拟账户的决策快照无效");
+        }
+        String prompt = "你负责A股模拟账户盘中决策，依据此刻的行情、风险、持仓、T+1可卖数量、最低佣金和一手门槛。"
+                + "用中文写简洁理由，引用证据中的数字。用百分比决定每只候选使用多少风险预算。"
+                + "ALLOCATE 时 items 对 ceilings 中每个代码恰好返回一项，percentOfCeiling 为0到100的整数。"
+                + "0表示退出或观察，未入选的旧持仓将减至零。WAIT 时 items 为空，暂停加仓，已有减仓及止损继续。"
+                + "区分趋势和低波的研究假设，考虑是否值得支付换手成本。仅根据所给证据，不预测确定收益。";
+        Map<String, Object> text = Map.of("type", "string");
+        Map<String, Object> item = Map.of("type", "object", "additionalProperties", false,
+                "properties", Map.of("code", text, "reason", text, "percentOfCeiling", Map.of("type", "integer")),
+                "required", List.of("code", "reason", "percentOfCeiling"));
+        Map<String, Object> schema = Map.of("type", "object", "additionalProperties", false,
+                "properties", Map.of("stance", Map.of("type", "string", "enum", List.of("ALLOCATE", "WAIT")),
+                        "reason", text, "items", Map.of("type", "array", "items", item)),
+                "required", List.of("stance", "reason", "items"));
+        try {
+            var reply = llm.complete(llm.prepare(prompt, evidence.toString(), 1800, schema));
+            if (!reply.isCompleted() || reply.isRefused() || !(json.readTree(reply.getText()) instanceof ObjectNode result)) {
+                throw new IllegalStateException("模型未返回完整决策");
+            }
+            return result.put("model", llm.model());
+        } catch (Exception error) {
+            throw new BusinessException(ErrorCode.LLM_SERVICE_ERROR, "本轮模拟账户 AI 决策不可用", error);
+        }
     }
 
     public JsonNode deploy(long id) {

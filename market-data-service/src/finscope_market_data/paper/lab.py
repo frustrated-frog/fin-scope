@@ -16,6 +16,8 @@ from finscope_market_data.models import DataCapability, MinutePriceBar, StockSym
 from . import classic_study, classic_universe, learning, performance
 from .. import financial_statistics
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
+from .classic_components import RESEARCH_FAMILIES, selection_clock
+from .live_allocation import LiveAllocation
 from .classic_recipe import ClassicRequest
 from .tail_experiment import RidgeRequest
 from .timeframes import ForwardFeatures
@@ -58,7 +60,8 @@ def dumps(value):
 
 
 class PaperLab:
-    def __init__(self, path, router, archive=None, history_provider=None, fallback_provider=None, *, name_lookup=None, index_store=None):
+    def __init__(self, path, router, archive=None, history_provider=None, fallback_provider=None, *, name_lookup=None, index_store=None, decision_url=None):
+        self.decision_url = decision_url
         self.index_store = index_store
         self.path = path
         self.router = router
@@ -509,12 +512,14 @@ class PaperLab:
                 entry = classic_universe.as_of(timeline, end)
                 execution = recipe if spec.rule.executionVersion == 2 else None
                 def classic_tick():
-                    if end.strftime("%H:%M") == "14:45":
+                    if selection_clock(recipe.family, recipe.rebalance, end.strftime("%H:%M")):
                         with PythonStrategy(spec.rule.code, spec.rule.image, sdk_version=4) as runtime:
                             policy = spec.rule.capitalPolicy
                             if policy:
                                 market = capital_policy.market_series(self.index_store, end.date(), 5)
                                 runtime = capital_policy.ManagedSelection(runtime, policy.method, policy.leg, policy.fixed, market)
+                            if recipe.family in RESEARCH_FAMILIES:
+                                runtime = LiveAllocation(runtime, recipe, self.decision_url)
                             return classic_study.step(book, history, entry, end, seen, spec.capital, runtime, stamp, execution=execution)
                     return classic_study.step(book, history, entry, end, seen, spec.capital, decision_clock=stamp, execution=execution)
                 point = await asyncio.to_thread(classic_tick)

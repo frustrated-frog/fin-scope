@@ -29,6 +29,11 @@ public class PaperResearchController {
     @Resource
     private PaperPortfolioRiskService portfolioRisk;
 
+    @PostMapping("/allocation-decision")
+    public ApiResponse<JsonNode> allocationDecision(@RequestBody JsonNode evidence) {
+        return ApiResponses.success(service.allocationDecision(evidence));
+    }
+
     @GetMapping("/{version}/performance-ledger")
     public ApiResponse<JsonNode> performanceLedger(@PathVariable long version, @RequestParam PaperLedgerSource source,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,

@@ -1,6 +1,7 @@
 """Execute a frozen classic target in board lots until filled, replaced or expired."""
 from datetime import time
 
+from .classic_components import selection_clock
 from .classic_recipe import expires_at
 from .portfolio_risk import protect
 from .engine import COMMISSION_RATE, INTERVAL, MIN_COMMISSION, SELL_TAX, money, sellable_shares
@@ -120,12 +121,13 @@ def advance_plan(book, point, histories, entry, at, available, runtime, recipe, 
     expire(book, at, {})
     plan = book.get("rebalancePlan")
     new_selection = False
-    if runtime and entry and at.time() == time(14, 45):
+    if runtime and entry and selection_clock(recipe.family, recipe.rebalance, at.strftime("%H:%M")):
         book["selectionBase"] = entry["codes"]
         _, scores = runtime.decide(histories, book, at, book["equity"])
         selection = book.get("strategyState", {}).get("selection", {})
         if selection.get("at") == at.isoformat():
             point["selection"] = dict(**selection, base=entry["codes"], knownAt=entry["at"])
+            selection.pop("ai", None)  # Evidence belongs to this observation, outside the next sandbox input.
             point["scores"] = scores
             if not selection.get("skipped"):
                 new_selection = True

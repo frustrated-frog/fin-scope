@@ -155,3 +155,55 @@ def test_risk_can_exit_on_a_non_selection_bar_and_wait_for_t_plus_one(setting):
     step(next_day,9.)
     final=step(next_day+timedelta(minutes=10),9.)
     assert final["rebalance"]["status"]=="已完成" and not book["positions"]
+
+
+def test_forward_model_scales_lot_target_before_fill_and_leaves_auditable_observation():
+    from finscope_market_data.paper.live_allocation import AllocationDecision, LiveAllocation
+    at = datetime(2026, 11, 23, 10, 15, tzinfo=SHANGHAI)
+    agreed = at + timedelta(seconds=16)
+    recipe = Recipe(family="AI_TREND", period="1d")
+    book = new_book(10000)
+
+    def ask(url, evidence):
+        assert evidence["at"] == at.isoformat() and evidence["ceilings"] == {B: .5}
+        return AllocationDecision(stance="ALLOCATE", model="test-model", reason="留出部分现金",
+                                  items=[dict(code=B, percentOfCeiling=60, reason="风险预算折扣")])
+
+    advisor = LiveAllocation(Rotate(), recipe, "local", ask=ask, clock=lambda: agreed)
+    data = {c: [bar(at)] for c in BASE["codes"]}
+    point = classic_study.step(book, data, BASE, at, at+timedelta(seconds=3), 10000, advisor,
+                               decision_clock=lambda: agreed, execution=recipe)
+    assert point["selection"]["ai"]["model"] == "test-model"
+    assert "ai" not in book["strategyState"]["selection"]
+    assert point["rebalance"]["legs"][B]["target"] == 300
+    assert not book["fills"] and book["pending"][0]["available"] == agreed.isoformat()
+    run_bar(book, at+timedelta(minutes=5), cfg=recipe)
+    filled = run_bar(book, at+timedelta(minutes=10), cfg=recipe)
+    assert any(e.get("quantity") == 300 and e["action"] == "成交" for e in filled["events"])
+
+
+@pytest.mark.parametrize("mode", ["wait", "unknown", "duplicate", "unavailable", "late"])
+def test_model_wait_or_invalid_output_cancels_outstanding_buys_and_preserves_risk(mode):
+    import httpx
+    from finscope_market_data.paper.live_allocation import AllocationDecision, LiveAllocation
+    recipe = Recipe(family="AI_DEFENSIVE", period="1d", stopLoss=.05)
+    at = datetime(2026, 11, 23, 14, 45, tzinfo=SHANGHAI)
+    book = new_book(10000)
+    book.update(positions={A:dict(lots=[["2026-11-20",100]], cost=1200, price=10.)})
+    book["rebalancePlan"] = dict(at=at.replace(hour=10,minute=15).isoformat(), expires=at.replace(day=24).isoformat(),
+                                  updated=at.isoformat(), status="进行中", fills=0, fees=0., legs={B:dict(target=200,weight=.2,score=1.)})
+
+    def ask(url, data):
+        if mode == "unavailable":
+            raise httpx.ReadTimeout("timeout")
+        item = dict(code=A if mode == "unknown" else B, percentOfCeiling=100, reason="测试")
+        return AllocationDecision(stance="WAIT" if mode == "wait" else "ALLOCATE", model="test", reason="观察",
+                                  items=[] if mode == "wait" else [item] * (2 if mode == "duplicate" else 1))
+
+    advisor = LiveAllocation(Rotate(), recipe, "local", ask=ask,
+                             clock=lambda: at+timedelta(minutes=5 if mode=="late" else 0))
+    point = run_bar(book, at, advisor, cfg=recipe)
+    assert point["selection"]["ai"]["stance"] == ("WAIT" if mode=="wait" else "UNAVAILABLE")
+    assert not any(e["side"] == "BUY" for e in book["pending"])
+    assert point["rebalance"]["legs"][B]["target"] == 0
+    assert point["rebalance"]["legs"][A]["riskReason"]

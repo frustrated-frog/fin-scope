@@ -45,6 +45,8 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"
+    environment:
+      FINSCOPE_MARKET_DATA_PAPER_DECISION_URL: http://backend:8080/api/quant/paper/versions/allocation-decision
     volumes:
       - finscope-market-data:/app/data
     healthcheck:
