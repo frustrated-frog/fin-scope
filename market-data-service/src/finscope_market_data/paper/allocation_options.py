@@ -111,12 +111,16 @@ def build(book, ceilings, signals, histories, recipe, at, references):
         net = money(gross - cost) if gross is not None else None
         # Mean-variance utility in yuan, risk aversion 3, over the remaining signal horizon.
         penalty = money(1.5 * equity * (vol**2 - base_vol**2) * horizon / 252) if vol is not None and base_vol is not None else None
-        utility = money(net - (penalty or 0.)) if net is not None else None
+        if key == "HOLD":
+            penalty = 0.
+        utility = money(net - penalty) if net is not None and penalty is not None else None
         buys = any(row["delta"] > 0 for row in changes)
         reason = None
         if key != "HOLD":
             if any(o["shares"] == targets for o in result):
                 reason = "交易单位或约束使方案与前项相同"
+            elif penalty is None:
+                reason = "缺少组合风险估计，无法比较增量风险"
             elif buys and recipe.targetVol and (vol is None or vol > recipe.targetVol + 1e-8):
                 reason = "波动率超标或风险样本不足"
             elif buys and (net is None or net <= 0):

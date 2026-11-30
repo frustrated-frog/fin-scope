@@ -161,7 +161,9 @@ def test_alternatives_are_sized_from_actual_shares_and_cash_after_t1_and_fees():
     assert full["commission"] == 10 and full["stampTax"] == .5 and full["slippage"] == 1
     assert full["gross"] == 50 and full["net"] == 38.5 and "T+1" in full["limits"]["A"]
     assert partial["shares"] == full["shares"] and full["blocked"]
-    assert allocation_options.rule_choice(opts)["key"] == "PARTIAL"
+    assert hold["riskPenalty"] == hold["utility"] == 0
+    assert partial["utility"] is None and partial["blocked"]
+    assert allocation_options.rule_choice(opts)["key"] == "HOLD"
     # In the afternoon the original reference price, rather than another three-day forecast, determines remaining upside.
     later = at.replace(hour=14, minute=45)
     assert allocation_options.remaining_return(sig, 10.5, {"B":10.}, later) == 0

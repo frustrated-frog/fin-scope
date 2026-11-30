@@ -30,6 +30,10 @@ public class PythonPaperClient {
     @Value("${finscope.python-market-data.evaluation-timeout-ms:30000}")
     private int timeoutMs;
 
+    public JsonNode deskStudy(JsonNode input) {
+        return call("/desk-studies", input);
+    }
+
     public JsonNode basketCatalog() {
         return call("/strategy-baskets", null);
     }

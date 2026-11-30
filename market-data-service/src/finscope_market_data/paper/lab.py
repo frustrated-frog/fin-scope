@@ -16,7 +16,7 @@ from finscope_market_data.models import DataCapability, MinutePriceBar, StockSym
 from . import classic_study, classic_universe, learning, performance
 from .. import financial_statistics
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
-from . import allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
+from . import desk_replay, allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
 from .alpha import FrozenAlpha
 from .classic_components import RESEARCH_FAMILIES, selection_clock
 from .live_allocation import LiveAllocation
@@ -735,6 +735,13 @@ class PaperLab:
             if window not in (20, 60, 120):
                 raise HTTPException(422, "风险窗口应为 20、60 或 120 个交易日")
             return account_risk.analyze(self, version, day, window)
+
+        @router.post("/versions/desk-studies")
+        def desk_study(query: desk_replay.StudyQuery):
+            try:
+                return desk_replay.analyze(self, query)
+            except (ValueError, FileNotFoundError) as exc:
+                raise HTTPException(422, "缺少冻结行情文件" if isinstance(exc, FileNotFoundError) else str(exc)) from exc
 
         @router.get("/versions/strategy-baskets")
         def basket_sources():

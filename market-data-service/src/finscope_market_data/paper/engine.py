@@ -107,16 +107,19 @@ def position_details(book, end):
     return details
 
 
-def execute(book, order, bar, end):
+def execute(book, order, bar, end, *, participation=0.05, extra_slippage=0., liquidity_left=None):
     code, side = order["code"], order["side"]
     reason = unfilled_reason(order, bar, end)
     if reason:
         return {**order, "action": "未成交", "reason": reason}
-    adjusted = bar.open * (1 + SLIPPAGE if side == "BUY" else 1 - SLIPPAGE)
+    slippage = SLIPPAGE + extra_slippage
+    adjusted = bar.open * (1 + slippage if side == "BUY" else 1 - slippage)
     price = round(min(bar.high, max(bar.low, adjusted)), 4)
     lot = 200 if code.startswith(("688", "689")) else 100
     pos = book["positions"].get(code, {})
-    capacity = int(bar.volume * 0.05) // lot * lot
+    capacity = int(bar.volume * participation) // lot * lot
+    if liquidity_left is not None:
+        capacity = min(capacity, liquidity_left // lot * lot)
     if side == "BUY":
         planned = "planAt" in order
         budget = book["cash"] if planned else min(book["cash"], order["budget"])
@@ -128,7 +131,7 @@ def execute(book, order, bar, end):
     if quantity <= 0:
         reason = "可用资金不足一个交易单位" if side == "BUY" else "T+1 限制，可卖股数为零"
         if capacity <= 0:
-            reason = "本根成交量的 5% 不足一个交易单位"
+            reason = f"本根成交量的 {participation:.0%} 不足一个交易单位"
         return {**order, "action": "未成交", "reason": reason}
     gross = money(quantity * price)
     fee = money(max(MIN_COMMISSION, gross * COMMISSION_RATE) + (gross * SELL_TAX if side == "SELL" else 0))

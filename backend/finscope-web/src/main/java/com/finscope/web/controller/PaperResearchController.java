@@ -29,6 +29,16 @@ public class PaperResearchController {
     @Resource
     private PaperPortfolioRiskService portfolioRisk;
 
+    @PostMapping("/desk-studies")
+    public ApiResponse<JsonNode> deskStudy(@RequestBody JsonNode query) {
+        return ApiResponses.success(service.deskStudy(query));
+    }
+
+    @PostMapping("/desk-studies/lesson")
+    public ApiResponse<JsonNode> teachDeskStudy(@RequestBody JsonNode query) {
+        return ApiResponses.success(service.teachDeskStudy(query));
+    }
+
     @PostMapping("/allocation-decision")
     public ApiResponse<JsonNode> allocationDecision(@RequestBody JsonNode evidence) {
         return ApiResponses.success(service.allocationDecision(evidence));

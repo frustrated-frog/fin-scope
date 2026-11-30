@@ -47,6 +47,48 @@ public class PaperResearchService {
     @Resource
     private ObjectMapper json;
 
+    public JsonNode deskStudy(JsonNode input) {
+        ObjectNode report = (ObjectNode) paper.deskStudy(input);
+        Set<String> codes = new LinkedHashSet<>();
+        for (JsonNode code : report.path("codes")) {
+            codes.add(code.asText());
+        }
+        ObjectNode names = report.putObject("stockNames");
+        stockNames.findNames(List.copyOf(codes)).forEach(names::put);
+        return report;
+    }
+
+    public JsonNode teachDeskStudy(JsonNode input) {
+        JsonNode report = deskStudy(input);
+        ObjectNode sample = json.createObjectNode();
+        sample.set("parameters", input);
+        sample.set("periodStart", report.path("first"));
+        sample.set("periodEnd", report.path("last"));
+        JsonNode result = report.path("result");
+        if (result.has("levels")) {
+            var rows = sample.putArray("capitalLevels");
+            for (JsonNode level : result.path("levels")) {
+                ObjectNode metrics = level.deepCopy();
+                metrics.remove(List.of("holdings", "curve", "sleeves"));
+                rows.add(metrics);
+            }
+        } else if (result.has("cases")) {
+            sample.set("instruction", result.path("parents").path(result.path("parent").asInt()));
+            sample.set("algorithms", result.path("cases"));
+        } else if (result.has("sleeves")) {
+            sample.set("sleeves", result.path("sleeves"));
+            sample.set("netReturn", result.path("net"));
+        } else {
+            sample.set("day", result.path("day"));
+            sample.set("members", result.path("rows"));
+        }
+        String prompt = "根据这份冻结行情的历史情景计算，用中文解释一个投资原理。引用输入中的金额或比例及其中的具体比较；"
+                + "将小数收益换为百分数。区分历史情景与账户实际交易。返回 JSON，lesson 为金融原理与本次计算，"
+                + "hypothesis 为可以通过修改界面参数研究的问题，criterion 为比较结果时应该看哪个指标。";
+        ObjectNode answer = lessonFields(prompt, sample, List.of("lesson", "hypothesis", "criterion"), 2100);
+        return answer.put("model", llm.model());
+    }
+
     public JsonNode versions() {
         return paper.versions();
     }
