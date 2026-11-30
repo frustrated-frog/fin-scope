@@ -46,3 +46,22 @@ test('simulated performance reads its own ledger only when expanded', async () =
   expect(await screen.findByText(/目前有 1 个有效收盘日/)).toBeVisible();
   expect(fetch.mock.calls[0][0]).toBe('/api/quant/paper/versions/1/performance-ledger?source=FORWARD');
 });
+
+test('links the curve, stock detail, fills and dated AI explanation', async () => {
+  const user = userEvent.setup();
+  const fetch = vi.fn(async (path: string) => apiResponse(path.includes('/lesson?') ?
+    { model: 'Luna', observation: '本段来自账本', calculation: '9 元', limits: '两个收盘时点' } : report));
+  vi.stubGlobal('fetch', fetch);
+  render(<PerformanceLedger version={8} source="HISTORY" stockNames={{ '600001': '示例股票' }} trades={[
+    { at: dates[1] + 'T11:00:00', available: dates[1] + 'T10:55:00', action: '成交', code: '600001', side: 'BUY', reason: '测试信号', quantity: 10, price: 10, fee: 2 },
+  ]}/>);
+  const detail = await screen.findByRole('region', { name: '所选区间贡献' });
+  await user.click(within(detail).getByRole('button', { name: /示例股票/ }));
+  expect(screen.getByText(/10 股 × ¥ 10/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'AI 解释这一天' }));
+  expect(await screen.findByText('本段来自账本')).toBeVisible();
+  expect(fetch.mock.calls.slice(-1)[0]?.[0]).toContain('day=' + dates[1]);
+  await user.hover(screen.getByRole('img').querySelector('[data-day="2026-11-25"]')!);
+  expect(within(detail).getByText(dates[2] + ' 损益明细')).toBeVisible();
+  expect(screen.queryByText('本段来自账本')).toBeNull();
+});

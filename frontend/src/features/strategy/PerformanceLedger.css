@@ -70,3 +70,31 @@
 .perf-ledger details { margin-top: 14px; border-top: 1px solid var(--pl-edge); }
 .perf-ledger details p { margin: 5px 0; }
 .perf-ledger :focus-visible { outline: 2px solid var(--pl-teal); outline-offset: 2px; }
+
+.perf-ledger { --pl-gold:#8a9fc6; border-radius:9px; padding:clamp(12px,1.2vw,22px); background:linear-gradient(145deg,color-mix(in srgb,var(--surface) 95%,#486484),var(--surface)); }
+.perf-ledger .pl-title {display:flex;align-items:baseline;flex-direction:row-reverse;justify-content:space-between;gap:16px;border-bottom:1px solid var(--pl-edge);margin-bottom:12px}
+.perf-ledger .pl-overview {grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+.perf-ledger .pl-overview strong {font-size:clamp(1rem,1.43vw,1.62rem);letter-spacing:0}
+.pl-analysis-grid {display:grid;grid-template-columns:minmax(0,1.85fr) minmax(256px,1fr);gap:12px;align-items:stretch;margin:2px 0 18px}
+.perf-ledger .pl-chart {padding:14px 6px 4px;align-self:stretch;background:linear-gradient(170deg,#37527814,transparent);display:flex;flex-direction:column;justify-content:center}
+.perf-ledger .pl-chart figcaption {padding:0 10px}
+.perf-ledger .pl-chart svg {max-height:unset;cursor:crosshair}
+.perf-ledger .pl-chart .pl-dd-area {fill:#809dcb23;stroke:none}
+.perf-ledger .pl-chart .pl-dd-line {stroke:#8ba4ce;stroke-width:1.2}
+.perf-ledger .pl-chart .pl-end-account {fill:var(--pl-teal)}
+.perf-ledger .pl-chart .pl-end-index {fill:var(--pl-gold)}
+.pl-inspector {border:1px solid var(--pl-edge);padding:12px;border-radius:8px;min-width:0}
+.perf-ledger .pl-detail {padding:0;border:0}
+.perf-ledger .pl-detail-list {grid-template-columns:1fr;gap:4px}
+.pl-contributions {max-height:166px;overflow:auto;scrollbar-width:thin}
+.pl-contributions button {width:100%;display:grid;align-items:center;grid-template-columns:minmax(5em,auto) minmax(42px,1fr) minmax(5em,auto);gap:6px;padding:5px 3px;background:transparent;border:0;border-bottom:1px solid var(--pl-edge);text-align:left;font-size:.8rem}
+.pl-contributions button>b {text-align:right}
+.pl-contributions button[aria-pressed=true],.pl-contributions button:hover {background:#5096a11c}
+.pl-contributions button>i {position:relative;height:7px;background:linear-gradient(90deg,transparent 49%,var(--pl-edge) 49%,var(--pl-edge) 51%,transparent 51%)}
+.pl-contributions i>i {position:absolute;height:100%;left:50%;background:#df918b}
+.pl-contributions i>i[data-loss=true] {left:auto;right:50%;background:#64b99c}
+.pl-contributions small {display:block}
+.perf-ledger .pl-lesson {font-size:.8rem;padding-top:10px}
+.perf-ledger .pl-lesson button,.perf-ledger .pl-trades header button,.pl-trades .pl-detail-head button {color:var(--ink);background:var(--surface-2);border:1px solid var(--pl-edge);border-radius:5px;padding:5px 10px}
+.perf-ledger .pl-lesson p {margin:6px 0}
+.pl-trades {min-width:0}

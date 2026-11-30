@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
+import type { ClassicTrade } from './ClassicStrategies';
+import { ExecutionTape } from './ExecutionTape';
 import './PerformanceLedger.css';
 
 type Value = number | null;
@@ -22,13 +24,13 @@ const format = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximu
 const amount = (n: Value, sign = false) => n === null ? '—' : (sign && n > 0 ? '+' : '') + format.format(n);
 const rate = (n: Value, base: number) => n === null ? '—' : (n * 100 / base).toFixed(2) + '%';
 
-function EquityChart({ r, selected }: { r: Ready; selected: Interval }) {
+function EquityChart({ r, selected, pick }: { r: Ready; selected: Interval; pick: (day: string) => void }) {
   const points = [{ day: r.start, account: r.opening, index: r.marketOpening },
     ...r.rows.map(v => ({ day: v.end, account: v.closing, index: v.marketClosing }))];
   const numbers = points.flatMap(p => p.index === null ? [p.account] : [p.account, p.index]);
   const low = Math.min(...numbers), high = Math.max(...numbers);
   const x = (i: number) => 68 + 600 * i / (points.length - 1);
-  const y = (v: number) => high === low ? 64 : 110 - 90 * (v - low) / (high - low);
+  const y = (v: number) => high === low ? 91 : 158 - 133 * (v - low) / (high - low);
   function path(key: 'account' | 'index') {
     let previous = false, line = '';
     for (const [i, p] of points.entries()) {
@@ -41,33 +43,79 @@ function EquityChart({ r, selected }: { r: Ready; selected: Interval }) {
     return line;
   }
   const selectedX = x(points.findIndex(p => p.day === selected.end));
+  let peak = r.opening;
+  const underwater = points.map(p => {
+    peak = Math.max(peak, p.account);
+    return 1 - p.account / peak;
+  });
+  const depth = (v: number) => 197 + 43 * v / (r.maxDrawdown || 1);
+  const dd = underwater.map((v, i) => (i ? 'L' : 'M') + x(i) + ' ' + depth(v)).join(' ');
+  const last = points[points.length - 1];
+  const indexY = last.index === null ? 0 : y(last.index);
+  const indexLabelY = Math.abs(indexY - y(last.account)) < 16 ? indexY + 16 : indexY;
   return <figure className="pl-chart">
     <figcaption><b>同额资金走势</b><span>账户权益 <i /> 沪深300</span></figcaption>
-    <svg viewBox="0 0 685 145" role="img" aria-label="账户权益与同额资金持有沪深300的收盘走势">
+    <svg viewBox="0 0 764 270" role="img" aria-label="账户权益与同额资金持有沪深300的收盘走势及回撤">
       {(high === low ? [low] : [low, (low + high) / 2, high]).map(v => <g key={v}>
         <line x1="68" x2="668" y1={y(v)} y2={y(v)} /><text x="60" y={y(v) + 4} textAnchor="end">{amount(v)}</text>
       </g>)}
       <path d={path('index')} className="pl-index-line"/><path d={path('account')} className="pl-account-line"/>
-      <line x1={selectedX} x2={selectedX} y1="12" y2="117" className="pl-marker"/>
-      <circle cx={selectedX} cy={y(selected.closing)} r="4" />
-      <text x="68" y="138">{r.start}</text><text x="668" y="138" textAnchor="end">{r.end}</text>
+      <text className="pl-end-account" x="674" y={y(last.account) + 3}>账户 {amount(last.account)}</text>
+      {last.index !== null && <text className="pl-end-index" x="674" y={indexLabelY + 3}>指数 {amount(last.index)}</text>}
+      <line x1="68" x2="668" y1="197" y2="197"/>
+      <text x="60" y="200" textAnchor="end">回撤 0%</text>
+      {r.maxDrawdown > 0 && <text x="60" y="241" textAnchor="end">−{rate(r.maxDrawdown, 1)}</text>}
+      <path className="pl-dd-area" d={dd + ' L668 197 L68 197 Z'}/>
+      <path className="pl-dd-line" d={dd}/>
+      <line x1={selectedX} x2={selectedX} y1="12" y2="243" className="pl-marker"/>
+      <circle cx={selectedX} cy={y(selected.closing)} r="4"/>
+      <circle cx={selectedX} cy={depth(underwater[points.findIndex(p => p.day === selected.end)])} r="3"/>
+      <text x="68" y="263">{r.start}</text><text x="668" y="263" textAnchor="end">{r.end}</text>
+      {r.rows.map((row, i) => <rect key={row.end} data-day={row.end} x={x(i + .5)} y="6" width={600 / r.rows.length} height="240"
+        fill="transparent" onPointerEnter={() => pick(row.end)} onClick={() => pick(row.end)}>
+        <title>{row.end} · 账户 {amount(row.closing)} 元</title></rect>)}
     </svg>
   </figure>;
 }
 
-function DayDetail({ d, names }: { d: Interval; names: Ready['names'] }) {
+interface Lesson { observation: string; calculation: string; limits: string; model: string }
+
+function DayLesson({ path }: { path: string }) {
+  const [result, setResult] = useState<Lesson>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function explain() {
+    setBusy(true);
+    setError('');
+    try {
+      setResult(await api<Lesson>(path, { method: 'POST' }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '解读暂未返回');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div className="pl-lesson">{result ? <><b>AI 账本解读 · {result.model}</b>
+    <p>{result.observation}</p><p>{result.calculation}</p><small>{result.limits}</small></> :
+    <button type="button" disabled={busy} onClick={explain}>{busy ? '正在解读…' : 'AI 解释这一天'}</button>}
+    {error && <p role="alert">{error}</p>}</div>;
+}
+
+function DayDetail({ d, names, onStock, code }: { d: Interval; names: Ready['names']; onStock?: (code: string) => void; code: string }) {
+  const scale = Math.max(...(d.stocks ?? []).map(s => Math.abs(s.net)), .01);
   return <section className="pl-detail" aria-label="所选区间贡献">
     <div className="pl-detail-head"><h5>{d.end} 损益明细</h5><span>{d.start} 收盘起</span></div>
     <p>账户 <b>{amount(d.net, true)}</b> 元，沪深300 <b>{amount(d.market, true)}</b> 元，差额 <b>{amount(d.gap, true)}</b> 元。</p>
     {d.stocks === null ? <p className="pl-note">缺少可核对的起止持仓估值或逐笔成交，个股贡献待核实。</p> :
-      d.stocks.length ? <div className="pl-stock-scroll"><table>
-        <thead><tr><th>股票</th><th>期末市值</th><th>扣费后贡献</th><th>其中费用</th></tr></thead>
-        <tbody>{d.stocks.map(s => <tr key={s.code}>
-          <th>{names[s.code] || '名称待补'}{s.stale && <small>沿用最近估值</small>}</th>
-          <td title={'期初市值 ' + amount(s.openingValue)}>{amount(s.closingValue)}</td>
-          <td data-sign={Math.sign(s.net)}>{amount(s.net, true)}</td><td>{amount(s.fees)}</td>
-        </tr>)}</tbody>
-      </table></div> : <p>两个收盘时点均为空仓，本段没有股票成交。</p>}
+      d.stocks.length ? <div className="pl-contributions">
+        {d.stocks.map(stock => <button key={stock.code} type="button" disabled={!onStock}
+          aria-pressed={code === stock.code} onClick={() => onStock?.(stock.code)}
+          title={'期初市值 ' + amount(stock.openingValue) + ' · 期末市值 ' + amount(stock.closingValue) + ' · 费用 ' + amount(stock.fees)}>
+          <span>{names[stock.code] || '名称待补'}{stock.stale && <small>沿用估值</small>}</span>
+          <i aria-hidden="true"><i data-loss={stock.net < 0} style={{ width: Math.abs(stock.net) / scale * 50 + '%' }}/></i>
+          <b data-sign={Math.sign(stock.net)}>{amount(stock.net, true)}</b>
+        </button>)}
+      </div> : <p>两个收盘时点均为空仓，本段没有股票成交。</p>}
     <dl className="pl-detail-list">
       <div><dt>期末现金</dt><dd>{amount(d.cash)}</dd></div>
       <div><dt>成交费用{d.fills !== null && <small> · {d.fills} 笔</small>}</dt><dd>{amount(d.fees)}</dd></div>
@@ -78,9 +126,14 @@ function DayDetail({ d, names }: { d: Interval; names: Ready['names'] }) {
   </section>;
 }
 
-function Results({ r, onRange }: { r: Ready; onRange: (start: string, end: string) => void }) {
+function Results({ r, onRange, trades, version, source }: LedgerProps & { r: Ready; source: Source; onRange: (start: string, end: string) => void }) {
   const [sort, setSort] = useState<'gap' | 'date'>('gap');
-  const [picked, pick] = useState('');
+  const [picked, setPicked] = useState('');
+  const [stock, setStock] = useState('');
+  function pick(day: string) {
+    setPicked(day);
+    setStock('');
+  }
   const sorted = [...r.rows].sort((a, b) => {
     if (sort === 'date') {
       return b.end.localeCompare(a.end);
@@ -91,6 +144,9 @@ function Results({ r, onRange }: { r: Ready; onRange: (start: string, end: strin
     return Math.abs(b.gap) - Math.abs(a.gap) || b.end.localeCompare(a.end);
   });
   const selected = r.rows.find(d => d.end === picked) ?? sorted[0];
+  const executions = trades?.filter(e => e.at.slice(0,19) > selected.start + 'T15:00:00' &&
+    e.at.slice(0,19) <= selected.end + 'T15:00:00' && (!stock || e.code === stock));
+  const lessonQuery = new URLSearchParams({ source, start: r.start, end: r.end, day: selected.end });
   return <>
     <div className="pl-range">
       <label>期初收盘<select value={r.start} onChange={e => onRange(e.target.value, r.end)}>
@@ -106,9 +162,15 @@ function Results({ r, onRange }: { r: Ready; onRange: (start: string, end: strin
       <div><small>账户净损益</small><strong data-sign={Math.sign(r.net)}>{amount(r.net, true)}</strong><span>区间收益 {rate(r.net, r.opening)}</span></div>
       <div><small>沪深300同期损益</small><strong>{amount(r.market, true)}</strong><span>指数收益 {rate(r.market, r.opening)}</span></div>
       <div><small>相对沪深300差额</small><strong data-sign={Math.sign(r.gap ?? 0)}>{amount(r.gap, true)}</strong><span>{r.gap === null ? '端点指数行情不全' : '收益率差 ' + amount(r.gap * 100 / r.opening, true) + ' 个百分点'}</span></div>
+      <div><small>收盘最大回撤</small><strong>{rate(r.maxDrawdown, 1)}</strong><span>所选区间</span></div>
+      <div><small>区间成交费用</small><strong>{amount(r.fees)}</strong><span>已计入净损益 · 元</span></div>
     </div>
-    <EquityChart r={r} selected={selected}/>
-    <div className="pl-caption"><span>收盘最大回撤 <b>{rate(r.maxDrawdown, 1)}</b></span><span>区间成交费用 <b>¥ {amount(r.fees)}</b></span></div>
+    <div className="pl-analysis-grid">
+      <EquityChart r={r} selected={selected} pick={pick}/>
+      <div className="pl-inspector"><DayDetail d={selected} names={r.names} code={stock} onStock={trades ? setStock : undefined}/>
+        <DayLesson key={selected.end} path={'/api/quant/paper/versions/' + version + '/performance-ledger/lesson?' + lessonQuery}/>
+      </div>
+    </div>
     <div className="pl-workbench">
       <section className="pl-days">
         <div className="pl-detail-head"><h5>逐日差额</h5><select aria-label="逐日排序" value={sort} onChange={e => setSort(e.target.value as typeof sort)}>
@@ -122,7 +184,10 @@ function Results({ r, onRange }: { r: Ready; onRange: (start: string, end: strin
           </tr>)}</tbody>
         </table></div>
       </section>
-      <DayDetail d={selected} names={r.names}/>
+      {source === 'HISTORY' && <section className="pl-trades">
+        <div className="pl-detail-head"><h5>{selected.end} 执行记录</h5>{stock && <button onClick={() => setStock('')}>{r.names[stock] || '所选持仓'} ×</button>}</div>
+        {executions ? <ExecutionTape key={selected.end + stock} events={executions} name={c => r.names[c] || '名称待补'}/> : <p>该版本未归档逐笔执行记录。</p>}
+      </section>}
     </div>
     <details><summary>区间与核对口径</summary><p>金额单位为元。双方从期初收盘权益起算，期初当日交易已反映在起点。沪深300按本地归档的价格指数计算，期末按分取整。基准覆盖完整时，逐段差额能加回区间差额。</p>
       <p>只采用有记录的收盘估值，缺少中间收盘时标明跨期。基准缺少中间报价时，对应区间留空。最大回撤取区间内已观测的收盘权益。</p></details>
@@ -132,10 +197,11 @@ function Results({ r, onRange }: { r: Ready; onRange: (start: string, end: strin
 interface LedgerProps {
   version: number;
   latestClose?: string;
+  trades?: ClassicTrade[];
   stockNames?: Record<string, string>;
 }
 
-export function PerformanceLedger({ version, source, latestClose, stockNames }: LedgerProps & { source: Source }) {
+export function PerformanceLedger({ version, source, latestClose, stockNames, trades }: LedgerProps & { source: Source }) {
   const [range, setRange] = useState({ start: '', end: '' });
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<{ key: string; data?: Report; error?: string }>();
@@ -165,7 +231,7 @@ export function PerformanceLedger({ version, source, latestClose, stockNames }: 
     {!current ? <p role="status">正在核对账户与指数的收盘记录…</p> :
       current.error ? <p role="alert">{current.error} <button type="button" onClick={() => retry(v => v + 1)}>重试</button>
         {range.start && <button type="button" onClick={() => setRange({ start: '', end: '' })}>恢复默认区间</button>}</p> :
-      current.data?.state === 'READY' ? <Results key={key} r={{ ...current.data, names: { ...stockNames, ...current.data.names } }}
+      current.data?.state === 'READY' ? <Results version={version} source={source} trades={trades} key={key} r={{ ...current.data, names: { ...stockNames, ...current.data.names } }}
         onRange={(start, end) => setRange({ start, end })}/> :
       <p>目前有 {current.data?.dates.length ?? 0} 个有效收盘日，至少需要两个才能核对区间收益。</p>}
   </section>;

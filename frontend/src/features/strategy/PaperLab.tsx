@@ -1,3 +1,4 @@
+import { ExecutionTape } from './ExecutionTape';
 import { ForwardPerformanceLedger, PerformanceLedger } from './PerformanceLedger';
 import { LedgerFactorRisk } from './FactorRiskPanel';
 import { AccountPortfolioRisk } from './AccountPortfolioRisk';
@@ -791,8 +792,15 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
                   <div><span>当日盈亏（元）</span><strong>{latest && prior !== undefined ? currency(latest.equity-prior) : '—'}</strong></div>
                   <div><span>相对等权基准</span><strong>{latest ? pct((latest.equity-latest.benchmark)/spec.capital) : '—'}</strong></div>
                 </div>}
-                {accountsOnly && book && detail && <PortfolioOverview book={book} capital={spec.capital} daily={detail.daily}
-                  performance={detail.forwardPerformance} name={stockName}/>}
+                {accountsOnly && book && detail && <div className="paper-execution-grid">
+                  <PortfolioOverview book={book} capital={spec.capital} daily={detail.daily}
+                    performance={detail.forwardPerformance} name={stockName}/>
+                  <section><label className="tape-day">执行日 <select aria-label="执行日" value={detail.day} onChange={e => setDay(e.target.value)}>
+                    {detail.days.map(d => <option key={d}>{d}</option>)}</select></label>
+                    <ExecutionTape key={active.id + ':' + detail.day} name={stockName}
+                      events={detail.points.flatMap(p => (p.events ?? []).map(e => ({ ...e, at: p.at })))}/>
+                  </section>
+                </div>}
                 {accountsOnly && detail && <ForwardPerformanceLedger version={active.id} stockNames={detail.stockNames}
                   latestClose={detail.daily?.filter(p => p.at.slice(11,16) === '15:00').slice(-1)[0]?.at}/>}
                 {accountsOnly && detail && <ForwardFactorDisclosure version={active.id} day={detail.day}/>}
@@ -800,11 +808,6 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
                   day={day || detail?.day || book.last?.slice(0,10) || ''} days={detail?.days ?? []}
                   tick={detail?.daySummary?.at} onDay={setDay} name={stockName}/>}
                 {accountsOnly && detail?.daySummary?.attribution && <ForwardPnl value={detail.daySummary.attribution} name={stockName}/>}
-                {accountsOnly && detail && <section className="qh-events"><h5>最近投资决策 <small>{detail.day}</small></h5>
-                  {detail.points.filter(point=>point.events?.length).slice(-3).reverse().map(point=>
-                    <div key={point.at}><time>{point.at.slice(11,16)}</time><span>{point.events.map((event,index)=><span key={index}>
-                      <b>{event.side==='BUY'?'买入':'卖出'} {stockName(event.code)}</b> · {event.action}{event.quantity ? ' · '+event.quantity+' 股' : ''} {event.reason}</span>)}</span></div>)}
-                  {!detail.points.some(point=>point.events?.length) && <p>所选交易日暂无买卖事件。</p>}</section>}
                 {accountsOnly && <details><summary>策略假设</summary><p>{spec.rule.hypothesis}</p></details>}
                 {!accountsOnly && <p>初始本金 ¥{currency(spec.capital)} · 五分钟撮合 · {classic ? '快照末期股票池 ' : ''}{spec.codes.length} 只</p>}
                 {accountsOnly && detail?.executionHealth && <div className="paper-execution-health">
@@ -851,15 +854,16 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
                     {['总览', '风险暴露', '收益归因', ...(detail.history.comparison ? ['同数据对照'] : []), ...(classic ? ['组合与交易'] : []), ...(canReplay ? ['参数实验','滚动验证'] : []), '研究依据'].map(view=>
                       <button key={view} aria-pressed={view===analysisView} onClick={()=>setAnalysisView(view)}>{view}</button>)}
                   </nav>
-                  {analysisView==='总览' && <BacktestOverview history={detail.history} capital={spec.capital}>
+                  {(analysisView === '总览' || analysisView === '收益归因') && <PerformanceLedger key={active.id}
+                    version={active.id} source="HISTORY" stockNames={detail.stockNames} trades={detail.history.trades}/>}
+                  {analysisView==='总览' && <details><summary>原实验完整回测 · 冻结股票池基准</summary><BacktestOverview history={detail.history} capital={spec.capital}>
                   <PaperTrace points={detail.history.curve} capital={spec.capital} controlLabel={detail.history.model ? '因子等权对照' : undefined} />
-                  </BacktestOverview>}
+                  </BacktestOverview></details>}
                   {analysisView==='滚动验证' && classic && <WalkForward key={active.id} version={active.id} recipe={classic}/>}
                   {analysisView==='参数实验' && classic && <ParameterGrid key={active.id} version={active.id} recipe={classic}
                     capital={spec.capital} onResult={onAnalysisResult ?? onExperiment}/>}
                   {analysisView==='风险暴露' && <LedgerFactorRisk version={active.id} source="HISTORY" />}
                   {analysisView==='收益归因' && <>
-                    <PerformanceLedger key={active.id} version={active.id} source="HISTORY" stockNames={detail.stockNames}/>
                     <ReturnAttribution key={'comparison-' + active.id} version={active} onCompare={onCompare}/>
                   </>}
                   {analysisView==='同数据对照' && detail.history.comparison && <section className="qh-comparison">

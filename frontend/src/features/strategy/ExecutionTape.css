@@ -1,0 +1,16 @@
+.execution-tape { min-width:0; padding:14px; background:var(--surface,#172431); border:1px solid #728ba737; border-radius:8px; font-variant-numeric:tabular-nums; }
+.execution-tape > header {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.execution-tape h5 {margin:0;font-size:.92rem}
+.execution-tape label,.execution-tape time,.tape-evidence small {font-size:.74rem;color:var(--muted)}
+.execution-tape select {width:auto;background:var(--surface);color:inherit;border:1px solid #708aa750;border-radius:4px;padding:3px 6px}
+.tape-scroll {max-height:185px;overflow:auto;scrollbar-width:thin}
+.tape-scroll button {display:grid;grid-template-columns:1.1fr 1fr auto auto;align-items:center;gap:8px;text-align:left;padding:7px 8px;width:100%;border:0;border-bottom:1px solid #7186a52b;color:inherit;background:transparent;font-size:.8rem;cursor:pointer}
+.tape-scroll button[aria-pressed=true] {background:#398eaa22;box-shadow:inset 2px 0 #54b8c4}
+.tape-scroll em {font-style:normal;color:var(--muted)} .tape-scroll em[data-fill=true] {color:var(--accent,#59c9c4)}
+.tape-evidence {margin-top:10px;border-top:1px solid #728ba737;padding-top:10px;font-size:.81rem}
+.tape-evidence p,.execution-tape > p {font-size:.8rem;margin:5px 0}
+.paper-execution-grid {display:grid;grid-template-columns:minmax(0,1.55fr) minmax(295px,1fr);align-items:start;gap:14px;margin:14px 0}
+.paper-execution-grid > * {min-width:0}
+.tape-day {display:flex;align-items:center;justify-content:space-between;margin:0 0 6px;color:var(--muted);font-size:.78rem}
+.tape-day select {width:auto;background:var(--surface);border:1px solid #7186a54b;border-radius:4px;color:var(--ink)}
+.paper-execution-grid .qa-portfolio {grid-template-columns:1fr}
