@@ -380,13 +380,18 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     setPane('dailyResult');
   }
   const archive = [
-    ...paperCatalog.rows.map(v => ({ key: 'paper-' + v.id, name: v.spec.rule.name,
-      type: v.spec.rule.kind === 'python' && v.spec.rule.recipe ? `#${v.id} · ${classicExperimentType(v.spec.rule.recipe)}` : '盘中 · 五分钟',
+    ...paperCatalog.rows.map(v => ({ key: 'paper-' + v.id, id: v.id, name: v.spec.rule.name,
+      pool: v.spec.codes?.length, positions: v.spec.rule.kind === 'python' ? v.spec.rule.recipe?.holdings : v.spec.rule.slots,
+      type: v.spec.rule.kind === 'python' && v.spec.rule.recipe ? classicExperimentType(v.spec.rule.recipe) : '盘中 · 五分钟',
       status: lifecycleLabel(v), date: v.created, open: () => showPaperVersion(v.id) })),
-    ...experiments.map(v => ({ key: 'daily-' + v.id,
-      name: strategies.find(strategy => strategy.id === v.strategyVersionId)?.name ?? `日频实验 #${v.id}`,
-      type: '日频 · 历史回测', status: statusText[v.status], date: v.createdAt,
-      open: () => { setSelectedExperimentId(v.id); setPane('dailyResult'); } }))
+    ...experiments.map(v => {
+      const strategy = strategies.find(item => item.id === v.strategyVersionId);
+      const portfolio = strategy ? parseSpec(strategy)?.portfolio : undefined;
+      return { key: 'daily-' + v.id, id: v.id, pool: undefined, positions: portfolio?.topN,
+        name: strategy?.name ?? `日频实验 #${v.id}`,
+        type: portfolio?.rebalanceEvery ? `日频 · 每 ${portfolio.rebalanceEvery} 个交易日` : '日频 · 历史回测',
+        status: statusText[v.status], date: v.createdAt, open: () => showDailyExperiment(v.id) };
+    })
   ].sort((a, b) => (Date.parse(b.date ?? '') || 0) - (Date.parse(a.date ?? '') || 0));
 
   const librarySwitch = <nav className="quant-catalog-filters" aria-label="学习内容">
@@ -436,9 +441,10 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     {pane === 'experiments' && <section className="quant-panel quant-archive">
       <header className="quant-catalog-toolbar"><div className="quant-panel-title"><h4>最近实验</h4></div></header>
       {paperCatalog.error && <p className="quant-error" role="alert">{paperCatalog.error} <button onClick={paperCatalog.refresh}>重试</button></p>}
-      {archive.length ? <div className="quant-table-wrap"><table><thead><tr><th>策略</th><th>实验类型</th><th>状态</th><th>创建时间</th></tr></thead>
-        <tbody>{archive.map(record => <tr key={record.key}><td><button className="quant-record-link" onClick={record.open}>{record.name}</button></td>
-          <td>{record.type}</td><td><span className="research-record-status" data-running={record.status === '模拟中'}>{record.status}</span></td><td>{record.date?.slice(0,16).replace('T',' ') ?? '—'}</td></tr>)}</tbody></table></div>
+      {archive.length ? <div className="quant-table-wrap"><table><thead><tr><th>实验 / 策略</th><th>调仓与配置</th><th>冻结股票池</th><th>目标持股数</th><th>状态</th><th>创建时间</th></tr></thead>
+        <tbody>{archive.map(record => <tr key={record.key}><td><button className="quant-record-link" onClick={record.open}><small>#{record.id}</small> {record.name}</button></td>
+          <td>{record.type}</td><td>{record.pool == null ? '—' : record.pool + ' 只'}</td>
+          <td>{record.positions == null ? '—' : record.positions + ' 只'}</td><td><span className="research-record-status" data-running={record.status === '模拟中'}>{record.status}</span></td><td>{record.date?.slice(0,16).replace('T',' ') ?? '—'}</td></tr>)}</tbody></table></div>
         : <div className="quant-empty"><strong>{paperCatalog.loading ? '正在读取实验' : '暂无实验记录'}</strong><p>新建实验后，可在这里查看规则、数据和回测结果。</p></div>}
     </section>}
 
