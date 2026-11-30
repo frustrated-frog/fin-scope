@@ -3,10 +3,14 @@ import { FactorRiskPanel, type FactorModel } from './FactorRiskPanel';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import './AccountPortfolioRisk.css';
+import { ExecutionTape } from './ExecutionTape';
+import { TerminalSeries } from './TerminalSeries';
+import type { PaperPoint } from './PaperLab';
 import type { ClassicRecipe } from './ClassicStrategies';
 import './QuantTerminal.css';
 
 type Metric = number | null;
+interface RiskSnapshot { day:string; points:PaperPoint[]; daily:{at:string;equity:number}[] }
 interface Holding {
   code: string;
   name?: string;
@@ -311,10 +315,16 @@ function Stress({ report }: { report: Report }) {
   );
 }
 
-function RiskGrid({ report, name, focus, select, recipe, openDay }: {
+function RiskGrid({ report, name, focus, select, recipe, openDay, snapshot, setDay }: {
   report:Report; name:(code:string)=>string; focus:string; select:(code:string)=>void;
-  recipe?:ClassicRecipe; openDay?:(day:string)=>void;
+  recipe?:ClassicRecipe; openDay?:(day:string)=>void; snapshot?:RiskSnapshot; setDay:(day:string)=>void;
 }) {
+  const [drawdownWindow,setDrawdownWindow]=useState(false);
+  const [inspected,setInspected]=useState('');
+  const start=report.drawdown.peakAt, end=report.drawdown.troughAt;
+  const daily=(snapshot?.daily??[]).filter(d=>d.at<=report.at && (!drawdownWindow || !start || !end || (d.at.slice(0,10)>=start.slice(0,10) && d.at.slice(0,10)<=end.slice(0,10))));
+  const index=daily.findIndex(d=>d.at===inspected), cursor=index<0?daily.length-1:index;
+  const stockEvents=snapshot?.day===report.at.slice(0,10)?snapshot.points.flatMap(p=>(p.events??[]).filter(e=>e.code===focus).map(e=>({...e,at:p.at}))):undefined;
   const holdings=report.holdings, pairs=report.risk?.correlations ?? [];
   const cells=new Map(pairs.flatMap(p=>[[p.left+'/'+p.right,p.rho],[p.right+'/'+p.left,p.rho]] as const));
   const limits: [string,Metric,number|undefined][]=[
@@ -336,7 +346,13 @@ function RiskGrid({ report, name, focus, select, recipe, openDay }: {
     </section>
     <section className="qt-pane"><header><h5>市场暴露与尾部损失</h5></header><MarketRisk report={report} name={name}/></section>
     <section className="qt-pane"><header><h5>压力情景与回撤</h5></header><Stress report={report}/>
+    {start && end && <button className="qt-range-action" aria-pressed={drawdownWindow} onClick={()=>setDrawdownWindow(!drawdownWindow)}>{drawdownWindow?'查看全部估值日':'定位最大回撤区间'}　{start.slice(5,10)} → {end.slice(5,10)}</button>}
     {openDay && report.drawdown.troughAt && <button className="qt-range-action" onClick={()=>openDay(report.drawdown.troughAt!.slice(0,10))}>查看谷底日执行 ↗</button>}</section>
+    <section className="qt-pane"><header><h5>历日账户权益</h5><small>各日最后一笔估值 · {daily.length} 日</small></header>
+      <TerminalSeries title="日末估值（元）" labels={daily.map(d=>stamp(d.at))} lines={[{name:'账户权益',color:'#71baf1',values:daily.map(d=>d.equity)}]} selected={cursor} onPick={n=>setInspected(daily[n].at)} format={v=>v.toFixed(2)}/>
+      {daily[cursor] && <button className="qt-range-action" onClick={()=>setDay(daily[cursor].at.slice(0,10))}>检查 {daily[cursor].at.slice(0,10)} 的持仓与风险 ↗</button>}</section>
+    <section className="qt-pane"><header><h5>{focus?name(focus):'持仓'} · 当日执行</h5><small>{report.at.slice(0,10)}</small></header>
+    {stockEvents?<ExecutionTape name={name} events={stockEvents}/>:<p className="qt-empty">等待同一估值日的执行记录。</p>}</section>
   </div>;
 }
 
@@ -346,14 +362,14 @@ export function AccountPortfolioRisk({
   days,
   tick,
   onDay,
-  terminal, recipe, openDay,
+  terminal, recipe, openDay, snapshot,
   name,
 }: {
   version: number;
   day: string;
   days: string[];
   tick?: string;
-  terminal?:boolean; recipe?:ClassicRecipe; openDay?:(day:string)=>void;
+  terminal?:boolean; snapshot?:RiskSnapshot; recipe?:ClassicRecipe; openDay?:(day:string)=>void;
   onDay: (day: string) => void;
   name: (code: string) => string;
 }) {
@@ -457,7 +473,8 @@ export function AccountPortfolioRisk({
               全部持仓仅有 {risk.days} 个共同收益日，波动率和风险贡献至少需要 20 日。
             </p>
           )}
-          {terminal ? <RiskGrid report={report} name={atName} focus={report.holdings.find(h=>h.code===picked)?.code ?? report.holdings[0]?.code ?? ''} select={setPicked} recipe={recipe} openDay={openDay}/> : tab === '持仓与行业' ? (
+          {terminal && <dl className="qt-metrics">{[['组合权益（元）',currency(report.equity)],['股票仓位',percent(report.exposure)],['年化波动',percent(risk?.annualVol??null)],['组合 Beta',risk?.beta?.toFixed(2)??'—'],['历史最大回撤',percent(report.drawdown.maximum)]].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+          {terminal ? <RiskGrid snapshot={snapshot} setDay={onDay} report={report} name={atName} focus={report.holdings.find(h=>h.code===picked)?.code ?? report.holdings[0]?.code ?? ''} select={setPicked} recipe={recipe} openDay={openDay}/> : tab === '持仓与行业' ? (
             <Positions report={report} name={name} />
           ) : tab === '市场与尾部风险' ? (
             <MarketRisk report={report} name={atName} />

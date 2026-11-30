@@ -40,8 +40,9 @@ export function ExecutionSession({points,day,days,onDay,opening,capital,name,rep
     {point && <dl className="qt-metrics">{[
       ['账户权益（元）',amount(point.equity)],['当日损益（元）',amount(opening==null?null:point.equity-opening,true)],
       ['累计收益',pct(capital>0?point.equity/capital-1:null)],['现金（元）',amount(point.cash??null)],
-      ['股票市值（元）',amount(values[i])],['应收权益（元）',amount(point.receivable??null)],
+      ['股票市值（元）',amount(values[i])],['总仓位',pct(values[i]==null || point.equity<=0?null:values[i]!/point.equity)],
     ].map(([label,v])=><div key={label}><dt>{label}</dt><dd>{v}</dd></div>)}</dl>}
+    {point && values[i]==null && <small className="qt-caption">该时点缺少可对平的逐股估值，股票市值与仓位暂缺。</small>}
     <div className="qt-split"><section className="qt-pane"><header><h5>{day} · 盘中走势</h5><div className="qt-toggle">
       {['权益','回撤','仓位'].map(k=><button key={k} aria-pressed={chart===k} onClick={()=>setChart(k)}>{k}</button>)}</div></header>
       <TerminalSeries title={chart==='权益'?'同额资金走势（元）':chart} labels={labels} lines={lines} selected={i} onPick={n=>setPicked(points[n].at)} format={chart==='权益'?amount:pct}/>
