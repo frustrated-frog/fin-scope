@@ -1,3 +1,4 @@
+import { shareScale, WeightRiskBars } from './WeightRiskBars';
 import { FactorRiskPanel, type FactorModel } from './FactorRiskPanel';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
@@ -78,19 +79,9 @@ const stamp = (at: string) => at.slice(0, 16).replace('T', ' ');
 const tabs = ['持仓与行业', '市场与尾部风险', '压力与回撤'] as const;
 type Tab = (typeof tabs)[number];
 
-function Meter({ value, risk = false }: { value: Metric; risk?: boolean }) {
-  return (
-    <div className="arp-meter" data-risk={risk} data-negative={value !== null && value < 0}>
-      <b>{percent(value)}</b>
-      <span aria-hidden="true">
-        <i style={{ width: Math.min(100, Math.abs(value ?? 0) * 100) + '%' }} />
-      </span>
-    </div>
-  );
-}
-
 function Positions({ report, name }: { report: Report; name: (code: string) => string }) {
   const rows = [...report.holdings].sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0));
+  const scale = shareScale(rows.flatMap(row => [row.weight, row.riskShare]));
   const known = rows.filter((row) => row.industry);
   const largest = report.industries.find((group) => group.industry && group.weight !== null);
   return (
@@ -110,8 +101,7 @@ function Positions({ report, name }: { report: Report; name: (code: string) => s
               <tr>
                 <th>股票 / 行业</th>
                 <th>持仓市值</th>
-                <th>资金权重</th>
-                <th>风险贡献</th>
+                <th>资金权重 / 风险贡献</th>
                 <th title="从现金调入一个百分点仓位时，组合年化波动率的局部变化">增仓 1%¹</th>
               </tr>
             </thead>
@@ -129,12 +119,7 @@ function Positions({ report, name }: { report: Report; name: (code: string) => s
                     {currency(row.value)}
                     <small>{row.quantity.toLocaleString('zh-CN')} 股</small>
                   </td>
-                  <td>
-                    <Meter value={row.weight} />
-                  </td>
-                  <td>
-                    <Meter value={row.riskShare} risk />
-                  </td>
+                  <td><WeightRiskBars weight={row.weight} risk={row.riskShare} scale={scale}/></td>
                   <td>
                     {row.marginalVol == null
                       ? '—'

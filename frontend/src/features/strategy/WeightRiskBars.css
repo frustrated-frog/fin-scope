@@ -1,0 +1,8 @@
+.weight-risk-bars {display:grid;gap:4px;min-width:90px;max-width:260px;margin-left:auto}
+.weight-risk-row {display:grid;align-items:center;grid-template-columns:minmax(32px,1fr) 6ch;gap:8px;--bar:#8297b3}
+.weight-risk-row:nth-child(2) {--bar:#55b6c0}
+.weight-risk-row > span {height:7px;position:relative;background:#74879c15;border-radius:1px}
+.weight-risk-zero,.weight-risk-value {position:absolute;top:0;bottom:0}
+.weight-risk-zero {border-left:1px solid #8c9ba7}
+.weight-risk-value {background:var(--bar)}
+.weight-risk-row b {text-align:right;font-size:.76rem;font-variant-numeric:tabular-nums;font-weight:550}

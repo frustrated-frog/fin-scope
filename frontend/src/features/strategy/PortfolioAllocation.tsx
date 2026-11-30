@@ -1,3 +1,4 @@
+import { shareScale, WeightRiskBars } from './WeightRiskBars';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../../shared/api/client';
 import './PortfolioAllocation.css';
@@ -105,6 +106,7 @@ function AllocationReport({
   riskBudget: boolean;
 }) {
   const { coverage } = result;
+  const scale = shareScale(result.state === 'READY' ? [...result.target.weights, ...(result.target.riskShares ?? [])] : []);
   const label = (i: number) => names[coverage.assets[i].key] ?? '未命名标的';
   return (
     <div className="pa-result" aria-live="polite">
@@ -150,8 +152,7 @@ function AllocationReport({
                   <tr>
                     <th>配置对象</th>
                     <th>参考</th>
-                    <th>目标</th>
-                    <th>风险贡献</th>
+                    <th>目标资金权重 / 风险贡献</th>
                     {riskBudget && <th>风险预算</th>}
                   </tr>
                 </thead>
@@ -163,8 +164,7 @@ function AllocationReport({
                         {a.sector && <small>{a.sector}</small>}
                       </th>
                       <td>{pct(result.reference.weights[i])}</td>
-                      <td className="pa-target">{pct(result.target.weights[i])}</td>
-                      <td>{pct(result.target.riskShares?.[i] ?? null)}</td>
+                      <td><WeightRiskBars weight={result.target.weights[i]} risk={result.target.riskShares?.[i] ?? null} scale={scale}/></td>
                       {riskBudget && <td>{pct(result.budgets[i])}</td>}
                     </tr>
                   ))}
