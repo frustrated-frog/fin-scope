@@ -15,6 +15,7 @@ export function TerminalSeries({
   format,
   title,
   baseline,
+  height = 115,
 }: {
   labels: string[];
   lines: TerminalLine[];
@@ -23,6 +24,7 @@ export function TerminalSeries({
   format: (value: number) => string;
   title: string;
   baseline?: number;
+  height?: number;
 }) {
   const id = useId();
   const values = lines.flatMap((l) => l.values.filter((v): v is number => v != null && Number.isFinite(v)));
@@ -32,7 +34,8 @@ export function TerminalSeries({
   const min = Math.min(...values, baseline ?? Infinity),
     max = Math.max(...values, baseline ?? -Infinity);
   const x = (i: number) => 53 + (603 * i) / Math.max(1, labels.length - 1);
-  const y = (v: number) => (max === min ? 51 : 92 - (80 * (v - min)) / (max - min));
+  const bottom = height - 23;
+  const y = (v: number) => max === min ? (12 + bottom) / 2 : bottom - (bottom - 12) * (v - min) / (max - min);
   const cursor = Math.max(0, Math.min(labels.length - 1, selected));
   return (
     <figure className="qt-series">
@@ -50,7 +53,7 @@ export function TerminalSeries({
         ))}
       </div>
       <svg
-        viewBox="0 0 670 115"
+        viewBox={`0 0 670 ${height}`}
         tabIndex={0}
         role="slider"
         aria-label={title + '的观测时点'}
@@ -122,11 +125,11 @@ export function TerminalSeries({
             </g>
           );
         })}
-        <line x1={x(cursor)} x2={x(cursor)} y1="8" y2="94" stroke="#9eb4c4" strokeDasharray="3 3" />
-        <text x="53" y="111">
+        <line x1={x(cursor)} x2={x(cursor)} y1="8" y2={bottom + 2} stroke="#9eb4c4" strokeDasharray="3 3" />
+        <text x="53" y={height - 4}>
           {labels[0]}
         </text>
-        <text x="656" y="111" textAnchor="end">
+        <text x="656" y={height - 4} textAnchor="end">
           {labels[labels.length - 1]}
         </text>
       </svg>

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { TerminalSeries } from './TerminalSeries';
 import { namedRationale } from './ClassicStrategies';
 import './InvestmentSignals.css';
 
@@ -36,9 +37,12 @@ const fmt = (v:number|null|undefined) => v == null ? '—' : (v>0?'+':'')+(v*100
 const money = (v:number) => v.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const time = (v:string|undefined) => v?.slice(5,16).replace('T',' ') ?? '—';
 
-function Calibration({study}:{study:SignalStudy}) {
+export function Calibration({study,expanded=false}:{study:SignalStudy;expanded?:boolean}) {
   const [clock,setClock] = useState('10:15');
   const [metric,setMetric] = useState<'excess'|'gross'>('excess');
+  const [cursor,pick]=useState(0);
+  const [axis,setAxis]=useState<'hold'|'delay'>('hold');
+  const points=axis==='hold'?[[1,0],[3,0],[5,0]]:[[5,0],[5,1],[5,3]];
   const rows = (study.rows ?? []).filter(r=>r.clock===clock);
   const top = rows.find(r=>r.group===2 && r.horizon===3 && r.delay===0);
   return <section className="alpha-panel" aria-label="历史信号校准">
@@ -48,6 +52,11 @@ function Calibration({study}:{study:SignalStudy}) {
         <option value="excess">相对股票池</option><option value="gross">成本前收益</option></select></label>
     </header>
     {rows.length ? <>
+      {expanded && <><div className="ds-controls"><label>曲线横轴<select value={axis} onChange={e=>setAxis(e.target.value as typeof axis)}>
+        <option value="hold">持有期限</option><option value="delay">延迟入场</option></select></label></div>
+        <TerminalSeries title={axis==='hold'?'分组收益随持有期限变化':'同一评分延迟入场后的剩余收益'} labels={points.map(([h,d])=>axis==='hold'?h+' 个交易日':'延迟 '+d+' 日')}
+          selected={cursor} onPick={pick} format={fmt} baseline={0} lines={[2,1,0].map((g,i)=>({name:groups[g],color:['#69cfe4','#c3a468','#a49dd6'][i],
+          values:points.map(([h,d])=>rows.find(r=>r.group===g&&r.horizon===h&&r.delay===d)?.[metric]??null)}))}/></>}
       <table className="alpha-matrix"><caption>按信号强弱分组的历史平均收益</caption><thead>
         <tr><th>评分</th><th>1 日</th><th>3 日</th><th>5 日</th><th>迟 1 日入场¹</th><th>迟 3 日入场¹</th></tr>
       </thead><tbody>{[2,1,0].map(g=><tr key={g}><th>{groups[g]}</th>{horizons.map(([h,d])=>{
@@ -64,9 +73,11 @@ function Calibration({study}:{study:SignalStudy}) {
   </section>;
 }
 
-function Journal({entries,outcomes,name}:{entries:JournalEntry[];outcomes:SignalOutcome[];name:(code:string)=>string}) {
+export function Journal({entries,outcomes,name,expanded=false}:{expanded?:boolean;entries:JournalEntry[];outcomes:SignalOutcome[];name:(code:string)=>string}) {
   const [selected,setSelected] = useState('');
-  const codes = [...new Set(entries.map(r=>r.code))];
+  const [stage,setStage]=useState('');
+  const allCodes=[...new Set(entries.map(r=>r.code))];
+  const codes=allCodes.filter(c=>!stage||entries.find(e=>e.code===c)?.stage===stage);
   const code = codes.includes(selected) ? selected : codes[0];
   const rows = entries.filter(r=>r.code===code);
   const latest = rows[0];
@@ -75,6 +86,8 @@ function Journal({entries,outcomes,name}:{entries:JournalEntry[];outcomes:Signal
   return <section className="alpha-panel" aria-label="逐股观察记录">
     <header><div><h4>逐股观察记录</h4><small>{codes.length} 只股票</small></div>
       {code && <label>查看股票<select value={code} onChange={e=>setSelected(e.target.value)}>{codes.map(c=><option key={c} value={c}>{name(c)}</option>)}</select></label>}</header>
+    {expanded && <div className="ds-controls"><label>最新状态<select value={stage} onChange={e=>setStage(e.target.value)}><option value="">全部</option>{Object.entries(stages).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+      {codes.map(c=><button key={c} aria-pressed={code===c} onClick={()=>setSelected(c)}>{name(c)} · {stages[entries.find(e=>e.code===c)!.stage]}</button>)}</div>}
     {latest ? <>
       <div className="alpha-state"><b>{name(code)}</b><strong>{stages[latest.stage]}</strong><span>{latest.shares} 股 · 始于 {time(latest.since)}</span></div>
       {s && <dl className="alpha-fields">

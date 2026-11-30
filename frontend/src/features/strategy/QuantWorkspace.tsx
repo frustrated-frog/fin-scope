@@ -31,15 +31,18 @@ import { PortfolioRiskDesk } from './PortfolioRiskDesk';
 import { DailyAnalytics } from './DailyAnalytics';
 import { StockTerminal } from './StockTerminal';
 
-type Pane = 'instrument' | 'portfolioRisk' | 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
+import { DeskStudy, studyTitles, type DeskMode } from './DeskStudy';
+import { InvestmentDesk, StudyClassroom, investmentTitles } from './InvestmentDesk';
+
+type Pane = DeskMode | keyof typeof investmentTitles | 'classroom' | 'instrument' | 'portfolioRisk' | 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
 const sections: { pane: Pane; label: string; children: [Pane, string][] }[] = [
   { pane: 'overview', label: '研究总览', children: [] },
-  { pane: 'instrument', label: '市场与个股', children: [['instrument','个股行情'], ['discovery', '股票发现'], ['overnight', '尾盘与盘后'], ['forecast', '单股预测']] },
+  { pane: 'instrument', label: '市场与个股', children: [['instrument','个股行情'], ['market','历史市场'], ['discovery', '股票发现'], ['overnight', '尾盘与盘后'], ['forecast', '单股预测']] },
   { pane: 'catalog', label: '策略与因子', children: [] },
-  { pane: 'experiments', label: '回测实验', children: [] },
-  { pane: 'portfolioRisk', label: '组合与风险', children: [['portfolioRisk','持仓风险'], ['basket', '策略组合'], ['capital', '仓位管理'], ['statistics', '金融统计']] },
-  { pane: 'paper', label: '模拟执行', children: [] },
-  { pane: 'learning', label: '学习与成果', children: [['learning', '量化学习'], ['studies', '自主研究成果']] },
+  { pane: 'experiments', label: '回测实验', children: [['experiments','实验列表'],['capacity','投资容量'],['attribution','收益归因']] },
+  { pane: 'portfolioRisk', label: '组合与风险', children: [['portfolioRisk','持仓风险'], ['basket', '策略组合'], ['capital', '仓位管理'], ['allocation','动态调仓'], ['master','多策略资本'], ['riskModel','因子压力'], ['statistics', '金融统计']] },
+  { pane: 'paper', label: '模拟执行', children: [['paper','账户运行'],['opportunities','投资机会与持仓'],['execution','执行与流动性']] },
+  { pane: 'learning', label: '学习与成果', children: [['learning', '量化学习'], ['studies', '自主研究成果'], ['classroom','情景研究课堂']] },
 ];
 const studyViews: Record<string,string> = {factorStats:'因子表现',walk:'滚动验证',grid:'参数实验',risk:'风险暴露',analysis:'收益归因',research:'总览',comparison:'同数据对照',portfolio:'组合与交易',evidence:'研究依据'};
 type Toast = (message: string, type?: 'success' | 'error' | 'info') => void;
@@ -88,6 +91,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       return 'studies';
     }
     const tab = params.get('quantTab');
+    if (tab==='signals') { return 'signals'; }
     return sections.flatMap(section => [section.pane, ...section.children.map(([id]) => id)]).find(id => id === tab) ?? 'overview';
   });
   const params = new URLSearchParams(window.location.search);
@@ -303,7 +307,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
   const draftSpec = draft?.spec;
   const availableFactors = useMemo(() => datasetQuality?.datasetId === selectedDatasetId && datasetQuality
     ? new Set(datasetQuality.availableFactors) : undefined, [datasetQuality, selectedDatasetId]);
-  const inLibrary = pane === 'catalog' || pane === 'factors';
+  const inLibrary = pane === 'catalog' || pane === 'factors' || pane==='signals';
   const inLab = ['experiments', 'intraday', 'dailyResult', 'laboratory'].includes(pane);
   const primary = inLibrary ? 'catalog' : inLab ? 'experiments' : pane;
   const section = sections.find(item => item.pane === primary || item.children.some(([id]) => id === pane));
@@ -406,7 +410,11 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     } else {
       url.searchParams.delete('accountDay');
     }
-    if (sections.some(item => item.pane === pane || item.children.some(([id]) => id === pane)) && pane !== 'overview') {
+    if (pane!=='classroom') { url.searchParams.delete('deskLesson'); }
+    if (!(pane in studyTitles) && !(pane in investmentTitles) && pane!=='classroom') {
+      for (const key of [...url.searchParams.keys()].filter(k=>k.startsWith('desk'))) { url.searchParams.delete(key); }
+    }
+    if (pane==='signals' || sections.some(item => item.pane === pane || item.children.some(([id]) => id === pane)) && pane !== 'overview') {
       url.searchParams.set('quantTab', pane);
     } else {
       url.searchParams.delete('quantTab');
@@ -448,6 +456,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
   const librarySwitch = <nav className="quant-catalog-filters" aria-label="学习内容">
       <button className={pane === 'catalog' ? 'active' : ''} aria-pressed={pane === 'catalog'} onClick={() => setPane('catalog')}>策略</button>
       <button className={pane === 'factors' ? 'active' : ''} aria-pressed={pane === 'factors'} onClick={browseFactors}>因子</button>
+      <button aria-pressed={pane==='signals'} onClick={()=>setPane('signals')}>信号与衰减</button>
     </nav>;
 
   return <section className="quant-workspace" data-research={inLibrary || inLab || pane === 'paper' ? primary : undefined}>
@@ -462,6 +471,10 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
         onClick={() => setPane(id)}>{label}</button>)}
     </nav>}
 
+    {pane==='signals' && librarySwitch}
+    {(pane in studyTitles) && <DeskStudy key={pane} mode={pane as DeskMode} versions={gridBases}/>}
+    {(pane in investmentTitles) && <InvestmentDesk key={pane} mode={pane as keyof typeof investmentTitles} versions={pane==='signals'||pane==='opportunities'?gridBases:paperCatalog.rows} onCompare={(v,q)=>openPaper({hypothesis:q??''},v)}/>}
+    {pane==='classroom' && <StudyClassroom versions={gridBases}/>}
     {pane === 'portfolioRisk' && <PortfolioRiskDesk accounts={accounts} preferred={paperId} loading={paperCatalog.loading} error={paperCatalog.error} open={showAccount}/>}
     {pane === 'basket' && <StrategyBasket onBack={()=>setPane('overview')} />}
     {pane === 'capital' && <CapitalStudy onBack={()=>setPane('overview')} onAccount={id=>{paperCatalog.refresh();showAccount(id);}}/>}

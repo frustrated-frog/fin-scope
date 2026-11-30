@@ -7,7 +7,7 @@ export const methodName: Record<string, string> = {
 };
 const colors = ['#65c8cc', '#e1a86e', '#ab99e4'];
 export interface Material {
-  tool: 'ALLOCATION' | 'CORRELATION' | 'EXECUTION';
+  tool: 'ALLOCATION' | 'CORRELATION' | 'EXECUTION' | 'CAPACITY';
   source: string;
   title: string;
   version: number;
@@ -68,7 +68,7 @@ interface Execution extends Common {
 }
 export interface Evidence {
   source: Material;
-  metrics: Allocation | Correlation | Execution;
+  metrics: Allocation | Correlation | Execution | (Common & {levels:{capital:number;net:number;fees:number;completion:number|null}[]});
   names: Record<string, string>;
 }
 const pct = (v: number) => (100 * v).toFixed(2) + '%';
@@ -324,6 +324,11 @@ function Executions({ m, names }: { m: Execution; names: Evidence['names'] }) {
   );
 }
 export function StudyEvidence({ evidence: e }: { evidence: Evidence }) {
+  if ('levels' in e.metrics) {
+    return <><table className="qs-table"><thead><tr><th>资金规模</th><th>扣费收益</th><th>成交完成率</th><th>累计费税（元）</th></tr></thead>
+      <tbody>{e.metrics.levels.map(r=><tr key={r.capital}><th>{r.capital/10000} 万元</th><td>{pct(r.net)}</td><td>{r.completion==null?'—':pct(r.completion)}</td><td>{money(r.fees)}</td></tr>)}</tbody></table>
+      <a href={'?agentView=strategy&quantTab=capacity&deskVersion='+e.source.version}>打开本次容量计算 ↗</a></>;
+  }
   if ('legs' in e.metrics) {
     return <Allocations m={e.metrics} names={e.names} />;
   }

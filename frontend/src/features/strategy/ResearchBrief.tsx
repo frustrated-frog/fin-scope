@@ -16,6 +16,13 @@ function briefValues(study?: Study) {
       label: g.mean.toFixed(3),
     }));
   }
+  if ('levels' in m) {
+    return m.levels.map((level) => ({
+      name: level.capital / 10000 + ' 万元',
+      value: level.net,
+      label: (level.net * 100).toFixed(2) + '%',
+    }));
+  }
   if ('legs' in m) {
     return m.legs.map((l) => ({
       name: methodName[l.method],

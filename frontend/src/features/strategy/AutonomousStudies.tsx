@@ -17,6 +17,7 @@ const tools: Record<Material['tool'], string> = {
   ALLOCATION: '组合配置',
   CORRELATION: '市场与风险',
   EXECUTION: '交易行为',
+  CAPACITY: '投资容量',
 };
 const outcomes: Record<string, string> = {
   SUPPORTED: '样本支持假设',
@@ -79,7 +80,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : '请求未�
 
 const terms: Record<string, string> = {...tools, ...methodName, null: '暂无估计值'};
 export function studyText(text?: string) {
-  return text?.replace(/\b(?:ALLOCATION|CORRELATION|EXECUTION|EQUAL|INVERSE_VOL|RISK_PARITY|null)\b/g, term => terms[term]);
+  return text?.replace(/\b(?:ALLOCATION|CORRELATION|EXECUTION|CAPACITY|EQUAL|INVERSE_VOL|RISK_PARITY|null)\b/g, term => terms[term]);
 }
 
 function ReportBody({
