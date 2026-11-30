@@ -207,17 +207,29 @@ public class PaperResearchService {
                 item.put("name", report.path("names").path(item.path("code").asText()).asText("该持仓"));
                 item.remove("code");
             }
+            evidence.remove(List.of("opening", "closing", "marketClosing"));
+            String calculation = "账户净损益 " + ledgerAmount(row.path("net")) + " 元，所选区间缺少可核验的指数损益。";
+            if (row.path("market").isNumber() && row.path("gap").isNumber()) {
+                calculation = "账户净损益 " + ledgerAmount(row.path("net")) + " 元 − 沪深300损益（"
+                        + ledgerAmount(row.path("market")) + " 元）= 相对差额 " + ledgerAmount(row.path("gap")) + " 元。";
+            }
+            evidence.put("verifiedCalculation", calculation);
             evidence.put("ledger", source.name());
             evidence.put("benchmarkBaseDay", start.toString());
             String prompt = "你是量化金融助教。只按这段收盘账本用中文解释账户净损益、同额沪深300损益与差额，单位元。"
                     + "market 是从所选区间首日建立的指数头寸在本段的损益。个股 net 已含费用，不能重复扣减。"
                     + "缺数说明证据缺口。跨日缺口按整段描述。仅报告可核实的贡献，不推测涨跌原因。"
-                    + "返回 JSON：observation 解释发生了什么，calculation 用真实数字展示核对算式，limits 说明能推断到哪里。";
-            ObjectNode answer = lessonFields(prompt, evidence, List.of("observation", "calculation", "limits"), 1600);
+                    + "使用已核对的算式，勿推算或重建任何基准市值。返回 JSON：observation 解释发生了什么，limits 说明能推断到哪里。";
+            ObjectNode answer = lessonFields(prompt, evidence, List.of("observation", "limits"), 1600);
+            answer.put("calculation", calculation);
             answer.put("model", llm.model());
             return answer;
         }
         throw invalid("所选日期没有可解读的收盘损益区间");
+    }
+
+    private String ledgerAmount(JsonNode amount) {
+        return amount.decimalValue().setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
     }
 
     public JsonNode attribution(long version) {

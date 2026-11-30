@@ -41,17 +41,18 @@ class PaperResearchServiceTest {
         var end = java.time.LocalDate.parse("2026-11-27");
         var start = end.minusDays(2);
         var payload = json.readTree("""
-                {"rows":[{"end":"2026-11-26","net":100},{"end":"2026-11-27","net":7,"stocks":null}]}
+                {"rows":[{"end":"2026-11-26","net":100},{"end":"2026-11-27","net":7,"market":-2.5,"gap":9.5,"marketClosing":100,"stocks":null}]}
                 """);
         when(llm.isConfigured()).thenReturn(true);
         when(paper.performanceLedger(8, PaperLedgerSource.HISTORY, start, end)).thenReturn(payload);
         when(llm.completeText(anyString(), anyString(), eq(1600))).thenReturn("""
                 {"observation":"增加","calculation":"7元","limits":"持仓明细缺失"}
                 """);
-        assertEquals("7元", service.teachLedgerDay(8, PaperLedgerSource.HISTORY, start, end, end).path("calculation").asText());
+        assertEquals("账户净损益 7.00 元 − 沪深300损益（-2.50 元）= 相对差额 9.50 元。", service.teachLedgerDay(8, PaperLedgerSource.HISTORY, start, end, end).path("calculation").asText());
         var evidence = ArgumentCaptor.forClass(String.class);
         verify(llm).completeText(anyString(), evidence.capture(), eq(1600));
         assertEquals(7, json.readTree(evidence.getValue()).path("net").asInt());
+        assertFalse(json.readTree(evidence.getValue()).has("marketClosing"));
         assertThrows(BusinessException.class, () -> service.teachLedgerDay(8, PaperLedgerSource.HISTORY, start, end, start));
     }
 
