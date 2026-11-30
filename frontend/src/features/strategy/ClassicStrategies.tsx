@@ -27,7 +27,7 @@ export const defaultRecipe: ClassicRecipe = { family: 'TREND', base: 'COHORT', p
 export interface Selection {at: string; knownAt: string; base: string[]; candidates: string[]; targets: Record<string, number>; skipped?: string;
   capital?:{marketDay:string|null; method:string;target:number|null;ceiling:number};
   risk?:{days?:number; through?:string; annualVol?:number; scale?:number; contributions?:Record<string,number>; strongestPair?:{left:string;right:string;correlation:number}}}
-export interface ClassicTrade {at: string; available: string; code: string; action: string; side: string; quantity?: number; price?: number; fee?: number; reason: string}
+export interface ClassicTrade {signalReason?: string; at: string; available: string; code: string; action: string; side: string; quantity?: number; price?: number; fee?: number; reason: string}
 export interface ClassicRecord {decisions?: Selection[]; trades?: ClassicTrade[]; firstDay?: string; lastDay?: string;
   requestedStart?:string; requestedEnd?:string; plans?:RebalancePlan[]; costs?:ExecutionCosts; performance?:Performance;
   classicSnapshots?: string[]; coverageError?: string; classicCoverage?: {symbols:number; measured:number; bars:number; missingActions:number; unknownTerms:number};

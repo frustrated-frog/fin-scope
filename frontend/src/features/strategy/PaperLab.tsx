@@ -390,7 +390,7 @@ function Decisions({
       )}
       <div className="paper-events">
         {[...detail.points].reverse().map((p) => (
-          <details key={p.at}>
+          <details key={p.at} id={'paper-decision-' + p.at}>
             <summary>
               <time>{p.at.slice(11, 16)}</time>
               <b>
@@ -798,6 +798,14 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
                   <section><label className="tape-day">执行日 <select aria-label="执行日" value={detail.day} onChange={e => setDay(e.target.value)}>
                     {detail.days.map(d => <option key={d}>{d}</option>)}</select></label>
                     <ExecutionTape key={active.id + ':' + detail.day} name={stockName}
+                      onReplay={at => {
+                        const replay = document.getElementById('paper-decision-' + at);
+                        if (replay instanceof HTMLDetailsElement) {
+                          replay.open = true;
+                          replay.querySelector('summary')?.focus();
+                          replay.scrollIntoView({ block: 'center' });
+                        }
+                      }}
                       events={detail.points.flatMap(p => (p.events ?? []).map(e => ({ ...e, at: p.at })))}/>
                   </section>
                 </div>}

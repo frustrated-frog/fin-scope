@@ -56,6 +56,8 @@ function EquityChart({ r, selected, pick }: { r: Ready; selected: Interval; pick
   return <figure className="pl-chart">
     <figcaption><b>同额资金走势</b><span>账户权益 <i /> 沪深300</span></figcaption>
     <svg viewBox="0 0 764 270" role="img" aria-label="账户权益与同额资金持有沪深300的收盘走势及回撤">
+      {[0, .25, .5, .75, 1].map(f => <line key={f} x1={68 + 600*f} x2={68 + 600*f} y1="12" y2="240" className="pl-grid-x"/>)}
+      <path className="pl-account-area" d={path('account') + ' L668 169 L68 169 Z'}/>
       {(high === low ? [low] : [low, (low + high) / 2, high]).map(v => <g key={v}>
         <line x1="68" x2="668" y1={y(v)} y2={y(v)} /><text x="60" y={y(v) + 4} textAnchor="end">{amount(v)}</text>
       </g>)}
@@ -68,6 +70,7 @@ function EquityChart({ r, selected, pick }: { r: Ready; selected: Interval; pick
       <path className="pl-dd-area" d={dd + ' L668 197 L68 197 Z'}/>
       <path className="pl-dd-line" d={dd}/>
       <line x1={selectedX} x2={selectedX} y1="12" y2="243" className="pl-marker"/>
+      <line x1="68" x2={selectedX} y1={y(selected.closing)} y2={y(selected.closing)} className="pl-marker"/>
       <circle cx={selectedX} cy={y(selected.closing)} r="4"/>
       <circle cx={selectedX} cy={depth(underwater[points.findIndex(p => p.day === selected.end)])} r="3"/>
       <text x="68" y="263">{r.start}</text><text x="668" y="263" textAnchor="end">{r.end}</text>
@@ -215,6 +218,10 @@ export function PerformanceLedger({ version, source, latestClose, stockNames, tr
   useEffect(() => {
     const ctrl = new AbortController();
     api<Report>(path, { signal: ctrl.signal }).then(data => {
+      if (!Array.isArray(data?.dates) || !['READY', 'INSUFFICIENT_CLOSES'].includes(data.state) ||
+          (data.state === 'READY' && !data.rows?.length)) {
+        throw new Error('收盘账本返回的数据不完整，请重试');
+      }
       if (!ctrl.signal.aborted) {
         setResult({ key, data });
       }

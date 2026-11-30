@@ -14,3 +14,4 @@
 .tape-day {display:flex;align-items:center;justify-content:space-between;margin:0 0 6px;color:var(--muted);font-size:.78rem}
 .tape-day select {width:auto;background:var(--surface);border:1px solid #7186a54b;border-radius:4px;color:var(--ink)}
 .paper-execution-grid .qa-portfolio {grid-template-columns:1fr}
+.execution-tape .tape-replay {font:inherit;color:var(--ink);background:var(--surface-2);border:1px solid #7389a34d;border-radius:4px;cursor:pointer;margin-top:6px;padding:5px 9px}

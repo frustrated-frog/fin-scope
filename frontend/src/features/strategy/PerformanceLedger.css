@@ -98,3 +98,6 @@
 .perf-ledger .pl-lesson button,.perf-ledger .pl-trades header button,.pl-trades .pl-detail-head button {color:var(--ink);background:var(--surface-2);border:1px solid var(--pl-edge);border-radius:5px;padding:5px 10px}
 .perf-ledger .pl-lesson p {margin:6px 0}
 .pl-trades {min-width:0}
+.perf-ledger .pl-chart .pl-grid-x {stroke-dasharray:2 5;opacity:.55}
+.perf-ledger .pl-chart .pl-account-area {fill:#4ea7be12;stroke:none}
+.perf-ledger .pl-chart .pl-marker {opacity:.6}

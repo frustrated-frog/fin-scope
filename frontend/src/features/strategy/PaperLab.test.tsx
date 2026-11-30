@@ -64,7 +64,7 @@ test('account holdings, replay and a saved review display names for an existing 
   const event = await screen.findByText('成交 · 超声电子');
   await userEvent.click(event);
   expect(container.querySelector('.paper-decision-title')).toHaveTextContent('买入 超声电子');
-  expect(container.querySelector('.qh-events')).toHaveTextContent('买入 超声电子');
+  expect(screen.getByRole('region', { name: '信号与执行流水' })).toHaveTextContent('买入 超声电子');
   expect(screen.getByText('持有超声电子。')).toBeVisible();
   expect(container.querySelector('.paper-position b')).toHaveTextContent('超声电子');
   expect(container.querySelector('.paper-scores')).toHaveTextContent('超声电子');
