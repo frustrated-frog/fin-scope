@@ -26,13 +26,15 @@ import { StockDiscoveryPanel } from './StockDiscoveryPanel';
 import { OvernightStrategyPanel } from './OvernightStrategyPanel';
 import { QuantDataset, QuantDatasetQuality, QuantExperiment, FactorDiagnosticReport, QuantResearchEntryIntent, QuantStrategyDraft, QuantStrategySpec, QuantStrategyVersion, ResearchDraft, ResearchFactorDefinition } from './quantTypes';
 
-type Pane = 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
+import { PortfolioRiskDesk } from './PortfolioRiskDesk';
+
+type Pane = 'portfolioRisk' | 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
 const sections: { pane: Pane; label: string; children: [Pane, string][] }[] = [
   { pane: 'overview', label: '研究总览', children: [] },
   { pane: 'discovery', label: '市场与个股', children: [['discovery', '股票发现'], ['overnight', '尾盘与盘后'], ['forecast', '单股预测']] },
   { pane: 'catalog', label: '策略与因子', children: [] },
   { pane: 'experiments', label: '回测实验', children: [] },
-  { pane: 'basket', label: '组合与风险', children: [['basket', '策略组合'], ['capital', '仓位管理'], ['statistics', '金融统计']] },
+  { pane: 'portfolioRisk', label: '组合与风险', children: [['portfolioRisk','持仓风险'], ['basket', '策略组合'], ['capital', '仓位管理'], ['statistics', '金融统计']] },
   { pane: 'paper', label: '模拟执行', children: [] },
   { pane: 'learning', label: '学习与成果', children: [['learning', '量化学习'], ['studies', '自主研究成果']] },
 ];
@@ -465,6 +467,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
         onClick={() => setPane(id)}>{label}</button>)}
     </nav>}
 
+    {pane === 'portfolioRisk' && <PortfolioRiskDesk accounts={accounts} preferred={paperId} loading={paperCatalog.loading} error={paperCatalog.error} open={showAccount}/>}
     {pane === 'basket' && <StrategyBasket onBack={()=>setPane('overview')} />}
     {pane === 'capital' && <CapitalStudy onBack={()=>setPane('overview')} onAccount={id=>{paperCatalog.refresh();showAccount(id);}}/>}
     {pane === 'statistics' && <FinancialStatistics onBack={()=>setPane('overview')} />}

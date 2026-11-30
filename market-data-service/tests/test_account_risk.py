@@ -26,6 +26,8 @@ def test_cash_weighted_euler_and_market_decomposition_with_a_hedge():
     assert risk["systematicShare"] == pytest.approx(1)
     assert [r["riskShare"] for r in rows] == pytest.approx([4 / 3, -1 / 3])
     assert sum(r["marginalVol"] * r["weight"] for r in rows) == pytest.approx(risk["annualVol"])
+    cells = {(p["left"], p["right"]): p["rho"] for p in risk["correlations"]}
+    assert cells == pytest.approx({("A", "A"): 1, ("B", "A"): -1, ("B", "B"): 1})
     assert risk["strongestPair"]["rho"] == pytest.approx(-1)
     assert risk["var95"] == pytest.approx(-pnl[3])
     assert risk["es95"] == pytest.approx(-np.mean(pnl[:3]))

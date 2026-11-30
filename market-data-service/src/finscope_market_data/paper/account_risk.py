@@ -128,6 +128,7 @@ def factor_risk(rows, samples, benchmark, cutoff=None):
         es95=None,
         worst=None,
         strongestPair=None,
+        correlations=[],
     )
     if cutoff is not None:
         result["factorModel"] = model
@@ -144,10 +145,14 @@ def factor_risk(rows, samples, benchmark, cutoff=None):
             row["riskShare"] = float(risk_share[i])
     best = None
     for i, left in enumerate(rows):
-        for j in range(i):
+        for j in range(i + 1):
             rho = moments.correlation(i, j)
-            if rho is not None and (best is None or abs(rho) > abs(best["rho"])):
-                best = dict(left=left["code"], right=rows[j]["code"], rho=rho)
+            if rho is None:
+                continue
+            pair = dict(left=left["code"], right=rows[j]["code"], rho=rho)
+            result["correlations"].append(pair)
+            if i != j and (best is None or abs(rho) > abs(best["rho"])):
+                best = pair
     result["strongestPair"] = best
     worst = int(np.argmin(portfolio))
     result["worst"] = dict(day=str(common[worst]), change=float(portfolio[worst]))

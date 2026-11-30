@@ -3,6 +3,8 @@ import { FactorRiskPanel, type FactorModel } from './FactorRiskPanel';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import './AccountPortfolioRisk.css';
+import type { ClassicRecipe } from './ClassicStrategies';
+import './QuantTerminal.css';
 
 type Metric = number | null;
 interface Holding {
@@ -36,6 +38,7 @@ interface Risk {
   residualShare: Metric;
   var95: Metric;
   es95: Metric;
+  correlations?: { left: string; right: string; rho: number }[];
   strongestPair: { left: string; right: string; rho: number } | null;
 }
 interface Shock {
@@ -79,7 +82,7 @@ const stamp = (at: string) => at.slice(0, 16).replace('T', ' ');
 const tabs = ['持仓与行业', '市场与尾部风险', '压力与回撤'] as const;
 type Tab = (typeof tabs)[number];
 
-function Positions({ report, name }: { report: Report; name: (code: string) => string }) {
+function Positions({ report, name, focus, select }: { report: Report; name: (code: string) => string; focus?:string; select?:(code:string)=>void }) {
   const rows = [...report.holdings].sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0));
   const scale = shareScale(rows.flatMap(row => [row.weight, row.riskShare]));
   const known = rows.filter((row) => row.industry);
@@ -107,9 +110,9 @@ function Positions({ report, name }: { report: Report; name: (code: string) => s
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row.code}>
+                <tr key={row.code} data-focus={row.code===focus}>
                   <th scope="row">
-                    {row.name || name(row.code)}
+                    {select ? <button className="qt-stock-link" aria-pressed={row.code===focus} onClick={()=>select(row.code)}>{row.name || name(row.code)}</button> : row.name || name(row.code)}
                     <small title={row.industryAsOf && '行业观测日 ' + row.industryAsOf}>
                       {row.industry || '行业待核实'}
                       {row.stale && ' · 沿用上次估值'}
@@ -147,7 +150,7 @@ function Positions({ report, name }: { report: Report; name: (code: string) => s
           </div>
           <div className="arp-industry-list">
             {report.industries.map((group) => (
-              <div key={group.industry || 'unknown'}>
+              <div key={group.industry || 'unknown'} data-focus={!!focus && report.holdings.some(h=>h.code===focus && h.industry===group.industry)}>
                 <strong>{group.industry || '行业待核实'}</strong>
                 <small>{group.count} 只持仓</small>
                 <b>
@@ -308,23 +311,55 @@ function Stress({ report }: { report: Report }) {
   );
 }
 
+function RiskGrid({ report, name, focus, select, recipe, openDay }: {
+  report:Report; name:(code:string)=>string; focus:string; select:(code:string)=>void;
+  recipe?:ClassicRecipe; openDay?:(day:string)=>void;
+}) {
+  const holdings=report.holdings, pairs=report.risk?.correlations ?? [];
+  const cells=new Map(pairs.flatMap(p=>[[p.left+'/'+p.right,p.rho],[p.right+'/'+p.left,p.rho]] as const));
+  const limits: [string,Metric,number|undefined][]=[
+    ['股票仓位',report.exposure,recipe?.exposure],['最大单股权重',holdings.length && holdings.every(h=>h.weight!==null) ? Math.max(...holdings.map(h=>h.weight!)) : report.state==='CASH'?0:null,recipe?.maxWeight],
+    ['年化波动目标',report.risk?.annualVol??null,recipe?.targetVol],['当前回撤',report.drawdown.current,recipe?.drawdownStop],
+  ];
+  return <div className="qt-risk-grid">
+    <section className="qt-pane"><header><h5>资金分布与风险贡献</h5><small>{holdings.length} 只持仓</small></header>
+      <Positions report={report} name={name} focus={focus} select={select}/></section>
+    <section className="qt-pane"><header><h5>持仓收益相关性</h5><small>{report.risk?.days??0} 个共同收益日</small></header>
+      {pairs.length ? <div className="qt-matrix-scroll"><table className="qt-matrix"><thead><tr><th>股票</th>{holdings.map(h=><th key={h.code} data-focus={h.code===focus}>{name(h.code)}</th>)}</tr></thead>
+      <tbody>{holdings.map(h=><tr key={h.code}><th><button aria-pressed={focus===h.code} onClick={()=>select(h.code)}>{name(h.code)}</button></th>{holdings.map(k=>{
+        const rho=cells.get(h.code+'/'+k.code);
+        return <td key={k.code} data-focus={focus===h.code || focus===k.code} title={name(h.code)+' × '+name(k.code)}
+          style={{background:rho==null?undefined:'rgba('+(rho<0?'57,170,158':'62,124,199')+','+(.1+.54*Math.abs(rho))+')'}}>{rho?.toFixed(2)??'—'}</td>;
+      })}</tr>)}</tbody></table></div> : <p className="qt-empty">至少需要两组有波动的收益观测序列才能比较股票间相关性。当前无可用矩阵。</p>}
+      <header><h5>策略约束与实际值</h5><small>归档策略版本</small></header>
+      {limits.map(([label,value,limit])=><div className="qt-limit" key={label}><span>{label}</span><meter min="0" max={Math.max(value??0,limit??0,.01)} value={value??0} hidden={value==null || !limit}/><b>{percent(value)}</b><small>{limit ? '设定 '+percent(limit) : '未设阈值'}</small></div>)}
+    </section>
+    <section className="qt-pane"><header><h5>市场暴露与尾部损失</h5></header><MarketRisk report={report} name={name}/></section>
+    <section className="qt-pane"><header><h5>压力情景与回撤</h5></header><Stress report={report}/>
+    {openDay && report.drawdown.troughAt && <button className="qt-range-action" onClick={()=>openDay(report.drawdown.troughAt!.slice(0,10))}>查看谷底日执行 ↗</button>}</section>
+  </div>;
+}
+
 export function AccountPortfolioRisk({
   version,
   day,
   days,
   tick,
   onDay,
+  terminal, recipe, openDay,
   name,
 }: {
   version: number;
   day: string;
   days: string[];
   tick?: string;
+  terminal?:boolean; recipe?:ClassicRecipe; openDay?:(day:string)=>void;
   onDay: (day: string) => void;
   name: (code: string) => string;
 }) {
   const [windowDays, setWindowDays] = useState(60);
   const [tab, setTab] = useState<Tab>('持仓与行业');
+  const [picked,setPicked]=useState('');
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ key: string; data?: Response; error?: string }>();
   const path =
@@ -394,13 +429,13 @@ export function AccountPortfolioRisk({
           </label>
         </div>
       </div>
-      <div className="arp-tabs" aria-label="风险分析视图">
+      {!terminal && <div className="arp-tabs" aria-label="风险分析视图">
         {tabs.map((t) => (
           <button type="button" key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>
             {t}
           </button>
         ))}
-      </div>
+      </div>}
       {!current && <p role="status">正在核对账户估值与历史行情…</p>}
       {current?.error && (
         <p role="alert">
@@ -422,7 +457,7 @@ export function AccountPortfolioRisk({
               全部持仓仅有 {risk.days} 个共同收益日，波动率和风险贡献至少需要 20 日。
             </p>
           )}
-          {tab === '持仓与行业' ? (
+          {terminal ? <RiskGrid report={report} name={atName} focus={report.holdings.find(h=>h.code===picked)?.code ?? report.holdings[0]?.code ?? ''} select={setPicked} recipe={recipe} openDay={openDay}/> : tab === '持仓与行业' ? (
             <Positions report={report} name={name} />
           ) : tab === '市场与尾部风险' ? (
             <MarketRisk report={report} name={atName} />
