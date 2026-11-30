@@ -39,7 +39,6 @@
 .qt-split > .pl-chart {margin:0;min-width:0;}
 .qt-split > .pl-inspector {min-width:0;}
 .qt-risk-grid {display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:8px;}
-.qt-terminal .arp {padding:9px 0;}
 .qt-controls {padding:8px 10px;background:var(--surface);border-block:1px solid var(--line);}
 .qt-stock-link,.qt-matrix button {border:0;background:transparent;color:inherit;cursor:pointer;font:inherit;padding:2px;}
 .qt-stock-link[aria-pressed="true"],.qt-matrix button[aria-pressed="true"] {color:var(--accent,#60b5f1);text-decoration:underline;text-underline-offset:3px;}

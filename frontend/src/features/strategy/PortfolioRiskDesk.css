@@ -1,0 +1,209 @@
+.risk-desk {
+  --risk-accent: #126980;
+  --risk-secondary: #285da3;
+  --risk-neutral: #e1ebf2;
+  --risk-positive: #79bbd6;
+  --risk-negative: #b9a7d7;
+  --risk-cash: #748497;
+  --risk-receivable: #ad742f;
+  --risk-stock-0: #258aa1;
+  --risk-stock-1: #507ac1;
+  --risk-stock-2: #8876bd;
+  --risk-stock-3: #bc8a55;
+  --risk-stock-4: #4d9889;
+  --risk-stock-5: #a97596;
+  --risk-surface: var(--surface);
+  --risk-base: color-mix(in srgb, var(--risk-surface) 93%, var(--risk-secondary));
+  --risk-edge: color-mix(in srgb, var(--risk-secondary) 18%, var(--line));
+  --risk-soft: color-mix(in srgb, var(--risk-accent) 9%, transparent);
+  --risk-gutter: clamp(14px, 1.2vw, 22px);
+  --risk-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  min-width: 0;
+}
+
+[data-theme="dark"] .risk-desk {
+  --risk-accent: #85dceb;
+  --risk-secondary: #6caeff;
+  --risk-neutral: #18283a;
+  --risk-positive: #176886;
+  --risk-negative: #654e86;
+  --risk-stock-0: #69cdcc;
+  --risk-stock-1: #7eaaf3;
+  --risk-stock-2: #ac99df;
+  --risk-stock-3: #deb380;
+  --risk-stock-4: #90c5aa;
+  --risk-stock-5: #df9cba;
+  --risk-cash: #586b81;
+  --risk-receivable: #ba904f;
+  --risk-surface: #11212e;
+  --risk-base: #0e1a27;
+}
+
+.quant-workspace .risk-desk > .qt-controls {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(220px, auto) max-content;
+  align-items: center;
+  gap: 12px;
+  padding: 10px var(--risk-gutter);
+  color: var(--ink);
+  background: linear-gradient(110deg, var(--risk-soft), transparent 52%), var(--risk-base);
+  border: 1px solid var(--risk-edge);
+  border-radius: 7px;
+}
+.risk-desk .qt-controls h4 { display: flex; align-items: center; gap: 10px; }
+.risk-scope-icon {
+  width: 25px; height: 25px; flex: none; border: 1px solid var(--risk-edge); border-radius: 6px;
+  background: radial-gradient(circle, var(--risk-accent) 0 2px, transparent 2.5px 5px, var(--risk-secondary) 5.5px 6.5px, transparent 7px),
+    linear-gradient(0deg, transparent 48%, var(--risk-edge) 48% 52%, transparent 52%),
+    linear-gradient(90deg, transparent 48%, var(--risk-edge) 48% 52%, transparent 52%), var(--risk-soft);
+}
+.quant-workspace .risk-desk .qt-controls label {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 9px;
+  min-width: 0; max-width: min(42vw, 560px); white-space: nowrap;
+}
+.quant-workspace .risk-desk .qt-controls select {
+  min-width: 0; width: 100%; height: 30px; text-overflow: ellipsis;
+}
+.risk-desk .qt-controls button, .risk-desk .qt-range-action {
+  color: var(--risk-accent); background: var(--risk-soft); border-color: var(--risk-edge); white-space: nowrap;
+}
+.risk-desk .qt-controls button:hover, .risk-desk .qt-range-action:hover { border-color: var(--risk-accent); }
+
+.risk-desk .arp {
+  --arp-ink: var(--ink); --arp-dim: var(--muted); --arp-cyan: var(--risk-accent);
+  --arp-violet: var(--risk-stock-2); --arp-edge: var(--risk-edge);
+  margin: 8px 0 0;
+  padding: 0 var(--risk-gutter) 12px;
+  background: linear-gradient(152deg, var(--risk-soft), transparent 21rem), var(--risk-base);
+  border: 1px solid var(--risk-edge); border-radius: 8px;
+}
+.risk-desk .arp .arp-head {
+  min-width: 0; padding: 13px 0 10px; justify-content: flex-start; gap: 18px;
+  background-image: linear-gradient(90deg, var(--risk-base) 10%, transparent 45% 65%, var(--risk-base)),
+    radial-gradient(circle, var(--risk-edge) .65px, transparent 1px);
+  background-size: 100% 100%, 9px 9px;
+}
+.risk-desk .arp-head > div:first-child { padding-right: 12px; }
+.risk-desk .arp-head h5 { font-size: 18px; line-height: 1.35; }
+.risk-desk .arp-head small, .risk-equity-history span { font: 11px/1.5 var(--risk-mono); }
+.risk-equity-history {
+  display: flex; align-items: center; gap: 9px; margin: 0;
+  padding: 2px 10px; border-left: 1px solid var(--risk-edge);
+}
+.risk-equity-history figcaption { display: grid; font-size: 11px; color: var(--muted); }
+.risk-equity-history .qt-spark { color: var(--risk-accent); width: 74px; height: 26px; }
+.risk-desk .arp-controls { margin-left: auto; padding-left: 8px; gap: 12px; }
+.risk-desk .arp-controls label { white-space: nowrap; }
+.risk-desk .arp .arp-controls select, .quant-workspace .risk-desk .qt-controls select {
+  color: var(--ink); background-color: var(--risk-surface); border: 1px solid var(--risk-edge);
+  border-radius: 4px; padding: 3px 7px; font-size: 12px;
+}
+.risk-desk .arp .qt-metrics {
+  grid-template-columns: 1.18fr repeat(4, minmax(0, 1fr)); gap: 1px; padding: 0;
+  background: var(--risk-edge); border: 1px solid var(--risk-edge); border-radius: 5px; overflow: hidden;
+}
+.risk-desk .qt-metrics > div {
+  padding: 9px 12px; border: 0; background: var(--risk-surface);
+}
+.risk-desk .qt-metrics > div:first-child {
+  box-shadow: inset 3px 0 var(--risk-accent);
+  background: linear-gradient(100deg, var(--risk-soft), transparent), var(--risk-surface);
+}
+.risk-desk .qt-metrics dd { font: 550 clamp(18px, 1.5vw, 25px)/1.25 var(--risk-mono); margin: 4px 0 0; white-space: nowrap; }
+.risk-desk .qt-metrics > div:first-child dd { color: var(--risk-accent); }
+
+.risk-desk .qt-risk-grid { gap: 10px; }
+.risk-desk .qt-risk-grid > .qt-pane {
+  padding: 10px 12px; border: 1px solid var(--risk-edge); border-radius: 6px;
+  background: linear-gradient(130deg, color-mix(in srgb, var(--risk-secondary) 5%, transparent), transparent 13rem), var(--risk-surface);
+}
+.quant-workspace .risk-desk .qt-pane > header {
+  margin: 0 0 8px; padding: 2px 0 7px; border-color: var(--risk-edge);
+}
+.risk-desk .qt-pane > header h5 { display: flex; align-items: center; gap: 8px; }
+.risk-desk .qt-pane > header h5::before {
+  content: ''; align-self: stretch; margin-block: 2px; width: 3px; border-radius: 1px;
+  background: linear-gradient(var(--risk-accent), var(--risk-secondary));
+}
+.risk-allocation {
+  display: flex; align-items: center; gap: clamp(14px, 2vw, 38px);
+  background: linear-gradient(105deg, var(--risk-soft), transparent 80%);
+  border-bottom: 1px solid var(--risk-edge);
+}
+.risk-allocation:empty { display: none; }
+.risk-capital { flex: none; display: grid; justify-items: center; gap: 4px; margin: 6px 0 7px 12px; }
+.risk-ring {
+  width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center;
+  outline: 1px solid var(--risk-edge); outline-offset: 3px;
+}
+.risk-ring > div {
+  width: 66px; height: 66px; border-radius: inherit; display: grid; place-content: center; justify-items: center;
+  background: var(--risk-base); border: 3px solid var(--risk-surface);
+}
+.risk-ring strong { color: var(--ink); font: 600 16px/1.2 var(--risk-mono); }
+.risk-ring span { font-size: 10px; color: var(--muted); }
+.risk-capital figcaption { display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; }
+.risk-capital figcaption span { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 10px; }
+.risk-key, .risk-capital figcaption i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; flex: none; }
+.risk-allocation .arp-concentration {
+  display: grid; grid-template-columns: auto auto; align-content: center; align-items: baseline; justify-content: start;
+  gap: 2px 10px; margin: 8px 0; padding: 0 10px; border: 0;
+}
+.risk-allocation .arp-concentration > span, .risk-allocation .arp-concentration small { grid-column: 1 / -1; }
+.risk-allocation .arp-concentration b { font: 600 25px/1.3 var(--risk-mono); color: var(--risk-accent); }
+.risk-desk .arp-table, .risk-desk .qt-matrix { margin: 6px 0; }
+.risk-desk .arp .arp-table td, .risk-desk .arp .arp-table th { padding: 6px; font-size: 12px; }
+.risk-desk .arp .arp-table th:first-child { padding-inline-start: 6px; }
+.risk-desk .arp .arp-table thead th { font-size: 11px; }
+.risk-desk .qt-stock-link {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+.risk-desk .arp-table .qt-stock-link[aria-pressed="true"], .risk-desk .qt-matrix button[aria-pressed="true"] {
+  color: var(--risk-accent); text-decoration: none;
+}
+.risk-desk .arp-table tr[data-focus="true"], .risk-desk .arp-industry-list > [data-focus="true"] {
+  background: var(--risk-soft); box-shadow: inset 2px 0 var(--risk-accent);
+}
+.risk-desk .weight-risk-row { --bar: var(--risk-stock-1); }
+.risk-desk .weight-risk-row:nth-child(2) { --bar: var(--risk-stock-0); }
+.risk-desk .weight-risk-row > span { height: 5px; background: var(--risk-edge); }
+.risk-desk .arp .arp-note { font-size: 11px; line-height: 1.6; margin: 7px 0; }
+
+.risk-scale { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--muted); font-size: 10px; }
+.risk-scale i { width: 67px; height: 5px; border-radius: 2px; background: linear-gradient(90deg,var(--risk-negative),var(--risk-neutral),var(--risk-positive)); }
+.risk-desk .qt-matrix-scroll { margin: 3px 0 12px; }
+.risk-desk .qt-matrix { width: 100%; border-collapse: separate; border-spacing: 3px; background: transparent; }
+.risk-desk .qt-matrix :is(td, th) { border: 0; text-align: center; padding: 5px 3px; white-space: nowrap; }
+.risk-desk .qt-matrix th { font-size: 11px; }
+.risk-desk .qt-matrix th:first-child { text-align: start; }
+.risk-desk .qt-matrix tr { background: transparent; }
+.risk-desk .qt-matrix td {
+  height: 31px; font: 550 12px/1.2 var(--risk-mono); color: var(--ink); border-radius: 3px;
+  background: color-mix(in srgb, var(--rho-tone, var(--risk-neutral)) var(--rho-intensity, 0%), var(--risk-neutral));
+}
+.risk-desk .qt-matrix td[data-focus="true"] { box-shadow: inset 0 -2px color-mix(in srgb, var(--risk-accent) 55%, transparent); }
+.risk-desk .qt-matrix td[data-selected="true"] { box-shadow: inset 0 0 0 1px var(--risk-accent); }
+.risk-desk .qt-matrix thead [data-focus="true"] { box-shadow: none; }
+.risk-desk .arp-pair {
+  margin: 0 0 12px; padding: 6px 9px; border: 0; border-radius: 3px;
+  background: var(--risk-base); font-size: 12px;
+}
+.risk-desk .arp-pair strong { color: var(--risk-accent); font-family: var(--risk-mono); }
+.risk-desk .qt-limit { border-color: var(--risk-edge); }
+.risk-desk .qt-limit b, .risk-desk .arp-balances b { font-family: var(--risk-mono); }
+.risk-desk .qt-risk-grid > .arp-industries {
+  grid-column: 1 / -1; padding: 9px 12px; margin: 0;
+  border: 1px solid var(--risk-edge); border-radius: 6px; background: var(--risk-surface);
+}
+.risk-desk .arp-industry-list { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 6px; }
+.risk-desk .arp-industry-list > div {
+  grid-template-columns: 1fr auto; padding: 6px 10px; background: var(--risk-base); border-radius: 3px;
+}
+.risk-desk .arp-industry-list b { font-family: var(--risk-mono); font-size: 12px; }
+.risk-desk .arp-industry-list b:first-of-type { text-align: left; }
+.risk-desk .arp-industry-list small { text-align: right; }
+.risk-desk .arp footer { font-size: 11px; }
+@media (prefers-reduced-motion: no-preference) {
+  .risk-desk :is(.qt-stock-link, .qt-range-action, .qt-controls button) { transition: color 140ms, border-color 140ms; }
+  .risk-desk :is(.qt-matrix td, .arp-table tr, .arp-industry-list > div) { transition: background-color 140ms, box-shadow 140ms; }
+}

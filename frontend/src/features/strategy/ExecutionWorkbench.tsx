@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AccountTrend } from './AccountTrend';
 import { amount, pct } from './deskPerformance';
 import { useAccountMonitors } from './accountMonitors';
 import { lifecycleLabel, type PaperVersion } from './PaperLab';
@@ -12,14 +13,6 @@ export function stockExposure(book: PaperVersion['book']) {
     value += position.price * position.lots.reduce((sum, lot) => sum + lot[1], 0);
   }
   return value / book.equity;
-}
-
-function AccountTrend({values}:{values:{at:string;equity:number}[]}) {
-  const equities=values.map(p=>p.equity), low=Math.min(...equities), high=Math.max(...equities);
-  const points=equities.map((v,i)=>(1+i*66/(equities.length-1))+','+(low===high?12:22-(v-low)*20/(high-low))).join(' ');
-  const label=values[0].at.slice(0,10)+' 至 '+values[values.length-1].at.slice(0,10)+' · '+values.length+' 次日末估值';
-  return <svg className="qt-spark" viewBox="0 0 68 24" role="img" aria-label={label}><title>{label}</title>
-    <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>;
 }
 
 export function ExecutionWorkbench({ accounts, selected, loading, error, onSelect, retry }: {

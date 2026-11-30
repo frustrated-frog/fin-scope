@@ -97,3 +97,29 @@ it('recovers from an error and shows an empty valuation day', async () => {
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
   expect(await screen.findByText(/尚无账户权益记录/)).toBeInTheDocument();
 });
+
+it('tracks a selected holding across the allocation ring, matrix and industry for the dated report', async () => {
+  const first = { ...report.holdings[0], value: 5500, weight: 0.55 };
+  const second = { ...first, code: '600000', name: '样本证券', industry: '电子', value: 2500, weight: 0.25 };
+  request.mockResolvedValue({
+    ...report, holdings: [first, second],
+    industries: [first, second].map(h => ({ industry: h.industry, count: 1, weight: h.weight, riskShare: h.riskShare })),
+    risk: { ...report.risk, correlations: [{ left: first.code, right: second.code, rho: -0.23 }] },
+  });
+  render(<AccountPortfolioRisk {...props} terminal />);
+  const ring = await screen.findByRole('figure', { name: '按持仓市值、现金和应收权益分布' });
+  expect(within(ring).getByText('55.0%')).toBeInTheDocument();
+  const matrix = screen.getByRole('table', { name: '持仓收益相关性' });
+  fireEvent.click(within(matrix).getByRole('columnheader', { name: '样本证券' }).querySelector('button')!);
+  expect(within(ring).getByText('25.0%')).toBeInTheDocument();
+  expect(within(ring).getByText('现金 20.0%')).toBeInTheDocument();
+  const sector = within(screen.getByRole('region', { name: '行业集中度' })).getByText('电子');
+  expect(sector.parentElement).toHaveAttribute('data-focus', 'true');
+});
+
+it('omits the capital ring when the recorded positions do not reconcile to account equity', async () => {
+  request.mockResolvedValue({ ...report, equity: 12000 });
+  render(<AccountPortfolioRisk {...props} terminal />);
+  await screen.findByRole('button', { name: '农业银行' });
+  expect(screen.queryByRole('figure', { name: '按持仓市值、现金和应收权益分布' })).not.toBeInTheDocument();
+});

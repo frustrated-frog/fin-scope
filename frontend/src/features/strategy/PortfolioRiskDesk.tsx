@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import { AccountPortfolioRisk } from './AccountPortfolioRisk';
 import type { PaperPoint, PaperVersion } from './PaperLab';
+import './PortfolioRiskDesk.css';
 
 interface Snapshot {
   day: string;
@@ -77,13 +78,14 @@ export function PortfolioRiskDesk({
   const dates = data?.days ?? [],
     selected = day || data?.day || tick?.slice(0, 10) || '';
   return (
-    <section className="qt-terminal">
+    <section className="qt-terminal risk-desk">
       <header className="qt-controls">
-        <h4>账户持仓风险</h4>
+        <h4><i className="risk-scope-icon" aria-hidden="true" />账户持仓风险</h4>
         <label>
-          模拟账户　
+          <span>模拟账户</span>
           <select
             aria-label="风险分析账户"
+            title={account.spec.rule.name}
             value={account.id}
             onChange={(e) => {
               setChosen(Number(e.target.value));

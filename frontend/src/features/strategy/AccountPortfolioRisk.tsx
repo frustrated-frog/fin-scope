@@ -1,6 +1,6 @@
 import { shareScale, WeightRiskBars } from './WeightRiskBars';
 import { FactorRiskPanel, type FactorModel } from './FactorRiskPanel';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { api } from '../../shared/api/client';
 import './AccountPortfolioRisk.css';
 import { ExecutionTape } from './ExecutionTape';
@@ -8,6 +8,7 @@ import { TerminalSeries } from './TerminalSeries';
 import type { PaperPoint } from './PaperLab';
 import type { ClassicRecipe } from './ClassicStrategies';
 import './QuantTerminal.css';
+import { AccountTrend } from './AccountTrend';
 
 type Metric = number | null;
 interface RiskSnapshot { day:string; points:PaperPoint[]; daily:{at:string;equity:number}[] }
@@ -86,13 +87,50 @@ const stamp = (at: string) => at.slice(0, 16).replace('T', ' ');
 const tabs = ['持仓与行业', '市场与尾部风险', '压力与回撤'] as const;
 type Tab = (typeof tabs)[number];
 
+const holdingTone = (index: number) => `var(--risk-stock-${index % 6})`;
+
+function CapitalRing({ rows, report, focus, name }: {
+  rows: Holding[]; report: Report; focus?: string; name: (code: string) => string;
+}) {
+  const cash = report.cash;
+  const receivable = report.receivable ?? 0;
+  if (report.equity <= 0 || cash < 0 || receivable < 0 || rows.some(row => row.value === null || row.value < 0)) {
+    return null;
+  }
+  const parts = rows.map((row, index) => ({ value: row.value!, color: holdingTone(index) }));
+  parts.push({ value: cash, color: 'var(--risk-cash)' }, { value: receivable, color: 'var(--risk-receivable)' });
+  const total = parts.reduce((sum, part) => sum + part.value, 0);
+  if (!total || Math.abs(total - report.equity) > .01 * (parts.length + 1)) {
+    return null;
+  }
+  let cumulative = 0;
+  const stops = parts.filter(part => part.value > 0).map(part => {
+    const from = cumulative / total * 100;
+    cumulative += part.value;
+    return `${part.color} ${from}% ${cumulative / total * 100}%`;
+  });
+  const selectedIndex = rows.findIndex(row => row.code === focus);
+  const selected = rows[selectedIndex];
+  return <figure className="risk-capital" aria-label="按持仓市值、现金和应收权益分布">
+    <div className="risk-ring" style={{ backgroundImage: `conic-gradient(${stops.join(', ')})` }}>
+      <div><strong style={{ color: selected && holdingTone(selectedIndex) }}>{percent(selected ? selected.weight : report.exposure)}</strong>
+        <span>{selected ? selected.name || name(selected.code) : '股票仓位'}</span></div>
+    </div>
+    <figcaption>
+      <span><i style={{ background: 'var(--risk-cash)' }} />现金 {percent(cash / total)}</span>
+      {receivable > 0 && <span><i style={{ background: 'var(--risk-receivable)' }} />应收 {percent(receivable / total)}</span>}
+    </figcaption>
+  </figure>;
+}
+
 function Positions({ report, name, focus, select }: { report: Report; name: (code: string) => string; focus?:string; select?:(code:string)=>void }) {
   const rows = [...report.holdings].sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0));
   const scale = shareScale(rows.flatMap(row => [row.weight, row.riskShare]));
-  const known = rows.filter((row) => row.industry);
   const largest = report.industries.find((group) => group.industry && group.weight !== null);
   return (
     <>
+      <div className={select ? 'risk-allocation' : undefined}>
+      {select && rows.length > 0 && <CapitalRing rows={rows} report={report} focus={focus} name={name} />}
       {largest && (
         <div className="arp-concentration">
           <span>最大已知行业仓位</span>
@@ -101,6 +139,7 @@ function Positions({ report, name, focus, select }: { report: Report; name: (cod
           <small>占账户权益 · {largest.count} 只股票</small>
         </div>
       )}
+      </div>
       {rows.length > 0 && (
         <div className="arp-scroll">
           <table className="arp-table">
@@ -113,10 +152,13 @@ function Positions({ report, name, focus, select }: { report: Report; name: (cod
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {rows.map((row, index) => (
                 <tr key={row.code} data-focus={row.code===focus}>
                   <th scope="row">
-                    {select ? <button className="qt-stock-link" aria-pressed={row.code===focus} onClick={()=>select(row.code)}>{row.name || name(row.code)}</button> : row.name || name(row.code)}
+                    {select ? <button className="qt-stock-link" aria-pressed={row.code===focus} onClick={()=>select(row.code)}>
+                      <i className="risk-key" aria-hidden="true" style={{ background: holdingTone(index) }}/>
+                      {row.name || name(row.code)}
+                    </button> : row.name || name(row.code)}
                     <small title={row.industryAsOf && '行业观测日 ' + row.industryAsOf}>
                       {row.industry || '行业待核实'}
                       {row.stale && ' · 沿用上次估值'}
@@ -144,30 +186,7 @@ function Positions({ report, name, focus, select }: { report: Report; name: (cod
           至该股，估算年化波动率的边际变化。风险贡献按协方差分摊，负值表示抵消了部分组合波动。
         </p>
       )}
-      {rows.length > 0 && (
-        <section className="arp-industries">
-          <div className="arp-line">
-            <h6>行业集中度</h6>
-            <small>
-              已核实 {known.length} / {rows.length} 只
-            </small>
-          </div>
-          <div className="arp-industry-list">
-            {report.industries.map((group) => (
-              <div key={group.industry || 'unknown'} data-focus={!!focus && report.holdings.some(h=>h.code===focus && h.industry===group.industry)}>
-                <strong>{group.industry || '行业待核实'}</strong>
-                <small>{group.count} 只持仓</small>
-                <b>
-                  {percent(group.weight)} <span>资金</span>
-                </b>
-                <b>
-                  {percent(group.riskShare)} <span>风险</span>
-                </b>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+      {!select && <IndustryExposure report={report} />}
       <div className="arp-balances">
         <span>
           账户权益 <b>{currency(report.equity)}</b>
@@ -185,7 +204,40 @@ function Positions({ report, name, focus, select }: { report: Report; name: (cod
   );
 }
 
-function MarketRisk({ report, name }: { report: Report; name: (code: string) => string }) {
+function IndustryExposure({ report, focus }: { report: Report; focus?: string }) {
+  if (!report.holdings.length) {
+    return null;
+  }
+  const known = report.holdings.filter(row => row.industry).length;
+  const selected = report.holdings.find(row => row.code === focus);
+  return <section className="arp-industries" aria-label="行业集中度">
+    <div className="arp-line">
+      <h6>行业集中度</h6><small>已核实 {known} / {report.holdings.length} 只</small>
+    </div>
+    <div className="arp-industry-list">
+      {report.industries.map(group => (
+        <div key={group.industry || 'unknown'} data-focus={!!selected && selected.industry === group.industry}>
+          <strong>{group.industry || '行业待核实'}</strong><small>{group.count} 只持仓</small>
+          <b>{percent(group.weight)} <span>资金</span></b>
+          <b>{percent(group.riskShare)} <span>风险</span></b>
+        </div>
+      ))}
+    </div>
+  </section>;
+}
+
+function CorrelationPair({ pair, name }: { pair: Risk['strongestPair']; name: (code: string) => string }) {
+  if (!pair) {
+    return null;
+  }
+  return <div className="arp-pair">
+    <span>相关性绝对值最高</span>
+    <b>{name(pair.left)} × {name(pair.right)}</b>
+    <strong>{pair.rho.toFixed(2)}</strong>
+  </div>;
+}
+
+function MarketRisk({ report, name, showPair = true }: { report: Report; name: (code: string) => string; showPair?: boolean }) {
   const risk = report.risk;
   if (!risk) {
     return (
@@ -194,7 +246,6 @@ function MarketRisk({ report, name }: { report: Report; name: (code: string) => 
       </p>
     );
   }
-  const pair = risk.strongestPair;
   return (
     <>
       <div className="arp-summary">
@@ -240,15 +291,7 @@ function MarketRisk({ report, name }: { report: Report; name: (code: string) => 
         <p>Beta 衡量组合对指数的历史敏感度。剩余方差还可能包含行业因素。</p>
       </div>
       )}
-      {pair && (
-        <div className="arp-pair">
-          <span>相关性绝对值最高</span>
-          <b>
-            {name(pair.left)} × {name(pair.right)}
-          </b>
-          <strong>{pair.rho.toFixed(2)}</strong>
-        </div>
-      )}
+      {showPair && <CorrelationPair pair={risk.strongestPair} name={name} />}
       <p className="arp-note">
         个股使用前复权收盘收益。VaR 是历史单日损失的 95% 分位数，ES 是最差 5% 样本的平均损失。两者至少需要 60 个共同收益日。
       </p>
@@ -335,16 +378,23 @@ function RiskGrid({ report, name, focus, select, recipe, openDay, snapshot, setD
     <section className="qt-pane"><header><h5>资金分布与风险贡献</h5><small>{holdings.length} 只持仓</small></header>
       <Positions report={report} name={name} focus={focus} select={select}/></section>
     <section className="qt-pane"><header><h5>持仓收益相关性</h5><small>{report.risk?.days??0} 个共同收益日</small></header>
-      {pairs.length ? <div className="qt-matrix-scroll"><table className="qt-matrix"><thead><tr><th>股票</th>{holdings.map(h=><th key={h.code} data-focus={h.code===focus}>{name(h.code)}</th>)}</tr></thead>
-      <tbody>{holdings.map(h=><tr key={h.code}><th><button aria-pressed={focus===h.code} onClick={()=>select(h.code)}>{name(h.code)}</button></th>{holdings.map(k=>{
+      {pairs.length ? <><div className="risk-scale" aria-label="相关系数色标">
+        <span>负相关 −1</span><i aria-hidden="true" /><span>+1 正相关</span>
+      </div><div className="qt-matrix-scroll"><table className="qt-matrix" aria-label="持仓收益相关性"><thead><tr><th scope="col">股票</th>{holdings.map(h=><th scope="col" key={h.code} data-focus={h.code===focus}>
+        <button aria-pressed={focus===h.code} onClick={()=>select(h.code)}>{name(h.code)}</button>
+      </th>)}</tr></thead>
+      <tbody>{holdings.map(h=><tr key={h.code}><th scope="row"><button aria-pressed={focus===h.code} onClick={()=>select(h.code)}>{name(h.code)}</button></th>{holdings.map(k=>{
         const rho=cells.get(h.code+'/'+k.code);
         return <td key={k.code} data-focus={focus===h.code || focus===k.code} title={name(h.code)+' × '+name(k.code)}
-          style={{background:rho==null?undefined:'rgba('+(rho<0?'57,170,158':'62,124,199')+','+(.1+.54*Math.abs(rho))+')'}}>{rho?.toFixed(2)??'—'}</td>;
-      })}</tr>)}</tbody></table></div> : <p className="qt-empty">至少需要两组有波动的收益观测序列才能比较股票间相关性。当前无可用矩阵。</p>}
+          data-selected={focus===h.code && focus===k.code}
+          style={rho==null?undefined:{'--rho-tone':rho<0?'var(--risk-negative)':'var(--risk-positive)', '--rho-intensity':Math.min(1,Math.abs(rho))*100+'%'} as CSSProperties}>{rho?.toFixed(2)??'—'}</td>;
+      })}</tr>)}</tbody></table></div></> : <p className="qt-empty">至少需要两组有波动的收益观测序列才能比较股票间相关性。当前无可用矩阵。</p>}
+      <CorrelationPair pair={report.risk?.strongestPair ?? null} name={name} />
       <header><h5>策略约束与实际值</h5><small>归档策略版本</small></header>
       {limits.map(([label,value,limit])=><div className="qt-limit" key={label}><span>{label}</span><meter min="0" max={Math.max(value??0,limit??0,.01)} value={value??0} hidden={value==null || !limit}/><b>{percent(value)}</b><small>{limit ? '设定 '+percent(limit) : '未设阈值'}</small></div>)}
     </section>
-    <section className="qt-pane"><header><h5>市场暴露与尾部损失</h5></header><MarketRisk report={report} name={name}/></section>
+    <IndustryExposure report={report} focus={focus} />
+    <section className="qt-pane"><header><h5>市场暴露与尾部损失</h5></header><MarketRisk report={report} name={name} showPair={false}/></section>
     <section className="qt-pane"><header><h5>压力情景与回撤</h5></header><Stress report={report}/>
     {start && end && <button className="qt-range-action" aria-pressed={drawdownWindow} onClick={()=>setDrawdownWindow(!drawdownWindow)}>{drawdownWindow?'查看全部估值日':'定位最大回撤区间'}　{start.slice(5,10)} → {end.slice(5,10)}</button>}
     {openDay && report.drawdown.troughAt && <button className="qt-range-action" onClick={()=>openDay(report.drawdown.troughAt!.slice(0,10))}>查看谷底日执行 ↗</button>}</section>
@@ -407,6 +457,7 @@ export function AccountPortfolioRisk({
   const data = current?.data;
   const report = data?.state === 'NO_OBSERVATION' ? undefined : data;
   const risk = report?.risk;
+  const equityHistory = terminal && report ? snapshot?.daily.filter(point => point.at <= report.at) : undefined;
   const hasDays = days.length > 0;
   const atName = (code: string) => report?.holdings.find((row) => row.code === code)?.name || name(code);
   return (
@@ -416,6 +467,10 @@ export function AccountPortfolioRisk({
           <h5>组合风险分析</h5>
           <small>{report ? stamp(report.at) + ' 估值' : '模拟账户持仓'}</small>
         </div>
+        {equityHistory && equityHistory.length >= 2 && <figure className="risk-equity-history">
+          <figcaption>日末权益 <span>{equityHistory.length} 日</span></figcaption>
+          <AccountTrend values={equityHistory} />
+        </figure>}
         <div className="arp-controls">
           {hasDays && (
             <label>
