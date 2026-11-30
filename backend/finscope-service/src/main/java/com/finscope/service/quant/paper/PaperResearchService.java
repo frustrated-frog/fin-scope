@@ -192,6 +192,34 @@ public class PaperResearchService {
         return report;
     }
 
+    public JsonNode teachLedgerDay(long version, PaperLedgerSource source, LocalDate start, LocalDate end, LocalDate day) {
+        if (!llm.isConfigured()) {
+            throw invalid("请先配置本地 Luna API Key");
+        }
+        JsonNode report = performanceLedger(version, source, start, end);
+        for (JsonNode row : report.path("rows")) {
+            if (!row.path("end").asText().equals(day.toString())) {
+                continue;
+            }
+            ObjectNode evidence = ((ObjectNode) row).deepCopy();
+            for (JsonNode stock : evidence.path("stocks")) {
+                ObjectNode item = (ObjectNode) stock;
+                item.put("name", report.path("names").path(item.path("code").asText()).asText("该持仓"));
+                item.remove("code");
+            }
+            evidence.put("ledger", source.name());
+            evidence.put("benchmarkBaseDay", start.toString());
+            String prompt = "你是量化金融助教。只按这段收盘账本用中文解释账户净损益、同额沪深300损益与差额，单位元。"
+                    + "market 是从所选区间首日建立的指数头寸在本段的损益。个股 net 已含费用，不能重复扣减。"
+                    + "缺数说明证据缺口。跨日缺口按整段描述。仅报告可核实的贡献，不推测涨跌原因。"
+                    + "返回 JSON：observation 解释发生了什么，calculation 用真实数字展示核对算式，limits 说明能推断到哪里。";
+            ObjectNode answer = lessonFields(prompt, evidence, List.of("observation", "calculation", "limits"), 1600);
+            answer.put("model", llm.model());
+            return answer;
+        }
+        throw invalid("所选日期没有可解读的收盘损益区间");
+    }
+
     public JsonNode attribution(long version) {
         JsonNode report = paper.attribution(version);
         Set<String> missing = new LinkedHashSet<>();
