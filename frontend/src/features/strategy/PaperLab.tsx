@@ -1,4 +1,4 @@
-import { ExecutionTape } from './ExecutionTape';
+import { ExecutionSession } from './ExecutionSession';
 import { ForwardPerformanceLedger, PerformanceLedger } from './PerformanceLedger';
 import { LedgerFactorRisk } from './FactorRiskPanel';
 import { AccountPortfolioRisk } from './AccountPortfolioRisk';
@@ -108,7 +108,9 @@ interface Decision {
   available: string;
   signalReason?: string;
 }
-interface Point extends Tick {
+export interface PaperPoint extends Tick {
+  positionValues?:Record<string,number>;
+  receivable?:number;
   rebalance?:RebalancePlan;
   selection?: Selection;
   cash?: number;
@@ -143,11 +145,11 @@ const factorLabels: Record<string, string> = {
 interface Detail {
   forwardPerformance?:Performance;
   executionHealth?: {date:string; due:number; executed:number; days:{date:string; missed:number; missingTimes:string[]}[]} | null;
-  daySummary?: { attribution?: ObservedPnl; at: string; pnl: number; fills: number; fees: number } | null;
+  daySummary?: { openingEquity?:number; attribution?: ObservedPnl; at: string; pnl: number; fills: number; fees: number } | null;
   stockNames?: Record<string, string>;
   review?: { at: string; model: string; text: string };
   daily: Tick[];
-  points: Point[];
+  points: PaperPoint[];
   days: string[];
   day: string;
   forwardEvidence?: { sessions: number; fills: number; status: string; reasons: string[]; maxDrawdown: number; feeRate: number; relativeReturn: number } | null;
@@ -327,7 +329,7 @@ function Holdings({ book, capital, stockName }: {
   </section>;
 }
 
-function FactorScores({ scores, stockName }: { scores: Point['scores']; stockName: (code: string) => string }) {
+function FactorScores({ scores, stockName }: { scores: PaperPoint['scores']; stockName: (code: string) => string }) {
   const ranked = Object.entries(scores).sort((a, b) => (b[1] ?? -Infinity) - (a[1] ?? -Infinity));
   const extent = Math.max(0, ...ranked.map(([, score]) => Math.abs(score ?? 0)));
   return <section className="paper-factor-board" aria-label="当时的因子得分">
@@ -613,8 +615,6 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
     }
   }
   const equity = book?.equity ?? spec?.capital ?? 0;
-  const latest = detail?.daily[detail.daily.length - 1];
-  const prior = detail?.daily[detail.daily.length - 2]?.equity ?? spec?.capital;
   const control = book?.control;
   function stockName(code: string) {
     if (!detail) {
@@ -751,30 +751,21 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                 </div>}
                 {!accountsOnly && <p>{spec.rule.hypothesis}</p>}
                 {classic && spec.origin && spec.origin!==spec.rule.name && <p>本次研究问题 · {spec.origin}</p>}
-                {accountsOnly && book && <div className="quant-metrics paper-metrics">
-                  <div><span>账户总资产（元）</span><strong>{currency(equity)}</strong></div>
-                  <div><span>累计收益</span><strong>{pct(equity / spec.capital - 1)}</strong></div>
-                  <div><span>当日盈亏（元）</span><strong>{latest && prior !== undefined ? currency(latest.equity-prior) : '—'}</strong></div>
-                  <div><span>相对等权基准</span><strong>{latest ? pct((latest.equity-latest.benchmark)/spec.capital) : '—'}</strong></div>
-                </div>}
-                {accountsOnly && book && detail && <div className="paper-execution-grid">
-                  <PortfolioOverview book={book} capital={spec.capital} daily={detail.daily}
-                    performance={detail.forwardPerformance} name={stockName}/>
-                  <section><label className="tape-day">执行日 <select aria-label="执行日" value={detail.day} onChange={e => setDay(e.target.value)}>
-                    {detail.day && !detail.days.includes(detail.day) && <option>{detail.day}</option>}
-                    {detail.days.map(d => <option key={d}>{d}</option>)}</select></label>
-                    <ExecutionTape key={active.id + ':' + detail.day} name={stockName}
-                      onReplay={at => {
-                        const replay = document.getElementById('paper-decision-' + at);
-                        if (replay instanceof HTMLDetailsElement) {
-                          replay.open = true;
-                          replay.querySelector('summary')?.focus();
-                          replay.scrollIntoView({ block: 'center' });
-                        }
-                      }}
-                      events={detail.points.flatMap(p => (p.events ?? []).map(e => ({ ...e, at: p.at })))}/>
-                  </section>
-                </div>}
+                {accountsOnly && book && detail && <>
+                  <ExecutionSession key={active.id+':'+detail.day} day={detail.day} days={detail.days} points={detail.points}
+                    onDay={setDay} opening={detail.daySummary?.openingEquity} capital={spec.capital} name={stockName}
+                    replay={at=>{
+                      const target=document.getElementById('paper-decision-'+at);
+                      if (target instanceof HTMLDetailsElement) {
+                        target.open=true;
+                        target.querySelector('summary')?.focus();
+                        target.scrollIntoView({block:'center'});
+                      }
+                    }}/>
+                  <details><summary>最新持仓配置与累计绩效　{book.last?.slice(0,16).replace('T',' ')}</summary>
+                    <PortfolioOverview book={book} capital={spec.capital} daily={detail.daily} performance={detail.forwardPerformance} name={stockName}/>
+                  </details>
+                </>}
                 {accountsOnly && detail && <ForwardPerformanceLedger version={active.id} stockNames={detail.stockNames}
                   latestClose={detail.daily?.filter(p => p.at.slice(11,16) === '15:00').slice(-1)[0]?.at}/>}
                 {accountsOnly && detail && <ForwardFactorDisclosure version={active.id} day={detail.day}/>}

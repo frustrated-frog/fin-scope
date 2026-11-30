@@ -4,11 +4,12 @@ import './ExecutionTape.css';
 
 interface Props {
   events: ClassicTrade[];
+  onInspect?: (at:string)=>void;
   onReplay?: (at: string) => void;
   name: (code: string) => string;
 }
 
-export function ExecutionTape({ events, name, onReplay }: Props) {
+export function ExecutionTape({ events, name, onReplay, onInspect }: Props) {
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<number>();
   const rows = events.map((event, index) => ({ event, index })).reverse();
@@ -20,7 +21,7 @@ export function ExecutionTape({ events, name, onReplay }: Props) {
       <option value="">全部</option>{[...new Set(events.map(e => e.action))].map(action => <option key={action}>{action}</option>)}
     </select></label></header>
     <div className="tape-scroll">{visible.map(({ event: e, index }) => <button type="button" key={index}
-      aria-pressed={index === current?.index} onClick={() => setSelected(index)}>
+      aria-pressed={index === current?.index} onClick={() => {setSelected(index);onInspect?.(e.at);}}>
       <time title={e.at}>{e.at.slice(5,10)} {e.at.slice(11,16)}</time>
       <b>{name(e.code)}</b><span>{e.side === 'BUY' ? '买入' : '卖出'}</span><em data-fill={e.action === '成交'}>{e.action}</em>
     </button>)}</div>

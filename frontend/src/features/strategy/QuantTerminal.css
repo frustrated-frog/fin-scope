@@ -52,3 +52,11 @@
 .qt-limit meter {width:100%;}
 .qt-limit meter[hidden] {display:block;visibility:hidden;}
 .qt-limit b,.qt-limit small {text-align:right;}
+.qt-toggle {display:flex;gap:1px;border:1px solid var(--line);border-radius:4px;overflow:hidden;}
+.qt-toggle button {padding:3px 9px;background:transparent;border:0;color:var(--muted);font-size:11px;cursor:pointer;}
+.qt-toggle button[aria-pressed="true"] {background:#36699640;color:var(--ink);}
+.qt-note {font-size:12px;line-height:1.5;color:var(--muted);margin:6px 0;}
+.qt-session .execution-tape {margin:0;padding:0;background:none;border:0;}
+.qt-session .tape-scroll {max-height:140px;}
+.qt-session .qt-series svg {max-height:205px;}
+.qt-session {margin:6px 0 10px;}
