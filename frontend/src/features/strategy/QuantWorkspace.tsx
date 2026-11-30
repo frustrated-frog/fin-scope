@@ -28,6 +28,7 @@ import { QuantDataset, QuantDatasetQuality, QuantExperiment, FactorDiagnosticRep
 
 import { PortfolioRiskDesk } from './PortfolioRiskDesk';
 
+import { DailyAnalytics } from './DailyAnalytics';
 import { StockTerminal } from './StockTerminal';
 
 type Pane = 'instrument' | 'portfolioRisk' | 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
@@ -47,24 +48,6 @@ const statusText: Record<string, string> = { EMPTY: '等待数据', QUALITY_PEND
 function percent(value: number) { return `${(value * 100).toFixed(2)}%`; }
 function parseSpec(value: QuantStrategyVersion): QuantStrategySpec | null {
   try { return JSON.parse(value.specJson) as QuantStrategySpec; } catch { return null; }
-}
-
-function EquityChart({ experiment }: { experiment?: QuantExperiment }) {
-  const points = experiment?.result?.equityCurve ?? [];
-  if (points.length < 2) return <div className="quant-chart-empty"><span>Equity trace</span><strong>等待实验曲线</strong><p>确认策略并启动实验后，这里会显示策略净值与基准轨迹。</p></div>;
-  const values = points.flatMap(item => [item.portfolioNav, item.benchmarkNav]);
-  const min = Math.min(...values); const max = Math.max(...values); const range = max - min || 1;
-  const path = (key: 'portfolioNav' | 'benchmarkNav') => points.map((item, index) => {
-    const x = (index / (points.length - 1)) * 1000;
-    const y = 250 - ((item[key] - min) / range) * 210;
-    return `${index ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(' ');
-  const tablePoints = points.filter((_, index) => index === 0 || index === points.length - 1 || index % 20 === 0);
-  return <div className="quant-chart" aria-label="策略与基准净值曲线">
-    <div className="quant-chart-head"><span>Equity trace</span><div><i className="strategy-line" />策略净值 <i className="benchmark-line" />等权基准</div></div>
-    <svg viewBox="0 0 1000 280" role="img" aria-labelledby="quant-equity-title quant-equity-desc"><title id="quant-equity-title">策略与等权基准净值曲线</title><desc id="quant-equity-desc">展示回测区间内策略净值和时点股票池等权基准净值的变化。</desc><defs><linearGradient id="quantFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#31b7cf" stopOpacity=".28"/><stop offset="1" stopColor="#31b7cf" stopOpacity="0"/></linearGradient></defs><path className="quant-gridline" d="M0 40H1000M0 110H1000M0 180H1000M0 250H1000"/><path className="quant-benchmark-path" d={path('benchmarkNav')}/><path className="quant-strategy-path" d={path('portfolioNav')}/></svg>
-    <details className="quant-curve-data"><summary>查看净值数据表</summary><div className="quant-table-wrap"><table><caption>每 20 个交易日抽样，含首尾日期</caption><thead><tr><th>日期</th><th>策略净值</th><th>等权基准</th><th>回撤</th></tr></thead><tbody>{tablePoints.map(point => <tr key={point.tradeDate}><td>{point.tradeDate}</td><td>{point.portfolioNav.toFixed(4)}</td><td>{point.benchmarkNav.toFixed(4)}</td><td>{percent(point.drawdown)}</td></tr>)}</tbody></table></div></details>
-  </div>;
 }
 
 export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryIntentConsumed, marketContext, onReading }: {
@@ -592,7 +575,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
           setSelectedDatasetId(selectedSpec.datasetId);
           setFactorKey('code/'+f.code);
           setPane('factors');
-        }}>查看因子 · {researchFactors.find(d=>d.identity.code===f.code)?.name ?? f.code}</button>)}</div>}<EquityChart experiment={experimentDetail}/>
+        }}>查看因子 · {researchFactors.find(d=>d.identity.code===f.code)?.name ?? f.code}</button>)}</div>}{experimentDetail?.result && <DailyAnalytics key={experimentDetail.id} experiment={experimentDetail} spec={selectedSpec}/>}
         {experimentDetail?.result && <section className="quant-readout"><header><div><span>EXECUTION EVIDENCE</span><h4>年度表现、交易与异常留痕</h4></div><b>{experimentDetail.result.trades.length} 笔成交</b></header>{experimentDetail.result.warnings.length > 0 && <ul>{experimentDetail.result.warnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}</ul>}<div className="quant-table-wrap"><table><caption>年度表现</caption><thead><tr><th>年度</th><th>策略</th><th>等权基准</th><th>超额</th><th>最大回撤</th></tr></thead><tbody>{experimentDetail.result.annualPerformance.map(year => <tr key={year.year}><td>{year.year}</td><td>{percent(year.portfolioReturn)}</td><td>{percent(year.benchmarkReturn)}</td><td>{percent(year.excessReturn)}</td><td>{percent(year.maxDrawdown)}</td></tr>)}</tbody></table></div><div className="quant-table-wrap"><table><caption>最近成交记录</caption><thead><tr><th>信号日</th><th>成交日</th><th>标的</th><th>方向</th><th>数量</th><th>价格</th><th>费用</th></tr></thead><tbody>{experimentDetail.result.trades.slice(-20).reverse().map((trade, index) => <tr key={`${trade.tradeDate}-${trade.instrumentCode}-${index}`}><td>{trade.signalDate}</td><td>{trade.tradeDate}</td><td>{trade.instrumentCode}</td><td>{trade.side}</td><td>{trade.quantity}</td><td>{trade.price.toFixed(2)}</td><td>{trade.fee.toFixed(2)}</td></tr>)}</tbody></table></div></section>}
         {latestPositions.length > 0 && <section className="quant-readout"><header><div><span>POSITION SNAPSHOT</span><h4>期末持仓 · {latestPositionDate}</h4></div><b>{latestPositions.length} 个标的</b></header><div className="quant-table-wrap"><table><caption>回测期末可复现持仓快照</caption><thead><tr><th>标的</th><th>数量</th><th>价格</th><th>市值</th><th>权重</th></tr></thead><tbody>{latestPositions.map(position => <tr key={position.instrumentCode}><td>{position.instrumentCode}</td><td>{position.quantity}</td><td>{position.price.toFixed(2)}</td><td>{position.marketValue.toFixed(2)}</td><td>{percent(position.weight)}</td></tr>)}</tbody></table></div></section>}
         <section className="quant-readout"><header><div><span>AGENT READOUT</span><h4>只解释结果，不替你下结论</h4></div><button type="button" className="quant-action" disabled={experimentDetail?.status !== 'SUCCEEDED' || busy === 'interpret'} onClick={interpret}>{busy === 'interpret' ? '正在归纳…' : '生成结果解读'}</button></header>{experimentDetail?.status === 'FAILED' ? <p className="quant-error">{experimentDetail.errorMessage}</p> : experimentDetail?.interpretation ? <pre>{JSON.stringify(JSON.parse(experimentDetail.interpretation), null, 2)}</pre> : <p>实验完成后，可让 Agent 从表现、风险与下一轮可验证实验三个角度生成结构化解读。</p>}</section>

@@ -1,5 +1,5 @@
 import { type ReactNode, useMemo, useState } from 'react';
-import { calendarReturns, closeIntervals, deepestRange, windowMetrics } from './terminalPerformance';
+import { type CloseInterval, calendarReturns, closeIntervals, deepestRange, windowMetrics } from './terminalPerformance';
 import { TerminalSeries } from './TerminalSeries';
 import { pct } from './deskPerformance';
 import type { ReadyLedger } from './PerformanceLedger';
@@ -10,6 +10,24 @@ export function LedgerAnalytics({ report:r, selected, pick, range, trades, chart
   chart: ReactNode; inspector: ReactNode; report:ReadyLedger; selected:string; pick:(day:string)=>void; range:(start:string,end:string)=>void; trades?:ClassicTrade[];
 }) {
   const rows=useMemo(()=>closeIntervals(r),[r]);
+  const stats=windowMetrics(rows);
+  const fills=trades?.filter(t=>t.action==='成交' && t.at.slice(0,19)>r.start+'T15:00:00' && t.at.slice(0,19)<=r.end+'T15:00:00');
+  const turnover=fills && fills.every(t=>t.price!=null && t.quantity!=null) && r.rows.every(d=>d.daily)
+    ? fills.reduce((s,t)=>s+t.price!*t.quantity!,0)/(r.rows.reduce((s,d)=>s+d.closing,0)/rows.length) : null;
+  return <section className="qt-analytics" aria-label="区间分析">
+    <dl className="qt-metrics">{[
+      ['累计收益',pct(r.net/r.opening)],['超额收益',pct(r.gap==null?null:r.gap/r.opening)],['年化收益',pct(stats.annual)],
+      ['年化波动',pct(stats.vol)],['最大回撤',pct(-r.maxDrawdown)],['Sharpe',stats.sharpe?.toFixed(2)??'—'],
+      ['信息比率',stats.ir?.toFixed(2)??'—'],['双边换手',pct(turnover)],
+    ].map(([label,v])=><div key={label}><dt>{label}</dt><dd>{v}</dd></div>)}</dl>
+    <PerformanceWindows rows={rows} selected={selected} pick={pick} range={range} chart={chart} inspector={inspector}/>
+  </section>;
+}
+
+export function PerformanceWindows({ rows, selected, pick, range, chart, inspector }:{
+  rows:CloseInterval[]; selected:string; pick:(day:string)=>void; range:(start:string,end:string)=>void;
+  chart:ReactNode; inspector:ReactNode;
+}) {
   const [metric,setMetric]=useState<'vol'|'beta'|'sharpe'>('vol');
   const window=metric==='sharpe'?60:20;
   const values=useMemo(()=>rows.map((_,i)=>{
@@ -17,16 +35,8 @@ export function LedgerAnalytics({ report:r, selected, pick, range, trades, chart
     return block.length===window && block.every(v=>v.daily) ? windowMetrics(block)[metric] : null;
   }),[rows,metric,window]);
   const stats=windowMetrics(rows), months=calendarReturns(rows,7), years=calendarReturns(rows,4), dd=deepestRange(rows);
-  const fills=trades?.filter(t=>t.action==='成交' && t.at.slice(0,19)>r.start+'T15:00:00' && t.at.slice(0,19)<=r.end+'T15:00:00');
-  const turnover=fills && fills.every(t=>t.price!=null && t.quantity!=null) && r.rows.every(d=>d.daily)
-    ? fills.reduce((s,t)=>s+t.price!*t.quantity!,0)/(r.rows.reduce((s,d)=>s+d.closing,0)/rows.length) : null;
   const metricName = {vol:'年化波动',beta:'Beta',sharpe:'Sharpe'}[metric];
-  return <section className="qt-analytics" aria-label="区间分析">
-    <dl className="qt-metrics">{[
-      ['累计收益',pct(r.net/r.opening)],['超额收益',pct(r.gap==null?null:r.gap/r.opening)],['年化收益',pct(stats.annual)],
-      ['年化波动',pct(stats.vol)],['最大回撤',pct(-r.maxDrawdown)],['Sharpe',stats.sharpe?.toFixed(2)??'—'],
-      ['信息比率',stats.ir?.toFixed(2)??'—'],['双边换手',pct(turnover)],
-    ].map(([label,v])=><div key={label}><dt>{label}</dt><dd>{v}</dd></div>)}</dl>
+  return <>
     <div className="qt-split">{chart}<section className="qt-pane"><header><h5>月度收益热力图</h5><small>区间内已观测收盘</small></header>
       <div className="qt-calendar">{years.map(year=><div key={year.key}><b>{year.key}</b>{Array.from({length:12},(_,i)=>{
         const month=months.find(m=>m.key===year.key+'-'+String(i+1).padStart(2,'0'));
@@ -45,5 +55,5 @@ export function LedgerAnalytics({ report:r, selected, pick, range, trades, chart
         format={v=>metric==='vol'?pct(v):v.toFixed(2)} selected={rows.findIndex(d=>d.end===selected)} onPick={i=>pick(rows[i].end)}/>
     </section>{inspector}</div>
     <small className="qt-caption">按 252 个交易日年化。波动与信息比率至少取 20 个有效日收益，年化收益与零利率 Sharpe 至少取 60 个。月份和年份按当前覆盖区间计算。</small>
-  </section>;
+  </>;
 }
