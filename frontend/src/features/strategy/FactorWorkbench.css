@@ -79,3 +79,17 @@
 .factor-workbench label {color:var(--factor-muted)}
 .factor-workbench input::placeholder {color:var(--factor-muted)}
 .factor-study-context {display:flex;flex-wrap:wrap;gap:8px 16px;color:var(--factor-muted);font-size:12px;padding:8px 0}
+.factor-workbench { font-size:13px; }
+.factor-page-title { margin:2px 0 8px; }
+.factor-page-title h4 { font-size:19px; }
+.factor-page-title p,.factor-detail .factor-meaning { font-size:13px; line-height:1.55; margin:5px 0; }
+.factor-layout { gap:10px; }
+.factor-directory,.factor-detail { padding:12px 14px; border-radius:8px; }
+.factor-directory h5,.factor-detail h5,.factor-directory nav button strong { font-size:13px; }
+.factor-directory nav button { padding:6px 8px; }
+.factor-directory nav button span { gap:1px; }
+.factor-detail-title { padding-bottom:8px; }
+.factor-detail-title h4 { font-size:19px; }
+.factor-search { margin:8px 0; }
+.factor-signal,.factor-no-evidence,.factor-sample,.factor-linked { padding:9px 0; }
+.factor-signal strong { margin-top:4px; font-size:14px; }

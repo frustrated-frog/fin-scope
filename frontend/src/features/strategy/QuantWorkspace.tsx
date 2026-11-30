@@ -13,6 +13,7 @@ import { ResearchBrief } from './ResearchBrief';
 import { AutonomousStudies } from './AutonomousStudies';
 import { QuantHome } from './QuantHome';
 import './QuantDesk.css';
+import { ExecutionWorkbench } from './ExecutionWorkbench';
 import { RecordWorkbench } from './RecordWorkbench';
 import type { ResearchRecord } from './researchRecords';
 import { ResearchMap } from './ResearchMap';
@@ -104,8 +105,8 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
   const [initialAnalysis, setInitialAnalysis] = useState(studyViews[studyKey]);
   const [paperSeed,setPaperSeed] = useState<PaperSeed>();
   const [paperId, setPaperId] = useState<number | undefined>(()=>Number(params.get('account') ?? params.get(studyKey)) || undefined);
-  const [paperDay, setPaperDay] = useState<string>();
-  const [deskRecord, setDeskRecord] = useState<string | undefined>(() => params.get('record') ?? undefined);
+  const [paperDay, setPaperDay] = useState<string | undefined>(() => params.get('accountDay') ?? undefined);
+  const [deskRecord, setDeskRecord] = useState<string | undefined>(() => params.get('record') ?? (paperId ? 'paper-' + paperId : undefined));
   const paperCatalog = usePaperCatalog();
   const [comparison, setComparison] = useState<PaperVersion>();
   function showPaperVersion(id: number, view = '总览') {
@@ -314,6 +315,28 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
   const gridBases=paperCatalog.rows.filter(v=>v.spec.rule.kind==='python' && v.spec.rule.recipe && v.spec.rule.executionVersion===2);
   const fallbackVersion = initialAnalysis === '收益归因' ? paperCatalog.rows.find(v=>v.comparisonId) ?? paperCatalog.rows[0] : gridBases[0];
   const researchId = paperId ?? (!paperSeed && !comparison ? fallbackVersion?.id : undefined);
+  const accounts = paperCatalog.rows.filter(v => v.started && (v.lifecycle !== 'ARCHIVED' || v.id === paperId));
+  const requestedDaily = pane === 'paper' && deskRecord?.startsWith('daily-');
+  const activeAccount = accounts.find(v => v.id === paperId);
+  useEffect(() => {
+    if (pane !== 'paper' || paperId || requestedDaily || !accounts.length) {
+      return;
+    }
+    const active = accounts.filter(v => lifecycleLabel(v) === '模拟中');
+    const recent = [...(active.length ? active : accounts)].sort((a,b) =>
+      Number(!!b.book?.fills) - Number(!!a.book?.fills) || (b.book?.last ?? '').localeCompare(a.book?.last ?? '')
+      || (b.book?.fills ?? 0) - (a.book?.fills ?? 0) || (b.book ? Object.keys(b.book.positions).length : 0) - (a.book ? Object.keys(a.book.positions).length : 0));
+    setPaperId(recent[0].id);
+    setDeskRecord('paper-' + recent[0].id);
+  }, [pane, paperId, requestedDaily, paperCatalog.rows]);
+
+  function openSection(next: Pane) {
+    if (next === 'paper' && pane !== 'paper') {
+      setPaperId(deskRecord?.startsWith('paper-') ? Number(deskRecord.slice('paper-'.length)) : undefined);
+      setPaperDay(undefined);
+    }
+    setPane(next);
+  }
   useEffect(()=>{
     const url = new URL(window.location.href);
     for (const key of [...Object.keys(studyViews),'account']) {
@@ -369,12 +392,17 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     } else if (pane==='paper' && paperId) {
       url.searchParams.set('account',String(paperId));
     }
+    if (pane === 'paper' && paperDay && paperId) {
+      url.searchParams.set('accountDay', paperDay);
+    } else {
+      url.searchParams.delete('accountDay');
+    }
     if (sections.some(item => item.pane === pane || item.children.some(([id]) => id === pane)) && pane !== 'overview') {
       url.searchParams.set('quantTab', pane);
     } else {
       url.searchParams.delete('quantTab');
     }
-    if ((pane === 'catalog' || pane === 'experiments') && deskRecord) {
+    if ((pane === 'catalog' || pane === 'experiments' || requestedDaily) && deskRecord) {
       url.searchParams.set('record', deskRecord);
     } else {
       url.searchParams.delete('record');
@@ -382,10 +410,11 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     if (url.href!==window.location.href) {
       window.history.replaceState(window.history.state,'',url);
     }
-  },[pane,deskRecord,initialAnalysis,researchId,paperId,paperSeed,comparison,factorKey,factorFrom,returnView,dailyFrom,selectedDatasetId]);
+  },[pane,deskRecord,paperDay,requestedDaily,initialAnalysis,researchId,paperId,paperSeed,comparison,factorKey,factorFrom,returnView,dailyFrom,selectedDatasetId]);
   const running = paperCatalog.rows.filter(item => lifecycleLabel(item) === '模拟中').length;
   const handoff = factorKey.startsWith('code/') ? researchFactors.find(d=>d.identity.code===factorKey.slice(5)) : undefined;
   function showDailyExperiment(id:number) {
+    setDeskRecord('daily-' + id);
     setSelectedExperimentId(id);
     setPane('dailyResult');
   }
@@ -415,7 +444,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
   return <section className="quant-workspace" data-research={inLibrary || inLab || pane === 'paper' ? primary : undefined}>
     <nav className="quant-desk-nav" aria-label="量化工作台页面">
       {sections.map(item => <button key={item.pane} type="button"
-        aria-current={section === item ? 'page' : undefined} onClick={() => setPane(item.pane)}>
+        aria-current={section === item ? 'page' : undefined} onClick={() => openSection(item.pane)}>
         {item.label}{item.pane === 'paper' && running > 0 && <small aria-label={running + ' 个运行中'}>{running}</small>}
       </button>)}
     </nav>
@@ -476,11 +505,17 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
         onChange={e=>showPaperVersion(Number(e.target.value),initialAnalysis)}>
         {!paperCatalog.rows.some(v=>v.id===researchId) && <option value={researchId??''} disabled>选择实验</option>}
         {paperCatalog.rows.map(v=><option key={v.id} value={v.id}>#{v.id} · {v.spec.rule.name}</option>)}</select></label></nav>}
-    {(pane === 'paper' || pane === 'intraday') && <PaperLab
+    {pane === 'paper' && <ExecutionWorkbench accounts={accounts} selected={activeAccount?.id}
+      loading={paperCatalog.loading} error={paperCatalog.error} retry={paperCatalog.refresh} onSelect={showAccount}/>}
+    {pane === 'paper' && !activeAccount && !paperCatalog.loading && !paperCatalog.error && <div className="rw-context" role="status">
+      <b>{requestedDaily ? '该日频实验没有关联的模拟账户。' : paperId ? '版本 #' + paperId + ' 没有关联的模拟账户。'
+        : '尚无已启动的模拟账户。'}</b>
+      <button onClick={() => setPane('experiments')}>查看回测实验 ↗</button></div>}
+    {(pane === 'intraday' || (pane === 'paper' && activeAccount)) && <PaperLab
       key={`${pane}-${pane==='paper'?paperId:researchId}-${comparison?.id ?? ''}`}
-      seed={pane === 'intraday' ? paperSeed : undefined} initialId={pane==='paper'?paperId:researchId} initialAnalysis={initialAnalysis} onAnalysisChange={setInitialAnalysis} onAnalysisResult={id=>showPaperVersion(id,'收益归因')} initialDay={pane === 'paper' ? paperDay : undefined}
+      seed={pane === 'intraday' ? paperSeed : undefined} initialId={pane==='paper'?paperId:researchId} initialAnalysis={initialAnalysis} onAnalysisChange={setInitialAnalysis} onAnalysisResult={id=>showPaperVersion(id,'收益归因')} initialDay={pane === 'paper' ? paperDay : undefined} onDayChange={pane === 'paper' ? setPaperDay : undefined}
       onFactors={inspectVersionFactors} comparison={pane === 'intraday' ? comparison : undefined} accountsOnly={pane === 'paper'} catalog={paperCatalog}
-      onChooseAccount={setPaperId} onBrowse={() => setPane('experiments')} onExperiment={showPaperVersion} onAccount={showAccount}
+      onBrowse={() => setPane('experiments')} onExperiment={showPaperVersion} onAccount={showAccount}
       onCompare={(base,question)=>openPaper({hypothesis:question??''},base)} />}
 
     {pane === 'overnight' && <OvernightStrategyPanel />}

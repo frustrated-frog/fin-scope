@@ -87,3 +87,31 @@ test('opens a persisted capital draft on the factor manual without auto-running 
   expect(requests.some(path => path.includes('/analysis'))).toBe(false);
   expect(requests).not.toContain('POST /api/quant/experiments');
 });
+
+test('carries the selected backtest version into execution without substituting an unrelated account', async () => {
+  const originalUrl = location.href;
+  window.history.replaceState(null, '', '?quantTab=catalog&record=paper-9');
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path === '/api/quant/paper/versions') {
+      return apiResponse([{ id: 9, spec: { capital: 10000, source: '研究池', codes: [],
+        rule: { name: '周频动量', hypothesis: '降低换手', slots: 2, entry: 1, exit: 0, terms: [] } } }]);
+    }
+    if (path.includes('performance-ledger')) {
+      return apiResponse({ state: 'INSUFFICIENT' });
+    }
+    return apiResponse([]);
+  }));
+  const view = render(<QuantWorkspace addToast={vi.fn()} setMessage={vi.fn()} />);
+  try {
+    await screen.findByRole('heading', { name: '周频动量' });
+    await userEvent.click(screen.getByRole('button', { name: '模拟执行' }));
+    expect(await screen.findByText('版本 #9 没有关联的模拟账户。')).toBeVisible();
+    expect(new URL(location.href).searchParams.get('account')).toBe('9');
+    await userEvent.click(screen.getByRole('button', { name: '查看回测实验 ↗' }));
+    expect(new URL(location.href).searchParams.get('record')).toBe('paper-9');
+  } finally {
+    view.unmount();
+    window.history.replaceState(null, '', originalUrl);
+  }
+});

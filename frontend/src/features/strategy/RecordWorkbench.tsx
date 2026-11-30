@@ -115,6 +115,11 @@ export function RecordWorkbench({ mode, records, selected, select, onOpen, onAcc
   const visible = matching.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   const initial = mode === 'experiments' ? featured(records.flatMap(r => r.paper ? [r.paper] : [])) : undefined;
   const active = records.find(r => r.key === selected) ?? records.find(r => initial && r.paper?.id === initial.id) ?? records[0];
+  useEffect(() => {
+    if (!selected && !loading && active) {
+      select(active.key);
+    }
+  }, [selected, loading, active?.key, select]);
   const b = records.find(r => r.key !== active?.key && (reference === undefined
     ? active?.paper?.comparisonId != null && r.paper?.id === active.paper.comparisonId : r.key === reference));
   const requested = [...new Map([...visible, ...(active ? [active] : []), ...(b && mode === 'experiments' ? [b] : [])].map(r => [r.key, r])).values()];

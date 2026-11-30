@@ -379,6 +379,7 @@ function Decisions({
             value={detail.day}
             onChange={(e) => selectDay(e.target.value)}
           >
+            {detail.day && !detail.days.includes(detail.day) && <option>{detail.day}</option>}
             {detail.days.map((day) => (
               <option key={day}>{day}</option>
             ))}
@@ -460,15 +461,15 @@ export function usePaperCatalog() {
 
 type PaperCatalog = ReturnType<typeof usePaperCatalog>;
 
-export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总览', onAnalysisChange, onFactors, onAnalysisResult, onChooseAccount, comparison, catalog, accountsOnly = false,
+export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnalysis = '总览', onAnalysisChange, onFactors, onAnalysisResult, comparison, catalog, accountsOnly = false,
   onAccount, onExperiment, onCompare, onBrowse }: {
   onFactors?: (id:number)=>void;
   seed?: PaperSeed;
   initialId?: number;
   initialDay?: string;
+  onDayChange?: (day: string) => void;
   initialAnalysis?: string;
   onAnalysisChange?: (view:string) => void;
-  onChooseAccount?: (id:number) => void;
   onAnalysisResult?: (id: number) => void;
   comparison?: PaperVersion;
   catalog: PaperCatalog;
@@ -479,13 +480,14 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
   onBrowse: () => void;
 }) {
   const versions = accountsOnly ? catalog.rows.filter(v => v.started && (v.lifecycle !== 'ARCHIVED' || v.id === initialId)) : catalog.rows;
-  const [selectedId, setId] = useState(initialId);
-  const id = accountsOnly && !versions.some(v => v.id === selectedId) ? versions[0]?.id : selectedId;
+  const id = initialId ?? (accountsOnly ? versions[0]?.id : undefined);
   const [detail, setDetail] = useState<Detail>();
   const [localView, setLocalView] = useState(initialAnalysis);
   const requestedView = onAnalysisChange ? initialAnalysis : localView;
   const setAnalysisView = onAnalysisChange ?? setLocalView;
-  const [day, setDay] = useState(initialDay ?? '');
+  const [localDay, setLocalDay] = useState(initialDay ?? '');
+  const day = onDayChange ? initialDay ?? '' : localDay;
+  const setDay = onDayChange ?? setLocalDay;
   const editing = !accountsOnly && !initialId && Boolean(seed || comparison);
   const [hypothesis, setHypothesis] = useState(seed?.hypothesis || (comparison && !(comparison.spec.rule.kind === 'python' && comparison.spec.rule.recipe) ? '保持交易规则，检验加入波动率能否改善原因子的选股效果。' : ''));
   const [capital, setCapital] = useState(comparison ? String(comparison.spec.capital) : '');
@@ -706,15 +708,7 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
           </button>
         </form>
       )}
-      {!editing && <div className={accountsOnly && versions.length ? 'quant-experiment-grid' : 'quant-results'}>
-        {accountsOnly && versions.length > 0 && <aside className="quant-run-list quant-panel">
-          <div className="quant-panel-title"><h4>模拟账户</h4></div>
-          {versions.map(v => <button key={v.id} className={v.id === id ? 'active' : ''} aria-pressed={v.id === id}
-            onClick={() => { setDay(''); setId(v.id); onChooseAccount?.(v.id); }}>
-            <i data-status="SUCCEEDED"/><span><b>{v.spec.rule.name}</b><small>实验 #{v.id} · {lifecycleLabel(v)}</small></span>
-            <em>{v.book && pct(v.book.equity / v.spec.capital - 1)}</em>
-          </button>)}
-        </aside>}
+      {!editing && <div className="quant-results">
         <div className="quant-results">
           {!active || !spec ? (
             <div className="quant-catalog-empty">
@@ -767,6 +761,7 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
                   <PortfolioOverview book={book} capital={spec.capital} daily={detail.daily}
                     performance={detail.forwardPerformance} name={stockName}/>
                   <section><label className="tape-day">执行日 <select aria-label="执行日" value={detail.day} onChange={e => setDay(e.target.value)}>
+                    {detail.day && !detail.days.includes(detail.day) && <option>{detail.day}</option>}
                     {detail.days.map(d => <option key={d}>{d}</option>)}</select></label>
                     <ExecutionTape key={active.id + ':' + detail.day} name={stockName}
                       onReplay={at => {
@@ -973,6 +968,7 @@ export function PaperLab({ seed, initialId, initialDay, initialAnalysis = '总�
                   <header>
                     <div><h4>AI 收益复盘</h4>
                       {detail.days.length > 0 && <select aria-label="复盘交易日" value={detail.day} onChange={e => setDay(e.target.value)}>
+                        {detail.day && !detail.days.includes(detail.day) && <option>{detail.day}</option>}
                         {detail.days.map(date => <option key={date}>{date}</option>)}
                       </select>}
                     </div>

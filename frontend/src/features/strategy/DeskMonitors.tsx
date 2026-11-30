@@ -5,43 +5,12 @@ import { isoDate, type PanoramaFrame } from '../market-pulse/panoramaModel';
 import type { PaperVersion } from './PaperLab';
 import { amount, pct } from './deskPerformance';
 
-interface LastEvent { at: string; name: string; side: string; action: string; reason: string }
-interface Monitor {
-  day: string; pnl?: number; at?: string; missed?: number; latest?: LastEvent;
-}
-interface Snapshot {
-  day: string; daySummary?: { pnl: number; at: string } | null;
-  executionHealth?: { date: string; days: { date: string; missed: number }[] } | null;
-  stockNames?: Record<string, string>;
-  points: { at: string; events: { code: string; side: string; action: string; reason: string }[] }[];
-}
+import { useAccountMonitors } from './accountMonitors';
 
 export function DeskAccounts({ accounts, loading, error, onOpen }: {
   accounts: PaperVersion[]; loading: boolean; error: string; onOpen: (id: number, day?: string) => void;
 }) {
-  const [snapshots, setSnapshots] = useState<Record<number, Monitor | null>>({});
-  const signature = JSON.stringify(accounts.map(v => [v.id, v.book?.last ?? '']));
-  useEffect(() => {
-    const ctrl = new AbortController();
-    const accountsAt: [number, string][] = JSON.parse(signature);
-    for (const [id] of accountsAt) {
-      api<Snapshot>('/api/quant/paper/versions/' + id, { signal: ctrl.signal }).then(d => {
-        if (ctrl.signal.aborted) {
-          return;
-        }
-        const point = d.points.slice().reverse().find(p => p.events.length > 0);
-        const event = point?.events[point.events.length - 1];
-        const latest = event && point ? { ...event, at: point.at, name: d.stockNames?.[event.code] || '名称待补' } : undefined;
-        const missed = d.executionHealth?.days.find(day => day.date === d.day)?.missed;
-        setSnapshots(previous => ({ ...previous, [id]: { day: d.day, at: d.daySummary?.at, pnl: d.daySummary?.pnl, missed, latest } }));
-      }).catch(() => {
-        if (!ctrl.signal.aborted) {
-          setSnapshots(previous => ({ ...previous, [id]: null }));
-        }
-      });
-    }
-    return () => ctrl.abort();
-  }, [signature]);
+  const snapshots = useAccountMonitors(accounts);
   const latest = accounts.flatMap(v => {
     const event = snapshots[v.id]?.latest;
     return event ? [{ ...event, id: v.id }] : [];
@@ -54,7 +23,7 @@ export function DeskAccounts({ accounts, loading, error, onOpen }: {
       const stamp = d?.at || v.book?.last;
       return <button className="qd-account" key={v.id} onClick={() => onOpen(v.id, d?.day)}>
         <span><b title={v.spec.rule.name}>{v.spec.rule.name}</b><small>#{v.id} · {stamp?.slice(5, 16).replace('T', ' ') ?? '暂无执行记录'}
-          {d?.missed != null && d.missed > 0 && <em>漏 {d.missed} 次</em>}</small></span>
+          {d?.missed != null && d.missed > 0 && <em>{d.healthDay?.slice(5)} 漏 {d.missed} 次</em>}</small></span>
         <strong data-sign={Math.sign(d?.pnl ?? 0)}>{amount(d?.pnl ?? null, true)}</strong>
       </button>;
     })}</div>
