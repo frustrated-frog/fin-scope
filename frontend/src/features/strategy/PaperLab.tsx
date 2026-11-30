@@ -1,5 +1,6 @@
 import type { RuleDecision, DecisionTracking } from './AllocationReview';
 import { InvestmentSignals, type JournalEntry, type SignalOutcome, type SignalStudy, type InvestmentPoint } from './InvestmentSignals';
+import { ExecutionQuality, type QualityReport, type ExecutionLesson } from './ExecutionQuality';
 import { ExecutionSession } from './ExecutionSession';
 import { ForwardPerformanceLedger, PerformanceLedger } from './PerformanceLedger';
 import { LedgerFactorRisk } from './FactorRiskPanel';
@@ -154,7 +155,8 @@ interface Detail {
   executionHealth?: {date:string; due:number; executed:number; days:{date:string; missed:number; missingTimes:string[]}[]} | null;
   daySummary?: { openingEquity?:number; attribution?: ObservedPnl; at: string; pnl: number; fills: number; fees: number } | null;
   stockNames?: Record<string, string>;
-  review?: { at: string; model: string; text: string };
+  executionQuality?: QualityReport | null;
+  review?: { at: string; model: string; text: string; executionLesson?: ExecutionLesson | null };
   daily: Tick[];
   points: PaperPoint[];
   days: string[];
@@ -772,6 +774,8 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                         target.scrollIntoView({block:'center'});
                       }
                     }}/>
+                  {detail.executionQuality && <ExecutionQuality key={'quality-' + active.id + '-' + detail.day}
+                    report={detail.executionQuality} observations={detail.points.length} name={stockName} lesson={detail.review?.executionLesson}/>}
                 {accountsOnly && detail?.alphaResearch && <InvestmentSignals key={'signals-'+active.id} study={detail.alphaResearch} entries={detail.investmentJournal ?? []}
                   outcomes={detail.signalOutcomes} point={detail.points[detail.points.length-1]} name={stockName}/>}
                   <details><summary>最新持仓配置与累计绩效　{book.last?.slice(0,16).replace('T',' ')}</summary>
@@ -995,6 +999,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                         {detail.review.at.slice(0, 16).replace('T', ' ')} ·{' '}
                         {detail.review.model}
                       </small>
+                      {detail.review.executionLesson && <a href="#paper-execution-quality">查看收盘执行案例与逐笔凭据</a>}
                       <p style={{ whiteSpace: 'pre-wrap' }}>
                         {detail.review.text.replace(/(?<![\w.])(?:SH|SZ)?(\d{6})(?:\.(?:SH|SZ))?(?![\w]|\.\d)/gi,
                           (match, code: string) => spec.codes.includes(code) ? stockName(code) : match)}

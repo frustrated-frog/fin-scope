@@ -1,0 +1,31 @@
+.quality-panel { margin-block:12px; font-variant-numeric:tabular-nums; scroll-margin-top:20px }
+.quality-panel .qt-controls { padding:8px 12px }
+.quality-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; margin-top:8px }
+.quality-grid .qt-pane { padding:10px 12px }
+.quality-panel h5,.quality-panel h6 { margin:0; font-size:13px }
+.quality-panel p,.quality-panel small { line-height:1.55 }
+.quality-table { width:100%; border-collapse:collapse; font-size:12px }
+.quality-table th,.quality-table td { text-align:right; padding:4px 6px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums }
+.quality-table th:first-child { text-align:left; font-weight:500 }
+.quality-table thead,.quality-panel small,.quality-receipt p,.quality-empty { color:var(--muted) }
+.quality-table [data-metric="total"] { background:color-mix(in srgb,var(--accent) 9%,transparent) }
+.quality-table [data-metric="total"] button { font-size:15px; font-weight:650 }
+.quality-table [data-metric="friction"] { border-top:2px solid var(--line) }
+.quality-table button { background:none; border:1px solid transparent; border-radius:3px; color:var(--ink); padding:2px 5px; font:inherit; cursor:pointer }
+.quality-table button:is(:hover,[aria-pressed="true"]) { background:color-mix(in srgb,var(--accent) 12%,transparent); color:var(--accent) }
+.quality-table button:focus-visible { outline:2px solid var(--accent) }
+.quality-panel .quality-formula,.quality-panel .quality-driver,.quality-panel .quality-empty,.quality-panel .quality-lesson p { margin:6px 0; font-size:12px }
+.quality-panel .quality-driver { color:var(--accent) }
+.quality-receipts { max-height:300px; overflow:auto; padding-inline:5px }
+.quality-receipt { position:relative; border-left:1px solid var(--line); padding:6px 0 6px 13px }
+.quality-receipt::before { content:""; position:absolute; top:11px; left:-3px; width:5px; height:5px; border-radius:50%; background:var(--accent) }
+.quality-receipt h6 { display:flex; align-items:baseline; justify-content:space-between; gap:6px; color:var(--ink); font-size:12px }
+.quality-receipt time,.quality-lesson small { color:var(--muted); font:11px var(--font-mono,monospace) }
+.quality-panel .quality-receipt p { margin:2px 0; font-size:11px; overflow-wrap:anywhere }
+.quality-panel .quality-empty,.quality-lesson { padding:9px 12px; background:var(--surface); border-inline-start:2px solid var(--line) }
+.quality-lesson { margin-top:8px; border-color:var(--accent) }
+.quality-lesson summary { cursor:pointer; color:var(--accent); font-size:12px }
+.quality-panel .quality-status { margin:4px 0; color:var(--muted); font-size:11px }
+.quality-frozen-costs { display:flex; flex-wrap:wrap; gap:8px 16px; margin:6px 0; font-size:12px }
+.quality-frozen-costs dt { color:var(--muted) }
+.quality-frozen-costs dd { margin:2px 0; font-variant-numeric:tabular-nums }
