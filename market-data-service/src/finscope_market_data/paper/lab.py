@@ -16,6 +16,7 @@ from finscope_market_data.models import DataCapability, MinutePriceBar, StockSym
 from . import classic_study, classic_universe, learning, performance
 from .. import financial_statistics
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
+from .alpha import FrozenAlpha
 from .classic_components import RESEARCH_FAMILIES, selection_clock
 from .live_allocation import LiveAllocation
 from .classic_recipe import ClassicRequest
@@ -68,6 +69,7 @@ class PaperLab:
         self.name_lookup = name_lookup
         self.datasets = ResearchDatasets(self,archive,history_provider,fallback_provider)
         self.jobs = ResearchJobs(self, archive, history_provider)
+        self.alpha = FrozenAlpha(self)
         self.limit = asyncio.Semaphore(4)
         self.action_queries = {}
         self.action_day = None
@@ -355,7 +357,9 @@ class PaperLab:
             codes.update(e["code"] for e in point.get("events", []))
         if account:
             codes.update(json.loads(account["book"]).get("positions", {}))
-        return dict(stockNames=self.name_lookup(codes) if self.name_lookup else {},
+        recipe = getattr(spec.rule, "recipe", None)
+        study = self.alpha.for_version(version) if recipe and recipe.family in RESEARCH_FAMILIES else None
+        return dict(alphaResearch=study, stockNames=self.name_lookup(codes) if self.name_lookup else {},
                     executionHealth=health,forwardEvidence=json.loads(evidence[0]) if evidence else None,history=history, days=days, day=selected, points=points, daily=daily, spec=spec.model_dump(),
                     daySummary=self.day_summary(points, json.loads(prior[0]) if prior else None, spec.capital),
                     forwardPerformance=performance.report(daily, spec.capital, book["fees"], book.get("executionCosts")) if book else None,
