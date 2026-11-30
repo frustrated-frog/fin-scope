@@ -31,6 +31,7 @@ def test_delayed_entry_uses_original_cohort_and_common_end_without_future_scores
 
 def test_ties_share_bucket_and_short_samples_do_not_predict():
     at = datetime(2026, 11, 2, 10, 15, tzinfo=SHANGHAI)
+    assert alpha.groups(dict(a=1,b=2,c=3)) == dict(a=0,b=1,c=2)
     assert alpha.groups(dict(a=3,b=3))["a"] == alpha.groups(dict(a=3,b=3))["b"]
     study = dict(through="2026-10-30", rows=[dict(clock="10:15", group=2,horizon=3,delay=0,days=2,positiveDays=1)])
     assert alpha.signals(study, dict(a=4), ["a"], at, "trend")["a"]["expectedReturn"] is None

@@ -26,7 +26,7 @@ def session_at(at, sessions):
 
 
 def groups(scores):
-    return {code: min(2, int(rank * 3)) for code, rank in percentiles(scores).items()}
+    return {code: min(2, int((rank - .5 / len(scores)) * 3)) for code, rank in percentiles(scores).items()}
 
 
 def research(panel, timeline, recipe):
