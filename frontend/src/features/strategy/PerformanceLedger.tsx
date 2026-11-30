@@ -3,6 +3,7 @@ import { api } from '../../shared/api/client';
 import type { ClassicTrade } from './ClassicStrategies';
 import { ExecutionTape } from './ExecutionTape';
 import './PerformanceLedger.css';
+import { LedgerAnalytics } from './LedgerAnalytics';
 
 type Value = number | null;
 type Source = 'HISTORY' | 'FORWARD';
@@ -158,8 +159,13 @@ function Results({ r, onRange, trades, version, source }: LedgerProps & { r: Rea
       <label>期末收盘<select value={r.end} onChange={e => onRange(r.start, e.target.value)}>
         {r.dates.filter(d => d > r.start).map(d => <option key={d}>{d}</option>)}
       </select></label>
+      <button className="qt-range-action" type="button" onClick={() => onRange('','')}>默认区间</button>
       <small>基准已对齐 {r.covered} / {r.rows.length} 段</small>
     </div>
+    <LedgerAnalytics report={r} selected={selected.end} pick={pick} range={onRange} trades={trades}
+      chart={<EquityChart r={r} selected={selected} pick={pick}/>} inspector={<div className="pl-inspector"><DayDetail d={selected} names={r.names} code={stock} onStock={trades ? setStock : undefined}/>
+        <DayLesson key={selected.end} path={'/api/quant/paper/versions/' + version + '/performance-ledger/lesson?' + lessonQuery}/>
+      </div>}/>
     <div className="pl-overview">
       <div><small>期末账户权益</small><strong>¥ {amount(r.closing)}</strong><span>期初 ¥ {amount(r.opening)}</span></div>
       <div><small>账户净损益</small><strong data-sign={Math.sign(r.net)}>{amount(r.net, true)}</strong><span>区间收益 {rate(r.net, r.opening)}</span></div>
@@ -167,12 +173,6 @@ function Results({ r, onRange, trades, version, source }: LedgerProps & { r: Rea
       <div><small>相对沪深300差额</small><strong data-sign={Math.sign(r.gap ?? 0)}>{amount(r.gap, true)}</strong><span>{r.gap === null ? '端点指数行情不全' : '收益率差 ' + amount(r.gap * 100 / r.opening, true) + ' 个百分点'}</span></div>
       <div><small>收盘最大回撤</small><strong>{rate(r.maxDrawdown, 1)}</strong><span>所选区间</span></div>
       <div><small>区间成交费用</small><strong>{amount(r.fees)}</strong><span>已计入净损益 · 元</span></div>
-    </div>
-    <div className="pl-analysis-grid">
-      <EquityChart r={r} selected={selected} pick={pick}/>
-      <div className="pl-inspector"><DayDetail d={selected} names={r.names} code={stock} onStock={trades ? setStock : undefined}/>
-        <DayLesson key={selected.end} path={'/api/quant/paper/versions/' + version + '/performance-ledger/lesson?' + lessonQuery}/>
-      </div>
     </div>
     <div className="pl-workbench">
       <section className="pl-days">
