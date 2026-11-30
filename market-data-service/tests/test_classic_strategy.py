@@ -162,7 +162,7 @@ async def test_alpha_forward_commits_both_books_and_stock_journal_once(tmp_path,
         calls.append(evidence)
         return OptionDecision(model="test",option="PARTIAL",reason="使用一半仓位")
     monkeypatch.setattr(paper,"LiveAllocation",partial(LiveAllocation,ask=ask))
-    recipe = Recipe(family="AI_TREND",period="1d",window=3,holdings=1)
+    recipe = Recipe(family="AI_TREND",period="1d",window=3,holdings=1,riskWindow=5)
     frozen = program(recipe)
     request = dict(pool="COHORT",source="test",capital=10000,codes=codes,origin="test",
                    autoStart=True,recipe=recipe.model_dump(),executionVersion=2)

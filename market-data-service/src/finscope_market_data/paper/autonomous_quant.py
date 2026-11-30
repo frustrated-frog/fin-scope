@@ -14,7 +14,7 @@ from .classic_recipe import Recipe
 from .engine import ENGINE, new_book
 from .portfolio_math import aligned_covariance, optimized_weights
 
-Tool = Literal["ALLOCATION", "CORRELATION", "EXECUTION"]
+Tool = Literal["ALLOCATION", "CORRELATION", "EXECUTION", "CAPACITY"]
 METHODS = ("EQUAL", "INVERSE_VOL", "RISK_PARITY")
 
 
@@ -41,7 +41,8 @@ def catalog(lab):
              json_extract(history,'$.classicSnapshots') snapshots,json_extract(history,'$.universeTimeline') timeline,
              json_extract(history,'$.decisions') decisions,json_extract(history,'$.days') days,
              json_extract(history,'$.firstDay') first,json_extract(history,'$.lastDay') last,
-             json_extract(spec,'$.capital') capital FROM paper_version WHERE json_extract(history,'$.engine')=?
+             json_extract(spec,'$.rule.executionVersion') executionVersion,json_extract(spec,'$.rule.image') image,
+             json_array_length(history,'$.plans') plans, fingerprint, json_extract(spec,'$.capital') capital FROM paper_version WHERE json_extract(history,'$.engine')=?
              ORDER BY last DESC,days DESC,id ASC""", (ENGINE+"-classic-v2",))
         for r in rows:
             snaps, timeline = json.loads(r["snapshots"]), json.loads(r["timeline"])
@@ -58,6 +59,10 @@ def catalog(lab):
                     key = fingerprint(tool, base)
                 found.setdefault(key, dict(tool=tool, source=key, version=r["id"], first=r["first"], last=r["last"],
                                            observations=r["days"], title=r["name"] if tool=="ALLOCATION" else "时点股票池历史行情"))
+            if r["executionVersion"] == 2 and r["image"] and r["plans"] and tape:
+                key = fingerprint("CAPACITY_V1", base, r["fingerprint"])
+                found[key] = dict(tool="CAPACITY", source=key, version=r["id"], first=r["first"], last=r["last"],
+                                  observations=r["days"], title=r["name"]+" · 投资本金与流动性")
         accounts = db.execute("""SELECT p.id,substr(p.at,1,10) day,max(p.at) last,count(*) n
             FROM paper_point p WHERE substr(p.at,12,5)<='15:00' GROUP BY p.id,substr(p.at,1,10)
             HAVING substr(max(p.at),12,5)='15:00' ORDER BY day DESC,p.id LIMIT 30""")
@@ -230,6 +235,15 @@ def execute(lab, plan):
                        design="按选定交易日汇总逐笔模拟成交与账户权益。信号、未成交和成交分别计数。",
                        limitation="同一委托可能跨时点等待或重新发出。各类事件的数量不等同于独立订单的成交概率。")
         codes = {row["code"] for row in metrics["events"]}
+    elif plan.tool=="CAPACITY":
+        from .desk_replay import StudyQuery, analyze
+        study = analyze(lab, StudyQuery(mode="capacity",version=version))
+        metrics = dict(levels=[{k:v for k,v in level.items() if k not in ("holdings","curve","sleeves")}
+                               for level in study["result"]["levels"]],
+                       formula="净收益率 = 期末权益 / 初始本金 − 1；完成率 = 已成交股数 / 累计目标交易股数",
+                       design="从一万至一亿元独立回放冻结目标，按实测五分钟量的 5% 限制成交，冲击系数 10 bp。",
+                       limitation="采用固定参与率与情景冲击假设。较高收益也可能来自未建成目标仓位。")
+        codes = set()
     else:
         with lab.db() as db:
             row = db.execute("SELECT spec,history FROM paper_version WHERE id=?",(version,)).fetchone()

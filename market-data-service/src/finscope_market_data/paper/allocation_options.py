@@ -20,13 +20,13 @@ def remaining_sessions(at, expires):
     return minutes / 240
 
 
-def quote_cost(delta, price):
+def quote_cost(delta, price, cost_scale=1.):
     turnover = abs(delta) * price
     slippage = turnover * SLIPPAGE
     value = turnover + (slippage if delta > 0 else -slippage)
     commission = max(MIN_COMMISSION, value * COMMISSION_RATE)
     tax = value * SELL_TAX if delta < 0 else 0.
-    return commission, tax, slippage
+    return commission * cost_scale, tax * cost_scale, slippage * cost_scale
 
 
 def remaining_return(signal, price, references, at):
@@ -37,7 +37,7 @@ def remaining_return(signal, price, references, at):
     return ref * (1 + signal["expectedReturn"]) / price - 1 if ref and price else None
 
 
-def build(book, ceilings, signals, histories, recipe, at, references):
+def build(book, ceilings, signals, histories, recipe, at, references, *, risk_aversion=3., cost_scale=1.):
     positions = position_details(book, at)
     before = {c: p["shares"] for c,p in positions.items()}
     equity, marks = book["equity"], book["marks"]
@@ -87,14 +87,14 @@ def build(book, ceilings, signals, histories, recipe, at, references):
                 if not shares and sum(q > 0 for q in targets.values()) >= recipe.holdings:
                     capacity = 0
                 qty = min(delta, capacity)
-                if qty and qty * price + sum(quote_cost(qty, price)) > cash:
+                if qty and qty * price + sum(quote_cost(qty, price, cost_scale)) > cash:
                     qty -= lot
                 if qty < delta:
                     limits[c] = "现金、总仓位或持股数限制"
                 delta = qty
             if not delta:
                 continue
-            commission, tax, slip = quote_cost(delta, price)
+            commission, tax, slip = quote_cost(delta, price, cost_scale)
             if recipe.maxFeeBps and (commission + tax) * 10000 > recipe.maxFeeBps * abs(delta) * price:
                 limits[c] = "预计费率超过策略上限"
                 continue
@@ -110,7 +110,7 @@ def build(book, ceilings, signals, histories, recipe, at, references):
         gross = money(sum(row["gain"] for row in changes)) if all(row["gain"] is not None for row in changes) else None
         net = money(gross - cost) if gross is not None else None
         # Mean-variance utility in yuan, risk aversion 3, over the remaining signal horizon.
-        penalty = money(1.5 * equity * (vol**2 - base_vol**2) * horizon / 252) if vol is not None and base_vol is not None else None
+        penalty = money(0.5 * risk_aversion * equity * (vol**2 - base_vol**2) * horizon / 252) if vol is not None and base_vol is not None else None
         if key == "HOLD":
             penalty = 0.
         utility = money(net - penalty) if net is not None and penalty is not None else None
