@@ -141,3 +141,28 @@ def test_one_daily_vintage_survives_afternoon_restart_without_extending_forecast
     update(book, dict(selection=dict(signalAt=signal["at"], signals={"A":signal})), {}, later)
     assert list(book["alphaForecasts"]) == [at.isoformat()]
     assert alpha.active_signals(book, datetime.fromisoformat(signal["expires"])) == {}
+
+
+def test_alternatives_are_sized_from_actual_shares_and_cash_after_t1_and_fees():
+    from finscope_market_data.paper import allocation_options
+    from finscope_market_data.paper.classic_recipe import Recipe
+    at = datetime(2026, 11, 25, 10, 15, tzinfo=SHANGHAI)
+    bar = SimpleNamespace(observed_at=at, high=10.1, low=9.9, volume=100000, dailyWindow=[])
+    market = {c:[bar] for c in "AB"}
+    book = dict(positions={"A":dict(lots=[["2026-11-24",100],["2026-11-25",300]],price=10,cost=4000)},
+                marks={"A":10,"B":10},equity=5005,cash=1005)
+    sig = dict(at=at.isoformat(),expires=alpha.session_at(at,3).isoformat(),expectedReturn=.05,
+               formationPrice=10,score=1,id="B")
+    cfg = Recipe(family="AI_TREND",period="1d",exposure=1,maxWeight=1,holdings=2)
+    opts = allocation_options.build(book, {"B":1.}, {"A":dict(sig,expectedReturn=0,id="A"),"B":sig}, market,cfg,at,{})
+    hold, partial, full = opts
+    assert hold["shares"] == {"A":400} and hold["net"] == 0
+    assert full["shares"] == {"A":300,"B":100} and full["cash"] >= 0
+    assert full["commission"] == 10 and full["stampTax"] == .5 and full["slippage"] == 1
+    assert full["gross"] == 50 and full["net"] == 38.5 and "T+1" in full["limits"]["A"]
+    assert partial["shares"] == full["shares"] and full["blocked"]
+    assert allocation_options.rule_choice(opts)["key"] == "PARTIAL"
+    # In the afternoon the original reference price, rather than another three-day forecast, determines remaining upside.
+    later = at.replace(hour=14, minute=45)
+    assert allocation_options.remaining_return(sig, 10.5, {"B":10.}, later) == 0
+    assert allocation_options.remaining_return(sig, 10.5, {}, later) is None

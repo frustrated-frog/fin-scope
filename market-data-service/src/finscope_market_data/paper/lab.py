@@ -556,6 +556,7 @@ class PaperLab:
                     if "ruleShadow" in book:
                         shadow = book["ruleShadow"]
                         shadow["dailyAlpha"] = book.get("dailyAlpha", {})
+                        shadow["dailyAlphaReferences"] = book.get("dailyAlphaReferences", {})
                         reference = run_classic(shadow, rule_only=True)
                         announced = stamp().isoformat()
                         for ledger, observation in ((book, tick), (shadow, reference)):
@@ -565,6 +566,10 @@ class PaperLab:
                                     for order in ledger["pending"]:
                                         if order["code"] == event["code"] and order["planAt"] == event["planAt"]:
                                             order["available"] = announced
+                        if reference.get("selection", {}).get("option"):
+                            tick["ruleDecision"] = {k:reference["selection"][k] for k in ("option","targetShares","targets","optionReason")}
+                        if reference["events"]:
+                            tick["ruleEvents"] = reference["events"]
                         tick["ruleComparison"] = dict(equity=reference["equity"], fees=shadow["fees"], fills=shadow["fills"],
                                                       aiEquity=tick["equity"], aiFees=book["fees"], aiFills=book["fills"])
                     return tick

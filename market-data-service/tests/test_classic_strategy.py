@@ -134,7 +134,7 @@ async def test_alpha_forward_commits_both_books_and_stock_journal_once(tmp_path,
     from functools import partial
     from finscope_market_data.models import MinutePriceBar, StockSymbol
     from finscope_market_data.paper import lab as paper
-    from finscope_market_data.paper.live_allocation import AllocationDecision, LiveAllocation
+    from finscope_market_data.paper.live_allocation import OptionDecision, LiveAllocation
     from finscope_market_data.paper.python_runtime import image_id
 
     try:
@@ -160,8 +160,7 @@ async def test_alpha_forward_commits_both_books_and_stock_journal_once(tmp_path,
     calls = []
     def ask(url,evidence):
         calls.append(evidence)
-        return AllocationDecision(model="test",stance="ALLOCATE",reason="使用一半仓位",
-                                  items=[dict(code=c,percentOfCeiling=50,reason="保留现金") for c in evidence["ceilings"]])
+        return OptionDecision(model="test",option="PARTIAL",reason="使用一半仓位")
     monkeypatch.setattr(paper,"LiveAllocation",partial(LiveAllocation,ask=ask))
     recipe = Recipe(family="AI_TREND",period="1d",window=3,holdings=1)
     frozen = program(recipe)

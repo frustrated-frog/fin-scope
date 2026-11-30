@@ -166,6 +166,7 @@ def issue_daily(book, histories, entry, recipe, at, load_study):
     for code, signal in issued.items():
         signal.update(featureDay=feature_day, issuedAt=at.isoformat(), formationPrice=rows[code][0]["close"],
                       annualVol=data[code]["volatility"] * 252**.5)
+    book["dailyAlphaReferences"] = {}
     book["dailyAlpha"] = dict(featureDay=feature_day, at=at.isoformat(), universeAt=entry["at"], signals=issued)
     return book["dailyAlpha"]
 

@@ -41,6 +41,9 @@ def update(book, point, histories, at):
                 obs["checked"] = stamp[:10]
             if stamp == cohort["entry"]:
                 obs["entryPrice"] = reference(histories, c, at)
+                daily = book.get("dailyAlpha", {})
+                if daily.get("at") == formed and c in daily["signals"] and obs["entryPrice"]:
+                    book.setdefault("dailyAlphaReferences", {})[daily["signals"][c]["id"]] = obs["entryPrice"]
             if stamp != cohort["due"] or not obs.get("entryPrice") or obs.get("checked") != stamp[:10]:
                 continue
             exit_price = reference(histories, c, at)

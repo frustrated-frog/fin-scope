@@ -35,13 +35,14 @@ def create(book, selection, scores, at, frequency):
     for code in sorted(selection["targets"].keys() | book["positions"].keys()):
         target = selection["targets"].get(code, 0.)
         price = book["marks"].get(code)
-        shares = target_shares(code, target, book["equity"], price)
+        shares = (selection["targetShares"].get(code, 0) if "targetShares" in selection
+                  else target_shares(code, target, book["equity"], price))
         legs[code] = dict(weight=target, target=shares, score=scores.get(code, 0.))
         if signal := selection.get("signals", {}).get(code):
             legs[code].update(signalId=signal["id"], signalExpiry=signal["expires"])
         if audit := selection.get("ai"):
             rationale = next((item["reason"] for item in audit["items"] if item["code"] == code),
-                             "本次批准的组合未纳入该持仓，退出原仓位")
+                             selection.get("optionReason") or "本次批准的组合未纳入该持仓，退出原仓位")
             check = audit.get("comparison") or {}
             if check.get("reason") and abs(audit.get("proposed", {}).get(code, 0)-target) > 1e-8:
                 rationale = check["reason"]

@@ -69,7 +69,7 @@ public class PaperResearchService {
         if (evidence == null || !Set.of("AI_TREND", "AI_DEFENSIVE").contains(evidence.path("family").asText())
                 || !evidence.path("ceilings").isObject() || evidence.path("ceilings").size() > 10
                 || !evidence.path("candidates").isObject() || !evidence.path("at").isTextual()
-                || evidence.toString().length() > 24000) {
+                || evidence.toString().length() > 48000) {
             throw invalid("模拟账户的决策快照无效");
         }
         String prompt = "你负责A股模拟账户盘中决策，依据此刻的行情、风险、持仓、T+1可卖数量、最低佣金和一手门槛。"
@@ -85,6 +85,19 @@ public class PaperResearchService {
                 "properties", Map.of("stance", Map.of("type", "string", "enum", List.of("ALLOCATE", "WAIT")),
                         "reason", text, "items", Map.of("type", "array", "items", item)),
                 "required", List.of("stance", "reason", "items"));
+        if (evidence.has("alternatives")) {
+            if (!evidence.path("alternatives").isArray() || evidence.path("alternatives").size() != 3) {
+                throw invalid("模拟账户须提供三种仓位方案");
+            }
+            prompt = "你负责A股模拟账户的仓位选择。比较 HOLD 维持持仓、PARTIAL 部分调仓、FULL 按目标调仓。"
+                    + "只能选择 blocked 为空的方案。基于同一到期日的增量收益 gross、佣金、印花税、滑点、净增益 net、"
+                    + "年化波动和风险代价 riskPenalty 作判断。风险代价按风险厌恶系数3与剩余期限的方差变化估算。"
+                    + "expectedReturn 是同评分组历史均值。引用实际数字，用中文说明相对另两个方案的取舍。"
+                    + "结合 previous、signalAt、当前价格和仓位说明此次新增的信息。样本不足或差异太小时可选择 HOLD。";
+            schema = Map.of("type", "object", "additionalProperties", false,
+                    "properties", Map.of("option", Map.of("type", "string", "enum", List.of("HOLD", "PARTIAL", "FULL")),
+                            "reason", text), "required", List.of("option", "reason"));
+        }
         try {
             var reply = llm.complete(llm.prepare(prompt, evidence.toString(), 1800, schema));
             if (!reply.isCompleted() || reply.isRefused() || !(json.readTree(reply.getText()) instanceof ObjectNode result)) {
