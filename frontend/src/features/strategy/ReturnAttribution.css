@@ -1,4 +1,4 @@
-.att-terminal,.att-workspace,.qh-home {--att-ice:#9cd9ec;--att-teal:#68d7c5;--att-rose:#e7a2a0;--att-line:#7fbbd12c;--att-ink:#e5f2f6;--att-quiet:#adc3cf}
+.att-terminal,.att-workspace{--att-ice:#9cd9ec;--att-teal:#68d7c5;--att-rose:#e7a2a0;--att-line:#7fbbd12c;--att-ink:#e5f2f6;--att-quiet:#adc3cf}
 .att-workspace,.att-terminal {color:var(--att-ink);min-width:0;font-variant-numeric:tabular-nums}
 .att-workspace {padding:clamp(14px,2vw,26px);border:1px solid var(--att-line);border-radius:16px;background:radial-gradient(ellipse at 92% -12%,#37677a45,transparent 58%),#101e2bea}
 .att-nav,.att-context,.att-intro,.att-card>header,.att-sources>footer,.att-switch {display:flex;align-items:center;gap:12px}
@@ -6,9 +6,9 @@
 .att-nav {padding-bottom:12px;border-bottom:1px solid var(--att-line)}
 .att-nav label {display:flex;align-items:center;gap:8px;color:var(--att-quiet);font-size:.8rem;max-width:100%}
 .att-nav select {background:#142a3a;color:var(--att-ink);border:1px solid #5b839273;padding:7px 9px;border-radius:5px;min-width:0;max-width:100%}
-.att-terminal button,.att-nav button,.qh-home .att-action {font:inherit;font-size:.85rem;cursor:pointer;color:var(--att-ice);background:transparent;border:1px solid #7bb5c549;border-radius:6px;padding:7px 11px}
-.att-terminal button:hover,.att-nav button:hover,.qh-home .att-action:hover {border-color:var(--att-ice);background:#5b94a72b}
-.att-terminal button:focus-visible,.att-nav :focus-visible,.qh-home .att-action:focus-visible {outline:2px solid var(--att-teal);outline-offset:3px}
+.att-terminal button,.att-nav button{font:inherit;font-size:.85rem;cursor:pointer;color:var(--att-ice);background:transparent;border:1px solid #7bb5c549;border-radius:6px;padding:7px 11px}
+.att-terminal button:hover,.att-nav button:hover{border-color:var(--att-ice);background:#5b94a72b}
+.att-terminal button:focus-visible,.att-nav :focus-visible{outline:2px solid var(--att-teal);outline-offset:3px}
 .att-terminal button:disabled {opacity:.6;cursor:wait}
 .att-intro {padding:clamp(17px,2.8vw,34px) 0 21px;gap:14px}
 .att-context {font:500 .72rem 'IBM Plex Mono',ui-monospace,monospace;color:var(--att-ice);letter-spacing:.035em}
@@ -55,7 +55,7 @@
 .att-tutor dd {margin:3px 0;font-size:.87rem;line-height:1.7}
 .att-proposal {border-top:1px solid var(--att-line);padding-top:12px}
 .att-proposal button,.att-teach {display:block;margin-top:10px}
-.att-terminal .att-teach,.qh-home .att-action {background:#204c50;color:#b3f4e7}
+.att-terminal .att-teach{background:#204c50;color:#b3f4e7}
 .att-card [role=alert] {color:#f2b4ae}
 .att-note {padding:15px;margin:10px 0;border:1px solid var(--att-line);border-radius:8px;background:#223443}
 .att-sources .att-link {border:none;padding:4px 0}

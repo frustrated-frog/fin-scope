@@ -14,17 +14,17 @@ interface Interval {
   net: number; market: Value; marketClosing: Value; gap: Value; fees: Value; fills: Value; cash: Value;
   stocks: Contribution[] | null; rights: Value; residual: Value;
 }
-interface Ready {
+export interface ReadyLedger {
   state: 'READY'; start: string; end: string; dates: string[]; opening: number; closing: number;
   net: number; market: Value; marketOpening: Value; gap: Value; maxDrawdown: number; fees: Value; covered: number;
   rows: Interval[]; names: Record<string, string>;
 }
-type Report = Ready | { state: 'INSUFFICIENT_CLOSES'; dates: string[] };
+export type LedgerReport = ReadyLedger | { state: 'INSUFFICIENT_CLOSES'; dates: string[] };
 const format = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const amount = (n: Value, sign = false) => n === null ? '—' : (sign && n > 0 ? '+' : '') + format.format(n);
 const rate = (n: Value, base: number) => n === null ? '—' : (n * 100 / base).toFixed(2) + '%';
 
-function EquityChart({ r, selected, pick }: { r: Ready; selected: Interval; pick: (day: string) => void }) {
+function EquityChart({ r, selected, pick }: { r: ReadyLedger; selected: Interval; pick: (day: string) => void }) {
   const points = [{ day: r.start, account: r.opening, index: r.marketOpening },
     ...r.rows.map(v => ({ day: v.end, account: v.closing, index: v.marketClosing }))];
   const numbers = points.flatMap(p => p.index === null ? [p.account] : [p.account, p.index]);
@@ -83,7 +83,7 @@ function EquityChart({ r, selected, pick }: { r: Ready; selected: Interval; pick
 
 interface Lesson { observation: string; calculation: string; limits: string; model: string }
 
-function DayLesson({ path }: { path: string }) {
+export function DayLesson({ path }: { path: string }) {
   const [result, setResult] = useState<Lesson>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -104,7 +104,7 @@ function DayLesson({ path }: { path: string }) {
     {error && <p role="alert">{error}</p>}</div>;
 }
 
-function DayDetail({ d, names, onStock, code }: { d: Interval; names: Ready['names']; onStock?: (code: string) => void; code: string }) {
+function DayDetail({ d, names, onStock, code }: { d: Interval; names: ReadyLedger['names']; onStock?: (code: string) => void; code: string }) {
   const scale = Math.max(...(d.stocks ?? []).map(s => Math.abs(s.net)), .01);
   return <section className="pl-detail" aria-label="所选区间贡献">
     <div className="pl-detail-head"><h5>{d.end} 损益明细</h5><span>{d.start} 收盘起</span></div>
@@ -129,7 +129,7 @@ function DayDetail({ d, names, onStock, code }: { d: Interval; names: Ready['nam
   </section>;
 }
 
-function Results({ r, onRange, trades, version, source }: LedgerProps & { r: Ready; source: Source; onRange: (start: string, end: string) => void }) {
+function Results({ r, onRange, trades, version, source }: LedgerProps & { r: ReadyLedger; source: Source; onRange: (start: string, end: string) => void }) {
   const [sort, setSort] = useState<'gap' | 'date'>('gap');
   const [picked, setPicked] = useState('');
   const [stock, setStock] = useState('');
@@ -207,7 +207,7 @@ interface LedgerProps {
 export function PerformanceLedger({ version, source, latestClose, stockNames, trades }: LedgerProps & { source: Source }) {
   const [range, setRange] = useState({ start: '', end: '' });
   const [attempt, retry] = useState(0);
-  const [result, setResult] = useState<{ key: string; data?: Report; error?: string }>();
+  const [result, setResult] = useState<{ key: string; data?: LedgerReport; error?: string }>();
   const query = new URLSearchParams({ source });
   if (range.start && range.end) {
     query.set('start', range.start);
@@ -217,7 +217,7 @@ export function PerformanceLedger({ version, source, latestClose, stockNames, tr
   const key = [path, attempt, latestClose].join('|');
   useEffect(() => {
     const ctrl = new AbortController();
-    api<Report>(path, { signal: ctrl.signal }).then(data => {
+    api<LedgerReport>(path, { signal: ctrl.signal }).then(data => {
       if (!Array.isArray(data?.dates) || !['READY', 'INSUFFICIENT_CLOSES'].includes(data.state) ||
           (data.state === 'READY' && !data.rows?.length)) {
         throw new Error('收盘账本返回的数据不完整，请重试');

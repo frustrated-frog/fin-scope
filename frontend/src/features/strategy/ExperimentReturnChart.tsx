@@ -4,7 +4,7 @@ import type { CSSProperties } from 'react';
 export interface EquityObservation {
   at:string;
   equity:number;
-  benchmark:number;
+  benchmark:number|null;
   control?:number;
 }
 export interface ComparisonCurve {
@@ -16,7 +16,7 @@ export interface ComparisonCurve {
 const colors = ['#75d6e8', '#b9a5ed', '#a3b2c8'];
 const fmt = (v:number) => (v>0?'+':'')+v.toFixed(2)+'%';
 
-function chartSeries(points:EquityObservation[], capital:number, name:string, base?:ComparisonCurve, controlLabel?:string) {
+function chartSeries(points:EquityObservation[], capital:number, name:string, base?:ComparisonCurve, controlLabel?:string, benchmarkLabel = '股票池等权基准') {
   if (!(capital>0)) { return []; }
   const values = (key:'equity'|'benchmark'|'control') => points.map(p=>
     p[key]!=null && Number.isFinite(p[key]) ? (p[key]!/capital-1)*100 : null);
@@ -30,12 +30,12 @@ function chartSeries(points:EquityObservation[], capital:number, name:string, ba
   } else if (points.some(p=>p.control!=null)) {
     series.push({label:controlLabel ?? '同期对照',color:colors[1],values:values('control'),dashed:false});
   }
-  series.push({label:'股票池等权基准',color:colors[2],values:values('benchmark'),dashed:true});
+  series.push({label:benchmarkLabel,color:colors[2],values:values('benchmark'),dashed:true});
   return series;
 }
 
-export function ExperimentReturnChart({points,capital,name,base,controlLabel}: {
-  points:EquityObservation[]; capital:number; name:string; base?:ComparisonCurve; controlLabel?:string;
+export function ExperimentReturnChart({points,capital,name,base,controlLabel,benchmarkLabel}: {
+  points:EquityObservation[]; capital:number; name:string; base?:ComparisonCurve; controlLabel?:string; benchmarkLabel?:string;
 }) {
   const svg=useRef<SVGSVGElement>(null);
   const gradient=useId();
@@ -48,7 +48,7 @@ export function ExperimentReturnChart({points,capital,name,base,controlLabel}: {
     observer.observe(node);
     return ()=>observer.disconnect();
   },[points.length]);
-  const lines=useMemo(()=>chartSeries(points,capital,name,base,controlLabel),[points,capital,name,base,controlLabel]);
+  const lines=useMemo(()=>chartSeries(points,capital,name,base,controlLabel,benchmarkLabel),[points,capital,name,base,controlLabel,benchmarkLabel]);
   const last=points.length-1;
   const left=42, right=width-61, top=14, bottom=205;
   const plot=useMemo(()=>{
