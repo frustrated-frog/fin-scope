@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 import type { StockMarketEvent, StockPriceLevel } from './stockMarketAnalysis';
 
 /** 后端 daily-bars 返回的单根日 K 记录。 */
@@ -33,14 +33,15 @@ const DATA_GUTTER = 8;
  * 手写 SVG 日 K 图。以宽坐标系与自适应柱宽绘制，避免密集日线互相覆盖而显得模糊。
  * A 股配色沿用红涨绿跌，价格与成交量使用独立绘图区。
  */
-export function KlineChart({ bars, events = [], levels = [], showMovingAverages = true, visibleBars, selectedDay, onSelectDay, bands, markedDay }: {
+export function KlineChart({ bars, events = [], levels = [], showMovingAverages = true, visibleBars, selectedDay, onSelectDay, bands, signal }: {
   bars: DailyBarPoint[];
-  bands?:({low:number;high:number}|null)[]; markedDay?:string;
+  bands?:({low:number;high:number}|null)[]; signal?:{day:string;label:string};
   visibleBars?: number; selectedDay?: string; onSelectDay?: (day:string)=>void;
   events?: StockMarketEvent[];
   levels?: StockPriceLevel[];
   showMovingAverages?: boolean;
 }) {
+  const priceClip = useId();
   const geometry = useMemo(() => layout(bars,visibleBars,bands), [bars,visibleBars,bands]);
   if (!geometry) {
     return <p className="muted watchlist-kline-empty">暂无日线数据</p>;
@@ -89,6 +90,11 @@ export function KlineChart({ bars, events = [], levels = [], showMovingAverages 
       shapeRendering="geometricPrecision"
     >
       <title>{`最近 ${candles.length} 个交易日日 K 线`}</title>
+      <defs>
+        <clipPath id={priceClip}>
+          <rect x={PLOT_LEFT} y={PRICE_TOP} width={PLOT_RIGHT - PLOT_LEFT} height={PRICE_BOTTOM - PRICE_TOP} />
+        </clipPath>
+      </defs>
       <rect className="watchlist-kline-plot-bg" x={PLOT_LEFT} y={PRICE_TOP} width={PLOT_RIGHT - PLOT_LEFT} height={PRICE_BOTTOM - PRICE_TOP} rx="12" />
       <rect className="watchlist-kline-volume-bg" x={PLOT_LEFT} y={VOLUME_TOP} width={PLOT_RIGHT - PLOT_LEFT} height={VOLUME_BOTTOM - VOLUME_TOP} rx="8" />
       <text className="watchlist-kline-axis-title" x={PLOT_RIGHT} y="14" textAnchor="end">价格（元）</text>
@@ -111,11 +117,11 @@ export function KlineChart({ bars, events = [], levels = [], showMovingAverages 
       {bands && (['high','low'] as const).map(side=>{
         const values=bands.slice(-candles.length);
         const path=values.map((v,i)=>v?(i>0 && values[i-1]?'L':'M')+candles[i].x+' '+priceY(v[side],priceMin,priceMax):'').join(' ');
-        return <path key={side} d={path} fill="none" stroke="#89b1cd" strokeWidth="1.25" strokeDasharray="4 2"/>;
+        return <path key={side} d={path} clipPath={`url(#${priceClip})`} fill="none" stroke="#89b1cd" strokeWidth="1.25" strokeDasharray="4 2"/>;
       })}
-      {markedDay && candles.filter(c=>c.date===markedDay).map(c=><g key={c.date}><circle cx={c.x} cy={PRICE_TOP+4} r={4} fill="#edba77"/><title>{c.date} 模拟记录定位</title></g>)}
+      {signal && candles.filter(c=>c.date===signal.day).map(c=><g key={c.date}><circle cx={c.x} cy={PRICE_TOP+4} r={4} fill="#edba77"/><text x={c.x<700?c.x+6:c.x-6} y={PRICE_TOP+9} textAnchor={c.x<700?'start':'end'} fill="#edba77" fontSize="12">{signal.label}</text><title>{c.date} {signal.label}</title></g>)}
       {showMovingAverages && movingAverages.map((average) => (
-        <path key={average.window} className={`watchlist-kline-ma watchlist-kline-ma-${average.window}`} d={average.path} />
+        <path key={average.window} className={`watchlist-kline-ma watchlist-kline-ma-${average.window}`} clipPath={`url(#${priceClip})`} d={average.path} />
       ))}
 
       {[...referenceLevels].map(([value, labels]) => <g key={value} className="stock-kline-reference">

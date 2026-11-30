@@ -66,3 +66,16 @@ export function PaperResearchEvidence({ trials }: { trials: Trial[] }) {
     {t.decision && <p><strong>评议依据　</strong>{t.decision.reason}{t.decision.action === 'REVISE' && ' '+t.decision.direction}</p>}
   </details>)}</div>;
 }
+
+export function TrialFactorResults({trials}:{trials:Trial[]}) {
+  const records=trials.flatMap(t=>Object.entries(t.metrics.factors??{}).map(([name,report])=>({
+    key:t.candidate+'/'+name,label:'候选 '+t.candidate+' · '+name,name,report
+  })));
+  const [choice,setChoice]=useState('');
+  const current=records.find(r=>r.key===choice)??records[0];
+  if (!current) {
+    return <p className="qt-empty">该版本没有归档单因子的 IC、ICIR 或分组收益。</p>;
+  }
+  return <section className="qt-pane"><header><h5>开发期单因子检验</h5><select aria-label="开发期因子" value={current.key} onChange={e=>setChoice(e.target.value)}>{records.map(r=><option key={r.key} value={r.key}>{r.label}</option>)}</select></header>
+    <FactorStudy key={current.key} name={current.name} {...current.report}/></section>;
+}

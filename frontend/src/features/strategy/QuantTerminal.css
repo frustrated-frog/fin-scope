@@ -92,3 +92,18 @@
 .qt-tickers .qt-list-row {padding:5px 6px;}
 .qt-tickers [aria-pressed="true"] {box-shadow:inset 2px 0 #579fda;background:#528cc41c;}
 .qt-terminal .qt-pane select {max-width:100%;}
+.qt-year {width:100%;border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums;}
+.qt-year td,.qt-year th {padding:3px 4px;text-align:right;border-bottom:1px solid var(--line);}
+.qt-year th {font-weight:500;color:var(--muted);}
+.qt-year th:first-child {text-align:left;}
+.qt-spark {width:65px;height:24px;vertical-align:middle;color:#79bcdf;}
+.qt-metrics dd[data-direction="1"] {color:#f49a90;}
+.qt-metrics dd[data-direction="-1"] {color:#78d7b5;}
+.quant-workspace .rw-accounts td,.quant-workspace .rw-accounts th {padding:4px 6px;}
+.quant-workspace .rw-accounts tbody th button {min-height:20px;padding:0;line-height:1.3;}
+[data-theme="dark"] :is(.qt-terminal,.qt-analytics) {--base:#0d151d;--surface:#14212b;--surface-2:#1b2a36;--line:#2d3e4b;--accent:#438fe0;--muted:#a4b6c3;}
+.qt-terminal :is(button,select,input):focus-visible,.qt-analytics :is(button,select,svg):focus-visible {outline:2px solid #438fe0;outline-offset:2px;}
+.quant-workspace .rw-fleet .rw-scroll {max-height:212px;}
+.quant-workspace .rw-fleet table {margin:0;}
+.quant-workspace .qt-controls h4,.quant-workspace .qt-pane h5 {line-height:1.3;}
+.quant-workspace .qt-controls label {margin:0;padding:0;}

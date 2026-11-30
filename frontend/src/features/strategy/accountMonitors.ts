@@ -11,6 +11,7 @@ interface Snapshot {
   daySummary?: { pnl: number; at: string; fills: number; decisions?: { action: string; count: number }[] } | null;
   executionHealth?: { date: string; days: { date: string; missed: number; missingTimes?: string[] }[] } | null;
   stockNames?: Record<string, string>;
+  daily?:{ at:string; equity:number }[];
   points: { at: string; events: Decision[] }[];
 }
 export function monitorSnapshot(data: Snapshot) {
@@ -31,7 +32,7 @@ export function monitorSnapshot(data: Snapshot) {
     }
   }
   const summary = data.daySummary;
-  return { day: data.day, at: summary?.at, pnl: summary?.pnl, fills: summary?.fills,
+  return { signals:events.filter(e=>e.action==='信号'), trend:(data.daily??[]).slice(-20), day: data.day, at: summary?.at, pnl: summary?.pnl, fills: summary?.fills,
     blocked: summary?.decisions?.reduce((sum, group) => sum + (group.action === '未成交' ? group.count : 0), 0),
     healthDay: healthDay?.date, missed: healthDay?.missed, latest: events[events.length - 1], recent };
 }

@@ -5,7 +5,7 @@ import { AccountPortfolioRisk } from './AccountPortfolioRisk';
 import { BacktestOverview, PortfolioOverview } from './QuantAnalytics';
 import { FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { api } from '../../shared/api/client';
-import { PaperResearchEvidence, type SymbolCoverage, type Trial } from './PaperResearchEvidence';
+import { PaperResearchEvidence, TrialFactorResults, type SymbolCoverage, type Trial } from './PaperResearchEvidence';
 import { ClassicEditor, ClassicEvidence, ClassicSelection, defaultRecipe, type ClassicRecipe, type ClassicRecord, type Family, type Selection } from './ClassicStrategies';
 import { ForwardPnl, type ObservedPnl } from './ForwardPnl';
 import { WalkForward } from './WalkForward';
@@ -816,7 +816,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                     </small>
                   </header>
                   <nav className="qh-tabs" aria-label="回测分析维度">
-                    {['总览', '风险暴露', '收益归因', ...(detail.history.comparison ? ['同数据对照'] : []), ...(classic ? ['组合与交易'] : []), ...(canReplay ? ['参数实验','滚动验证'] : []), '研究依据'].map(view=>
+                    {['总览', '因子表现', '风险暴露', '收益归因', ...(detail.history.comparison ? ['同数据对照'] : []), ...(classic ? ['组合与交易'] : []), ...(canReplay ? ['参数实验','滚动验证'] : []), '研究依据'].map(view=>
                       <button key={view} aria-pressed={view===analysisView} onClick={()=>setAnalysisView(view)}>{view}</button>)}
                   </nav>
                   {(analysisView === '总览' || analysisView === '收益归因') && <PerformanceLedger key={active.id}
@@ -827,6 +827,8 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                   {analysisView==='滚动验证' && classic && <WalkForward key={active.id} version={active.id} recipe={classic}/>}
                   {analysisView==='参数实验' && classic && <ParameterGrid key={active.id} version={active.id} recipe={classic}
                     capital={spec.capital} onResult={onAnalysisResult ?? onExperiment}/>}
+                  {analysisView==='因子表现' && <><TrialFactorResults trials={detail.history.developmentTrials??[]}/>
+                    {onFactors && <button className="qt-range-action" onClick={()=>onFactors(active.id)}>查阅此版本使用的因子定义与证据 ↗</button>}</>}
                   {analysisView==='风险暴露' && <LedgerFactorRisk version={active.id} source="HISTORY" />}
                   {analysisView==='收益归因' && <>
                     <ReturnAttribution key={'comparison-' + active.id} version={active} onCompare={onCompare}/>

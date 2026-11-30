@@ -41,7 +41,7 @@ const sections: { pane: Pane; label: string; children: [Pane, string][] }[] = [
   { pane: 'paper', label: '模拟执行', children: [] },
   { pane: 'learning', label: '学习与成果', children: [['learning', '量化学习'], ['studies', '自主研究成果']] },
 ];
-const studyViews: Record<string,string> = {walk:'滚动验证',grid:'参数实验',risk:'风险暴露',analysis:'收益归因',research:'总览',comparison:'同数据对照',portfolio:'组合与交易',evidence:'研究依据'};
+const studyViews: Record<string,string> = {factorStats:'因子表现',walk:'滚动验证',grid:'参数实验',risk:'风险暴露',analysis:'收益归因',research:'总览',comparison:'同数据对照',portfolio:'组合与交易',evidence:'研究依据'};
 type Toast = (message: string, type?: 'success' | 'error' | 'info') => void;
 const statusText: Record<string, string> = { EMPTY: '等待数据', QUALITY_PENDING: '等待质量门禁', BLOCKED: '质量阻断', READY: '质量通过', QUEUED: '排队中', RUNNING: '计算中', SUCCEEDED: '已完成', FAILED: '失败' };
 
@@ -336,6 +336,10 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     const url = new URL(window.location.href);
     for (const key of [...Object.keys(studyViews),'account']) {
       url.searchParams.delete(key);
+    }
+    if (pane!=='portfolioRisk') {
+      url.searchParams.delete('riskAccount');
+      url.searchParams.delete('riskDay');
     }
     if (pane==='instrument' && symbol) {
       url.searchParams.set('symbol',symbol);
