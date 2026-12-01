@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .. import pricing_attribution, factor_library
+from .. import pricing_attribution, factor_library, cross_section_pricing
 from ..financial_statistics import daily_sample
 from ..portfolio_statistics import TRADING_YEAR
 from ..research_panel import PanelQuery, build_panel, stock_key
@@ -78,7 +78,7 @@ def analyze(lab, query, now):
         raise ValueError("截止日不能晚于今天")
     # Extra history allows opening holdings in new accounts to use earlier security-level estimates.
     warmup = max(query.end-timedelta(days=366), query.start-timedelta(days=2*query.window+20)
-                 if query.account else query.start-timedelta(days=8))
+                 if not query.asset else query.start-timedelta(days=8))
     spec = PanelQuery(start=warmup, end=query.end, market=query.market, universe=query.universe,
                       poolDay=query.poolDay, benchmark=query.benchmark)
     panel = build_panel(lab.path.parent, lab.index_store, spec, now)
@@ -98,4 +98,5 @@ def analyze(lab, query, now):
             name = asset_name(query.asset, panel.fundamentals.valuations)
         study = pricing_attribution.study(curve, sample, first, rf, query.window, holdings, panel.returns)
     return dict(start=first, end=str(query.end), name=name, factors=factor_library.catalog(),
-                factorVersion=factor_library.VERSION, rows=rows, study=study)
+                factorVersion=factor_library.VERSION, rows=rows, study=study,
+                crossSection=cross_section_pricing.study(panel, curve, query, rf) if study is None else None)
