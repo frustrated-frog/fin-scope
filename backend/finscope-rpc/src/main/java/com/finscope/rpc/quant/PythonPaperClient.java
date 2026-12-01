@@ -103,6 +103,10 @@ public class PythonPaperClient {
         return call("/portfolio-allocation", request);
     }
 
+    public JsonNode financialResearch(JsonNode request) {
+        return call("/financial-research", request);
+    }
+
     public JsonNode financialStatistics(JsonNode request) {
         return call("/financial-statistics", request);
     }
@@ -258,6 +262,10 @@ public class PythonPaperClient {
             }
             if (suffix.startsWith("/learning/") && "HTTP_404".equals(error.getErrorType())) {
                 throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "策略版本或学习记录不存在", error);
+            }
+            if ("/financial-research".equals(suffix) && "HTTP_422".equals(error.getErrorType())) {
+                throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID,
+                        "请选择有效的研究股票池、基准、指标和事件窗口", error);
             }
             if ("/portfolio-allocation".equals(suffix) && "HTTP_422".equals(error.getErrorType())) {
                 throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID,

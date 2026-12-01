@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import closing, contextmanager
+import json
 import sqlite3
 from math import isfinite
 from pathlib import Path
@@ -237,6 +238,32 @@ class SnapshotStore:
                 (DataCapability.DAILY_BARS.value, symbol_key, as_of, max(1, min(limit, 5000))),
             ).fetchall()
         return [DailyBar.model_validate_json(row[0]) for row in reversed(rows)]
+
+    def research_prices(self, symbols: set[str], first: str, last: str) -> dict:
+        """Read a bounded date range for the requested universe in one SQLite snapshot."""
+        prices = {}
+        keys = sorted(symbols)
+        with self._connect() as connection:
+            connection.execute("BEGIN")
+            for offset in range(0, len(keys), 400):
+                batch = keys[offset:offset + 400]
+                slots = ",".join("?" for _ in batch)
+                rows = connection.execute(
+                    f"SELECT symbol_key,payload_json FROM market_data_snapshot WHERE capability=? AND symbol_key IN ({slots})",
+                    [DataCapability.DAILY_BARS.value, *batch],
+                )
+                for key, raw in rows:
+                    history = {}
+                    for bar in json.loads(raw)["data"]:
+                        day = bar["trade_date"]
+                        if not first <= day <= last:
+                            continue
+                        if day in history or not bar.get("is_complete"):
+                            history[day] = None
+                            continue
+                        history[day] = (bar.get("open"), bar.get("close"), bar.get("adjustment"), bar.get("volume"))
+                    prices[key] = history
+        return prices
 
     def load_daily_bar_panel(
         self,

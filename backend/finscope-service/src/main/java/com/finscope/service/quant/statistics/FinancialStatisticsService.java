@@ -7,6 +7,7 @@ import com.finscope.common.enums.marketpulse.MarketStage;
 import com.finscope.common.exception.BusinessException;
 import com.finscope.common.exception.ErrorCode;
 import com.finscope.dao.marketpulse.MarketPulseRepository;
+import com.finscope.domain.quant.statistics.FinancialPanelInput;
 import com.finscope.domain.quant.statistics.FinancialStatisticsInput;
 import com.finscope.rpc.quant.PythonPaperClient;
 import org.springframework.stereotype.Service;
@@ -28,6 +29,22 @@ public class FinancialStatisticsService {
     private MarketPulseRepository pulse;
     @Resource
     private ObjectMapper json;
+
+    public JsonNode research(FinancialPanelInput input) {
+        if (input.start() == null || input.end() == null || input.end().isBefore(input.start())
+                || input.end().isAfter(input.start().plusDays(366))
+                || input.end().isAfter(LocalDate.now(ZoneId.of("Asia/Shanghai")))
+                || (input.poolDay() != null && input.poolDay().isAfter(input.end()))) {
+            throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID, "请检查研究日期与固定股票池日期");
+        }
+        ObjectNode request = json.valueToTree(input);
+        request.put("start", input.start().toString());
+        request.put("end", input.end().toString());
+        if (input.poolDay() != null) {
+            request.put("poolDay", input.poolDay().toString());
+        }
+        return paper.financialResearch(request);
+    }
 
     public ObjectNode analyze(FinancialStatisticsInput input) {
         if (input.asset() == null || input.peer() == null || !SYMBOL.matcher(input.asset()).matches()
