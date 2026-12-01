@@ -13,6 +13,7 @@ from .actions import apply_entitlements
 from .desk_replay import StudyQuery
 from .order_execution import Algorithm, equity, match_child, scheduled_quantity, shares, volume_profile
 from .engine import INTERVAL, money, new_book, sellable_shares
+from . import strategy_ledger as sleeves
 from . import portfolio_factor_model as factors
 from .managed_decision import check_purchase, decide
 
@@ -111,7 +112,14 @@ def record_fill(state, order, event, at):
         }
     portions = distribute(event["quantity"], demand)
     fees = distribute(round(100 * event["fee"]), portions)
+    gross = sleeves.split_amount(event["quantity"] * event["price"], portions)
     for version, quantity in portions.items():
+        if "sleeves" in state:
+            sleeves.trade(state, version, c, owners.get(version, 0), quantity if buying else -quantity,
+                          gross.get(version, 0), fees.get(version, 0)/100)
+            anchor = order.get("referencePrice", event["price"])
+            row = state["sleeves"][version]
+            row["execution"] = money(row["execution"] + quantity * (anchor-event["price"]) * (1 if buying else -1))
         owners[version] = owners.get(version, 0) + (quantity if buying else -quantity)
         state["sourceFees"][version] = (
             money(state["sourceFees"][version] + fees[version] / 100)
@@ -185,11 +193,14 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
     for c, row in sorted(state["targets"].items()):
         owners = state["owners"].setdefault(c, {})
         desired = distribute(row["shares"], contributions[c] or owners)
+        before = dict(owners)
         state["targets"][c]["internalShares"] = (
             reconcile_ownership(owners, desired)
             if q.fraction and not rows[c]["stale"]
             else 0
         )
+        if state["targets"][c]["internalShares"] and "sleeves" in state:
+            sleeves.cross(state, c, before, rows[c]["price"], at)
         delta = row["shares"] - rows[c]["shares"]
         if delta:
             profile, samples = (volume_profile(volumes.get(c, {}), CLOCKS, day, 0, spec.slots)
@@ -243,12 +254,21 @@ def advance(state, spec, at, bars, *, close_inputs=None):
     if state["last"] and at <= state["last"]:
         return []
     book, day, clock = state["book"], at[:10], at[11:16]
+    sleeves.open_ledger(state, spec.budgets())
+    if day != (state.get("last") or "")[:10]:
+        state["capitalEvents"] = []
     end = datetime.fromisoformat(at)
     opening_marks = {**state["marks"], **{c: b.open for c, b in bars.items()}}
     for c, b in bars.items():
         if b.actions:
             before = shares(book, c)
+            claims = book.get("dividendReceivable", 0)
             apply_entitlements(book, c, b.actions)
+            increase = money(book.get("dividendReceivable", 0) - claims)
+            for k, amount in sleeves.split_amount(increase, state["owners"].get(c, {})).items():
+                r = state["sleeves"][k]
+                r["receivable"] = money(r["receivable"] + amount)
+                r["realized"] = money(r["realized"] + amount)
             change = shares(book, c) - before
             owners = state["owners"].get(c, {})
             for k, v in distribute(change, owners).items():

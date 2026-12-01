@@ -16,6 +16,7 @@ from . import classic_universe, desk_replay, portfolio_evaluation as ev, portfol
 from .engine import INTERVAL, SHANGHAI, money
 from .managed_engine import PortfolioSpec, advance, initial, make_plan
 from .managed_decision import decide
+from . import strategy_ledger as sleeves
 from . import portfolio_factor_model as factors
 
 log = logging.getLogger(__name__)
@@ -69,6 +70,7 @@ def snapshot(state, spec):
         lastOrders=state.get("lastOrders", []),
         trades=state["latestFills"],
         sourceFees=state["sourceFees"],
+        capitalLedger=sleeves.close_summary(state),
         risk=state.get("risk"),
         memberIntents={v: {k: val for k, val in mem["intent"].items() if k in ("at", "expires", "reason")}
                        for v, mem in state.get("memberMemory", {}).items() if mem.get("intent")},
@@ -117,6 +119,7 @@ def close_point(state, spec, inputs):
     return dict(
         day=day,
         decisionReady=context is not None,
+        capitalLedger=sleeves.close_summary(state),
         decisionInput=context,
         closingWeights={
             c: desk_replay.shares(book, c) * state["marks"][c] / book["equity"]
