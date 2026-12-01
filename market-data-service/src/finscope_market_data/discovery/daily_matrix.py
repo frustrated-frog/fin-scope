@@ -41,10 +41,12 @@ def _slice(path: Path, revision: int):
     close = datetime.combine(date.fromisoformat(path.stem), time(15), ZONE)
     available = max(local(datetime.fromisoformat(report["retrieved_at"])), close)
     rows = {}
+    industry_names = {s["name"] for s in report.get("sectors", []) if s.get("category") == "INDUSTRY"}
     for item in report["candidates"]:
         code = item["code"]
         factors = item.get("factors") or {}
-        rows[code] = dict(code=code, name=item.get("name"), price=number(item.get("price")),
+        confirmed = industry_names.intersection(item.get("sector_names") or [])
+        rows[code] = dict(technicalDay=path.stem, industry=next(iter(confirmed)) if len(confirmed) == 1 else None, code=code, name=item.get("name"), price=number(item.get("price")),
                           sectors=item.get("sector_names") or [],
                           values={key: number(factors.get(key)) for key, _, _ in FEATURES})
     return dict(day=path.stem, availableAt=available.isoformat(), version=report.get("policy_version"),

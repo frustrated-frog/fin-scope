@@ -64,3 +64,34 @@ def test_fixed_unpublished_pool_and_market_filter(sample):
     single = analyze(root, prices, PanelQuery(**args, poolDay="2026-11-16", market="SH"), now)
     assert single["stocks"] == 1 and single["events"]["eligible"] == 1
     assert all(cell["rho"] is None for row in single["correlations"] for cell in row)
+
+
+def test_dated_valuation_financial_revisions_and_reaction_sessions(sample):
+    from finscope_market_data.research_archive import DB_NAME, save
+    from finscope_market_data.research_fundamentals import FinancialHistory
+    root, prices, args = sample
+    db = root / DB_NAME
+    names = ["600001", "000002", "000003"]
+    rows = [(code, "样本" + code, 1000., 10. + i, 1.) for i, code in enumerate(names)]
+    for day in prices.dates:
+        save(db, "valuation", day, rows, day + "T20:00:00")
+    save(db, "valuation", prices.dates[-1], [], "2026-12-01T12:00:00")
+    release = ("600001", "行业样本", "2026-11-18", "2026-11-18", .05, .12, .02)
+    save(db, "filing", "2026-09-30", [release], "2026-11-19T12:00:00")
+    revised = (*release[:3], "2026-11-23", .03, .11, -.02)
+    save(db, "filing", "2026-09-30", [revised], "2026-11-24T12:00:00")
+    save(db, "filing", "2026-09-30", [release], "2026-11-25T12:00:00")
+    hist = FinancialHistory(root, args["start"], args["end"])
+    assert hist.report("600001", "2026-11-18T15:00:00") is None
+    assert hist.report("600001", "2026-11-23T09:30:00")["roe"] == .05
+    assert hist.report("600001", "2026-11-24T09:30:00")["roe"] == .03
+    assert len(hist.versions) == 2
+    query = PanelQuery(**args, universe="VALUATION", horizon=5, feature="pe", event="EARNINGS", earnings="GROWTH")
+    result = analyze(root, prices, query, datetime(2026, 11, 24, 16))
+    assert result["series"][0]["eligible"] == 0 and result["series"][1]["eligible"] == 3
+    assert len(result["crossSection"]["rows"]) == 3
+    assert result["groups"][0]["mean"] == pytest.approx(1.01 ** 5 - 1)
+    assert result["groups"][2]["n"] == 0
+    assert result["factorStudy"]["comparisons"]["INDUSTRY"][5][0]["n"] == 0
+    assert [(e["day"], e["profit"]) for e in result["events"]["observations"]] == [("2026-11-19", .02)]
+    assert all(x["mean"] is None for x in result["factorStudy"]["comparisons"]["POOL"][20])

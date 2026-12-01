@@ -1,0 +1,116 @@
+"""Atomic historical stock partitions. A completed import is reusable by every research query."""
+import argparse
+import asyncio
+from contextlib import closing
+from datetime import date, datetime, timedelta
+import logging
+from pathlib import Path
+import sqlite3
+
+from .discovery.daily_matrix import ZONE
+from .forecast.trading_calendar import previous_session
+from .providers.http import ProviderHttpClient
+from .providers.research_history import partition
+
+DB_NAME = "financial-research.db"
+LOG = logging.getLogger(__name__)
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS partition_log(kind TEXT, day TEXT, fetched TEXT NOT NULL, n INTEGER,
+ PRIMARY KEY(kind,day));
+CREATE TABLE IF NOT EXISTS valuation(day TEXT, code TEXT, name TEXT, cap REAL, pe REAL, pb REAL,
+ PRIMARY KEY(day,code));
+CREATE TABLE IF NOT EXISTS filing(period TEXT, code TEXT, name TEXT, announced TEXT, revision TEXT,
+ effective TEXT, roe REAL, revenue REAL, profit REAL, PRIMARY KEY(period,code,effective));
+CREATE INDEX IF NOT EXISTS filing_effective ON filing(effective);
+"""
+
+
+def save(path, kind, day, rows, fetched):
+    with closing(sqlite3.connect(path, timeout=20)) as db, db:
+        db.executescript(SCHEMA)
+        db.execute("BEGIN IMMEDIATE")
+        if kind == "valuation":
+            # Retain the first complete vintage for each historical market close.
+            if db.execute("SELECT 1 FROM partition_log WHERE kind=? AND day=?", (kind, day)).fetchone():
+                return
+            db.executemany("INSERT INTO valuation VALUES(?,?,?,?,?,?)", ((day, *r) for r in rows))
+        else:
+            previous = {r[0]: r[1:] for r in db.execute("""SELECT code,name,announced,revision,roe,revenue,profit,effective
+                FROM filing WHERE period=? AND effective=(SELECT max(b.effective) FROM filing b
+                WHERE b.period=filing.period AND b.code=filing.code)""", (day,))}
+            for code, name, notice, revision, roe, revenue, profit in rows:
+                value = (name, notice, revision, roe, revenue, profit)
+                prior = previous.get(code)
+                if prior and (prior[:-1] == value or revision < prior[2]):
+                    continue
+                effective = revision + "T23:59:59"  # provider supplies dates only
+                if prior and (revision == prior[2] or effective <= prior[-1]):
+                    effective = max(effective, fetched)
+                db.execute("INSERT INTO filing VALUES(?,?,?,?,?,?,?,?,?)",
+                           (day, code, name, notice, revision, effective, roe, revenue, profit))
+        db.execute("INSERT OR REPLACE INTO partition_log VALUES(?,?,?,?)", (kind, day, fetched, len(rows)))
+
+
+def quarter_ends(end):
+    return sorted([date(y, m, d) for y in (end.year - 1, end.year) for m, d in
+                   ((3, 31), (6, 30), (9, 30), (12, 31)) if date(y, m, d) < end], reverse=True)[:5]
+
+
+async def sync(root, start, end):
+    path = root / DB_NAME
+    root.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript(SCHEMA)
+        done = {(k, d): f for k, d, f in db.execute("SELECT kind,day,fetched FROM partition_log")}
+    now = datetime.now(ZONE).replace(tzinfo=None)
+    sessions = []
+    day = previous_session(end + timedelta(days=1))
+    while day and day >= start:
+        sessions.append(day)
+        day = previous_session(day)
+    work = [("filing", d) for d in quarter_ends(end)] + [("valuation", d) for d in sessions]
+    http = ProviderHttpClient(timeout_seconds=15, minimum_interval_seconds=.12)
+    failures = []
+    try:
+        for kind, as_of in work:
+            last = done.get((kind, str(as_of)))
+            if last and (kind == "valuation" or last[:10] >= str(now.date())):
+                continue
+            try:
+                rows = await partition(http, kind, as_of)
+                await asyncio.to_thread(save, path, kind, str(as_of), rows, datetime.now(ZONE).replace(tzinfo=None).isoformat())
+            except (ValueError, KeyError, OSError, RuntimeError, sqlite3.Error) as exc:
+                LOG.warning("Historical %s %s unavailable: %s", kind, as_of, str(exc)[:140])
+                failures.append((kind, as_of))
+    finally:
+        await http.aclose()
+    return failures
+
+
+async def maintain(root, stop):
+    delay = 60
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=delay)
+            return
+        except asyncio.TimeoutError:
+            pass
+        now = datetime.now(ZONE)
+        end = now.date() if now.hour >= 18 else now.date() - timedelta(days=1)
+        try:
+            failures = await sync(root, end - timedelta(days=91), end)
+            delay = 3600 if failures else 3 * 3600
+        except (OSError, RuntimeError, sqlite3.Error, ValueError) as exc:
+            LOG.warning("Research history import interrupted: %s", str(exc)[:140])
+            delay = 3600
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--start", type=date.fromisoformat, required=True)
+    parser.add_argument("--end", type=date.fromisoformat, required=True)
+    parser.add_argument("--data", type=Path, default=Path("data"))
+    args = parser.parse_args()
+    if args.end < args.start or args.end > datetime.now(ZONE).date():
+        parser.error("invalid date range")
+    raise SystemExit(bool(asyncio.run(sync(args.data, args.start, args.end))))

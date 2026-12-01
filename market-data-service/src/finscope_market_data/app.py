@@ -4,6 +4,7 @@ from finscope_market_data.forecast.joint_snapshot import JointSnapshotStore
 
 import asyncio
 import logging
+from .research_archive import maintain as maintain_research_archive
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from typing import Any, Literal
@@ -233,6 +234,7 @@ def create_app(
                 )
             )
         capture_stop = asyncio.Event()
+        research_task = asyncio.create_task(maintain_research_archive(config.data_dir, capture_stop))
         dataset_task = asyncio.create_task(paper.datasets.run(capture_stop))
         coding_task = asyncio.create_task(paper.jobs.run(capture_stop))
         paper_task = asyncio.create_task(paper.run(capture_stop))
@@ -251,6 +253,8 @@ def create_app(
             yield
         finally:
             capture_stop.set()
+            research_task.cancel()
+            await asyncio.gather(research_task, return_exceptions=True)
             await dataset_task
             await coding_task
             await paper_task

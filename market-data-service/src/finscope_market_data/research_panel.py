@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .discovery import daily_matrix
+from .research_fundamentals import FinancialHistory
 from .forecast.trading_calendar import consecutive_observed_sessions
 
 
@@ -16,19 +17,26 @@ class PanelQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
     start: date
     end: date
+    universe: Literal["DISCOVERY", "VALUATION"] = "DISCOVERY"
+    ranking: Literal["POOL", "INDUSTRY"] = "POOL"
+    horizon: Literal[1, 5, 20] = 1
+    earnings: Literal["ALL", "GROWTH", "DECLINE"] = "ALL"
+    snapshotDay: date | None = None
     poolDay: date | None = None  # Omit for historical, changing membership.
     market: Literal["ALL", "SH", "SZ"] = "ALL"
     benchmark: Literal["SH:000300", "SH:000001", "SZ:399006"] = "SH:000300"
     feature: Literal["return_1", "momentum_5", "relative_momentum_20", "momentum_60",
-                     "volatility_20", "drawdown_60", "amount_ratio_20"] = "relative_momentum_20"
+                     "volatility_20", "drawdown_60", "amount_ratio_20", "cap", "pe", "pb", "roe", "revenue"] = "relative_momentum_20"
     window: Literal[5, 10, 20] = 10
-    event: Literal["LIMIT_UP", "BROKEN_LIMIT"] = "LIMIT_UP"
+    event: Literal["LIMIT_UP", "BROKEN_LIMIT", "EARNINGS"] = "LIMIT_UP"
     radius: Literal[1, 3, 5] = 3
 
     @model_validator(mode="after")
     def valid_period(self):
         if self.end < self.start or (self.end - self.start).days > 366 or (self.poolDay and self.poolDay > self.end):
             raise ValueError("请选择一年以内的日期区间，固定股票池日期不能晚于截止日")
+        if self.snapshotDay and not self.start <= self.snapshotDay <= self.end:
+            raise ValueError("截面日必须位于研究区间内")
         return self
 
 
@@ -56,6 +64,7 @@ class ResearchPanel:
     aligned: dict
     benchmark: str
     cutoff: datetime
+    fundamentals: FinancialHistory
 
 
 @lru_cache(maxsize=1)
@@ -71,14 +80,18 @@ def build_panel(root, store, request, now):
     cutoff = min(now, datetime.combine(request.end, time.max, daily_matrix.ZONE))
     start, end = request.start.isoformat(), request.end.isoformat()
     fixed = request.poolDay.isoformat() if request.poolDay else None
+    history = FinancialHistory(root, min(fixed or start, start), end)
+    discovery_fixed = fixed if request.universe == "DISCOVERY" else None
     archives = []
-    for sample in daily_matrix.slices(root / "discovery-research", fixed or "", fixed or end, cutoff):
+    for sample in daily_matrix.slices(root / "discovery-research", discovery_fixed or "", discovery_fixed or end, cutoff):
         rows = {}
         for row in sample["rows"]:
             key = stock_key(row["code"])
             if key and (request.market == "ALL" or key.startswith(request.market + ":")):
                 rows[key] = row
         archives.append((datetime.fromisoformat(sample["availableAt"]), sample["day"], rows))
+    if request.universe == "VALUATION":
+        archives = list(history.market_slices(archives, request))
     # Backfilled older archives must never displace a newer known trade-date slice.
     usable = []
     for item in sorted(archives, key=lambda entry: (entry[0], entry[1])):
@@ -119,4 +132,4 @@ def build_panel(root, store, request, now):
         pos = bisect_right(published, opening) - 1
         if pos >= 0:
             memberships[day] = usable[pos]
-    return ResearchPanel(dates, memberships, usable, returns, intraday, aligned, request.benchmark, cutoff)
+    return ResearchPanel(dates, memberships, usable, returns, intraday, aligned, request.benchmark, cutoff, history)
