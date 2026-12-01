@@ -222,6 +222,8 @@ def list_saved(lab):
 
 def save(lab, spec, now):
     data = spec.model_dump()
+    if spec.capitalPolicy is None:
+        data.pop("capitalPolicy")
     if not spec.policy.industryCaps:
         data["policy"].pop("industryCaps")
     if spec.policy.riskModel == "SHRINK_V1":
@@ -287,8 +289,10 @@ def read(lab, pid):
             for t in run["snapshot"]["trades"]
         )
         # Kept for clients which display the separate comparison accounts.
+        ids = list(spec.budgets())
+        slots = ",".join("?" for _ in ids)
         members = {str(r["id"]): r["lifecycle"] for r in db.execute(
-            "SELECT id,lifecycle FROM paper_account WHERE id IN (?,?)", (spec.policy.version, spec.policy.second))}
+            f"SELECT id,lifecycle FROM paper_account WHERE id IN ({slots})", ids)}
         return dict(
             memberState={v: members.get(v, "UNDEPLOYED") for v in spec.budgets()},
             id=pid,

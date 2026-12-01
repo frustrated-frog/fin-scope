@@ -13,7 +13,7 @@ from .actions import apply_entitlements
 from .desk_replay import StudyQuery
 from .order_execution import Algorithm, equity, match_child, scheduled_quantity, shares, volume_profile
 from .engine import INTERVAL, money, new_book, sellable_shares
-from . import strategy_ledger as sleeves
+from . import strategy_ledger as sleeves, strategy_capital
 from . import portfolio_factor_model as factors
 from .managed_decision import check_purchase, decide
 
@@ -28,6 +28,7 @@ class PortfolioSpec(BaseModel):
     policy: StudyQuery
     execution: Algorithm = "Immediate"
     slots: int = Field(default=6, ge=1, le=48)
+    capitalPolicy: strategy_capital.CapitalMandate | None = None
     continuous: bool = False
     riskAversion: float = Field(default=1, ge=0, le=20)
     noTradeBand: float = Field(default=0.005, ge=0, le=0.1)
@@ -39,9 +40,17 @@ class PortfolioSpec(BaseModel):
             raise ValueError("组合须选择不同的策略版本")
         if self.policy.date or self.policy.compareDate:
             raise ValueError("组合账户按交易日滚动，不能锁定情景日期")
+        if self.capitalPolicy:
+            keys = set(self.budgets())
+            if str(self.policy.version) not in keys or (self.policy.second and str(self.policy.second) not in keys):
+                raise ValueError("策略预算必须包含选定的策略成员")
+            if (self.capitalPolicy.capacities.keys() | self.capitalPolicy.riskBudgets.keys()) - keys:
+                raise ValueError("容量和风险预算只能指定组合成员")
         return self
 
     def budgets(self):
+        if self.capitalPolicy and self.capitalPolicy.members:
+            return self.capitalPolicy.members
         p = self.policy
         if p.second is None:
             return {str(p.version): 1.0}
@@ -147,8 +156,11 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
     q, book = spec.policy, state["book"]
     day = at[:10]
     state["risk"] = None
+    if spec.capitalPolicy and set(spec.budgets()) <= state["signals"].keys():
+        strategy_capital.close_allocation(state, spec, at, volumes)
     raw, contributions = defaultdict(float), defaultdict(dict)
-    for version, budget in spec.budgets().items():
+    for version in spec.budgets():
+        budget = state.get("capitalWeights", spec.budgets())[version]
         if version not in state["signals"]:
             return "等待成员策略产生首个有效目标"
         for c, w in state["signals"][version].items():
@@ -159,6 +171,7 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
     nav = equity(book, state["marks"])
     sectors = ev.sectors_as_of(path, day, codes | pool)
     cov, tilt, model = factors.fit(codes, pool, sectors, closes, actions, day, q, path, store)
+    strategy_capital.look_through(state, cov, nav)
     trade_day = next_session(datetime.fromisoformat(at).date())
     rows = {
         c: dict(
@@ -228,6 +241,8 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
                     planAt=at,
                 )
             )
+    if "sleeves" in state:
+        sleeves.fund_purchases(state, at)
     if state["orders"]:
         state["lastOrders"] = []
     state["planAt"] = at
@@ -254,7 +269,10 @@ def advance(state, spec, at, bars, *, close_inputs=None):
     if state["last"] and at <= state["last"]:
         return []
     book, day, clock = state["book"], at[:10], at[11:16]
-    sleeves.open_ledger(state, spec.budgets())
+    budgets = spec.budgets()
+    if spec.capitalPolicy:
+        budgets = {k: w*(1-spec.capitalPolicy.reserve) for k,w in budgets.items()} | {"reserve":spec.capitalPolicy.reserve}
+    sleeves.open_ledger(state, budgets)
     if day != (state.get("last") or "")[:10]:
         state["capitalEvents"] = []
     end = datetime.fromisoformat(at)
@@ -343,6 +361,8 @@ def advance(state, spec, at, bars, *, close_inputs=None):
             if close_inputs
             else "缺少同步收盘输入"
         )
+    if fills:
+        sleeves.fund_purchases(state, at)
     book["equity"] = equity(book, state["marks"])
     state["latestFills"] = (state["latestFills"] + fills)[-24:]
     return fills

@@ -23,3 +23,32 @@ def test_transfer_at_nav_preserves_performance_and_reconciles_cash():
     assert row["nav"] == pytest.approx(before["nav"])
     assert row["realized"] == row["unrealized"] == 497.5
     assert sum(r["equity"] for r in ledger.close_summary(state)["rows"].values()) == 100995.
+
+
+@pytest.mark.parametrize("method", ["FIXED", "EQUAL", "MIN_VARIANCE", "RISK_PARITY", "UTILITY", "DYNAMIC_BUDGET", "CAPACITY"])
+def test_capital_policy_respects_cycle_capacity_and_conserves_units(method):
+    from finscope_market_data.paper.strategy_capital import close_allocation, look_through
+    from finscope_market_data.paper.portfolio_evaluation import SLOTS
+    from finscope_market_data.forecast.trading_calendar import next_session
+    from datetime import date
+    policy = spec(capitalPolicy=dict(method=method, cycle="MONTHLY", window=5, reserve=.1, capacities={"1": 30000}))
+    state = initial(policy)
+    ledger.open_ledger(state, {"1": .45, "2": .45, "reserve": .1})
+    state["signals"] = {"1":{"A":.5}, "2":{"B":.5}}
+    state["marks"] = {"A":10., "B":20.}
+    volumes = {c: {"2026-11-02":[50000]*len(SLOTS)} for c in "AB"}
+    state["owners"] = {"A":{"1":100},"B":{"2":100}}
+    day = date(2026,11,2)
+    for i in range(10):
+        state["marks"]["A"] += (-1)**i*.3+.1
+        state["marks"]["B"] += (i%3-1)*.4
+        close_allocation(state, policy, str(day)+"T15:00", volumes)
+        look_through(state, {"A":{"A":.0003,"B":.0001},"B":{"A":.0001,"B":.0005}}, 100000)
+        day = next_session(day)
+    weights = state["capitalWeights"]
+    assert state["capitalAt"] < str(day)
+    assert weights["1"] <= .3001 and sum(weights.values()) == pytest.approx(1)
+    event = state["capitalDecision"]
+    assert not event["updated"] and sum(event["risk"]) == pytest.approx(1)
+    assert sum(event["stockRisk"]) == pytest.approx(1)
+    assert sum(row["flow"] for row in state["sleeves"].values()) == pytest.approx(100000)

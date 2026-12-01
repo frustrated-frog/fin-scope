@@ -67,7 +67,7 @@ def cross(state, code, before, price, at):
 
 
 def transfer(state, donor, recipient, amount, at):
-    amount = money(min(amount, state["sleeves"][donor]["cash"]))
+    amount = money(min(amount, state["sleeves"][donor]["cash"], valuation(state, donor)["equity"]))
     if amount <= 0:
         return 0.
     for k, flow in ((donor, -amount), (recipient, amount)):
@@ -79,6 +79,14 @@ def transfer(state, donor, recipient, amount, at):
                    cash=money(row["cash"] + flow), flow=money(row["flow"] + flow))
     state.setdefault("capitalEvents", []).append(dict(at=at, kind="TRANSFER", source=donor, target=recipient, amount=amount))
     return amount
+
+
+def fund_purchases(state, at):
+    for key, row in state["sleeves"].items():
+        if row["cash"] < -.005:
+            for donor in sorted(state["sleeves"]):
+                if donor != key and row["cash"] < -.005:
+                    transfer(state, donor, key, -row["cash"], at)
 
 
 def settle_budgets(state, at):
