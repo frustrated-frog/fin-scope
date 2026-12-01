@@ -65,6 +65,10 @@ interface EventItem {
   day: string;
   name: string | null;
   code: string;
+  industry?: string | null;
+  regime?: string | null;
+  modelAR?: number[] | null;
+  marketFit?: { alpha: number; beta: number; samples: number } | null;
   ar: number[];
   car: number;
   notice?: string;
@@ -268,16 +272,49 @@ function SampleStatistics({
 }
 
 function EventAnalysis({ result, query }: { result: Result; query: ResearchQuery }) {
-  const { covered, eligible, observations, curve } = result.events;
+  const { covered, eligible } = result.events;
+  const [model, setModel] = useState('ADJUSTED');
+  const [industry, setIndustry] = useState('');
+  const [regime, setRegime] = useState('');
+  const observations = result.events.observations.flatMap(row => {
+    if ((industry && row.industry !== industry) || (regime && row.regime !== regime)) {
+      return [];
+    }
+    const ar = model === 'MODEL' ? row.modelAR : row.ar;
+    return ar ? [{...row, ar, car:ar.reduce((a,b)=>a+b,0)}] : [];
+  });
+  let sum = 0;
+  const curve = !model || (model === 'ADJUSTED' && !industry && !regime) ? result.events.curve :
+    (observations[0]?.ar ?? []).map((_,i) => {
+      const aar = observations.reduce((total,r)=>total+r.ar[i],0)/observations.length;
+      sum += aar;
+      return { offset:i-query.radius, aar, caar:sum };
+    });
   const [index, pick] = useState(query.radius);
   const [selected, select] = useState<EventItem>();
   const [page, turn] = useState(0);
   const size = 10;
   const dates = [...observations].reverse();
+  function filter(set: (v:string)=>void, value:string) {
+    set(value);
+    select(undefined);
+    turn(0);
+    pick(query.radius);
+  }
   const cumulative = selected?.ar.map((_, i, arr) => arr.slice(0, i + 1).reduce((a, b) => a + b, 0));
   const offset = (i: number) => (i > 0 ? 'T+' + i : i < 0 ? 'T' + i : 'T0');
   return (
     <>
+      <div className="pf-controls">
+        <label>正常收益模型<select value={model} onChange={e=>filter(setModel,e.target.value)}>
+          <option value="ADJUSTED">市场调整法</option><option value="MODEL">市场回归模型</option>
+        </select></label>
+        <label>事件行业<select value={industry} onChange={e=>filter(setIndustry,e.target.value)}>
+          <option value="">全部行业</option>{[...new Set(result.events.observations.map(r=>r.industry).filter(Boolean))].sort().map(v=><option key={v} value={v!}>{v}</option>)}
+        </select></label>
+        <label>事件前市场状态<select value={regime} onChange={e=>filter(setRegime,e.target.value)}>
+          <option value="">全部状态</option><option>上涨</option><option>下跌</option></select></label>
+      </div>
       <KPIs
         items={[
           [query.event === 'EARNINGS' ? '有公告的反应日' : '事件归档日', covered.length + ' 天'],
@@ -325,7 +362,7 @@ function EventAnalysis({ result, query }: { result: Result; query: ResearchQuery
             {query.event === 'EARNINGS'
               ? '数据源只提供公告日期，T0 统一取公告后的首个交易日。增长与下降按当时已披露的归母净利润同比分类。'
               : 'T0 为事件发生日。'}
-            AR 等于个股收盘收益减同期基准收益，CAR 为窗口内 AR 之和。平均曲线在每个时点使用同一批完整事件。
+            {model === 'MODEL' ? '用事件窗口之前最多 60 个交易日估计截距和市场 Beta，至少需要 20 对收盘收益。AR 为个股收益减模型预期收益。' : 'AR 等于个股收盘收益减同期基准收益。'} 市场状态按事件前 20 日基准累计收益划分，CAR 为窗口内 AR 之和。平均曲线在每个时点使用同一批完整事件。
           </p>
         </Panel>
         <Panel
@@ -343,7 +380,7 @@ function EventAnalysis({ result, query }: { result: Result; query: ResearchQuery
           <progress max={Math.max(1, eligible)} value={observations.length} aria-label="完整事件窗口覆盖" />
           <p className="ds-note">
             排除 {count(eligible - observations.length)}{' '}
-            个窗口不完整的事件。仅统计交易日开盘前已在研究池中的股票。
+            个未满足当前筛选、估计样本或窗口要求的事件。仅统计交易日开盘前已在研究池中的股票。
           </p>
           <div className="fr-dates">
             {covered.map((day) => (

@@ -83,3 +83,17 @@ def test_replay_reconciles_the_entire_signal_capital_risk_execution_chain(tmp_pa
         assert sum(data["style"].values()) == pytest.approx(data["net"], abs=.01)
         sectors = sum(sum(r.values()) for r in data["industry"].values())
         assert sectors+data["industryBenchmark"]+data["industryResidual"]+data["industryUncovered"] == pytest.approx(data["net"],abs=.01)
+
+
+def test_event_beta_uses_only_observations_before_window_and_daily_backfill_checks_interior():
+    from types import SimpleNamespace
+    from datetime import date, timedelta
+    from finscope_market_data.market_event_study import fit_market_model
+    from finscope_market_data.research_price_coverage import required_days
+    days = [str(date(2026,9,1)+timedelta(days=i)) for i in range(75)]
+    market = {d:(i%7-3)*.001 for i,d in enumerate(days)}
+    stock = {d:(.002+1.8*x if d < days[-5] else 10.) for d,x in market.items()}
+    fit = fit_market_model(SimpleNamespace(returns={"M":market,"A":stock},benchmark="M"),"A",days[-5])
+    assert fit["alpha"] == pytest.approx(.002) and fit["beta"] == pytest.approx(1.8)
+    expected = required_days("2026-09-01","2026-12-01")
+    assert "2026-09-15" in expected and len([d for d in expected if d < "2026-09-01"]) == 60

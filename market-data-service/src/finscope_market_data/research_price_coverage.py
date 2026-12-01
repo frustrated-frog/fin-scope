@@ -1,6 +1,7 @@
 """Fill gaps in daily prices using the union of dated research memberships, including former members."""
 import asyncio
 from contextlib import closing
+from functools import lru_cache
 from datetime import date, datetime, timedelta
 import logging
 import sqlite3
@@ -13,6 +14,23 @@ from .risk_factors import SHANGHAI
 
 LOG = logging.getLogger(__name__)
 HISTORY_DAYS = 183
+
+
+@lru_cache(maxsize=1024)
+def required_days(first, last):
+    day = date.fromisoformat(last)
+    start = date.fromisoformat(first)
+    required = set()
+    while day and day >= start:
+        required.add(str(day))
+        day = previous_session(day)
+    # Sixty prior closes allow a 60-session feature on the first member day.
+    for _ in range(60):
+        if not day:
+            break
+        required.add(str(day))
+        day = previous_session(day)
+    return required
 
 
 def gaps(root, store, end, today, limit):
@@ -37,14 +55,7 @@ def gaps(root, store, end, today, limit):
         if present:
             bars = store.daily_history_as_of(symbol, last, 250)
             usable = {b.trade_date for b in bars if b.adjustment == "QFQ" and b.is_complete and b.volume > 0}
-            d = date.fromisoformat(last)
-            required = set()
-            for _ in range(21):
-                if not d:
-                    break
-                required.add(str(d))
-                d = previous_session(d)
-            if required <= usable and min(usable) <= first:
+            if required_days(first,last) <= usable:
                 continue
         candidates.append(code)
         if len(candidates) >= limit:

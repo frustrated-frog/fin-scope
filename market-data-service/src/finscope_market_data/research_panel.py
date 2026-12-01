@@ -68,6 +68,7 @@ class ResearchPanel:
     cutoff: datetime
     fundamentals: FinancialHistory
     features: HistoricalFeatures
+    eventPrices: dict | None = None
 
 
 @lru_cache(maxsize=1)
@@ -139,4 +140,4 @@ def build_panel(root, store, request, now):
                 continue
             memberships[day] = candidate
     return ResearchPanel(dates, memberships, usable, returns, intraday, aligned, request.benchmark, cutoff, history,
-                         HistoricalFeatures(keys, sessions, prices, history))
+                         HistoricalFeatures(keys, sessions, prices, history), prices)

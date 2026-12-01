@@ -2,10 +2,13 @@
 import json
 from datetime import date, datetime
 from statistics import fmean
+from functools import lru_cache
+import numpy as np
 
 from .discovery.daily_matrix import local
 from .forecast.trading_calendar import next_session
-from .research_panel import stock_key
+from .research_panel import stock_key, valid_bar
+from .forecast.trading_calendar import previous_session
 
 
 def market_events(directory, panel, kind, covered):
@@ -50,11 +53,43 @@ def earnings_events(panel, direction, covered):
                         notice=record["notice"], profit=profit)
 
 
+def fit_market_model(panel, key, start):
+    prices = getattr(panel, "eventPrices", None)
+    samples = []
+    if prices:
+        security, market = prices.get(key, {}), prices.get(panel.benchmark, {})
+        end = previous_session(date.fromisoformat(start))
+        for _ in range(60):
+            if not end:
+                break
+            prior = previous_session(end)
+            if not prior:
+                break
+            a, b, x, y = security.get(str(prior)), security.get(str(end)), market.get(str(prior)), market.get(str(end))
+            if valid_bar(a,False) and valid_bar(b,False) and valid_bar(x,True) and valid_bar(y,True) and x[2] == y[2]:
+                samples.append((b[1]/a[1]-1, y[1]/x[1]-1))
+            end = prior
+    else:
+        sec, market = panel.returns.get(key,{}), panel.returns.get(panel.benchmark,{})
+        samples = [(sec[d],market[d]) for d in sorted(market.keys() & sec.keys()) if d < start][-60:]
+    if len(samples) < 20:
+        return None
+    y, x = np.asarray(samples).T
+    if x.std() < 1e-10:
+        return None
+    beta, alpha = np.linalg.lstsq(np.column_stack([x,np.ones(len(x))]), y, rcond=None)[0]
+    return dict(alpha=float(alpha), beta=float(beta), samples=len(x))
+
+
 def analyze_events(directory, panel, kind, radius, earnings="ALL"):
     positions = {day: i for i, day in enumerate(panel.dates)}
     observations, covered = [], set()
     eligible = 0
     benchmark = panel.returns.get(panel.benchmark, {})
+    @lru_cache(maxsize=128)
+    def industries(prior):
+        history = getattr(panel, "fundamentals", None)
+        return history.industries(prior) if hasattr(history, "industries") else {}
     events = earnings_events(panel, earnings, covered) if kind == "EARNINGS" else market_events(directory, panel, kind, covered)
     for day, row in events:
         key = stock_key(row["code"])
@@ -69,9 +104,17 @@ def analyze_events(directory, panel, kind, radius, earnings="ALL"):
                 or any(panel.aligned.get(right) != left for left, right in zip(window, window[1:]))):
             continue
         abnormal = [prices[d] - benchmark[d] for d in window]
+        prior = panel.aligned.get(day)
+        sector = industries(prior).get(row["code"]) if prior else None
+        regime_days = sorted(d for d in benchmark if d < day)[-20:]
+        regime = None
+        if len(regime_days) == 20 and all(panel.aligned.get(b) == a for a,b in zip(regime_days,regime_days[1:])):
+            regime = "上涨" if np.prod([1+benchmark[d] for d in regime_days]) >= 1 else "下跌"
+        fit = fit_market_model(panel,key,window[0])
+        modeled = [prices[d]-fit["alpha"]-fit["beta"]*benchmark[d] for d in window] if fit else None
         detail = {k: row[k] for k in ("period", "notice", "profit") if k in row}
         observations.append(dict(day=day, code=row["code"], name=row.get("name") or membership[2][key]["name"],
-                                 ar=abnormal, car=sum(abnormal), **detail))
+                                 ar=abnormal, car=sum(abnormal), industry=sector, regime=regime, marketFit=fit, modelAR=modeled, **detail))
     curve = []
     cumulative = 0.
     if observations:
