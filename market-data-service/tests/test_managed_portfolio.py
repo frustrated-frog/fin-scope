@@ -142,3 +142,47 @@ async def test_timer_places_single_net_fill_on_later_bar_and_atomic_retry(tmp_pa
     await portfolios.live_tick(lab, row, {"A": [bar]}, now)
     assert portfolios.running(lab)[0][-1]["book"] == row2[-1]["book"]
     assert distribute(1, {"1": 0.5, "2": 0.5}) == {"1": 1, "2": 0}
+
+
+def test_cross_sleeves_without_exchange_fee_then_split_net_fill():
+    from finscope_market_data.paper.managed_engine import (
+        reconcile_ownership,
+        record_fill,
+    )
+
+    state = initial(spec())
+    state["owners"]["A"] = {"1": 200, "2": 0}
+    desired = {"1": 100, "2": 300}
+    assert reconcile_ownership(state["owners"]["A"], desired) == 100
+    assert state["owners"]["A"] == {"1": 100, "2": 100}
+    assert state["book"]["fills"] == 0 and state["book"]["fees"] == 0
+    order = dict(code="A", done=0, sourceTargets=desired, side="BUY")
+    trade = record_fill(state, order, dict(price=10, quantity=200, fee=5), "2026-11-27")
+    assert trade["sources"] == {"2": {"quantity": 200, "fee": 5}}
+    assert state["owners"]["A"] == desired
+
+
+def test_historical_risk_exit_consumed_only_from_its_revision():
+    source = frozen(1)
+    at = sorted(source["frames"])
+    originated, before, changed = at[5], at[7], at[8]
+    source["history"]["decisions"] = [dict(at=originated, targets={"A": 0.4, "B": 0.3})]
+    source["history"]["plans"] = [
+        dict(
+            at=originated,
+            updated=at[20],
+            legs={"A": dict(weight=0.4, target=0, riskReason="退出", riskAt=changed)},
+        )
+    ]
+    exits = portfolios.desk_replay.risk_exits(source["history"])
+    assert exits == {changed: {"A": originated}}
+    q = spec().policy
+    for when, w in [(before, 0.4), (changed, 0.0)]:
+        sleeves, _ = portfolios.desk_replay.replay(
+            [source], [q.capital], q, sleeves_at=when
+        )
+        assert sleeves[0]["weights"]["A"] == w
+    del source["history"]["plans"][0]["legs"]["A"]["riskAt"]
+    assert portfolios.desk_replay.risk_exits(source["history"]) == {
+        at[20]: {"A": originated}
+    }

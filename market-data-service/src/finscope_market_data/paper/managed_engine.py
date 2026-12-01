@@ -84,11 +84,36 @@ def distribute(quantity, proportions):
     return result
 
 
+def reconcile_ownership(owners, desired):
+    """Cross offsetting sleeve requirements inside the account without exchanging shares."""
+    changes = {
+        v: desired.get(v, 0) - owners.get(v, 0) for v in owners.keys() | desired.keys()
+    }
+    sellers = {v: -q for v, q in changes.items() if q < 0}
+    buyers = {v: q for v, q in changes.items() if q > 0}
+    matched = min(sum(sellers.values()), sum(buyers.values()))
+    if matched:
+        for v, n in distribute(matched, sellers).items():
+            owners[v] -= n
+        for v, n in distribute(matched, buyers).items():
+            owners[v] = owners.get(v, 0) + n
+    return matched
+
+
 def record_fill(state, order, event, at):
     c = order["code"]
     owners = state["owners"].setdefault(c, {})
     buying = order["side"] == "BUY"
-    portions = distribute(event["quantity"], order["budgets"] if buying else owners)
+    desired = order.get("sourceTargets")
+    if desired is None:
+        demand = order["budgets"] if buying else owners
+    else:
+        sign = 1 if buying else -1
+        demand = {
+            v: sign * (desired.get(v, 0) - owners.get(v, 0))
+            for v in desired.keys() | owners.keys()
+        }
+    portions = distribute(event["quantity"], demand)
     fees = distribute(round(100 * event["fee"]), portions)
     for version, quantity in portions.items():
         owners[version] = owners.get(version, 0) + (quantity if buying else -quantity)
@@ -209,6 +234,13 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path):
         for c, t in targets.items()
     }
     for c in sorted(codes):
+        owners = state["owners"].setdefault(c, {})
+        desired = distribute(targets[c], contributions[c] or owners)
+        state["targets"][c]["internalShares"] = (
+            reconcile_ownership(owners, desired)
+            if q.fraction and not rows[c]["stale"]
+            else 0
+        )
         delta = targets[c] - rows[c]["shares"]
         if delta:
             state["orders"].append(
@@ -217,10 +249,12 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path):
                     side="BUY" if delta > 0 else "SELL",
                     quantity=abs(delta),
                     done=0,
-                    budgets=contributions[c],
+                    sourceTargets=desired,
                     planAt=at,
                 )
             )
+    if state["orders"]:
+        state["lastOrders"] = []
     state["planAt"] = at
     return "已生成下一交易日委托" if state["orders"] else "维持当前持仓"
 
@@ -278,7 +312,8 @@ def advance(state, spec, at, bars, *, close_inputs=None):
         if event:
             fills.append(record_fill(state, order, event, at))
     if state["orders"]:
-        state["lastOrders"] = [
+        previous_orders = {o["code"]: o for o in state.get("lastOrders", [])}
+        updates = [
             dict(
                 o,
                 status=(
@@ -293,6 +328,8 @@ def advance(state, spec, at, bars, *, close_inputs=None):
             )
             for o in state["orders"]
         ]
+        previous_orders.update({o["code"]: o for o in updates})
+        state["lastOrders"] = list(previous_orders.values())
     state["orders"] = [
         o
         for o in state["orders"]

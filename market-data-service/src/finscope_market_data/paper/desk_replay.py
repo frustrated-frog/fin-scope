@@ -138,6 +138,26 @@ def scheduled_quantity(method, quantity, filled, lot, slot, slots, prior_volume,
     return min(quantity - filled, max(0, target - filled))
 
 
+def risk_exits(history):
+    """Date risk overrides independently of the original target. Old final snapshots
+    are usable only from the last revision unless the exit has its own timestamp."""
+    changes = defaultdict(dict)
+    for plan in history.get("plans", []):
+        for c, leg in plan["legs"].items():
+            if not leg.get("riskReason"):
+                continue
+            at = leg.get("riskAt") or leg.get("qualityRiskAt")
+            if not at and plan.get("source") == "盘中风控":
+                at = plan["at"]
+            if not at:
+                # Older ledgers kept only the last revision. Its final timestamp is
+                # the earliest time we can safely consume the final override.
+                at = plan.get("updated")
+            if at:
+                changes[at][c] = plan["at"]
+    return changes
+
+
 def replay(sources, budgets, query, *, book_at=None, sleeves_at=None):
     # Each sleeve owns its actual lots and cash. All sleeves consume the same per-bar liquidity.
     sleeves = []
@@ -153,6 +173,8 @@ def replay(sources, budgets, query, *, book_at=None, sleeves_at=None):
                 source=source,
                 plans=plans,
                 decisions=decisions,
+                riskExits=risk_exits(h),
+                selectedAt="",
                 pending={},
                 weights={},
                 start=budget,
@@ -219,17 +241,24 @@ def replay(sources, budgets, query, *, book_at=None, sleeves_at=None):
             for c, b in bars.items():
                 marks[c] = b.close
                 book["anchors"].setdefault(c, b.close)
-            if at in sleeve["plans"] or at in sleeve["decisions"]:
+            latest = at if at in sleeve["decisions"] else sleeve["selectedAt"]
+            exits = {c for c, origin in sleeve["riskExits"].get(at, {}).items() if origin >= latest}
+            if at in sleeve["plans"] or at in sleeve["decisions"] or exits:
                 plan = sleeve["plans"].get(at, {})
                 weights = sleeve["decisions"].get(at)
                 if weights is None:
-                    weights = {c: leg["weight"] for c, leg in plan["legs"].items()}
+                    weights = {c: leg["weight"] for c, leg in plan.get("legs", {}).items()}
                     affected = set(weights)
                     sleeve["weights"].update(weights)
                 else:
                     affected = set(weights) | set(book["positions"])
                     pending.clear()
+                    sleeve["selectedAt"] = at
                     sleeve["weights"] = dict(weights)
+                if exits:
+                    weights = {**weights, **dict.fromkeys(exits, 0.)}
+                    affected.update(exits)
+                    sleeve["weights"].update(dict.fromkeys(exits, 0.))
                 nav = equity(book, marks)
                 for c in affected:
                     pending.pop(c, None)

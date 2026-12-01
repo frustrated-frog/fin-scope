@@ -121,19 +121,9 @@ def historic_signals(source):
     for d in history["decisions"]:
         if not d.get("skipped"):
             changes[d["at"]].append(("set", d["targets"]))
-    for plan in history.get("plans", []):
-        for c, leg in plan["legs"].items():
-            if not leg.get("riskReason"):
-                continue
-            at = leg.get("riskAt") or leg.get("qualityRiskAt")
-            if not at and plan.get("source") == "盘中风控":
-                at = plan["at"]
-            if not at:
-                # Older ledgers kept only the last revision. Its final timestamp is
-                # the earliest time we can safely consume the final override.
-                at = plan.get("updated")
-            if at:
-                changes[at].append(("exit", (c, plan["at"])))
+    for at, exits in desk_replay.risk_exits(history).items():
+        for code, origin in exits.items():
+            changes[at].append(("exit", (code, origin)))
     return changes
 
 
@@ -259,7 +249,14 @@ def read(lab, pid):
             if run
             for t in run["snapshot"]["trades"]
         )
+        member_state = {}
+        for version in spec.budgets():
+            source = db.execute(
+                "SELECT lifecycle FROM paper_account WHERE id=?", (version,)
+            ).fetchone()
+            member_state[version] = source["lifecycle"] if source else "UNDEPLOYED"
         return dict(
+            memberState=member_state,
             id=pid,
             spec=spec.model_dump(),
             history=history,
