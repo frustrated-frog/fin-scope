@@ -109,6 +109,8 @@ def test_sources_share_results_and_ignore_future_or_missing_observations(tmp_pat
         assert comparison["state"] == "READY"
         models = comparison["forecast"]["scenarios"]
         assert models["BLACK_LITTERMAN"]["target"] == comparison["target"]
+        without_views = read(source, days[-2], forecast={**forecast, "views": []}, policy=dict(method="MAX_UTILITY"))
+        assert models["BLACK_LITTERMAN"]["priorTarget"]["weights"] == pytest.approx(without_views["target"]["weights"])
         assert models["FACTOR"]["reason"] and models["SHRUNK"]["target"]
         assert comparison["coverage"]["factorDays"] == 0
         with pytest.raises(ValidationError):

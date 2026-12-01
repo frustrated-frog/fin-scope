@@ -59,3 +59,20 @@ def test_factor_selection_requires_matching_intervals_and_cutoff(tmp_path):
     publish(tmp_path,rows,"1")
     indices,x = factor_sample(tmp_path,[("2026-11-20","2026-11-23"),("2026-11-20","2026-11-24")])
     assert indices == [0] and x.shape == (1,6)
+
+
+def test_market_cap_prior_uses_only_the_requested_close_and_requires_all_stock_values(tmp_path):
+    from contextlib import closing
+    import sqlite3
+    from finscope_market_data.expected_returns import cap_weights
+    from finscope_market_data.research_archive import DB_NAME
+
+    keys = ["SZ:000001", "SH:600000"]
+    with closing(sqlite3.connect(tmp_path / DB_NAME)) as db, db:
+        db.execute("CREATE TABLE valuation(day TEXT, code TEXT, cap REAL)")
+        db.executemany("INSERT INTO valuation VALUES(?,?,?)", [
+            ("2026-11-23", "000001", 1), ("2026-11-23", "600000", 3),
+            ("2026-11-24", "000001", 8)])
+    assert cap_weights(tmp_path, keys, "2026-11-23") == pytest.approx([.25, .75])
+    assert cap_weights(tmp_path, keys, "2026-11-24") is None
+    assert cap_weights(tmp_path, ["SH:000001", "SH:600000"], "2026-11-23") is None

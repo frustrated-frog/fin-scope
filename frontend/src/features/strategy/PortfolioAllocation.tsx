@@ -1,6 +1,7 @@
 import { shareScale, WeightRiskBars } from './WeightRiskBars';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../../shared/api/client';
+import { defaultForecast, ForecastInputs, ForecastComparison, type ForecastReport } from './AllocationForecast';
 import './PortfolioAllocation.css';
 
 type Source = 'STOCK' | 'HISTORY' | 'FORWARD';
@@ -17,9 +18,11 @@ type Coverage = {
   count: number;
   first: string | null;
   last: string | null;
+  assetDays?: number;
+  factorDays?: number;
   assets: { key: string; count: number; sector?: string; basis: string[] }[];
 };
-type Result = { coverage: Coverage } & (
+type Result = { coverage: Coverage; forecast?: ForecastReport } & (
   | { state: 'UNAVAILABLE' | 'INSUFFICIENT_DATA'; message: string }
   | {
       state: 'READY';
@@ -32,6 +35,8 @@ type Result = { coverage: Coverage } & (
     }
 );
 const methods = {
+  MAX_UTILITY: '均值－方差效用',
+  ROBUST_UTILITY: '稳健效用',
   MIN_VARIANCE: '最小方差',
   TARGET_RETURN: '目标收益',
   MAX_SHARPE: '最大夏普',
@@ -57,7 +62,7 @@ function Frontier({ points, before, after }: { points: Point[]; before: Point; a
     <figure className="pa-frontier">
       <figcaption>
         <strong>有效前沿</strong>
-        <span>样本年化收益</span>
+        <span>预期年化收益</span>
       </figcaption>
       <svg viewBox="0 0 420 193" role="img" aria-label="有效前沿与参考、目标配置的年化收益和波动对照">
         {[0, 0.5, 1].map((t) => {
@@ -106,7 +111,9 @@ function AllocationReport({
   riskBudget: boolean;
 }) {
   const { coverage } = result;
-  const scale = shareScale(result.state === 'READY' ? [...result.target.weights, ...(result.target.riskShares ?? [])] : []);
+  const scale = shareScale(
+    result.state === 'READY' ? [...result.target.weights, ...(result.target.riskShares ?? [])] : [],
+  );
   const label = (i: number) => names[coverage.assets[i].key] ?? '未命名标的';
   return (
     <div className="pa-result" aria-live="polite">
@@ -117,6 +124,14 @@ function AllocationReport({
           {coverage.count} 日
         </span>
       </header>
+      {result.forecast && (
+        <ForecastComparison
+          report={result.forecast}
+          labels={coverage.assets.map((_, i) => label(i))}
+          factorDays={coverage.factorDays}
+          assetDays={coverage.assetDays}
+        />
+      )}
       {result.state !== 'READY' ? (
         <p className="pa-notice">{result.message}</p>
       ) : (
@@ -164,7 +179,13 @@ function AllocationReport({
                         {a.sector && <small>{a.sector}</small>}
                       </th>
                       <td>{pct(result.reference.weights[i])}</td>
-                      <td><WeightRiskBars weight={result.target.weights[i]} risk={result.target.riskShares?.[i] ?? null} scale={scale}/></td>
+                      <td>
+                        <WeightRiskBars
+                          weight={result.target.weights[i]}
+                          risk={result.target.riskShares?.[i] ?? null}
+                          scale={scale}
+                        />
+                      </td>
                       {riskBudget && <td>{pct(result.budgets[i])}</td>}
                     </tr>
                   ))}
@@ -227,14 +248,19 @@ function AllocationReport({
       <details>
         <summary>样本与计算口径</summary>
         <p>
-          只取全部标的起止日均相同的连续收盘收益。图中年化收益取样本日收益算术均值乘
-          252，现金收益按零计。有效前沿使用本次约束和固定的预留现金比例。参考点按输入权重单独标出。本次调仓费用按买卖总额估算。
+          只取全部标的起止日均相同的连续收盘收益。图中年化收益采用主分析模型的算术估计，现金收益按零计。有效前沿使用本次约束和固定的预留现金比例。参考点按输入权重单独标出。本次调仓费用按买卖总额估算。
         </p>
+        {result.forecast && (
+          <p>
+            历史均值按日收益算术平均后年化。收缩均值将各项估计拉向共同平均值。
+            六因子估计以因子暴露乘同期风格溢价，再加无风险利率。Black–Litterman
+            从参考权重或市值权重反推均衡收益，再融入投资观点。
+          </p>
+        )}
         {coverage.assets.map((a, i) => (
           <span className="pa-source" key={a.key}>
             {label(i)} · {a.count} 日 ·{' '}
-            {a.basis.map((b) => (b === 'QFQ' ? '前复权' : b === 'NONE' ? '价格指数' : b)).join('、') ||
-              '暂无样本'}
+            {a.basis.map((b) => (b === 'QFQ' ? '前复权' : b === 'NONE' ? '价格指数' : b)).join('、') || '暂无样本'}
           </span>
         ))}
       </details>
@@ -253,7 +279,8 @@ export function PortfolioAllocation({ source, names, initial, asOf = today(), da
   const [assets, setAssets] = useState<Asset[]>(() => initial.map((a) => ({ ...a, budget: 1 })));
   const [date, setDate] = useState(asOf),
     [lookback, setLookback] = useState(days);
-  const [method, setMethod] = useState<keyof typeof methods>('MIN_VARIANCE');
+  const [method, setMethod] = useState<keyof typeof methods>('MAX_UTILITY');
+  const [forecast, setForecast] = useState(defaultForecast);
   const [cash, setCash] = useState(10),
     [cap, setCap] = useState(100),
     [sector, setSector] = useState('');
@@ -287,6 +314,15 @@ export function PortfolioAllocation({ source, names, initial, asOf = today(), da
           asOf: date,
           days: lookback,
           assets: assets.map((a) => ({ key: a.key, current: a.weight / 100, budget: a.budget })),
+          forecast: {
+            ...forecast,
+            views: forecast.views.map(({ asset, relativeTo, periodReturn, confidence }) => ({
+              asset,
+              relativeTo,
+              periodReturn,
+              confidence,
+            })),
+          },
           policy: {
             method,
             cash: cash / 100,
@@ -318,11 +354,14 @@ export function PortfolioAllocation({ source, names, initial, asOf = today(), da
     setAssets((list) => list.map((a, i) => (i === index ? { ...a, ...update } : a)));
   }
   return (
-    <details className="pa-work">
+    <details
+      className="pa-work"
+      open={new URLSearchParams(window.location.search).get('allocation') === 'returns' || undefined}
+    >
       <summary>
         <span>
           <strong>{source === 'STOCK' ? '多资产组合配置' : '策略资金配置'}</strong>
-          <small>目标权重、有效前沿与风险贡献</small>
+          <small>预期收益、投资观点与目标仓位</small>
         </span>
       </summary>
       <form onSubmit={submit} onChange={reset}>
@@ -366,6 +405,10 @@ export function PortfolioAllocation({ source, names, initial, asOf = today(), da
                     aria-label={'移除' + names[a.key]}
                     onClick={() => {
                       reset();
+                      setForecast({
+                        ...forecast,
+                        views: forecast.views.filter((v) => v.asset !== a.key && v.relativeTo !== a.key),
+                      });
                       setAssets(assets.filter((_, j) => j !== i));
                     }}
                   >
@@ -390,8 +433,8 @@ export function PortfolioAllocation({ source, names, initial, asOf = today(), da
                 ))}
             </select>
             <p>
-              {total > 100.0000001 ? '参考权重之和超过 100%' : '参考现金 ' + pct(Math.max(0, 1 - total / 100))}{' '}
-              · {assets.length} 项
+              {total > 100.0000001 ? '参考权重之和超过 100%' : '参考现金 ' + pct(Math.max(0, 1 - total / 100))} ·{' '}
+              {assets.length} 项
             </p>
           </section>
           <section>
@@ -409,13 +452,7 @@ export function PortfolioAllocation({ source, names, initial, asOf = today(), da
               </label>
               <label>
                 截止日
-                <input
-                  type="date"
-                  value={date}
-                  required
-                  max={today()}
-                  onChange={(e) => setDate(e.target.value)}
-                />
+                <input type="date" value={date} required max={today()} onChange={(e) => setDate(e.target.value)} />
               </label>
               <label>
                 观察区间
@@ -503,23 +540,32 @@ export function PortfolioAllocation({ source, names, initial, asOf = today(), da
                   />
                 </label>
               )}
-              {method === 'MAX_SHARPE' && (
-                <label>
-                  无风险年利率 %
-                  <input
-                    required
-                    type="number"
-                    min="0"
-                    max="25"
-                    step="any"
-                    value={rf}
-                    onChange={(e) => setRf(+e.target.value)}
-                  />
-                </label>
-              )}
+              <label>
+                无风险年利率 %
+                <input
+                  required
+                  type="number"
+                  min="0"
+                  max="25"
+                  step="any"
+                  value={rf}
+                  onChange={(e) => setRf(+e.target.value)}
+                />
+              </label>
             </div>
           </section>
         </div>
+        <ForecastInputs
+          value={forecast}
+          update={(v) => {
+            reset();
+            setForecast(v);
+          }}
+          assets={assets}
+          names={names}
+          stock={source === 'STOCK'}
+          robust={method === 'ROBUST_UTILITY'}
+        />
         <footer>
           <span>
             按历史{source === 'STOCK' ? '收盘价格' : source === 'HISTORY' ? '回测净值' : '模拟净值'}

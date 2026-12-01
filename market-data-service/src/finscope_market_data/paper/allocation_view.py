@@ -150,6 +150,16 @@ def analyze(lab, query):
         scenario["netHorizonReturn"] = target["annualReturn"] * forecast.horizon / TRADING_YEAR - target["cost"]
         if model == forecast.model:
             selected = result
+    blended = scenarios["BLACK_LITTERMAN"]
+    if "prior" in blended:
+        if blended["annual"] == blended["prior"]:
+            blended["priorTarget"] = blended.get("target")
+        else:
+            try:
+                baseline = allocate(*args, annual_mean=blended["prior"], forecast=forecast, with_frontier=False)
+                blended["priorTarget"] = baseline["target"]
+            except AllocationUnavailable as error:
+                blended["priorReason"] = str(error)
     report = dict(model=forecast.model, horizon=forecast.horizon, scenarios=scenarios)
     if selected is None:
         return dict(state="UNAVAILABLE", message=scenarios[forecast.model]["reason"], coverage=coverage, forecast=report)
