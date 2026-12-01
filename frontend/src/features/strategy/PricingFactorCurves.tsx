@@ -46,7 +46,7 @@ export function PricingFactorCurves({
           onPick={selectDay}
         />
         <p className="ds-note">
-          每日因子收益按复利连接。缺失日留空，下一段重新从零累计。风格收益为两组等权收益之差，未计交易费用。
+          {report.factorVersion && `因子定义 ${report.factorVersion} · `}每日因子收益按复利连接。缺失日留空，下一段重新从零累计。风格收益为两组等权收益之差，未计交易费用。
         </p>
       </Panel>
       <Panel
@@ -95,6 +95,7 @@ export function PricingFactorCurves({
         ) : (
           <p className="ds-note">该日缺少可用于事前分组的历史截面。</p>
         )}
+        {row?.universeSize != null && <small>历史成员 {row.universeSize.toLocaleString()} 只 · 可计算 20 日动量 {row.momentumCoverage?.toLocaleString() ?? '—'} 只</small>}
         {row?.prior && (
           <small>
             收益区间　{row.prior} 收盘 → {row.day} 收盘

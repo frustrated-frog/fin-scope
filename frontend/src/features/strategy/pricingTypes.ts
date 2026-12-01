@@ -6,6 +6,8 @@ export type FactorDay = {
   prior: string | null;
   formed: string | null;
   membership: string | null;
+  universeSize?: number;
+  momentumCoverage?: number;
   values: Values;
   legs: Record<string, { high: Leg; low: Leg }>;
 };
@@ -42,7 +44,16 @@ export type PricingStudy = {
   series: PricingPoint[];
   periods: { latest: Period | null; drawdown: Period | null };
 };
+type SortCell = { mean: number | null; n: number };
+export type CrossSection = {
+  window: number;
+  premia: Record<string, SortCell & { se: number | null; t: number | null }>;
+  daily: { day: string; n: number; prices: Values | null }[];
+  sorts: Record<string, SortCell[][]>;
+};
 export type PricingReport = {
+  factorVersion?: string;
+  crossSection?: CrossSection | null;
   start: string;
   end: string;
   name: string | null;

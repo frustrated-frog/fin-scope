@@ -69,12 +69,19 @@ export interface Attribution {
     interaction: number;
   }[];
 }
-export const riskModels = { FACTOR_V1: '多因子风险模型 v1', SHRINK_V1: '收缩协方差 v1' };
+export const riskModels = {
+  SAMPLE: '样本协方差', EWMA: '指数加权 EWMA', LEDOIT_WOLF: 'Ledoit–Wolf 收缩',
+  STYLE6_V1: '六因子风险模型', FACTOR_V1: '多因子风险模型 v1', SHRINK_V1: '收缩协方差 v1',
+};
+export const styleFactors = { market: '市场', size: '规模', value: '价值', profit: '盈利', momentum: '动量', lowVol: '低波' };
+export type StyleFactor = keyof typeof styleFactors;
 export type RiskModel = keyof typeof riskModels;
-export type RiskSource = 'market' | 'industry' | 'style' | 'specific';
-export type ForecastRisk = { vol: number | null; momentum: number | null; sources?: Partial<Record<RiskSource, number>> };
+export type RiskSource = StyleFactor | 'industry' | 'style' | 'specific';
+export type ForecastRisk = { vol: number | null; momentum: number | null; exposure?: Partial<Record<StyleFactor, number>>; sources?: Partial<Record<RiskSource, number>> };
 export type RiskComparison = {
-  model: { requested: RiskModel; used: RiskModel; window: number; day: string; members?: number; reason?: string; components: RiskSource[] };
+  model: { requested: RiskModel; used: RiskModel; window: number; day: string; members?: number; reason?: string; components: RiskSource[];
+    observations?: number; first?: string; decay?: number; shrinkage?: number; factorVersion?: string;
+    factorCov?: number[][]; stockCov?: { codes: string[]; values: number[][] } };
   actual: ForecastRisk;
   desired: ForecastRisk | null;
   target: ForecastRisk | null;

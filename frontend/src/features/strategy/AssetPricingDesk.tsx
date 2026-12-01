@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../../shared/api/client';
 import { PricingAttribution } from './PricingAttribution';
+import { PricingCrossSection } from './PricingCrossSection';
 import { PricingFactorCurves } from './PricingFactorCurves';
 import type { PricingReport } from './pricingTypes';
 import type { PaperVersion } from './PaperLab';
@@ -190,18 +191,16 @@ export function AssetPricingDesk(p: Props) {
             ))}
           </select>
         </label>
-        {p.asset && (
-          <label>
-            暴露窗口
-            <select value={form.window} onChange={(e) => setForm({ ...form, window: +e.target.value })}>
-              {[20, 40, 60].map((n) => (
-                <option key={n} value={n}>
-                  {n} 日
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        <label>
+          暴露窗口
+          <select value={form.window} onChange={(e) => setForm({ ...form, window: +e.target.value })}>
+            {[20, 40, 60].map((n) => (
+              <option key={n} value={n}>
+                {n} 日
+              </option>
+            ))}
+          </select>
+        </label>
         <button type="submit">计算定价</button>
         {form.poolDay && <small>固定名单 {form.poolDay}</small>}
       </form>
@@ -231,6 +230,9 @@ export function AssetPricingDesk(p: Props) {
                 curve.current?.scrollIntoView({ block: 'center' });
               }}
             />
+          )}
+          {report.crossSection && report.rows.length > 0 && (
+            <PricingCrossSection data={report.crossSection} factors={report.factors} factor={factor} selectFactor={pickFactor} day={day} selectDay={pickDay} />
           )}
           {report.rows.length > 0 ? (
             <div ref={curve}>

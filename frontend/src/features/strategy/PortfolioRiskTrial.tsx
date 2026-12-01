@@ -168,7 +168,7 @@ export function PortfolioRiskTrial({ id, source, days, revision, policy, busy, s
       )}
       {d && (
         <>
-          <RiskComparisonPanel comparison={d.risk} cap={caps.riskCap} />
+          <RiskComparisonPanel name={names} comparison={d.risk} cap={caps.riskCap} />
           <Panel
             title={d.trial ? '预算试算 · 预计调仓' : '原方案 · 预计调仓'}
             aside={

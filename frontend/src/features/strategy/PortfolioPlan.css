@@ -341,3 +341,5 @@
 .pf-risk-gaps { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 10px 14px; border-block: 1px solid var(--ds-line); color: var(--muted); font-size: 12px; }
 .pf-risk-gaps b { color: var(--ds-accent); padding-inline-start: 5px; font-variant-numeric: tabular-nums; }
 .pf-fill-detail p { color: var(--muted); font-size: 12px; line-height: 1.65; }
+
+.pf-forecast > .ds-panel:last-child:nth-child(odd) { grid-column: 1 / -1; }

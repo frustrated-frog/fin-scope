@@ -90,8 +90,8 @@ export function FactorWorkbench(p:Props) {
   const assets=useArchive<Asset[]>('/factors',true);
   const [query,setQuery]=useState('');
   const [all,setAll]=useState(false);
-  const [historical,setHistorical]=useState(false);
-  const [pricing,showPricing]=useState(false);
+  const [pricing,showPricing]=useState(() => new URLSearchParams(window.location.search).get('factorStudy') === 'pricing');
+  const [historical,setHistorical]=useState(pricing);
   const [historyQuery,setHistoryQuery]=useState(() => ({...initialPanelQuery(), universe:'VALUATION'}));
   const [kind,setKind]=useState('');
   const rows=useMemo(()=>factorDirectory(p.definitions,p.versions,assets.data ?? [],p.reports),[p.definitions,p.versions,assets.data,p.reports]);

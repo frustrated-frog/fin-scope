@@ -65,6 +65,11 @@ function initial(versions: PaperVersion[]): Scenario {
     options.fraction = 1;
   }
   const method = url.get('pfMethod') as Method;
+  const savedModel = url.get('pfRiskModel') as RiskModel;
+  const riskModel = Object.prototype.hasOwnProperty.call(riskModels, savedModel) ? savedModel : 'FACTOR_V1';
+  if (riskModel === 'STYLE6_V1') {
+    options.riskDays = Math.max(options.riskDays, 20);
+  }
   let industryCaps: IndustryCaps = {};
   try {
     const values = JSON.parse(url.get('pfIndustryCaps') || '{}');
@@ -81,7 +86,7 @@ function initial(versions: PaperVersion[]): Scenario {
     second,
     date: url.get('pfDate') ?? '',
     benchmark: url.get('pfBenchmark') === 'FIRST' ? 'FIRST' : 'POOL',
-    riskModel: url.get('pfRiskModel') === 'SHRINK_V1' ? 'SHRINK_V1' : 'FACTOR_V1',
+    riskModel,
     method: Object.prototype.hasOwnProperty.call(methods, method) ? method : 'STRATEGY',
   };
 }
@@ -189,7 +194,7 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
       <NumberField
         label={label}
         value={scenario[key]}
-        range={limits[key]}
+        range={key === 'riskDays' && scenario.riskModel === 'STYLE6_V1' ? [20, 60] : limits[key]}
         multiplier={multiplier}
         onChange={(n) => patch({ [key]: n })}
       />
@@ -286,7 +291,7 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
           <div className="pf-controls">
             {selector('风险模型', scenario.riskModel, Object.entries(riskModels).map(([k, v]) => (
               <option key={k} value={k}>{v}</option>
-            )), (v) => patch({ riskModel: v as RiskModel }))}
+            )), (v) => patch({ riskModel: v as RiskModel, riskDays: v === 'STYLE6_V1' ? Math.max(20, scenario.riskDays) : scenario.riskDays }))}
             {field('stockCap', '单股上限（%）', 100)}
             {field('industryCap', '行业上限（%）', 100)}
             {field('riskCap', '年化波动上限（%）', 100)}

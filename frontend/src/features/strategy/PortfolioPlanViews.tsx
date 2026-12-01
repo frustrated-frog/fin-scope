@@ -220,7 +220,7 @@ export function Risk({
   ];
   return (
     <div className="pf-grid">
-      {p.comparison && <RiskComparisonPanel comparison={p.comparison} cap={limits.riskCap} />}
+      {p.comparison && <RiskComparisonPanel name={name} comparison={p.comparison} cap={limits.riskCap} />}
       <Panel
         title="约束与实际值"
         aside={

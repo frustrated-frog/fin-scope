@@ -1,0 +1,7 @@
+.factor-matrix { overflow-x: auto; margin: 8px 10px; }
+.factor-matrix table { width: 100%; border-collapse: separate; border-spacing: 2px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.factor-matrix th { text-align: center; font-weight: 550; color: var(--muted); padding: 5px 3px; white-space: nowrap; }
+.factor-matrix th:first-child { text-align: left; }
+.factor-matrix td { text-align: center; white-space: nowrap; font-family: ui-monospace, monospace; padding: 7px 3px; border-radius: 2px; }
+.factor-matrix td small { display: block; font-size: 10px; line-height: 1.5; color: var(--muted); }
+.factor-matrix tbody tr:hover th { color: var(--ink); }

@@ -108,3 +108,7 @@
 .asset-pricing .ds-panel > .ds-panel {
   margin: 8px 10px;
 }
+.asset-pricing .ap-cross-section { margin-bottom: 10px; }
+.ap-cross-section > .ds-panel:last-child { grid-column: 1 / -1; }
+.ap-cross-section tr[data-selected='true'] { background: color-mix(in srgb, var(--ds-accent) 9%, transparent); }
+.ap-cross-section th button { color: var(--ds-accent); border: 0; padding: 2px 4px; background: transparent; font: inherit; cursor: pointer; }
