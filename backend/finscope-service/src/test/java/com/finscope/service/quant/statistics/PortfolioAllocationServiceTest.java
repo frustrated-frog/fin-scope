@@ -44,4 +44,25 @@ class PortfolioAllocationServiceTest {
         assertThrows(BusinessException.class, () -> service.analyze(
                 new PortfolioAllocationInput("STOCK", day, 90, List.of(stock, stock), policy)));
     }
+
+    @Test
+    void forwardsInvestmentHorizonAndRelativeOpinionWithOptionalDefaults() {
+        var json = new ObjectMapper();
+        var paper = mock(PythonPaperClient.class);
+        var service = new PortfolioAllocationService();
+        ReflectionTestUtils.setField(service, "json", json);
+        ReflectionTestUtils.setField(service, "paper", paper);
+        var assets = List.of(new PortfolioAllocationInput.Asset("3", .6, null),
+                new PortfolioAllocationInput.Asset("4", .4, null));
+        var view = new PortfolioAllocationInput.View("3", "4", .02, .8);
+        var forecast = new PortfolioAllocationInput.Forecast("BLACK_LITTERMAN", null, 42, 3., null, List.of(view));
+        var policy = new PortfolioAllocationInput.Policy("MAX_UTILITY", null, null, null, null, 10., null, null);
+        service.analyze(new PortfolioAllocationInput("HISTORY", LocalDate.of(2026, 3, 2), 90, assets, policy, forecast));
+        var request = ArgumentCaptor.forClass(JsonNode.class);
+        verify(paper).portfolioAllocation(request.capture());
+        var sent = request.getValue().required("forecast");
+        assertEquals(42, sent.required("horizon").asInt());
+        assertEquals("4", sent.required("views").get(0).required("relativeTo").asText());
+        assertFalse(sent.has("prior"));
+    }
 }

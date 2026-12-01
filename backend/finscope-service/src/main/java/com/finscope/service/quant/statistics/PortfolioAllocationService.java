@@ -55,14 +55,10 @@ public class PortfolioAllocationService {
         }
         ObjectNode request = json.createObjectNode();
         request.put("source", input.source()).put("asOf", input.asOf().toString()).put("days", input.days());
-        ObjectNode policy = json.valueToTree(input.policy());
-        var fields = policy.elements();
-        while (fields.hasNext()) {
-            if (fields.next().isNull()) {
-                fields.remove();
-            }
+        request.set("policy", options(input.policy()));
+        if (input.forecast() != null) {
+            request.set("forecast", options(input.forecast()));
         }
-        request.set("policy", policy);
         var assets = request.putArray("assets");
         for (var asset : input.assets()) {
             ObjectNode row = assets.addObject().put("key", asset.key()).put("current", asset.current());
@@ -86,5 +82,16 @@ public class PortfolioAllocationService {
             }
         }
         return paper.portfolioAllocation(request);
+    }
+
+    private ObjectNode options(Object value) {
+        ObjectNode node = json.valueToTree(value);
+        var fields = node.elements();
+        while (fields.hasNext()) {
+            if (fields.next().isNull()) {
+                fields.remove();
+            }
+        }
+        return node;
     }
 }

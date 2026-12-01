@@ -4,11 +4,14 @@ from hashlib import sha256
 import re
 from typing import Literal
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .. import expected_returns
+from ..expected_returns import ForecastPolicy
 from ..financial_statistics import SHANGHAI, daily_sample, session_return
 from ..portfolio_allocation import AllocationPolicy, AllocationUnavailable, allocate
-from ..portfolio_statistics import common_return_days
+from ..portfolio_statistics import TRADING_YEAR, common_return_days
 
 
 class AssetWeight(BaseModel):
@@ -26,6 +29,7 @@ class AllocationQuery(BaseModel):
     days: int = Field(ge=30, le=1095)
     assets: list[AssetWeight] = Field(min_length=2, max_length=16)
     policy: AllocationPolicy
+    forecast: ForecastPolicy | None = None
 
     @model_validator(mode="after")
     def validate_inputs(self):
@@ -37,6 +41,11 @@ class AllocationQuery(BaseModel):
             raise ValueError("参考权重之和不能超过 100%")
         if self.asOf > datetime.now(SHANGHAI).date():
             raise ValueError("截止日不能晚于今天")
+        if self.forecast:
+            for view in self.forecast.views:
+                if view.asset not in keys or (view.relativeTo is not None and
+                        (view.relativeTo not in keys or view.relativeTo == view.asset)):
+                    raise ValueError("观点必须引用当前组合内不同的标的")
         if self.source != "STOCK" and self.policy.sectorCap is not None:
             raise ValueError("行业上限适用于已确认行业归属的股票")
         return self
@@ -99,16 +108,49 @@ def analyze(lab, query):
                     last=str(days[-1]) if days else None, assets=columns)
     if len(days) < 20:
         return dict(state="INSUFFICIENT_DATA", message=f"只有 {len(days)} 个共同日收益区间，至少需要 20 个。可延长区间或更换标的。", coverage=coverage)
-    matrix = [[sample[d][1] for sample in samples] for d in days]
+    factors = []
+    if query.forecast:
+        intervals = [(samples[0][d][0], d) for d in days]
+        matched, factors = expected_returns.factor_sample(lab.path.parent, intervals)
+        coverage["assetDays"] = len(days)
+        coverage["factorDays"] = len(matched)
+        if len(matched) >= 20:
+            days = [days[i] for i in matched]
+            coverage.update(count=len(days), first=str(samples[0][days[0]][0]), last=str(days[-1]))
+    matrix = np.array([[sample[d][1] for sample in samples] for d in days])
     digest = sha256()
     for asset in query.assets:
         digest.update((asset.key + "\n").encode())
     for day, row in zip(days, matrix):
         digest.update(f"{samples[0][day][0]}/{day}/{'/'.join(float(v).hex() for v in row)}\n".encode())
     coverage["digest"] = digest.hexdigest()
-    try:
-        result = allocate(matrix, [a.current for a in query.assets], [a.budget for a in query.assets],
-                          [a.sector for a in query.assets], query.policy)
-    except AllocationUnavailable as error:
-        return dict(state="UNAVAILABLE", message=str(error), coverage=coverage)
-    return dict(state="READY", coverage=coverage, **result)
+    current = [a.current for a in query.assets]
+    args = (matrix, current, [a.budget for a in query.assets], [a.sector for a in query.assets], query.policy)
+    forecast = query.forecast
+    if forecast is None:
+        try:
+            return dict(state="READY", coverage=coverage, **allocate(*args))
+        except AllocationUnavailable as error:
+            return dict(state="UNAVAILABLE", message=str(error), coverage=coverage)
+
+    keys = [a.key for a in query.assets]
+    caps = expected_returns.cap_weights(lab.path.parent, keys, days[-1]) if forecast.prior == "MARKET_CAP" and query.source == "STOCK" else None
+    scenarios = expected_returns.estimates(matrix, factors, keys, current, query.policy.riskFree, forecast, caps)
+    selected = None
+    for model, scenario in scenarios.items():
+        if "annual" not in scenario:
+            continue
+        try:
+            result = allocate(*args, annual_mean=scenario["annual"], forecast=forecast, with_frontier=model == forecast.model)
+        except AllocationUnavailable as error:
+            scenario["reason"] = str(error)
+            continue
+        target = result["target"]
+        scenario["target"] = target
+        scenario["netHorizonReturn"] = target["annualReturn"] * forecast.horizon / TRADING_YEAR - target["cost"]
+        if model == forecast.model:
+            selected = result
+    report = dict(model=forecast.model, horizon=forecast.horizon, scenarios=scenarios)
+    if selected is None:
+        return dict(state="UNAVAILABLE", message=scenarios[forecast.model]["reason"], coverage=coverage, forecast=report)
+    return dict(state="READY", coverage=coverage, forecast=report, **selected)

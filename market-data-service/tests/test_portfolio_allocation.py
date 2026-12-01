@@ -91,10 +91,10 @@ def test_sources_share_results_and_ignore_future_or_missing_observations(tmp_pat
             for point in points:
                 db.execute("INSERT INTO paper_point VALUES(?,?,?)", (i+1, point["at"], json.dumps(point)))
     lab.index_store = SimpleNamespace(daily_history_as_of=lambda key, end, limit: bars[key])
-    def read(source, end):
+    def read(source, end, **inputs):
         keys = stocks if source == "STOCK" else ["1","2","3"]
         query = allocation_view.AllocationQuery(source=source, asOf=end, days=90,
-            assets=[dict(key=k,current=w) for k,w in zip(keys,current)], policy={})
+            assets=[dict(key=k,current=w) for k,w in zip(keys,current)], **({"policy": {}} | inputs))
         return allocation_view.analyze(lab, query)
     result = read("STOCK", days[-2])
     assert result["state"] == "READY" and result["coverage"]["count"] == 31
@@ -103,6 +103,16 @@ def test_sources_share_results_and_ignore_future_or_missing_observations(tmp_pat
         other = read(source, days[-2])
         assert other["target"]["weights"] == pytest.approx(result["target"]["weights"])
         assert other["coverage"]["count"] == 31
+    for source, key in (("STOCK", stocks[0]), ("HISTORY", "1"), ("FORWARD", "1")):
+        forecast = dict(model="BLACK_LITTERMAN", horizon=42, views=[dict(asset=key, periodReturn=.1, confidence=.8)])
+        comparison = read(source, days[-2], forecast=forecast, policy=dict(method="MAX_UTILITY"))
+        assert comparison["state"] == "READY"
+        models = comparison["forecast"]["scenarios"]
+        assert models["BLACK_LITTERMAN"]["target"] == comparison["target"]
+        assert models["FACTOR"]["reason"] and models["SHRUNK"]["target"]
+        assert comparison["coverage"]["factorDays"] == 0
+        with pytest.raises(ValidationError):
+            read(source, days[-2], forecast=dict(views=[dict(asset="outside", periodReturn=.02, confidence=.5)]))
     del bars[stocks[0]][5]
     assert read("STOCK", days[-2])["coverage"]["count"] == 29
     assert read("FORWARD", days[4])["state"] == "INSUFFICIENT_DATA"

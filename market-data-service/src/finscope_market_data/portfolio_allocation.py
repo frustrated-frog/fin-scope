@@ -10,7 +10,7 @@ from .portfolio_statistics import PortfolioMoments, TRADING_YEAR
 
 class AllocationPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    method: Literal["MIN_VARIANCE", "TARGET_RETURN", "MAX_SHARPE", "RISK_BUDGET"] = "MIN_VARIANCE"
+    method: Literal["MIN_VARIANCE", "TARGET_RETURN", "MAX_SHARPE", "RISK_BUDGET", "MAX_UTILITY", "ROBUST_UTILITY"] = "MIN_VARIANCE"
     cash: float = Field(default=0, ge=0, le=1)
     cap: float = Field(default=1, gt=0, le=1)
     sectorCap: float | None = Field(default=None, gt=0, le=1)
@@ -133,7 +133,7 @@ def risk_allocation(covariance, method, total):
     return selected[:n].tolist()
 
 
-def allocate(matrix, current, budgets, sectors, policy):
+def allocate(matrix, current, budgets, sectors, policy, *, annual_mean=None, forecast=None, with_frontier=True):
     moments = PortfolioMoments(matrix)
     current, budgets = np.asarray(current, dtype=float), np.asarray(budgets, dtype=float)
     n = len(moments.mean)
@@ -143,7 +143,11 @@ def allocate(matrix, current, budgets, sectors, policy):
         raise ValueError("风险预算须为正数，且预算与行业须对应每个标的")
     budgets = budgets / budgets.sum()
     feasible = FeasiblePortfolio(current, policy, sectors)
-    mu = TRADING_YEAR * moments.mean
+    mu = TRADING_YEAR * moments.mean if annual_mean is None else np.asarray(annual_mean)
+    if mu.shape != (n,) or not np.isfinite(mu).all():
+        raise AllocationUnavailable("预期收益与配置对象不匹配。")
+    if policy.method in ("MAX_UTILITY", "ROBUST_UTILITY") and forecast is None:
+        raise AllocationUnavailable("效用配置需要指定投资期限与风险厌恶系数。")
     cov = moments.covariance / max(1e-16, moments.covariance.diagonal().max())
     start = feasible.initial
     minimum = minimum_variance(feasible, cov, start)
@@ -186,6 +190,21 @@ def allocate(matrix, current, budgets, sectors, policy):
         selected = feasible.minimize(negative_sharpe, maximum.x)
         if moments.weighted_risk(selected[:n])[0] < 1e-8:
             raise AllocationUnavailable("样本存在近零波动的正超额收益组合，夏普比率无法可靠估计。")
+    elif policy.method in ("MAX_UTILITY", "ROBUST_UTILITY"):
+        annual_cov = moments.covariance * TRADING_YEAR
+        # Standard error for annualized arithmetic means assuming independent daily innovations.
+        radius = forecast.uncertainty * np.sqrt(TRADING_YEAR / len(matrix)) if policy.method == "ROBUST_UTILITY" else 0.
+        def loss(w):
+            var, grad = variance_at(annual_cov, w)
+            vol = np.sqrt(max(0., var))
+            value = -w @ mu + forecast.aversion * var / 2 + radius * vol
+            gradient = -mu + forecast.aversion * grad / 2
+            if vol > 1e-12:
+                gradient += radius * grad / (2 * vol)
+            return value, gradient
+        # Charge one rebalance over the investment horizon; turnover includes buys and sells.
+        annual_cost = policy.costBps / 10000 * TRADING_YEAR / forecast.horizon
+        selected = feasible.minimize(loss, minimum, trade_penalty=annual_cost)
     elif policy.method == "RISK_BUDGET":
         if feasible.exposure == 0 or np.any(moments.daily_vol < 1e-10):
             raise AllocationUnavailable("零仓位或零波动标的无法承担正风险预算。")
@@ -215,7 +234,8 @@ def allocate(matrix, current, budgets, sectors, policy):
         active.append(dict(kind="TURNOVER"))
     frontier = []
     seed = minimum
-    for r in np.linspace(low_return, high_return, 13 if high_return > low_return + 1e-8 else 1):
+    levels = np.linspace(low_return, high_return, 13 if high_return > low_return + 1e-8 else 1) if with_frontier else []
+    for r in levels:
         seed = for_return(r, seed)
         w = seed[:n]
         frontier.append(dict(annualReturn=float(w @ mu), annualVol=moments.weighted_risk(w)[0]))

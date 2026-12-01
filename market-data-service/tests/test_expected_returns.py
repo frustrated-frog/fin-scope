@@ -35,3 +35,27 @@ def test_inconsistent_certain_views_rejected():
     policy=ForecastPolicy(views=[dict(asset="A", periodReturn=r, confidence=1) for r in [.02,.03]])
     with pytest.raises(ValueError, match="不相容"):
         black_litterman(np.eye(2),np.zeros(2),["A","B"],policy)
+
+
+def test_selected_means_costs_and_uncertainty_change_allocation():
+    from finscope_market_data.portfolio_allocation import allocate, AllocationPolicy
+    rng = np.random.default_rng(2)
+    y = rng.normal(size=(80,2)) * [.009,.03]
+    policy = AllocationPolicy(method="MAX_UTILITY", cap=.9)
+    args = (y, [.5,.5], [1,1], [None,None])
+    config = ForecastPolicy(horizon=5, aversion=1)
+    def weights(mu,options):
+        return np.array(allocate(*args, options, annual_mean=mu, forecast=config)["target"]["weights"])
+    assert weights([.1,0],policy)[0] > weights([0,.1],policy)[0]
+    assert weights([.1,0],policy.model_copy(update={"costBps":100})) == pytest.approx([.5,.5],abs=1e-6)
+    assert weights([0,.1],policy.model_copy(update={"method":"ROBUST_UTILITY"}))[1] < weights([0,.1],policy)[1]
+
+
+def test_factor_selection_requires_matching_intervals_and_cutoff(tmp_path):
+    from finscope_market_data.factor_library import publish
+    from finscope_market_data.expected_returns import factor_sample, KEYS
+    rows = [dict(formed=d,day=d,prior=p,values=dict.fromkeys(KEYS,.01)) for d,p in [
+        ("2026-11-23","2026-11-20"),("2026-11-24","2026-11-23"),("2026-11-25","2026-11-24")]]
+    publish(tmp_path,rows,"1")
+    indices,x = factor_sample(tmp_path,[("2026-11-20","2026-11-23"),("2026-11-20","2026-11-24")])
+    assert indices == [0] and x.shape == (1,6)
