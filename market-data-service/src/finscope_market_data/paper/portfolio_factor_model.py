@@ -1,13 +1,20 @@
 """Dated equity factor covariance for construction and execution (daily return units)."""
 
+from pathlib import Path
+
 import numpy as np
+
+from .. import portfolio_covariance
 
 from . import portfolio_evaluation as ev
 
 
-def fit(codes, pool, sectors, closes, actions, day, query):
+def fit(codes, pool, sectors, closes, actions, day, query, path=None, store=None):
     """Model today's universe and classifications with prices available by this close."""
     window = query.riskDays
+    if query.riskModel in portfolio_covariance.MODELS:
+        root = Path(path).parent if path is not None else None
+        return portfolio_covariance.fit(codes, pool, day, window, query.riskModel, root, store)
     sample, tilt = ev.risk_inputs(codes, pool, closes, actions, day, window)
     meta = dict(requested=query.riskModel, used="SHRINK_V1", window=window, day=day)
     if query.riskModel == "SHRINK_V1":
@@ -90,8 +97,16 @@ def fit(codes, pool, sectors, closes, actions, day, query):
     )
 
 
-def description(model):
-    return {
+def description(model, cov=None, current=None, proposed=None):
+    extra = {}
+    if model["used"] == "STYLE6_V1" and "factorCov" in model:
+        extra["factorCov"] = model["factorCov"]
+    if cov and model["used"] in portfolio_covariance.MODELS:
+        weights = {c: max((current or {}).get(c, 0), (proposed or {}).get(c, 0)) for c in cov}
+        names = sorted((c for c in weights if weights[c] > 0), key=lambda c: (-weights[c], c))[:8]
+        if names:
+            extra["stockCov"] = dict(codes=names, values=[[cov[c][j] for j in names] for c in names])
+    return extra | {
         k: v
         for k, v in model.items()
         if k not in ("factorCov", "loading", "specific", "groups")
@@ -100,11 +115,13 @@ def description(model):
 
 def estimate(weights, cov, tilt, model):
     result = ev.risk(weights, cov, tilt)
-    if model["used"] != "FACTOR_V1" or result["vol"] is None:
+    if "loading" not in model or result["vol"] is None:
         return result
     names = list(model["loading"])
     w = np.array([weights.get(c, 0) for c in names])
     exposure = w @ np.array([model["loading"][c] for c in names])
+    if model["used"] == "STYLE6_V1":
+        result["exposure"] = dict(zip(model["groups"], exposure.tolist()))
     systematic = exposure * (np.asarray(model["factorCov"]) @ exposure)
     amounts = {
         "specific": float(

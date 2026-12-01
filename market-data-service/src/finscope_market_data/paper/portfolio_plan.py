@@ -220,7 +220,7 @@ def assemble(sources, q, at, budgets, closes, volumes, sectors):
     return stocks, capital, total, cash
 
 
-def analyze(sources, q, path):
+def analyze(sources, q, path, store=None):
     common = sorted(set.intersection(*(set(s["frames"]) for s in sources)))
     if not common:
         raise ValueError("策略之间没有共同的冻结行情")
@@ -266,7 +266,7 @@ def analyze(sources, q, path):
     )
     raw = {c: r["raw"] for c, r in stocks.items()}
     current = {c: r["current"] for c, r in stocks.items()}
-    cov, scores, model = factors.fit(stocks, pool, sectors, closes, actions, day, q)
+    cov, scores, model = factors.fit(stocks, pool, sectors, closes, actions, day, q, path, store)
     benchmark = dict.fromkeys(pool, 1 / len(pool))
     if q.benchmark == "FIRST":
         # Rebuild the first sleeve's effective targets including intervening risk reductions.
@@ -332,7 +332,7 @@ def analyze(sources, q, path):
         )
         methods.append(metrics)
         if method == q.method:
-            comparison = dict(model=factors.description(model), actual=before,
+            comparison = dict(model=factors.description(model, cov, current, raw), actual=before,
                               desired=None if blocked else factors.estimate(desired, cov, scores, model),
                               target=factors.estimate(final, cov, scores, model))
             chosen = metrics

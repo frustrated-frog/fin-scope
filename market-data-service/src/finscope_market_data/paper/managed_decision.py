@@ -50,7 +50,7 @@ def decide(context, spec):
     risk = dict(
         day=context["day"],
         window=q.riskDays,
-        model=factors.description(model),
+        model=factors.description(model, cov, actual, raw),
         actual=actual_risk,
         desired=None,
         target=None,

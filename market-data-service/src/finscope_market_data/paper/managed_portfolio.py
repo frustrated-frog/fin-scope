@@ -188,7 +188,7 @@ def replay(lab, spec):
                 closes=closes,
                 actions=actions,
                 volumes=volumes,
-                path=lab.path,
+                path=lab.path, store=getattr(lab, "index_store", None),
             )
         prior_orders = state["orders"]
         trades.extend(advance(state, spec, at, bars, close_inputs=inputs))
@@ -488,7 +488,7 @@ async def live_sample(lab, pool, bars_by_code, state, end):
     await asyncio.gather(*(fetch(c) for c in pool | set(state["book"]["positions"])))
     closes.setdefault(day, {})
     return dict(
-        pool=pool, closes=closes, actions=actions, volumes=volumes, path=lab.path
+        pool=pool, closes=closes, actions=actions, volumes=volumes, path=lab.path, store=getattr(lab, "index_store", None)
     )
 
 

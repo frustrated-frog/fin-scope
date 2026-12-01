@@ -135,7 +135,7 @@ def record_fill(state, order, event, at):
     )
 
 
-def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pools):
+def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pools, store=None):
     q, book = spec.policy, state["book"]
     day = at[:10]
     state["risk"] = None
@@ -150,7 +150,7 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
     codes = set(raw) | set(book["positions"])
     nav = equity(book, state["marks"])
     sectors = ev.sectors_as_of(path, day, codes | pool)
-    cov, tilt, model = factors.fit(codes, pool, sectors, closes, actions, day, q)
+    cov, tilt, model = factors.fit(codes, pool, sectors, closes, actions, day, q, path, store)
     trade_day = next_session(datetime.fromisoformat(at).date())
     rows = {
         c: dict(

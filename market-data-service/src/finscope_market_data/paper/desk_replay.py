@@ -46,7 +46,7 @@ class StudyQuery(BaseModel):
     riskCap: float = Field(default=0.35, gt=0, le=2)
     momentumCap: float = Field(default=1, gt=0, le=5)
     industryCaps: IndustryCaps = Field(default_factory=dict)
-    riskModel: Literal["SHRINK_V1", "FACTOR_V1"] = "SHRINK_V1"
+    riskModel: Literal["SHRINK_V1", "FACTOR_V1", "SAMPLE", "EWMA", "LEDOIT_WOLF", "STYLE6_V1"] = "SHRINK_V1"
     riskDays: int = Field(default=10, ge=5, le=60)
     compareDate: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -508,7 +508,7 @@ def analyze(lab, query):
             if query.second == query.version:
                 raise ValueError("请选择不同的策略版本")
             sources.append(load(lab, query.second))
-        result = plan(sources, query, lab.path)
+        result = plan(sources, query, lab.path, getattr(lab, "index_store", None))
         codes.update(result["pool"])
         codes.update(r["code"] for r in result["stocks"])
         meta.update(first=result["dates"][0], last=result["day"])
