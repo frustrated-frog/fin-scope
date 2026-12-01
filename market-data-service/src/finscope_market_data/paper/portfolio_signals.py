@@ -5,7 +5,7 @@ from copy import deepcopy
 from datetime import timedelta
 import logging
 
-from . import alpha, capital_policy, classic_universe
+from . import alpha, alpha_outcomes, capital_policy, classic_universe
 from .classic_components import RESEARCH_FAMILIES, selection_clock
 from .classic_recipe import expires_at
 from .engine import INTERVAL
@@ -48,6 +48,7 @@ def produce(lab, version, rule, entry, history, state, at, clock):
     selecting = selection_clock(recipe.family, recipe.rebalance, at.strftime("%H:%M"))
     if ai:
         alpha.issue_daily(book, history, entry, recipe, at, lambda: lab.alpha.for_version(int(version)))
+        alpha_outcomes.capture_daily_references(book, history, at)
     issued = None
     if selecting and entry:
         with PythonStrategy(rule.code, rule.image, sdk_version=4) as runtime:

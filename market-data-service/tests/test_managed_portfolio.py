@@ -384,3 +384,29 @@ def test_order_journal_keeps_history_and_guards_live_amendments(tmp_path, monkey
     assert canceled["status"] == "已撤销" and len(canceled["amendments"]) == 2
     assert not portfolios.running(lab)[0][-1]["orders"]
     assert journal.read(lab, pid, journal.OrderQuery(source="history", day=dates[-1])) == old
+
+
+def test_ai_member_uses_only_next_bar_open_for_remaining_return():
+    from datetime import timedelta
+    from finscope_market_data.paper import portfolio_signals
+    from finscope_market_data.paper.allocation_options import remaining_return
+
+    formed = datetime.fromisoformat("2026-11-25T09:35:00+08:00")
+    entry = formed + timedelta(minutes=5)
+    decision = formed.replace(hour=10, minute=15)
+    signal = dict(id="cohort/A", at=formed.isoformat(), expectedReturn=.03, formationPrice=10)
+    memory = dict(dailyAlpha=dict(at=formed.isoformat(), signals={"A": signal}))
+    rule = SimpleNamespace(recipe=Recipe(family="AI_TREND", period="1d"))
+    state = dict(book={"positions": {}}, marks={}, memberMemory={"17": memory})
+    def bar(at, price, estimated=False):
+        return SimpleNamespace(observed_at=at, volume=1000, high=price+.1, low=price-.1,
+                               open=price, estimated_volume=estimated)
+    def run(at, bars):
+        portfolio_signals.produce(None, "17", rule, None, {"A": bars}, state, at, None)
+        return memory.get("dailyAlphaReferences", {})
+    assert not run(formed, [bar(entry, 11)])
+    assert not run(entry, [bar(entry, 11, True)])
+    assert not run(decision, [bar(decision, 12)])
+    refs = run(decision, [bar(entry, 11), bar(decision, 12)])
+    assert remaining_return(signal, 12, refs, decision) == pytest.approx(11 * 1.03 / 12 - 1)
+    assert run(decision, [bar(entry, 15)]) == {"cohort/A": 11}

@@ -5,18 +5,39 @@ from statistics import fmean
 from .engine import INTERVAL
 
 
-def reference(histories, code, at):
-    bars = histories.get(code)
-    if not bars:
-        return None
-    bar = bars[-1]
-    if (bar.observed_at != at or not bar.volume or bar.high == bar.low
+def opening_reference(bar, at):
+    if (bar.observed_at != at or not bar.volume or not bar.open or bar.high == bar.low
             or getattr(bar, "estimated_volume", False)):
         return None
     return bar.open
 
 
+def reference(histories, code, at):
+    bars = histories.get(code)
+    return opening_reference(bars[-1], at) if bars else None
+
+
+def capture_daily_references(book, histories, at):
+    daily = book.get("dailyAlpha")
+    if not daily or not daily.get("at"):
+        return
+    entry = datetime.fromisoformat(daily["at"]) + INTERVAL
+    if entry > at:
+        return
+    refs = book.setdefault("dailyAlphaReferences", {})
+    for code, signal in daily["signals"].items():
+        if signal["id"] in refs:
+            continue
+        for bar in reversed(histories.get(code, ())):
+            if bar.observed_at <= entry:
+                price = opening_reference(bar, entry)
+                if price is not None:
+                    refs[signal["id"]] = price
+                break
+
+
 def update(book, point, histories, at):
+    capture_daily_references(book, histories, at)
     pending = book.setdefault("alphaForecasts", {})
     selection = point.get("selection", {})
     signals = point.get("dailyAlpha", {}).get("signals", {})
@@ -41,9 +62,6 @@ def update(book, point, histories, at):
                 obs["checked"] = stamp[:10]
             if stamp == cohort["entry"]:
                 obs["entryPrice"] = reference(histories, c, at)
-                daily = book.get("dailyAlpha", {})
-                if daily.get("at") == formed and c in daily["signals"] and obs["entryPrice"]:
-                    book.setdefault("dailyAlphaReferences", {})[daily["signals"][c]["id"]] = obs["entryPrice"]
             if stamp != cohort["due"] or not obs.get("entryPrice") or obs.get("checked") != stamp[:10]:
                 continue
             exit_price = reference(histories, c, at)
