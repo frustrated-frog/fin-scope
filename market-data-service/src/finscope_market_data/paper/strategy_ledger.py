@@ -25,7 +25,7 @@ def open_ledger(state, budgets):
             state["sleeves"][k]["basis"][c] = basis
     for k, r in state["sleeves"].items():
         value = valuation(state, k)["equity"]
-        r.update(units=value, flow=value, opening=value)
+        r.update(units=value, grossUnits=value, flow=value, opening=value)
 
 
 def valuation(state, key):
@@ -33,9 +33,31 @@ def valuation(state, key):
     market = money(sum(v.get(key, 0) * state["marks"].get(c, 0) for c, v in state["owners"].items()))
     value = money(r["cash"] + r["receivable"] + market)
     nav = value / r["units"] if r["units"] > 1e-9 else r["lastNav"]
-    return dict(equity=value, invested=market, cash=r["cash"], receivable=r["receivable"], nav=nav,
+    gross_units = r.get("grossUnits", r["units"])
+    gross_nav = (value + r["fees"] - r["execution"]) / gross_units if gross_units > 1e-9 else r.get("lastGrossNav",1.)
+    return dict(equity=value, grossNav=gross_nav, invested=market, cash=r["cash"], receivable=r["receivable"], nav=nav,
                 units=r["units"], netFlows=r["flow"], profit=money(value-r["flow"]), fees=r["fees"],
                 realized=r["realized"], unrealized=money(market-sum(r["basis"].values())), execution=r["execution"])
+
+
+def member_positions(state, key):
+    """Attribute the master account's dated sellable/frozen lots across their current owners."""
+    from .managed_engine import distribute
+    result = {}
+    for code, position in state["book"]["positions"].items():
+        remaining = dict(state["owners"].get(code, {}))
+        if not remaining.get(key):
+            continue
+        lots = []
+        for day, shares in position["lots"]:
+            portions = distribute(shares, remaining)
+            if portions.get(key):
+                lots.append([day, portions[key]])
+            for owner, count in portions.items():
+                remaining[owner] -= count
+        result[code] = dict(lots=lots, cost=state["sleeves"][key]["basis"].get(code, 0.),
+                            price=state["marks"][code])
+    return result
 
 
 def trade(state, key, code, old_quantity, delta, gross, fee):
@@ -72,10 +94,12 @@ def transfer(state, donor, recipient, amount, at):
         return 0.
     for k, flow in ((donor, -amount), (recipient, amount)):
         row = state["sleeves"][k]
-        nav = valuation(state, k)["nav"]
-        if nav <= 0:
+        values = valuation(state, k)
+        nav, gross_nav = values["nav"], values["grossNav"]
+        if min(nav,gross_nav) <= 0:
             raise ValueError("策略净值非正，不能按份额进行资金调拨")
-        row.update(units=max(0., row["units"] + flow/nav), lastNav=nav,
+        row.update(grossUnits=max(0., row.get("grossUnits",row["units"])+flow/gross_nav), lastGrossNav=gross_nav,
+                   units=max(0., row["units"] + flow/nav), lastNav=nav,
                    cash=money(row["cash"] + flow), flow=money(row["flow"] + flow))
     state.setdefault("capitalEvents", []).append(dict(at=at, kind="TRANSFER", source=donor, target=recipient, amount=amount))
     return amount
@@ -99,6 +123,7 @@ def settle_budgets(state, at):
                 paid = transfer(state, donor, recipient, min(gaps[recipient], -gaps[donor]), at)
                 gaps[recipient] -= paid
                 gaps[donor] += paid
+    state["pendingCapital"] = any(v > .01 for v in gaps.values()) and any(v < -.01 for v in gaps.values())
 
 
 def close_summary(state):

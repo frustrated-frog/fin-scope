@@ -284,7 +284,7 @@ function EventAnalysis({ result, query }: { result: Result; query: ResearchQuery
     return ar ? [{...row, ar, car:ar.reduce((a,b)=>a+b,0)}] : [];
   });
   let sum = 0;
-  const curve = !model || (model === 'ADJUSTED' && !industry && !regime) ? result.events.curve :
+  const curve = (model === 'ADJUSTED' && !industry && !regime) ? result.events.curve :
     (observations[0]?.ar ?? []).map((_,i) => {
       const aar = observations.reduce((total,r)=>total+r.ar[i],0)/observations.length;
       sum += aar;

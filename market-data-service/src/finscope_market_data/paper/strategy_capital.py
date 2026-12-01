@@ -97,6 +97,7 @@ def close_allocation(state, spec, at, volumes):
         limits[k] = bound
     event = dict(method=policy.method, cycle=policy.cycle, samples=len(matrix), correlation=corr, keys=keys,
                  capacities=limits, vol=vol, risk=risk, updated=False, reason="沿用上一期资本预算")
+    event["targetRiskBudget"] = state.get("targetRiskBudget")
     state["capitalDecision"] = event
     if state.get("capitalAt") and not due(day, policy.cycle):
         return
@@ -107,7 +108,13 @@ def close_allocation(state, spec, at, volumes):
     risk_budget = np.array([policy.riskBudgets.get(k, 1.) for k in keys])
     if method in ("MIN_VARIANCE", "RISK_PARITY", "UTILITY", "DYNAMIC_BUDGET"):
         if cov is None or min(cov.diagonal()) < 1e-15:
-            event["reason"] = "沿用预算，策略净值尚缺完整非零波动窗口"
+            event["reason"] = "策略净值窗口不足，沿用预算并执行容量上限"
+            existing = state["capitalWeights"]
+            weights = {k: min(existing[k], limits[k]/equity) for k in keys}
+            weights["reserve"] = max(0., 1-sum(weights.values()))
+            if any(abs(existing[k]-w) > 1e-8 for k,w in weights.items()):
+                state["capitalWeights"] = weights
+                ledger.settle_budgets(state, at)
             return
         if method == "DYNAMIC_BUDGET":
             recent = np.std(matrix[-max(3, len(matrix)//3):], axis=0, ddof=1)
@@ -129,8 +136,9 @@ def close_allocation(state, spec, at, volumes):
     weights["reserve"] = max(0., 1-sum(weights.values()))
     state["capitalWeights"] = weights
     state["capitalAt"] = day
+    state["targetRiskBudget"] = (risk_budget/risk_budget.sum()).tolist() if method in ("DYNAMIC_BUDGET", "RISK_PARITY") else None
     event.update(updated=True, reason="按资本政策重算，超出容量的资金预留现金",
-                 targetRiskBudget=(risk_budget/risk_budget.sum()).tolist())
+                 targetRiskBudget=state["targetRiskBudget"])
     ledger.settle_budgets(state, at)
 
 
@@ -139,7 +147,10 @@ def look_through(state, covariance, equity):
         return
     event = state["capitalDecision"]
     codes = sorted(c for c, groups in state["owners"].items() if sum(groups.values()) > 0)
-    if not codes or any(c not in covariance or any(k not in covariance[c] for k in codes) for c in codes):
+    if not codes:
+        event.update(stockRisk=None, stockVol=0.)
+        return
+    if any(c not in covariance or any(k not in covariance[c] for k in codes) for c in codes):
         event.update(stockRisk=None, stockVol=None)
         return
     exposures = np.array([[state["owners"][c].get(k, 0)*state["marks"][c]/equity for c in codes] for k in event["keys"]])

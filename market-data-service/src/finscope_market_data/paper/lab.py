@@ -748,6 +748,8 @@ class PaperLab:
         @router.post("/versions/desk-studies")
         def desk_study(query: desk_replay.StudyQuery):
             try:
+                if query.mode == "capitalPreview":
+                    return managed_portfolio.capital_preview(self, query)
                 return desk_replay.analyze(self, query)
             except (ValueError, FileNotFoundError) as exc:
                 raise HTTPException(422, "缺少冻结行情文件" if isinstance(exc, FileNotFoundError) else str(exc)) from exc

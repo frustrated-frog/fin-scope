@@ -183,15 +183,16 @@ def test_historical_risk_exit_consumed_only_from_its_revision():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("investment", [False, True])
 async def test_close_handoff_from_live_member_intents_to_next_session_fill(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, investment
 ):
     """The normal close adapter must generate the same order as the historical adapter."""
     from types import SimpleNamespace
 
     lab = PaperLab(tmp_path / "paper.db", None)
     source = frozen(1)
-    p = spec()
+    p = spec(investment={"objective":"TWO_PERIOD","forecast":{"model":"SHRUNK"}}, capitalPolicy={"method":"EQUAL"}) if investment else spec()
     end = datetime.fromisoformat("2026-10-28T15:00:00+08:00")
     opening = datetime.fromisoformat("2026-10-29T09:35:00+08:00")
     pid = 1
@@ -239,7 +240,7 @@ async def test_close_handoff_from_live_member_intents_to_next_session_fill(
             pass
 
         def decide(self, history, book, observed, equity):
-            assert equity == p.policy.capital and book["selectionBase"] == pool
+            assert equity == (p.policy.capital / 2 if investment else p.policy.capital) and book["selectionBase"] == pool
             assert set(history) == set(pool)
             book["strategyState"] = dict(selection=dict(at=observed.isoformat(), targets={"A": 0.4, "B": 0.3}))
 
@@ -259,6 +260,9 @@ async def test_close_handoff_from_live_member_intents_to_next_session_fill(
         elif at == end:
             assert snap["snapshot"]["orders"] and not snap["snapshot"]["fills"]
             assert len(snap["curve"]) == 1
+            if investment:
+                assert len(snap["snapshot"]["risk"]["stages"]) == 2
+                assert snap["snapshot"]["risk"]["forecast"]["model"] == "SHRUNK"
         else:
             assert (
                 snap["snapshot"]["fills"] == 2

@@ -34,6 +34,7 @@ import { DailyMatrix } from './DailyMatrix';
 import { DailyAnalytics } from './DailyAnalytics';
 import { StockTerminal } from './StockTerminal';
 
+import { CapitalWorkspace } from './CapitalWorkspace';
 import { DeskStudy, studyTitles, type DeskMode } from './DeskStudy';
 import { InvestmentDesk, StudyClassroom, investmentTitles } from './InvestmentDesk';
 
@@ -479,7 +480,8 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     </nav>}
 
     {pane==='signals' && librarySwitch}
-    {(pane in studyTitles) && <DeskStudy key={pane} mode={pane as DeskMode} versions={gridBases}/>}
+    {pane==='master' && <CapitalWorkspace versions={gridBases} loading={paperCatalog.loading} error={paperCatalog.error}/>}
+    {(pane in studyTitles && pane!=='master') && <DeskStudy key={pane} mode={pane as DeskMode} versions={gridBases}/>}
     {pane === 'attribution' && <div className="desk-study"><div className="ds-controls"><button type="button" onClick={()=>{
       const url = new URL(window.location.href);
       url.searchParams.set('pfView','attribution');

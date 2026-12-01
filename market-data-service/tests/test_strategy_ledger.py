@@ -97,3 +97,49 @@ def test_event_beta_uses_only_observations_before_window_and_daily_backfill_chec
     assert fit["alpha"] == pytest.approx(.002) and fit["beta"] == pytest.approx(1.8)
     expected = required_days("2026-09-01","2026-12-01")
     assert "2026-09-15" in expected and len([d for d in expected if d < "2026-09-01"]) == 60
+
+
+def test_investment_forecast_optimizes_real_frozen_strategy_targets_before_fill(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from finscope_market_data.paper import managed_portfolio as portfolios
+    from test_portfolio_plan import frozen
+    sources = [frozen(1), frozen(2)]
+    monkeypatch.setattr(portfolios.desk_replay, "load", lambda _, v: sources[v-1])
+    policy = spec(investment=dict(forecast={"model":"SHRUNK","horizon":21}, objective="TWO_PERIOD",
+                                  stockCycle="WEEKLY", costs="IMPACT"), capitalPolicy={"method":"EQUAL"})
+    result = portfolios.replay(SimpleNamespace(path=tmp_path/"paper.db"), policy)
+    assert result["trades"]
+    prices = [p["decisionInput"]["forecast"] for p in result["curve"] if p["decisionReady"]]
+    assert any(p.get("annual") and p["samples"] == policy.policy.riskDays for p in prices)
+    assert result["snapshot"]["risk"]["objective"] == "TWO_PERIOD"
+    assert len(result["snapshot"]["risk"]["stages"]) == 2
+
+
+def test_deferred_capital_transfer_settles_only_available_cash():
+    state = initial(spec())
+    ledger.open_ledger(state, {"1":.5, "2":.5})
+    ledger.trade(state, "1", "A", 0, 5000, 50000., 0.)
+    state["owners"]["A"] = {"1":5000}
+    state["marks"]["A"] = 10.
+    state["capitalWeights"] = {"1":.3, "2":.7}
+    ledger.settle_budgets(state, "day1")
+    assert state["pendingCapital"]
+    ledger.trade(state, "1", "A", 5000, -2500, 25000., 0.)
+    state["owners"]["A"]["1"] = 2500
+    ledger.settle_budgets(state, "day2")
+    assert not state["pendingCapital"]
+    assert ledger.valuation(state,"2")["equity"] == 70000.
+    assert ledger.valuation(state,"2")["nav"] == 1
+
+
+def test_gross_nav_excludes_cash_added_before_a_profitable_holding_period():
+    state = initial(spec())
+    ledger.open_ledger(state, {"1":.5,"2":.5})
+    ledger.transfer(state,"2","1",25000,"opening")
+    ledger.trade(state,"1","A",0,5000,50000,5)
+    state["owners"]["A"] = {"1":5000}
+    state["marks"]["A"] = 11.
+    sleeve = ledger.valuation(state,"1")
+    assert sleeve["grossNav"] == pytest.approx(80000/75000)
+    assert sleeve["profit"] == 4995.
+    assert sleeve["nav"] == pytest.approx(79995/75000)

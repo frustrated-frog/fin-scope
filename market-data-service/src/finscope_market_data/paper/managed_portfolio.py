@@ -169,10 +169,12 @@ def replay(lab, spec):
             for kind, value in events.get(at, []):
                 if kind == "set":
                     state["signals"][v] = dict(value)
+                    state.setdefault("memberExits", {})[v] = []
                     last_selection[v] = at
                     state.setdefault("signalTimes", {})[v] = at
                 elif v in last_selection and last_selection[v] <= value[1]:
                     state["signals"][v].pop(value[0], None)
+                    state.setdefault("memberExits", {}).setdefault(v, []).append(value[0])
         if at not in common:
             continue
         bars = {c: b for s in sources for c, b in s["frames"][at].items()}
@@ -205,6 +207,16 @@ def replay(lab, spec):
     if not curve or set(state["signals"]) != set(spec.budgets()):
         raise ValueError("共同区间缺少完整收盘或成员策略目标")
     return dict(snapshot=snapshot(state, spec), curve=curve, trades=trades, orderJournal=list(journal.values()))
+
+
+def capital_preview(lab, query):
+    policy = query.model_copy(update={"mode": "portfolio"})
+    spec = PortfolioSpec(name="历史配置预览", policy=policy, capitalPolicy={"method": "FIXED", "window": policy.riskDays})
+    result = replay(lab, spec)
+    curve = [{k: p[k] for k in ("day", "equity", "capitalLedger", "performance")} for p in result["curve"]]
+    codes = {event["code"] for p in curve for event in p["capitalLedger"]["events"] if "code" in event}
+    return dict(curve=curve, codes=sorted(codes), snapshot={"capitalLedger": result["snapshot"]["capitalLedger"]},
+                stockNames=lab.name_lookup(sorted(codes)) if codes and lab.name_lookup else {})
 
 
 def list_saved(lab):
@@ -287,12 +299,20 @@ def read(lab, pid):
         codes = {
             c for run in (account, history) if run for c in run["snapshot"]["holdings"]
         }
+        for run in (account, history):
+            if run:
+                risk = run["snapshot"].get("risk") or {}
+                codes.update((risk.get("forecast") or {}).get("annual", {}))
         codes.update(
             t["code"]
             for run in (account, history)
             if run
             for t in run["snapshot"]["trades"]
         )
+        for run in (account, history):
+            if run:
+                for point in run["curve"]:
+                    codes.update(event["code"] for event in (point.get("capitalLedger") or {}).get("events", []) if "code" in event)
         # Kept for clients which display the separate comparison accounts.
         ids = list(spec.budgets())
         slots = ",".join("?" for _ in ids)
@@ -397,13 +417,18 @@ def risk_trial(lab, pid, query):
 def backtest(lab, pid):
     with lab.db() as db:
         row, spec = policy(db, pid)
-    if row["history"] is None:
+    archived = json.loads(row["history"]) if row["history"] else None
+    if archived is None or not archived["snapshot"].get("capitalLedger"):
         result = replay(lab, spec)
+        if archived is not None:
+            signature = lambda run: [(p["day"], p["equity"], p.get("fees"), p.get("fills")) for p in run["curve"]]
+            if signature(archived) != signature(result) or archived.get("trades") != result["trades"]:
+                raise ValueError("原冻结回测与当前重放不一致，请另存新政策后回测以保留原始记录")
         orders = result.pop("orderJournal")
         with lab.db() as db:
             changed = db.execute(
-                "UPDATE portfolio_policy SET history=? WHERE id=? AND history IS NULL",
-                (encode(result), pid),
+                "UPDATE portfolio_policy SET history=? WHERE id=? AND history IS ?",
+                (encode(result), pid, row["history"]),
             )
             if changed.rowcount:
                 portfolio_orders.store(db, pid, "history", orders)

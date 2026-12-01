@@ -304,7 +304,7 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
         </details>
       </div>
       {managing ? (
-        <ManagedPortfolio body={body} member={id=>versions.find(v=>v.id===id)?.spec.rule.name ?? '策略 #'+id}
+        <ManagedPortfolio body={body} choices={versions.map(v=>({ id:v.id, name:v.spec.rule.name }))} member={id=>versions.find(v=>v.id===id)?.spec.rule.name ?? '策略 #'+id}
           loadPolicy={p=>{
             const values = { ...defaults };
             for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {

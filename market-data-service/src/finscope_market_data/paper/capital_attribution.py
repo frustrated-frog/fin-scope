@@ -33,7 +33,8 @@ def link(state, spec, inputs, benchmark, sectors, weights):
         execution = r["execution"]-old["execution"]
         underlying = earned + fee - execution
         fixed_weight = initial_weights.get(k, 0.)*(1-(spec.capitalPolicy.reserve if spec.capitalPolicy else 0.))
-        fixed = start*fixed_weight*underlying/old["equity"] if old["equity"] > .01 else 0.
+        prior_nav = old.get("grossNav",1.)
+        fixed = start*fixed_weight*(r["grossNav"]/prior_nav-1) if prior_nav > 0 else 0.
         add(totals["capital"], "strategy", fixed)
         add(totals["capital"], "allocation", underlying-fixed)
         add(totals["capital"], "execution", execution)
@@ -69,7 +70,7 @@ def link(state, spec, inputs, benchmark, sectors, weights):
         add(totals, "industryUncovered", change)
         add(totals["style"], "uncovered", change)
     model = (state.get("decisionInput") or {}).get("model", {})
-    if weights and model.get("used") != "STYLE6_V1" and inputs.get("store") is not None:
+    if weights and model.get("used") != "STYLE6_V1" and hasattr(inputs.get("store"), "research_prices"):
         _, _, model = portfolio_covariance.fit(set(weights), set(weights), day, max(20,spec.policy.riskDays),
             "STYLE6_V1", Path(inputs["path"]).parent, inputs["store"])
     loads = model.get("loading", {}) if model.get("used") == "STYLE6_V1" else {}

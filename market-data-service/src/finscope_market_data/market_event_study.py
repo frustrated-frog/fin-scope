@@ -90,6 +90,24 @@ def analyze_events(directory, panel, kind, radius, earnings="ALL"):
     def industries(prior):
         history = getattr(panel, "fundamentals", None)
         return history.industries(prior) if hasattr(history, "industries") else {}
+    @lru_cache(maxsize=256)
+    def regime_at(day):
+        end = previous_session(date.fromisoformat(day))
+        data = (getattr(panel, "eventPrices", None) or {}).get(panel.benchmark, {})
+        growth = 1.
+        for _ in range(20):
+            prior = previous_session(end) if end else None
+            if not prior:
+                return None
+            first, last = data.get(str(prior)), data.get(str(end))
+            if valid_bar(first,True) and valid_bar(last,True) and first[2] == last[2]:
+                growth *= last[1]/first[1]
+            elif str(end) in benchmark and panel.aligned.get(str(end)) == str(prior):
+                growth *= 1+benchmark[str(end)]
+            else:
+                return None
+            end = prior
+        return "上涨" if growth >= 1 else "下跌"
     events = earnings_events(panel, earnings, covered) if kind == "EARNINGS" else market_events(directory, panel, kind, covered)
     for day, row in events:
         key = stock_key(row["code"])
@@ -106,10 +124,7 @@ def analyze_events(directory, panel, kind, radius, earnings="ALL"):
         abnormal = [prices[d] - benchmark[d] for d in window]
         prior = panel.aligned.get(day)
         sector = industries(prior).get(row["code"]) if prior else None
-        regime_days = sorted(d for d in benchmark if d < day)[-20:]
-        regime = None
-        if len(regime_days) == 20 and all(panel.aligned.get(b) == a for a,b in zip(regime_days,regime_days[1:])):
-            regime = "上涨" if np.prod([1+benchmark[d] for d in regime_days]) >= 1 else "下跌"
+        regime = regime_at(day)
         fit = fit_market_model(panel,key,window[0])
         modeled = [prices[d]-fit["alpha"]-fit["beta"]*benchmark[d] for d in window] if fit else None
         detail = {k: row[k] for k in ("period", "notice", "profit") if k in row}

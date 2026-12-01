@@ -5,7 +5,7 @@ from copy import deepcopy
 from datetime import timedelta
 import logging
 
-from . import alpha, alpha_outcomes, capital_policy, classic_universe
+from . import alpha, alpha_outcomes, capital_policy, classic_universe, strategy_ledger
 from .classic_components import RESEARCH_FAMILIES, selection_clock
 from .classic_recipe import expires_at
 from .engine import INTERVAL
@@ -42,9 +42,26 @@ def produce(lab, version, rule, entry, history, state, at, clock):
     marks = state["marks"]
     for c, pos in holdings.items():
         pos["price"] = marks[c]
-    # Each source sees the same real master book. Only the portfolio sizes its net order.
+    # Legacy definitions generated their signals against the entire master book.
     book = dict(state["book"])
     book.update(memory, positions=holdings, marks=marks, pending=[], selectionBase=(entry or {}).get("codes", []))
+    capital = state.get("initialCapital")
+    if state.get("memberCapitalContext"):
+        sleeve = strategy_ledger.valuation(state, version)
+        units = sleeve["units"]
+        if units <= 1e-9 or sleeve["equity"] <= 0:
+            memory["intent"] = dict(at=at.isoformat(), expires=expires_at(at, recipe.rebalance).isoformat(),
+                                    reason="策略当前没有可投资资本", targets={})
+            memory.pop("riskUnits", None)
+            memory.pop("riskState", None)
+            return
+        old_units = memory.get("riskUnits")
+        if old_units and units and book.get("riskState"):
+            book["riskState"]["peak"] *= units / old_units
+        memory["riskUnits"] = units
+        book.update(cash=sleeve["cash"], equity=sleeve["equity"], positions=strategy_ledger.member_positions(state,version),
+                    fees=sleeve["fees"], realized=sleeve["realized"], dividendReceivable=sleeve["receivable"])
+        capital = units
     selecting = selection_clock(recipe.family, recipe.rebalance, at.strftime("%H:%M"))
     if ai:
         alpha.issue_daily(book, history, entry, recipe, at, lambda: lab.alpha.for_version(int(version)))
@@ -71,7 +88,7 @@ def produce(lab, version, rule, entry, history, state, at, clock):
         memory["intent"] = issued
     intent = memory.get("intent")
     if intent and intent["targets"] is not None:
-        protection = protect(book, None, history, at, recipe, bool(issued), state["initialCapital"], persistent=ai)
+        protection = protect(book, None, history, at, recipe, bool(issued), capital, persistent=ai)
         for c, leg in (protection or {}).get("legs", {}).items():
             if leg.get("riskReason"):
                 intent["targets"].pop(c, None)
@@ -85,6 +102,7 @@ def produce(lab, version, rule, entry, history, state, at, clock):
 
 async def refresh(lab, spec, rules, entries_by_version, histories, state, at, clock):
     state.setdefault("initialCapital", spec.policy.capital)
+    state["memberCapitalContext"] = spec.capitalPolicy is not None
     memory = state.setdefault("memberMemory", {})
     selecting = any(selection_clock(rules[v].recipe.family, rules[v].recipe.rebalance, at.strftime("%H:%M"))
                     or rules[v].recipe.family in RESEARCH_FAMILIES and at.strftime("%H:%M") in alpha.CLOCKS

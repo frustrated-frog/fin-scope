@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
-from scipy.optimize import LinearConstraint, minimize
+from scipy.optimize import LinearConstraint, NonlinearConstraint, minimize
 from scipy.linalg import block_diag
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -105,6 +105,16 @@ def optimize(context, spec, baseline, actual):
         vector = np.zeros(2*n*periods)
         vector[t*2*n:t*2*n+n] = tilt
         constraints.append(LinearConstraint(vector, -q.momentumCap, q.momentumCap))
+    stage_weights = [slice(t*2*n,t*2*n+n) for t in range(periods)]
+    def stage_variance(x):
+        return np.array([x[idx] @ cov @ x[idx] for idx in stage_weights])
+    def variance_jacobian(x):
+        gradient = np.zeros((periods,len(x)))
+        for t, idx in enumerate(stage_weights):
+            gradient[t,idx] = 2 * cov @ x[idx]
+        return gradient
+    constraints.append(NonlinearConstraint(stage_variance,-np.inf,q.riskCap**2,jac=variance_jacobian))
+
     def loss(x):
         value = 0.
         grad = np.zeros_like(x)
@@ -143,7 +153,7 @@ def optimize(context, spec, baseline, actual):
         if mandate.objective == "MAX_SHARPE" and w@mu <= mandate.riskFree:
             raise AllocationUnavailable("当前约束下未得到正的预期超额收益")
         vol = float(np.sqrt(max(0., w@cov@w)))
-        if vol > q.riskCap:
-            w *= q.riskCap/vol
+        if vol > q.riskCap + 1e-7:
+            raise AllocationUnavailable("目标未满足当日年化波动上限")
         stages.append(dict(zip(keys,w.tolist())))
     return stages[0], stages

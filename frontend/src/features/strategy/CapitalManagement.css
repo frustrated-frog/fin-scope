@@ -1,0 +1,192 @@
+.cm-report,
+.cm-workspace,
+.cm-settings {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.cm-heading,
+.cm-legend,
+.cm-add,
+.cm-total {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cm-heading {
+  justify-content: space-between;
+}
+.cm-heading h3,
+.cm-total {
+  margin: 0;
+}
+.cm-heading h3 {
+  font-size: 1rem;
+}
+.cm-heading label,
+.cm-legend,
+.cm-total small {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.cm-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1.27fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 10px;
+}
+.cm-report .ds-panel {
+  min-width: 0;
+  align-self: stretch;
+}
+.cm-report .ds-panel > header {
+  align-items: center;
+}
+.cm-report table,
+.cm-settings table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.cm-report th:not(:first-child),
+.cm-report td,
+.cm-settings td {
+  text-align: right;
+}
+.cm-report .cm-matrix td,
+.cm-report .cm-matrix th {
+  text-align: center;
+}
+.cm-scroll {
+  overflow: auto;
+  min-width: 0;
+}
+.cm-scroll th,
+.cm-scroll td {
+  white-space: nowrap;
+}
+.cm-report .cm-scroll th:first-child {
+  max-width: 19rem;
+  white-space: normal;
+}
+.cm-stack {
+  width: 100%;
+  display: block;
+  height: 145px;
+  margin-top: 8px;
+}
+.cm-stack line {
+  stroke: currentColor;
+  opacity: 0.17;
+  stroke-dasharray: 3 4;
+}
+.cm-stack text {
+  fill: currentColor;
+  font: 11px monospace;
+  opacity: 0.75;
+}
+.cm-stack polygon {
+  opacity: 0.82;
+}
+.cm-stack polygon:hover {
+  opacity: 1;
+}
+.cm-legend {
+  padding: 4px 10px 10px;
+}
+.cm-legend i,
+.cm-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-inline-end: 6px;
+}
+.cm-values {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  font-size: 0.78rem;
+}
+.cm-values > div {
+  display: grid;
+  grid-template-columns: minmax(8em, 1fr) minmax(20px, 1fr) 8.5em;
+  align-items: center;
+  gap: 8px;
+}
+.cm-values i {
+  height: 4px;
+  background: rgba(104, 158, 181, 0.12);
+}
+.cm-values i b {
+  height: 100%;
+  display: block;
+}
+.cm-values strong,
+.cm-total b {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.cm-total {
+  border-top: 1px solid rgba(120, 159, 178, 0.22);
+  padding: 10px 12px;
+  font-size: 0.82rem;
+}
+.cm-total small {
+  margin-left: auto;
+}
+.cm-workspace .cm-details,
+.cm-report .cm-details {
+  border: 1px solid rgba(113, 157, 178, 0.28);
+  border-radius: 5px;
+  padding: 0 10px;
+}
+.cm-details > summary {
+  padding: 9px 2px;
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+.cm-details[open] > summary {
+  margin-bottom: 6px;
+}
+.cm-details[open] {
+  padding-bottom: 10px;
+}
+.cm-settings {
+  flex: 1 0 100%;
+}
+.cm-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: end;
+}
+.cm-settings table input {
+  max-width: 105px;
+}
+.cm-settings .cm-fields label,
+.cm-heading label {
+  display: grid;
+  gap: 3px;
+}
+.cm-events {
+  max-height: 320px;
+}
+.cm-risk-share {
+  display: inline-grid;
+  gap: 4px;
+  min-width: 3.7em;
+}
+.cm-risk-share i {
+  height: 3px;
+  background: rgba(117, 159, 177, 0.15);
+}
+.cm-risk-share b {
+  display: block;
+  height: 100%;
+  background: #75c8cb;
+}
+.cm-settings input[type='checkbox'] {
+  width: auto;
+}

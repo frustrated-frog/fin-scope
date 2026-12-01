@@ -165,7 +165,7 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
         if version not in state["signals"]:
             return "等待成员策略产生首个有效目标"
         for c, w in state["signals"][version].items():
-            if c in member_pools[version] and w > 0:
+            if c in member_pools[version] and w > 0 and budget > 0:
                 contributions[c][version] = w * budget
                 raw[c] += w * budget
     codes = set(raw) | set(book["positions"])
@@ -205,11 +205,15 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
     decision = decide(context, spec)
     state["risk"] = decision["risk"]
     state["targets"] = decision["targets"]
-    if spec.investment and spec.investment.stockCycle == "WEEKLY" and state.get("lastStockPlan") and not strategy_capital.due(day, "WEEKLY") and not decision["risk"].get("actualBreaches"):
-        state["targets"] = {}
-        return "沿用持仓，等待周度股票配置"
     if decision["blocked"]:
         return decision["blocked"]
+    reduce_risk = any(state["owners"].get(code,{}).get(key,0) > 0 for key in spec.budgets()
+                      for code in (state.get("memberExits",{}).get(key,[]) or
+                                   (state.get("memberMemory",{}).get(key,{}).get("intent") or {}).get("riskExits",{})))
+    if (spec.investment and spec.investment.stockCycle == "WEEKLY" and state.get("lastStockPlan")
+            and not strategy_capital.due(day,"WEEKLY") and not reduce_risk and not decision["risk"].get("actualBreaches")):
+        state["targets"] = {}
+        return "沿用持仓，等待周度股票配置"
     state["lastStockPlan"] = day
     state["orderRisk"] = {key: context[key] for key in ("covariance", "tilt", "sectors")}
     for c, row in sorted(state["targets"].items()):
@@ -282,6 +286,8 @@ def advance(state, spec, at, bars, *, close_inputs=None):
     if spec.capitalPolicy:
         budgets = {k: w*(1-spec.capitalPolicy.reserve) for k,w in budgets.items()} | {"reserve":spec.capitalPolicy.reserve}
     sleeves.open_ledger(state, budgets)
+    if not state["ledgerStart"]:
+        state["ledgerStart"] = at
     if day != (state.get("last") or "")[:10]:
         state["capitalEvents"] = []
     end = datetime.fromisoformat(at)
@@ -372,6 +378,8 @@ def advance(state, spec, at, bars, *, close_inputs=None):
         )
     if fills:
         sleeves.fund_purchases(state, at)
+        if state.get("pendingCapital"):
+            sleeves.settle_budgets(state, at)
     book["equity"] = equity(book, state["marks"])
     state["latestFills"] = (state["latestFills"] + fills)[-24:]
     return fills

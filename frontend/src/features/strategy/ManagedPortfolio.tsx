@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { api } from '../../shared/api/client';
 import { KPIs, Panel } from './DeskStudy';
 import { PortfolioOrders } from './PortfolioOrders';
@@ -6,8 +6,26 @@ import { PortfolioRiskTrial } from './PortfolioRiskTrial';
 import { ExperimentReturnChart } from './ExperimentReturnChart';
 import { methods, pct, yuan, riskModels, type RiskModel, type Method } from './portfolioPlanTypes';
 
+import { CapitalManagement, type CapitalPoint, type CapitalLedger } from './CapitalManagement';
+import {
+  CapitalPolicyFields,
+  parsePolicies,
+  allocationMethods,
+  cycles,
+  objectives,
+  forecasts,
+  costModels,
+  type CapitalPolicy,
+  type Investment,
+} from './CapitalPolicy';
+
 const endpoint = '/api/quant/paper/versions/portfolios';
-const algorithms = { Immediate: '立即执行', TWAP: '分时等量（TWAP）', VWAP: '历史成交量加权（VWAP）', POV: '成交量参与（POV）' };
+const algorithms = {
+  Immediate: '立即执行',
+  TWAP: '分时等量（TWAP）',
+  VWAP: '历史成交量加权（VWAP）',
+  POV: '成交量参与（POV）',
+};
 type Policy = {
   riskModel?: RiskModel;
   industryCaps?: Record<string, number>;
@@ -28,6 +46,8 @@ type Policy = {
 type Spec = {
   name: string;
   policy: Policy;
+  capitalPolicy?: CapitalPolicy;
+  investment?: Investment;
   execution: keyof typeof algorithms;
   slots: number;
   continuous: boolean;
@@ -41,6 +61,7 @@ type RiskEstimate = { vol: number | null; momentum: number | null; contributions
 type Run = {
   revision?: number;
   snapshot: {
+    capitalLedger?: CapitalLedger | null;
     at: string | null;
     equity: number;
     cash: number;
@@ -50,7 +71,21 @@ type Run = {
     reason: string;
     trades: Trade[];
     sourceFees: Record<string, number>;
-    risk?: { day: string; window: number; actual: RiskEstimate; target: RiskEstimate | null } | null;
+    risk?: {
+      forecast?: {
+        annual?: Record<string, number>;
+        reason?: string;
+        through?: string;
+        samples?: number;
+        activeViews?: number;
+      };
+      stages?: Record<string, number>[];
+      objective?: Investment['objective'];
+      day: string;
+      window: number;
+      actual: RiskEstimate;
+      target: RiskEstimate | null;
+    } | null;
     holdings: Record<
       string,
       {
@@ -61,7 +96,7 @@ type Run = {
       }
     >;
   };
-  curve: { day: string; decisionReady?: boolean; equity: number; benchmark: number | null }[];
+  curve: (CapitalPoint & { decisionReady?: boolean; benchmark: number | null })[];
   lifecycle?: string;
   status?: string;
 };
@@ -75,7 +110,21 @@ type Detail = {
 type Operation = 'START' | 'PAUSE' | 'BACKTEST';
 const errText = (e: unknown) => (e instanceof Error ? e.message : '请求失败，请重试');
 
-function DefinitionForm({ body, busy, save }: { body: string; busy: boolean; save: (spec: Spec) => void }) {
+function DefinitionForm({
+  body,
+  busy,
+  save,
+  choices,
+  member,
+  capitalDesk,
+}: {
+  choices: { id: number; name: string }[];
+  member: (id: number) => string;
+  capitalDesk: boolean;
+  body: string;
+  busy: boolean;
+  save: (spec: Spec) => void;
+}) {
   const [algorithm, setAlgorithm] = useState<Spec['execution']>('Immediate');
   const [continuous, setContinuous] = useState(false);
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -85,6 +134,7 @@ function DefinitionForm({ body, busy, save }: { body: string; busy: boolean; sav
     save({
       name: String(form.get('name')).trim(),
       policy,
+      ...parsePolicies(form, policy),
       execution: algorithm,
       slots: Number(form.get('slots')),
       continuous,
@@ -133,6 +183,13 @@ function DefinitionForm({ body, busy, save }: { body: string; busy: boolean; sav
           </label>
         </>
       )}
+      <CapitalPolicyFields
+        key={body}
+        policy={JSON.parse(body)}
+        choices={choices}
+        member={member}
+        capitalDesk={capitalDesk}
+      />
       <button disabled={busy} type="submit">
         保存当前配置
       </button>
@@ -154,7 +211,9 @@ function Ledger({
   const { snapshot: s } = run;
   const stock = (c: string) => detail.stockNames[c] || '名称待补';
   const side = (v: string) => (v === 'BUY' ? '买入' : '卖出');
-  const holdings = Object.entries(s.holdings).sort((a, b) => b[1].value - a[1].value || a[0].localeCompare(b[0]));
+  const holdings = Object.entries(s.holdings).sort(
+    (a, b) => b[1].value - a[1].value || a[0].localeCompare(b[0]),
+  );
   return (
     <>
       <KPIs
@@ -180,7 +239,10 @@ function Ledger({
             <p className="ds-note">首个交易日收盘后生成收益曲线。</p>
           )}
         </Panel>
-        <Panel title="实际持仓与目标" aside={<small>{s.at?.slice(0, 16).replace('T', ' ') ?? '等待行情'}</small>}>
+        <Panel
+          title="实际持仓与目标"
+          aside={<small>{s.at?.slice(0, 16).replace('T', ' ') ?? '等待行情'}</small>}
+        >
           <p className="ds-note">{s.reason}</p>
           {holdings.length ? (
             <table>
@@ -241,46 +303,96 @@ function Ledger({
             <p className="ds-note">暂无成交。</p>
           )}
         </Panel>
-        {s.risk && !('model' in s.risk) && (
-          <Panel title="收盘风险预算" aside={<small>{s.risk.day} · 已存快照</small>}>
-            <p>实际持仓年化波动 {pct(s.risk.actual.vol)} · 计划成交后 {pct(s.risk.target?.vol ?? null)}</p>
-            <p>动量暴露 {s.risk.actual.momentum?.toFixed(2) ?? '—'} · 计划成交后 {s.risk.target?.momentum?.toFixed(2) ?? '—'}</p>
+        {s.risk?.objective && (
+          <Panel
+            title="本次股票配置"
+            aside={
+              <small>
+                {objectives[s.risk.objective]} · {s.risk.day}
+              </small>
+            }
+          >
+            {s.risk.forecast?.annual && Object.keys(s.risk.forecast.annual).length ? (
+              <div className="cm-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>股票</th>
+                      <th>预期年化收益</th>
+                      <th>本期目标</th>
+                      {(s.risk.stages?.length ?? 0) > 1 && <th>下一期计划</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(s.risk.forecast.annual).map(([code, mu]) => (
+                      <tr key={code}>
+                        <th>{stock(code)}</th>
+                        <td>{pct(mu)}</td>
+                        <td>{pct(s.risk?.stages?.[0]?.[code] ?? null)}</td>
+                        {(s.risk?.stages?.length ?? 0) > 1 && (
+                          <td>{pct(s.risk?.stages?.[1]?.[code] ?? null)}</td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="ds-note">{s.risk.forecast?.reason ?? s.reason}</p>
+            )}
+            <p className="ds-note">
+              收益样本 {s.risk.forecast?.samples ?? 0} 日 · 纳入计算的观点 {s.risk.forecast?.activeViews ?? 0}{' '}
+              条
+            </p>
           </Panel>
         )}
-        <Panel title="策略资本与费用">
-          <table>
-            <thead>
-              <tr>
-                <th>策略成员</th>
-                <th>资本预算</th>
-                <th>归属持仓市值</th>
-                <th>累计分摊费用</th>
-              </tr>
-            </thead>
-            <tbody>
-              {Object.entries(s.sourceFees).map(([v, fee]) => {
-                const policy = detail.spec.policy;
-                const budget = !policy.second
-                  ? 1
-                  : Number(v) === policy.version
-                    ? policy.split / 100
-                    : 1 - policy.split / 100;
-                const value = holdings.reduce(
-                  (sum, [, h]) => sum + (h.shares ? (h.value * (h.sources[v] ?? 0)) / h.shares : 0),
-                  0,
-                );
-                return (
-                  <tr key={v}>
-                    <th>{member(Number(v))}</th>
-                    <td>{pct(budget)}</td>
-                    <td>{yuan(value)}</td>
-                    <td>{yuan(fee)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </Panel>
+        {s.risk && !('model' in s.risk) && (
+          <Panel title="收盘风险预算" aside={<small>{s.risk.day} · 已存快照</small>}>
+            <p>
+              实际持仓年化波动 {pct(s.risk.actual.vol)} · 计划成交后 {pct(s.risk.target?.vol ?? null)}
+            </p>
+            <p>
+              动量暴露 {s.risk.actual.momentum?.toFixed(2) ?? '—'} · 计划成交后{' '}
+              {s.risk.target?.momentum?.toFixed(2) ?? '—'}
+            </p>
+          </Panel>
+        )}
+        {!s.capitalLedger && (
+          <Panel title="策略资本与费用">
+            <table>
+              <thead>
+                <tr>
+                  <th>策略成员</th>
+                  <th>资本预算</th>
+                  <th>归属持仓市值</th>
+                  <th>累计分摊费用</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries(s.sourceFees).map(([v, fee]) => {
+                  const policy = detail.spec.policy;
+                  const budget = !policy.second
+                    ? 1
+                    : Number(v) === policy.version
+                      ? policy.split / 100
+                      : 1 - policy.split / 100;
+                  const value = holdings.reduce(
+                    (sum, [, h]) => sum + (h.shares ? (h.value * (h.sources[v] ?? 0)) / h.shares : 0),
+                    0,
+                  );
+                  return (
+                    <tr key={v}>
+                      <th>{member(Number(v))}</th>
+                      <td>{pct(budget)}</td>
+                      <td>{yuan(value)}</td>
+                      <td>{yuan(fee)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </Panel>
+        )}
       </div>
     </>
   );
@@ -290,11 +402,19 @@ export function ManagedPortfolio({
   body,
   member,
   loadPolicy,
+  choices = [],
+  capitalDesk = false,
+  preview,
 }: {
+  choices?: { id: number; name: string }[];
+  capitalDesk?: boolean;
+  preview?: ReactNode;
   body?: string;
   member: (id: number) => string;
   loadPolicy?: (p: Policy) => void;
 }) {
+  const [previewOnly, setPreviewOnly] = useState(false);
+  const [listed, setListed] = useState(false);
   const [rows, setRows] = useState<Saved[]>([]);
   const [id, select] = useState(Number(new URLSearchParams(location.search).get('pfAccount')) || 0);
   const [detail, setDetail] = useState<Detail>();
@@ -311,6 +431,7 @@ export function ManagedPortfolio({
       .then((list) => {
         if (!ac.signal.aborted) {
           setRows(list);
+          setListed(true);
           select((v) => (list.some((row) => row.id === v) ? v : (list[0]?.id ?? 0)));
         }
       })
@@ -355,6 +476,7 @@ export function ManagedPortfolio({
     }
     pending.current = true;
     setError('');
+    setPreviewOnly(false);
     const saving = typeof operation !== 'string';
     setBusy(saving ? '正在保存…' : operation === 'BACKTEST' ? '正在回测…' : '正在更新账户…');
     try {
@@ -378,129 +500,177 @@ export function ManagedPortfolio({
     q = spec?.policy;
   const selectedMode = mode === 'account' && current?.account ? 'account' : 'history';
   const run = current?.[selectedMode];
+  const showingPreview = capitalDesk && listed && (!rows.length || previewOnly) && !!preview;
   return (
     <div className="pf-managed">
-      {body && (
-        <Panel title="将当前方案保存为投资组合" aside={<small>收盘配置 · 下一交易日执行</small>}>
-          <DefinitionForm body={body} busy={!!busy} save={act} />
+      {body &&
+        (capitalDesk ? (
+          <details className="cm-details">
+            <summary>新建组合与资本政策</summary>
+            <DefinitionForm
+              body={body}
+              busy={!!busy}
+              save={act}
+              choices={choices}
+              member={member}
+              capitalDesk
+            />
+          </details>
+        ) : (
+          <Panel title="将当前方案保存为投资组合" aside={<small>收盘配置 · 下一交易日执行</small>}>
+            <DefinitionForm
+              body={body}
+              busy={!!busy}
+              save={act}
+              choices={choices}
+              member={member}
+              capitalDesk={false}
+            />
+          </Panel>
+        ))}
+      {(!capitalDesk || !!rows.length || !!error || !!busy) && (
+        <Panel
+          title="投资组合"
+          aside={
+            <button disabled={!!busy} onClick={() => refresh((x) => x + 1)}>
+              刷新
+            </button>
+          }
+        >
+          <div className="pf-tools">
+            {rows.length > 0 && (
+              <label>
+                已保存组合{' '}
+                <select
+                  aria-label="已保存组合"
+                  disabled={!!busy}
+                  value={id}
+                  onChange={(e) => {
+                    setPreviewOnly(false);
+                    select(+e.target.value);
+                    setError('');
+                  }}
+                >
+                  {rows.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.spec.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {current && (
+              <>
+                <small>
+                  {running
+                    ? '模拟运行中'
+                    : current.account
+                      ? '模拟已暂停'
+                      : current.history
+                        ? '已完成回测'
+                        : '待回测'}
+                </small>
+                {(!current.history || !current.history.snapshot.capitalLedger) && (
+                  <button disabled={!!busy} onClick={() => act('BACKTEST')}>
+                    {current.history ? '补算历史资本账本' : '运行历史回测'}
+                  </button>
+                )}
+                {current.history && (
+                  <button disabled={!!busy} onClick={() => act(running ? 'PAUSE' : 'START')}>
+                    {running ? '暂停组合模拟' : current.account ? '恢复组合模拟' : '启动组合模拟'}
+                  </button>
+                )}
+                {q && loadPolicy && (
+                  <button disabled={!!busy} onClick={() => loadPolicy(q)}>
+                    载入构建参数 ↗
+                  </button>
+                )}
+              </>
+            )}
+            {capitalDesk && preview && !!rows.length && (
+              <button onClick={() => setPreviewOnly((v) => !v)}>
+                {previewOnly ? '返回已保存组合' : '预览所选成员'}
+              </button>
+            )}
+            {busy && <small role="status">{busy}</small>}
+          </div>
+          {error && (
+            <p className="pf-alert" role="alert">
+              {error}
+            </p>
+          )}
+          {!rows.length && !error && (
+            <p className="ds-note">保存一份配置，即可回测并启动独立的组合模拟账户。</p>
+          )}
+          {spec && q && !showingPreview && (
+            <div className="pf-run-spec">
+              <div>
+                <small>策略预算</small>
+                {Object.entries(
+                  spec.capitalPolicy?.members && Object.keys(spec.capitalPolicy.members).length
+                    ? spec.capitalPolicy.members
+                    : {
+                        [q.version]: q.second ? q.split / 100 : 1,
+                        ...(q.second ? { [q.second]: 1 - q.split / 100 } : {}),
+                      },
+                ).map(([key, w]) => (
+                  <b key={key}>
+                    {member(+key)} · {pct(w * (1 - (spec.capitalPolicy?.reserve ?? 0)))}
+                  </b>
+                ))}
+                {spec.capitalPolicy && (
+                  <span>
+                    {allocationMethods[spec.capitalPolicy.method]} · {cycles[spec.capitalPolicy.cycle]}调拨
+                  </span>
+                )}
+              </div>
+              <div>
+                <small>初始本金 / 配置</small>
+                <b>
+                  {yuan(q.capital)} · {methods[q.method]}
+                </b>
+                <span>
+                  {spec.investment
+                    ? forecasts[spec.investment.forecast.model] + ' · ' + objectives[spec.investment.objective]
+                    : spec.continuous
+                      ? '连续权重优化'
+                      : '按目标比例调整'}{' '}
+                  · 调整 {pct(q.fraction)}
+                </span>
+                {spec.continuous && (
+                  <span>
+                    风险厌恶 {spec.riskAversion} · 换手惩罚 {spec.tradePenaltyBps} bp · 免交易偏差{' '}
+                    {pct(spec.noTradeBand)}
+                  </span>
+                )}
+              </div>
+              <div>
+                <small>风险预算</small>
+                <b>
+                  单股 {pct(q.stockCap)} · 行业 {pct(q.industryCap)}
+                </b>
+                <span>
+                  {riskModels[q.riskModel ?? 'SHRINK_V1']} · 波动 {pct(q.riskCap)} · {q.riskDays} 日窗口
+                </span>
+              </div>
+              <div>
+                <small>成交计划</small>
+                <b>
+                  {algorithms[spec.execution]} · {spec.slots * 5} 分钟
+                </b>
+                <span>参与率 {pct(q.participation)}</span>
+                {spec.investment && (
+                  <span>
+                    {costModels[spec.investment.costs]} · {spec.investment.feeBps} bp
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
         </Panel>
       )}
-      <Panel
-        title="投资组合"
-        aside={
-          <button disabled={!!busy} onClick={() => refresh((x) => x + 1)}>
-            刷新
-          </button>
-        }
-      >
-        <div className="pf-tools">
-          {rows.length > 0 && (
-            <label>
-              已保存组合{' '}
-              <select
-                aria-label="已保存组合"
-                disabled={!!busy}
-                value={id}
-                onChange={(e) => {
-                  select(+e.target.value);
-                  setError('');
-                }}
-              >
-                {rows.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.spec.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {current && (
-            <>
-              <small>
-                {running
-                  ? '模拟运行中'
-                  : current.account
-                    ? '模拟已暂停'
-                    : current.history
-                      ? '已完成回测'
-                      : '待回测'}
-              </small>
-              {!current.history && (
-                <button disabled={!!busy} onClick={() => act('BACKTEST')}>
-                  运行历史回测
-                </button>
-              )}
-              {current.history && (
-                <button
-                  disabled={!!busy}
-                  onClick={() => act(running ? 'PAUSE' : 'START')}
-                >
-                  {running ? '暂停组合模拟' : current.account ? '恢复组合模拟' : '启动组合模拟'}
-                </button>
-              )}
-              {q && loadPolicy && (
-                <button disabled={!!busy} onClick={() => loadPolicy(q)}>
-                  载入构建参数 ↗
-                </button>
-              )}
-            </>
-          )}
-          {busy && <small role="status">{busy}</small>}
-        </div>
-        {error && (
-          <p className="pf-alert" role="alert">
-            {error}
-          </p>
-        )}
-        {!rows.length && !error && <p className="ds-note">保存一份配置，即可回测并启动独立的组合模拟账户。</p>}
-        {spec && q && (
-          <div className="pf-run-spec">
-            <div>
-              <small>策略预算</small>
-              <b>
-                {member(q.version)} · {q.second ? q.split : 100}%
-              </b>
-              {!!q.second && (
-                <b>
-                  {member(q.second)} · {100 - q.split}%
-                </b>
-              )}
-            </div>
-            <div>
-              <small>初始本金 / 配置</small>
-              <b>
-                {yuan(q.capital)} · {methods[q.method]}
-              </b>
-              <span>
-                {spec.continuous ? '连续权重优化' : '按目标比例调整'} · 调整 {pct(q.fraction)}
-              </span>
-              {spec.continuous && (
-                <span>
-                  风险厌恶 {spec.riskAversion} · 换手惩罚 {spec.tradePenaltyBps} bp · 免交易偏差{' '}
-                  {pct(spec.noTradeBand)}
-                </span>
-              )}
-            </div>
-            <div>
-              <small>风险预算</small>
-              <b>
-                单股 {pct(q.stockCap)} · 行业 {pct(q.industryCap)}
-              </b>
-              <span>
-                {riskModels[q.riskModel ?? 'SHRINK_V1']} · 波动 {pct(q.riskCap)} · {q.riskDays} 日窗口
-              </span>
-            </div>
-            <div>
-              <small>成交计划</small>
-              <b>
-                {algorithms[spec.execution]} · {spec.slots * 5} 分钟
-              </b>
-              <span>参与率 {pct(q.participation)}</span>
-            </div>
-          </div>
-        )}
-      </Panel>
-      {current?.history && (
+      {showingPreview && preview}
+      {current?.history && !showingPreview && (
         <nav className="pf-nav" aria-label="组合账本">
           <button aria-pressed={selectedMode === 'history'} onClick={() => setMode('history')}>
             历史回测
@@ -515,17 +685,46 @@ export function ManagedPortfolio({
           <small>{selectedMode === 'account' ? current.account?.status : '冻结行情 · 扣费后'}</small>
         </nav>
       )}
-      {run && current && (
+      {run && current && !showingPreview && (
         <>
-          <PortfolioOrders key={current.id + '/' + selectedMode} id={current.id} source={selectedMode}
-            revision={run.revision ?? 0} running={!!running} member={member} onChange={() => refresh(x => x + 1)} />
-          <PortfolioRiskTrial key={current.id + selectedMode} id={current.id} source={selectedMode}
-            days={run.curve.filter(p => p.decisionReady ?? selectedMode === 'history').map(p => p.day)}
+          <CapitalManagement
+            key={'capital/' + current.id + selectedMode}
+            run={run}
+            member={member}
+            names={current.stockNames}
+            windowDays={spec?.capitalPolicy?.window}
+          />
+          <PortfolioOrders
+            key={current.id + '/' + selectedMode}
+            id={current.id}
+            source={selectedMode}
+            revision={run.revision ?? 0}
+            running={!!running}
+            member={member}
+            onChange={() => refresh((x) => x + 1)}
+          />
+          <PortfolioRiskTrial
+            key={current.id + selectedMode}
+            id={current.id}
+            source={selectedMode}
+            days={run.curve.filter((p) => p.decisionReady ?? selectedMode === 'history').map((p) => p.day)}
             revision={run.curve.length + '/' + run.snapshot.fills}
-            policy={current.spec.policy} busy={!!busy} save={(caps) => act({
-              ...current.spec, name: current.spec.name.slice(0, 57) + ' · 预算调整', policy: { ...current.spec.policy, ...caps },
-            })} />
-          <Ledger member={member} detail={current} run={run} mode={selectedMode === 'account' ? '模拟' : '回测'} />
+            policy={current.spec.policy}
+            busy={!!busy}
+            save={(caps) =>
+              act({
+                ...current.spec,
+                name: current.spec.name.slice(0, 57) + ' · 预算调整',
+                policy: { ...current.spec.policy, ...caps },
+              })
+            }
+          />
+          <Ledger
+            member={member}
+            detail={current}
+            run={run}
+            mode={selectedMode === 'account' ? '模拟' : '回测'}
+          />
         </>
       )}
     </div>
