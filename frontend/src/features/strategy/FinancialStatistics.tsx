@@ -1,3 +1,5 @@
+import { AssetPricingDesk } from './AssetPricingDesk';
+import type { PaperVersion } from './PaperLab';
 import { FactorRiskPanel, type FactorModel } from './FactorRiskPanel';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../shared/api/client';
@@ -267,7 +269,7 @@ function StateTable({ title, rows }: { title: string; rows: { label: string; n: 
     </section>
   );
 }
-function Findings({ r, q, names }: { r: Result; q: Query; names: Record<string, string> }) {
+function Findings({ r, q, names, accounts }: { r: Result; q: Query; names: Record<string, string>; accounts: PaperVersion[] }) {
   const [view, choose] = useState('收益统计');
   const d = r.distribution,
     ci = d.meanInterval;
@@ -368,6 +370,8 @@ function Findings({ r, q, names }: { r: Result; q: Query; names: Record<string, 
       )}
       {view === '定价与组合' && (
         <>
+          <AssetPricingDesk start={r.start} end={q.asOf} asset={q.asset} annualRiskFree={q.annualRiskFree} names={names} accounts={accounts}/>
+          <h3>原研究标的 · {names[q.asset] ?? q.asset}与{names[q.peer] ?? q.peer}的组合分析</h3>
           {r.factorModel ? (
             <FactorRiskPanel model={r.factorModel} subject={names[q.asset]} />
           ) : (
@@ -440,7 +444,7 @@ function Findings({ r, q, names }: { r: Result; q: Query; names: Record<string, 
     </>
   );
 }
-export function FinancialStatistics({ onBack }: { onBack: () => void }) {
+export function FinancialStatistics({ onBack, accounts = [] }: { onBack: () => void; accounts?: PaperVersion[] }) {
   const [form, setForm] = useState<Query>(() => ({
     asset: 'SH:000001',
     peer: 'SZ:399006',
@@ -595,7 +599,7 @@ export function FinancialStatistics({ onBack }: { onBack: () => void }) {
           {error} <button onClick={() => run({ ...query })}>重试</button>
         </p>
       ) : record?.query === query ? (
-        <Findings key={JSON.stringify(query)} q={query} r={record.result} names={names} />
+        <Findings key={JSON.stringify(query)} q={query} r={record.result} names={names} accounts={accounts} />
       ) : (
         <p role="status">正在对齐收盘数据并计算研究结果…</p>
       )}

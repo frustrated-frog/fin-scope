@@ -1,3 +1,4 @@
+import { AssetPricingDesk } from './AssetPricingDesk';
 import { useMemo, useState, type ReactNode } from 'react';
 import { FactorGuide } from './FactorGuide';
 import { FactorStudy } from './PaperResearchEvidence';
@@ -90,6 +91,7 @@ export function FactorWorkbench(p:Props) {
   const [query,setQuery]=useState('');
   const [all,setAll]=useState(false);
   const [historical,setHistorical]=useState(false);
+  const [pricing,showPricing]=useState(false);
   const [historyQuery,setHistoryQuery]=useState(() => ({...initialPanelQuery(), universe:'VALUATION'}));
   const [kind,setKind]=useState('');
   const rows=useMemo(()=>factorDirectory(p.definitions,p.versions,assets.data ?? [],p.reports),[p.definitions,p.versions,assets.data,p.reports]);
@@ -116,7 +118,8 @@ export function FactorWorkbench(p:Props) {
         <button aria-pressed={historical} onClick={()=>setHistorical(!historical)}>{historical ? '返回因子目录' : '历史因子研究'}</button>
         <button className="quant-action" onClick={p.onDiscover}>AI 寻找盘中因子</button>
       </div></header>
-    {historical ? <FinancialResearch factorView query={historyQuery} apply={setHistoryQuery}/> : <>
+    {historical ? <><nav className="factor-tabs" aria-label="历史研究类型"><button aria-pressed={!pricing} onClick={()=>showPricing(false)}>因子检验</button><button aria-pressed={pricing} onClick={()=>showPricing(true)}>定价因子收益</button></nav>
+      {pricing ? <AssetPricingDesk {...historyQuery}/> : <FinancialResearch factorView query={historyQuery} apply={setHistoryQuery}/>}</> : <>
     {p.from && <div className="factor-origin"><button onClick={p.onReturn}>← 返回实验 #{p.from}</button>
       <span>本实验的因子与选股信号</span><button onClick={p.leaveScope}>浏览全部因子</button></div>}
     <div className="factor-layout"><section className="factor-directory" aria-label="因子目录">
@@ -142,6 +145,7 @@ export function FactorWorkbench(p:Props) {
       {current.definition && <>
         {historyField && <button className="quant-record-link" onClick={()=>{
           setHistoryQuery(previous=>({...previous,feature:historyField}));
+          showPricing(false);
           setHistorical(true);
         }}>在历史股票池研究{current.name} ↗</button>}
         <div className="factor-sample"><label>研究样本 <select value={p.dataset?.id ?? ''} onChange={e=>p.chooseDataset(Number(e.target.value))}>

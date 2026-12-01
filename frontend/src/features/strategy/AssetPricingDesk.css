@@ -1,0 +1,110 @@
+.asset-pricing {
+  margin-block: 8px 14px;
+  font-variant-numeric: tabular-nums;
+}
+.asset-pricing .ap-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 10px;
+}
+.asset-pricing .ap-controls {
+  row-gap: 8px;
+}
+.asset-pricing .ap-controls input {
+  width: auto;
+  min-width: 0;
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--ds-line);
+  border-radius: 5px;
+  padding: 4px 7px;
+}
+.asset-pricing .ap-controls select {
+  max-width: 245px;
+}
+.asset-pricing .ap-switch {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.asset-pricing .ap-readout {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-block: 10px;
+}
+.asset-pricing .ap-readout strong {
+  font:
+    650 23px/1.15 ui-monospace,
+    monospace;
+}
+.asset-pricing .ds-kpis {
+  grid-template-columns: minmax(220px, 1.7fr) repeat(4, minmax(0, 1fr));
+  margin-bottom: 10px;
+}
+.asset-pricing .ds-kpis dd {
+  font-size: 16px;
+}
+.asset-pricing .ap-contrib h5 {
+  font-size: 13px;
+  margin: 3px 0 8px;
+}
+.asset-pricing .ap-contrib > div {
+  display: grid;
+  grid-template-columns: 72px 1fr 78px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.asset-pricing .ap-contrib button {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 2px 0;
+}
+.asset-pricing .ap-contrib i {
+  position: relative;
+  height: 8px;
+  background: linear-gradient(
+    to right,
+    transparent 49.7%,
+    var(--muted) 49.7%,
+    var(--muted) 50.3%,
+    transparent 50.3%
+  );
+}
+.asset-pricing .ap-contrib i b {
+  position: absolute;
+  height: 6px;
+  top: 1px;
+}
+.asset-pricing .ap-contrib div > b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.asset-pricing .ap-grid > .qt-series {
+  align-self: center;
+  min-width: 0;
+}
+
+.asset-pricing .ds-panel > .ap-switch,
+.asset-pricing .ds-panel > .ap-readout,
+.asset-pricing .ds-panel > small,
+.asset-pricing .ds-panel > .ds-note {
+  margin: 8px 12px;
+}
+.asset-pricing .ds-panel > small {
+  display: block;
+}
+.asset-pricing .ap-contrib {
+  padding: 6px 12px 6px 0;
+}
+.asset-pricing .ds-panel > .ds-kpis {
+  margin: 8px 10px;
+}
+.asset-pricing .ds-panel > .ds-panel {
+  margin: 8px 10px;
+}

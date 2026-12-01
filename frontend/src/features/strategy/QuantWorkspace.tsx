@@ -497,7 +497,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       setMatrixDay(day);
       setPane('dailyMatrix');
     }}/>}
-    {pane === 'statistics' && <FinancialStatistics onBack={()=>setPane('overview')} />}
+    {pane === 'statistics' && <FinancialStatistics accounts={paperCatalog.rows.filter(v=>v.started)} onBack={()=>setPane('overview')} />}
     {pane === 'studies' && <AutonomousStudies onStrategies={()=>setPane('overview')}
       onSource={m=>m.tool==='EXECUTION'?showAccount(m.version,m.first):showPaperVersion(m.version)}/>}
     {pane === 'overview' && <QuantHome research={<ResearchBrief onBasket={()=>setPane('basket')} onCapital={()=>setPane('capital')} onStatistics={()=>setPane('statistics')} onStudies={id=>{
