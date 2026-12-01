@@ -69,7 +69,18 @@ export interface Attribution {
     interaction: number;
   }[];
 }
+export const riskModels = { FACTOR_V1: '多因子风险模型 v1', SHRINK_V1: '收缩协方差 v1' };
+export type RiskModel = keyof typeof riskModels;
+export type RiskSource = 'market' | 'industry' | 'style' | 'specific';
+export type ForecastRisk = { vol: number | null; momentum: number | null; sources?: Partial<Record<RiskSource, number>> };
+export type RiskComparison = {
+  model: { requested: RiskModel; used: RiskModel; window: number; day: string; members?: number; reason?: string; components: RiskSource[] };
+  actual: ForecastRisk;
+  desired: ForecastRisk | null;
+  target: ForecastRisk | null;
+};
 export interface Plan {
+  comparison?: RiskComparison;
   day: string;
   at: string;
   dates: string[];

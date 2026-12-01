@@ -1,3 +1,4 @@
+import { RiskComparisonPanel } from './RiskComparisonPanel';
 import { Panel, Table } from './DeskStudy';
 import { fmt, methods, pct, signed, yuan, type Method, type Plan } from './portfolioPlanTypes';
 
@@ -219,6 +220,7 @@ export function Risk({
   ];
   return (
     <div className="pf-grid">
+      {p.comparison && <RiskComparisonPanel comparison={p.comparison} cap={limits.riskCap} />}
       <Panel
         title="约束与实际值"
         aside={

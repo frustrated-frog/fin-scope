@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../../shared/api/client';
 import { KPIs, Panel } from './DeskStudy';
+import { PortfolioRiskTrial } from './PortfolioRiskTrial';
 import { ExperimentReturnChart } from './ExperimentReturnChart';
-import { methods, pct, yuan, type Method } from './portfolioPlanTypes';
+import { methods, pct, yuan, riskModels, type RiskModel, type Method } from './portfolioPlanTypes';
 
 const endpoint = '/api/quant/paper/versions/portfolios';
 const algorithms = { Immediate: '立即执行', TWAP: '分时等量（TWAP）', POV: '成交量参与（POV）' };
 type Policy = {
+  riskModel?: RiskModel;
   version: number;
   second?: number;
   capital: number;
@@ -59,7 +61,7 @@ type Run = {
       }
     >;
   };
-  curve: { day: string; equity: number; benchmark: number | null }[];
+  curve: { day: string; decisionReady?: boolean; equity: number; benchmark: number | null }[];
   lifecycle?: string;
   status?: string;
 };
@@ -267,39 +269,6 @@ function Ledger({
             </div>
           ) : (
             <p className="ds-note">暂无成交。</p>
-          )}
-        </Panel>
-        <Panel
-          title="收盘风险预算"
-          aside={<small>{s.risk ? s.risk.day + ' · ' + s.risk.window + ' 日估计' : '等待收盘配置'}</small>}
-        >
-          {s.risk ? (
-            <table>
-              <thead>
-                <tr>
-                  <th>风险指标</th>
-                  <th>实际持仓</th>
-                  <th>计划成交后</th>
-                  <th>预算上限</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th>年化波动</th>
-                  <td>{pct(s.risk.actual.vol)}</td>
-                  <td>{pct(s.risk.target?.vol ?? null)}</td>
-                  <td>{pct(detail.spec.policy.riskCap)}</td>
-                </tr>
-                <tr>
-                  <th>动量暴露</th>
-                  <td>{s.risk.actual.momentum?.toFixed(2) ?? '—'}</td>
-                  <td>{s.risk.target?.momentum?.toFixed(2) ?? '—'}</td>
-                  <td>±{detail.spec.policy.momentumCap}</td>
-                </tr>
-              </tbody>
-            </table>
-          ) : (
-            <p className="ds-note">收盘生成目标后，在此对照实际风险与预算。</p>
           )}
         </Panel>
         <Panel title="策略资本与费用">
@@ -548,7 +517,7 @@ export function ManagedPortfolio({
                 单股 {pct(q.stockCap)} · 行业 {pct(q.industryCap)}
               </b>
               <span>
-                波动 {pct(q.riskCap)} · {q.riskDays} 日窗口
+                {riskModels[q.riskModel ?? 'SHRINK_V1']} · 波动 {pct(q.riskCap)} · {q.riskDays} 日窗口
               </span>
             </div>
             <div>
@@ -577,7 +546,15 @@ export function ManagedPortfolio({
         </nav>
       )}
       {run && current && (
-        <Ledger member={member} detail={current} run={run} mode={selectedMode === 'account' ? '模拟' : '回测'} />
+        <>
+          <PortfolioRiskTrial key={current.id + selectedMode} id={current.id} source={selectedMode}
+            days={run.curve.filter(p => p.decisionReady ?? selectedMode === 'history').map(p => p.day)}
+            revision={run.curve.length + '/' + run.snapshot.fills}
+            policy={current.spec.policy} busy={!!busy} save={(caps) => act({
+              ...current.spec, name: current.spec.name.slice(0, 57) + ' · 预算调整', policy: { ...current.spec.policy, ...caps },
+            })} />
+          <Ledger member={member} detail={current} run={run} mode={selectedMode === 'account' ? '模拟' : '回测'} />
+        </>
       )}
     </div>
   );

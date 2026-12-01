@@ -293,3 +293,46 @@
 .pf-ledgers td, .pf-ledgers th { padding: 7px 11px; text-align: right; border-bottom: 1px solid var(--ds-line); }
 .pf-ledgers th:first-child, .pf-ledgers td:first-child { text-align: left; }
 .pf-ledgers thead { color: var(--muted); font-size: 11px; }
+
+.pf-forecast {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
+  gap: 9px;
+}
+.pf-risk-stages {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 16px 0 8px;
+}
+.pf-risk-stages > div {
+  display: grid;
+  gap: 9px;
+  padding: 0 14px;
+  border-inline-end: 1px solid var(--ds-line);
+  color: var(--muted);
+  font-size: 12px;
+}
+.pf-risk-stages > div:last-child { border: 0; }
+.pf-risk-stages strong {
+  color: var(--ink);
+  font: 600 clamp(17px, 1.45vw, 26px)/1.2 var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+}
+.pf-risk-stages strong[data-over='true'] { color: var(--warning, #d89b62); }
+.pf-risk-meter { height: 5px; background: color-mix(in srgb, var(--muted) 20%, transparent); position: relative; }
+.pf-risk-meter i { display: block; height: 100%; background: var(--ds-accent); }
+.pf-risk-meter b { position: absolute; top: -3px; height: 11px; border-left: 1px solid var(--ink); }
+.pf-source-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.pf-source-table :is(th,td) { padding: 6px 10px; border-bottom: 1px solid var(--ds-line); text-align: right; }
+.pf-source-table th:first-child { text-align: left; }
+.pf-source-table thead { color: var(--muted); }
+.pf-source-table i { display: inline-block; width: 4px; height: 10px; margin-inline-end: 7px; background: var(--ds-accent); }
+.pf-source-table [data-source='industry'] { background: #809cdf; }
+.pf-source-table [data-source='style'] { background: #ad8fc7; }
+.pf-source-table [data-source='specific'] { background: #bb9d70; }
+.pf-trial { display: grid; gap: 8px; min-width: 0; }
+.pf-trial .pf-controls { border: 0; }
+.pf-risk-lesson, .pf-fill-detail { padding: 6px 12px; }
+.pf-fill-detail summary { color: var(--ds-accent); font-size: 12px; cursor: pointer; }
+.pf-grid:has(> .pf-forecast) > .ds-panel:last-child { grid-column: 1 / -1; }

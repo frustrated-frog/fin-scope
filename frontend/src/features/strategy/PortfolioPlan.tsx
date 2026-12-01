@@ -3,7 +3,8 @@ import { api } from '../../shared/api/client';
 import type { PaperVersion } from './PaperLab';
 import { KPIs, Panel } from './DeskStudy';
 import { AttributionView, Capital, Construction, Risk } from './PortfolioPlanViews';
-import { methods, pct, views, yuan, type Method, type Plan, type View } from './portfolioPlanTypes';
+import { methods, pct, riskModels, views, yuan, type RiskModel, type Method, type Plan, type View } from './portfolioPlanTypes';
+import { NumberField } from './PortfolioNumberField';
 import { ManagedPortfolio } from './ManagedPortfolio';
 import './PortfolioPlan.css';
 
@@ -36,6 +37,7 @@ type Scenario = typeof defaults & {
   date: string;
   benchmark: string;
   method: Method;
+  riskModel: RiskModel;
 };
 type Report = { result: Plan; stockNames: Record<string, string> };
 type Lesson = { lesson: string; hypothesis: string; criterion: string; method: Method | 'HOLD'; model: string };
@@ -67,52 +69,11 @@ function initial(versions: PaperVersion[]): Scenario {
     second,
     date: url.get('pfDate') ?? '',
     benchmark: url.get('pfBenchmark') === 'FIRST' ? 'FIRST' : 'POOL',
+    riskModel: url.get('pfRiskModel') === 'SHRINK_V1' ? 'SHRINK_V1' : 'FACTOR_V1',
     method: Object.prototype.hasOwnProperty.call(methods, method) ? method : 'STRATEGY',
   };
 }
 
-function NumberField({
-  label,
-  value,
-  range,
-  multiplier = 1,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  range: number[];
-  multiplier?: number;
-  onChange: (n: number) => void;
-}) {
-  const shown = Number((value * multiplier).toFixed(3));
-  return (
-    <label>
-      {label}
-      <input
-        key={shown}
-        aria-label={label}
-        type="number"
-        defaultValue={shown}
-        min={range[0] * multiplier}
-        max={range[1] * multiplier}
-        step={multiplier === 100 ? 0.1 : label.includes('动量') ? 0.01 : 1}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.currentTarget.blur();
-          }
-        }}
-        onBlur={(e) => {
-          const input = e.currentTarget;
-          if (!input.value || !input.validity.valid) {
-            input.value = String(shown);
-            return;
-          }
-          onChange(input.valueAsNumber / multiplier);
-        }}
-      />
-    </label>
-  );
-}
 function LessonPanel({ body, apply }: { body: string; apply: (m: Lesson['method']) => void }) {
   const [lesson, setLesson] = useState<Lesson>(),
     [pending, setPending] = useState(false),
@@ -311,6 +272,9 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
         <details className="pf-budgets" open={view === 'risk'} key={view === 'risk' ? 'risk' : 'compact'}>
           <summary>风险与流动性参数</summary>
           <div className="pf-controls">
+            {selector('风险模型', scenario.riskModel, Object.entries(riskModels).map(([k, v]) => (
+              <option key={k} value={k}>{v}</option>
+            )), (v) => patch({ riskModel: v as RiskModel }))}
             {field('stockCap', '单股上限（%）', 100)}
             {field('industryCap', '行业上限（%）', 100)}
             {field('riskCap', '年化波动上限（%）', 100)}
@@ -327,7 +291,7 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
             for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
               values[key] = p[key];
             }
-            setScenario({ ...values, version:p.version, second:p.second ?? 0, method:p.method, benchmark:p.benchmark, date:'' });
+            setScenario({ ...values, version:p.version, second:p.second ?? 0, method:p.method, benchmark:p.benchmark, riskModel:p.riskModel ?? 'SHRINK_V1', date:'' });
             setView('build');
           }}/>
       ) : problem ? (
