@@ -4,6 +4,7 @@ import type { PaperVersion } from './PaperLab';
 import { KPIs, Panel } from './DeskStudy';
 import { AttributionView, Capital, Construction, Risk } from './PortfolioPlanViews';
 import { methods, pct, views, yuan, type Method, type Plan, type View } from './portfolioPlanTypes';
+import { ManagedPortfolio } from './ManagedPortfolio';
 import './PortfolioPlan.css';
 
 const endpoint = '/api/quant/paper/versions/desk-studies';
@@ -164,6 +165,7 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
   const [failure, setFailure] = useState<{ body: string; message: string }>();
   const [revision, retry] = useState(0);
   const [dateOptions, setDates] = useState<{ pair: string; dates: string[] }>();
+  const managing = view === 'manage';
   const pair = scenario.version + '/' + scenario.second;
   const body = JSON.stringify({
     ...scenario,
@@ -188,6 +190,9 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
     window.history.replaceState(window.history.state, '', url);
   }, [scenario, view]);
   useEffect(() => {
+    if (managing) {
+      return;
+    }
     const controller = new AbortController();
     setFailure(undefined);
     api<Report>(endpoint, { method: 'POST', body, signal: controller.signal })
@@ -203,7 +208,7 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
         }
       });
     return () => controller.abort();
-  }, [body, pair, revision]);
+  }, [body, pair, revision, managing]);
   const name = (code: string) => report?.stockNames[code] || '名称待补';
   const benchmark = scenario.benchmark === 'POOL' ? '当日股票池等权' : '策略一目标组合';
   function field(key: keyof typeof defaults, label: string, multiplier = 1) {
@@ -237,7 +242,7 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
     <section className="desk-study pf-desk">
       <header className="ds-heading">
         <h3>组合方案</h3>
-        <small>{p ? p.at.slice(0, 16).replace('T', ' ') + ' 收盘情景' : '收盘情景'}</small>
+        <small>{managing ? '收盘决策 · 模拟账户' : p ? p.at.slice(0, 16).replace('T', ' ') + ' 收盘情景' : '收盘情景'}</small>
       </header>
       <div className="pf-controls">
         {selector('策略一', scenario.version, options(versions), (v) =>
@@ -254,7 +259,7 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
         )}
         {field('capital', '初始本金（元）')}
         {scenario.second > 0 && field('split', '策略一预算（%）')}
-        {selector(
+        {!managing && selector(
           '持仓日',
           scenario.date,
           <>
@@ -315,7 +320,17 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
           </div>
         </details>
       </div>
-      {problem ? (
+      {managing ? (
+        <ManagedPortfolio body={body} member={id=>versions.find(v=>v.id===id)?.spec.rule.name ?? '策略 #'+id}
+          loadPolicy={p=>{
+            const values = { ...defaults };
+            for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
+              values[key] = p[key];
+            }
+            setScenario({ ...values, version:p.version, second:p.second ?? 0, method:p.method, benchmark:p.benchmark, date:'' });
+            setView('build');
+          }}/>
+      ) : problem ? (
         <p role="alert">
           {problem} <button onClick={() => retry((i) => i + 1)}>重新计算</button>
         </p>
@@ -363,6 +378,9 @@ export function PortfolioPlan({
   loading: boolean;
   error: string;
 }) {
+  if (!versions.length && new URLSearchParams(location.search).get('pfView') === 'manage') {
+    return <section className="desk-study pf-desk"><ManagedPortfolio member={id=>'策略 #'+id}/></section>;
+  }
   if (!versions.length) {
     return (
       <div className="desk-study">

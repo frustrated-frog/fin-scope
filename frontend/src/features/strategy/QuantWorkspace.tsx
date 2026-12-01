@@ -537,6 +537,12 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
         onChange={e=>showPaperVersion(Number(e.target.value),initialAnalysis)}>
         {!paperCatalog.rows.some(v=>v.id===researchId) && <option value={researchId??''} disabled>选择实验</option>}
         {paperCatalog.rows.map(v=><option key={v.id} value={v.id}>#{v.id} · {v.spec.rule.name}</option>)}</select></label></nav>}
+    {pane === 'paper' && <div className="desk-study"><div className="ds-controls"><button type="button" onClick={()=>{
+      const url = new URL(window.location.href);
+      url.searchParams.set('pfView','manage');
+      window.history.replaceState(window.history.state,'',url);
+      setPane('portfolioPlan');
+    }}>管理组合模拟账户 ↗</button></div></div>}
     {pane === 'paper' && <ExecutionWorkbench accounts={accounts} selected={activeAccount?.id}
       loading={paperCatalog.loading} error={paperCatalog.error} retry={paperCatalog.refresh} onSelect={showAccount}/>}
     {pane === 'paper' && !activeAccount && !paperCatalog.loading && !paperCatalog.error && <div className="rw-context" role="status">

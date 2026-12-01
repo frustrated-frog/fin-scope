@@ -263,3 +263,34 @@
   min-width: 0;
   height: 29px;
 }
+.pf-managed {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.pf-run-spec {
+  display: grid;
+  grid-template-columns: 1.35fr 1.1fr 1fr 1fr;
+  border-top: 1px solid var(--ds-line);
+}
+.pf-run-spec > div {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  padding: 10px 14px;
+  border-inline-end: 1px solid var(--ds-line);
+}
+.pf-run-spec > div:last-child { border: 0; }
+.pf-run-spec span { color: var(--muted); font-size: 12px; }
+.pf-managed .pf-save { flex-wrap: wrap; border: 0; }
+.pf-managed input[name='name'] { width: 155px; }
+.pf-managed input[type='checkbox'] { width: auto; accent-color: var(--ds-accent); }
+.pf-managed .pf-nav { display: flex; align-items: center; }
+.pf-managed .pf-nav small { margin-inline-start: auto; }
+.pf-ledger-scroll { max-height: 255px; overflow: auto; }
+.pf-managed button:disabled { cursor: default; opacity: .55; }
+.pf-managed .pf-ledgers > :last-child { grid-column: 1/-1; }
+.pf-ledgers table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.pf-ledgers td, .pf-ledgers th { padding: 7px 11px; text-align: right; border-bottom: 1px solid var(--ds-line); }
+.pf-ledgers th:first-child, .pf-ledgers td:first-child { text-align: left; }
+.pf-ledgers thead { color: var(--muted); font-size: 11px; }

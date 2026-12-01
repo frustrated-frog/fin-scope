@@ -5,7 +5,7 @@ export const methods = {
   RISK_PARITY: '风险平价',
 };
 export type Method = keyof typeof methods;
-export const views = { build: '组合构建', capital: '策略资本', risk: '风险预算', attribution: '行业归因' };
+export const views = { build: '组合构建', capital: '策略资本', risk: '风险预算', attribution: '行业归因', manage: '组合运行' };
 export type View = keyof typeof views;
 export const fmt = (v: number | null, digits = 2) =>
   v == null
