@@ -1,5 +1,6 @@
 package com.finscope.service.quant.paper;
 
+import com.finscope.common.enums.quant.PortfolioOperation;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -46,6 +47,39 @@ public class PaperResearchService {
     private LunaResponsesClient llm;
     @Resource
     private ObjectMapper json;
+
+    public JsonNode portfolios() {
+        return paper.portfolios();
+    }
+
+    public JsonNode savePortfolio(JsonNode definition) {
+        return paper.savePortfolio(definition);
+    }
+
+    public JsonNode portfolio(long id) {
+        return withHoldingNames(paper.portfolio(id));
+    }
+
+    public JsonNode operatePortfolio(long id, PortfolioOperation operation) {
+        return withHoldingNames(paper.operatePortfolio(id, operation));
+    }
+
+    private JsonNode withHoldingNames(JsonNode result) {
+        ObjectNode detail = (ObjectNode) result;
+        Set<String> codes = new LinkedHashSet<>();
+        for (String ledger : List.of("history", "account")) {
+            JsonNode snapshot = detail.path(ledger).path("snapshot");
+            snapshot.path("holdings").fieldNames().forEachRemaining(codes::add);
+            for (JsonNode trade : snapshot.path("trades")) {
+                codes.add(trade.path("code").asText());
+            }
+        }
+        if (!codes.isEmpty()) {
+            ObjectNode names = detail.with("stockNames");
+            stockNames.findNames(List.copyOf(codes)).forEach(names::put);
+        }
+        return result;
+    }
 
     public JsonNode deskStudy(JsonNode input) {
         ObjectNode report = (ObjectNode) paper.deskStudy(input);

@@ -1,5 +1,6 @@
 package com.finscope.web.controller;
 
+import com.finscope.common.enums.quant.PortfolioOperation;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.finscope.common.enums.quant.PaperLedgerSource;
 import com.finscope.common.api.ApiResponse;
@@ -28,6 +29,26 @@ public class PaperResearchController {
 
     @Resource
     private PaperPortfolioRiskService portfolioRisk;
+
+    @GetMapping("/portfolios")
+    public ApiResponse<JsonNode> portfolios() {
+        return ApiResponses.success(service.portfolios());
+    }
+
+    @PostMapping("/portfolios")
+    public ApiResponse<JsonNode> savePortfolio(@RequestBody JsonNode definition) {
+        return ApiResponses.success(service.savePortfolio(definition));
+    }
+
+    @GetMapping("/portfolios/{id}")
+    public ApiResponse<JsonNode> portfolio(@PathVariable long id) {
+        return ApiResponses.success(service.portfolio(id));
+    }
+
+    @PostMapping("/portfolios/{id}/{operation}")
+    public ApiResponse<JsonNode> operatePortfolio(@PathVariable long id, @PathVariable PortfolioOperation operation) {
+        return ApiResponses.success(service.operatePortfolio(id, operation));
+    }
 
     @PostMapping("/desk-studies")
     public ApiResponse<JsonNode> deskStudy(@RequestBody JsonNode query) {

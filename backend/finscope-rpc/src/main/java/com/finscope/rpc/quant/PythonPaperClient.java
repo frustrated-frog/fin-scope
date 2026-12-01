@@ -1,5 +1,6 @@
 package com.finscope.rpc.quant;
 
+import com.finscope.common.enums.quant.PortfolioOperation;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.finscope.common.enums.quant.PaperLedgerSource;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -32,6 +33,22 @@ public class PythonPaperClient {
 
     public JsonNode deskStudy(JsonNode input) {
         return call("/desk-studies", input);
+    }
+
+    public JsonNode portfolios() {
+        return call("/portfolios", null);
+    }
+
+    public JsonNode savePortfolio(JsonNode definition) {
+        return call("/portfolios", definition);
+    }
+
+    public JsonNode portfolio(long id) {
+        return call("/portfolios/" + id, null);
+    }
+
+    public JsonNode operatePortfolio(long id, PortfolioOperation operation) {
+        return call("/portfolios/" + id + "/" + operation.name().toLowerCase(java.util.Locale.ROOT), json.createObjectNode());
     }
 
     public JsonNode basketCatalog() {
@@ -229,6 +246,11 @@ public class PythonPaperClient {
             if ("/portfolio-allocation".equals(suffix) && "HTTP_422".equals(error.getErrorType())) {
                 throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID,
                         "请检查配置目标、资金权重、现金、换手和风险预算的取值", error);
+            }
+            if (suffix.startsWith("/portfolios") && "HTTP_422".equals(error.getErrorType())) {
+                String hint = suffix.endsWith("/start") ? "请先完成组合回测，并确认每个成员策略均有运行中的模拟账户"
+                        : "组合未能执行，请检查所选策略的共同冻结行情及配置参数";
+                throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID, hint, error);
             }
             if (suffix.startsWith("/strategy-baskets") && "HTTP_422".equals(error.getErrorType())) {
                 throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID,
