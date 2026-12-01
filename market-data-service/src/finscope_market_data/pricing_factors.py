@@ -26,37 +26,41 @@ def leg(groups, bucket, returns, members):
                 examples=[members[k].get("name") or members[k]["code"] for k in assigned[:3]])
 
 
-def build(panel, rf, rolling_valuation=True):
+def formation(panel, prior, archive_dates, rolling):
+    if not prior:
+        return None
+    opening = datetime.combine(date.fromisoformat(prior), time(9, 30), SHANGHAI)
+    index = bisect_right(archive_dates, opening) - 1
+    known = previous_session(opening.date())
+    if index < 0 or known is None:
+        return None
+    _, source_day, members = panel.slices[index]
+    formed = known.isoformat()
+    bar = panel.features.dates.get(formed)
+    if not members or bar is None or (rolling and source_day != formed):
+        return None
+    frame, _ = panel.features.frame(members, formed, opening.replace(tzinfo=None).isoformat())
+    eligible = panel.features.keys[np.isfinite(panel.features.close[bar])]
+    return formed, source_day, members, frame.loc[frame.index.isin(eligible)]
+
+
+def build(panel, rf, rolling_valuation=True, days=None):
     dates = [s[0] for s in panel.slices]
     rows = []
-    for day in panel.dates:
+    for day in panel.dates if days is None else days:
         prior = panel.aligned.get(day)
         index_return = panel.returns.get(panel.benchmark, {}).get(day)
         row = dict(day=day, prior=prior, formed=None, membership=None, legs={},
-                   values={key: None for key in KEYS})
+                   universeSize=0, momentumCoverage=0, values={key: None for key in KEYS})
         rows.append(row)
-        if not prior:
-            continue
         if index_return is not None:
             row["values"]["market"] = index_return - rf
-        # Use the preceding session's opening information to form a portfolio for its closing auction.
-        opening = datetime.combine(date.fromisoformat(prior), time(9, 30), SHANGHAI)
-        i = bisect_right(dates, opening) - 1
-        formation = previous_session(opening.date())
-        if i < 0 or formation is None:
+        sample = formation(panel, prior, dates, rolling_valuation)
+        if sample is None:
             continue
-        _, source_day, members = panel.slices[i]
-        formed = formation.isoformat()
-        # A rolling valuation pool needs that day's published membership. Fixed pools are handled upstream.
-        if not members or (rolling_valuation and source_day != formed):
-            continue
-        frame, _ = panel.features.frame(members, formed, opening.replace(tzinfo=None).isoformat())
-        bar = panel.features.dates.get(formed)
-        if bar is None:
-            continue
-        eligible = panel.features.keys[np.isfinite(panel.features.close[bar])]
-        frame = frame.loc[frame.index.isin(eligible)]
-        row.update(formed=formed, membership=source_day)
+        formed, source_day, members, frame = sample
+        row.update(formed=formed, membership=source_day, universeSize=len(members),
+                   momentumCoverage=int(frame["relative_momentum_20"].count()))
         returns = {k: panel.returns[k][day] for k in frame.index if day in panel.returns.get(k, {})}
         for key, (_, _, field, direction) in STYLES.items():
             scores = frame[field].dropna()

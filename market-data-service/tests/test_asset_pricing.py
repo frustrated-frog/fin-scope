@@ -81,3 +81,14 @@ def test_index_and_equity_with_same_numeric_code_have_distinct_names():
     valuations = {"2026-11-27": {"000001": ("平安银行",)}}
     assert asset_name("SH:000001", valuations) == "上证指数"
     assert asset_name("SZ:000001", valuations) == "平安银行"
+
+
+def test_published_factor_vintage_and_rf_adjustment(tmp_path):
+    from finscope_market_data import factor_library
+    row = dict(day="2026-11-26", prior="2026-11-25", formed="2026-11-24", values={"market":.01})
+    factor_library.publish(tmp_path, [row], "2026-12-01T19:05")
+    factor_library.publish(tmp_path, [{**row,"values":{"market":.06}}], "2026-12-01T19:04")
+    panel = SimpleNamespace(dates=[row["day"]], slices=[])
+    q = Query(start=row["day"],end=row["day"])
+    assert factor_library.series(tmp_path,panel,q,.001)[0]["values"]["market"] == pytest.approx(.009)
+    assert factor_library.read(tmp_path,q.start,q.end)[row["day"]]["values"]["market"] == .01

@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .. import pricing_attribution, pricing_factors
+from .. import pricing_attribution, factor_library
 from ..financial_statistics import daily_sample
 from ..portfolio_statistics import TRADING_YEAR
 from ..research_panel import PanelQuery, build_panel, stock_key
@@ -83,7 +83,7 @@ def analyze(lab, query, now):
                       poolDay=query.poolDay, benchmark=query.benchmark)
     panel = build_panel(lab.path.parent, lab.index_store, spec, now)
     rf = expm1(log1p(query.annualRiskFree)/TRADING_YEAR)
-    curve = pricing_factors.build(panel, rf, query.universe == "VALUATION" and query.poolDay is None)
+    curve = factor_library.series(lab.path.parent, panel, query, rf)
     first = str(query.start)
     rows = [r for r in curve if r["day"] >= first]
     study, name = None, None
@@ -97,6 +97,5 @@ def analyze(lab, query, now):
             sample = {str(d): (str(prior), v) for d,(prior,v) in raw.items()}
             name = asset_name(query.asset, panel.fundamentals.valuations)
         study = pricing_attribution.study(curve, sample, first, rf, query.window, holdings, panel.returns)
-    catalog = [dict(key="market", name="市场", rule="基准收盘收益 − 日无风险利率")]
-    catalog.extend(dict(key=k, name=v[0], rule=v[1]) for k,v in pricing_factors.STYLES.items())
-    return dict(start=first, end=str(query.end), name=name, factors=catalog, rows=rows, study=study)
+    return dict(start=first, end=str(query.end), name=name, factors=factor_library.catalog(),
+                factorVersion=factor_library.VERSION, rows=rows, study=study)
