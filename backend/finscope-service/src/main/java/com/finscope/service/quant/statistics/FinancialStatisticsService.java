@@ -8,6 +8,7 @@ import com.finscope.common.exception.BusinessException;
 import com.finscope.common.exception.ErrorCode;
 import com.finscope.dao.marketpulse.MarketPulseRepository;
 import com.finscope.domain.quant.statistics.FinancialPanelInput;
+import com.finscope.domain.quant.statistics.AssetPricingInput;
 import com.finscope.domain.quant.statistics.FinancialStatisticsInput;
 import com.finscope.rpc.quant.PythonPaperClient;
 import org.springframework.stereotype.Service;
@@ -32,6 +33,27 @@ public class FinancialStatisticsService {
 
     @Resource
     private FinancialResearchTeachingService teaching;
+
+    public JsonNode price(AssetPricingInput input) {
+        if (input.start() == null || input.end() == null || input.end().isBefore(input.start())
+                || input.end().isAfter(input.start().plusDays(366))
+                || input.end().isAfter(LocalDate.now(ZoneId.of("Asia/Shanghai")))
+                || (input.poolDay() != null && input.poolDay().isAfter(input.end()))
+                || (input.account() != null && (input.account() <= 0 || input.asset() != null))
+                || (input.asset() != null && !SYMBOL.matcher(input.asset()).matches())) {
+            throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID, "请选择有效的定价区间和单个研究对象");
+        }
+        ObjectNode request = json.valueToTree(input);
+        request.put("start", input.start().toString()).put("end", input.end().toString());
+        if (input.poolDay() != null) {
+            request.put("poolDay", input.poolDay().toString());
+        }
+        ObjectNode result = (ObjectNode) paper.assetPricing(request);
+        if (result.path("study").isObject()) {
+            result.put("explanationId", teaching.rememberPricing(request, result));
+        }
+        return result;
+    }
 
     public JsonNode research(FinancialPanelInput input) {
         if (input.start() == null || input.end() == null || input.end().isBefore(input.start())

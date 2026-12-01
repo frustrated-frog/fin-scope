@@ -3,6 +3,7 @@ package com.finscope.web.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.finscope.common.api.ApiResponse;
 import com.finscope.domain.quant.statistics.FinancialPanelInput;
+import com.finscope.domain.quant.statistics.AssetPricingInput;
 import com.finscope.domain.quant.statistics.FinancialStatisticsInput;
 import com.finscope.domain.quant.statistics.PortfolioAllocationInput;
 import com.finscope.service.quant.statistics.PortfolioAllocationService;
@@ -27,6 +28,11 @@ public class FinancialStatisticsController {
     @PostMapping("/api/quant/portfolio-allocation")
     public ApiResponse<JsonNode> allocate(@RequestBody PortfolioAllocationInput input) {
         return ApiResponses.success(allocation.analyze(input));
+    }
+
+    @PostMapping("/api/quant/asset-pricing")
+    public ApiResponse<JsonNode> price(@RequestBody AssetPricingInput input) {
+        return ApiResponses.success(statistics.price(input));
     }
 
     @PostMapping("/api/quant/financial-research")

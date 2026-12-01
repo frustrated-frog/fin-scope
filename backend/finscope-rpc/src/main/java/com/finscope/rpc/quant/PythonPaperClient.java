@@ -103,6 +103,10 @@ public class PythonPaperClient {
         return call("/portfolio-allocation", request);
     }
 
+    public JsonNode assetPricing(JsonNode request) {
+        return call("/asset-pricing", request);
+    }
+
     public JsonNode financialResearch(JsonNode request) {
         return call("/financial-research", request);
     }
@@ -244,7 +248,7 @@ public class PythonPaperClient {
             FinanceHttpResponse response;
             if (payload == null) {
                 response = http.get("PYTHON_PAPER", uri, Map.of(), 8 * 1024 * 1024, timeoutMs);
-            } else if ("/financial-research".equals(suffix)) {
+            } else if ("/financial-research".equals(suffix) || "/asset-pricing".equals(suffix)) {
                 response = http.postJson("PYTHON_PAPER", uri, payload.toString(), Map.of(),
                         Math.max(timeoutMs, 120_000), 16 * 1024 * 1024);
             } else {
@@ -268,6 +272,12 @@ public class PythonPaperClient {
             }
             if (suffix.startsWith("/learning/") && "HTTP_404".equals(error.getErrorType())) {
                 throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "策略版本或学习记录不存在", error);
+            }
+            if ("/asset-pricing".equals(suffix) && "HTTP_404".equals(error.getErrorType())) {
+                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "模拟账户不存在", error);
+            }
+            if ("/asset-pricing".equals(suffix) && "HTTP_422".equals(error.getErrorType())) {
+                throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID, "请检查定价样本、标的、利率与估计窗口", error);
             }
             if ("/financial-research".equals(suffix) && "HTTP_422".equals(error.getErrorType())) {
                 throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID,
