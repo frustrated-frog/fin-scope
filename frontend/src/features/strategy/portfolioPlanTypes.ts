@@ -1,0 +1,103 @@
+export const methods = {
+  STRATEGY: '沿用策略权重',
+  EQUAL: '等权',
+  MIN_VARIANCE: '最小方差',
+  RISK_PARITY: '风险平价',
+};
+export type Method = keyof typeof methods;
+export const views = { build: '组合构建', capital: '策略资本', risk: '风险预算', attribution: '行业归因' };
+export type View = keyof typeof views;
+export const fmt = (v: number | null, digits = 2) =>
+  v == null
+    ? '—'
+    : v.toLocaleString('zh-CN', {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      });
+export const pct = (v: number | null) => (v == null ? '—' : fmt(v * 100) + '%');
+export const yuan = (v: number) => '¥ ' + fmt(v);
+export const signed = (v: number | null) => (v == null ? '—' : (v > 0 ? '+' : '') + fmt(v, 0));
+export type MethodResult = {
+  equity: number;
+  method: Method;
+  weight: number;
+  cash: number;
+  cost: number;
+  vol: number | null;
+  momentum: number | null;
+  blocked: string | null;
+  breaches: string[];
+  turnover: number;
+};
+export interface Stock {
+  code: string;
+  sector: string;
+  price: number;
+  shares: number;
+  sellable: number;
+  current: number;
+  raw: number;
+  desired: number | null;
+  target: number;
+  weight: number;
+  delta: number;
+  cost: number;
+  reasons: string[];
+  risk: number | null;
+  priorRisk: number | null;
+  offset: number;
+  netIntent: number | null;
+  legs: { version: number; held: number; target: number | null; delta: number | null }[];
+}
+export interface Attribution {
+  available: boolean;
+  reason?: string;
+  end: string | null;
+  active: number;
+  gross: number;
+  benchmark: number;
+  cost: number;
+  allocation: number;
+  selection: number;
+  interaction: number;
+  rows: {
+    sector: string;
+    weight: number;
+    benchmark: number;
+    allocation: number;
+    selection: number;
+    interaction: number;
+  }[];
+}
+export interface Plan {
+  day: string;
+  at: string;
+  dates: string[];
+  pool: string[];
+  classified: number;
+  equity: number;
+  cash: number;
+  receivable: number;
+  selected: MethodResult;
+  methods: MethodResult[];
+  before: { vol: number | null; momentum: number | null };
+  offset: number;
+  overlap: number;
+  stocks: Stock[];
+  sectors: { name: string; current: number; weight: number; contribution: number | null }[];
+  capital: {
+    version: number;
+    name: string;
+    capital: number;
+    equity: number;
+    cash: number;
+    receivable: number;
+    fees: number;
+    weight: number;
+    completion: number | null;
+    buyValue: number;
+    sellValue: number;
+    liquidityDays: number | null;
+  }[];
+  attribution: { current: Attribution; proposed: Attribution };
+}

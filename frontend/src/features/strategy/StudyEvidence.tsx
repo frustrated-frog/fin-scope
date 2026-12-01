@@ -1,13 +1,14 @@
+import { methods as planMethods, type MethodResult } from './portfolioPlanTypes';
 import { useId, useState } from 'react';
 
 export const methodName: Record<string, string> = {
-  EQUAL: '等权',
+  ...planMethods,
   INVERSE_VOL: '逆波动率',
-  RISK_PARITY: '风险平价',
 };
 const colors = ['#65c8cc', '#e1a86e', '#ab99e4'];
 export interface Material {
-  tool: 'ALLOCATION' | 'CORRELATION' | 'EXECUTION' | 'CAPACITY';
+  tool: 'ALLOCATION' | 'CORRELATION' | 'EXECUTION' | 'CAPACITY' | 'PORTFOLIO';
+  second?: number;
   source: string;
   title: string;
   version: number;
@@ -68,7 +69,7 @@ interface Execution extends Common {
 }
 export interface Evidence {
   source: Material;
-  metrics: Allocation | Correlation | Execution | (Common & {levels:{capital:number;net:number;fees:number;completion:number|null}[]});
+  metrics: (Common & {methods:MethodResult[]; day:string; settings?:Record<string,number|string|null>}) | Allocation | Correlation | Execution | (Common & {levels:{capital:number;net:number;fees:number;completion:number|null}[]});
   names: Record<string, string>;
 }
 const pct = (v: number) => (100 * v).toFixed(2) + '%';
@@ -324,6 +325,20 @@ function Executions({ m, names }: { m: Execution; names: Evidence['names'] }) {
   );
 }
 export function StudyEvidence({ evidence: e }: { evidence: Evidence }) {
+  if ('methods' in e.metrics) {
+    const link = new URLSearchParams({agentView:'strategy',quantTab:'portfolioPlan',pfVersion:String(e.source.version),
+      pfSecond:String(e.source.second ?? 0),pfDate:e.metrics.day});
+    for (const key of ['capital','split','method','benchmark','fraction','stockCap','industryCap','riskCap','momentumCap','participation','riskDays']) {
+      const value = e.metrics.settings?.[key];
+      if (value != null) {
+        link.set('pf'+key.charAt(0).toUpperCase()+key.slice(1),String(value));
+      }
+    }
+    return <><table className="qs-table"><thead><tr><th>配置</th><th>预计年化波动</th><th>双向换手</th><th>预计费用（元）</th><th>约束</th></tr></thead>
+      <tbody>{e.metrics.methods.map(r=><tr key={r.method}><th>{methodName[r.method]}</th><td>{r.vol==null?'—':pct(r.vol)}</td>
+        <td>{pct(r.turnover)}</td><td>{money(r.cost)}</td><td>{r.blocked||r.breaches.join('、')||'预算内'}</td></tr>)}</tbody></table>
+      <a href={'?'+link}>打开当日组合方案 ↗</a></>;
+  }
   if ('levels' in e.metrics) {
     return <><table className="qs-table"><thead><tr><th>资金规模</th><th>扣费收益</th><th>成交完成率</th><th>累计费税（元）</th></tr></thead>
       <tbody>{e.metrics.levels.map(r=><tr key={r.capital}><th>{r.capital/10000} 万元</th><td>{pct(r.net)}</td><td>{r.completion==null?'—':pct(r.completion)}</td><td>{money(r.fees)}</td></tr>)}</tbody></table>

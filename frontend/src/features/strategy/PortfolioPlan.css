@@ -1,0 +1,265 @@
+.pf-desk {
+  gap: 9px;
+}
+.pf-controls,
+.pf-tools,
+.pf-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.pf-controls,
+.pf-tools {
+  padding: 9px 12px;
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  border: 1px solid var(--ds-line);
+  border-radius: 6px;
+}
+.pf-controls label,
+.pf-tools label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pf-controls select {
+  max-width: 235px;
+}
+.pf-controls input {
+  box-sizing: border-box;
+  width: 86px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--ds-line);
+  padding: 4px 6px;
+  border-radius: 4px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.pf-nav {
+  gap: 1px;
+  border-bottom: 1px solid var(--ds-line);
+}
+.pf-desk .pf-nav button {
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  background: transparent;
+}
+.pf-desk .pf-nav button[aria-pressed='true'] {
+  color: var(--ds-accent);
+  border-bottom-color: currentColor;
+  background: linear-gradient(0deg, color-mix(in srgb, var(--ds-accent) 12%, transparent), transparent);
+}
+.pf-budgets {
+  flex: 1;
+  min-width: 230px;
+}
+.pf-budgets summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--ds-accent);
+  font-size: 12px;
+  padding: 4px;
+}
+.pf-budgets[open] .pf-controls {
+  margin-top: 6px;
+  border: 0;
+  padding: 4px;
+}
+.pf-methods {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+}
+.pf-methods button {
+  display: grid;
+  text-align: left;
+  gap: 5px;
+  padding: 10px 12px;
+}
+.pf-methods button span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pf-methods button span b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.pf-grid {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+.pf-grid > :nth-child(3):last-child {
+  grid-column: 1/-1;
+}
+.pf-stock {
+  display: grid;
+  gap: 2px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.pf-stock small {
+  font-weight: 400;
+}
+.pf-weight {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.pf-track {
+  position: relative;
+  display: inline-block;
+  width: 52px;
+  height: 5px;
+  background: color-mix(in srgb, var(--muted) 21%, transparent);
+}
+.pf-track i {
+  display: block;
+  height: 100%;
+  background: var(--ds-accent);
+}
+.pf-track b {
+  position: absolute;
+  top: -2px;
+  height: 9px;
+  border-left: 2px solid var(--ink);
+}
+.pf-difference[data-sign='1'] {
+  color: var(--up, #d57d72);
+}
+.pf-difference[data-sign='-1'] {
+  color: var(--down, #56ac94);
+}
+.pf-alert,
+.pf-lesson {
+  margin: 0;
+  padding: 8px 12px;
+}
+.pf-alert {
+  border-left: 2px solid #c29b65;
+  color: var(--ink);
+}
+.pf-lesson {
+  line-height: 1.65;
+}
+.pf-build-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr);
+  gap: 9px;
+}
+.pf-mix {
+  padding: 14px 12px;
+  display: grid;
+  gap: 9px;
+}
+.pf-stackrow {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 11px;
+}
+.pf-stack {
+  display: flex;
+  align-items: stretch;
+  height: 13px;
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.pf-stack i {
+  box-sizing: border-box;
+  border-right: 1px solid var(--surface);
+}
+.pf-legend {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 13px;
+  row-gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.pf-legend span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pf-legend i {
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+}
+.pf-legend b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.pf-effects {
+  display: grid;
+  gap: 5px;
+  padding: 10px 14px;
+}
+.pf-effects > div {
+  display: grid;
+  grid-template-columns: 70px 1fr 65px;
+  align-items: center;
+  text-align: right;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.pf-effects small {
+  text-align: left;
+}
+.pf-axis {
+  position: relative;
+  background: linear-gradient(
+    to right,
+    transparent calc(50% - 0.5px),
+    var(--muted) 50%,
+    transparent calc(50% + 0.5px)
+  );
+  height: 15px;
+}
+.pf-axis i {
+  position: absolute;
+  top: 3px;
+  height: 9px;
+  background: #56ac94;
+}
+.pf-axis i[data-positive='true'] {
+  background: #db8b80;
+}
+
+.pf-desk > .pf-controls {
+  display: grid;
+  grid-template-columns: minmax(145px, 1.5fr) minmax(145px, 1.5fr) minmax(92px, 0.65fr) repeat(
+      3,
+      minmax(100px, 1fr)
+    );
+  gap: 10px;
+}
+.pf-desk > .pf-controls label {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+}
+.pf-desk > .pf-controls select,
+.pf-desk > .pf-controls input {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  height: 29px;
+}

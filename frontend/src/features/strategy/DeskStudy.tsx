@@ -107,7 +107,7 @@ const capitalName = (v: number) =>
 const methodName: Record<string, string> = { Immediate: '立即执行', TWAP: '时间均分', POV: '成交量参与' };
 const stamp = (v: string) => v.slice(5, 16).replace('T', ' ');
 const message = (e: unknown) => (e instanceof Error ? e.message : '读取研究结果失败');
-function KPIs({ items }: { items: [string, string][] }) {
+export function KPIs({ items }: { items: [string, string][] }) {
   return (
     <dl className="ds-kpis">
       {items.map(([k, v]) => (
@@ -119,7 +119,7 @@ function KPIs({ items }: { items: [string, string][] }) {
     </dl>
   );
 }
-function Panel({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+export function Panel({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
     <section className="ds-panel">
       <header>
@@ -130,7 +130,7 @@ function Panel({ title, aside, children }: { title: string; aside?: ReactNode; c
     </section>
   );
 }
-function Table({ columns, rows }: { columns: string[]; rows: ReactNode[][] }) {
+export function Table({ columns, rows }: { columns: string[]; rows: ReactNode[][] }) {
   return (
     <div className="ds-scroll">
       <table>

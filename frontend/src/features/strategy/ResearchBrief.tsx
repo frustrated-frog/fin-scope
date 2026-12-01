@@ -16,6 +16,9 @@ function briefValues(study?: Study) {
       label: g.mean.toFixed(3),
     }));
   }
+  if ('methods' in m) {
+    return m.methods.flatMap(r=>r.vol==null?[]:[{name:methodName[r.method]+'预计波动',value:r.vol,label:(r.vol*100).toFixed(2)+'%'}]);
+  }
   if ('levels' in m) {
     return m.levels.map((level) => ({
       name: level.capital / 10000 + ' 万元',
