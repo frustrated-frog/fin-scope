@@ -69,7 +69,7 @@ public class FinancialResearchTeachingService {
 
     public ObjectNode explain(String id, String view) {
         String focus = switch (view) {
-            case "pricing", "drawdown" -> "讲解指定账户或资产在 period 起止日期的贡献与拖累。贡献按期初实际权益链接；alpha 是回归截距，residual 是剩余收益，不能直接解释为能力。REGRESSION 为样本内回归，HOLDINGS 为按期初持仓加权的事前股票暴露估算，说明持仓覆盖率。period 为空时只说明数据情况，不推断贡献。";
+            case "pricing", "drawdown" -> "讲解指定账户或资产在 period 起止日期的贡献与拖累。actual 是原始股票行情或账户收盘权益算出的实际收益，fitted 才是模型估算。贡献按期初实际权益链接；alpha 是回归截距，residual 是剩余收益，不能直接解释为能力。REGRESSION 为样本内回归，HOLDINGS 为按期初持仓加权的事前股票暴露估算，说明持仓覆盖率。period 为空时只说明数据情况，不推断贡献。";
             case "sample" -> "解释因子预处理选择、IC、Rank IC 和 1、5、20 日同期高低组收益差。spread 已按相同信号日配对，IC 是相关系数。全池与行业内分组覆盖可不同，指出差异与局限。";
             case "event" -> "解释本类事件的反应日与累计平均异常收益、完整窗口数。财报以公告后的首个交易日为 T0。";
             case "snapshot" -> "讲解本截面的估值和财报字段、公告日期和样本覆盖。区分财报期、市值日期与当时可用版本。";

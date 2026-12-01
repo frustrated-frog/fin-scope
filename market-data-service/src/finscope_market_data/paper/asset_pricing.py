@@ -16,6 +16,17 @@ from . import account_risk
 from .allocation_view import ledger_sample
 
 
+INDEX_NAMES = {"SH:000001": "上证指数", "SZ:399006": "创业板指", "SH:000300": "沪深300",
+               "SZ:399001": "深证成指", "SH:000852": "中证1000"}
+
+
+def asset_name(symbol, valuations):
+    if symbol in INDEX_NAMES:
+        return INDEX_NAMES[symbol]
+    code = symbol[3:]
+    return next((v[code][0] for v in reversed(valuations.values()) if code in v), symbol)
+
+
 class Query(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     start: date
@@ -40,9 +51,10 @@ class Query(BaseModel):
 
 def account_sample(lab, query):
     holdings = {}
+    fresh = set()
     with lab.db() as db:
         db.execute("BEGIN")
-        row = db.execute("""SELECT a.book,json_extract(v.spec,'$.name') FROM paper_account a
+        row = db.execute("""SELECT a.book,json_extract(v.spec,'$.rule.name') FROM paper_account a
                             JOIN paper_version v ON a.id=v.id WHERE a.id=?""", (query.account,)).fetchone()
         if not row:
             raise HTTPException(404, "模拟账户不存在")
@@ -54,10 +66,11 @@ def account_sample(lab, query):
             point = json.loads(record[0])
             if point.get("stale") or point["equity"] <= 0:
                 continue
+            fresh.add(point["at"][:10])
             values, _, _ = account_risk.valuation(db, point, book)
             if values is not None:
                 holdings[point["at"][:10]] = {stock_key(k): v/point["equity"] for k,v in values.items()}
-    return {str(d): (str(p), r) for d,(p,r) in returns.items()}, holdings, name or f"账户 #{query.account}"
+    return {str(d): (str(p), r) for d,(p,r) in returns.items() if str(d) in fresh and str(p) in fresh}, holdings, name or f"账户 #{query.account}"
 
 
 def analyze(lab, query, now):
@@ -82,8 +95,7 @@ def analyze(lab, query, now):
             bars = lab.index_store.daily_history_as_of(query.asset, str(query.end), (query.end-query.start).days+10)
             raw, _ = daily_sample([b for b in bars if b.volume > 0], query.start, query.end, symbol=query.asset)
             sample = {str(d): (str(prior), v) for d,(prior,v) in raw.items()}
-            valuations = panel.fundamentals.valuations
-            name = next((v[query.asset[3:]][0] for v in reversed(valuations.values()) if query.asset[3:] in v), query.asset)
+            name = asset_name(query.asset, panel.fundamentals.valuations)
         study = pricing_attribution.study(curve, sample, first, rf, query.window, holdings, panel.returns)
     catalog = [dict(key="market", name="市场", rule="基准收盘收益 − 日无风险利率")]
     catalog.extend(dict(key=k, name=v[0], rule=v[1]) for k,v in pricing_factors.STYLES.items())

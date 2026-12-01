@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from finscope_market_data.pricing_attribution import study
 from finscope_market_data.pricing_factors import build, KEYS
-from finscope_market_data.paper.asset_pricing import Query
+from finscope_market_data.paper.asset_pricing import Query, asset_name
 from finscope_market_data.risk_factors import SHANGHAI
 
 
@@ -69,8 +69,15 @@ def test_short_account_uses_only_prior_holdings_and_prior_factor_history():
     assert result["multi"]["state"] == "INSUFFICIENT_DATA"
     first = result["series"][0]
     assert result["method"] == "HOLDINGS" and first["coverage"] == 1.
+    assert first["holdingBeta"]["market"] == pytest.approx(.6)
     assert abs(first["parts"]["residual"]) < 1e-12
     prices["A"]["47"] = 10.
     assert study(curve,acct,"47",0,20,weights,prices)["series"][0]["parts"] == first["parts"]
     with pytest.raises(ValidationError):
         Query(start=date.today(),end=date.today(),asset="SZ:000001",account=1)
+
+
+def test_index_and_equity_with_same_numeric_code_have_distinct_names():
+    valuations = {"2026-11-27": {"000001": ("平安银行",)}}
+    assert asset_name("SH:000001", valuations) == "上证指数"
+    assert asset_name("SZ:000001", valuations) == "平安银行"

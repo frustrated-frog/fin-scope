@@ -99,6 +99,7 @@ def study(curve, subject, start, rf, window, holdings=None, prices=None):
             if weights is None:
                 continue
             parts = {k: 0. for k in ("cashRate", "alpha", *KEYS)}
+            exposure = {k: 0. for k in KEYS}
             covered = 0.
             for code, weight in weights.items():
                 samples = prices.get(code, {})
@@ -109,8 +110,11 @@ def study(curve, subject, start, rf, window, holdings=None, prices=None):
                 if model["beta"] is not None:
                     for k,v in effects(model, p["values"], rf).items():
                         parts[k] += weight*v
+                    for key in KEYS:
+                        exposure[key] += weight * model["beta"][key]
                     covered += weight
             p["coverage"] = covered/sum(weights.values()) if weights and sum(weights.values()) > 0 else 1.
             if covered > 0 or not weights:
+                p["holdingBeta"] = exposure
                 attribute(p, parts)
     return dict(market=market, multi=multi, method=method, series=points, periods=periods(points))
