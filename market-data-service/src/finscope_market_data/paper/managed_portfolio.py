@@ -1,0 +1,503 @@
+"""Persist portfolio policies, replay frozen sources and operate funded master accounts."""
+
+import asyncio
+from collections import defaultdict
+from datetime import datetime, timedelta
+import json
+import logging
+from types import SimpleNamespace
+
+from fastapi import HTTPException
+
+from . import classic_universe, desk_replay, portfolio_evaluation as ev
+from .engine import INTERVAL, SHANGHAI, money
+from .managed_engine import PortfolioSpec, advance, initial
+
+log = logging.getLogger(__name__)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS portfolio_policy (
+    id INTEGER PRIMARY KEY, definition TEXT NOT NULL UNIQUE, history TEXT, created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS portfolio_account (
+    id INTEGER PRIMARY KEY, state TEXT NOT NULL, lifecycle TEXT NOT NULL, started TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS portfolio_fill (
+    id INTEGER NOT NULL, at TEXT NOT NULL, code TEXT NOT NULL, trade TEXT NOT NULL, PRIMARY KEY(id,at,code));
+CREATE TABLE IF NOT EXISTS portfolio_close (
+    id INTEGER NOT NULL, at TEXT NOT NULL, point TEXT NOT NULL, PRIMARY KEY(id,at));
+"""
+
+
+def encode(value):
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        allow_nan=False,
+        separators=(",", ":"),
+    )
+
+
+def snapshot(state, spec):
+    book = state["book"]
+    holdings = {}
+    for c in set(book["positions"]) | set(state["targets"]):
+        held = desk_replay.shares(book, c)
+        holdings[c] = dict(
+            shares=held,
+            value=money(held * state["marks"].get(c, 0)),
+            target=state["targets"].get(c),
+            sources=state["owners"].get(c, {}),
+        )
+    return dict(
+        at=state["last"],
+        planAt=state["planAt"],
+        reason=state["reason"],
+        equity=book["equity"],
+        cash=book["cash"],
+        receivable=book.get("dividendReceivable", 0),
+        fees=book["fees"],
+        fills=book["fills"],
+        net=book["equity"] / spec.policy.capital - 1,
+        holdings=holdings,
+        orders=state["orders"],
+        lastOrders=state.get("lastOrders", []),
+        trades=state["latestFills"],
+        sourceFees=state["sourceFees"],
+    )
+
+
+def close_point(state, spec, inputs):
+    book, day = state["book"], state["last"][:10]
+    previous = state.get("benchmarkAt")
+    closes, actions = inputs["closes"], inputs["actions"]
+    value = state.get("benchmarkEquity", spec.policy.capital)
+    if previous:
+        weights = state["benchmarkWeights"]
+        valid = (
+            ev.adjacent(previous, day)
+            and previous in closes
+            and all(
+                c in closes[previous] and c in closes[day] and c not in actions[day]
+                for c in weights
+            )
+        )
+        value = (
+            value
+            * (
+                1
+                + sum(
+                    w * (closes[day][c] / closes[previous][c] - 1)
+                    for c, w in weights.items()
+                )
+            )
+            if valid and value is not None
+            else None
+        )
+    pool = inputs["pool"]
+    state["benchmarkWeights"] = (
+        (dict.fromkeys(pool, 1 / len(pool)) if pool else {})
+        if spec.policy.benchmark == "POOL"
+        else {
+            c: w
+            for c, w in state["signals"].get(str(spec.policy.version), {}).items()
+            if w > 0
+        }
+    )
+    state["benchmarkAt"], state["benchmarkEquity"] = day, value
+    return dict(
+        day=day,
+        equity=book["equity"],
+        benchmark=money(value) if value is not None else None,
+        cash=book["cash"],
+        fees=book["fees"],
+        fills=book["fills"],
+    )
+
+
+def historic_signals(source):
+    history = source["history"]
+    changes = defaultdict(list)
+    for d in history["decisions"]:
+        if not d.get("skipped"):
+            changes[d["at"]].append(("set", d["targets"]))
+    for plan in history.get("plans", []):
+        for c, leg in plan["legs"].items():
+            if not leg.get("riskReason"):
+                continue
+            at = leg.get("riskAt") or leg.get("qualityRiskAt")
+            if not at and plan.get("source") == "盘中风控":
+                at = plan["at"]
+            if not at:
+                # Older ledgers kept only the last revision. Its final timestamp is
+                # the earliest time we can safely consume the final override.
+                at = plan.get("updated")
+            if at:
+                changes[at].append(("exit", (c, plan["at"])))
+    return changes
+
+
+def replay(lab, spec):
+    sources = [desk_replay.load(lab, int(v)) for v in spec.budgets()]
+    common = set.intersection(*(set(s["frames"]) for s in sources))
+    if not common:
+        raise ValueError("成员策略没有共同的回测时段")
+    codes = set().union(*(set(b) for s in sources for b in s["frames"].values()))
+    closes, actions, volumes = ev.sessions(sources, codes)
+    state, curve, trades = initial(spec), [], []
+    changes = {str(s["version"]): historic_signals(s) for s in sources}
+    last_at = max(common)
+    times = sorted(
+        common | {at for events in changes.values() for at in events if at <= last_at}
+    )
+    last_selection = {}
+    for at in times:
+        for v, events in changes.items():
+            for kind, value in events.get(at, []):
+                if kind == "set":
+                    state["signals"][v] = dict(value)
+                    last_selection[v] = at
+                elif v in last_selection and last_selection[v] <= value[1]:
+                    state["signals"][v].pop(value[0], None)
+        if at not in common:
+            continue
+        bars = {c: b for s in sources for c, b in s["frames"][at].items()}
+        inputs = None
+        if at[11:16] == "15:00":
+            end = datetime.fromisoformat(at)
+            pool = set().union(
+                *(
+                    (
+                        classic_universe.as_of(s["history"]["universeTimeline"], end)
+                        or {}
+                    ).get("codes", [])
+                    for s in sources
+                )
+            )
+            inputs = dict(
+                pool=pool,
+                closes=closes,
+                actions=actions,
+                volumes=volumes,
+                path=lab.path,
+            )
+        trades.extend(advance(state, spec, at, bars, close_inputs=inputs))
+        if inputs:
+            curve.append(close_point(state, spec, inputs))
+    if not curve or set(state["signals"]) != set(spec.budgets()):
+        raise ValueError("共同区间缺少完整收盘或成员策略目标")
+    return dict(snapshot=snapshot(state, spec), curve=curve, trades=trades)
+
+
+def list_saved(lab):
+    with lab.db() as db:
+        rows = db.execute("""SELECT p.id,p.definition,p.history IS NOT NULL tested,a.lifecycle,a.status
+            FROM portfolio_policy p LEFT JOIN portfolio_account a USING(id) ORDER BY p.id DESC""")
+        return [
+            dict(
+                id=r["id"],
+                spec=json.loads(r["definition"]),
+                tested=bool(r["tested"]),
+                lifecycle=r["lifecycle"],
+                status=r["status"],
+            )
+            for r in rows
+        ]
+
+
+def save(lab, spec, now):
+    definition = encode(spec.model_dump())
+    with lab.db() as db:
+        for version in spec.budgets():
+            desk_replay.walk_forward.source(db, int(version))
+        db.execute(
+            "INSERT OR IGNORE INTO portfolio_policy(definition,created) VALUES(?,?)",
+            (definition, now.isoformat()),
+        )
+        return dict(
+            id=db.execute(
+                "SELECT id FROM portfolio_policy WHERE definition=?", (definition,)
+            ).fetchone()[0]
+        )
+
+
+def policy(db, pid):
+    row = db.execute("SELECT * FROM portfolio_policy WHERE id=?", (pid,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "组合不存在")
+    return row, PortfolioSpec.model_validate_json(row["definition"])
+
+
+def read(lab, pid):
+    with lab.db() as db:
+        row, spec = policy(db, pid)
+        a = db.execute("SELECT * FROM portfolio_account WHERE id=?", (pid,)).fetchone()
+        history = json.loads(row["history"]) if row["history"] else None
+        if history:
+            history.pop("trades", None)
+        account = None
+        if a:
+            curve = [
+                json.loads(r[0])
+                for r in db.execute(
+                    "SELECT point FROM portfolio_close WHERE id=? ORDER BY at", (pid,)
+                )
+            ]
+            account = dict(
+                snapshot=snapshot(json.loads(a["state"]), spec),
+                curve=curve,
+                lifecycle=a["lifecycle"],
+                started=a["started"],
+                status=a["status"],
+            )
+        codes = {
+            c for run in (account, history) if run for c in run["snapshot"]["holdings"]
+        }
+        codes.update(
+            t["code"]
+            for run in (account, history)
+            if run
+            for t in run["snapshot"]["trades"]
+        )
+        return dict(
+            id=pid,
+            spec=spec.model_dump(),
+            history=history,
+            account=account,
+            stockNames=lab.name_lookup(sorted(codes))
+            if codes and lab.name_lookup
+            else {},
+        )
+
+
+def backtest(lab, pid):
+    with lab.db() as db:
+        row, spec = policy(db, pid)
+    if row["history"] is None:
+        result = replay(lab, spec)
+        with lab.db() as db:
+            db.execute(
+                "UPDATE portfolio_policy SET history=? WHERE id=? AND history IS NULL",
+                (encode(result), pid),
+            )
+    return read(lab, pid)
+
+
+def control(lab, pid, action, now):
+    with lab.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row, spec = policy(db, pid)
+        account = db.execute(
+            "SELECT * FROM portfolio_account WHERE id=?", (pid,)
+        ).fetchone()
+        if action == "pause":
+            if not account:
+                raise ValueError("组合尚未启动")
+            state = json.loads(account["state"])
+            state["orders"] = []
+            db.execute(
+                "UPDATE portfolio_account SET lifecycle='PAUSED',state=?,status='已暂停，待执行委托已撤销',revision=revision+1 WHERE id=?",
+                (encode(state), pid),
+            )
+        elif not account or account["lifecycle"] != "RUNNING":
+            if not row["history"]:
+                raise ValueError("请先完成此配置的历史回测")
+            for version in spec.budgets():
+                a = db.execute(
+                    "SELECT lifecycle FROM paper_account WHERE id=?", (version,)
+                ).fetchone()
+                if not a or a[0] != "RUNNING":
+                    raise ValueError(
+                        f"成员策略 #{version} 需要运行中的模拟账户提供目标"
+                    )
+            state = json.loads(account["state"]) if account else initial(spec)
+            state["eligibleAfter"] = now.isoformat()
+            state["signals"] = {}
+            state.pop("signalCursor", None)
+            db.execute(
+                """INSERT INTO portfolio_account(id,state,lifecycle,started,status) VALUES(?,?,'RUNNING',?,'等待下一根行情')
+                          ON CONFLICT(id) DO UPDATE SET state=excluded.state,lifecycle='RUNNING',status=excluded.status,
+                          revision=portfolio_account.revision+1""",
+                (pid, encode(state), now.isoformat()),
+            )
+    return read(lab, pid)
+
+
+def running(lab):
+    with lab.db() as db:
+        return [
+            (
+                r["id"],
+                r["revision"],
+                r["started"],
+                PortfolioSpec.model_validate_json(r["definition"]),
+                json.loads(r["state"]),
+            )
+            for r in db.execute("""SELECT a.*,p.definition FROM portfolio_account a JOIN portfolio_policy p USING(id)
+                                       WHERE a.lifecycle='RUNNING'""")
+        ]
+
+
+def live_sources(lab, spec, state, at):
+    """Require each producer to have completed this exact bar before consuming its intents."""
+    pool = set()
+    with lab.db() as db:
+        for v in spec.budgets():
+            r = db.execute(
+                """SELECT a.lifecycle,json_extract(a.book,'$.selectionBase') pool,
+                     json_extract(a.book,'$.last') last FROM paper_account a WHERE a.id=?""",
+                (v,),
+            ).fetchone()
+            if not r or r["lifecycle"] != "RUNNING" or r["last"] != at:
+                return None
+            pool.update(json.loads(r["pool"] or "[]"))
+            events = db.execute(
+                """SELECT json_extract(point,'$.selection') selection,json_extract(point,'$.rebalance.legs') legs
+                FROM paper_point WHERE id=? AND at>? AND at<=? AND
+                (json_type(point,'$.selection')='object' OR json_type(point,'$.rebalance')='object') ORDER BY at""",
+                (v, state.get("signalCursor", ""), at),
+            )
+            for event in events:
+                decision = json.loads(event["selection"] or "{}")
+                if decision and not decision.get("skipped"):
+                    state["signals"][v] = dict(decision["targets"])
+                for c, leg in json.loads(event["legs"] or "{}").items():
+                    if leg.get("riskReason") and v in state["signals"]:
+                        state["signals"][v].pop(c, None)
+    state["signalCursor"] = at
+    return pool
+
+
+async def live_sample(lab, pool, bars_by_code, state, end):
+    day = end.date().isoformat()
+    since = end.replace(tzinfo=None) - timedelta(days=130)
+    closes, actions, volumes = (
+        defaultdict(dict),
+        defaultdict(set),
+        defaultdict(lambda: defaultdict(list)),
+    )
+
+    async def fetch(c):
+        past = await asyncio.to_thread(
+            lab.datasets.bars, c, end.replace(tzinfo=None), since=since
+        )
+        rows = {b.ended_at: b for b in past}
+        for b in bars_by_code.get(c, []):
+            if b.observed_at <= end:
+                rows[b.observed_at.replace(tzinfo=None)] = b
+        if not rows:
+            return
+        events = await lab.action_events(c, min(rows).date(), end.date())
+        if events is None:
+            return
+        for e in events:
+            actions[e["ex_date"]].add(c)
+        for dt, b in sorted(rows.items()):
+            d, t = str(dt.date()), dt.strftime("%H:%M")
+            if t == "15:00" and b.close > 0:
+                closes[d][c] = b.close
+            if (
+                t in ev.SLOTS
+                and b.volume is not None
+                and not getattr(b, "estimated_volume", False)
+            ):
+                volumes[c][d].append(b.volume)
+
+    await asyncio.gather(*(fetch(c) for c in pool | set(state["book"]["positions"])))
+    closes.setdefault(day, {})
+    return dict(
+        pool=pool, closes=closes, actions=actions, volumes=volumes, path=lab.path
+    )
+
+
+async def live_tick(lab, row, data, now):
+    pid, revision, started, spec, state = row
+
+    def status(message):
+        with lab.db() as db:
+            db.execute(
+                "UPDATE portfolio_account SET status=? WHERE id=? AND revision=?",
+                (message, pid, revision),
+            )
+
+    cutoff = now - timedelta(seconds=3)
+    histories = {
+        c: [b for b in rows if b.observed_at <= cutoff]
+        for c, rows in data.items()
+        if isinstance(rows, list)
+    }
+    end = max((h[-1].observed_at for h in histories.values() if h), default=None)
+    if not end or now - end > INTERVAL:
+        status("等待最新五分钟行情")
+        return
+    end = end.astimezone(SHANGHAI)
+    at = end.isoformat()
+    if at <= max(state["last"] or "", state["eligibleAfter"]):
+        return
+    pool = live_sources(lab, spec, state, at)
+    if pool is None:
+        status("等待成员策略同步")
+        return
+    book = state["book"]
+    needed = pool | set(book["positions"]) | {o["code"] for o in state["orders"]}
+    histories = {
+        c: h
+        for c, h in histories.items()
+        if c in needed and h and h[-1].observed_at == end
+    }
+    histories = await lab.forward_actions(histories, book, started, end)
+    bars = {
+        c: SimpleNamespace(
+            open=h[-1].open,
+            high=h[-1].high,
+            low=h[-1].low,
+            close=h[-1].close,
+            volume=h[-1].volume,
+            estimated=getattr(h[-1], "estimated_volume", False),
+            actions=getattr(h[-1], "actions", []),
+        )
+        for c, h in histories.items()
+    }
+    if not bars:
+        status("等待可用行情")
+        return
+    book.setdefault("lastObserved", {}).update({c: at for c in bars})
+    inputs = (
+        await live_sample(lab, pool, histories, state, end)
+        if at[11:16] == "15:00"
+        else None
+    )
+    if inputs:
+        inputs["closes"][at[:10]] = {
+            c: b.close for c, b in bars.items() if c in inputs["closes"][at[:10]]
+        }
+    fills = advance(state, spec, at, bars, close_inputs=inputs)
+    point = close_point(state, spec, inputs) if inputs else None
+    with lab.db() as db:
+        changed = db.execute(
+            """UPDATE portfolio_account SET state=?,revision=revision+1,status=?
+            WHERE id=? AND revision=? AND lifecycle='RUNNING'""",
+            (encode(state), state["reason"], pid, revision),
+        )
+        if changed.rowcount:
+            db.executemany(
+                "INSERT INTO portfolio_fill VALUES(?,?,?,?)",
+                [(pid, at, t["code"], encode(t)) for t in fills],
+            )
+        if changed.rowcount and point:
+            db.execute(
+                "INSERT INTO portfolio_close VALUES(?,?,?)", (pid, at, encode(point))
+            )
+
+
+async def update_accounts(lab, rows, data, now):
+    for row in rows:
+        try:
+            await live_tick(lab, row, data, now)
+        except Exception:
+            log.exception("组合 %s 本时点运行失败", row[0])
+            with lab.db() as db:
+                db.execute(
+                    "UPDATE portfolio_account SET status=? WHERE id=? AND revision=?",
+                    ("本时点运行失败，等待重试", row[0], row[1]),
+                )

@@ -255,11 +255,11 @@ def analyze(sources, q, path):
         for d in source["history"]["decisions"]:
             if d["at"] <= at:
                 codes.update(d["targets"])
-    if not pool:
-        raise ValueError("所选日期没有已登记的股票池")
         for plan in source["history"]["plans"]:
             if plan["at"] <= at:
                 codes.update(plan["legs"])
+    if not pool:
+        raise ValueError("所选日期没有已登记的股票池")
     codes.update(pool)
     closes, actions, volumes = ev.sessions(sources, codes)
     sectors = ev.sectors_as_of(path, day, codes)

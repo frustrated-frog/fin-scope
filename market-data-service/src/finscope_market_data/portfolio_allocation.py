@@ -27,7 +27,7 @@ class AllocationUnavailable(ValueError):
 class FeasiblePortfolio:
     """Variables are risky weights and their absolute changes from the reference weights."""
 
-    def __init__(self, current, policy, sectors):
+    def __init__(self, current, policy, sectors, *, flexible_cash=False):
         self.n = n = len(current)
         self.exposure = 1 - policy.cash
         self.current = current
@@ -36,7 +36,8 @@ class FeasiblePortfolio:
         eye = np.eye(n)
         a = [*np.column_stack((eye, -eye)), *np.column_stack((-eye, -eye))]
         b = [*current, *(-current)]
-        if self.exposure > n * policy.cap + 1e-10:
+        self.flexible_cash = flexible_cash
+        if not flexible_cash and self.exposure > n * policy.cap + 1e-10:
             raise AllocationUnavailable("单项上限合计不足以达到目标总仓位。可提高上限或增加预留现金。")
         if policy.sectorCap is not None:
             if any(not group for group in sectors):
@@ -44,12 +45,15 @@ class FeasiblePortfolio:
             for sector in sorted(set(sectors)):
                 a.append(np.r_[[float(s == sector) for s in sectors], np.zeros(n)])
                 b.append(policy.sectorCap)
+        if flexible_cash:
+            a.append(self.total)
+            b.append(self.exposure)
         self.a, self.b = np.array(a), np.array(b)
         trades = np.r_[np.zeros(n), np.ones(n)]
         closest = self.linear(trades)
         if not closest.success:
             raise AllocationUnavailable("行业与单项上限合计无法覆盖目标仓位。可放宽上限或增加预留现金。")
-        cash_change = abs(self.exposure - sum(current))
+        cash_change = 0 if flexible_cash else abs(self.exposure - sum(current))
         minimum = (closest.fun + cash_change) / 2
         if minimum > policy.maxTurnover + 1e-8:
             raise AllocationUnavailable(f"达到仓位和集中度要求至少需要单边换手 {minimum:.2%}，超过当前换手上限。")
@@ -58,15 +62,16 @@ class FeasiblePortfolio:
         self.initial = closest.x
 
     def linear(self, objective, *, fixed_loadings=(), values=()):
-        return linprog(objective, A_ub=self.a, b_ub=self.b, A_eq=[self.total, *fixed_loadings],
-                       b_eq=[self.exposure, *values], bounds=self.bounds, method="highs")
+        return linprog(objective, A_ub=self.a, b_ub=self.b, A_eq=(list(fixed_loadings) or None) if self.flexible_cash else [self.total, *fixed_loadings],
+                       b_eq=(list(values) or None) if self.flexible_cash else [self.exposure, *values], bounds=self.bounds, method="highs")
 
-    def minimize(self, objective, start, extra=()):
-        constraints = [LinearConstraint(self.total, self.exposure, self.exposure),
-                       LinearConstraint(self.a, -np.inf, self.b), *extra]
+    def minimize(self, objective, start, extra=(), *, trade_penalty=0.):
+        constraints = [LinearConstraint(self.a, -np.inf, self.b), *extra]
+        if not self.flexible_cash:
+            constraints.append(LinearConstraint(self.total, self.exposure, self.exposure))
         def evaluate(x):
             value, gradient = objective(x[:self.n])
-            return value, np.r_[gradient, np.zeros(self.n)]
+            return value + trade_penalty * x[self.n:].sum(), np.r_[gradient, np.full(self.n, trade_penalty)]
         result = minimize(evaluate, start, method="SLSQP", jac=True, bounds=self.bounds,
                           constraints=constraints, options={"ftol": 1e-12, "maxiter": 350})
         if not result.success or not np.isfinite(result.x).all():
@@ -183,3 +188,18 @@ def allocate(matrix, current, budgets, sectors, policy):
         frontier.append(dict(annualReturn=float(w @ mu), annualVol=moments.weighted_risk(w)[0]))
     return dict(reference=metrics(current), target=target, frontier=frontier, active=active,
                 budgets=budgets.tolist(), correlation=[[moments.correlation(i, j) for j in range(n)] for i in range(n)])
+
+
+def rebalance_weights(reference, current, covariance, momentum, sectors, policy, aversion, penalty, tilt_cap):
+    """Tracking-error utility in weight space with annual variance and L1 trading friction."""
+    reference, current = np.asarray(reference), np.asarray(current)
+    covariance = np.asarray(covariance) * TRADING_YEAR
+    feasible = FeasiblePortfolio(current, policy, sectors, flexible_cash=True)
+    tilt = LinearConstraint(np.r_[momentum, np.zeros(len(current))], -tilt_cap, tilt_cap)
+
+    def objective(w):
+        distance = w - reference
+        marginal = covariance @ w
+        return (distance @ distance + aversion * (w @ marginal)) / 2, distance + aversion * marginal
+
+    return feasible.minimize(objective, feasible.initial, [tilt], trade_penalty=penalty)[:len(current)]

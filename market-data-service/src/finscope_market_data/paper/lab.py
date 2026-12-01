@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from finscope_market_data.models import DataCapability, MinutePriceBar, StockSymbol
-from . import classic_study, classic_universe, learning, performance
+from . import classic_study, classic_universe, learning, managed_portfolio, performance
 from .. import financial_statistics
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
 from . import desk_replay, allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
@@ -89,7 +89,7 @@ class PaperLab:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
             db.row_factory = sqlite3.Row
-            db.executescript("""
+            db.executescript(managed_portfolio.SCHEMA + """
               CREATE TABLE IF NOT EXISTS paper_version (
                 id INTEGER PRIMARY KEY, fingerprint TEXT UNIQUE NOT NULL, spec TEXT NOT NULL,
                 history TEXT NOT NULL, created TEXT NOT NULL);
@@ -438,6 +438,10 @@ class PaperLab:
                 codes.update(classic_universe.polling_codes(timelines[base], book, now-INTERVAL, now))
             else:
                 codes.update(spec["codes"])
+        portfolios = managed_portfolio.running(self)
+        for _, _, _, _, state in portfolios:
+            codes.update(state["book"]["positions"])
+            codes.update(order["code"] for order in state["orders"])
         codes = sorted(codes)
         data = dict(zip(codes, await asyncio.gather(*(self.bars(c) for c in codes), return_exceptions=True)))
         slots = asyncio.Semaphore(3)
@@ -445,6 +449,7 @@ class PaperLab:
             async with slots:
                 await self.update_account(row, data, now, timelines=timelines)
         await asyncio.gather(*(update(row) for row in rows))
+        await managed_portfolio.update_accounts(self, portfolios, data, stamp())
 
     async def action_events(self, code, start, end):
         start, end = str(start), str(end)
@@ -740,6 +745,30 @@ class PaperLab:
         def desk_study(query: desk_replay.StudyQuery):
             try:
                 return desk_replay.analyze(self, query)
+            except (ValueError, FileNotFoundError) as exc:
+                raise HTTPException(422, "缺少冻结行情文件" if isinstance(exc, FileNotFoundError) else str(exc)) from exc
+
+        @router.get("/versions/portfolios")
+        def managed_list():
+            return managed_portfolio.list_saved(self)
+
+        @router.post("/versions/portfolios")
+        def managed_save(spec: managed_portfolio.PortfolioSpec):
+            try:
+                return managed_portfolio.save(self, spec, stamp())
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+
+        @router.get("/versions/portfolios/{pid}")
+        def managed_read(pid: int):
+            return managed_portfolio.read(self, pid)
+
+        @router.post("/versions/portfolios/{pid}/{action}")
+        def managed_action(pid: int, action: Literal["backtest", "start", "pause"]):
+            try:
+                if action == "backtest":
+                    return managed_portfolio.backtest(self, pid)
+                return managed_portfolio.control(self, pid, action, stamp())
             except (ValueError, FileNotFoundError) as exc:
                 raise HTTPException(422, "缺少冻结行情文件" if isinstance(exc, FileNotFoundError) else str(exc)) from exc
 

@@ -127,6 +127,17 @@ def fill(
     return result if result["action"] == "成交" else None
 
 
+def scheduled_quantity(method, quantity, filled, lot, slot, slots, prior_volume, participation):
+    """Cumulative child order schedule using only volume known before the execution bar."""
+    if method == "TWAP":
+        target = ceil(quantity / lot * slot / slots) * lot
+    elif method == "POV":
+        target = filled + int((prior_volume or 0) * participation / lot) * lot
+    else:
+        target = quantity
+    return min(quantity - filled, max(0, target - filled))
+
+
 def replay(sources, budgets, query, *, book_at=None, sleeves_at=None):
     # Each sleeve owns its actual lots and cash. All sleeves consume the same per-bar liquidity.
     sleeves = []
@@ -361,18 +372,10 @@ def execution(source, query):
         for index, t in enumerate(ticks, 1):
             bar = frames.get(t, {}).get(code)
             prior = frames.get(previous_slot.get(t, at), {}).get(code)
-            if method == "Immediate":
-                target = quantity
-            elif method == "TWAP":
-                target = ceil(quantity / lot * index / len(ticks)) * lot
-            else:
-                estimate = (
-                    int(prior.volume * query.participation / lot) * lot
-                    if prior and not prior.estimated
-                    else 0
-                )
-                target = done + estimate
-            sent = min(quantity - done, max(0, target - done))
+            sent = scheduled_quantity(method, quantity, done, lot, index, len(ticks),
+                                      prior.volume if prior and not prior.estimated else None,
+                                      query.participation)
+            target = done + sent
             event = fill(
                 book,
                 code,
