@@ -94,7 +94,9 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       return 'studies';
     }
     const tab = params.get('quantTab');
-    if (tab==='signals') { return 'signals'; }
+    if (tab === 'factors' || tab === 'signals') {
+      return tab;
+    }
     return sections.flatMap(section => [section.pane, ...section.children.map(([id]) => id)]).find(id => id === tab) ?? 'overview';
   });
   const params = new URLSearchParams(window.location.search);

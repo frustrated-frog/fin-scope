@@ -5,7 +5,12 @@ import { useArchive, type Asset, type FrozenFactor } from './PaperArchive';
 import { factorDirectory } from './factorDirectory';
 import type { QuantDataset, FactorDiagnosticReport, ResearchFactorDefinition } from './quantTypes';
 import type { PaperVersion } from './PaperLab';
+import { FinancialResearch, initialPanelQuery, type ResearchQuery } from './FinancialResearch';
 import './FactorWorkbench.css';
+
+const historyFields:Partial<Record<string, ResearchQuery['feature']>> = {
+  MOMENTUM_20D:'relative_momentum_20', MOMENTUM_60D:'momentum_60',
+};
 
 interface Props {
   navigation?:ReactNode;
@@ -84,6 +89,8 @@ export function FactorWorkbench(p:Props) {
   const assets=useArchive<Asset[]>('/factors',true);
   const [query,setQuery]=useState('');
   const [all,setAll]=useState(false);
+  const [historical,setHistorical]=useState(false);
+  const [historyQuery,setHistoryQuery]=useState(() => ({...initialPanelQuery(), universe:'VALUATION'}));
   const [kind,setKind]=useState('');
   const rows=useMemo(()=>factorDirectory(p.definitions,p.versions,assets.data ?? [],p.reports),[p.definitions,p.versions,assets.data,p.reports]);
   const dailyUses=useMemo(()=>new Map(p.definitions.map(d=>[d.identity.code,p.dailyLinks(d.identity.code)])),[p.definitions,p.dailyLinks]);
@@ -99,12 +106,17 @@ export function FactorWorkbench(p:Props) {
     && [r.name,r.context,r.period,r.definition?.identity.code].some(s=>s?.toLowerCase().includes(term)));
   const missingSelection=!!p.selected && !rows.some(r=>r.key===p.selected) && !term && !kind;
   const current=missingSelection ? undefined : searched.find(r=>r.key===p.selected) ?? searched[0];
+  const historyField = current?.definition && historyFields[current.definition.identity.code];
   const compact=!all && !term && !kind && !p.from;
   const visible=compact ? searched.filter((r,i)=>i<6 || r.key===current?.key) : searched;
   const links=current?.definition ? dailyUses.get(current.definition.identity.code) ?? [] : [];
   return <section className="factor-workbench" aria-label="因子研究">
     <header className="factor-page-title"><div><h4>因子研究</h4><p>按实验查信号，按持有期查看分组收益。</p>{p.navigation}</div>
-      <button className="quant-action" onClick={p.onDiscover}>AI 寻找盘中因子</button></header>
+      <div className="factor-actions">
+        <button aria-pressed={historical} onClick={()=>setHistorical(!historical)}>{historical ? '返回因子目录' : '历史因子研究'}</button>
+        <button className="quant-action" onClick={p.onDiscover}>AI 寻找盘中因子</button>
+      </div></header>
+    {historical ? <FinancialResearch factorView query={historyQuery} apply={setHistoryQuery}/> : <>
     {p.from && <div className="factor-origin"><button onClick={p.onReturn}>← 返回实验 #{p.from}</button>
       <span>本实验的因子与选股信号</span><button onClick={p.leaveScope}>浏览全部因子</button></div>}
     <div className="factor-layout"><section className="factor-directory" aria-label="因子目录">
@@ -128,6 +140,10 @@ export function FactorWorkbench(p:Props) {
       <header className="factor-detail-title"><div><small>{current.period}　/　{current.definition ? current.context : current.asset ? '冻结版本 v'+current.asset.version : '实验 #'+current.experiment?.id}</small>
         <h4>{current.name}</h4></div><span>{status(current)}</span></header>
       {current.definition && <>
+        {historyField && <button className="quant-record-link" onClick={()=>{
+          setHistoryQuery(previous=>({...previous,feature:historyField}));
+          setHistorical(true);
+        }}>在历史股票池研究{current.name} ↗</button>}
         <div className="factor-sample"><label>研究样本 <select value={p.dataset?.id ?? ''} onChange={e=>p.chooseDataset(Number(e.target.value))}>
           <option value="" disabled>选择可用数据集</option>
           {p.datasets.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
@@ -143,6 +159,6 @@ export function FactorWorkbench(p:Props) {
         <section className="factor-no-evidence"><h5>单因子检验</h5><p>这个信号已写入冻结的策略版本。当前归档尚无这个信号单独的分组收益。</p>
           <button onClick={()=>p.onCompare(current.experiment!, '根据实验 #'+current.experiment!.id+' 的冻结定义检验「'+current.name+'」：'+current.formula+'。固定其他条件，在对照实验中只改变此信号。')}>用此信号设计对照实验</button></section>
         <div className="factor-linked"><small>使用这个信号的实验</small><button onClick={()=>p.onVersion(current.experiment!.id)}>{current.context} ↗</button></div></>}
-    </article>}</div>
+    </article>}</div></>}
   </section>;
 }

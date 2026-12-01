@@ -2,6 +2,7 @@ import { FactorRiskPanel, type FactorModel } from './FactorRiskPanel';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../shared/api/client';
 import './FinancialStatistics.css';
+import { EconometricsPanel, type EconometricsResult } from './EconometricsPanel';
 import { PortfolioAllocation } from './PortfolioAllocation';
 
 const indices: Record<string, string> = {
@@ -66,6 +67,7 @@ type Result = {
     frontier: { minimum: Point; points: Point[]; allocations: Point[] } | null;
   };
   factorModel?: FactorModel;
+  econometrics?: EconometricsResult;
   pricing: { n: number; beta: Scalar; annualAlpha: Scalar; rSquared: Scalar };
   regimes: { label: string; n: number; mean: Scalar }[];
   marketStages: { stage: string; n: number; mean: number }[];
@@ -229,7 +231,8 @@ function Frontier({
         </span>
       </label>
       <p>
-        所选组合年化波动 <b>{pct(selected.annualVol)}</b>，样本年化平均收益 <b>{pct(selected.annualReturn)}</b>
+        所选组合年化波动 <b>{pct(selected.annualVol)}</b>，样本年化平均收益{' '}
+        <b>{pct(selected.annualReturn)}</b>
         。最小方差对应第一种资产 {pct(best.weight)}。
       </p>
     </figure>
@@ -280,13 +283,24 @@ function Findings({ r, q, names }: { r: Result; q: Query; names: Record<string, 
           </h3>
         </div>
         <nav aria-label="金融研究视角">
-          {['收益统计', '市场状态', '定价与组合'].map((s) => (
+          {['收益统计', '金融计量', '市场状态', '定价与组合'].map((s) => (
             <button key={s} aria-pressed={view === s} onClick={() => choose(s)}>
               {s}
             </button>
           ))}
         </nav>
       </div>
+      {view === '金融计量' &&
+        (r.econometrics ? (
+          <EconometricsPanel
+            data={r.econometrics}
+            window={q.window}
+            asset={names[q.asset]}
+            peer={names[q.peer]}
+          />
+        ) : (
+          <p>当前研究结果缺少计量数据。</p>
+        ))}
       {view === '收益统计' && (
         <>
           <div className="fs-metrics">
@@ -377,7 +391,8 @@ function Findings({ r, q, names }: { r: Result; q: Query; names: Record<string, 
             <section className="fs-box fs-math">
               <h4>市场风险和组合风险</h4>
               <p>
-                用资产的超额收益对沪深300超额收益作回归。Beta 描述对市场波动的敏感度，Alpha 是该样本的回归截距。
+                用资产的超额收益对沪深300超额收益作回归。Beta 描述对市场波动的敏感度，Alpha
+                是该样本的回归截距。
               </p>
               <code>rᵢ − rf = α + β (rₘ − rf) + ε</code>
               <p>
@@ -501,7 +516,10 @@ export function FinancialStatistics({ onBack }: { onBack: () => void }) {
         names={names}
         asOf={query.asOf}
         days={query.days}
-        initial={[{ key: query.asset, weight: 50 }, { key: query.peer, weight: 50 }]}
+        initial={[
+          { key: query.asset, weight: 50 },
+          { key: query.peer, weight: 50 },
+        ]}
       />
       <form onSubmit={submit} className="fs-form">
         {(['asset', 'peer'] as const).map((key, i) => (
@@ -542,7 +560,11 @@ export function FinancialStatistics({ onBack }: { onBack: () => void }) {
         </label>
         <label>
           滚动窗口
-          <select aria-label="滚动窗口" value={form.window} onChange={(e) => update('window', +e.target.value)}>
+          <select
+            aria-label="滚动窗口"
+            value={form.window}
+            onChange={(e) => update('window', +e.target.value)}
+          >
             {[5, 10, 20, 60, 120].map((n) => (
               <option key={n} value={n}>
                 {n} 交易日

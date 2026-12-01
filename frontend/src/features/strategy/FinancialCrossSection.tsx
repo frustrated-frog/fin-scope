@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { KPIs, Panel } from './DeskStudy';
 
-type Metric = 'cap' | 'pe' | 'pb' | 'roe' | 'revenue';
+const fundamental = new Set(['cap', 'pe', 'pb', 'roe', 'revenue']);
+type Metric = string;
 interface Stock {
   code: string;
   name: string | null;
@@ -19,24 +20,25 @@ export interface CrossSection {
   fields: { key: Metric; label: string; count: number }[];
   rows: Stock[];
 }
-type SortKey = Metric | 'momentum';
+type SortKey = Metric;
 function value(row: Stock, key: SortKey) {
-  return key === 'momentum' ? row.momentum : row.values[key];
+  return row.values[key] ?? null;
 }
 function display(key: SortKey, n: number | null) {
   if (n == null) {
     return '—';
   }
-  if (key === 'cap') {
+  if (key === 'cap' || key === 'avg_amount_20') {
     return (n / 1e8).toLocaleString('zh-CN', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
   }
-  if (key === 'roe' || key === 'revenue' || key === 'momentum') {
+  if (!['pe', 'pb', 'amount_ratio_20'].includes(key)) {
     return (100 * n).toFixed(2) + '%';
   }
   return n.toFixed(2);
 }
 export function FinancialCrossSection({ data }: { data: CrossSection }) {
   const [search, setSearch] = useState('');
+  const [technical, showTechnical] = useState(false);
   const [key, sort] = useState<SortKey>('cap');
   const [desc, descending] = useState(true);
   const [page, turn] = useState(0);
@@ -54,16 +56,38 @@ export function FinancialCrossSection({ data }: { data: CrossSection }) {
         return (desc ? right - left : left - right) || a.code.localeCompare(b.code);
       });
   }, [data, search, key, desc]);
-  const columns: { key: SortKey; label: string }[] = [
-    ...data.fields.map((f) => ({ key: f.key, label: f.key === 'cap' ? '总市值（亿元）' : f.label })),
-    { key: 'momentum', label: '20 日动量' },
-  ];
+  const activeFields = data.fields.filter((f) => technical !== fundamental.has(f.key));
+  const columns = activeFields.map((f) => ({
+    key: f.key,
+    label: ['cap', 'avg_amount_20'].includes(f.key) ? f.label + '（亿元）' : f.label,
+  }));
   const size = 15,
     pages = Math.max(1, Math.ceil(rows.length / size));
   return (
     <>
+      <nav className="fr-switch" aria-label="截面字段">
+        {(
+          [
+            ['估值与财报', false],
+            ['量价与流动性', true],
+          ] as const
+        ).map(([label, tech]) => (
+          <button
+            key={String(label)}
+            aria-pressed={technical === tech}
+            onClick={() => {
+              showTechnical(tech);
+              sort(tech ? 'relative_momentum_20' : 'cap');
+              descending(true);
+              turn(0);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
       <KPIs
-        items={data.fields.map((f) => [
+        items={activeFields.map((f) => [
           f.label + '覆盖',
           f.count.toLocaleString() + ' / ' + data.rows.length.toLocaleString(),
         ])}

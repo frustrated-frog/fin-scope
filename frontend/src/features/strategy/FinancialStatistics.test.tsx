@@ -76,3 +76,36 @@ test('distinguishes the same-day index groups from prior known stages and preser
   await user.selectOptions(screen.getByLabelText('对照资产'), 'SH:600015');
   expect(screen.getByRole('button', { name: '计算分析' })).toBeDisabled();
 });
+
+test('displays lag-specific coefficients and uses a common forecast sample for all model errors', async () => {
+  const { EconometricsPanel } = await import('./EconometricsPanel');
+  const user = userEvent.setup();
+  const test = { test: 'Engle–Granger', n: 0, statistic: null, p: null };
+  render(
+    <EconometricsPanel
+      window={20}
+      asset="上证指数"
+      peer="沪深300"
+      data={{
+        volatility: [],
+        horizon: 5,
+        comparable: 0,
+        mae: { rolling: null, ewma: null, arch: null, garch: null },
+        contiguous: 30,
+        first: null,
+        last: null,
+        tests: [],
+        cointegration: test,
+        regression: [],
+        autocorrelation: [
+          { series: 'return', lag: 1, acf: 0.11, pacf: 0.1 },
+          { series: 'squared', lag: 1, acf: 0.32, pacf: 0.31 },
+        ],
+      }}
+    />,
+  );
+  expect(screen.getByText('0 个共同窗口')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '收益平方' }));
+  expect(screen.getByText('0.310')).toBeInTheDocument();
+  expect(screen.getByText('GARCH(1,1)')).toBeInTheDocument();
+});

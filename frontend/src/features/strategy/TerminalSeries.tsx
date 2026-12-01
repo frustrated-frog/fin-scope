@@ -16,6 +16,7 @@ export function TerminalSeries({
   title,
   baseline,
   height = 115,
+  columns = false,
 }: {
   labels: string[];
   lines: TerminalLine[];
@@ -25,17 +26,19 @@ export function TerminalSeries({
   title: string;
   baseline?: number;
   height?: number;
+  columns?: boolean;
 }) {
   const id = useId();
   const values = lines.flatMap((l) => l.values.filter((v): v is number => v != null && Number.isFinite(v)));
   if (!labels.length || !values.length) {
     return <p className="qt-empty">当前窗口没有可绘制的{title}观测。</p>;
   }
-  const min = Math.min(...values, baseline ?? Infinity),
-    max = Math.max(...values, baseline ?? -Infinity);
+  const min = Math.min(...values, columns ? 0 : (baseline ?? Infinity)),
+    max = Math.max(...values, columns ? 0 : (baseline ?? -Infinity));
   const x = (i: number) => 53 + (603 * i) / Math.max(1, labels.length - 1);
   const bottom = height - 23;
-  const y = (v: number) => max === min ? (12 + bottom) / 2 : bottom - (bottom - 12) * (v - min) / (max - min);
+  const y = (v: number) =>
+    max === min ? (12 + bottom) / 2 : bottom - ((bottom - 12) * (v - min)) / (max - min);
   const cursor = Math.max(0, Math.min(labels.length - 1, selected));
   return (
     <figure className="qt-series">
@@ -70,7 +73,7 @@ export function TerminalSeries({
                 ? 0
                 : e.key === 'End'
                   ? labels.length - 1
-                  : Math.max(0, Math.min(labels.length - 1, cursor + (e.key === 'ArrowLeft' ? -1 : 1)))
+                  : Math.max(0, Math.min(labels.length - 1, cursor + (e.key === 'ArrowLeft' ? -1 : 1))),
             );
           }
         }}
@@ -82,8 +85,8 @@ export function TerminalSeries({
             onPick(
               Math.max(
                 0,
-                Math.min(labels.length - 1, Math.round(((point.x - 53) / 603) * (labels.length - 1)))
-              )
+                Math.min(labels.length - 1, Math.round(((point.x - 53) / 603) * (labels.length - 1))),
+              ),
             );
           }
         }}
@@ -97,7 +100,28 @@ export function TerminalSeries({
             </text>
           </g>
         ))}
-        {lines.map((l) => {
+        {columns && <line x1="53" x2="656" y1={y(0)} y2={y(0)} stroke="#718491" />}
+        {lines.map((l, lineIndex) => {
+          if (columns) {
+            const width = Math.min(7, 400 / (labels.length * lines.length));
+            const offset = (lineIndex - (lines.length - 1) / 2) * (width + 1);
+            return (
+              <g key={l.name} fill={l.color}>
+                {l.values.map((v, i) =>
+                  v == null ? null : (
+                    <rect
+                      key={i}
+                      x={x(i) + offset - width / 2}
+                      y={Math.min(y(0), y(v))}
+                      width={width}
+                      height={Math.max(1, Math.abs(y(v) - y(0)))}
+                      opacity={i === cursor ? 1 : 0.82}
+                    />
+                  ),
+                )}
+              </g>
+            );
+          }
           let move = true;
           const path = l.values
             .map((v, i) => {

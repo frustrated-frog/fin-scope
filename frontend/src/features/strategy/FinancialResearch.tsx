@@ -4,9 +4,11 @@ import { KPIs, Panel, Table } from './DeskStudy';
 import { TerminalSeries } from './TerminalSeries';
 import { FinancialCrossSection, type CrossSection } from './FinancialCrossSection';
 import { HorizonComparison, ResearchExplanation, type HorizonStudy } from './FinancialStudyDetails';
+import { FactorDiagnostics } from './FactorDiagnostics';
 import './FinancialResearch.css';
 
 const features = {
+  avg_amount_20: '20 日均成交额',
   pe: '市盈率 TTM',
   pb: '市净率 MRQ',
   cap: '总市值',
@@ -39,6 +41,7 @@ export function initialPanelQuery(end = today()) {
     universe: 'DISCOVERY',
     ranking: 'POOL',
     horizon: 1,
+    preprocess: 'RAW',
     earnings: 'ALL',
     snapshotDay: null as string | null,
     benchmark: 'SH:000300' as keyof typeof indices,
@@ -101,6 +104,55 @@ function Options({ items }: { items: Record<string, string> }) {
   );
 }
 
+function Correlations({ result }: { result: Result }) {
+  return (
+    <Panel title="因子秩相关" aside={<small>Spearman · 逐截面等权均值</small>}>
+      <div className="fr-matrix">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">因子</th>
+              {result.fields.map((f) => (
+                <th scope="col" key={f.key}>
+                  {f.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {result.fields.map((f, i) => (
+              <tr key={f.key}>
+                <th scope="row">{f.label}</th>
+                {result.correlations[i].map((cell, j) => (
+                  <td
+                    key={j}
+                    title={f.label + ' × ' + result.fields[j].label + ' · ' + cell.n + ' 个有效截面'}
+                    style={
+                      cell.rho == null
+                        ? undefined
+                        : {
+                            backgroundColor:
+                              'color-mix(in srgb, ' +
+                              (cell.rho >= 0 ? 'var(--fr-positive)' : 'var(--fr-negative)') +
+                              ' ' +
+                              (8 + 56 * Math.abs(cell.rho)) +
+                              '%, transparent)',
+                          }
+                    }
+                  >
+                    {cell.rho?.toFixed(2) ?? '—'}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="ds-note">每对因子在同日成对取样。缺失、常量或少于三只股票的截面跳过。</p>
+    </Panel>
+  );
+}
+
 function SampleStatistics({
   result,
   query,
@@ -127,7 +179,7 @@ function SampleStatistics({
           ['平均日超额', pct(dist.mean)],
         ]}
       />
-      <div className="fr-grid">
+      <div className="fr-grid fr-sample-grid">
         <Panel
           title="股票池时间序列"
           aside={
@@ -191,50 +243,6 @@ function SampleStatistics({
             ))}
           </footer>
         </Panel>
-        <Panel title="因子秩相关" aside={<small>Spearman · 逐截面等权均值</small>}>
-          <div className="fr-matrix">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">因子</th>
-                  {result.fields.map((f) => (
-                    <th scope="col" key={f.key}>
-                      {f.label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {result.fields.map((f, i) => (
-                  <tr key={f.key}>
-                    <th scope="row">{f.label}</th>
-                    {result.correlations[i].map((cell, j) => (
-                      <td
-                        key={j}
-                        title={f.label + ' × ' + result.fields[j].label + ' · ' + cell.n + ' 个有效截面'}
-                        style={
-                          cell.rho == null
-                            ? undefined
-                            : {
-                                backgroundColor:
-                                  'color-mix(in srgb, ' +
-                                  (cell.rho >= 0 ? 'var(--fr-positive)' : 'var(--fr-negative)') +
-                                  ' ' +
-                                  (8 + 56 * Math.abs(cell.rho)) +
-                                  '%, transparent)',
-                              }
-                        }
-                      >
-                        {cell.rho?.toFixed(2) ?? '—'}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="ds-note">每对因子在同日成对取样。缺失、常量或少于三只股票的截面跳过。</p>
-        </Panel>
         <Panel title="按因子分组的后续收益" aside={<small>{features[query.feature]}</small>}>
           <Table
             columns={['开盘前排名', query.horizon + ' 日超额', '样本数', '交易日']}
@@ -251,6 +259,7 @@ function SampleStatistics({
           </p>
         </Panel>
       </div>
+      <Correlations result={result} />
       {result.factorStudy && (
         <HorizonComparison study={result.factorStudy} horizon={query.horizon} ranking={query.ranking} />
       )}
@@ -390,10 +399,12 @@ export function FinancialResearch({
   query,
   apply,
   openDay,
+  factorView = false,
 }: {
+  factorView?: boolean;
   query: ResearchQuery;
   apply: (next: ResearchQuery) => void;
-  openDay: (day: string) => void;
+  openDay?: (day: string) => void;
 }) {
   const [draft, edit] = useState(query);
   const [tab, show] = useState<'样本统计' | '历史截面' | '事件研究'>('样本统计');
@@ -430,23 +441,28 @@ export function FinancialResearch({
     [...knownDays].reverse().find((day) => day <= draft.start) ?? knownDays[0] ?? draft.start;
   const changed = JSON.stringify(draft) !== JSON.stringify(query);
   return (
-    <section className="desk-study fr-workspace" aria-label="股票池与事件研究">
+    <section
+      className="desk-study fr-workspace"
+      aria-label={factorView ? '历史因子研究' : '股票池与事件研究'}
+    >
       <header className="ds-heading">
         <div>
-          <h3>股票池与事件研究</h3>
+          <h3>{factorView ? '历史因子研究' : '股票池与事件研究'}</h3>
           <small>
             {query.universe === 'VALUATION' ? '沪深历史估值池' : '股票发现候选池'} ·{' '}
             {query.poolDay ? query.poolDay + ' 固定归档池' : '按历史发布时间滚动选取成分'} · {query.start} 至{' '}
             {query.end} · {indices[query.benchmark]}
           </small>
         </div>
-        <nav className="fr-switch" aria-label="研究方法">
-          {(['样本统计', '历史截面', '事件研究'] as const).map((t) => (
-            <button key={t} type="button" aria-pressed={t === tab} onClick={() => show(t)}>
-              {t}
-            </button>
-          ))}
-        </nav>
+        {!factorView && (
+          <nav className="fr-switch" aria-label="研究方法">
+            {(['样本统计', '历史截面', '事件研究'] as const).map((t) => (
+              <button key={t} type="button" aria-pressed={t === tab} onClick={() => show(t)}>
+                {t}
+              </button>
+            ))}
+          </nav>
+        )}
       </header>
       <form
         className="fr-controls"
@@ -548,6 +564,12 @@ export function FinancialResearch({
               </select>
             </label>
             <label>
+              因子预处理
+              <select value={draft.preprocess} onChange={(e) => change('preprocess', e.target.value)}>
+                <Options items={{ RAW: '原始值', STANDARD: '去极值与标准化', NEUTRAL: '行业与市值中性化' }} />
+              </select>
+            </label>
+            <label>
               排名范围
               <select value={draft.ranking} onChange={(e) => change('ranking', e.target.value)}>
                 <Options items={{ POOL: '全池排名', INDUSTRY: '行业内排名' }} />
@@ -563,16 +585,18 @@ export function FinancialResearch({
                 ))}
               </select>
             </label>
-            <label>
-              波动窗口
-              <select value={draft.window} onChange={(e) => change('window', Number(e.target.value))}>
-                {[5, 10, 20].map((n) => (
-                  <option key={n} value={n}>
-                    {n} 日
-                  </option>
-                ))}
-              </select>
-            </label>
+            {!factorView && (
+              <label>
+                波动窗口
+                <select value={draft.window} onChange={(e) => change('window', Number(e.target.value))}>
+                  {[5, 10, 20].map((n) => (
+                    <option key={n} value={n}>
+                      {n} 日
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </>
         ) : tab === '历史截面' ? (
           <label>
@@ -637,13 +661,25 @@ export function FinancialResearch({
               该条件下没有可比的已发布股票池和连续收盘行情。可选择其他归档日，或扩大日期区间。
             </p>
           )}
-          {tab === '样本统计' ? (
+          {factorView ? (
+            <>
+              {result.factorStudy && (
+                <FactorDiagnostics
+                  study={result.factorStudy}
+                  feature={features[query.feature]}
+                  ranking={query.ranking}
+                  horizon={query.horizon}
+                />
+              )}
+              <Correlations result={result} />
+            </>
+          ) : tab === '样本统计' ? (
             <SampleStatistics
               result={result}
               query={query}
               openDay={(day) => {
                 if (query.universe === 'DISCOVERY') {
-                  openDay(day);
+                  openDay?.(day);
                   return;
                 }
                 const next = { ...query, start: day < query.start ? day : query.start, snapshotDay: day };

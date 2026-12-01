@@ -7,7 +7,25 @@ import { TerminalSeries } from './TerminalSeries';
 type Group = { mean: number | null; days: number; n: number };
 export interface HorizonStudy {
   comparisons: Record<string, Record<string, Group[]>>;
-  timeline: { day: string; groups: (number | null)[]; spread: number | null }[];
+  timeline: {
+    day: string;
+    groups: (number | null)[];
+    spread: number | null;
+    ic: number | null;
+    rankIc: number | null;
+    pairedStocks: number;
+    nav: (number | null)[];
+    turnover: (number | null)[];
+  }[];
+  decay: {
+    horizon: number;
+    ic: number | null;
+    rankIc: number | null;
+    spread: number | null;
+    icDays: number;
+    rankIcDays: number;
+    spreadDays: number;
+  }[];
 }
 const pct = (n: number | null | undefined) => (n == null ? '—' : (100 * n).toFixed(2) + '%');
 export function HorizonComparison({
@@ -19,6 +37,7 @@ export function HorizonComparison({
   horizon: number;
   ranking: string;
 }) {
+  const paired = study.decay?.find((row) => row.horizon === horizon);
   const last = study.timeline.map((p) => p.spread != null).lastIndexOf(true);
   const [index, pick] = useState(Math.max(0, last));
   return (
@@ -57,6 +76,14 @@ export function HorizonComparison({
           height={146}
           lines={[{ name: '高值组 − 低值组', color: '#51cbca', values: study.timeline.map((p) => p.spread) }]}
         />
+        {paired && (
+          <footer className="fr-foot">
+            <small>
+              同期平均高低差 <b>{pct(paired.spread)}</b>
+            </small>
+            <small>{paired.spreadDays} 个配对日</small>
+          </footer>
+        )}
       </Panel>
     </div>
   );

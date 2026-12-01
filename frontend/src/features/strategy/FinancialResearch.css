@@ -193,3 +193,16 @@
 .fr-explanation p {
   margin: 6px 0;
 }
+
+.fr-sample-grid > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.fr-workspace .ds-kpis {
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+}
+.fr-workspace .fr-matrix :is(td, th) {
+  font-variant-numeric: tabular-nums;
+}
+.fr-workspace .fr-matrix td {
+  min-width: 38px;
+}
