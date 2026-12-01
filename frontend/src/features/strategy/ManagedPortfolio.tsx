@@ -34,6 +34,7 @@ type Spec = {
 type Saved = { id: number; spec: Spec; lifecycle: string | null; tested: boolean };
 type Trade = { at: string; code: string; side: string; quantity: number; price: number; fee: number };
 type Order = { code: string; side: string; done: number; quantity: number; status?: string };
+type RiskEstimate = { vol: number | null; momentum: number | null; contributions: Record<string, number> };
 type Run = {
   snapshot: {
     at: string | null;
@@ -47,6 +48,7 @@ type Run = {
     lastOrders: Order[];
     trades: Trade[];
     sourceFees: Record<string, number>;
+    risk?: { day: string; window: number; actual: RiskEstimate; target: RiskEstimate | null } | null;
     holdings: Record<
       string,
       {
@@ -265,6 +267,39 @@ function Ledger({
             </div>
           ) : (
             <p className="ds-note">暂无成交。</p>
+          )}
+        </Panel>
+        <Panel
+          title="收盘风险预算"
+          aside={<small>{s.risk ? s.risk.day + ' · ' + s.risk.window + ' 日估计' : '等待收盘配置'}</small>}
+        >
+          {s.risk ? (
+            <table>
+              <thead>
+                <tr>
+                  <th>风险指标</th>
+                  <th>实际持仓</th>
+                  <th>计划成交后</th>
+                  <th>预算上限</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th>年化波动</th>
+                  <td>{pct(s.risk.actual.vol)}</td>
+                  <td>{pct(s.risk.target?.vol ?? null)}</td>
+                  <td>{pct(detail.spec.policy.riskCap)}</td>
+                </tr>
+                <tr>
+                  <th>动量暴露</th>
+                  <td>{s.risk.actual.momentum?.toFixed(2) ?? '—'}</td>
+                  <td>{s.risk.target?.momentum?.toFixed(2) ?? '—'}</td>
+                  <td>±{detail.spec.policy.momentumCap}</td>
+                </tr>
+              </tbody>
+            </table>
+          ) : (
+            <p className="ds-note">收盘生成目标后，在此对照实际风险与预算。</p>
           )}
         </Panel>
         <Panel title="策略资本与费用">
