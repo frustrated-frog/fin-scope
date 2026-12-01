@@ -14,7 +14,7 @@ from .engine import (
 )
 from .investment_budget import target_shares
 from ..portfolio_allocation import AllocationUnavailable, risk_allocation
-from . import portfolio_evaluation as ev
+from . import portfolio_evaluation as ev, portfolio_factor_model as factors
 
 METHODS = ("STRATEGY", "EQUAL", "RISK_PARITY", "MIN_VARIANCE")
 
@@ -265,7 +265,7 @@ def analyze(sources, q, path):
     )
     raw = {c: r["raw"] for c, r in stocks.items()}
     current = {c: r["current"] for c, r in stocks.items()}
-    cov, scores = ev.risk_inputs(stocks, pool, closes, actions, day, q.riskDays)
+    cov, scores, model = factors.fit(stocks, pool, sectors, closes, actions, day, q)
     benchmark = dict.fromkeys(pool, 1 / len(pool))
     if q.benchmark == "FIRST":
         # Rebuild the first sleeve's effective targets including intervening risk reductions.
@@ -274,7 +274,7 @@ def analyze(sources, q, path):
             for leg in r["legs"]:
                 if leg["version"] == sources[0]["version"]:
                     benchmark[c] = leg["weight"]
-    before = ev.risk(current, cov, scores)
+    before = factors.estimate(current, cov, scores, model)
     methods = []
     end = next((d for d in sorted(closes) if d > day), None)
     for method in METHODS:
@@ -331,6 +331,9 @@ def analyze(sources, q, path):
         )
         methods.append(metrics)
         if method == q.method:
+            comparison = dict(model=factors.description(model), actual=before,
+                              desired=None if blocked else factors.estimate(desired, cov, scores, model),
+                              target=factors.estimate(final, cov, scores, model))
             chosen = metrics
             rows = [
                 dict(
@@ -374,6 +377,7 @@ def analyze(sources, q, path):
         stocks=sorted(rows, key=lambda r: (-max(r["raw"], r["current"]), r["code"])),
         sectors=groups,
         before=before,
+        comparison=comparison,
         rawRisk=ev.risk(raw, cov, scores),
         selected=chosen,
         methods=methods,

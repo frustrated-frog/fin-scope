@@ -8,17 +8,13 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..forecast.trading_calendar import next_session
-from ..portfolio_allocation import (
-    AllocationPolicy,
-    AllocationUnavailable,
-    rebalance_weights,
-)
 from ..overnight.engine import expected_times
 from . import portfolio_evaluation as ev
 from .actions import apply_entitlements
 from .desk_replay import StudyQuery, equity, fill, scheduled_quantity, shares
 from .engine import INTERVAL, money, new_book, sellable_shares
-from .portfolio_plan import bounded_weights, size_plan
+from . import portfolio_factor_model as factors
+from .managed_decision import decide
 
 CLOCKS = expected_times("15:00")
 
@@ -130,6 +126,7 @@ def record_fill(state, order, event, at):
         price=event["price"],
         quantity=event["quantity"],
         fee=event["fee"],
+        planAt=order.get("planAt"),
         sources={
             k: dict(quantity=n, fee=fees.get(k, 0) / 100)
             for k, n in portions.items()
@@ -151,77 +148,9 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
                 contributions[c][version] = w * budget
                 raw[c] += w * budget
     codes = set(raw) | set(book["positions"])
-    if not codes:
-        return "策略目标为现金"
     nav = equity(book, state["marks"])
-    reasons = defaultdict(list)
-    sectors = ev.sectors_as_of(path, day, codes)
-    cov, tilt = ev.risk_inputs(codes, pool, closes, actions, day, q.riskDays)
-    actual = {c: shares(book, c) * state["marks"].get(c, 0) / nav for c in codes}
-    actual_risk = ev.risk(actual, cov, tilt)
-    state["risk"] = dict(day=day, window=q.riskDays, actual=actual_risk, target=None)
-    weights, error = bounded_weights(raw, q.method, cov, tilt, sectors, q, reasons)
-    if error:
-        return error
-    if spec.continuous and raw:
-        chosen = sorted(raw)
-        current = [shares(book, c) * state["marks"].get(c, 0) / nav for c in chosen]
-        policy = AllocationPolicy(
-            cash=max(0, 1 - sum(weights.values())),
-            cap=q.stockCap,
-            sectorCap=q.industryCap,
-        )
-        try:
-            values = rebalance_weights(
-                [weights[c] for c in chosen],
-                current,
-                [[cov[c][k] for k in chosen] for c in chosen],
-                [tilt[c] for c in chosen],
-                [sectors[c] for c in chosen],
-                policy,
-                spec.riskAversion,
-                spec.tradePenaltyBps / 10000,
-                q.momentumCap,
-            )
-        except AllocationUnavailable as exc:
-            return str(exc)
-        weights = {c: float(max(0, v)) for c, v in zip(chosen, values)}
-        vol = ev.risk(weights, cov, tilt)["vol"]
-        if vol and vol > q.riskCap:
-            weights = {c: w * q.riskCap / vol for c, w in weights.items()}
-        within_limits = (
-            sum(actual.values()) <= sum(raw.values()) + 1e-8
-            and all(actual[c] <= q.stockCap for c in codes)
-            and all(
-                sum(w for c, w in actual.items() if sectors[c] == sector)
-                <= q.industryCap
-                for sector in set(sectors.values())
-            )
-            and actual_risk["vol"] is not None
-            and actual_risk["vol"] <= q.riskCap
-            and actual_risk["momentum"] is not None
-            and abs(actual_risk["momentum"]) <= q.momentumCap
-            and not any(actual[c] > 0 and c not in raw for c in codes)
-        )
-        if within_limits and all(
-            abs(actual[c] - weights.get(c, 0)) <= spec.noTradeBand for c in codes
-        ):
-            state["targets"] = {
-                c: dict(
-                    weight=weights.get(c, 0),
-                    shares=shares(book, c),
-                    estimate=0,
-                    reasons=["免交易区间"],
-                )
-                for c in codes
-            }
-            state["risk"]["target"] = actual_risk
-            if q.fraction:
-                for c, row in state["targets"].items():
-                    owners = state["owners"].setdefault(c, {})
-                    desired = distribute(row["shares"], contributions[c] or owners)
-                    row["internalShares"] = reconcile_ownership(owners, desired)
-            return "权重偏差在免交易区间内，维持当前持仓"
+    sectors = ev.sectors_as_of(path, day, codes | pool)
+    cov, tilt, model = factors.fit(codes, pool, sectors, closes, actions, day, q)
     trade_day = next_session(datetime.fromisoformat(at).date())
     rows = {
         c: dict(
@@ -235,25 +164,32 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
         )
         for c in codes
     }
-    targets, charges, _ = size_plan(rows, weights, None, book["cash"], nav, q, reasons)
-    state["targets"] = {
-        c: dict(
-            weight=weights.get(c, 0), shares=t, estimate=charges[c], reasons=reasons[c]
-        )
-        for c, t in targets.items()
-    }
-    target_nav = nav - sum(charges.values())
-    sized = {c: t * rows[c]["price"] / target_nav for c, t in targets.items()}
-    state["risk"]["target"] = ev.risk(sized, cov, tilt)
-    for c in sorted(codes):
+    context = dict(
+        day=day,
+        equity=nav,
+        cash=book["cash"],
+        raw=dict(raw),
+        rows=rows,
+        sectors={c: sectors[c] for c in codes},
+        covariance=cov,
+        tilt={c: tilt[c] for c in codes if c in tilt},
+        model=model,
+    )
+    state["decisionInput"] = context
+    decision = decide(context, spec)
+    state["risk"] = decision["risk"]
+    state["targets"] = decision["targets"]
+    if decision["blocked"]:
+        return decision["blocked"]
+    for c, row in sorted(state["targets"].items()):
         owners = state["owners"].setdefault(c, {})
-        desired = distribute(targets[c], contributions[c] or owners)
+        desired = distribute(row["shares"], contributions[c] or owners)
         state["targets"][c]["internalShares"] = (
             reconcile_ownership(owners, desired)
             if q.fraction and not rows[c]["stale"]
             else 0
         )
-        delta = targets[c] - rows[c]["shares"]
+        delta = row["shares"] - rows[c]["shares"]
         if delta:
             state["orders"].append(
                 dict(
@@ -268,7 +204,7 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
     if state["orders"]:
         state["lastOrders"] = []
     state["planAt"] = at
-    return "已生成下一交易日委托" if state["orders"] else "维持当前持仓"
+    return decision["reason"]
 
 
 def advance(state, spec, at, bars, *, close_inputs=None):

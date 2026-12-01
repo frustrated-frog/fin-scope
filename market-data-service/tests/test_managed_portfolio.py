@@ -277,3 +277,37 @@ async def test_close_handoff_from_live_member_intents_to_next_session_fill(
                 assert (
                     db.execute("SELECT count(*) FROM portfolio_fill").fetchone()[0] == 2
                 )
+
+
+def test_dated_risk_trial_uses_archived_book_and_never_changes_orders(
+    tmp_path, monkeypatch
+):
+    lab = PaperLab(tmp_path / "paper.db", None)
+    p = spec()
+    sources = [frozen(1), frozen(2)]
+    monkeypatch.setattr(
+        portfolios.desk_replay.walk_forward, "source", lambda *args: None
+    )
+    monkeypatch.setattr(portfolios.desk_replay, "load", lambda _, v: sources[v - 1])
+    pid = portfolios.save(lab, p, datetime.now())["id"]
+    baseline = portfolios.backtest(lab, pid)
+    point = baseline["history"]["curve"][-2]
+    assert point["decisionReady"] and "decisionInput" not in point
+    query = portfolios.RiskTrial(source="history", day=point["day"])
+    original = portfolios.risk_trial(lab, pid, query)
+    altered = portfolios.risk_trial(
+        lab, pid, query.model_copy(update={"industryCap": 0.05})
+    )
+    assert altered["baseline"]["targets"] == original["targets"]
+    assert altered["cash"] > original["cash"] and altered["trial"]
+    assert sum(r["weight"] for r in altered["targets"].values()) <= 0.05000001
+    assert any("行业上限" in r["reasons"] for r in altered["targets"].values())
+    assert (
+        altered["trades"] == original["trades"]
+        and original["nextClose"]["risk"]["vol"] >= 0
+    )
+    assert portfolios.read(lab, pid) == baseline
+    with pytest.raises(ValueError, match="没有组合收盘记录"):
+        portfolios.risk_trial(
+            lab, pid, portfolios.RiskTrial(source="account", day=point["day"])
+        )

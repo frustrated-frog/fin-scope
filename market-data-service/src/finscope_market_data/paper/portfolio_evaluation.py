@@ -73,24 +73,38 @@ def adjacent(a, b):
     return consecutive_observed_sessions(date.fromisoformat(a), date.fromisoformat(b))
 
 
+def price_window(code, days, closes, actions):
+    if (
+        not days
+        or any(code not in closes[d] for d in days)
+        or any(code in actions[d] for d in days[1:])
+    ):
+        return []
+    return [closes[d][code] for d in days]
+
+
+def session_window(closes, day, length):
+    days = sorted(d for d in closes if d <= day)[-length:]
+    if (
+        len(days) != length
+        or days[-1] != day
+        or any(not adjacent(a, b) for a, b in zip(days, days[1:]))
+    ):
+        return []
+    return days
+
+
 def risk_inputs(codes, pool, closes, actions, day, window):
-    past = sorted(d for d in closes if d <= day)
-
-    def prices(code, count):
-        days = past[-count:]
-        if len(days) != count or any(
-            not adjacent(a, b) for a, b in zip(days, days[1:])
-        ):
-            return []
-        if any(code not in closes[d] for d in days) or any(
-            code in actions[d] for d in days[1:]
-        ):
-            return []
-        return [dict(at=d, close=closes[d][code]) for d in days]
-
-    series = {c: prices(c, window + 1) for c in codes}
+    days = session_window(closes, day, window + 1)
+    series = {
+        c: [
+            dict(at=d, close=v)
+            for d, v in zip(days, price_window(c, days, closes, actions))
+        ]
+        for c in codes
+    }
     covered = sorted(
-        c for c, rows in series.items() if rows and len({r["close"] for r in rows}) > 1
+        c for c, rows in series.items() if len({r["close"] for r in rows}) > 1
     )
     cov, _ = (
         aligned_covariance(
@@ -101,10 +115,11 @@ def risk_inputs(codes, pool, closes, actions, day, window):
     )
     covariance = {c: dict(zip(covered, row)) for c, row in zip(covered, cov or [])}
     scores = {}
+    recent = session_window(closes, day, 6)
     for c in pool:
-        rows = prices(c, 6)
+        rows = price_window(c, recent, closes, actions)
         if rows:
-            scores[c] = rows[-1]["close"] / rows[0]["close"] - 1
+            scores[c] = rows[-1] / rows[0] - 1
     if len(scores) < 2:
         return covariance, {}
     mean, std = fmean(scores.values()), pstdev(scores.values())

@@ -763,6 +763,13 @@ class PaperLab:
         def managed_read(pid: int):
             return managed_portfolio.read(self, pid)
 
+        @router.post("/versions/portfolios/{pid}/risk-plan")
+        def managed_risk_plan(pid: int, query: managed_portfolio.RiskTrial):
+            try:
+                return managed_portfolio.risk_trial(self, pid, query)
+            except (ValueError, FileNotFoundError) as exc:
+                raise HTTPException(422, "缺少冻结行情文件" if isinstance(exc, FileNotFoundError) else str(exc)) from exc
+
         @router.post("/versions/portfolios/{pid}/{action}")
         def managed_action(pid: int, action: Literal["backtest", "start", "pause"]):
             try:

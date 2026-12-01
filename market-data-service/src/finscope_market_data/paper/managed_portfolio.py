@@ -2,7 +2,10 @@
 
 import asyncio
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 import json
 import logging
 from types import SimpleNamespace
@@ -12,6 +15,8 @@ from fastapi import HTTPException
 from . import classic_universe, desk_replay, portfolio_evaluation as ev
 from .engine import INTERVAL, SHANGHAI, money
 from .managed_engine import PortfolioSpec, advance, initial
+from .managed_decision import decide
+from . import portfolio_factor_model as factors
 
 log = logging.getLogger(__name__)
 
@@ -106,8 +111,16 @@ def close_point(state, spec, inputs):
         }
     )
     state["benchmarkAt"], state["benchmarkEquity"] = day, value
+    context = state.pop("decisionInput", None)
     return dict(
         day=day,
+        decisionReady=context is not None,
+        decisionInput=context,
+        closingWeights={
+            c: desk_replay.shares(book, c) * state["marks"][c] / book["equity"]
+            for c in book["positions"]
+            if desk_replay.shares(book, c)
+        },
         equity=book["equity"],
         benchmark=money(value) if value is not None else None,
         cash=book["cash"],
@@ -198,7 +211,11 @@ def list_saved(lab):
 
 
 def save(lab, spec, now):
-    definition = encode(spec.model_dump())
+    data = spec.model_dump()
+    if spec.policy.riskModel == "SHRINK_V1":
+        # Preserve the unique identity of policies saved before model selection.
+        data["policy"].pop("riskModel")
+    definition = encode(data)
     with lab.db() as db:
         for version in spec.budgets():
             desk_replay.walk_forward.source(db, int(version))
@@ -242,6 +259,11 @@ def read(lab, pid):
                 started=a["started"],
                 status=a["status"],
             )
+        for run in (history, account):
+            if run:
+                for point in run["curve"]:
+                    point.pop("decisionInput", None)
+                    point.pop("closingWeights", None)
         codes = {
             c for run in (account, history) if run for c in run["snapshot"]["holdings"]
         }
@@ -267,6 +289,89 @@ def read(lab, pid):
             if codes and lab.name_lookup
             else {},
         )
+
+
+class RiskTrial(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    source: Literal["history", "account"]
+    day: date
+    stockCap: float | None = Field(default=None, gt=0, le=1)
+    industryCap: float | None = Field(default=None, gt=0, le=1)
+    riskCap: float | None = Field(default=None, gt=0, le=2)
+
+
+def risk_trial(lab, pid, query):
+    day = query.day.isoformat()
+    with lab.db() as db:
+        row, spec = policy(db, pid)
+        if query.source == "history":
+            if not row["history"]:
+                raise ValueError("请先运行组合回测")
+            history = json.loads(row["history"])
+            curve = history["curve"]
+            trades = history["trades"]
+        else:
+            curve = [
+                json.loads(r[0])
+                for r in db.execute(
+                    "SELECT point FROM portfolio_close WHERE id=? AND at>=? ORDER BY at LIMIT 2",
+                    (pid, day),
+                )
+            ]
+            trades = [
+                json.loads(r[0])
+                for r in db.execute(
+                    "SELECT trade FROM portfolio_fill WHERE id=? AND json_extract(trade,'$.planAt') LIKE ? ORDER BY at,code",
+                    (pid, day + "T%"),
+                )
+            ]
+    point = next((p for p in curve if p["day"] == day), None)
+    if not point:
+        raise ValueError("所选日期没有组合收盘记录")
+    if query.source == "history" and "decisionReady" not in point:
+        # Reconstruct old immutable backtests only from their original frozen tape.
+        rebuilt = replay(lab, spec)
+        same_book = [
+            (p["day"], p["equity"], p["cash"], p["fees"], p["fills"]) for p in curve
+        ]
+        if same_book != [
+            (p["day"], p["equity"], p["cash"], p["fees"], p["fills"])
+            for p in rebuilt["curve"]
+        ]:
+            raise ValueError("旧账本与冻结行情重算不一致，无法还原这一决策")
+        curve, trades = rebuilt["curve"], rebuilt["trades"]
+        point = next(p for p in curve if p["day"] == day)
+    context = point.get("decisionInput")
+    if context is None:
+        raise ValueError("该日尚无可还原的收盘配置")
+    changes = query.model_dump(exclude={"day", "source"}, exclude_none=True)
+    trial = spec.model_copy(update={"policy": spec.policy.model_copy(update=changes)})
+    decision = decide(context, trial)
+    following = next((p for p in curve if p["day"] > day), None)
+    realized = None
+    if (
+        following
+        and ev.adjacent(day, following["day"])
+        and "closingWeights" in following
+    ):
+        realized = dict(
+            day=following["day"],
+            risk=factors.estimate(
+                following["closingWeights"],
+                context["covariance"],
+                context["tilt"],
+                context["model"],
+            ),
+        )
+    confirmed = [t for t in trades if (t.get("planAt") or "")[:10] == day]
+    changed = any(getattr(spec.policy, k) != v for k, v in changes.items())
+    return dict(
+        **decision,
+        trial=changed,
+        nextClose=realized,
+        trades=confirmed,
+        baseline=decide(context, spec) if changed else None,
+    )
 
 
 def backtest(lab, pid):

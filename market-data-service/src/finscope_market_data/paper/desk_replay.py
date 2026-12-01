@@ -38,6 +38,7 @@ class StudyQuery(BaseModel):
     industryCap: float = Field(default=0.55, gt=0, le=1)
     riskCap: float = Field(default=0.35, gt=0, le=2)
     momentumCap: float = Field(default=1, gt=0, le=5)
+    riskModel: Literal["SHRINK_V1", "FACTOR_V1"] = "SHRINK_V1"
     riskDays: int = Field(default=10, ge=5, le=60)
     compareDate: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
