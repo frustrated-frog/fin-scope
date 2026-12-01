@@ -138,15 +138,16 @@ def record_fill(state, order, event, at):
     )
 
 
-def make_plan(state, spec, at, pool, closes, actions, volumes, path):
+def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pools):
     q, book = spec.policy, state["book"]
     day = at[:10]
+    state["risk"] = None
     raw, contributions = defaultdict(float), defaultdict(dict)
     for version, budget in spec.budgets().items():
         if version not in state["signals"]:
             return "等待成员策略产生首个有效目标"
         for c, w in state["signals"][version].items():
-            if c in pool and w > 0:
+            if c in member_pools[version] and w > 0:
                 contributions[c][version] = w * budget
                 raw[c] += w * budget
     codes = set(raw) | set(book["positions"])
@@ -156,6 +157,9 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path):
     reasons = defaultdict(list)
     sectors = ev.sectors_as_of(path, day, codes)
     cov, tilt = ev.risk_inputs(codes, pool, closes, actions, day, q.riskDays)
+    actual = {c: shares(book, c) * state["marks"].get(c, 0) / nav for c in codes}
+    actual_risk = ev.risk(actual, cov, tilt)
+    state["risk"] = dict(day=day, window=q.riskDays, actual=actual_risk, target=None)
     weights, error = bounded_weights(raw, q.method, cov, tilt, sectors, q, reasons)
     if error:
         return error
@@ -185,10 +189,9 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path):
         vol = ev.risk(weights, cov, tilt)["vol"]
         if vol and vol > q.riskCap:
             weights = {c: w * q.riskCap / vol for c, w in weights.items()}
-        actual = {c: shares(book, c) * state["marks"].get(c, 0) / nav for c in codes}
-        actual_risk = ev.risk(actual, cov, tilt)
         within_limits = (
-            all(actual[c] <= q.stockCap for c in codes)
+            sum(actual.values()) <= sum(raw.values()) + 1e-8
+            and all(actual[c] <= q.stockCap for c in codes)
             and all(
                 sum(w for c, w in actual.items() if sectors[c] == sector)
                 <= q.industryCap
@@ -212,6 +215,12 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path):
                 )
                 for c in codes
             }
+            state["risk"]["target"] = actual_risk
+            if q.fraction:
+                for c, row in state["targets"].items():
+                    owners = state["owners"].setdefault(c, {})
+                    desired = distribute(row["shares"], contributions[c] or owners)
+                    row["internalShares"] = reconcile_ownership(owners, desired)
             return "权重偏差在免交易区间内，维持当前持仓"
     trade_day = next_session(datetime.fromisoformat(at).date())
     rows = {
@@ -233,6 +242,9 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path):
         )
         for c, t in targets.items()
     }
+    target_nav = nav - sum(charges.values())
+    sized = {c: t * rows[c]["price"] / target_nav for c, t in targets.items()}
+    state["risk"]["target"] = ev.risk(sized, cov, tilt)
     for c in sorted(codes):
         owners = state["owners"].setdefault(c, {})
         desired = distribute(targets[c], contributions[c] or owners)
@@ -341,6 +353,7 @@ def advance(state, spec, at, bars, *, close_inputs=None):
     state["previousAt"] = state["last"] = at
     if clock == "15:00":
         state["targets"] = {}
+        state["risk"] = None
         state["planAt"] = at
         state["reason"] = (
             make_plan(state, spec, at, **close_inputs)

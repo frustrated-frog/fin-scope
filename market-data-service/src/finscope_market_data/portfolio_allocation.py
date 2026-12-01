@@ -48,22 +48,32 @@ class FeasiblePortfolio:
         if flexible_cash:
             a.append(self.total)
             b.append(self.exposure)
-        self.a, self.b = np.array(a), np.array(b)
         trades = np.r_[np.zeros(n), np.ones(n)]
+        if flexible_cash:
+            # Turnover includes the change in cash as well as absolute security trades.
+            a.extend([trades + self.total, trades - self.total])
+            b.extend([2 * policy.maxTurnover + current.sum(), 2 * policy.maxTurnover - current.sum()])
+        self.a, self.b = np.array(a), np.array(b)
         closest = self.linear(trades)
         if not closest.success:
             raise AllocationUnavailable("行业与单项上限合计无法覆盖目标仓位。可放宽上限或增加预留现金。")
-        cash_change = 0 if flexible_cash else abs(self.exposure - sum(current))
+        self.initial = closest.x
+        if flexible_cash:
+            return
+        cash_change = abs(self.exposure - sum(current))
         minimum = (closest.fun + cash_change) / 2
         if minimum > policy.maxTurnover + 1e-8:
             raise AllocationUnavailable(f"达到仓位和集中度要求至少需要单边换手 {minimum:.2%}，超过当前换手上限。")
         self.a = np.vstack((self.a, trades))
         self.b = np.r_[self.b, max(0., 2 * policy.maxTurnover - cash_change)]
-        self.initial = closest.x
 
     def linear(self, objective, *, fixed_loadings=(), values=()):
-        return linprog(objective, A_ub=self.a, b_ub=self.b, A_eq=(list(fixed_loadings) or None) if self.flexible_cash else [self.total, *fixed_loadings],
-                       b_eq=(list(values) or None) if self.flexible_cash else [self.exposure, *values], bounds=self.bounds, method="highs")
+        rows, equality = list(fixed_loadings), list(values)
+        if not self.flexible_cash:
+            rows.insert(0, self.total)
+            equality.insert(0, self.exposure)
+        return linprog(objective, A_ub=self.a, b_ub=self.b, A_eq=rows or None,
+                       b_eq=equality or None, bounds=self.bounds, method="highs")
 
     def minimize(self, objective, start, extra=(), *, trade_penalty=0.):
         constraints = [LinearConstraint(self.a, -np.inf, self.b), *extra]
@@ -83,6 +93,46 @@ class FeasiblePortfolio:
         return result.x
 
 
+def variance_at(covariance, weights):
+    marginal = covariance @ weights
+    return weights @ marginal, 2 * marginal
+
+
+def minimum_variance(feasible, covariance, start):
+    return feasible.minimize(lambda w: variance_at(covariance, w), start)
+
+
+def risk_budget(feasible, cov, budgets):
+    n = feasible.n
+    def budget_loss(w):
+        marginal = cov @ w
+        v = float(w @ marginal)
+        if v <= 1e-16:
+            return 10., np.zeros(n)
+        shares = w * marginal / v
+        gap = shares - budgets
+        derivative = (np.diag(marginal) + w[:, None] * cov - 2 * np.outer(shares, marginal)) / v
+        return gap @ gap, 2 * gap @ derivative
+    # A corner can be stationary for uncorrelated assets. Start inside the feasible set.
+    eye = np.eye(n)
+    corners = [feasible.linear(np.r_[-axis, np.zeros(n)]).x for axis in eye]
+    interior = np.mean(corners, axis=0)
+    return feasible.minimize(budget_loss, interior)
+
+
+def risk_allocation(covariance, method, total):
+    """Construct the chosen risky sleeve using the same objectives as the efficient frontier."""
+    cov = np.array(covariance, dtype=float)
+    cov /= max(1e-16, cov.diagonal().max())
+    n = len(cov)
+    feasible = FeasiblePortfolio(np.zeros(n), AllocationPolicy(cash=max(0., 1-total)), [None]*n)
+    if method == "MIN_VARIANCE":
+        selected = minimum_variance(feasible, cov, feasible.initial)
+    else:
+        selected = risk_budget(feasible, cov, np.full(n, 1/n))
+    return selected[:n].tolist()
+
+
 def allocate(matrix, current, budgets, sectors, policy):
     moments = PortfolioMoments(matrix)
     current, budgets = np.asarray(current, dtype=float), np.asarray(budgets, dtype=float)
@@ -95,12 +145,8 @@ def allocate(matrix, current, budgets, sectors, policy):
     feasible = FeasiblePortfolio(current, policy, sectors)
     mu = TRADING_YEAR * moments.mean
     cov = moments.covariance / max(1e-16, moments.covariance.diagonal().max())
-    def variance(w):
-        marginal = cov @ w
-        return w @ marginal, 2 * marginal
-
     start = feasible.initial
-    minimum = feasible.minimize(variance, start)
+    minimum = minimum_variance(feasible, cov, start)
     maximize_mean = np.r_[-mu, np.zeros(n)]
     maximum = feasible.linear(maximize_mean)
     if not maximum.success:
@@ -122,7 +168,7 @@ def allocate(matrix, current, budgets, sectors, policy):
             return minimum
         if target > high_return + 1e-8:
             raise AllocationUnavailable(f"目标年化收益超过该样本和约束允许的上限 {high_return:.2%}。")
-        return feasible.minimize(variance, seed, [LinearConstraint(np.r_[mu, np.zeros(n)], target, np.inf)])
+        return feasible.minimize(lambda w: variance_at(cov, w), seed, [LinearConstraint(np.r_[mu, np.zeros(n)], target, np.inf)])
 
     selected = minimum
     if policy.method == "TARGET_RETURN":
@@ -133,7 +179,7 @@ def allocate(matrix, current, budgets, sectors, policy):
         if low_return > policy.riskFree and moments.weighted_risk(minimum[:n])[0] < 1e-8:
             raise AllocationUnavailable("样本存在近零波动的正超额收益组合，夏普比率无法可靠估计。")
         def negative_sharpe(w):
-            risk_sq, grad = variance(w)
+            risk_sq, grad = variance_at(cov, w)
             risk = np.sqrt(max(risk_sq, 1e-18))
             premium = w @ mu - policy.riskFree
             return -premium / risk, -mu / risk + premium * grad / (2 * risk**3)
@@ -143,20 +189,7 @@ def allocate(matrix, current, budgets, sectors, policy):
     elif policy.method == "RISK_BUDGET":
         if feasible.exposure == 0 or np.any(moments.daily_vol < 1e-10):
             raise AllocationUnavailable("零仓位或零波动标的无法承担正风险预算。")
-        def budget_loss(w):
-            marginal = cov @ w
-            v = float(w @ marginal)
-            if v <= 1e-16:
-                return 10., np.zeros(n)
-            shares = w * marginal / v
-            gap = shares - budgets
-            derivative = (np.diag(marginal) + w[:, None] * cov - 2 * np.outer(shares, marginal)) / v
-            return gap @ gap, 2 * gap @ derivative
-        # A corner can be stationary for uncorrelated assets. Start inside the feasible set.
-        eye = np.eye(n)
-        corners = [feasible.linear(np.r_[-axis, np.zeros(n)]).x for axis in eye]
-        interior = np.mean(corners, axis=0)
-        selected = feasible.minimize(budget_loss, interior)
+        selected = risk_budget(feasible, cov, budgets)
         if moments.weighted_risk(selected[:n])[2] is None:
             raise AllocationUnavailable("可行组合波动接近零，风险贡献无法分解。")
 

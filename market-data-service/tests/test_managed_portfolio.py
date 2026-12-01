@@ -186,3 +186,94 @@ def test_historical_risk_exit_consumed_only_from_its_revision():
     assert portfolios.desk_replay.risk_exits(source["history"]) == {
         at[20]: {"A": originated}
     }
+
+
+@pytest.mark.asyncio
+async def test_close_handoff_from_live_member_intents_to_next_session_fill(
+    tmp_path, monkeypatch
+):
+    """The normal close adapter must generate the same order as the historical adapter."""
+    from types import SimpleNamespace
+
+    lab = PaperLab(tmp_path / "paper.db", None)
+    source = frozen(1)
+    p = spec()
+    end = datetime.fromisoformat("2026-10-28T15:00:00+08:00")
+    opening = datetime.fromisoformat("2026-10-29T09:35:00+08:00")
+    pid = 1
+    state = initial(p)
+    started = "2026-10-28T09:00:00+08:00"
+    state["eligibleAfter"] = started
+    pool = ["A", "B"]
+    with lab.db() as db:
+        db.execute(
+            "INSERT INTO portfolio_policy(id,definition,created) VALUES(?,?,?)",
+            (pid, portfolios.encode(p.model_dump()), started),
+        )
+        db.execute(
+            "INSERT INTO portfolio_account(id,state,lifecycle,started,status) VALUES(?,?,'RUNNING',?,'')",
+            (pid, portfolios.encode(state), started),
+        )
+        for v in (1, 2):
+            db.execute(
+                "INSERT INTO paper_account(id,started,book,revision,status) VALUES(?,?,?,0,'')",
+                (
+                    v,
+                    started,
+                    portfolios.encode(dict(last=end.isoformat(), selectionBase=pool)),
+                ),
+            )
+            db.execute(
+                "INSERT INTO paper_point VALUES(?,?,?)",
+                (
+                    v,
+                    end.isoformat(),
+                    portfolios.encode(
+                        dict(selection=dict(targets={"A": 0.4, "B": 0.3}))
+                    ),
+                ),
+            )
+
+    def archive(c, cutoff, *, since):
+        return [
+            SimpleNamespace(
+                **vars(bars[c]),
+                ended_at=datetime.fromisoformat(at).replace(tzinfo=None),
+            )
+            for at, bars in source["frames"].items()
+            if datetime.fromisoformat(at).replace(tzinfo=None) <= cutoff
+        ]
+
+    monkeypatch.setattr(lab.datasets, "bars", archive)
+    monkeypatch.setattr(lab, "action_events", AsyncMock(return_value=[]))
+
+    async def verify(h, *_):
+        return h
+
+    monkeypatch.setattr(lab, "forward_actions", verify)
+    for at in (end, opening):
+        with lab.db() as db:
+            db.execute(
+                "UPDATE paper_account SET book=?",
+                (portfolios.encode(dict(last=at.isoformat(), selectionBase=pool)),),
+            )
+        data = {
+            c: [SimpleNamespace(**vars(b), observed_at=at)]
+            for c, b in source["frames"][at.isoformat()].items()
+        }
+        await portfolios.live_tick(
+            lab, portfolios.running(lab)[0], data, at + portfolios.timedelta(seconds=10)
+        )
+        snap = portfolios.read(lab, pid)["account"]
+        if at == end:
+            assert snap["snapshot"]["orders"] and not snap["snapshot"]["fills"]
+            assert len(snap["curve"]) == 1
+        else:
+            assert (
+                snap["snapshot"]["fills"] == 2
+                and snap["snapshot"]["cash"] < p.policy.capital
+            )
+            with lab.db() as db:
+                assert (
+                    db.execute("SELECT count(*) FROM portfolio_fill").fetchone()[0] == 2
+                )

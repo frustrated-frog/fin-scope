@@ -13,7 +13,7 @@ from .engine import (
     sellable_shares,
 )
 from .investment_budget import target_shares
-from .portfolio_math import optimized_weights
+from ..portfolio_allocation import AllocationUnavailable, risk_allocation
 from . import portfolio_evaluation as ev
 
 METHODS = ("STRATEGY", "EQUAL", "RISK_PARITY", "MIN_VARIANCE")
@@ -41,14 +41,11 @@ def bounded_weights(raw, method, cov, scores, sectors, q, reasons):
     else:
         if not set(chosen) <= cov.keys():
             return {}, "历史样本不足以优化全部目标股票"
-        weights = dict(
-            zip(
-                chosen,
-                optimized_weights(
-                    [[cov[c][k] for k in chosen] for c in chosen], method, total, 1.0
-                ),
-            )
-        )
+        try:
+            optimized = risk_allocation([[cov[c][k] for k in chosen] for c in chosen], method, total)
+        except AllocationUnavailable as exc:
+            return {}, str(exc)
+        weights = dict(zip(chosen, optimized))
 
     def reduce(group, factor, reason):
         for c in group:

@@ -64,6 +64,7 @@ def snapshot(state, spec):
         lastOrders=state.get("lastOrders", []),
         trades=state["latestFills"],
         sourceFees=state["sourceFees"],
+        risk=state.get("risk"),
     )
 
 
@@ -101,7 +102,7 @@ def close_point(state, spec, inputs):
         else {
             c: w
             for c, w in state["signals"].get(str(spec.policy.version), {}).items()
-            if w > 0
+            if w > 0 and c in inputs["member_pools"][str(spec.policy.version)]
         }
     )
     state["benchmarkAt"], state["benchmarkEquity"] = day, value
@@ -155,17 +156,18 @@ def replay(lab, spec):
         inputs = None
         if at[11:16] == "15:00":
             end = datetime.fromisoformat(at)
-            pool = set().union(
-                *(
+            member_pools = {
+                str(s["version"]): set(
                     (
                         classic_universe.as_of(s["history"]["universeTimeline"], end)
                         or {}
                     ).get("codes", [])
-                    for s in sources
                 )
-            )
+                for s in sources
+            }
             inputs = dict(
-                pool=pool,
+                pool=set().union(*member_pools.values()),
+                member_pools=member_pools,
                 closes=closes,
                 actions=actions,
                 volumes=volumes,
@@ -335,19 +337,26 @@ def running(lab):
         ]
 
 
-def live_sources(lab, spec, state, at):
+def live_sources(lab, spec, state, at, timelines):
     """Require each producer to have completed this exact bar before consuming its intents."""
-    pool = set()
+    member_pools = {}
     with lab.db() as db:
         for v in spec.budgets():
             r = db.execute(
                 """SELECT a.lifecycle,json_extract(a.book,'$.selectionBase') pool,
-                     json_extract(a.book,'$.last') last FROM paper_account a WHERE a.id=?""",
+                     json_extract(a.book,'$.last') last,json_extract(v.spec,'$.rule.recipe.base') base
+                     FROM paper_account a LEFT JOIN paper_version v USING(id) WHERE a.id=?""",
                 (v,),
             ).fetchone()
             if not r or r["lifecycle"] != "RUNNING" or r["last"] != at:
                 return None
-            pool.update(json.loads(r["pool"] or "[]"))
+            if timelines is None:
+                member_pools[v] = set(json.loads(r["pool"] or "[]"))
+            else:
+                entry = classic_universe.as_of(
+                    timelines.get(r["base"], []), datetime.fromisoformat(at)
+                )
+                member_pools[v] = set((entry or {}).get("codes", []))
             events = db.execute(
                 """SELECT json_extract(point,'$.selection') selection,json_extract(point,'$.rebalance.legs') legs
                 FROM paper_point WHERE id=? AND at>? AND at<=? AND
@@ -362,7 +371,7 @@ def live_sources(lab, spec, state, at):
                     if leg.get("riskReason") and v in state["signals"]:
                         state["signals"][v].pop(c, None)
     state["signalCursor"] = at
-    return pool
+    return member_pools
 
 
 async def live_sample(lab, pool, bars_by_code, state, end):
@@ -407,7 +416,7 @@ async def live_sample(lab, pool, bars_by_code, state, end):
     )
 
 
-async def live_tick(lab, row, data, now):
+async def live_tick(lab, row, data, now, timelines=None):
     pid, revision, started, spec, state = row
 
     def status(message):
@@ -431,11 +440,12 @@ async def live_tick(lab, row, data, now):
     at = end.isoformat()
     if at <= max(state["last"] or "", state["eligibleAfter"]):
         return
-    pool = live_sources(lab, spec, state, at)
-    if pool is None:
+    member_pools = live_sources(lab, spec, state, at, timelines)
+    if member_pools is None:
         status("等待成员策略同步")
         return
     book = state["book"]
+    pool = set().union(*member_pools.values())
     needed = pool | set(book["positions"]) | {o["code"] for o in state["orders"]}
     histories = {
         c: h
@@ -465,6 +475,7 @@ async def live_tick(lab, row, data, now):
         else None
     )
     if inputs:
+        inputs["member_pools"] = member_pools
         inputs["closes"][at[:10]] = {
             c: b.close for c, b in bars.items() if c in inputs["closes"][at[:10]]
         }
@@ -487,10 +498,10 @@ async def live_tick(lab, row, data, now):
             )
 
 
-async def update_accounts(lab, rows, data, now):
+async def update_accounts(lab, rows, data, now, timelines):
     for row in rows:
         try:
-            await live_tick(lab, row, data, now)
+            await live_tick(lab, row, data, now, timelines)
         except Exception:
             log.exception("组合 %s 本时点运行失败", row[0])
             with lab.db() as db:

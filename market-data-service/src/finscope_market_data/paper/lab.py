@@ -449,7 +449,7 @@ class PaperLab:
             async with slots:
                 await self.update_account(row, data, now, timelines=timelines)
         await asyncio.gather(*(update(row) for row in rows))
-        await managed_portfolio.update_accounts(self, portfolios, data, stamp())
+        await managed_portfolio.update_accounts(self, portfolios, data, stamp(), timelines)
 
     async def action_events(self, code, start, end):
         start, end = str(start), str(end)
