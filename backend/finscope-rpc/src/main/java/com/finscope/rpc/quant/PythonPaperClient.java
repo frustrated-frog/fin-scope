@@ -47,6 +47,10 @@ public class PythonPaperClient {
         return call("/portfolios/" + id, null);
     }
 
+    public JsonNode portfolioRiskPlan(long id, JsonNode input) {
+        return call("/portfolios/" + id + "/risk-plan", input);
+    }
+
     public JsonNode operatePortfolio(long id, PortfolioOperation operation) {
         return call("/portfolios/" + id + "/" + operation.name().toLowerCase(java.util.Locale.ROOT), json.createObjectNode());
     }

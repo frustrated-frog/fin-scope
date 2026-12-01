@@ -61,6 +61,29 @@ class PaperResearchServiceTest {
     }
 
     @Test
+    void teachesTheRequestedBudgetTrialWithItsOriginalFillsAndStockNames() throws Exception {
+        var input = json.readTree("""
+                {"source":"history","day":"2026-11-25","stockCap":0.2}
+                """);
+        var result = json.readTree("""
+                {"trial":true,"targets":{"600001":{"shares":200}},"cost":5.5,"trades":[]}
+                """);
+        when(paper.portfolioRiskPlan(7, input)).thenReturn(result);
+        when(stockNames.findNames(List.of("600001"))).thenReturn(java.util.Map.of("600001", "样本股票"));
+        when(llm.completeText(anyString(), anyString(), eq(1800))).thenReturn("""
+                {"lesson":"试算目标两百股。","execution":"预计费用五元五角。"}
+                """);
+        var lesson = service.teachPortfolioRiskPlan(7, input);
+        assertTrue(lesson.hasNonNull("execution"));
+        var sample = ArgumentCaptor.forClass(String.class);
+        verify(llm).completeText(anyString(), sample.capture(), eq(1800));
+        var data = json.readTree(sample.getValue());
+        assertEquals(input, data.path("parameters"));
+        assertEquals("样本股票", data.at("/stockNames/600001").textValue());
+        assertTrue(data.path("trial").asBoolean());
+    }
+
+    @Test
     void archivesExecutionLessonWithTheCaseKnownAtTheReviewedClose() throws Exception {
         var day = java.time.LocalDate.parse("2026-11-25");
         var detail = json.readTree("""

@@ -60,6 +60,27 @@ public class PaperResearchService {
         return withHoldingNames(paper.portfolio(id));
     }
 
+    public JsonNode portfolioRiskPlan(long id, JsonNode input) {
+        ObjectNode plan = (ObjectNode) paper.portfolioRiskPlan(id, input);
+        Set<String> codes = new LinkedHashSet<>();
+        plan.path("targets").fieldNames().forEachRemaining(codes::add);
+        ObjectNode names = plan.with("stockNames");
+        if (!codes.isEmpty()) {
+            stockNames.findNames(List.copyOf(codes)).forEach(names::put);
+        }
+        return plan;
+    }
+
+    public JsonNode teachPortfolioRiskPlan(long id, JsonNode input) {
+        ObjectNode sample = (ObjectNode) portfolioRiskPlan(id, input);
+        sample.set("parameters", input);
+        String prompt = "用中文讲解这一次收盘配置，引用计算值和中文股票名。返回 JSON 对象。"
+                + "lesson 说明主要风险及改变预算对目标股数或现金的影响，execution 解释整手、费用与实际成交的区别。"
+                + "sources 的小数乘 100 得年化波动贡献百分点。trial 为真时，trades 与 nextClose 只属于原方案，"
+                + "不得把试算当作已成交。缺少因子或成交时明确说明。每段最多三句。";
+        return lessonFields(prompt, sample, List.of("lesson", "execution"), 1800).put("model", llm.model());
+    }
+
     public JsonNode operatePortfolio(long id, PortfolioOperation operation) {
         return withHoldingNames(paper.operatePortfolio(id, operation));
     }
@@ -121,6 +142,7 @@ public class PaperResearchService {
             sample.set("sleeves", result.path("capital"));
             sample.set("before", result.path("before"));
             sample.set("nettedShares", result.path("offset"));
+            sample.set("riskComparison", result.path("comparison"));
         } else if (result.has("sleeves")) {
             sample.set("sleeves", result.path("sleeves"));
             sample.set("netReturn", result.path("net"));

@@ -45,6 +45,16 @@ public class PaperResearchController {
         return ApiResponses.success(service.portfolio(id));
     }
 
+    @PostMapping("/portfolios/{id}/risk-plan")
+    public ApiResponse<JsonNode> portfolioRiskPlan(@PathVariable long id, @RequestBody JsonNode query) {
+        return ApiResponses.success(service.portfolioRiskPlan(id, query));
+    }
+
+    @PostMapping("/portfolios/{id}/risk-plan/lesson")
+    public ApiResponse<JsonNode> teachPortfolioRiskPlan(@PathVariable long id, @RequestBody JsonNode query) {
+        return ApiResponses.success(service.teachPortfolioRiskPlan(id, query));
+    }
+
     @PostMapping("/portfolios/{id}/{operation}")
     public ApiResponse<JsonNode> operatePortfolio(@PathVariable long id, @PathVariable PortfolioOperation operation) {
         return ApiResponses.success(service.operatePortfolio(id, operation));
