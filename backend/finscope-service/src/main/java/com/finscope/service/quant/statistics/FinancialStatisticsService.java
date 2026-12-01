@@ -50,6 +50,7 @@ public class FinancialStatisticsService {
             request.put("snapshotDay", input.snapshotDay().toString());
         }
         request.put("universe", input.universe() == null ? "DISCOVERY" : input.universe());
+        request.put("preprocess", input.preprocess() == null ? "RAW" : input.preprocess());
         request.put("ranking", input.ranking() == null ? "POOL" : input.ranking());
         request.put("horizon", input.horizon() == null ? 1 : input.horizon());
         request.put("earnings", input.earnings() == null ? "ALL" : input.earnings());

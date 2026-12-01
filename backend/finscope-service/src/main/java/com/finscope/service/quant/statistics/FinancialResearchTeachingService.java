@@ -27,6 +27,7 @@ public class FinancialResearchTeachingService {
         ObjectNode sample = context.putObject("sample");
         sample.set("dailyExcessDistribution", result.path("distribution"));
         sample.set("groupsLowMidHigh", result.path("factorStudy").path("comparisons"));
+        sample.set("pairedFactorStatistics", result.path("factorStudy").path("decay"));
         JsonNode cross = result.path("crossSection");
         ObjectNode snapshot = context.putObject("snapshot");
         snapshot.set("day", cross.path("day"));
@@ -48,7 +49,7 @@ public class FinancialResearchTeachingService {
 
     public ObjectNode explain(String id, String view) {
         String focus = switch (view) {
-            case "sample" -> "解释因子低中高三组的 1、5、20 日条件超额收益和期限变化。全池与行业内分组覆盖可不同，指出差异与局限。";
+            case "sample" -> "解释因子预处理选择、IC、Rank IC 和 1、5、20 日同期高低组收益差。spread 已按相同信号日配对，IC 是相关系数。全池与行业内分组覆盖可不同，指出差异与局限。";
             case "event" -> "解释本类事件的反应日与累计平均异常收益、完整窗口数。财报以公告后的首个交易日为 T0。";
             case "snapshot" -> "讲解本截面的估值和财报字段、公告日期和样本覆盖。区分财报期、市值日期与当时可用版本。";
             default -> throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID, "未知研究视图");
