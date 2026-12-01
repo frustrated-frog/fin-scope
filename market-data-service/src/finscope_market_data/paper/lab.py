@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from finscope_market_data.models import DataCapability, MinutePriceBar, StockSymbol
+from finscope_market_data.discovery import daily_matrix
 from . import classic_study, classic_universe, learning, managed_portfolio, performance, portfolio_signals, portfolio_orders
 from .. import financial_statistics
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
@@ -749,6 +750,13 @@ class PaperLab:
                 return desk_replay.analyze(self, query)
             except (ValueError, FileNotFoundError) as exc:
                 raise HTTPException(422, "缺少冻结行情文件" if isinstance(exc, FileNotFoundError) else str(exc)) from exc
+
+        @router.post("/versions/daily-matrix")
+        def daily_feature_matrix(request: daily_matrix.MatrixQuery):
+            try:
+                return daily_matrix.query(self.path.parent / "discovery-research", request, stamp())
+            except (ValueError, KeyError) as exc:
+                raise HTTPException(422, "读取归档截面失败：" + str(exc)) from exc
 
         @router.get("/versions/portfolios")
         def managed_list():

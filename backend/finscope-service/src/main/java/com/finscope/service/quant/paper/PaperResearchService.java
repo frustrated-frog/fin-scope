@@ -48,6 +48,10 @@ public class PaperResearchService {
     @Resource
     private ObjectMapper json;
 
+    public JsonNode dailyMatrix(JsonNode request) {
+        return paper.dailyMatrix(request);
+    }
+
     public JsonNode portfolios() {
         return paper.portfolios();
     }

@@ -29,16 +29,17 @@ import { QuantDataset, QuantDatasetQuality, QuantExperiment, FactorDiagnosticRep
 import { PortfolioPlan } from './PortfolioPlan';
 import { PortfolioRiskDesk } from './PortfolioRiskDesk';
 
+import { DailyMatrix } from './DailyMatrix';
 import { DailyAnalytics } from './DailyAnalytics';
 import { StockTerminal } from './StockTerminal';
 
 import { DeskStudy, studyTitles, type DeskMode } from './DeskStudy';
 import { InvestmentDesk, StudyClassroom, investmentTitles } from './InvestmentDesk';
 
-type Pane = 'portfolioPlan' | DeskMode | keyof typeof investmentTitles | 'classroom' | 'instrument' | 'portfolioRisk' | 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
+type Pane = 'dailyMatrix' | 'portfolioPlan' | DeskMode | keyof typeof investmentTitles | 'classroom' | 'instrument' | 'portfolioRisk' | 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
 const sections: { pane: Pane; label: string; children: [Pane, string][] }[] = [
   { pane: 'overview', label: '研究总览', children: [] },
-  { pane: 'instrument', label: '市场与个股', children: [['instrument','个股行情'], ['market','历史市场'], ['discovery', '股票发现'], ['overnight', '尾盘与盘后'], ['forecast', '单股预测']] },
+  { pane: 'instrument', label: '市场与个股', children: [['instrument','个股行情'], ['market','历史市场'], ['dailyMatrix','日频截面'], ['discovery', '股票发现'], ['overnight', '尾盘与盘后'], ['forecast', '单股预测']] },
   { pane: 'catalog', label: '策略与因子', children: [] },
   { pane: 'experiments', label: '回测实验', children: [['experiments','实验列表'],['capacity','投资容量'],['attribution','收益归因']] },
   { pane: 'portfolioRisk', label: '组合与风险', children: [['portfolioRisk','持仓风险'], ['portfolioPlan','组合方案'], ['basket', '策略组合'], ['capital', '仓位管理'], ['allocation','动态调仓'], ['master','多策略资本'], ['riskModel','因子压力'], ['statistics', '金融统计']] },
@@ -528,6 +529,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
           <button className={pane === 'laboratory' ? 'active' : ''} aria-pressed={pane === 'laboratory'} onClick={() => setPane('laboratory')}>日频策略</button>
         </nav>}
     </div>}
+    {pane === 'dailyMatrix' && <DailyMatrix openStock={code => {setSymbol(code); setPane('instrument');}}/>}
     {pane === 'instrument' && <StockTerminal context={marketContext} versions={paperCatalog.rows} initial={symbol} onSymbol={setSymbol} forecast={code=>{setForecastCode(code);setPane('forecast');}} experiment={showPaperVersion}/>}
     {pane === 'discovery' && <StockDiscoveryPanel addToast={addToast} setMessage={setMessage} marketContext={marketContext}
       onOpenResearch={code => { setForecastCode(code); setPane('forecast'); }} />}

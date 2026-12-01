@@ -35,6 +35,10 @@ public class PythonPaperClient {
         return call("/desk-studies", input);
     }
 
+    public JsonNode dailyMatrix(JsonNode request) {
+        return call("/daily-matrix", request);
+    }
+
     public JsonNode portfolios() {
         return call("/portfolios", null);
     }

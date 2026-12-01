@@ -30,6 +30,11 @@ public class PaperResearchController {
     @Resource
     private PaperPortfolioRiskService portfolioRisk;
 
+    @PostMapping("/daily-matrix")
+    public ApiResponse<JsonNode> dailyMatrix(@RequestBody JsonNode request) {
+        return ApiResponses.success(service.dailyMatrix(request));
+    }
+
     @GetMapping("/portfolios")
     public ApiResponse<JsonNode> portfolios() {
         return ApiResponses.success(service.portfolios());
