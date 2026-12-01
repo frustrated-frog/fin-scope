@@ -22,6 +22,7 @@ def test_feature_window_is_exact_and_suspension_resets_history():
     assert frame.at[keys[0], "relative_momentum_20"] == pytest.approx(.2)
     assert frame.at[keys[0], "amount_ratio_20"] == pytest.approx(5020 / 5009.5)
     assert np.isnan(frame.at[keys[1], "relative_momentum_20"])
+    assert features.technical(days[20], ["SH:unknown"]).isna().all(axis=None)
     assert frame.at[keys[1], "momentum_5"] == pytest.approx(120/115-1)
     assert np.isfinite(features.technical(days[19], keys).at[keys[0], "avg_amount_20"])
     assert features.technical(days[19], keys)["relative_momentum_20"].isna().all()

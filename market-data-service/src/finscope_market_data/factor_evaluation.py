@@ -62,6 +62,13 @@ class FactorDiagnostics:
         self.holdings = {}
         self.nav = [1., 1., 1.]
 
+    def unavailable(self, day):
+        missing = [None, None, None]
+        self.timeline.append(dict(day=day, ic=None, rankIc=None, pairedStocks=0,
+                                  spread=None, groups=missing, n=[0, 0, 0], nav=missing, turnover=missing))
+        self.last, self.holdings = None, {}
+        self.nav = [1., 1., 1.]
+
     def add(self, day, prior, frame, values, ranks, returns, query, legs_by_horizon, market):
         matrix = frame[self.keys].corr(method="spearman", min_periods=3).to_numpy()
         self.days += np.isfinite(matrix)

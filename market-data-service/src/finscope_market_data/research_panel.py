@@ -84,17 +84,17 @@ def build_panel(root, store, request, now):
     start, end = request.start.isoformat(), request.end.isoformat()
     fixed = request.poolDay.isoformat() if request.poolDay else None
     history = FinancialHistory(root, min(fixed or start, start), end)
-    discovery_fixed = fixed if request.universe == "DISCOVERY" else None
-    archives = []
-    for sample in daily_matrix.slices(root / "discovery-research", discovery_fixed or "", discovery_fixed or end, cutoff) if request.universe == "DISCOVERY" else ():
-        rows = {}
-        for row in sample["rows"]:
-            key = stock_key(row["code"])
-            if key and (request.market == "ALL" or key.startswith(request.market + ":")):
-                rows[key] = row
-        archives.append((datetime.fromisoformat(sample["availableAt"]), sample["day"], rows))
     if request.universe == "VALUATION":
         archives = list(history.market_slices(request))
+    else:
+        archives = []
+        for sample in daily_matrix.slices(root / "discovery-research", fixed or "", fixed or end, cutoff):
+            rows = {}
+            for row in sample["rows"]:
+                key = stock_key(row["code"])
+                if key and (request.market == "ALL" or key.startswith(request.market + ":")):
+                    rows[key] = row
+            archives.append((datetime.fromisoformat(sample["availableAt"]), sample["day"], rows))
     # Backfilled older archives must never displace a newer known trade-date slice.
     usable = []
     for item in sorted(archives, key=lambda entry: (entry[0], entry[1])):

@@ -47,6 +47,7 @@ def study(panel, query):
     for index, day in enumerate(panel.dates):
         member = panel.memberships.get(day)
         if member is None:
+            diagnostics.unavailable(day)
             continue
         rows = member[2]
         previous = panel.aligned.get(day) or str(previous_session(date.fromisoformat(day)))
@@ -98,7 +99,7 @@ def snapshot(panel, query):
         for (key, observations), report in zip(frame.iterrows(), reports):
             facts = {field["key"]: float(observations[field["key"]]) if pd.notna(observations[field["key"]]) else None for field in fields}
             row = members[key]
-            rows.append(dict(code=row["code"], name=row["name"], industry=observations.industry, values=facts,
+            rows.append(dict(code=row["code"], name=row["name"], industry=observations.industry if pd.notna(observations.industry) else None, values=facts,
                              technicalDay=day if any(facts[k] is not None for k, _, _ in TECHNICAL) else None,
                              momentum=facts["relative_momentum_20"],
                              period=report["period"] if report else None, notice=report["notice"] if report else None,

@@ -67,7 +67,7 @@ def test_fixed_unpublished_pool_and_market_filter(sample):
     assert all(cell["rho"] is None for row in single["correlations"] for cell in row)
 
 
-def test_dated_valuation_financial_revisions_and_reaction_sessions(sample):
+def test_dated_valuation_financial_revisions_and_reaction_sessions(sample, monkeypatch):
     from finscope_market_data.research_archive import DB_NAME, save
     from finscope_market_data.research_fundamentals import FinancialHistory
     root, prices, args = sample
@@ -87,10 +87,12 @@ def test_dated_valuation_financial_revisions_and_reaction_sessions(sample):
     assert hist.report("600001", "2026-11-23T09:30:00")["roe"] == .05
     assert hist.report("600001", "2026-11-24T09:30:00")["roe"] == .03
     assert len(hist.versions) == 2
+    monkeypatch.setattr(FinancialHistory, "industries", lambda self, day: {"600001": "机械"})
     query = PanelQuery(**args, universe="VALUATION", horizon=5, feature="pe", event="EARNINGS", earnings="GROWTH")
     result = analyze(root, prices, query, datetime(2026, 11, 24, 16))
     assert result["series"][0]["eligible"] == 0 and result["series"][1]["eligible"] == 3
-    assert len(result["crossSection"]["rows"]) == 3
+    assert sorted((r["industry"] or "") for r in result["crossSection"]["rows"]) == ["", "", "机械"]
+    json.dumps(result, default=str, allow_nan=False)
     assert result["groups"][0]["mean"] == pytest.approx(1.01 ** 5 - 1)
     assert result["groups"][2]["n"] == 0
     assert result["factorStudy"]["comparisons"]["INDUSTRY"][5][0]["n"] == 0
@@ -106,5 +108,7 @@ def test_missing_valuation_date_cannot_supply_a_new_rolling_universe(sample):
     result = analyze(root, prices, PanelQuery(**args, universe="VALUATION"), datetime(2026, 11, 24, 16))
     assert [r["eligible"] for r in result["series"]] == [0, 1, 0, 0, 0, 0, 0]
     assert result["crossSection"]["rows"] == []
+    assert [r["day"] for r in result["factorStudy"]["timeline"]] == prices.dates
+    assert result["factorStudy"]["timeline"][-1]["nav"] == [None, None, None]
     fixed = analyze(root, prices, PanelQuery(**args, universe="VALUATION", poolDay=day), datetime(2026, 11, 24, 16))
     assert len(fixed["crossSection"]["rows"]) == 1 and fixed["series"][-1]["eligible"] == 1

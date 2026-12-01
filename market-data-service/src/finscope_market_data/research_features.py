@@ -37,7 +37,7 @@ class HistoricalFeatures:
         index = pd.Index(members)
         frame = pd.DataFrame(np.nan, index=index, columns=[key for key, _, _ in TECHNICAL])
         i = self.dates.get(day)
-        if i is None or not len(index):
+        if i is None or not len(index) or self.keys.empty:
             return frame
         j = self.keys.get_indexer(index)
         # Each frame uses a fresh cut of the market data, including for fixed membership.
@@ -59,6 +59,8 @@ class HistoricalFeatures:
             recent = c[-60:]
             drawdowns = recent / np.maximum.accumulate(recent, axis=0) - 1.
             frame["drawdown_60"] = np.where(streak >= 60, drawdowns.min(axis=0), np.nan)
+        # A caller can request a security outside this panel's price universe.
+        frame.loc[j < 0, :] = np.nan
         return frame
 
     def frame(self, members, day, cutoff):
