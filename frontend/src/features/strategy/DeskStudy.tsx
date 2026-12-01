@@ -50,6 +50,7 @@ interface Execution {
   target: number;
   cases: {
     method: string;
+    profileDays?: number | null;
     path: {
       at: string;
       done: number;
@@ -97,14 +98,14 @@ type Report = { first: string; last: string; stockNames: Record<string, string> 
   | { mode: 'market'; result: Market }
 );
 const endpoint = '/api/quant/paper/versions/desk-studies';
-const colors = ['#5acde9', '#d3a86f', '#ae9af7'];
+const colors = ['#5acde9', '#d3a86f', '#ae9af7', '#71caa4'];
 const num = (n: number | null | undefined, digits = 2) =>
   n == null ? '—' : n.toLocaleString('zh-CN', { maximumFractionDigits: digits, minimumFractionDigits: digits });
 const pct = (n: number | null | undefined) => (n == null ? '—' : num(n * 100) + '%');
 const cny = (n: number | null) => (n == null ? '—' : '¥ ' + num(n));
 const capitalName = (v: number) =>
   v >= 1e8 ? num(v / 1e8, 1) + ' 亿' : (v / 1e4).toLocaleString('zh-CN', { maximumFractionDigits: 3 }) + ' 万';
-const methodName: Record<string, string> = { Immediate: '立即执行', TWAP: '时间均分', POV: '成交量参与' };
+const methodName: Record<string, string> = { Immediate: '立即执行', TWAP: '时间均分', VWAP: '历史成交量加权', POV: '成交量参与' };
 const stamp = (v: string) => v.slice(5, 16).replace('T', ' ');
 const message = (e: unknown) => (e instanceof Error ? e.message : '读取研究结果失败');
 export function KPIs({ items }: { items: [string, string][] }) {
@@ -324,6 +325,7 @@ function Orders({
         />
       </Panel>
       <p className="ds-note">
+        {method === 'VWAP' && (selected.profileDays ? `按此前 ${selected.profileDays} 个完整交易日的分时量分配。` : '缺少此前完整分时量，本次按时间均分。')}
         各算法使用同一条历史指令和决定价。按指定买入预算或已解冻卖出头寸独立回放。POV
         按前一已完成时段的量排程。缺口包括成交价差、费用及窗口结束时剩余股数的机会成本。正数表示执行损耗。
       </p>

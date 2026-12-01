@@ -6,7 +6,7 @@ import { ExperimentReturnChart } from './ExperimentReturnChart';
 import { methods, pct, yuan, riskModels, type RiskModel, type Method } from './portfolioPlanTypes';
 
 const endpoint = '/api/quant/paper/versions/portfolios';
-const algorithms = { Immediate: '立即执行', TWAP: '分时等量（TWAP）', POV: '成交量参与（POV）' };
+const algorithms = { Immediate: '立即执行', TWAP: '分时等量（TWAP）', VWAP: '历史成交量加权（VWAP）', POV: '成交量参与（POV）' };
 type Policy = {
   riskModel?: RiskModel;
   industryCaps?: Record<string, number>;

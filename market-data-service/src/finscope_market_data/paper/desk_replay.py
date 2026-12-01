@@ -3,7 +3,7 @@
 from collections import defaultdict
 from datetime import datetime, timedelta
 from functools import lru_cache
-from math import ceil, sqrt
+from math import ceil
 from statistics import median
 from types import SimpleNamespace
 from typing import Annotated, Literal
@@ -14,7 +14,8 @@ from ..overnight.engine import expected_times
 from ..forecast.trading_calendar import consecutive_observed_sessions
 from . import walk_forward
 from .actions import apply_entitlements
-from .engine import INTERVAL, MIN_COMMISSION, execute, money, new_book
+from .engine import INTERVAL, MIN_COMMISSION, money, new_book
+from .order_execution import equity, match_child, scheduled_quantity, shares, volume_profile
 from .investment_budget import target_shares
 
 
@@ -96,58 +97,9 @@ def load(lab, version):
     )
 
 
-def shares(book, code):
-    return sum(q for _, q in book["positions"].get(code, {}).get("lots", []))
-
-
-def equity(book, marks):
-    return money(
-        book["cash"]
-        + book.get("dividendReceivable", 0)
-        + sum(shares(book, c) * marks[c] for c in book["positions"])
-    )
-
-
-def fill(
-    book, code, side, amount, bar, end, query, available, fee_limit=0, prior_volume=0
-):
-    if not bar or bar.estimated or amount <= 0:
-        return None
-    # Submit size before seeing the execution bar. Impact is a scenario against prior measured volume.
-    impact = (
-        query.impactBps / 10000 * sqrt(min(1.0, amount / prior_volume))
-        if prior_volume
-        else query.impactBps / 10000
-    )
-    order = dict(
-        code=code,
-        side=side,
-        maxShares=amount,
-        planAt=(end - INTERVAL).isoformat(),
-        available=(end - INTERVAL).isoformat(),
-        maxFeeBps=fee_limit,
-    )
-    result = execute(
-        book,
-        order,
-        bar,
-        end,
-        participation=query.participation,
-        extra_slippage=impact,
-        liquidity_left=available,
-    )
-    return result if result["action"] == "成交" else None
-
-
-def scheduled_quantity(method, quantity, filled, lot, slot, slots, prior_volume, participation):
-    """Cumulative child order schedule using only volume known before the execution bar."""
-    if method == "TWAP":
-        target = ceil(quantity / lot * slot / slots) * lot
-    elif method == "POV":
-        target = filled + int((prior_volume or 0) * participation / lot) * lot
-    else:
-        target = quantity
-    return min(quantity - filled, max(0, target - filled))
+def fill(book, code, side, amount, bar, end, query, available, fee_limit=0, prior_volume=0):
+    event = match_child(book, code, side, amount, bar, end, query, available, fee_limit, prior_volume)
+    return event if event["action"] == "成交" else None
 
 
 def risk_exits(history):
@@ -402,8 +354,17 @@ def execution(source, query):
     previous_slot = {
         b.isoformat(): a.isoformat() for a, b in zip(schedule, schedule[1:])
     }
+    clocks = [t.strftime("%H:%M") for t in schedule]
+    sessions = defaultdict(dict)
+    for when, quotes in frames.items():
+        prior = quotes.get(code)
+        if when[:10] < at[:10] and when[11:16] in clocks and prior and not prior.estimated and prior.volume is not None:
+            sessions[when[:10]][when[11:16]] = prior.volume
+    daily = {day: [slots[t] for t in clocks] for day, slots in sessions.items() if len(slots) == len(clocks)}
+    profile, sample_days = (volume_profile(daily, clocks, at[:10], clocks.index(ticks[0][11:16]), len(ticks))
+                            if ticks else (None, 0))
     cases = []
-    for method in ("Immediate", "TWAP", "POV"):
+    for method in ("Immediate", "TWAP", "VWAP", "POV"):
         book, done, path = new_book(query.capital), 0, []
         if p["side"] == "SELL":
             book["positions"][code] = dict(
@@ -415,7 +376,7 @@ def execution(source, query):
             prior = frames.get(previous_slot.get(t, at), {}).get(code)
             sent = scheduled_quantity(method, quantity, done, lot, index, len(ticks),
                                       prior.volume if prior and not prior.estimated else None,
-                                      query.participation)
+                                      query.participation, profile)
             target = done + sent
             event = fill(
                 book,
@@ -450,6 +411,7 @@ def execution(source, query):
         cases.append(
             dict(
                 method=method,
+                profileDays=sample_days if method == "VWAP" else None,
                 path=path,
                 done=done,
                 fees=book["fees"],

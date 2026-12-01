@@ -114,3 +114,14 @@ def test_pov_sizes_order_from_last_completed_slot():
     pov = next(c for c in result["cases"] if c["method"] == "POV")
     assert pov["path"][0]["sent"] == 400
     assert pov["done"] == 100
+
+
+def test_vwap_freezes_only_complete_past_volume_curves():
+    from finscope_market_data.paper.order_execution import scheduled_quantity, volume_profile
+
+    days = {"01": [100, 300], "02": [2, 6], "03": [999], "04": [900, 100]}
+    curve, count = volume_profile(days, ["09:35", "09:40"], "03", 0, 2)
+    assert curve == [0.25, 0.75] and count == 2
+    assert scheduled_quantity("VWAP", 800, 0, 100, 1, 2, 1234, 0.05, curve) == 200
+    assert scheduled_quantity("VWAP", 800, 100, 100, 2, 2, 1234, 0.05, curve) == 700
+    assert scheduled_quantity("VWAP", 800, 0, 100, 1, 2, None, 0.05, None) == 400

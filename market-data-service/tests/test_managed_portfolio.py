@@ -21,7 +21,7 @@ def spec(**options):
     )
 
 
-@pytest.mark.parametrize("method", ["TWAP", "Immediate", "POV"])
+@pytest.mark.parametrize("method", ["TWAP", "Immediate", "POV", "VWAP"])
 def test_master_cash_fees_execution_and_no_duplicate_orders(
     tmp_path, monkeypatch, method
 ):

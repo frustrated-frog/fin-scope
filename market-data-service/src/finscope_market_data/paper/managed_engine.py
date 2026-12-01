@@ -3,7 +3,6 @@
 from collections import defaultdict
 from datetime import datetime
 from math import floor
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -11,7 +10,8 @@ from ..forecast.trading_calendar import next_session
 from ..overnight.engine import expected_times
 from . import portfolio_evaluation as ev
 from .actions import apply_entitlements
-from .desk_replay import StudyQuery, equity, fill, scheduled_quantity, shares
+from .desk_replay import StudyQuery, fill
+from .order_execution import Algorithm, equity, scheduled_quantity, shares, volume_profile
 from .engine import INTERVAL, money, new_book, sellable_shares
 from . import portfolio_factor_model as factors
 from .managed_decision import decide
@@ -25,7 +25,7 @@ class PortfolioSpec(BaseModel):
     )
     name: str = Field(min_length=1, max_length=64)
     policy: StudyQuery
-    execution: Literal["Immediate", "TWAP", "POV"] = "Immediate"
+    execution: Algorithm = "Immediate"
     slots: int = Field(default=6, ge=1, le=48)
     continuous: bool = False
     riskAversion: float = Field(default=1, ge=0, le=20)
@@ -191,6 +191,8 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
         )
         delta = row["shares"] - rows[c]["shares"]
         if delta:
+            profile, samples = (volume_profile(volumes.get(c, {}), CLOCKS, day, 0, spec.slots)
+                                if spec.execution == "VWAP" else (None, 0))
             state["orders"].append(
                 dict(
                     code=c,
@@ -198,6 +200,8 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
                     quantity=abs(delta),
                     done=0,
                     sourceTargets=desired,
+                    volumeProfile=profile,
+                    profileDays=samples,
                     planAt=at,
                 )
             )
@@ -245,6 +249,7 @@ def advance(state, spec, at, bars, *, close_inputs=None):
             spec.slots,
             prior,
             spec.policy.participation,
+            order.get("volumeProfile"),
         )
         event = fill(
             book,
