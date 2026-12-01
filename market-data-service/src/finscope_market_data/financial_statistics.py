@@ -6,6 +6,7 @@ from math import expm1, isfinite, sqrt
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from . import econometrics
 from .forecast.trading_calendar import consecutive_observed_sessions
 from .models import DataCapability, StockSymbol
 from .portfolio_statistics import TRADING_YEAR, PortfolioMoments, common_return_days
@@ -181,4 +182,5 @@ def analyze(store, query):
                    annualAlpha=risk.get("annualAlpha"), rSquared=risk.get("rSquared"))
     return dict(start=str(start), end=str(end), benchmark=BENCHMARK, sources=sources, distribution=distribution(left),
                 pair=pair_analysis(left,right,query.window), pricing=pricing, factorModel=model,
+                econometrics=econometrics.analyze(left, right, query.window),
                 regimes=regimes, daily=[dict(day=str(d),prior=str(p),value=v) for d,(p,v) in left.items()])
