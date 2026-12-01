@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .discovery import daily_matrix
 from .research_fundamentals import FinancialHistory
+from .research_features import HistoricalFeatures
 from .forecast.trading_calendar import consecutive_observed_sessions, previous_session
 
 
@@ -18,6 +19,7 @@ class PanelQuery(BaseModel):
     start: date
     end: date
     universe: Literal["DISCOVERY", "VALUATION"] = "DISCOVERY"
+    preprocess: Literal["RAW", "STANDARD", "NEUTRAL"] = "RAW"
     ranking: Literal["POOL", "INDUSTRY"] = "POOL"
     horizon: Literal[1, 5, 20] = 1
     earnings: Literal["ALL", "GROWTH", "DECLINE"] = "ALL"
@@ -26,7 +28,7 @@ class PanelQuery(BaseModel):
     market: Literal["ALL", "SH", "SZ"] = "ALL"
     benchmark: Literal["SH:000300", "SH:000001", "SZ:399006"] = "SH:000300"
     feature: Literal["return_1", "momentum_5", "relative_momentum_20", "momentum_60",
-                     "volatility_20", "drawdown_60", "amount_ratio_20", "cap", "pe", "pb", "roe", "revenue"] = "relative_momentum_20"
+                     "volatility_20", "drawdown_60", "amount_ratio_20", "avg_amount_20", "cap", "pe", "pb", "roe", "revenue"] = "relative_momentum_20"
     window: Literal[5, 10, 20] = 10
     event: Literal["LIMIT_UP", "BROKEN_LIMIT", "EARNINGS"] = "LIMIT_UP"
     radius: Literal[1, 3, 5] = 3
@@ -65,6 +67,7 @@ class ResearchPanel:
     benchmark: str
     cutoff: datetime
     fundamentals: FinancialHistory
+    features: HistoricalFeatures
 
 
 @lru_cache(maxsize=1)
@@ -83,7 +86,7 @@ def build_panel(root, store, request, now):
     history = FinancialHistory(root, min(fixed or start, start), end)
     discovery_fixed = fixed if request.universe == "DISCOVERY" else None
     archives = []
-    for sample in daily_matrix.slices(root / "discovery-research", discovery_fixed or "", discovery_fixed or end, cutoff):
+    for sample in daily_matrix.slices(root / "discovery-research", discovery_fixed or "", discovery_fixed or end, cutoff) if request.universe == "DISCOVERY" else ():
         rows = {}
         for row in sample["rows"]:
             key = stock_key(row["code"])
@@ -91,7 +94,7 @@ def build_panel(root, store, request, now):
                 rows[key] = row
         archives.append((datetime.fromisoformat(sample["availableAt"]), sample["day"], rows))
     if request.universe == "VALUATION":
-        archives = list(history.market_slices(archives, request))
+        archives = list(history.market_slices(request))
     # Backfilled older archives must never displace a newer known trade-date slice.
     usable = []
     for item in sorted(archives, key=lambda entry: (entry[0], entry[1])):
@@ -104,7 +107,7 @@ def build_panel(root, store, request, now):
     keys = {key for _, _, rows in usable for key in rows}
     if store is None:
         raise ValueError("本地日线行情库未连接")
-    prices = _prices(store, frozenset(keys | {request.benchmark}), (request.start - timedelta(days=20)).isoformat(),
+    prices = _prices(store, frozenset(keys | {request.benchmark}), (request.start - timedelta(days=120)).isoformat(),
                      end, store.daily_bar_revision())
     index_bars = prices.get(request.benchmark, {})
     sessions = sorted(day for day, bar in index_bars.items() if valid_bar(bar, True)
@@ -135,4 +138,5 @@ def build_panel(root, store, request, now):
             if request.universe == "VALUATION" and not fixed and candidate[1] != str(previous_session(date.fromisoformat(day))):
                 continue
             memberships[day] = candidate
-    return ResearchPanel(dates, memberships, usable, returns, intraday, aligned, request.benchmark, cutoff, history)
+    return ResearchPanel(dates, memberships, usable, returns, intraday, aligned, request.benchmark, cutoff, history,
+                         HistoricalFeatures(keys, sessions, prices, history))

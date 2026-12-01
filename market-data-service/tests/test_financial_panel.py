@@ -44,11 +44,12 @@ def sample(tmp_path):
 
 def test_panel_uses_first_known_membership_and_complete_event_windows(sample):
     root, prices, query = sample
-    result = analyze(root, prices, PanelQuery(**query), datetime(2026, 11, 24, 16))
+    result = analyze(root, prices, PanelQuery(**query, feature="return_1"), datetime(2026, 11, 24, 16))
     assert [x["n"] for x in result["series"]] == [0, 0, 3, 3, 3, 2, 2]
     assert result["groups"][0]["mean"] == pytest.approx(.01)
-    assert result["groups"][2]["n"] == 4
-    assert result["correlations"][1][2]["rho"] == pytest.approx(1)
+    assert result["groups"][2]["n"] == 3
+    assert result["correlations"][0][0]["rho"] == pytest.approx(1)
+    assert result["correlations"][1][2]["rho"] is None
     events = result["events"]
     assert events["eligible"] == 3 and events["covered"] == ["2026-11-20"]
     assert [x["caar"] for x in events["curve"]] == pytest.approx([.015, .03, .045])

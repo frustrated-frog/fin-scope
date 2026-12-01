@@ -261,7 +261,8 @@ class SnapshotStore:
                         if day in history or not bar.get("is_complete"):
                             history[day] = None
                             continue
-                        history[day] = (bar.get("open"), bar.get("close"), bar.get("adjustment"), bar.get("volume"))
+                        history[day] = (bar.get("open"), bar.get("close"), bar.get("adjustment"),
+                                        bar.get("volume"), bar.get("amount"))
                     prices[key] = history
         return prices
 

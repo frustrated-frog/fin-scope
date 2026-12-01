@@ -7,12 +7,11 @@ import json
 from pathlib import Path
 import sqlite3
 
-from .discovery.daily_matrix import FEATURES, ZONE
+from .discovery.daily_matrix import ZONE
 from .research_archive import DB_NAME
 
 FUNDAMENTALS = (("cap", "总市值", "元"), ("pe", "市盈率 TTM", "倍"), ("pb", "市净率 MRQ", "倍"),
                 ("roe", "加权 ROE", "%"), ("revenue", "营收同比", "%"))
-EMPTY = {key: None for key, _, _ in FEATURES}
 
 
 class FinancialHistory:
@@ -71,19 +70,11 @@ class FinancialHistory:
         i = bisect_right(timeline, as_of, key=lambda row: row[0])
         return timeline[i - 1][1] if i else None
 
-    def market_slices(self, archives, request):
+    def market_slices(self, request):
         from .research_panel import stock_key
-        latest = {}
-        releases = sorted(archives, key=lambda s: (s[0], s[1]))
-        pos, latest_day = 0, ""
         base = {}
         for day, valuations in self.valuations.items():
             stamp = datetime.combine(date.fromisoformat(day), time(15), ZONE)
-            while pos < len(releases) and releases[pos][0] <= stamp:
-                _, source_day, members = releases[pos]
-                if source_day >= latest_day:
-                    latest_day, latest = source_day, members
-                pos += 1
             if request.poolDay and str(request.poolDay) != day:
                 continue
             members = {}
@@ -91,12 +82,9 @@ class FinancialHistory:
                 key = stock_key(code)
                 if not key or request.market != "ALL" and not key.startswith(request.market + ":"):
                     continue
-                row = latest.get(key)
-                if row is None:
-                    if (key, name) not in base:
-                        base[key, name] = dict(code=code, name=name, industry=None, values=EMPTY)
-                    row = base[key, name]
-                members[key] = row
+                if (key, name) not in base:
+                    base[key, name] = dict(code=code, name=name, industry=None)
+                members[key] = base[key, name]
             yield stamp, day, members
 
 

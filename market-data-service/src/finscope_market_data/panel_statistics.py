@@ -3,33 +3,12 @@ from math import sqrt
 from statistics import fmean, stdev
 
 import numpy as np
-from scipy.stats import rankdata
 
-from .discovery.daily_matrix import FEATURES
+from .research_features import FIELDS
 from . import factor_horizons
-from .financial_statistics import pearson
 from .market_event_study import analyze_events
 from .portfolio_statistics import TRADING_YEAR
-from .research_fundamentals import EMPTY
 from .research_panel import build_panel
-
-
-def correlations(slices):
-    keys = [key for key, _, _ in FEATURES]
-    pairs = {}
-    observed = [[r["values"] for r in rows.values() if r["values"] is not EMPTY] for _, _, rows in slices]
-    for i, left in enumerate(keys):
-        for right in keys[i:]:
-            values = []
-            for rows in observed:
-                matched = [(r[left], r[right]) for r in rows if r[left] is not None and r[right] is not None]
-                if len(matched) >= 3:
-                    a, b = zip(*matched)
-                    rho = pearson(rankdata(a), rankdata(b))
-                    if rho is not None:
-                        values.append(rho)
-            pairs[left, right] = pairs[right, left] = dict(rho=fmean(values) if values else None, n=len(values))
-    return [[pairs[a, b] for b in keys] for a in keys]
 
 
 def analyze(root, store, request, now):
@@ -67,10 +46,10 @@ def analyze(root, store, request, now):
     # Include in-period closes even when the next opening is outside the request.
     snapshots = [item for item in panel.slices if item[1] in active or item[1] >= request.start.isoformat()]
     return dict(start=request.start, end=request.end, benchmark=request.benchmark,
-                fields=[dict(key=k, label=label, unit=unit) for k, label, unit in FEATURES],
+                fields=[dict(key=k, label=label, unit=unit) for k, label, unit in FIELDS],
                 days=len([r for r in series if r["n"]]), stocks=len(observed), eligible=attempted,
                 archiveDays=[x[1] for x in snapshots], series=series, distribution=dist,
-                correlations=correlations(snapshots),
+                correlations=factors.pop("correlations"),
                 factorStudy=factors, crossSection=factor_horizons.snapshot(panel, request),
                 groups=factors["comparisons"][request.ranking][request.horizon],
                 events=analyze_events(root / "discovery-events", panel, request.event, request.radius, request.earnings))

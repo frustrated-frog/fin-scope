@@ -1,12 +1,14 @@
 """Form ranks before the entry open and measure complete forward open-to-close windows."""
-from collections import defaultdict
 from datetime import date
 from statistics import fmean
 
 from scipy.stats import rankdata
 
 from .forecast.trading_calendar import previous_session
-from .research_fundamentals import FUNDAMENTALS, daily_facts
+from .factor_evaluation import FactorDiagnostics, scores
+from .research_features import FIELDS, TECHNICAL
+from .research_fundamentals import FUNDAMENTALS
+import pandas as pd
 
 HORIZONS = (1, 5, 20)
 
@@ -41,26 +43,21 @@ def forward(panel, key, index):
 def study(panel, query):
     summaries = {rank: {h: [[], [], []] for h in HORIZONS} for rank in ("POOL", "INDUSTRY")}
     counts = {rank: {h: [0, 0, 0] for h in HORIZONS} for rank in summaries}
-    timeline = []
-    fundamental = query.feature in {key for key, _, _ in FUNDAMENTALS}
+    diagnostics = FactorDiagnostics([k for k, _, _ in FIELDS])
     for index, day in enumerate(panel.dates):
         member = panel.memberships.get(day)
         if member is None:
             continue
         rows = member[2]
         previous = panel.aligned.get(day) or str(previous_session(date.fromisoformat(day)))
-        items, industries = [], defaultdict(list)
-        for key, industry, facts, _ in daily_facts(panel.fundamentals, rows, previous, day + "T09:30:00"):
-            val = facts.get(query.feature) if fundamental else rows[key]["values"].get(query.feature)
-            if val is not None:
-                items.append((key, val))
-                if industry:
-                    industries[industry].append((key, val))
-        ranks = {"POOL": buckets(items), "INDUSTRY": {}}
-        for group in industries.values():
-            ranks["INDUSTRY"].update(buckets(group))
+        frame, _ = panel.features.frame(rows, previous, day + "T09:30:00")
+        values = scores(frame, query.feature, query.preprocess)
+        ranks = {"POOL": buckets(list(values.items())), "INDUSTRY": {}}
+        for _, group in values.groupby(frame.industry):
+            ranks["INDUSTRY"].update(buckets(list(group.items())))
         market = forward(panel, panel.benchmark, index)
-        returns = {key: forward(panel, key, index) for key in ranks["POOL"]}
+        returns = {key: forward(panel, key, index) for key in values.index}
+        selected_legs = {}
         for mode, groups in ranks.items():
             for horizon in HORIZONS:
                 legs = [[], [], []]
@@ -74,13 +71,14 @@ def study(panel, query):
                     if mean is not None:
                         summaries[mode][horizon][i].append(mean)
                         counts[mode][horizon][i] += len(legs[i])
-                if mode == query.ranking and horizon == query.horizon:
-                    timeline.append(dict(day=day, groups=means, n=[len(v) for v in legs],
-                                         spread=means[2]-means[0] if None not in (means[0], means[2]) else None))
+                if mode == query.ranking:
+                    selected_legs[horizon] = legs
+        diagnostics.add(day, panel.aligned.get(day), frame, values, ranks[query.ranking], returns,
+                        query, selected_legs, market)
     comparisons = {mode: {h: [dict(mean=fmean(v) if v else None, days=len(v), n=n)
                                for v, n in zip(groups, counts[mode][h])] for h, groups in horizons.items()}
                    for mode, horizons in summaries.items()}
-    return dict(comparisons=comparisons, timeline=timeline)
+    return dict(comparisons=comparisons, **diagnostics.result())
 
 
 def snapshot(panel, query):
@@ -90,17 +88,19 @@ def snapshot(panel, query):
     sample = next((s for s in reversed(panel.slices) if s[0].replace(tzinfo=None).isoformat() <= at), None)
     if sample and query.universe == "VALUATION" and not query.poolDay and sample[1] != day:
         sample = None
-    fields = [{"key": key, "label": label, "unit": unit, "count": 0} for key, label, unit in FUNDAMENTALS]
+    fields = [{"key": key, "label": label, "unit": unit, "count": 0} for key, label, unit in (*FUNDAMENTALS, *TECHNICAL)]
     rows = []
     if day and sample:
         members = sample[2]
-        for key, industry, facts, report in daily_facts(panel.fundamentals, members, day, at):
-            for field in fields:
-                if facts[field["key"]] is not None:
-                    field["count"] += 1
+        frame, reports = panel.features.frame(members, day, at)
+        for field in fields:
+            field["count"] = int(frame[field["key"]].count())
+        for (key, observations), report in zip(frame.iterrows(), reports):
+            facts = {field["key"]: float(observations[field["key"]]) if pd.notna(observations[field["key"]]) else None for field in fields}
             row = members[key]
-            rows.append(dict(code=row["code"], name=row["name"], industry=industry, values=facts,
-                             technicalDay=row.get("technicalDay"), momentum=row["values"].get("relative_momentum_20"),
+            rows.append(dict(code=row["code"], name=row["name"], industry=observations.industry, values=facts,
+                             technicalDay=day if any(facts[k] is not None for k, _, _ in TECHNICAL) else None,
+                             momentum=facts["relative_momentum_20"],
                              period=report["period"] if report else None, notice=report["notice"] if report else None,
                              revision=report["effective"][:10] if report else None))
     return dict(day=day, sourceDay=sample[1] if sample else None, fields=fields, rows=rows)
