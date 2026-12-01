@@ -253,7 +253,7 @@ def analyze(sources, q, path, store=None):
         for d in source["history"]["decisions"]:
             if d["at"] <= at:
                 codes.update(d["targets"])
-        for plan in source["history"]["plans"]:
+        for plan in source["history"].get("plans", []):
             if plan["at"] <= at:
                 codes.update(plan["legs"])
     if not pool:

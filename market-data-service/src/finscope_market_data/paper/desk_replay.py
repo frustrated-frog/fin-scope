@@ -127,7 +127,7 @@ def replay(sources, budgets, query, *, book_at=None, sleeves_at=None):
     sleeves = []
     for source, budget in zip(sources, budgets):
         h = source["history"]
-        plans = {p["at"]: p for p in h["plans"]}
+        plans = {p["at"]: p for p in h.get("plans", [])}
         decisions = {
             d["at"]: d["targets"] for d in h["decisions"] if not d.get("skipped")
         }

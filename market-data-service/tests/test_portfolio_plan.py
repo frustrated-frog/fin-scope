@@ -129,3 +129,13 @@ def test_industry_membership_as_of_and_missing_attribution(tmp_path):
     closes = {"2026-10-13": {"A": 10}, "2026-10-14": {"A": 12}}
     args = ({"A": 0.7}, {"A": 1}, sectors, closes, {"2026-10-14": {"A"}}, *closes)
     assert not ev.attribution(*args)["available"]
+
+
+def test_legacy_decision_only_version_keeps_original_weights(tmp_path):
+    source = frozen(1)
+    query = StudyQuery(mode="portfolio", version=1)
+    expected = analyze([source], query, tmp_path / "paper.db")
+    del source["history"]["plans"]
+    actual = analyze([source], query, tmp_path / "paper.db")
+    assert actual["stocks"] == expected["stocks"]
+    assert actual["comparison"] == expected["comparison"]
