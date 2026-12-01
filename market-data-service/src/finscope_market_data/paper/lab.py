@@ -16,6 +16,7 @@ from finscope_market_data.models import DataCapability, MinutePriceBar, StockSym
 from finscope_market_data.discovery import daily_matrix
 from . import classic_study, classic_universe, learning, managed_portfolio, performance, portfolio_signals, portfolio_orders
 from .. import financial_statistics, panel_statistics, research_panel
+from . import asset_pricing
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
 from . import desk_replay, allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
 from .alpha import FrozenAlpha
@@ -838,6 +839,13 @@ class PaperLab:
         @router.post("/versions/portfolio-allocation")
         def portfolio_allocation(query: allocation_view.AllocationQuery):
             return allocation_view.analyze(self, query)
+
+        @router.post("/versions/asset-pricing")
+        def price_assets(query: asset_pricing.Query):
+            try:
+                return asset_pricing.analyze(self, query, stamp())
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
 
         @router.post("/versions/financial-research")
         def panel_study(query: research_panel.PanelQuery):
