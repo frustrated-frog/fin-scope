@@ -80,3 +80,9 @@
 .pf-order-detail td:last-child {
   white-space: normal;
 }
+.ds-panel > header .pf-order-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}

@@ -70,7 +70,7 @@ function OrderDetail({ order, stock, member }: { order: Parent; stock: string; m
           目标权重<b>{pct(order.targetWeight ?? null)}</b>
         </span>
         <span>
-          决定价（元）<b>{fmt(order.referencePrice ?? null)}</b>
+          决策参考价（元）<b>{fmt(order.referencePrice ?? null)}</b>
         </span>
         <span>
           成交均价（元）<b>{fmt(average)}</b>
@@ -92,7 +92,7 @@ function OrderDetail({ order, stock, member }: { order: Parent; stock: string; m
           <table aria-label="子单执行明细">
             <thead>
               <tr>
-                {['时点', '提交 / 成交（股）', '剩余（股）', '成交价', '费税', '执行结果'].map((t) => (
+                {['执行时点', '提交 / 成交（股）', '剩余（股）', '成交价', '费税', '执行结果'].map((t) => (
                   <th key={t}>{t}</th>
                 ))}
               </tr>
@@ -100,7 +100,7 @@ function OrderDetail({ order, stock, member }: { order: Parent; stock: string; m
             <tbody>
               {children.map((c) => (
                 <tr key={c.at}>
-                  <td>{c.at.slice(11, 16)}</td>
+                  <td>{stamp(c.at)}</td>
                   <td>
                     {c.sent} / {c.filled}
                   </td>
@@ -197,8 +197,8 @@ export function PortfolioOrders({ id, source, revision, running, member, onChang
     <Panel
       title="调仓委托与执行"
       aside={
-        <label>
-          决策日　
+        <label className="pf-order-date">
+          决策日
           <select
             aria-label="委托决策日"
             disabled={busy || !journal?.days?.length}
