@@ -38,7 +38,7 @@ def equity(book, marks):
 
 
 def match_child(
-    book, code, side, amount, bar, end, query, available, fee_limit=0, prior_volume=0
+    book, code, side, amount, bar, end, query, available, fee_limit=0, prior_volume=0, approve=None
 ):
     if amount <= 0:
         return dict(action="等待", reason="本时段排程未达到下一交易单位")
@@ -66,6 +66,7 @@ def match_child(
         participation=query.participation,
         extra_slippage=impact,
         liquidity_left=available,
+        approve=approve,
     )
 
 

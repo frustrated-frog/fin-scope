@@ -47,6 +47,14 @@ public class PythonPaperClient {
         return call("/portfolios/" + id, null);
     }
 
+    public JsonNode portfolioOrders(long id, JsonNode query) {
+        return call("/portfolios/" + id + "/orders", query);
+    }
+
+    public JsonNode amendPortfolioOrder(long id, JsonNode change) {
+        return call("/portfolios/" + id + "/orders/amend", change);
+    }
+
     public JsonNode portfolioRiskPlan(long id, JsonNode input) {
         return call("/portfolios/" + id + "/risk-plan", input);
     }
@@ -229,7 +237,7 @@ public class PythonPaperClient {
                     ? http.get("PYTHON_PAPER", uri, Map.of(), 8 * 1024 * 1024, timeoutMs)
                     : http.postJson("PYTHON_PAPER", uri, payload.toString(), Map.of(), timeoutMs);
             JsonNode result = json.readTree(response.getBody());
-            if (response.getStatus() == 422 || response.getStatus() == 404) {
+            if (response.getStatus() == 422 || response.getStatus() == 404 || response.getStatus() == 409) {
                 throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID,
                         result.path("detail").asText("盘中策略未通过校验，请调整假设或股票池"));
             }

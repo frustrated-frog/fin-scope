@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
-from . import classic_universe, desk_replay, portfolio_evaluation as ev, portfolio_signals
+from . import classic_universe, desk_replay, portfolio_evaluation as ev, portfolio_signals, portfolio_orders
 from .engine import INTERVAL, SHANGHAI, money
 from .managed_engine import PortfolioSpec, advance, initial, make_plan
 from .managed_decision import decide
@@ -20,7 +20,7 @@ from . import portfolio_factor_model as factors
 
 log = logging.getLogger(__name__)
 
-SCHEMA = """
+SCHEMA = portfolio_orders.SCHEMA + """
 CREATE TABLE IF NOT EXISTS portfolio_policy (
     id INTEGER PRIMARY KEY, definition TEXT NOT NULL UNIQUE, history TEXT, created TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS portfolio_account (
@@ -151,6 +151,7 @@ def replay(lab, spec):
     codes = set().union(*(set(b) for s in sources for b in s["frames"].values()))
     closes, actions, volumes = ev.sessions(sources, codes)
     state, curve, trades = initial(spec), [], []
+    journal = {}
     changes = {str(s["version"]): historic_signals(s) for s in sources}
     last_at = max(common)
     times = sorted(
@@ -163,6 +164,7 @@ def replay(lab, spec):
                 if kind == "set":
                     state["signals"][v] = dict(value)
                     last_selection[v] = at
+                    state.setdefault("signalTimes", {})[v] = at
                 elif v in last_selection and last_selection[v] <= value[1]:
                     state["signals"][v].pop(value[0], None)
         if at not in common:
@@ -188,12 +190,15 @@ def replay(lab, spec):
                 volumes=volumes,
                 path=lab.path,
             )
+        prior_orders = state["orders"]
         trades.extend(advance(state, spec, at, bars, close_inputs=inputs))
+        for order in prior_orders + state["orders"]:
+            journal[(order["planAt"], order["code"])] = order
         if inputs:
             curve.append(close_point(state, spec, inputs))
     if not curve or set(state["signals"]) != set(spec.budgets()):
         raise ValueError("共同区间缺少完整收盘或成员策略目标")
-    return dict(snapshot=snapshot(state, spec), curve=curve, trades=trades)
+    return dict(snapshot=snapshot(state, spec), curve=curve, trades=trades, orderJournal=list(journal.values()))
 
 
 def list_saved(lab):
@@ -259,6 +264,7 @@ def read(lab, pid):
             account = dict(
                 snapshot=snapshot(json.loads(a["state"]), spec),
                 curve=curve,
+                revision=a["revision"],
                 lifecycle=a["lifecycle"],
                 started=a["started"],
                 status=a["status"],
@@ -381,11 +387,14 @@ def backtest(lab, pid):
         row, spec = policy(db, pid)
     if row["history"] is None:
         result = replay(lab, spec)
+        orders = result.pop("orderJournal")
         with lab.db() as db:
-            db.execute(
+            changed = db.execute(
                 "UPDATE portfolio_policy SET history=? WHERE id=? AND history IS NULL",
                 (encode(result), pid),
             )
+            if changed.rowcount:
+                portfolio_orders.store(db, pid, "history", orders)
     return read(lab, pid)
 
 
@@ -400,6 +409,10 @@ def control(lab, pid, action, now):
             if not account:
                 raise ValueError("组合尚未启动")
             state = json.loads(account["state"])
+            for order in state["orders"]:
+                order.update(status="已撤销", reason="组合模拟已暂停", updated=now.isoformat())
+                portfolio_orders.replace_latest(state, order)
+            portfolio_orders.store(db, pid, "account", state["orders"])
             state["orders"] = []
             db.execute(
                 "UPDATE portfolio_account SET lifecycle='PAUSED',state=?,status='已暂停，待执行委托已撤销',revision=revision+1 WHERE id=?",
@@ -546,6 +559,7 @@ async def live_tick(lab, row, data, now, timelines, rules):
         inputs["closes"][at[:10]] = {
             c: b.close for c, b in bars.items() if c in inputs["closes"][at[:10]]
         }
+    prior_orders = state["orders"]
     fills = advance(state, spec, at, bars)
     await portfolio_signals.refresh(lab, spec, rules, entries, histories, state, end, lambda: datetime.now(SHANGHAI))
     if inputs:
@@ -558,6 +572,7 @@ async def live_tick(lab, row, data, now, timelines, rules):
             (encode(state), state["reason"], pid, revision),
         )
         if changed.rowcount:
+            portfolio_orders.store(db, pid, "account", prior_orders + state["orders"])
             db.executemany(
                 "INSERT INTO portfolio_fill VALUES(?,?,?,?)",
                 [(pid, at, t["code"], encode(t)) for t in fills],

@@ -104,6 +104,7 @@ async def refresh(lab, spec, rules, entries_by_version, histories, state, at, cl
                                                        reason="本次策略信号计算失败")
         intent = memory.get(v, {}).get("intent")
         if intent and intent["targets"] is not None and at.isoformat() < intent["expires"]:
+            state.setdefault("signalTimes", {})[v] = intent["at"]
             state["signals"][v] = {c: w for c, w in intent["targets"].items()
                                     if (intent.get("expiries", {}).get(c) or intent["expires"]) > at.isoformat()}
         else:

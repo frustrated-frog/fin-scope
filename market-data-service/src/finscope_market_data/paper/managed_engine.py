@@ -10,11 +10,11 @@ from ..forecast.trading_calendar import next_session
 from ..overnight.engine import expected_times
 from . import portfolio_evaluation as ev
 from .actions import apply_entitlements
-from .desk_replay import StudyQuery, fill
-from .order_execution import Algorithm, equity, scheduled_quantity, shares, volume_profile
+from .desk_replay import StudyQuery
+from .order_execution import Algorithm, equity, match_child, scheduled_quantity, shares, volume_profile
 from .engine import INTERVAL, money, new_book, sellable_shares
 from . import portfolio_factor_model as factors
-from .managed_decision import decide
+from .managed_decision import check_purchase, decide
 
 CLOCKS = expected_times("15:00")
 
@@ -181,6 +181,7 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
     state["targets"] = decision["targets"]
     if decision["blocked"]:
         return decision["blocked"]
+    state["orderRisk"] = {key: context[key] for key in ("covariance", "tilt", "sectors")}
     for c, row in sorted(state["targets"].items()):
         owners = state["owners"].setdefault(c, {})
         desired = distribute(row["shares"], contributions[c] or owners)
@@ -196,6 +197,17 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
             state["orders"].append(
                 dict(
                     code=c,
+                    referencePrice=rows[c]["price"],
+                    targetWeight=row["weight"],
+                    reasons=row["reasons"],
+                    sources={v: dict(weight=contributions[c].get(v, 0),
+                                     at=state.get("signalTimes", {}).get(v),
+                                     reason=state.get("memberMemory", {}).get(v, {}).get("intent", {}).get("reason"))
+                             for v in spec.budgets() if contributions[c].get(v) or owners.get(v)},
+                    method=spec.execution,
+                    status="待成交",
+                    quantityAtApproval=abs(delta),
+                    children=[],
                     side="BUY" if delta > 0 else "SELL",
                     quantity=abs(delta),
                     done=0,
@@ -211,12 +223,28 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
     return decision["reason"]
 
 
+def withdrawn_buy(state, order, opening):
+    if order["side"] == "BUY":
+        for version, source in order.get("sources", {}).items():
+            intent = state.get("memberMemory", {}).get(version, {}).get("intent")
+            if not intent or not source.get("weight"):
+                continue
+            code = order["code"]
+            expiry = min(intent["expires"], intent.get("expiries", {}).get(code, intent["expires"]))
+            if opening >= expiry:
+                return "成员信号已到期"
+            if not (intent.get("targets") or {}).get(code):
+                return intent.get("riskExits", {}).get(code) or "成员已撤回买入目标"
+    return None
+
+
 def advance(state, spec, at, bars, *, close_inputs=None):
     """Match existing parents first. New close targets become eligible next session."""
     if state["last"] and at <= state["last"]:
         return []
     book, day, clock = state["book"], at[:10], at[11:16]
     end = datetime.fromisoformat(at)
+    opening_marks = {**state["marks"], **{c: b.open for c, b in bars.items()}}
     for c, b in bars.items():
         if b.actions:
             before = shares(book, c)
@@ -225,71 +253,65 @@ def advance(state, spec, at, bars, *, close_inputs=None):
             owners = state["owners"].get(c, {})
             for k, v in distribute(change, owners).items():
                 owners[k] += v
-            state["orders"] = [o for o in state["orders"] if o["code"] != c]
+            for order in state["orders"]:
+                if order["code"] == c:
+                    order.update(status="已撤销", reason="公司行为改变股数或参考价", updated=at)
+
         state["marks"][c] = b.close
         book["anchors"].setdefault(c, b.close)
     index = CLOCKS.index(clock) + 1
     fills = []
     for order in sorted(state["orders"], key=lambda o: (o["side"] == "BUY", o["code"])):
+        if order.get("status") == "已撤销":
+            continue
         if not ev.adjacent(order["planAt"][:10], day) or index > spec.slots:
+            order.update(status="已到期", reason="已过执行窗口", updated=at)
             continue
         c = order["code"]
-        prior = (
-            state["previous"].get(c)
-            if state["previousAt"]
-            in ((end - INTERVAL).isoformat(), state["planAt"] if index == 1 else None)
-            else None
-        )
+        withdrawn = withdrawn_buy(state, order, (end - INTERVAL).isoformat())
+        if withdrawn:
+            order.update(status="已撤销", reason=withdrawn, updated=at)
+            continue
+        prior = state["previous"].get(c) if state["previousAt"] in (
+            (end - INTERVAL).isoformat(), order["planAt"] if index == 1 else None
+        ) else None
         sent = scheduled_quantity(
-            spec.execution,
-            order["quantity"],
-            order["done"],
-            200 if c.startswith(("688", "689")) else 100,
-            index,
-            spec.slots,
-            prior,
-            spec.policy.participation,
-            order.get("volumeProfile"),
+            order.get("method", spec.execution), order["quantity"], order["done"],
+            200 if c.startswith(("688", "689")) else 100, index, spec.slots,
+            prior, spec.policy.participation, order.get("volumeProfile"),
         )
-        event = fill(
-            book,
-            c,
-            order["side"],
-            sent,
-            bars.get(c),
-            end,
-            spec.policy,
-            None,
-            prior_volume=prior,
-        )
-        if event:
+        if order.get("notBefore") and end - INTERVAL < datetime.fromisoformat(order["notBefore"]):
+            if index == spec.slots:
+                order.update(status="已到期", reason="改量后已无可执行时段", updated=at)
+            continue
+
+        def approve(quantity, price, fee):
+            return check_purchase(book, opening_marks, c, quantity, price, fee, state.get("orderRisk"), spec.policy)
+
+        event = match_child(book, c, order["side"], sent, bars.get(c), end, spec.policy, None, prior_volume=prior,
+                            approve=approve if order["side"] == "BUY" else None)
+        child = dict(at=at, sent=sent, filled=event.get("quantity", 0), price=event.get("price"),
+                     fee=event.get("fee", 0), reason=event.get("reason") or "按本时段行情成交",
+                     action=event["action"])
+        if event["action"] == "成交":
             fills.append(record_fill(state, order, event, at))
+            if child["filled"] < sent:
+                child["action"] = "部分成交"
+                child["reason"] = event.get("riskLimit") or "可成交数量受时段成交量、可用资金或可卖数量限制"
+        child["remaining"] = order["quantity"] - order["done"]
+        order.setdefault("children", []).append(child)
+        if order["done"] == order["quantity"]:
+            status = "已成交"
+        elif index == spec.slots:
+            status = "已到期"
+        else:
+            status = "部分成交" if order["done"] else "待成交"
+        order.update(status=status, reason=child["reason"], updated=at)
     if state["orders"]:
         previous_orders = {o["code"]: o for o in state.get("lastOrders", [])}
-        updates = [
-            dict(
-                o,
-                status=(
-                    "已成交"
-                    if o["done"] == o["quantity"]
-                    else "已到期"
-                    if index >= spec.slots or not ev.adjacent(o["planAt"][:10], day)
-                    else "部分成交"
-                    if o["done"]
-                    else "待成交"
-                ),
-            )
-            for o in state["orders"]
-        ]
-        previous_orders.update({o["code"]: o for o in updates})
+        previous_orders.update({o["code"]: o for o in state["orders"]})
         state["lastOrders"] = list(previous_orders.values())
-    state["orders"] = [
-        o
-        for o in state["orders"]
-        if o["done"] < o["quantity"]
-        and index < spec.slots
-        and ev.adjacent(o["planAt"][:10], day)
-    ]
+    state["orders"] = [o for o in state["orders"] if o["status"] in ("待成交", "部分成交")]
     state["previous"] = {c: b.volume for c, b in bars.items() if not b.estimated}
     state["previousAt"] = state["last"] = at
     if clock == "15:00":

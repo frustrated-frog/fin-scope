@@ -331,3 +331,56 @@ def test_named_industry_cap_constrains_only_that_sector_in_both_allocators(conti
     assert targets["A"]["shares"] <= 500
     assert "电子专项上限" in targets["A"]["reasons"]
     assert targets["B"]["weight"] > 0.28
+
+
+def test_failed_sale_prevents_new_sector_risk_and_keeps_exit_order():
+    from finscope_market_data.paper.managed_engine import advance
+    p = spec()
+    p.policy.industryCap = 0.50
+    state = initial(p)
+    plan = "2026-10-12T15:00:00+08:00"
+    state["book"].update(cash=50000, positions={"A": dict(lots=[["2026-10-09", 5000]], cost=50000)})
+    state.update(marks={"A": 10, "B": 10}, owners={"A": {"1": 5000}}, planAt=plan,
+                 orderRisk=dict(covariance={"A": {"A": .0001, "B": 0}, "B": {"A": 0, "B": .0001}},
+                                tilt={"A": 0, "B": 0}, sectors={"A": "电子", "B": "电子"}))
+    state["orders"] = [dict(code=c, planAt=plan, side=side, done=0, quantity=2000, budgets={"1": 1})
+                       for c, side in [("A", "SELL"), ("B", "BUY")]]
+    def bar(high):
+        return SimpleNamespace(open=10, close=10, low=10, high=high, volume=100000, estimated=False, actions=[])
+    assert not advance(state, p, "2026-10-13T09:35:00+08:00", {"A": bar(10), "B": bar(11)})
+    assert state["orders"][1]["children"][0]["reason"] == "买入将增加超预算的行业权重"
+    fills = advance(state, p, "2026-10-13T09:40:00+08:00", {"A": bar(11), "B": bar(11)})
+    assert [f["side"] for f in fills] == ["SELL", "BUY"]
+
+
+def test_order_journal_keeps_history_and_guards_live_amendments(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from finscope_market_data.paper import portfolio_orders as journal
+    lab = PaperLab(tmp_path / "db", None)
+    sources = [frozen(1), frozen(2)]
+    monkeypatch.setattr(portfolios.desk_replay.walk_forward, "source", lambda *args: None)
+    monkeypatch.setattr(portfolios.desk_replay, "load", lambda _, v: sources[v - 1])
+    now = datetime.fromisoformat("2026-11-02T15:00:00+08:00")
+    pid = portfolios.save(lab, spec(execution="VWAP"), now)["id"]
+    portfolios.backtest(lab, pid)
+    dates = journal.read(lab, pid, journal.OrderQuery(source="history"))["days"]
+    assert len(dates) > 1
+    old = journal.read(lab, pid, journal.OrderQuery(source="history", day=dates[-1]))
+    assert all(sum(c["filled"] for c in o["children"]) == o["done"] for o in old["orders"])
+    assert any(o["done"] and o["sources"] for o in old["orders"])
+    portfolios.control(lab, pid, "start", now)
+    state = portfolios.running(lab)[0][-1]
+    state["orders"] = [dict(code="A", side="BUY", planAt=now.isoformat(), quantity=600, done=100, children=[])]
+    with lab.db() as db:
+        db.execute("UPDATE portfolio_account SET state=? WHERE id=?", (portfolios.encode(state), pid))
+    change = journal.Amendment(planAt=now, code="A", done=100, quantity=600, remaining=200)
+    order = journal.amend(lab, pid, change, now)["orders"][0]
+    assert order["quantityAtApproval"] == 600 and order["quantity"] == 300
+    with pytest.raises(HTTPException) as stale:
+        journal.amend(lab, pid, change, now)
+    assert stale.value.status_code == 409
+    changed = change.model_copy(update={"quantity": 300, "remaining": 0})
+    canceled = journal.amend(lab, pid, changed, now)["orders"][0]
+    assert canceled["status"] == "已撤销" and len(canceled["amendments"]) == 2
+    assert not portfolios.running(lab)[0][-1]["orders"]
+    assert journal.read(lab, pid, journal.OrderQuery(source="history", day=dates[-1])) == old

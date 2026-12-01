@@ -107,7 +107,7 @@ def position_details(book, end):
     return details
 
 
-def execute(book, order, bar, end, *, participation=0.05, extra_slippage=0., liquidity_left=None):
+def execute(book, order, bar, end, *, participation=0.05, extra_slippage=0., liquidity_left=None, approve=None):
     code, side = order["code"], order["side"]
     reason = unfilled_reason(order, bar, end)
     if reason:
@@ -137,8 +137,26 @@ def execute(book, order, bar, end, *, participation=0.05, extra_slippage=0., liq
     fee = money(max(MIN_COMMISSION, gross * COMMISSION_RATE) + (gross * SELL_TAX if side == "SELL" else 0))
     if order.get("maxFeeBps") and fee * 10000 > gross * order["maxFeeBps"]:
         return {**order, "action": "未成交", "reason": "本笔佣金与印花税超过费率上限"}
+    risk_limit = approve(quantity, price, fee) if approve else None
+    if risk_limit:
+        low, high = 0, quantity // lot
+        while low + 1 < high:
+            mid = (low + high) // 2
+            value = money(mid * lot * price)
+            commission = money(max(MIN_COMMISSION, value * COMMISSION_RATE))
+            if approve(mid * lot, price, commission):
+                high = mid
+            else:
+                low = mid
+        if not low:
+            return {**order, "action": "风控暂缓", "reason": risk_limit}
+        quantity = low * lot
+        gross = money(quantity * price)
+        fee = money(max(MIN_COMMISSION, gross * COMMISSION_RATE))
     settle_fill(book, code, side, end.date().isoformat(), quantity, gross, fee)
     event = dict(**order, action="成交", price=price, quantity=quantity, fee=fee, executionOpen=bar.open)
+    if risk_limit:
+        event["riskLimit"] = risk_limit
     if "planAt" in order:
         event["stampTax"] = money(gross * SELL_TAX) if side == "SELL" else 0.
     return event

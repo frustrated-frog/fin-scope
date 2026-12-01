@@ -60,6 +60,26 @@ public class PaperResearchService {
         return withHoldingNames(paper.portfolio(id));
     }
 
+    public JsonNode portfolioOrders(long id, JsonNode query) {
+        return withOrderNames(paper.portfolioOrders(id, query));
+    }
+
+    public JsonNode amendPortfolioOrder(long id, JsonNode change) {
+        return withOrderNames(paper.amendPortfolioOrder(id, change));
+    }
+
+    private JsonNode withOrderNames(JsonNode result) {
+        Set<String> codes = new LinkedHashSet<>();
+        for (JsonNode order : result.path("orders")) {
+            codes.add(order.path("code").asText());
+        }
+        if (!codes.isEmpty()) {
+            ObjectNode names = ((ObjectNode) result).with("stockNames");
+            stockNames.findNames(List.copyOf(codes)).forEach(names::put);
+        }
+        return result;
+    }
+
     public JsonNode portfolioRiskPlan(long id, JsonNode input) {
         ObjectNode plan = (ObjectNode) paper.portfolioRiskPlan(id, input);
         Set<String> codes = new LinkedHashSet<>();

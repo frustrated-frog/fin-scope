@@ -134,3 +134,37 @@ def decide(context, spec):
         equity=nav,
         breaches=breaches(sized, risk["target"], sectors, q),
     )
+
+
+def check_purchase(book, marks, code, quantity, price, fee, model, q):
+    """Approve the executable lot against actual positions after any earlier sells."""
+    from .order_execution import equity, shares
+    from . import portfolio_evaluation as ev
+
+    if not model:
+        return None  # Outstanding parents from before intraday budgets retain their original approval.
+    nav = equity(book, marks)
+    values = {c: shares(book, c) * marks[c] for c in book["positions"]}
+    after_nav = nav - fee + quantity * (marks[code] - price)
+    if min(nav, after_nav) <= 0:
+        return "组合可用权益不足"
+    before = {c: v / nav for c, v in values.items()}
+    values[code] = values.get(code, 0) + quantity * marks[code]
+    after = {c: v / after_nav for c, v in values.items()}
+
+    def limits(weights):
+        estimate = ev.risk(weights, model["covariance"], model["tilt"])
+        sector = model["sectors"][code]
+        return (
+            ("单股权重", weights.get(code, 0), q.stockCap),
+            ("行业权重", sum(w for c, w in weights.items() if model["sectors"].get(c) == sector), q.industry_limit(sector)),
+            ("年化波动", estimate["vol"], q.riskCap),
+            ("动量暴露", abs(estimate["momentum"]) if estimate["momentum"] is not None else None, q.momentumCap),
+        )
+
+    for (_, old, _), (label, value, limit) in zip(limits(before), limits(after)):
+        if value is None:
+            return "缺少实际持仓的" + label + "估计"
+        if value > limit + 1e-8 and (old is None or value > old + 1e-8):
+            return "买入将增加超预算的" + label
+    return None

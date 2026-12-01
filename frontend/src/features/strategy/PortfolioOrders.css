@@ -1,0 +1,82 @@
+.pf-order-grid {
+  display: grid;
+  grid-template-columns: minmax(215px, 25%) minmax(0, 1fr);
+}
+.pf-order-list {
+  border-inline-end: 1px solid var(--ds-line);
+  max-height: 400px;
+  overflow: auto;
+}
+.pf-order-list > button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px 9px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--ds-line);
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.pf-order-list > button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--ds-accent) 12%, transparent);
+  box-shadow: inset 3px 0 var(--ds-accent);
+}
+.pf-order-list span:nth-child(2) {
+  text-align: right;
+}
+.pf-order-list small,
+.pf-order-detail td small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+.pf-order-list progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 3px;
+  accent-color: var(--ds-accent);
+}
+.pf-order-heading,
+.pf-order-numbers {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--ds-line);
+}
+.pf-order-heading {
+  justify-content: space-between;
+  font-size: 13px;
+}
+.pf-order-heading span,
+.pf-order-numbers span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.pf-order-numbers span {
+  flex: 1;
+}
+.pf-order-numbers b {
+  display: block;
+  color: var(--text);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.pf-order-source,
+.pf-order-amend {
+  margin: 7px 12px;
+  font-size: 12px;
+}
+.pf-order-amend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pf-order-amend input {
+  width: 8ch;
+}
+.pf-order-detail td:last-child {
+  white-space: normal;
+}

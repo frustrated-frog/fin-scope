@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../../shared/api/client';
 import { KPIs, Panel } from './DeskStudy';
+import { PortfolioOrders } from './PortfolioOrders';
 import { PortfolioRiskTrial } from './PortfolioRiskTrial';
 import { ExperimentReturnChart } from './ExperimentReturnChart';
 import { methods, pct, yuan, riskModels, type RiskModel, type Method } from './portfolioPlanTypes';
@@ -36,9 +37,9 @@ type Spec = {
 };
 type Saved = { id: number; spec: Spec; lifecycle: string | null; tested: boolean };
 type Trade = { at: string; code: string; side: string; quantity: number; price: number; fee: number };
-type Order = { code: string; side: string; done: number; quantity: number; status?: string };
 type RiskEstimate = { vol: number | null; momentum: number | null; contributions: Record<string, number> };
 type Run = {
+  revision?: number;
   snapshot: {
     at: string | null;
     equity: number;
@@ -47,8 +48,6 @@ type Run = {
     fees: number;
     net: number;
     reason: string;
-    orders: Order[];
-    lastOrders: Order[];
     trades: Trade[];
     sourceFees: Record<string, number>;
     risk?: { day: string; window: number; actual: RiskEstimate; target: RiskEstimate | null } | null;
@@ -156,7 +155,6 @@ function Ledger({
   const stock = (c: string) => detail.stockNames[c] || '名称待补';
   const side = (v: string) => (v === 'BUY' ? '买入' : '卖出');
   const holdings = Object.entries(s.holdings).sort((a, b) => b[1].value - a[1].value || a[0].localeCompare(b[0]));
-  const orders = s.orders.length ? s.orders : s.lastOrders;
   return (
     <>
       <KPIs
@@ -209,34 +207,6 @@ function Ledger({
             </table>
           ) : (
             <p className="ds-note">当前持有现金。</p>
-          )}
-        </Panel>
-        <Panel title={s.orders.length ? '待执行净委托' : '最近一批净委托'}>
-          {orders.length ? (
-            <table>
-              <thead>
-                <tr>
-                  <th>股票</th>
-                  <th>方向</th>
-                  <th>已成交 / 委托</th>
-                  <th>状态</th>
-                </tr>
-              </thead>
-              <tbody>
-                {orders.map((o) => (
-                  <tr key={o.code}>
-                    <th>{stock(o.code)}</th>
-                    <td>{side(o.side)}</td>
-                    <td>
-                      {o.done} / {o.quantity}
-                    </td>
-                    <td>{o.status ?? '待执行'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <p className="ds-note">暂无净委托。</p>
           )}
         </Panel>
         <Panel title="最近成交" aside={<small>按最新在前排列</small>}>
@@ -547,6 +517,8 @@ export function ManagedPortfolio({
       )}
       {run && current && (
         <>
+          <PortfolioOrders key={current.id + '/' + selectedMode} id={current.id} source={selectedMode}
+            revision={run.revision ?? 0} running={!!running} member={member} onChange={() => refresh(x => x + 1)} />
           <PortfolioRiskTrial key={current.id + selectedMode} id={current.id} source={selectedMode}
             days={run.curve.filter(p => p.decisionReady ?? selectedMode === 'history').map(p => p.day)}
             revision={run.curve.length + '/' + run.snapshot.fills}

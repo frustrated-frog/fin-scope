@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from finscope_market_data.models import DataCapability, MinutePriceBar, StockSymbol
-from . import classic_study, classic_universe, learning, managed_portfolio, performance, portfolio_signals
+from . import classic_study, classic_universe, learning, managed_portfolio, performance, portfolio_signals, portfolio_orders
 from .. import financial_statistics
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
 from . import desk_replay, allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
@@ -764,6 +764,17 @@ class PaperLab:
         @router.get("/versions/portfolios/{pid}")
         def managed_read(pid: int):
             return managed_portfolio.read(self, pid)
+
+        @router.post("/versions/portfolios/{pid}/orders")
+        def portfolio_order_journal(pid: int, query: portfolio_orders.OrderQuery):
+            return portfolio_orders.read(self, pid, query)
+
+        @router.post("/versions/portfolios/{pid}/orders/amend")
+        def amend_portfolio_order(pid: int, change: portfolio_orders.Amendment):
+            try:
+                return portfolio_orders.amend(self, pid, change, stamp())
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
 
         @router.post("/versions/portfolios/{pid}/risk-plan")
         def managed_risk_plan(pid: int, query: managed_portfolio.RiskTrial):
