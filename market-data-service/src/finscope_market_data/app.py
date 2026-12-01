@@ -5,6 +5,7 @@ from finscope_market_data.forecast.joint_snapshot import JointSnapshotStore
 import asyncio
 import logging
 from .research_archive import maintain as maintain_research_archive
+from .research_price_coverage import maintain as maintain_research_prices
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from typing import Any, Literal
@@ -234,7 +235,8 @@ def create_app(
                 )
             )
         capture_stop = asyncio.Event()
-        research_task = asyncio.create_task(maintain_research_archive(config.data_dir, capture_stop))
+        research_task = asyncio.create_task(maintain_research_archive(config.data_dir, capture_stop, paper.index_store))
+        price_task = asyncio.create_task(maintain_research_prices(config.data_dir, application.state.router, capture_stop))
         dataset_task = asyncio.create_task(paper.datasets.run(capture_stop))
         coding_task = asyncio.create_task(paper.jobs.run(capture_stop))
         paper_task = asyncio.create_task(paper.run(capture_stop))
@@ -254,7 +256,8 @@ def create_app(
         finally:
             capture_stop.set()
             research_task.cancel()
-            await asyncio.gather(research_task, return_exceptions=True)
+            price_task.cancel()
+            await asyncio.gather(research_task, price_task, return_exceptions=True)
             await dataset_task
             await coding_task
             await paper_task

@@ -139,6 +139,7 @@ class ProviderRouter:
         **kwargs: Any,
     ) -> DataEnvelope[Any]:
         minimum_history_count = int(kwargs.pop("minimum_history_count", 0))
+        require_adjusted = kwargs.pop("require_adjusted", False)
         budget = min(self.request_budget_seconds, {
             DataCapability.QUOTE: 8, DataCapability.CAPITAL_FLOW: 12,
             DataCapability.MINUTE_BARS: 12, DataCapability.PROFILE: 15,
@@ -175,6 +176,8 @@ class ProviderRouter:
                                                      len(candidates) - index)
                     if data is None or data == []:
                         raise ProviderError("EMPTY_DATA", "provider returned no data", True)
+                    if capability is DataCapability.DAILY_BARS and require_adjusted and any(b.adjustment != "QFQ" for b in data):
+                        raise ProviderError("ADJUSTMENT_MISMATCH", "研究补录需要完整的前复权行情", False)
                     if (capability is DataCapability.DAILY_BARS
                             and minimum_history_count > 0 and len(data) < minimum_history_count):
                         raise ProviderError("HISTORY_SHRINK", "provider returned shorter history", False)

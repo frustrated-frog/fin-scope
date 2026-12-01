@@ -92,3 +92,20 @@ def test_published_factor_vintage_and_rf_adjustment(tmp_path):
     q = Query(start=row["day"],end=row["day"])
     assert factor_library.series(tmp_path,panel,q,.001)[0]["values"]["market"] == pytest.approx(.009)
     assert factor_library.read(tmp_path,q.start,q.end)[row["day"]]["values"]["market"] == .01
+
+
+def test_coverage_queue_includes_former_members_and_skips_attempted(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from finscope_market_data.research_archive import DB_NAME, SCHEMA
+    from finscope_market_data.research_price_coverage import gaps
+    with closing(sqlite3.connect(tmp_path/DB_NAME)) as db, db:
+        db.executescript(SCHEMA)
+        for d,c in [("2026-11-23","600001"),("2026-11-27","000001")]:
+            db.execute("INSERT INTO valuation VALUES(?,?,?,1,1,1)",(d,c,c))
+    store = SimpleNamespace(daily_bar_symbols=lambda: [])
+    today = date(2026,11,27)
+    assert gaps(tmp_path,store,today,today,2) == ["000001","600001"]
+    with closing(sqlite3.connect(tmp_path/DB_NAME)) as db, db:
+        db.execute("INSERT INTO price_backfill VALUES('000001',?)",(str(today),))
+    assert gaps(tmp_path,store,today,today,2) == ["600001"]

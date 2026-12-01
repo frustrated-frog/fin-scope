@@ -87,7 +87,7 @@ async def sync(root, start, end):
     return failures
 
 
-async def maintain(root, stop):
+async def maintain(root, stop, store=None):
     delay = 60
     while not stop.is_set():
         try:
@@ -98,7 +98,11 @@ async def maintain(root, stop):
         now = datetime.now(ZONE)
         end = now.date() if now.hour >= 18 else now.date() - timedelta(days=1)
         try:
-            failures = await sync(root, end - timedelta(days=91), end)
+            first = end - timedelta(days=183)
+            failures = await sync(root, first, end)
+            if store is not None and not stop.is_set():
+                from .factor_library import refresh
+                await asyncio.to_thread(refresh, root, store, first, end, now)
             delay = 3600 if failures else 3 * 3600
         except (OSError, RuntimeError, sqlite3.Error, ValueError) as exc:
             LOG.warning("Research history import interrupted: %s", str(exc)[:140])
