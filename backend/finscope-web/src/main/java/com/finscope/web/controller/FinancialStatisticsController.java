@@ -7,6 +7,8 @@ import com.finscope.domain.quant.statistics.FinancialStatisticsInput;
 import com.finscope.domain.quant.statistics.PortfolioAllocationInput;
 import com.finscope.service.quant.statistics.PortfolioAllocationService;
 import com.finscope.service.quant.statistics.FinancialStatisticsService;
+import com.finscope.service.quant.statistics.FinancialResearchTeachingService;
+import org.springframework.web.bind.annotation.PathVariable;
 import com.finscope.web.response.ApiResponses;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -30,6 +32,14 @@ public class FinancialStatisticsController {
     @PostMapping("/api/quant/financial-research")
     public ApiResponse<JsonNode> research(@RequestBody FinancialPanelInput input) {
         return ApiResponses.success(statistics.research(input));
+    }
+
+    @Resource
+    private FinancialResearchTeachingService teaching;
+
+    @PostMapping("/api/quant/financial-research/{id}/explanations/{view}")
+    public ApiResponse<JsonNode> explain(@PathVariable String id, @PathVariable String view) {
+        return ApiResponses.success(teaching.explain(id, view));
     }
 
     @PostMapping("/api/quant/financial-statistics")

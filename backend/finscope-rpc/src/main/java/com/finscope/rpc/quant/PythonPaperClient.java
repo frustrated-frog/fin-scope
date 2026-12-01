@@ -241,9 +241,15 @@ public class PythonPaperClient {
     private JsonNode call(String suffix, JsonNode payload) {
         URI uri = URI.create(baseUrl + "/v1/paper/versions" + suffix);
         try {
-            FinanceHttpResponse response = payload == null
-                    ? http.get("PYTHON_PAPER", uri, Map.of(), 8 * 1024 * 1024, timeoutMs)
-                    : http.postJson("PYTHON_PAPER", uri, payload.toString(), Map.of(), timeoutMs);
+            FinanceHttpResponse response;
+            if (payload == null) {
+                response = http.get("PYTHON_PAPER", uri, Map.of(), 8 * 1024 * 1024, timeoutMs);
+            } else if ("/financial-research".equals(suffix)) {
+                response = http.postJson("PYTHON_PAPER", uri, payload.toString(), Map.of(),
+                        Math.max(timeoutMs, 120_000), 16 * 1024 * 1024);
+            } else {
+                response = http.postJson("PYTHON_PAPER", uri, payload.toString(), Map.of(), timeoutMs);
+            }
             JsonNode result = json.readTree(response.getBody());
             if (response.getStatus() == 422 || response.getStatus() == 404 || response.getStatus() == 409) {
                 throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID,

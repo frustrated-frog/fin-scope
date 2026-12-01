@@ -162,3 +162,34 @@
   padding: 14px;
   border-left: 2px solid var(--ds-accent);
 }
+.fr-table-tools,
+.fr-vintage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  color: var(--muted);
+}
+.fr-table-tools input {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--ds-line);
+  border-radius: 4px;
+  padding: 5px 9px;
+}
+.fr-vintage {
+  border-top: 1px solid var(--ds-line);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.fr-vintage strong {
+  color: var(--ds-accent);
+}
+.fr-explanation {
+  margin: 12px 14px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+.fr-explanation p {
+  margin: 6px 0;
+}

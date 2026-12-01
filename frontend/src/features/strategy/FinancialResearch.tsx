@@ -2,9 +2,16 @@ import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import { KPIs, Panel, Table } from './DeskStudy';
 import { TerminalSeries } from './TerminalSeries';
+import { FinancialCrossSection, type CrossSection } from './FinancialCrossSection';
+import { HorizonComparison, ResearchExplanation, type HorizonStudy } from './FinancialStudyDetails';
 import './FinancialResearch.css';
 
 const features = {
+  pe: '市盈率 TTM',
+  pb: '市净率 MRQ',
+  cap: '总市值',
+  roe: '加权 ROE',
+  revenue: '营收同比',
   return_1: '日涨跌',
   momentum_5: '5 日动量',
   relative_momentum_20: '20 日动量',
@@ -14,7 +21,7 @@ const features = {
   amount_ratio_20: '成交额比',
 };
 const indices = { 'SH:000300': '沪深300', 'SH:000001': '上证指数', 'SZ:399006': '创业板指' };
-const events = { LIMIT_UP: '涨停', BROKEN_LIMIT: '开板' };
+const events = { LIMIT_UP: '涨停', BROKEN_LIMIT: '开板', EARNINGS: '财报公告' };
 const pct = (x: number | null | undefined) => (x == null ? '—' : (x * 100).toFixed(2) + '%');
 const count = (n: number) => n.toLocaleString('zh-CN');
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
@@ -29,6 +36,11 @@ export function initialPanelQuery(end = today()) {
     end,
     poolDay: '',
     market: 'ALL',
+    universe: 'DISCOVERY',
+    ranking: 'POOL',
+    horizon: 1,
+    earnings: 'ALL',
+    snapshotDay: null as string | null,
     benchmark: 'SH:000300' as keyof typeof indices,
     feature: 'relative_momentum_20' as keyof typeof features,
     window: 10,
@@ -52,8 +64,14 @@ interface EventItem {
   code: string;
   ar: number[];
   car: number;
+  notice?: string;
+  period?: string;
+  profit?: number | null;
 }
 interface Result {
+  explanationId?: string;
+  crossSection?: CrossSection;
+  factorStudy?: HorizonStudy;
   days: number;
   stocks: number;
   eligible: number;
@@ -219,7 +237,7 @@ function SampleStatistics({
         </Panel>
         <Panel title="按因子分组的后续收益" aside={<small>{features[query.feature]}</small>}>
           <Table
-            columns={['开盘前排名', '日内超额', '样本数', '交易日']}
+            columns={['开盘前排名', query.horizon + ' 日超额', '样本数', '交易日']}
             rows={result.groups.map((g, i) => [
               ['低值组', '中间组', '高值组'][i],
               <strong>{pct(g.mean)}</strong>,
@@ -228,10 +246,14 @@ function SampleStatistics({
             ])}
           />
           <p className="ds-note">
-            按开盘前可用的因子值分三组。同值同组，各组先对股票等权，再对交易日等权。收益从当日开盘计至收盘，减去同期指数收益。
+            按开盘前可用的因子值分三组。同值同组，各组先对股票等权，再对交易日等权。从信号日开盘持有至第{' '}
+            {query.horizon} 个交易日收盘，减去同期指数收益。
           </p>
         </Panel>
       </div>
+      {result.factorStudy && (
+        <HorizonComparison study={result.factorStudy} horizon={query.horizon} ranking={query.ranking} />
+      )}
     </>
   );
 }
@@ -249,7 +271,7 @@ function EventAnalysis({ result, query }: { result: Result; query: ResearchQuery
     <>
       <KPIs
         items={[
-          ['事件归档日', covered.length + ' 天'],
+          [query.event === 'EARNINGS' ? '有公告的反应日' : '事件归档日', covered.length + ' 天'],
           ['池内事件', count(eligible)],
           ['完整窗口', count(observations.length)],
           ['事件日平均异常收益', pct(curve[query.radius]?.aar)],
@@ -291,11 +313,20 @@ function EventAnalysis({ result, query }: { result: Result; query: ResearchQuery
             ]}
           />
           <p className="ds-note">
-            T0 为事件发生日。AR 等于个股收盘收益减同期基准收益，CAR 为窗口内 AR
-            之和。平均曲线在每个时点使用同一批完整事件。
+            {query.event === 'EARNINGS'
+              ? '数据源只提供公告日期，T0 统一取公告后的首个交易日。增长与下降按当时已披露的归母净利润同比分类。'
+              : 'T0 为事件发生日。'}
+            AR 等于个股收盘收益减同期基准收益，CAR 为窗口内 AR 之和。平均曲线在每个时点使用同一批完整事件。
           </p>
         </Panel>
-        <Panel title="事件样本覆盖" aside={<small>区间内已归档 {covered.length} 天</small>}>
+        <Panel
+          title="事件样本覆盖"
+          aside={
+            <small>
+              {covered.length} 个{query.event === 'EARNINGS' ? '公告反应日' : '归档日'}
+            </small>
+          }
+        >
           <div className="fr-coverage">
             <strong>{eligible ? pct(observations.length / eligible) : '—'}</strong>
             <span>池内事件具有完整行情窗口</span>
@@ -315,7 +346,13 @@ function EventAnalysis({ result, query }: { result: Result; query: ResearchQuery
       </div>
       <Panel title="事件明细" aside={<small>最近在前 · 点击股票查看单次事件</small>}>
         <Table
-          columns={['事件日', '股票', '事件类型', '事件日 AR', '窗口 CAR']}
+          columns={[
+            query.event === 'EARNINGS' ? '首个反应日' : '事件日',
+            '股票',
+            ...(query.event === 'EARNINGS' ? ['报告期', '公告日', '归母净利润同比'] : ['事件类型']),
+            '事件日 AR',
+            '窗口 CAR',
+          ]}
           rows={dates.slice(page * size, (page + 1) * size).map((e) => [
             e.day,
             <button
@@ -327,7 +364,7 @@ function EventAnalysis({ result, query }: { result: Result; query: ResearchQuery
             >
               {e.name ?? '名称缺失'} ↗
             </button>,
-            events[query.event],
+            ...(query.event === 'EARNINGS' ? [e.period, e.notice, pct(e.profit)] : [events[query.event]]),
             pct(e.ar[query.radius]),
             pct(e.car),
           ])}
@@ -359,8 +396,9 @@ export function FinancialResearch({
   openDay: (day: string) => void;
 }) {
   const [draft, edit] = useState(query);
-  const [tab, show] = useState<'样本统计' | '事件研究'>('样本统计');
-  const [result, save] = useState<Result>();
+  const [tab, show] = useState<'样本统计' | '历史截面' | '事件研究'>('样本统计');
+  const [loaded, save] = useState<{ query: ResearchQuery; data: Result }>();
+  const result = loaded?.query === query ? loaded.data : undefined;
   const [error, fail] = useState('');
   const [attempt, retry] = useState(0);
   useEffect(() => {
@@ -374,7 +412,7 @@ export function FinancialResearch({
     })
       .then((value) => {
         if (!ctrl.signal.aborted) {
-          save(value);
+          save({ query, data: value });
         }
       })
       .catch((e) => {
@@ -397,12 +435,13 @@ export function FinancialResearch({
         <div>
           <h3>股票池与事件研究</h3>
           <small>
+            {query.universe === 'VALUATION' ? '沪深历史估值池' : '股票发现候选池'} ·{' '}
             {query.poolDay ? query.poolDay + ' 固定归档池' : '按历史发布时间滚动选取成分'} · {query.start} 至{' '}
             {query.end} · {indices[query.benchmark]}
           </small>
         </div>
         <nav className="fr-switch" aria-label="研究方法">
-          {(['样本统计', '事件研究'] as const).map((t) => (
+          {(['样本统计', '历史截面', '事件研究'] as const).map((t) => (
             <button key={t} type="button" aria-pressed={t === tab} onClick={() => show(t)}>
               {t}
             </button>
@@ -413,9 +452,26 @@ export function FinancialResearch({
         className="fr-controls"
         onSubmit={(e) => {
           e.preventDefault();
-          apply({ ...draft });
+          const next = {
+            ...draft,
+            snapshotDay:
+              draft.snapshotDay && draft.snapshotDay >= draft.start && draft.snapshotDay <= draft.end
+                ? draft.snapshotDay
+                : null,
+          };
+          edit(next);
+          apply(next);
         }}
       >
+        <label>
+          样本来源
+          <select
+            value={draft.universe}
+            onChange={(e) => edit((prev) => ({ ...prev, universe: e.target.value, poolDay: '' }))}
+          >
+            <Options items={{ DISCOVERY: '股票发现候选池', VALUATION: '沪深历史估值池' }} />
+          </select>
+        </label>
         <label>
           股票池
           <select
@@ -492,6 +548,22 @@ export function FinancialResearch({
               </select>
             </label>
             <label>
+              排名范围
+              <select value={draft.ranking} onChange={(e) => change('ranking', e.target.value)}>
+                <Options items={{ POOL: '全池排名', INDUSTRY: '行业内排名' }} />
+              </select>
+            </label>
+            <label>
+              持有期
+              <select value={draft.horizon} onChange={(e) => change('horizon', Number(e.target.value))}>
+                {[1, 5, 20].map((n) => (
+                  <option key={n} value={n}>
+                    {n} 个交易日
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
               波动窗口
               <select value={draft.window} onChange={(e) => change('window', Number(e.target.value))}>
                 {[5, 10, 20].map((n) => (
@@ -502,6 +574,17 @@ export function FinancialResearch({
               </select>
             </label>
           </>
+        ) : tab === '历史截面' ? (
+          <label>
+            截面日期
+            <input
+              type="date"
+              min={draft.start}
+              max={draft.end}
+              value={draft.snapshotDay ?? draft.end}
+              onChange={(e) => change('snapshotDay', e.target.value || null)}
+            />
+          </label>
         ) : (
           <>
             <label>
@@ -513,6 +596,16 @@ export function FinancialResearch({
                 <Options items={events} />
               </select>
             </label>
+            {draft.event === 'EARNINGS' && (
+              <label>
+                业绩分组
+                <select value={draft.earnings} onChange={(e) => change('earnings', e.target.value)}>
+                  <Options
+                    items={{ ALL: '全部公告', GROWTH: '归母净利润同比增长', DECLINE: '归母净利润同比下降' }}
+                  />
+                </select>
+              </label>
+            )}
             <label>
               事件窗口
               <select value={draft.radius} onChange={(e) => change('radius', Number(e.target.value))}>
@@ -545,9 +638,32 @@ export function FinancialResearch({
             </p>
           )}
           {tab === '样本统计' ? (
-            <SampleStatistics result={result} query={query} openDay={openDay} />
+            <SampleStatistics
+              result={result}
+              query={query}
+              openDay={(day) => {
+                if (query.universe === 'DISCOVERY') {
+                  openDay(day);
+                  return;
+                }
+                const next = { ...query, start: day < query.start ? day : query.start, snapshotDay: day };
+                edit(next);
+                apply(next);
+                show('历史截面');
+              }}
+            />
+          ) : tab === '历史截面' ? (
+            result.crossSection && <FinancialCrossSection data={result.crossSection} />
           ) : (
             <EventAnalysis result={result} query={query} />
+          )}
+          {result.explanationId && (
+            <ResearchExplanation
+              key={result.explanationId + tab}
+              id={result.explanationId}
+              view={tab === '样本统计' ? 'sample' : tab === '事件研究' ? 'event' : 'snapshot'}
+              refresh={() => retry(attempt + 1)}
+            />
           )}
         </>
       )}

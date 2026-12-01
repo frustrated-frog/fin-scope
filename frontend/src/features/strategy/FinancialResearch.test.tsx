@@ -57,3 +57,38 @@ test('uses the submitted sample across methods and opens a single event without 
     }),
   );
 });
+
+test('shows missing financials last when sorting and identifies the selected release vintage', async () => {
+  const { FinancialCrossSection } = await import('./FinancialCrossSection');
+  const row = {
+    code: '600001',
+    name: '甲公司',
+    industry: '设备',
+    values: { cap: 3e8, pe: 25, pb: 3, roe: 0.12, revenue: null },
+    momentum: null,
+    technicalDay: null,
+    period: '2026-09-30',
+    notice: '2026-10-27',
+    revision: '2026-11-04',
+  };
+  render(
+    <FinancialCrossSection
+      data={{
+        day: '2026-11-30',
+        sourceDay: '2026-11-30',
+        fields: [{ key: 'pe', label: '市盈率 TTM', count: 1 }],
+        rows: [{ ...row, code: '000001', name: '乙公司', values: { ...row.values, pe: null } }, row],
+      }}
+    />,
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '市盈率 TTM' }));
+  await user.click(screen.getByRole('button', { name: '市盈率 TTM ↓' }));
+  const items = screen.getAllByRole('row');
+  expect(items[1]).toHaveTextContent('甲公司');
+  expect(items[2]).toHaveTextContent('乙公司');
+  await user.click(screen.getByRole('button', { name: '甲公司 ↗' }));
+  expect(screen.getByText('版本可用日 2026-11-04')).toBeInTheDocument();
+  await user.type(screen.getByLabelText('筛选截面股票'), '乙');
+  expect(screen.queryByRole('button', { name: '甲公司 ↗' })).toBeNull();
+});

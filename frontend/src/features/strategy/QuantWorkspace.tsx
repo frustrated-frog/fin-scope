@@ -538,7 +538,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
         </nav>}
     </div>}
     {pane === 'dailyMatrix' && <DailyMatrix market={panelQuery.market} onMarket={market => setPanelQuery(prev => ({ ...prev, market }))} initialDay={matrixDay} onDay={setMatrixDay} openResearch={day => {
-      setPanelQuery(prev => ({ ...prev, end: day, start: prev.start < day ? prev.start : initialPanelQuery(day).start, poolDay: '' }));
+      setPanelQuery(prev => ({ ...prev, end: day, start: prev.start < day ? prev.start : initialPanelQuery(day).start, poolDay: '', snapshotDay: null }));
       setPane('researchPanel');
     }} openStock={code => {setSymbol(code); setPane('instrument');}}/>}
     {pane === 'instrument' && <StockTerminal context={marketContext} versions={paperCatalog.rows} initial={symbol} onSymbol={setSymbol} forecast={code=>{setForecastCode(code);setPane('forecast');}} experiment={showPaperVersion}/>}

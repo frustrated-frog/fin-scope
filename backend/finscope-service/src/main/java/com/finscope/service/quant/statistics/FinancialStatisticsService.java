@@ -30,6 +30,9 @@ public class FinancialStatisticsService {
     @Resource
     private ObjectMapper json;
 
+    @Resource
+    private FinancialResearchTeachingService teaching;
+
     public JsonNode research(FinancialPanelInput input) {
         if (input.start() == null || input.end() == null || input.end().isBefore(input.start())
                 || input.end().isAfter(input.start().plusDays(366))
@@ -43,7 +46,16 @@ public class FinancialStatisticsService {
         if (input.poolDay() != null) {
             request.put("poolDay", input.poolDay().toString());
         }
-        return paper.financialResearch(request);
+        if (input.snapshotDay() != null) {
+            request.put("snapshotDay", input.snapshotDay().toString());
+        }
+        request.put("universe", input.universe() == null ? "DISCOVERY" : input.universe());
+        request.put("ranking", input.ranking() == null ? "POOL" : input.ranking());
+        request.put("horizon", input.horizon() == null ? 1 : input.horizon());
+        request.put("earnings", input.earnings() == null ? "ALL" : input.earnings());
+        ObjectNode result = (ObjectNode) paper.financialResearch(request);
+        result.put("explanationId", teaching.remember(request, result));
+        return result;
     }
 
     public ObjectNode analyze(FinancialStatisticsInput input) {
