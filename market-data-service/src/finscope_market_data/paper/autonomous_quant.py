@@ -14,7 +14,7 @@ from .classic_recipe import Recipe
 from .engine import ENGINE, new_book
 from .portfolio_math import aligned_covariance, optimized_weights
 
-Tool = Literal["ALLOCATION", "CORRELATION", "EXECUTION", "CAPACITY"]
+Tool = Literal["ALLOCATION", "CORRELATION", "EXECUTION", "CAPACITY", "PORTFOLIO"]
 METHODS = ("EQUAL", "INVERSE_VOL", "RISK_PARITY")
 
 
@@ -36,6 +36,7 @@ def nominations(decisions):
 
 def catalog(lab):
     found = {}
+    portfolio_groups = {}
     with lab.db() as db:
         rows = db.execute("""SELECT id,json_extract(spec,'$.rule.name') name,json_extract(spec,'$.rule.recipe') recipe,
              json_extract(history,'$.classicSnapshots') snapshots,json_extract(history,'$.universeTimeline') timeline,
@@ -63,6 +64,13 @@ def catalog(lab):
                 key = fingerprint("CAPACITY_V1", base, r["fingerprint"])
                 found[key] = dict(tool="CAPACITY", source=key, version=r["id"], first=r["first"], last=r["last"],
                                   observations=r["days"], title=r["name"]+" · 投资本金与流动性")
+                portfolio_groups.setdefault(fingerprint(base), {}).setdefault(r["fingerprint"], (r["id"], key, r["name"]))
+        for group in portfolio_groups.values():
+            candidates = sorted(group.values())
+            for left, right in zip(candidates, candidates[1:]):
+                key = fingerprint("PORTFOLIO_V1", left[1], right[1])
+                found[key] = dict(found[left[1]], tool="PORTFOLIO", source=key, second=right[0],
+                                  title=left[2]+" / "+right[2]+" · 组合配置比较")
         accounts = db.execute("""SELECT p.id,substr(p.at,1,10) day,max(p.at) last,count(*) n
             FROM paper_point p WHERE substr(p.at,12,5)<='15:00' GROUP BY p.id,substr(p.at,1,10)
             HAVING substr(max(p.at),12,5)='15:00' ORDER BY day DESC,p.id LIMIT 30""")
@@ -235,6 +243,16 @@ def execute(lab, plan):
                        design="按选定交易日汇总逐笔模拟成交与账户权益。信号、未成交和成交分别计数。",
                        limitation="同一委托可能跨时点等待或重新发出。各类事件的数量不等同于独立订单的成交概率。")
         codes = {row["code"] for row in metrics["events"]}
+    elif plan.tool == "PORTFOLIO":
+        from .desk_replay import StudyQuery, analyze
+        query = StudyQuery(mode="portfolio", version=version, second=selected["second"])
+        report = analyze(lab, query)["result"]
+        metrics = dict(day=report["day"], methods=report["methods"], equity=report["equity"],
+                       capital=report["capital"], before=report["before"]["vol"], settings=query.model_dump(),
+                       formula="组合方差 = wᵀΣw；双向换手 = 各股调整金额绝对值之和 / 调整前权益",
+                       design="两套冻结策略共用本金和收盘时点，对四种配置按相同风险预算、整手、T+1 与流动性条件计算。",
+                       limitation="波动是历史协方差的估计。收盘价调整与费用为情景测算，不能视作实际成交。")
+        codes = set()
     elif plan.tool=="CAPACITY":
         from .desk_replay import StudyQuery, analyze
         study = analyze(lab, StudyQuery(mode="capacity",version=version))

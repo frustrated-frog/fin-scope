@@ -81,6 +81,12 @@ public class PaperResearchService {
             sample.set("choice", result.path("choice"));
             sample.set("alternatives", result.path("alternatives"));
             sample.set("historicalLookback", result.path("window"));
+        } else if (result.has("methods")) {
+            sample.set("alternatives", result.path("methods"));
+            sample.set("at", result.path("at"));
+            sample.set("sleeves", result.path("capital"));
+            sample.set("before", result.path("before"));
+            sample.set("nettedShares", result.path("offset"));
         } else if (result.has("sleeves")) {
             sample.set("sleeves", result.path("sleeves"));
             sample.set("netReturn", result.path("net"));
@@ -92,7 +98,25 @@ public class PaperResearchService {
         String prompt = "根据这份冻结行情的历史情景计算，用中文解释一个投资原理。引用输入中的金额或比例及其中的具体比较；"
                 + "将小数收益换为百分数，个股使用 stockNames 中的中文名称。区分历史情景与账户实际交易。返回 JSON，lesson 为金融原理与本次计算，"
                 + "hypothesis 为可以通过修改界面参数研究的问题，criterion 为比较结果时应该看哪个指标。";
-        ObjectNode answer = lessonFields(prompt, sample, List.of("lesson", "hypothesis", "criterion"), 2100);
+        List<String> fields = List.of("lesson", "hypothesis", "criterion");
+        if (result.has("methods")) {
+            fields = List.of("lesson", "hypothesis", "criterion", "method");
+            prompt += "对比配置的预计波动、换手与费用。method 取一个没有 blocked 和 breaches 的方案代号，或 HOLD（维持持仓），解释取舍。";
+        }
+        ObjectNode answer = lessonFields(prompt, sample, fields, 2100);
+        if (result.has("methods") && !"HOLD".equals(answer.path("method").asText())) {
+            boolean eligible = false;
+            for (JsonNode method : result.path("methods")) {
+                if (method.path("method").equals(answer.path("method")) && method.path("blocked").isNull()
+                        && method.path("breaches").isEmpty()) {
+                    eligible = true;
+                    break;
+                }
+            }
+            if (!eligible) {
+                throw new BusinessException(ErrorCode.LLM_SERVICE_ERROR, "助教所选配置不符合当前约束，请重新比较");
+            }
+        }
         return answer.put("model", llm.model());
     }
 

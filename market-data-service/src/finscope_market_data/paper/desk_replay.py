@@ -20,7 +20,7 @@ from .investment_budget import target_shares
 
 class StudyQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    mode: Literal["capacity", "execution", "master", "market", "allocation", "style"]
+    mode: Literal["capacity", "execution", "master", "market", "allocation", "style", "portfolio"]
     version: int = Field(gt=0)
     second: int | None = Field(default=None, gt=0)
     capital: float = Field(default=10000, ge=1000, le=100_000_000)
@@ -31,6 +31,14 @@ class StudyQuery(BaseModel):
     aversion: float = Field(default=3, ge=0, le=20)
     costs: float = Field(default=1, ge=0.25, le=4)
     parent: int = Field(default=0, ge=0)
+    method: Literal["STRATEGY", "EQUAL", "RISK_PARITY", "MIN_VARIANCE"] = "STRATEGY"
+    benchmark: Literal["POOL", "FIRST"] = "POOL"
+    fraction: Literal[0, 0.5, 1] = 1
+    stockCap: float = Field(default=0.35, gt=0, le=1)
+    industryCap: float = Field(default=0.55, gt=0, le=1)
+    riskCap: float = Field(default=0.35, gt=0, le=2)
+    momentumCap: float = Field(default=1, gt=0, le=5)
+    riskDays: int = Field(default=10, ge=5, le=60)
     compareDate: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
@@ -119,7 +127,7 @@ def fill(
     return result if result["action"] == "成交" else None
 
 
-def replay(sources, budgets, query, *, book_at=None):
+def replay(sources, budgets, query, *, book_at=None, sleeves_at=None):
     # Each sleeve owns its actual lots and cash. All sleeves consume the same per-bar liquidity.
     sleeves = []
     for source, budget in zip(sources, budgets):
@@ -135,6 +143,7 @@ def replay(sources, budgets, query, *, book_at=None):
                 plans=plans,
                 decisions=decisions,
                 pending={},
+                weights={},
                 start=budget,
                 slip=0.0,
                 requested=defaultdict(int),
@@ -205,9 +214,11 @@ def replay(sources, budgets, query, *, book_at=None):
                 if weights is None:
                     weights = {c: leg["weight"] for c, leg in plan["legs"].items()}
                     affected = set(weights)
+                    sleeve["weights"].update(weights)
                 else:
                     affected = set(weights) | set(book["positions"])
                     pending.clear()
+                    sleeve["weights"] = dict(weights)
                 nav = equity(book, marks)
                 for c in affected:
                     pending.pop(c, None)
@@ -228,6 +239,8 @@ def replay(sources, budgets, query, *, book_at=None):
                             available=end + timedelta(seconds=3),
                             expires=plan.get("expires", at[:10] + "T15:00:00+08:00"),
                         )
+        if at == sleeves_at:
+            return sleeves, marks
         if at == book_at:
             book = sleeves[0]["book"]
             book.update(equity=equity(book, marks), marks=marks)
@@ -481,7 +494,19 @@ def analyze(lab, query):
         first=src["history"]["firstDay"],
         last=src["history"]["lastDay"],
     )
-    if query.mode == "execution":
+    if query.mode == "portfolio":
+        from .portfolio_plan import analyze as plan
+
+        sources = [src]
+        if query.second is not None:
+            if query.second == query.version:
+                raise ValueError("请选择不同的策略版本")
+            sources.append(load(lab, query.second))
+        result = plan(sources, query, lab.path)
+        codes.update(result["pool"])
+        codes.update(r["code"] for r in result["stocks"])
+        meta.update(first=result["dates"][0], last=result["day"])
+    elif query.mode == "execution":
         result = execution(src, query)
     elif query.mode == "style":
         from .desk_style_risk import analyze as style_risk
