@@ -52,3 +52,17 @@ def test_capital_policy_respects_cycle_capacity_and_conserves_units(method):
     assert not event["updated"] and sum(event["risk"]) == pytest.approx(1)
     assert sum(event["stockRisk"]) == pytest.approx(1)
     assert sum(row["flow"] for row in state["sleeves"].values()) == pytest.approx(100000)
+
+
+@pytest.mark.parametrize("objective", ["MIN_VARIANCE","MAX_SHARPE","MAX_UTILITY","ROBUST_UTILITY","TWO_PERIOD"])
+def test_saved_mandate_solves_with_dated_returns_and_selected_covariance(objective):
+    from finscope_market_data.paper.investment_mandate import optimize
+    q = spec(investment=dict(objective=objective, costs="IMPACT")).model_copy()
+    ctx = dict(raw={"A":.3,"B":.25}, forecast=dict(annual={"A":.05,"B":.12}, samples=40),
+               covariance={"A":{"A":.0001,"B":0.},"B":{"A":0.,"B":.0004}},
+               sectors={"A":"X","B":"Y"}, tilt={"A":.3,"B":-.3}, equity=100000,
+               rows={k:dict(price=10,dailyVolume=1000000) for k in "AB"})
+    weights, stages = optimize(ctx, q, ctx["raw"], {"A":.2,"B":.2})
+    assert max(weights.values()) <= q.policy.stockCap+1e-7
+    assert sum(weights.values()) == pytest.approx(.55)
+    assert len(stages) == (2 if objective == "TWO_PERIOD" else 1)

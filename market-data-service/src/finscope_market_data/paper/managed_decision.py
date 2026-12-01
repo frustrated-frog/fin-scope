@@ -7,7 +7,7 @@ from ..portfolio_allocation import (
     AllocationUnavailable,
     rebalance_weights,
 )
-from . import portfolio_factor_model as factors
+from . import portfolio_factor_model as factors, investment_mandate
 from .engine import money
 from .portfolio_plan import bounded_weights, size_plan
 
@@ -57,7 +57,14 @@ def decide(context, spec):
     )
     weights, error = bounded_weights(raw, q.method, cov, tilt, sectors, q, reasons)
     hold = False
-    if spec.continuous and raw and not error:
+    if spec.investment and not error:
+        try:
+            weights, stages = investment_mandate.optimize(context, spec, weights, actual)
+            risk.update(forecast=context.get("forecast"), objective=spec.investment.objective, stages=stages,
+                        costModel=spec.investment.costs, actualBreaches=breaches(actual, actual_risk, sectors, q))
+        except AllocationUnavailable as exc:
+            error = str(exc)
+    elif spec.continuous and raw and not error:
         chosen = sorted(raw)
         policy = AllocationPolicy(
             cash=max(0, 1 - sum(weights.values())),

@@ -86,11 +86,11 @@ def black_litterman(cov, prior, keys, policy):
     return prior + cov @ p.T @ step
 
 
-def estimates(matrix, factors, keys, reference, risk_free, policy, market_weights=None):
+def estimates(matrix, factors, keys, reference, risk_free, policy, market_weights=None, *, daily_cov=None):
     y = np.asarray(matrix)
     n = len(y)
     mu = y.mean(axis=0) * TRADING_YEAR
-    sample = np.cov(y.T, ddof=1)
+    sample = np.atleast_2d(np.cov(y.T, ddof=1))
     deviations = mu - mu.mean()
     # Expected squared noise of cross-sectionally demeaned sample means, in annual units.
     noise = max(0., np.trace(sample) - len(keys)*sample.mean()) * TRADING_YEAR**2 / n
@@ -116,7 +116,7 @@ def estimates(matrix, factors, keys, reference, risk_free, policy, market_weight
         results["BLACK_LITTERMAN"] = dict(reason="缺少共同收盘日的市值，或参考组合全部为现金；请选择有权重的先验。")
     else:
         weights = weights/np.sum(weights)
-        cov = sample * TRADING_YEAR
+        cov = (sample if daily_cov is None else daily_cov) * TRADING_YEAR
         prior = risk_free + policy.aversion * cov @ weights
         try:
             posterior = black_litterman(cov, prior, keys, policy)

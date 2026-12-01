@@ -222,6 +222,8 @@ def list_saved(lab):
 
 def save(lab, spec, now):
     data = spec.model_dump()
+    if spec.investment is None:
+        data.pop("investment")
     if spec.capitalPolicy is None:
         data.pop("capitalPolicy")
     if not spec.policy.industryCaps:

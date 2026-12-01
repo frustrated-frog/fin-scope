@@ -13,7 +13,7 @@ from .actions import apply_entitlements
 from .desk_replay import StudyQuery
 from .order_execution import Algorithm, equity, match_child, scheduled_quantity, shares, volume_profile
 from .engine import INTERVAL, money, new_book, sellable_shares
-from . import strategy_ledger as sleeves, strategy_capital
+from . import strategy_ledger as sleeves, strategy_capital, investment_mandate
 from . import portfolio_factor_model as factors
 from .managed_decision import check_purchase, decide
 
@@ -28,6 +28,7 @@ class PortfolioSpec(BaseModel):
     policy: StudyQuery
     execution: Algorithm = "Immediate"
     slots: int = Field(default=6, ge=1, le=48)
+    investment: investment_mandate.InvestmentMandate | None = None
     capitalPolicy: strategy_capital.CapitalMandate | None = None
     continuous: bool = False
     riskAversion: float = Field(default=1, ge=0, le=20)
@@ -196,12 +197,20 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
         tilt={c: tilt[c] for c in codes if c in tilt},
         model=model,
     )
+    if spec.investment:
+        keys = sorted(raw)
+        context["forecast"] = investment_mandate.forecast_at(spec.investment, keys, [raw[k] for k in keys],
+            cov, day, q.riskDays, closes, actions, path, store)
     state["decisionInput"] = context
     decision = decide(context, spec)
     state["risk"] = decision["risk"]
     state["targets"] = decision["targets"]
+    if spec.investment and spec.investment.stockCycle == "WEEKLY" and state.get("lastStockPlan") and not strategy_capital.due(day, "WEEKLY") and not decision["risk"].get("actualBreaches"):
+        state["targets"] = {}
+        return "沿用持仓，等待周度股票配置"
     if decision["blocked"]:
         return decision["blocked"]
+    state["lastStockPlan"] = day
     state["orderRisk"] = {key: context[key] for key in ("covariance", "tilt", "sectors")}
     for c, row in sorted(state["targets"].items()):
         owners = state["owners"].setdefault(c, {})
