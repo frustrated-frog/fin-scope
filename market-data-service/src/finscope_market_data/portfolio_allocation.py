@@ -27,7 +27,7 @@ class AllocationUnavailable(ValueError):
 class FeasiblePortfolio:
     """Variables are risky weights and their absolute changes from the reference weights."""
 
-    def __init__(self, current, policy, sectors, *, flexible_cash=False):
+    def __init__(self, current, policy, sectors, *, flexible_cash=False, industry_caps=None):
         self.n = n = len(current)
         self.exposure = 1 - policy.cash
         self.current = current
@@ -44,7 +44,7 @@ class FeasiblePortfolio:
                 raise AllocationUnavailable("所选标的缺少截止日可核验的行业归属。可调整标的或取消行业上限。")
             for sector in sorted(set(sectors)):
                 a.append(np.r_[[float(s == sector) for s in sectors], np.zeros(n)])
-                b.append(policy.sectorCap)
+                b.append(min(policy.sectorCap, (industry_caps or {}).get(sector, policy.sectorCap)))
         if flexible_cash:
             a.append(self.total)
             b.append(self.exposure)
@@ -223,11 +223,11 @@ def allocate(matrix, current, budgets, sectors, policy):
                 budgets=budgets.tolist(), correlation=[[moments.correlation(i, j) for j in range(n)] for i in range(n)])
 
 
-def rebalance_weights(reference, current, covariance, momentum, sectors, policy, aversion, penalty, tilt_cap):
+def rebalance_weights(reference, current, covariance, momentum, sectors, policy, aversion, penalty, tilt_cap, *, industry_caps=None):
     """Tracking-error utility in weight space with annual variance and L1 trading friction."""
     reference, current = np.asarray(reference), np.asarray(current)
     covariance = np.asarray(covariance) * TRADING_YEAR
-    feasible = FeasiblePortfolio(current, policy, sectors, flexible_cash=True)
+    feasible = FeasiblePortfolio(current, policy, sectors, flexible_cash=True, industry_caps=industry_caps)
     tilt = LinearConstraint(np.r_[momentum, np.zeros(len(current))], -tilt_cap, tilt_cap)
 
     def objective(w):

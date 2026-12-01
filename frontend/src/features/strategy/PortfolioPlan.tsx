@@ -4,6 +4,7 @@ import type { PaperVersion } from './PaperLab';
 import { KPIs, Panel } from './DeskStudy';
 import { AttributionView, Capital, Construction, Risk } from './PortfolioPlanViews';
 import { methods, pct, riskModels, views, yuan, type RiskModel, type Method, type Plan, type View } from './portfolioPlanTypes';
+import { PortfolioIndustryLimits, type IndustryCaps } from './PortfolioIndustryLimits';
 import { NumberField } from './PortfolioNumberField';
 import { ManagedPortfolio } from './ManagedPortfolio';
 import './PortfolioPlan.css';
@@ -38,6 +39,7 @@ type Scenario = typeof defaults & {
   benchmark: string;
   method: Method;
   riskModel: RiskModel;
+  industryCaps: IndustryCaps;
 };
 type Report = { result: Plan; stockNames: Record<string, string> };
 type Lesson = { lesson: string; hypothesis: string; criterion: string; method: Method | 'HOLD'; model: string };
@@ -63,8 +65,18 @@ function initial(versions: PaperVersion[]): Scenario {
     options.fraction = 1;
   }
   const method = url.get('pfMethod') as Method;
+  let industryCaps: IndustryCaps = {};
+  try {
+    const values = JSON.parse(url.get('pfIndustryCaps') || '{}');
+    if (values && typeof values === 'object' && !Array.isArray(values)) {
+      industryCaps = Object.fromEntries(Object.entries(values).filter(([, v]) => typeof v === 'number' && v >= 0 && v <= 1)) as IndustryCaps;
+    }
+  } catch {
+    // An invalid saved URL opens with the common sector limit.
+  }
   return {
     ...options,
+    industryCaps,
     version,
     second,
     date: url.get('pfDate') ?? '',
@@ -142,10 +154,10 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
   useEffect(() => {
     const url = new URL(location.href);
     for (const [k, v] of Object.entries({ ...scenario, view })) {
-      if (v === '') {
+      if (v === '' || (k === 'industryCaps' && !Object.keys(scenario.industryCaps).length)) {
         url.searchParams.delete(urlKey(k));
       } else {
-        url.searchParams.set(urlKey(k), String(v));
+        url.searchParams.set(urlKey(k), k === 'industryCaps' ? JSON.stringify(v) : String(v));
       }
     }
     window.history.replaceState(window.history.state, '', url);
@@ -281,6 +293,8 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
             {field('momentumCap', '动量暴露上限')}
             {field('participation', '成交参与率（%）', 100)}
             {field('riskDays', '风险窗口（交易日）')}
+            <PortfolioIndustryLimits industries={(p?.sectors ?? []).map(s => s.name)}
+              caps={scenario.industryCaps} limit={scenario.industryCap} change={industryCaps => patch({ industryCaps })} />
           </div>
         </details>
       </div>
@@ -291,7 +305,7 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
             for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
               values[key] = p[key];
             }
-            setScenario({ ...values, version:p.version, second:p.second ?? 0, method:p.method, benchmark:p.benchmark, riskModel:p.riskModel ?? 'SHRINK_V1', date:'' });
+            setScenario({ ...values, version:p.version, second:p.second ?? 0, method:p.method, benchmark:p.benchmark, riskModel:p.riskModel ?? 'SHRINK_V1', industryCaps:p.industryCaps ?? {}, date:'' });
             setView('build');
           }}/>
       ) : problem ? (

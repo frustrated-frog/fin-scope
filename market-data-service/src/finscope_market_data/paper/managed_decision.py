@@ -18,7 +18,10 @@ def breaches(weights, estimate, sectors, q):
         industry[sectors[c]] += w
     checks = (
         ("单股上限", max(weights.values(), default=0), q.stockCap),
-        ("行业上限", max(industry.values(), default=0), q.industryCap),
+        *(
+            (sector + "行业上限", w, q.industry_limit(sector))
+            for sector, w in industry.items()
+        ),
         ("年化风险预算", estimate["vol"], q.riskCap),
         (
             "动量暴露上限",
@@ -72,6 +75,7 @@ def decide(context, spec):
                 spec.riskAversion,
                 spec.tradePenaltyBps / 10000,
                 q.momentumCap,
+                industry_caps=q.industryCaps,
             )
             weights = {c: float(max(0, v)) for c, v in zip(chosen, values)}
             vol = estimate(weights)["vol"]

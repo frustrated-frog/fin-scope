@@ -6,7 +6,7 @@ from functools import lru_cache
 from math import ceil, sqrt
 from statistics import median
 from types import SimpleNamespace
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -16,6 +16,12 @@ from . import walk_forward
 from .actions import apply_entitlements
 from .engine import INTERVAL, MIN_COMMISSION, execute, money, new_book
 from .investment_budget import target_shares
+
+
+IndustryCaps = Annotated[
+    dict[Annotated[str, Field(min_length=1, max_length=80)], Annotated[float, Field(ge=0, le=1)]],
+    Field(max_length=100),
+]
 
 
 class StudyQuery(BaseModel):
@@ -38,10 +44,15 @@ class StudyQuery(BaseModel):
     industryCap: float = Field(default=0.55, gt=0, le=1)
     riskCap: float = Field(default=0.35, gt=0, le=2)
     momentumCap: float = Field(default=1, gt=0, le=5)
+    industryCaps: IndustryCaps = Field(default_factory=dict)
     riskModel: Literal["SHRINK_V1", "FACTOR_V1"] = "SHRINK_V1"
     riskDays: int = Field(default=10, ge=5, le=60)
     compareDate: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+    def industry_limit(self, sector):
+        return min(self.industryCap, self.industryCaps.get(sector, self.industryCap))
 
 
 @lru_cache(maxsize=4)

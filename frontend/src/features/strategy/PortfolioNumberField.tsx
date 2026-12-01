@@ -34,7 +34,9 @@ export function NumberField({
             input.value = String(shown);
             return;
           }
-          onChange(input.valueAsNumber / multiplier);
+          if (input.valueAsNumber !== shown) {
+            onChange(input.valueAsNumber / multiplier);
+          }
         }}
       />
     </label>

@@ -99,3 +99,20 @@ it('keeps slower responses from replacing a newer method and forwards its parame
   await user.click(await screen.findByRole('button', { name: /查看维持持仓方案/ }));
   expect(JSON.parse(String(vi.mocked(api).mock.calls[3][1]?.body)).fraction).toBe(0);
 });
+it('applies a named industry ceiling without modifying the common ceiling', async () => {
+  history.replaceState(null, '', '/?pfView=risk');
+  vi.mocked(api).mockResolvedValue({
+    ...snapshot,
+    result: { ...snapshot.result, sectors: [{ name: '银行', current: .3, weight: .2, contribution: .15 }] },
+  });
+  const user = userEvent.setup();
+  render(<PortfolioPlan versions={versions} loading={false} error="" />);
+  const limit = await screen.findByLabelText('专项上限（%）');
+  await user.clear(limit);
+  await user.type(limit, '5{Enter}');
+  expect(JSON.parse(String(vi.mocked(api).mock.calls.slice(-1)[0][1]?.body))).toMatchObject({
+    industryCap: .55, industryCaps: { '银行': .05 }, riskModel: 'FACTOR_V1',
+  });
+  await user.click(await screen.findByRole('button', { name: '使用通用上限' }));
+  expect(JSON.parse(String(vi.mocked(api).mock.calls.slice(-1)[0][1]?.body)).industryCaps).toEqual({});
+});

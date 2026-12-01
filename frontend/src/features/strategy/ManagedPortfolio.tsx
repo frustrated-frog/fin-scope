@@ -9,6 +9,7 @@ const endpoint = '/api/quant/paper/versions/portfolios';
 const algorithms = { Immediate: '立即执行', TWAP: '分时等量（TWAP）', POV: '成交量参与（POV）' };
 type Policy = {
   riskModel?: RiskModel;
+  industryCaps?: Record<string, number>;
   version: number;
   second?: number;
   capital: number;
@@ -271,6 +272,12 @@ function Ledger({
             <p className="ds-note">暂无成交。</p>
           )}
         </Panel>
+        {s.risk && !('model' in s.risk) && (
+          <Panel title="收盘风险预算" aside={<small>{s.risk.day} · 已存快照</small>}>
+            <p>实际持仓年化波动 {pct(s.risk.actual.vol)} · 计划成交后 {pct(s.risk.target?.vol ?? null)}</p>
+            <p>动量暴露 {s.risk.actual.momentum?.toFixed(2) ?? '—'} · 计划成交后 {s.risk.target?.momentum?.toFixed(2) ?? '—'}</p>
+          </Panel>
+        )}
         <Panel title="策略资本与费用">
           <table>
             <thead>

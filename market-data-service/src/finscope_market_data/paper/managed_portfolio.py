@@ -212,6 +212,8 @@ def list_saved(lab):
 
 def save(lab, spec, now):
     data = spec.model_dump()
+    if not spec.policy.industryCaps:
+        data["policy"].pop("industryCaps")
     if spec.policy.riskModel == "SHRINK_V1":
         # Preserve the unique identity of policies saved before model selection.
         data["policy"].pop("riskModel")
@@ -295,6 +297,7 @@ class RiskTrial(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     source: Literal["history", "account"]
     day: date
+    industryCaps: desk_replay.IndustryCaps | None = None
     stockCap: float | None = Field(default=None, gt=0, le=1)
     industryCap: float | None = Field(default=None, gt=0, le=1)
     riskCap: float | None = Field(default=None, gt=0, le=2)

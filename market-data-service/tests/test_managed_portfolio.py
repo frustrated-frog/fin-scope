@@ -311,3 +311,32 @@ def test_dated_risk_trial_uses_archived_book_and_never_changes_orders(
         portfolios.risk_trial(
             lab, pid, portfolios.RiskTrial(source="account", day=point["day"])
         )
+
+
+@pytest.mark.parametrize("continuous", [True, False])
+def test_named_industry_cap_constrains_only_that_sector_in_both_allocators(continuous):
+    from finscope_market_data.paper.managed_decision import decide
+
+    p = spec(continuous=continuous)
+    p.policy.industryCap = 0.8
+    p.policy.industryCaps = {"电子": 0.05}
+    rows = {
+        c: dict(price=10, shares=0, sellable=0, stale=False, dailyVolume=1_000_000)
+        for c in "AB"
+    }
+    ctx = dict(
+        day="2026-10-28",
+        equity=100000,
+        cash=100000,
+        raw={"A": 0.3, "B": 0.3},
+        rows=rows,
+        sectors={"A": "电子", "B": "银行"},
+        tilt={"A": 0, "B": 0},
+        covariance={"A": {"A": 0.0001, "B": 0}, "B": {"A": 0, "B": 0.0001}},
+        model={"used": "SHRINK_V1"},
+    )
+    targets = decide(ctx, p)["targets"]
+    assert targets["A"]["weight"] <= 0.05 + 1e-8
+    assert targets["A"]["shares"] <= 500
+    assert "电子专项上限" in targets["A"]["reasons"]
+    assert targets["B"]["weight"] > 0.28

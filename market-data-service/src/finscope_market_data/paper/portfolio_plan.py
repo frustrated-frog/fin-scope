@@ -59,8 +59,9 @@ def bounded_weights(raw, method, cov, scores, sectors, q, reasons):
     for sector in sorted({sectors[c] for c in chosen}):
         group = [c for c in chosen if sectors[c] == sector]
         exposure = sum(weights[c] for c in group)
-        if exposure > q.industryCap:
-            reduce(group, q.industryCap / exposure, "行业上限")
+        cap = q.industry_limit(sector)
+        if exposure > cap:
+            reduce(group, cap / exposure, "行业上限" if sector not in q.industryCaps else sector + "专项上限")
     model = ev.risk(weights, cov, scores)
     if model["momentum"] is None or model["vol"] is None:
         return {}, "缺少历史风险或动量样本，维持当前持仓"
@@ -308,7 +309,7 @@ def analyze(sources, q, path):
         flags = []
         if any(w > q.stockCap + 1e-8 for w in final.values()):
             flags.append("单股上限")
-        if any(r["weight"] > q.industryCap + 1e-8 for r in sector_rows):
+        if any(r["weight"] > q.industry_limit(r["name"]) + 1e-8 for r in sector_rows):
             flags.append("行业上限")
         if risk["vol"] is not None and risk["vol"] > q.riskCap + 1e-8:
             flags.append("年化风险预算")
