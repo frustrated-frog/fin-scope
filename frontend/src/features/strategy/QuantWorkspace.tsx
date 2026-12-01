@@ -29,6 +29,7 @@ import { QuantDataset, QuantDatasetQuality, QuantExperiment, FactorDiagnosticRep
 import { PortfolioPlan } from './PortfolioPlan';
 import { PortfolioRiskDesk } from './PortfolioRiskDesk';
 
+import { FinancialResearch, initialPanelQuery } from './FinancialResearch';
 import { DailyMatrix } from './DailyMatrix';
 import { DailyAnalytics } from './DailyAnalytics';
 import { StockTerminal } from './StockTerminal';
@@ -36,10 +37,10 @@ import { StockTerminal } from './StockTerminal';
 import { DeskStudy, studyTitles, type DeskMode } from './DeskStudy';
 import { InvestmentDesk, StudyClassroom, investmentTitles } from './InvestmentDesk';
 
-type Pane = 'dailyMatrix' | 'portfolioPlan' | DeskMode | keyof typeof investmentTitles | 'classroom' | 'instrument' | 'portfolioRisk' | 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
+type Pane = 'researchPanel' | 'dailyMatrix' | 'portfolioPlan' | DeskMode | keyof typeof investmentTitles | 'classroom' | 'instrument' | 'portfolioRisk' | 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
 const sections: { pane: Pane; label: string; children: [Pane, string][] }[] = [
   { pane: 'overview', label: '研究总览', children: [] },
-  { pane: 'instrument', label: '市场与个股', children: [['instrument','个股行情'], ['market','历史市场'], ['dailyMatrix','日频截面'], ['discovery', '股票发现'], ['overnight', '尾盘与盘后'], ['forecast', '单股预测']] },
+  { pane: 'instrument', label: '市场与个股', children: [['instrument','个股行情'], ['market','历史市场'], ['dailyMatrix','日频截面'], ['researchPanel','股票池研究'], ['discovery', '股票发现'], ['overnight', '尾盘与盘后'], ['forecast', '单股预测']] },
   { pane: 'catalog', label: '策略与因子', children: [] },
   { pane: 'experiments', label: '回测实验', children: [['experiments','实验列表'],['capacity','投资容量'],['attribution','收益归因']] },
   { pane: 'portfolioRisk', label: '组合与风险', children: [['portfolioRisk','持仓风险'], ['portfolioPlan','组合方案'], ['basket', '策略组合'], ['capital', '仓位管理'], ['allocation','动态调仓'], ['master','多策略资本'], ['riskModel','因子压力'], ['statistics', '金融统计']] },
@@ -97,6 +98,8 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     return sections.flatMap(section => [section.pane, ...section.children.map(([id]) => id)]).find(id => id === tab) ?? 'overview';
   });
   const params = new URLSearchParams(window.location.search);
+  const [panelQuery, setPanelQuery] = useState(() => initialPanelQuery());
+  const [matrixDay, setMatrixDay] = useState('');
   const studyKey = Object.keys(studyViews).find(key=>params.has(key)) ?? 'research';
   const [initialAnalysis, setInitialAnalysis] = useState(studyViews[studyKey]);
   const [paperSeed,setPaperSeed] = useState<PaperSeed>();
@@ -487,6 +490,11 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     {pane === 'portfolioRisk' && <PortfolioRiskDesk accounts={accounts} preferred={paperId} loading={paperCatalog.loading} error={paperCatalog.error} open={showAccount}/>}
     {pane === 'basket' && <StrategyBasket onBack={()=>setPane('overview')} />}
     {pane === 'capital' && <CapitalStudy onBack={()=>setPane('overview')} onAccount={id=>{paperCatalog.refresh();showAccount(id);}}/>}
+    {pane === 'statistics' && <div className="desk-study ds-controls"><button onClick={() => setPane('researchPanel')}>研究股票池与市场事件 ↗</button></div>}
+    {pane === 'researchPanel' && <FinancialResearch query={panelQuery} apply={setPanelQuery} openDay={day => {
+      setMatrixDay(day);
+      setPane('dailyMatrix');
+    }}/>}
     {pane === 'statistics' && <FinancialStatistics onBack={()=>setPane('overview')} />}
     {pane === 'studies' && <AutonomousStudies onStrategies={()=>setPane('overview')}
       onSource={m=>m.tool==='EXECUTION'?showAccount(m.version,m.first):showPaperVersion(m.version)}/>}
@@ -529,7 +537,10 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
           <button className={pane === 'laboratory' ? 'active' : ''} aria-pressed={pane === 'laboratory'} onClick={() => setPane('laboratory')}>日频策略</button>
         </nav>}
     </div>}
-    {pane === 'dailyMatrix' && <DailyMatrix openStock={code => {setSymbol(code); setPane('instrument');}}/>}
+    {pane === 'dailyMatrix' && <DailyMatrix market={panelQuery.market} onMarket={market => setPanelQuery(prev => ({ ...prev, market }))} initialDay={matrixDay} onDay={setMatrixDay} openResearch={day => {
+      setPanelQuery(prev => ({ ...prev, end: day, start: prev.start < day ? prev.start : initialPanelQuery(day).start, poolDay: '' }));
+      setPane('researchPanel');
+    }} openStock={code => {setSymbol(code); setPane('instrument');}}/>}
     {pane === 'instrument' && <StockTerminal context={marketContext} versions={paperCatalog.rows} initial={symbol} onSymbol={setSymbol} forecast={code=>{setForecastCode(code);setPane('forecast');}} experiment={showPaperVersion}/>}
     {pane === 'discovery' && <StockDiscoveryPanel addToast={addToast} setMessage={setMessage} marketContext={marketContext}
       onOpenResearch={code => { setForecastCode(code); setPane('forecast'); }} />}

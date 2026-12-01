@@ -35,8 +35,22 @@ const tone = (n: number | null, key: string) =>
         ? 'dm-down'
         : undefined;
 
-export function DailyMatrix({ openStock }: { openStock: (code: string) => void }) {
-  const [day, pickDay] = useState('');
+export function DailyMatrix({
+  openStock,
+  initialDay = '',
+  onDay,
+  openResearch,
+  market = 'ALL',
+  onMarket,
+}: {
+  market?: string;
+  onMarket?: (market: string) => void;
+  openStock: (code: string) => void;
+  initialDay?: string;
+  onDay?: (day: string) => void;
+  openResearch?: (day: string) => void;
+}) {
+  const [day, pickDay] = useState(initialDay);
   const [data, setData] = useState<Matrix>();
   const [error, setError] = useState('');
   const [revision, retry] = useState(0);
@@ -77,6 +91,7 @@ export function DailyMatrix({ openStock }: { openStock: (code: string) => void }
 
   function changeDay(value: string) {
     pickDay(value);
+    onDay?.(value);
     paginate(0);
   }
   if (error) {
@@ -90,7 +105,17 @@ export function DailyMatrix({ openStock }: { openStock: (code: string) => void }
   if (!data) {
     return <p className="ds-note">正在读取日频归档…</p>;
   }
-  const { fields, rows, timeline } = data;
+  const { timeline } = data;
+  const rows = data.rows.filter(
+    (row) => market === 'ALL' || (market === 'SH' ? /^6/ : /^[03]/).test(row.code),
+  );
+  const fields =
+    market === 'ALL'
+      ? data.fields
+      : data.fields.map((field) => ({
+          ...field,
+          count: rows.filter((row) => row.values[field.key] != null).length,
+        }));
   if (!timeline.length) {
     return <p className="ds-note">归档中尚无已发布的日频截面。</p>;
   }
@@ -128,14 +153,37 @@ export function DailyMatrix({ openStock }: { openStock: (code: string) => void }
               : '归档可用时间 ' + (data.availableAt?.slice(0, 16).replace('T', ' ') ?? '—')}
           </small>
         </div>
-        <label>
-          样本日期
-          <select value={day || data.day || ''} onChange={(e) => changeDay(e.target.value)}>
-            {[...timeline].reverse().map((x) => (
-              <option key={x.day}>{x.day}</option>
-            ))}
-          </select>
-        </label>
+        <div className="ds-controls">
+          {onMarket && (
+            <label>
+              市场
+              <select
+                value={market}
+                onChange={(e) => {
+                  onMarket(e.target.value);
+                  paginate(0);
+                }}
+              >
+                <option value="ALL">沪深 A 股</option>
+                <option value="SH">沪市</option>
+                <option value="SZ">深市</option>
+              </select>
+            </label>
+          )}
+          {openResearch && data.day && (
+            <button disabled={loading} onClick={() => openResearch(data.day!)}>
+              研究截至当日的股票池 ↗
+            </button>
+          )}
+          <label>
+            样本日期
+            <select value={day || data.day || ''} onChange={(e) => changeDay(e.target.value)}>
+              {[...timeline].reverse().map((x) => (
+                <option key={x.day}>{x.day}</option>
+              ))}
+            </select>
+          </label>
+        </div>
       </header>
       <div className="dm-top">
         <Panel title="当日截面">
@@ -161,7 +209,7 @@ export function DailyMatrix({ openStock }: { openStock: (code: string) => void }
             {rows.length - priced.length}
           </p>
         </Panel>
-        <Panel title="历次归档股票数" aside={<small>最近 {recent.length} 期</small>}>
+        <Panel title="沪深历次归档股票数" aside={<small>最近 {recent.length} 期</small>}>
           <div className="dm-timeline">
             {recent.map((x) => (
               <button
@@ -246,7 +294,9 @@ export function DailyMatrix({ openStock }: { openStock: (code: string) => void }
         </div>
         {!filtered.length && <p className="ds-note">当前筛选没有匹配的股票。</p>}
         <footer className="dm-footer">
-          <small>{filtered.length} 只股票 · 波动按日收益均方根计算 · 成交额比为当日与此前 20 日均额之比</small>
+          <small>
+            {filtered.length} 只股票 · 波动按日收益均方根计算 · 成交额比为当日与此前 20 日均额之比
+          </small>
           <span>
             <button aria-label="上一页" disabled={index === 0} onClick={() => paginate(index - 1)}>
               ‹
