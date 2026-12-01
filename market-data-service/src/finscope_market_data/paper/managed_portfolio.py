@@ -16,7 +16,7 @@ from . import classic_universe, desk_replay, portfolio_evaluation as ev, portfol
 from .engine import INTERVAL, SHANGHAI, money
 from .managed_engine import PortfolioSpec, advance, initial, make_plan
 from .managed_decision import decide
-from . import strategy_ledger as sleeves
+from . import strategy_ledger as sleeves, capital_attribution
 from . import portfolio_factor_model as factors
 
 log = logging.getLogger(__name__)
@@ -115,17 +115,20 @@ def close_point(state, spec, inputs):
         }
     )
     state["benchmarkAt"], state["benchmarkEquity"] = day, value
+    weights = {c: desk_replay.shares(book, c)*state["marks"][c]/book["equity"]
+               for c in book["positions"] if desk_replay.shares(book,c)}
+    sectors = (state.get("decisionInput") or {}).get("sectors", {})
+    if state["benchmarkWeights"].keys() - sectors.keys():
+        sectors = ev.sectors_as_of(inputs["path"], day, weights.keys() | state["benchmarkWeights"].keys())
+    attribution = capital_attribution.link(state, spec, inputs, state["benchmarkWeights"], sectors, weights)
     context = state.pop("decisionInput", None)
     return dict(
         day=day,
         decisionReady=context is not None,
         capitalLedger=sleeves.close_summary(state),
+        performance=attribution,
         decisionInput=context,
-        closingWeights={
-            c: desk_replay.shares(book, c) * state["marks"][c] / book["equity"]
-            for c in book["positions"]
-            if desk_replay.shares(book, c)
-        },
+        closingWeights=weights,
         equity=book["equity"],
         benchmark=money(value) if value is not None else None,
         cash=book["cash"],

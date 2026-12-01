@@ -66,3 +66,20 @@ def test_saved_mandate_solves_with_dated_returns_and_selected_covariance(objecti
     assert max(weights.values()) <= q.policy.stockCap+1e-7
     assert sum(weights.values()) == pytest.approx(.55)
     assert len(stages) == (2 if objective == "TWO_PERIOD" else 1)
+
+
+def test_replay_reconciles_the_entire_signal_capital_risk_execution_chain(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from finscope_market_data.paper import managed_portfolio as portfolios
+    from test_portfolio_plan import frozen
+    sources = [frozen(1), frozen(2)]
+    monkeypatch.setattr(portfolios.desk_replay, "load", lambda _, v: sources[v-1])
+    result = portfolios.replay(SimpleNamespace(path=tmp_path/"paper.db"), spec(capitalPolicy=dict(method="EQUAL")))
+    assert result["trades"]
+    for point in result["curve"]:
+        data = point["performance"]
+        assert data["net"] == pytest.approx(point["equity"]-100000, abs=.02)
+        assert data["reconcile"] == 0
+        assert sum(data["style"].values()) == pytest.approx(data["net"], abs=.01)
+        sectors = sum(sum(r.values()) for r in data["industry"].values())
+        assert sectors+data["industryBenchmark"]+data["industryResidual"]+data["industryUncovered"] == pytest.approx(data["net"],abs=.01)
