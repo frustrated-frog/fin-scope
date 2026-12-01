@@ -98,26 +98,41 @@ public class PaperResearchService {
         String prompt = "根据这份冻结行情的历史情景计算，用中文解释一个投资原理。引用输入中的金额或比例及其中的具体比较；"
                 + "将小数收益换为百分数，个股使用 stockNames 中的中文名称。区分历史情景与账户实际交易。返回 JSON，lesson 为金融原理与本次计算，"
                 + "hypothesis 为可以通过修改界面参数研究的问题，criterion 为比较结果时应该看哪个指标。";
-        List<String> fields = List.of("lesson", "hypothesis", "criterion");
         if (result.has("methods")) {
-            fields = List.of("lesson", "hypothesis", "criterion", "method");
-            prompt += "对比配置的预计波动、换手与费用。method 取一个没有 blocked 和 breaches 的方案代号，或 HOLD（维持持仓），解释取舍。";
+            return portfolioLesson(prompt, sample);
         }
-        ObjectNode answer = lessonFields(prompt, sample, fields, 2100);
-        if (result.has("methods") && !"HOLD".equals(answer.path("method").asText())) {
-            boolean eligible = false;
-            for (JsonNode method : result.path("methods")) {
-                if (method.path("method").equals(answer.path("method")) && method.path("blocked").isNull()
-                        && method.path("breaches").isEmpty()) {
-                    eligible = true;
-                    break;
-                }
-            }
-            if (!eligible) {
-                throw new BusinessException(ErrorCode.LLM_SERVICE_ERROR, "助教所选配置不符合当前约束，请重新比较");
-            }
-        }
+        ObjectNode answer = lessonFields(prompt, sample, List.of("lesson", "hypothesis", "criterion"), 2100);
         return answer.put("model", llm.model());
+    }
+
+    private ObjectNode portfolioLesson(String prompt, ObjectNode sample) {
+        List<String> eligible = new ArrayList<>(List.of("HOLD"));
+        for (JsonNode row : sample.path("alternatives")) {
+            if (row.path("blocked").isNull() && row.path("breaches").isEmpty()) {
+                eligible.add(row.required("method").asText());
+            }
+        }
+        List<String> fields = List.of("lesson", "hypothesis", "criterion", "method");
+        var textField = Map.of("type", "string");
+        Map<String, Object> schema = Map.of("type", "object", "additionalProperties", false, "required", fields,
+                "properties", Map.of("lesson", textField, "hypothesis", textField, "criterion", textField,
+                        "method", Map.of("type", "string", "enum", eligible)));
+        sample.set("eligibleMethods", json.valueToTree(eligible));
+        try {
+            String instructions = prompt + "对比预计波动、换手与调仓费。method 必须原样填写 eligibleMethods 中的一项英文代号。"
+                    + "HOLD 表示维持持仓。vol 和 turnover 是比例，momentum 是标准差单位，不得换算为百分数；cost 是元。正文用中文配置名。结合约束解释，每项不超过三句。";
+            var reply = llm.complete(llm.prepare(instructions, sample.toString(), 2100, schema));
+            if (!reply.isCompleted() || reply.isRefused()) {
+                throw new IllegalArgumentException("助教未完成组合比较");
+            }
+            ObjectNode answer = parseLesson(reply.getText(), fields);
+            if (!eligible.contains(answer.path("method").asText())) {
+                throw new IllegalArgumentException("所选配置不符合当前约束");
+            }
+            return answer.put("model", llm.model());
+        } catch (Exception error) {
+            throw new BusinessException(ErrorCode.LLM_SERVICE_ERROR, "AI 暂未返回符合约束的组合比较，请重试", error);
+        }
     }
 
     public JsonNode versions() {
@@ -480,20 +495,24 @@ public class PaperResearchService {
     private ObjectNode lessonFields(String prompt, JsonNode evidence, List<String> fields, int tokenLimit) {
         try {
             String raw = llm.completeText(prompt, evidence.toString(), tokenLimit);
-            JsonNode parsed = json.readTree(raw.strip().replaceFirst("^```(?:json)?\\s*", "").replaceFirst("\\s*```$", ""));
-            ObjectNode answer = json.createObjectNode();
-            for (String key : fields) {
-                String text = parsed.path(key).textValue();
-                if (text == null || text.isBlank() || text.length() > 1200) {
-                    throw new IllegalArgumentException("助教返回字段无效");
-                }
-                answer.put(key, text.strip());
-            }
-
-            return answer;
+            return parseLesson(raw, fields);
         } catch (Exception error) {
             throw new BusinessException(ErrorCode.LLM_SERVICE_ERROR, "AI 助教暂未返回有效解读，可重试或手动记录", error);
         }
+    }
+
+    private ObjectNode parseLesson(String raw, List<String> fields) throws java.io.IOException {
+        JsonNode parsed = json.readTree(raw.strip().replaceFirst("^```(?:json)?\\s*", "").replaceFirst("\\s*```$", ""));
+        ObjectNode answer = json.createObjectNode();
+        for (String key : fields) {
+            String text = parsed.path(key).textValue();
+            if (text == null || text.isBlank() || text.length() > 1200) {
+                throw new IllegalArgumentException("助教返回字段无效");
+            }
+            answer.put(key, text.strip());
+        }
+
+        return answer;
     }
 
     public JsonNode generate(PaperResearchInput input) {

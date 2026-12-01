@@ -37,6 +37,30 @@ class PaperResearchServiceTest {
     @InjectMocks private PaperResearchService service;
 
     @Test
+    void portfolioLessonAcceptsOnlyFeasibleMethodsAndExcludesTheFollowingReturn() throws Exception {
+        var input = json.readTree("{\"mode\":\"portfolio\",\"version\":17}");
+        var result = json.readTree("""
+                {"codes":[],"result":{"at":"2026-11-26T15:00","attribution":{"nextClose":"future-only"},
+                 "methods":[{"method":"EQUAL","blocked":null,"breaches":[]},
+                            {"method":"MIN_VARIANCE","blocked":null,"breaches":["单股上限"]}]}}
+                """);
+        when(paper.deskStudy(input)).thenReturn(result);
+        var reply = new LunaResponsesClient.Reply();
+        reply.setCompleted(true);
+        reply.setText("""
+                {"lesson":"等权换手较低。","hypothesis":"改变资金预算。","criterion":"比较费用。","method":"EQUAL"}
+                """);
+        when(llm.complete(any())).thenReturn(reply);
+        assertEquals("EQUAL", service.teachDeskStudy(input).path("method").asText());
+        var evidence = ArgumentCaptor.forClass(String.class);
+        verify(llm).prepare(anyString(), evidence.capture(), eq(2100), anyMap());
+        assertEquals(json.readTree("[\"HOLD\",\"EQUAL\"]"),json.readTree(evidence.getValue()).get("eligibleMethods"));
+        assertFalse(evidence.getValue().contains("future-only"));
+        reply.setText(reply.getText().replace("EQUAL","MIN_VARIANCE"));
+        assertThrows(BusinessException.class, () -> service.teachDeskStudy(input));
+    }
+
+    @Test
     void archivesExecutionLessonWithTheCaseKnownAtTheReviewedClose() throws Exception {
         var day = java.time.LocalDate.parse("2026-11-25");
         var detail = json.readTree("""

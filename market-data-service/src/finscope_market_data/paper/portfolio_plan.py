@@ -288,7 +288,12 @@ def analyze(sources, q, path):
         targets, fees, remaining = size_plan(
             stocks, desired, blocked, cash, nav, q, reasons
         )
-        final = {c: targets[c] * r["price"] / nav for c, r in stocks.items()}
+        cost = money(sum(fees.values()))
+        after_cost_equity = money(nav - cost)
+        values = {c: targets[c] * row["price"] for c, row in stocks.items()}
+        final = {c: amount / after_cost_equity for c, amount in values.items()}
+        # Attribution and traded notional use the same pre-trade capital as the benchmark.
+        opening_weights = {c: amount / nav for c, amount in values.items()}
         risk = ev.risk(final, cov, scores)
         sector_rows = []
         for sector in sorted(set(r["sector"] for r in stocks.values())):
@@ -315,8 +320,8 @@ def analyze(sources, q, path):
             and abs(risk["momentum"]) > q.momentumCap + 1e-8
         ):
             flags.append("动量暴露上限")
-        cost = money(sum(fees.values()))
         metrics = dict(
+            equity=after_cost_equity,
             method=method,
             weight=sum(final.values()),
             cash=remaining,
@@ -325,7 +330,7 @@ def analyze(sources, q, path):
             momentum=risk["momentum"],
             blocked=blocked,
             breaches=flags,
-            turnover=sum(abs(final[c] - current[c]) for c in stocks),
+            turnover=sum(abs(opening_weights[c] - current[c]) for c in stocks),
         )
         methods.append(metrics)
         if method == q.method:
@@ -336,7 +341,7 @@ def analyze(sources, q, path):
                     target=targets[c],
                     weight=final[c],
                     delta=targets[c] - row["shares"],
-                    desired=desired.get(c) if not blocked else None,
+                    desired=desired.get(c, 0) if not blocked else None,
                     cost=fees[c],
                     reasons=reasons[c],
                     risk=risk["contributions"].get(c, 0)
@@ -350,7 +355,14 @@ def analyze(sources, q, path):
             ]
             groups = sector_rows
             after = ev.attribution(
-                final, benchmark, sectors, closes, actions, day, end, cost / nav
+                opening_weights,
+                benchmark,
+                sectors,
+                closes,
+                actions,
+                day,
+                end,
+                cost / nav,
             )
     prior = ev.attribution(current, benchmark, sectors, closes, actions, day, end)
     return dict(

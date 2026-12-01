@@ -58,6 +58,12 @@ def test_joint_plan_costs_risk_and_no_lookahead(tmp_path):
     assert sum(r["price"] * r["target"] for r in out["stocks"]) + out["selected"][
         "cash"
     ] + out["selected"]["cost"] == pytest.approx(out["equity"], abs=0.03)
+    assert out["selected"]["equity"] == pytest.approx(
+        out["equity"] - out["selected"]["cost"]
+    )
+    assert out["selected"]["weight"] + (
+        out["selected"]["cash"] + out["receivable"]
+    ) / out["selected"]["equity"] == pytest.approx(1)
     assert sum(s["risk"] for s in out["stocks"]) == pytest.approx(1)
     assert out["offset"] > 0 and out["overlap"] == 2
     assert out["classified"] == 0
