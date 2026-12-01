@@ -6,6 +6,7 @@ import pytest
 
 from finscope_market_data.paper import managed_portfolio as portfolios
 from finscope_market_data.paper.desk_replay import StudyQuery
+from finscope_market_data.paper.classic_recipe import Recipe
 from finscope_market_data.paper.lab import PaperLab
 from finscope_market_data.paper.managed_engine import PortfolioSpec, initial, distribute
 from test_portfolio_plan import frozen
@@ -19,6 +20,11 @@ def spec(**options):
         ),
         **options,
     )
+
+
+def member_rules(codes):
+    rule = SimpleNamespace(recipe=Recipe(family="TREND"), capitalPolicy=None, image="frozen", code="frozen")
+    return {"1": rule, "2": rule}, {"COHORT": [dict(at="2026-01-02T09:00:00+08:00", codes=codes)]}
 
 
 @pytest.mark.parametrize("method", ["TWAP", "Immediate", "POV", "VWAP"])
@@ -60,14 +66,6 @@ def test_persistence_backtest_before_start_and_resume(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="先完成"):
         portfolios.control(lab, pid, "start", now)
     tested = portfolios.backtest(lab, pid)
-    with pytest.raises(ValueError, match="#1"):
-        portfolios.control(lab, pid, "start", now)
-    with lab.db() as db:
-        for v in (1, 2):
-            db.execute(
-                "INSERT INTO paper_account(id,started,book,revision,status) VALUES(?,?,?,0,'')",
-                (v, now.isoformat(), "{}"),
-            )
     started = portfolios.control(lab, pid, "start", now)
     assert started["history"] == tested["history"]
     assert (
@@ -114,11 +112,6 @@ async def test_timer_places_single_net_fill_on_later_bar_and_atomic_retry(tmp_pa
             "INSERT INTO portfolio_account(id,state,lifecycle,started,status) VALUES(1,?,'RUNNING',?,'')",
             (portfolios.encode(state), started),
         )
-        for v in (1, 2):
-            db.execute(
-                "INSERT INTO paper_account(id,started,book,revision,status) VALUES(?,?,?,0,'')",
-                (v, started, portfolios.encode(dict(last=at, selectionBase=["A"]))),
-            )
     bar = SimpleNamespace(
         open=10.0,
         close=10.0,
@@ -133,13 +126,14 @@ async def test_timer_places_single_net_fill_on_later_bar_and_atomic_retry(tmp_pa
 
     lab.forward_actions = AsyncMock(side_effect=passthrough)
     (row,) = portfolios.running(lab)
-    await portfolios.live_tick(lab, row, {"A": [bar]}, now)
+    rules, timelines = member_rules(["A"])
+    await portfolios.live_tick(lab, row, {"A": [bar]}, now, timelines, rules)
     (row2,) = portfolios.running(lab)
     assert row2[-1]["book"]["fills"] == 1 and row2[-1]["owners"]["A"] == {
         "1": 120,
         "2": 80,
     }
-    await portfolios.live_tick(lab, row, {"A": [bar]}, now)
+    await portfolios.live_tick(lab, row, {"A": [bar]}, now, timelines, rules)
     assert portfolios.running(lab)[0][-1]["book"] == row2[-1]["book"]
     assert distribute(1, {"1": 0.5, "2": 0.5}) == {"1": 1, "2": 0}
 
@@ -214,26 +208,6 @@ async def test_close_handoff_from_live_member_intents_to_next_session_fill(
             "INSERT INTO portfolio_account(id,state,lifecycle,started,status) VALUES(?,?,'RUNNING',?,'')",
             (pid, portfolios.encode(state), started),
         )
-        for v in (1, 2):
-            db.execute(
-                "INSERT INTO paper_account(id,started,book,revision,status) VALUES(?,?,?,0,'')",
-                (
-                    v,
-                    started,
-                    portfolios.encode(dict(last=end.isoformat(), selectionBase=pool)),
-                ),
-            )
-            db.execute(
-                "INSERT INTO paper_point VALUES(?,?,?)",
-                (
-                    v,
-                    end.isoformat(),
-                    portfolios.encode(
-                        dict(selection=dict(targets={"A": 0.4, "B": 0.3}))
-                    ),
-                ),
-            )
-
     def archive(c, cutoff, *, since):
         return [
             SimpleNamespace(
@@ -251,21 +225,38 @@ async def test_close_handoff_from_live_member_intents_to_next_session_fill(
         return h
 
     monkeypatch.setattr(lab, "forward_actions", verify)
-    for at in (end, opening):
-        with lab.db() as db:
-            db.execute(
-                "UPDATE paper_account SET book=?",
-                (portfolios.encode(dict(last=at.isoformat(), selectionBase=pool)),),
-            )
+    rules, timelines = member_rules(pool)
+    formed = end.replace(hour=14, minute=45)
+
+    class FrozenStrategy:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def decide(self, history, book, observed, equity):
+            assert equity == p.policy.capital and book["selectionBase"] == pool
+            assert set(history) == set(pool)
+            book["strategyState"] = dict(selection=dict(at=observed.isoformat(), targets={"A": 0.4, "B": 0.3}))
+
+    monkeypatch.setattr(portfolios.portfolio_signals, "PythonStrategy", FrozenStrategy)
+    monkeypatch.setattr(lab.features, "attach", AsyncMock(side_effect=lambda c, h, *a, **kw: h))
+    for at in (formed, end, opening):
         data = {
             c: [SimpleNamespace(**vars(b), observed_at=at)]
             for c, b in source["frames"][at.isoformat()].items()
         }
         await portfolios.live_tick(
-            lab, portfolios.running(lab)[0], data, at + portfolios.timedelta(seconds=10)
+            lab, portfolios.running(lab)[0], data, at + portfolios.timedelta(seconds=10), timelines, rules
         )
         snap = portfolios.read(lab, pid)["account"]
-        if at == end:
+        if at == formed:
+            assert snap["snapshot"]["memberIntents"]["1"]["at"] == formed.isoformat()
+        elif at == end:
             assert snap["snapshot"]["orders"] and not snap["snapshot"]["fills"]
             assert len(snap["curve"]) == 1
         else:

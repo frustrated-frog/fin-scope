@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from finscope_market_data.models import DataCapability, MinutePriceBar, StockSymbol
-from . import classic_study, classic_universe, learning, managed_portfolio, performance
+from . import classic_study, classic_universe, learning, managed_portfolio, performance, portfolio_signals
 from .. import financial_statistics
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
 from . import desk_replay, allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
@@ -439,6 +439,8 @@ class PaperLab:
             else:
                 codes.update(spec["codes"])
         portfolios = managed_portfolio.running(self)
+        rules, members = await portfolio_signals.subscriptions(self, portfolios, timelines, now)
+        codes.update(members)
         for _, _, _, _, state in portfolios:
             codes.update(state["book"]["positions"])
             codes.update(order["code"] for order in state["orders"])
@@ -448,8 +450,8 @@ class PaperLab:
         async def update(row):
             async with slots:
                 await self.update_account(row, data, now, timelines=timelines)
-        await asyncio.gather(*(update(row) for row in rows))
-        await managed_portfolio.update_accounts(self, portfolios, data, stamp(), timelines)
+        await asyncio.gather(managed_portfolio.update_accounts(self, portfolios, data, now, timelines, rules),
+                             *(update(row) for row in rows))
 
     async def action_events(self, code, start, end):
         start, end = str(start), str(end)

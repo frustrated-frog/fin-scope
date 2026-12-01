@@ -12,9 +12,9 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
-from . import classic_universe, desk_replay, portfolio_evaluation as ev
+from . import classic_universe, desk_replay, portfolio_evaluation as ev, portfolio_signals
 from .engine import INTERVAL, SHANGHAI, money
-from .managed_engine import PortfolioSpec, advance, initial
+from .managed_engine import PortfolioSpec, advance, initial, make_plan
 from .managed_decision import decide
 from . import portfolio_factor_model as factors
 
@@ -70,6 +70,8 @@ def snapshot(state, spec):
         trades=state["latestFills"],
         sourceFees=state["sourceFees"],
         risk=state.get("risk"),
+        memberIntents={v: {k: val for k, val in mem["intent"].items() if k in ("at", "expires", "reason")}
+                       for v, mem in state.get("memberMemory", {}).items() if mem.get("intent")},
     )
 
 
@@ -275,14 +277,11 @@ def read(lab, pid):
             if run
             for t in run["snapshot"]["trades"]
         )
-        member_state = {}
-        for version in spec.budgets():
-            source = db.execute(
-                "SELECT lifecycle FROM paper_account WHERE id=?", (version,)
-            ).fetchone()
-            member_state[version] = source["lifecycle"] if source else "UNDEPLOYED"
+        # Kept for clients which display the separate comparison accounts.
+        members = {str(r["id"]): r["lifecycle"] for r in db.execute(
+            "SELECT id,lifecycle FROM paper_account WHERE id IN (?,?)", (spec.policy.version, spec.policy.second))}
         return dict(
-            memberState=member_state,
+            memberState={v: members.get(v, "UNDEPLOYED") for v in spec.budgets()},
             id=pid,
             spec=spec.model_dump(),
             history=history,
@@ -409,17 +408,10 @@ def control(lab, pid, action, now):
         elif not account or account["lifecycle"] != "RUNNING":
             if not row["history"]:
                 raise ValueError("请先完成此配置的历史回测")
-            for version in spec.budgets():
-                a = db.execute(
-                    "SELECT lifecycle FROM paper_account WHERE id=?", (version,)
-                ).fetchone()
-                if not a or a[0] != "RUNNING":
-                    raise ValueError(
-                        f"成员策略 #{version} 需要运行中的模拟账户提供目标"
-                    )
             state = json.loads(account["state"]) if account else initial(spec)
             state["eligibleAfter"] = now.isoformat()
             state["signals"] = {}
+            state.pop("memberMemory", None)
             state.pop("signalCursor", None)
             db.execute(
                 """INSERT INTO portfolio_account(id,state,lifecycle,started,status) VALUES(?,?,'RUNNING',?,'等待下一根行情')
@@ -443,43 +435,6 @@ def running(lab):
             for r in db.execute("""SELECT a.*,p.definition FROM portfolio_account a JOIN portfolio_policy p USING(id)
                                        WHERE a.lifecycle='RUNNING'""")
         ]
-
-
-def live_sources(lab, spec, state, at, timelines):
-    """Require each producer to have completed this exact bar before consuming its intents."""
-    member_pools = {}
-    with lab.db() as db:
-        for v in spec.budgets():
-            r = db.execute(
-                """SELECT a.lifecycle,json_extract(a.book,'$.selectionBase') pool,
-                     json_extract(a.book,'$.last') last,json_extract(v.spec,'$.rule.recipe.base') base
-                     FROM paper_account a LEFT JOIN paper_version v USING(id) WHERE a.id=?""",
-                (v,),
-            ).fetchone()
-            if not r or r["lifecycle"] != "RUNNING" or r["last"] != at:
-                return None
-            if timelines is None:
-                member_pools[v] = set(json.loads(r["pool"] or "[]"))
-            else:
-                entry = classic_universe.as_of(
-                    timelines.get(r["base"], []), datetime.fromisoformat(at)
-                )
-                member_pools[v] = set((entry or {}).get("codes", []))
-            events = db.execute(
-                """SELECT json_extract(point,'$.selection') selection,json_extract(point,'$.rebalance.legs') legs
-                FROM paper_point WHERE id=? AND at>? AND at<=? AND
-                (json_type(point,'$.selection')='object' OR json_type(point,'$.rebalance')='object') ORDER BY at""",
-                (v, state.get("signalCursor", ""), at),
-            )
-            for event in events:
-                decision = json.loads(event["selection"] or "{}")
-                if decision and not decision.get("skipped"):
-                    state["signals"][v] = dict(decision["targets"])
-                for c, leg in json.loads(event["legs"] or "{}").items():
-                    if leg.get("riskReason") and v in state["signals"]:
-                        state["signals"][v].pop(c, None)
-    state["signalCursor"] = at
-    return member_pools
 
 
 async def live_sample(lab, pool, bars_by_code, state, end):
@@ -524,7 +479,7 @@ async def live_sample(lab, pool, bars_by_code, state, end):
     )
 
 
-async def live_tick(lab, row, data, now, timelines=None):
+async def live_tick(lab, row, data, now, timelines, rules):
     pid, revision, started, spec, state = row
 
     def status(message):
@@ -534,11 +489,17 @@ async def live_tick(lab, row, data, now, timelines=None):
                 (message, pid, revision),
             )
 
+    entries_now = portfolio_signals.entries(spec, rules, timelines, now)
+    subscribed = set(state["book"]["positions"]) | {o["code"] for o in state["orders"]}
+    for entry in entries_now.values():
+        subscribed.update((entry or {}).get("codes", []))
+    for entry in portfolio_signals.entries(spec, rules, timelines, now - INTERVAL).values():
+        subscribed.update((entry or {}).get("codes", []))
     cutoff = now - timedelta(seconds=3)
     histories = {
         c: [b for b in rows if b.observed_at <= cutoff]
         for c, rows in data.items()
-        if isinstance(rows, list)
+        if c in subscribed and isinstance(rows, list)
     }
     end = max((h[-1].observed_at for h in histories.values() if h), default=None)
     if not end or now - end > INTERVAL:
@@ -548,10 +509,8 @@ async def live_tick(lab, row, data, now, timelines=None):
     at = end.isoformat()
     if at <= max(state["last"] or "", state["eligibleAfter"]):
         return
-    member_pools = live_sources(lab, spec, state, at, timelines)
-    if member_pools is None:
-        status("等待成员策略同步")
-        return
+    entries = portfolio_signals.entries(spec, rules, timelines, end)
+    member_pools = {v: set((entry or {}).get("codes", [])) for v, entry in entries.items()}
     book = state["book"]
     pool = set().union(*member_pools.values())
     needed = pool | set(book["positions"]) | {o["code"] for o in state["orders"]}
@@ -587,7 +546,10 @@ async def live_tick(lab, row, data, now, timelines=None):
         inputs["closes"][at[:10]] = {
             c: b.close for c, b in bars.items() if c in inputs["closes"][at[:10]]
         }
-    fills = advance(state, spec, at, bars, close_inputs=inputs)
+    fills = advance(state, spec, at, bars)
+    await portfolio_signals.refresh(lab, spec, rules, entries, histories, state, end, lambda: datetime.now(SHANGHAI))
+    if inputs:
+        state["reason"] = make_plan(state, spec, at, **inputs)
     point = close_point(state, spec, inputs) if inputs else None
     with lab.db() as db:
         changed = db.execute(
@@ -606,10 +568,10 @@ async def live_tick(lab, row, data, now, timelines=None):
             )
 
 
-async def update_accounts(lab, rows, data, now, timelines):
+async def update_accounts(lab, rows, data, now, timelines, rules):
     for row in rows:
         try:
-            await live_tick(lab, row, data, now, timelines)
+            await live_tick(lab, row, data, now, timelines, rules)
         except Exception:
             log.exception("组合 %s 本时点运行失败", row[0])
             with lab.db() as db:

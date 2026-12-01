@@ -67,7 +67,6 @@ type Run = {
   status?: string;
 };
 type Detail = {
-  memberState: Record<string, string>;
   id: number;
   spec: Spec;
   history: Run | null;
@@ -407,9 +406,6 @@ export function ManagedPortfolio({
   }
   const spec = current?.spec,
     q = spec?.policy;
-  const unavailable = Object.entries(current?.memberState ?? {})
-    .filter(([, v]) => v !== 'RUNNING')
-    .map(([v]) => member(Number(v)));
   const selectedMode = mode === 'account' && current?.account ? 'account' : 'history';
   const run = current?.[selectedMode];
   return (
@@ -466,7 +462,7 @@ export function ManagedPortfolio({
               )}
               {current.history && (
                 <button
-                  disabled={!!busy || (!running && unavailable.length > 0)}
+                  disabled={!!busy}
                   onClick={() => act(running ? 'PAUSE' : 'START')}
                 >
                   {running ? '暂停组合模拟' : current.account ? '恢复组合模拟' : '启动组合模拟'}
@@ -481,9 +477,6 @@ export function ManagedPortfolio({
           )}
           {busy && <small role="status">{busy}</small>}
         </div>
-        {!!unavailable.length && (
-          <p className="ds-note">以下成员需要运行中的策略模拟账户来提供目标持仓 · {unavailable.join('、')}</p>
-        )}
         {error && (
           <p className="pf-alert" role="alert">
             {error}
