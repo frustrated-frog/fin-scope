@@ -29,10 +29,10 @@ def save(path, kind, day, rows, fetched):
     with closing(sqlite3.connect(path, timeout=20)) as db, db:
         db.executescript(SCHEMA)
         db.execute("BEGIN IMMEDIATE")
+        previous_import = db.execute("SELECT fetched FROM partition_log WHERE kind=? AND day=?", (kind, day)).fetchone()
+        if previous_import and (kind == "valuation" or previous_import[0] >= fetched):
+            return
         if kind == "valuation":
-            # Retain the first complete vintage for each historical market close.
-            if db.execute("SELECT 1 FROM partition_log WHERE kind=? AND day=?", (kind, day)).fetchone():
-                return
             db.executemany("INSERT INTO valuation VALUES(?,?,?,?,?,?)", ((day, *r) for r in rows))
         else:
             previous = {r[0]: r[1:] for r in db.execute("""SELECT code,name,announced,revision,roe,revenue,profit,effective

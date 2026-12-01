@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .discovery import daily_matrix
 from .research_fundamentals import FinancialHistory
-from .forecast.trading_calendar import consecutive_observed_sessions
+from .forecast.trading_calendar import consecutive_observed_sessions, previous_session
 
 
 class PanelQuery(BaseModel):
@@ -131,5 +131,8 @@ def build_panel(root, store, request, now):
         opening = datetime.combine(date.fromisoformat(day), time(9, 30), daily_matrix.ZONE)
         pos = bisect_right(published, opening) - 1
         if pos >= 0:
-            memberships[day] = usable[pos]
+            candidate = usable[pos]
+            if request.universe == "VALUATION" and not fixed and candidate[1] != str(previous_session(date.fromisoformat(day))):
+                continue
+            memberships[day] = candidate
     return ResearchPanel(dates, memberships, usable, returns, intraday, aligned, request.benchmark, cutoff, history)

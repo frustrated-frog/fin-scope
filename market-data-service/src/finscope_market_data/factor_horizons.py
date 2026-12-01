@@ -88,6 +88,8 @@ def snapshot(panel, query):
     day = next((d for d in reversed(panel.dates) if d <= limit), None)
     at = min(panel.cutoff.replace(tzinfo=None).isoformat(), (day or limit) + "T23:59:59.999999")
     sample = next((s for s in reversed(panel.slices) if s[0].replace(tzinfo=None).isoformat() <= at), None)
+    if sample and query.universe == "VALUATION" and not query.poolDay and sample[1] != day:
+        sample = None
     fields = [{"key": key, "label": label, "unit": unit, "count": 0} for key, label, unit in FUNDAMENTALS]
     rows = []
     if day and sample:

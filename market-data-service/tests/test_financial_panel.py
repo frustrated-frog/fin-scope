@@ -95,3 +95,15 @@ def test_dated_valuation_financial_revisions_and_reaction_sessions(sample):
     assert result["factorStudy"]["comparisons"]["INDUSTRY"][5][0]["n"] == 0
     assert [(e["day"], e["profit"]) for e in result["events"]["observations"]] == [("2026-11-19", .02)]
     assert all(x["mean"] is None for x in result["factorStudy"]["comparisons"]["POOL"][20])
+
+
+def test_missing_valuation_date_cannot_supply_a_new_rolling_universe(sample):
+    from finscope_market_data.research_archive import DB_NAME, save
+    root, prices, args = sample
+    day = prices.dates[0]
+    save(root / DB_NAME, "valuation", day, [("600001", "样本", 1000, 10, 2)], day + "T19:00:00")
+    result = analyze(root, prices, PanelQuery(**args, universe="VALUATION"), datetime(2026, 11, 24, 16))
+    assert [r["eligible"] for r in result["series"]] == [0, 1, 0, 0, 0, 0, 0]
+    assert result["crossSection"]["rows"] == []
+    fixed = analyze(root, prices, PanelQuery(**args, universe="VALUATION", poolDay=day), datetime(2026, 11, 24, 16))
+    assert len(fixed["crossSection"]["rows"]) == 1 and fixed["series"][-1]["eligible"] == 1
