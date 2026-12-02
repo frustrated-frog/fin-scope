@@ -750,7 +750,7 @@ class PaperLab:
             try:
                 from . import opportunity_terminal as terminal
                 if query.mode=="eventPopulation":
-                    return terminal.event_page(self.path.parent,query.page,query.eventKind,query.query)
+                    return terminal.event_page(self.path.parent,query.page,query.eventKind,query.query,query.economic)
                 if query.mode=="opportunityDesk":
                     return terminal.opportunity(self.path.parent,query.date)
                 if query.mode=="accountRanking":

@@ -414,7 +414,9 @@ async def maintain(root, paper, stop):
                         )
                         if (
                             any(k not in frozen for k in FAMILIES)
-                            or frozen.get("A06", {}).get("inputVersion", 0) < 3
+                            or any(
+                                x.get("inputVersion", 0) < 4 for x in frozen.values()
+                            )
                             or (
                                 attempts < 3
                                 and any(x.get("modelError") for x in frozen.values())

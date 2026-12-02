@@ -217,7 +217,21 @@ def opportunity(root, day=None):
     ]
     v1 = next((v["history"] for v in alpha["versions"] if v["id"] == "A06"), [])
     events = get(root / "alpha-event-population.json", {})
+    economic = get(root / "event-economic-cases.json", {})
+    cases = economic.get("items", [])
+    comp = get(root / "reversal-comparison.json", {})
     return dict(
+        comparison=[
+            {k: v for k, v in b.items() if k != "curve"}
+            for b in comp.get("batches", [])
+        ],
+        sessionResearch=get(root / "alpha-session-research.json", {}),
+        economicSummary=dict(
+            reports=economic.get("publications", 0),
+            groups=len(cases),
+            projected=sum(r["impact"]["projectedProfit"] is not None for r in cases),
+            annual=sum(r["impact"]["annualImpact"] is not None for r in cases),
+        ),
         eventGroups=events.get("cohorts", []),
         eventCount=len(events.get("items", [])),
         eventLesson=get(root / "alpha-event-population-lesson.json"),
@@ -433,8 +447,9 @@ def control(lab, account, action):
     return dict(id=account, state=action)
 
 
-def event_page(root, page, kind, search):
-    source = get(root / "alpha-event-population.json", {}).get("items", [])
+def event_page(root, page, kind, search, economic=False):
+    file = "event-economic-cases.json" if economic else "alpha-event-population.json"
+    source = get(root / file, {}).get("items", [])
     query = (search or "").strip()
     rows = [
         r

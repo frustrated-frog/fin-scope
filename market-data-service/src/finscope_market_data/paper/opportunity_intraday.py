@@ -13,7 +13,9 @@ from .alpha_tape import RawTape
 from .alpha_forward_prices import extend_panel, ForwardTape
 from .opportunity_accounts import successor
 from .opportunity_study import features, event_detail, FILE
-from .opportunity_decisions import reviewed, estimate
+from .opportunity_decisions import reviewed
+from .event_impact import impact
+from .opportunity_distribution import alternatives, context, estimate_opportunity
 from ..research_fundamentals import FinancialHistory
 
 
@@ -86,7 +88,8 @@ def scan(root, now, quotes=None):
         groups = {r[0]: g for g in panel.groups[day] for r in g[3]}
         tape = ForwardTape(root, RawTape(root, end, end))
         by = {r["code"]: dict(r, events=list(r["events"])) for r in frame["rows"]}
-        study = get(root / FILE)
+        study = context(root, get(root / FILE))
+        finance = get(root / "event-annual-reports.json", {})
         for code, n in found:
             if code not in groups:
                 continue
@@ -99,7 +102,7 @@ def scan(root, now, quotes=None):
                     price=tape.close(code, end),
                     score=0,
                     features=f,
-                    estimate=estimate(study, "A07", f, end),
+                    estimate={},
                     roundTrip=None,
                     signal=n["title"],
                     events=[],
@@ -144,11 +147,27 @@ def scan(root, now, quotes=None):
                 if later
                 else None,
             )
+            ev["code"] = code
+            ev["impact"] = impact(ev, finance.get(code, []), cut)
             by[code]["events"].append(ev)
+            r = by[code]
+            price = later[-1].close if later else r["price"]
+            size = (
+                int((10000 / 3 - 5) / (price * r["lot"])) * r["lot"] * price
+                if price
+                else 0
+            )
+            r["roundTrip"] = (
+                0.0015 + 2 * max(5, 0.0003 * size) / size if size > 0 else None
+            )
+            r["estimate"] = estimate_opportunity(
+                study, "A07", r["features"], r["events"], cut, r["roundTrip"]
+            )
             by[code]["signal"] = n["title"]
             by[code]["score"] = len(by[code]["events"])
     state = successor(root, "A07")
     book = (state or {}).get("book", dict(positions={}, cash=10000))
+    alternatives(list(by.values()), book["positions"])
     from copy import deepcopy
 
     frame.setdefault("revisions", []).append(
@@ -158,6 +177,12 @@ def scan(root, now, quotes=None):
         }
     )
     frame.update(rows=list(by.values()), newsThrough=cut)
+    frame.update(
+        decision=None,
+        created=datetime.now(ZONE).isoformat(),
+        modelError="事件已更新，等待估值判断",
+    )
+    save(path, archive)
     try:
         frame["decision"] = reviewed(
             "A07", frame["rows"], book["positions"], book["cash"], cut

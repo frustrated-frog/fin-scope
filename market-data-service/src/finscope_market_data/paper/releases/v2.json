@@ -1,7 +1,9 @@
 {
   "releases/entry_v2.py": "593ddc042c1e907415e5ba1e907b8de9d2b8b5f683f46a76f6ee9843d8feba92",
-  "opportunity_runtime.py": "ce0adbe486b5d13f62b1524b0bc98d9bf70b5c60de9b1264adca6f7b61a974f6",
-  "opportunity_decisions.py": "a549c63c67d42294f4fde5c5396a7272bf0936812cf63de3724471d923ca8411",
-  "opportunity_intraday.py": "b80ce1222a8944a01033f9a163a11652f4917d1f92b14f729a585be676919888",
-  "opportunity_study.py": "a23407e2c351b1034f88de8c0fc806d2afe7fe7eb3ff52a60ac780f6ec5f75c3"
+  "opportunity_runtime.py": "cc12ed7bd710d987b6c9b8ed8aabe0436248223f17916e2300f614a7702bec53",
+  "opportunity_decisions.py": "89bca8a4a91a4ee4af80cf4f9a15e5a6ea8cb60b26bfe4a539297764b86ec77a",
+  "opportunity_intraday.py": "9fdb26f71f120287c11771674dfbb98718b6323f4c87bf2f6fe5dd3063fbf1cb",
+  "opportunity_study.py": "a23407e2c351b1034f88de8c0fc806d2afe7fe7eb3ff52a60ac780f6ec5f75c3",
+  "event_impact.py": "27e6b1ae7c72aeef6bd5a83e54de44efbbb658f0c63a7d3cba9894e1a4c2cd3f",
+  "opportunity_distribution.py": "3e583c2df970930d277bbb2781e88ca1aec0f644e95de7a70a5d0c918518a049"
 }
