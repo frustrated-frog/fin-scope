@@ -438,9 +438,8 @@ def advance(state, spec, at, bars, *, close_inputs=None):
             if close_inputs
             else "缺少同步收盘输入"
         )
-    if fills:
-        if state.get("pendingCapital"):
-            sleeves.settle_budgets(state, at)
+    if fills and state.get("pendingCapital"):
+        sleeves.settle_budgets(state, at)
     book["equity"] = equity(book, state["marks"])
     state["latestFills"] = (state["latestFills"] + fills)[-24:]
     return fills

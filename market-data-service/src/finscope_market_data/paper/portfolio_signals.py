@@ -34,7 +34,7 @@ def entries(spec, rules, timelines, end):
     return {v: classic_universe.as_of(timelines[rules[v].recipe.base], end) for v in spec.budgets()}
 
 
-def produce(lab, version, rule, entry, history, state, at, clock, *, historical=False):
+def produce(lab, version, rule, entry, history, state, at, clock, *, historical=False, risk_only=False):
     recipe = rule.recipe
     ai = recipe.family in RESEARCH_FAMILIES and not historical
     memory = state.setdefault("memberMemory", {}).setdefault(version, {})
@@ -63,11 +63,11 @@ def produce(lab, version, rule, entry, history, state, at, clock, *, historical=
                     fees=sleeve["fees"], realized=sleeve["realized"], dividendReceivable=sleeve["receivable"])
         capital = units
     selecting = selection_clock(recipe.family, recipe.rebalance, at.strftime("%H:%M"))
-    if ai:
+    if ai and not risk_only:
         alpha.issue_daily(book, history, entry, recipe, at, lambda: lab.alpha.for_version(int(version)))
         alpha_outcomes.capture_daily_references(book, history, at)
     issued = None
-    if selecting and entry:
+    if selecting and entry and not risk_only:
         with PythonStrategy(rule.code, rule.image, sdk_version=4) as runtime:
             policy = rule.capitalPolicy
             if policy:
@@ -88,7 +88,8 @@ def produce(lab, version, rule, entry, history, state, at, clock, *, historical=
         memory["intent"] = issued
     intent = memory.get("intent")
     if intent or book["positions"]:
-        protection = protect(book, None, history, at, recipe, bool(issued), capital, persistent=ai)
+        marked = {c for c in book["positions"] if book.get("lastObserved", {}).get(c) == at.isoformat()}
+        protection = protect(book, None, marked | history.keys(), at, recipe, bool(issued), capital, persistent=ai)
         for c, leg in (protection or {}).get("legs", {}).items():
             if leg.get("riskReason"):
                 state.setdefault("pendingExits", {}).setdefault(c, {})[version] = leg["riskReason"]
@@ -110,6 +111,7 @@ async def refresh(lab, spec, rules, entries_by_version, histories, state, at, cl
     selecting = any(selection_clock(rules[v].recipe.family, rules[v].recipe.rebalance, at.strftime("%H:%M"))
                     or rules[v].recipe.family in RESEARCH_FAMILIES and at.strftime("%H:%M") in alpha.CLOCKS
                     for v in spec.budgets())
+    raw = histories
     if selecting:
         enriched = await asyncio.gather(*(lab.features.attach(c, bars[-320:], at, daily_window=True)
                                           for c, bars in histories.items()), return_exceptions=True)
@@ -124,6 +126,7 @@ async def refresh(lab, spec, rules, entries_by_version, histories, state, at, cl
             log.exception("组合成员版本 %s 信号计算失败", v)
             memory.setdefault(v, {})["intent"] = dict(at=at.isoformat(), expires=at.isoformat(), targets=None,
                                                        reason="本次策略信号计算失败")
+            produce(lab, v, rules[v], entry, raw, state, at, clock, risk_only=True)
         publish(state, v, at)
 
 
