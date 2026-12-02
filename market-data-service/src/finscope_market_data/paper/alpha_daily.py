@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 from .alpha_trials import Panel, baseline, gate, read, lot, replay, CAPITALS, SPLIT, END
-from .research import invoke
+from .research import QUANT_EFFORT, RESEARCH_MODEL, invoke
 
 ZONE = ZoneInfo("Asia/Shanghai")
 
@@ -143,7 +143,10 @@ formula 是单行 Python 数值表达式，正分降序入场，其余放弃。�
     from .alpha_formula import compile_score
 
     compile_score(spec["formula"])
-    record = dict(date=today, spec=spec, results={}, gates={}, accountFeedback=costs)
+    record = dict(
+        date=today, spec=spec, model=RESEARCH_MODEL, reasoningEffort=QUANT_EFFORT,
+        results={}, gates={}, accountFeedback=costs,
+    )
     save(file, record)
     return record
 

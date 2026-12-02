@@ -34,7 +34,7 @@ test('research freezes the requested pool and leaves deployment to the user', as
       catalog={catalog} onExperiment={setId} onAccount={vi.fn()} onBrowse={vi.fn()} onCompare={vi.fn()} />;
   }
   render(<Lab />);
-  await user.selectOptions(screen.getByLabelText('策略引擎'), 'luna');
+  await user.selectOptions(screen.getByLabelText('策略引擎'), 'rules');
   await user.type(screen.getByLabelText('每个账户的初始本金（元）'), '24000');
   await user.selectOptions(screen.getByLabelText('实验股票池'), 'WATCHLIST');
   const option = screen.getByRole('checkbox', { name: '回测完成后自动启动模拟账户' });

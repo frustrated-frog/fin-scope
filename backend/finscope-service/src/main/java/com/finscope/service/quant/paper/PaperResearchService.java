@@ -43,8 +43,10 @@ public class PaperResearchService {
     private PaperStockNameRepository stockNames;
     @Resource
     private PythonPaperClient paper;
-    @Resource
+    @Resource(name = "quantDecisionClient")
     private LunaResponsesClient llm;
+    @Resource(name = "quantResearchClient")
+    private LunaResponsesClient researchModel;
     @Resource
     private ObjectMapper json;
 
@@ -295,7 +297,7 @@ public class PaperResearchService {
             return detail.get("review");
         }
         if (!llm.isConfigured()) {
-            throw invalid("请先配置本地 Luna API Key");
+            throw invalid("请先配置本地 OpenAI API Key");
         }
         ObjectNode evidence = json.createObjectNode();
         ObjectNode spec = ((ObjectNode) detail.path("spec")).deepCopy();
@@ -361,7 +363,7 @@ public class PaperResearchService {
         for (JsonNode row : walkResults(version)) {
             if (row.path("id").asLong() == job && "DONE".equals(row.path("state").asText())) {
                 if (!llm.isConfigured()) {
-                    throw invalid("请先配置本地 Luna API Key");
+                    throw invalid("请先配置本地 OpenAI API Key");
                 }
                 ObjectNode evidence = json.createObjectNode();
                 evidence.set("plan", row.path("plan"));
@@ -427,7 +429,7 @@ public class PaperResearchService {
 
     public JsonNode teachLedgerDay(long version, PaperLedgerSource source, LocalDate start, LocalDate end, LocalDate day) {
         if (!llm.isConfigured()) {
-            throw invalid("请先配置本地 Luna API Key");
+            throw invalid("请先配置本地 OpenAI API Key");
         }
         JsonNode report = performanceLedger(version, source, start, end);
         for (JsonNode row : report.path("rows")) {
@@ -485,7 +487,7 @@ public class PaperResearchService {
 
     public JsonNode teachAttribution(long version) {
         if (!llm.isConfigured()) {
-            throw invalid("请先配置本地 Luna API Key");
+            throw invalid("请先配置本地 OpenAI API Key");
         }
         JsonNode report = attribution(version);
         ObjectNode evidence = json.createObjectNode();
@@ -537,7 +539,7 @@ public class PaperResearchService {
             throw invalid("请选择学习周期");
         }
         if (!llm.isConfigured()) {
-            throw invalid("请先配置本地 Luna API Key");
+            throw invalid("请先配置本地 OpenAI API Key");
         }
         JsonNode report = learning(version, day);
         ObjectNode evidence = json.createObjectNode();
@@ -716,8 +718,8 @@ public class PaperResearchService {
     }
 
     private ObjectNode generateRule(String origin, JsonNode parent) {
-        if (!llm.isConfigured()) {
-            throw invalid("请先配置本地 Luna API Key，再生成盘中策略");
+        if (!researchModel.isConfigured()) {
+            throw invalid("请先配置本地 OpenAI API Key，再生成盘中策略");
         }
         String contract = "生成可执行的沪深 A 股五分钟实验规则，仅返回 JSON 对象。"
                 + "字段严格为 name,hypothesis,terms,entry,exit,slots。中文写明可检验假设。"
@@ -727,7 +729,7 @@ public class PaperResearchService {
                 + "entry 和 exit 取值 -20至20，entry>exit，使用小数尺度，slots 为1到10的持股数。"
                 + "排名靠前且达entry买入，持仓低于或等于exit退出。如源策略需要无法获得的数据，说明代理指标与局限。";
         try {
-            String raw = llm.completeText(contract, origin + (parent == null ? "" : "\n对照版本，仅改变因子组合：" + parent.path("rule")), 2400);
+            String raw = researchModel.completeText(contract, origin + (parent == null ? "" : "\n对照版本，仅改变因子组合：" + parent.path("rule")), 2400);
             return json.readValue(raw.trim().replaceFirst("^\u0060\u0060\u0060(?:json)?\\s*", "").replaceFirst("\\s*\u0060\u0060\u0060$", ""), ObjectNode.class);
         } catch (Exception error) {
             throw new BusinessException(ErrorCode.LLM_SERVICE_ERROR, "未取得有效的策略 JSON，请重试", error);

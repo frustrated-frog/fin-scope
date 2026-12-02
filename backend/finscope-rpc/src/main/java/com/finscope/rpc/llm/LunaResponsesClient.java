@@ -28,8 +28,16 @@ public abstract class LunaResponsesClient {
 
     public String model() { return config.getModel(); }
 
+    protected String providerLabel() {
+        return "Luna";
+    }
+
+    protected String defaultEffort() {
+        return "none";
+    }
+
     public Prepared prepare(String system, String input, int maxOutputTokens, Map<String, Object> schema) {
-        return prepare(system, input, maxOutputTokens, schema, "none");
+        return prepare(system, input, maxOutputTokens, schema, defaultEffort());
     }
 
     public Prepared prepare(String system, String input, int maxOutputTokens, Map<String, Object> schema, String effort) {
@@ -38,16 +46,23 @@ public abstract class LunaResponsesClient {
     }
 
     public String completeText(String system, String input, int maxOutputTokens) throws Exception {
-        Reply reply = complete(prepareRequest(system, input, maxOutputTokens, "none", Map.of("type", "text")));
+        return requireText(complete(prepareRequest(system, input, maxOutputTokens, defaultEffort(), Map.of("type", "text"))));
+    }
+
+    protected String completeText(String system, String input, int maxOutputTokens, int timeoutMs) throws Exception {
+        return requireText(send(prepareRequest(system, input, maxOutputTokens, defaultEffort(), Map.of("type", "text")), timeoutMs));
+    }
+
+    private String requireText(Reply reply) {
         if (!reply.isCompleted() || reply.isRefused() || reply.getText().isBlank()) {
-            throw new IllegalStateException("Luna 未返回完整内容");
+            throw new IllegalStateException(providerLabel() + " 未返回完整内容");
         }
         return reply.getText();
     }
 
     private Prepared prepareRequest(String system, String input, int maxOutputTokens, String effort, Map<String, Object> format) {
         try {
-            Map<String, Object> body = Map.of("model", config.getModel(), "store", false,
+            Map<String, Object> body = Map.of("model", model(), "store", false,
                     "reasoning", Map.of("effort", effort), "max_output_tokens", maxOutputTokens,
                     "input", List.of(Map.of("role", "system", "content", system), Map.of("role", "user", "content", input)),
                     "text", Map.of("format", format));
@@ -57,23 +72,27 @@ public abstract class LunaResponsesClient {
             value.setInputTokenUpperBound(value.getBody().length + 1024L);
             return value;
         } catch (Exception error) {
-            throw new IllegalArgumentException("Luna 请求序列化失败", error);
+            throw new IllegalArgumentException(providerLabel() + " 请求序列化失败", error);
         }
     }
 
     public Reply complete(Prepared prepared) throws Exception {
+        return send(prepared, config.getTimeoutMs());
+    }
+
+    private Reply send(Prepared prepared, int timeoutMs) throws Exception {
         if (!isConfigured()) {
-            throw new IllegalStateException("Luna 尚未配置 OpenAI 密钥");
+            throw new IllegalStateException(providerLabel() + " 尚未配置 OpenAI 密钥");
         }
         String base = config.getBaseUrl().replaceAll("/+$", "");
         HttpRequest request = HttpRequest.newBuilder(URI.create(base + "/responses"))
-                .timeout(Duration.ofMillis(config.getTimeoutMs()))
+                .timeout(Duration.ofMillis(timeoutMs))
                 .header("Authorization", "Bearer " + config.getApiKey()).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(prepared.getBody())).build();
         HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         if (response.statusCode() >= 400) {
             // 不输出供应商原始错误正文，避免密钥或原文回显；由账本保留保守预留费用。
-            throw new ProviderHttpException(response.statusCode());
+            throw new ProviderHttpException(providerLabel(), response.statusCode());
         }
         JsonNode root = mapper.readTree(response.body());
         Reply reply = new Reply();
@@ -109,8 +128,8 @@ public abstract class LunaResponsesClient {
     public static final class ProviderHttpException extends IllegalStateException {
         private final int status;
 
-        private ProviderHttpException(int status) {
-            super("Luna HTTP " + status);
+        private ProviderHttpException(String provider, int status) {
+            super(provider + " HTTP " + status);
             this.status = status;
         }
 

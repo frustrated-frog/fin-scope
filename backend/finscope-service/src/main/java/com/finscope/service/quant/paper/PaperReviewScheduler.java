@@ -19,7 +19,7 @@ public class PaperReviewScheduler {
     private PythonPaperClient paper;
     @Resource
     private PaperResearchService research;
-    @Resource
+    @Resource(name = "quantDecisionClient")
     private LunaResponsesClient llm;
     @Resource(name = "paperReviewExecutor")
     private Executor executor;

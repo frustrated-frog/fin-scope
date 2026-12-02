@@ -5,6 +5,7 @@ import com.finscope.domain.quant.backtest.BacktestResult;
 import com.finscope.domain.quant.experiment.QuantExperiment;
 import com.finscope.rpc.llm.LlmChatClient;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -28,7 +29,7 @@ class QuantExperimentAgentTest {
         QuantExperiment experiment = new QuantExperiment(); experiment.setId(1L); experiment.setStatus("SUCCEEDED");
         experiment.setResult(new BacktestResult());
 
-        String value = new QuantExperimentAgent(llm, repository).interpret(experiment);
+        String value = agent(llm, repository).interpret(experiment);
 
         assertTrue(value.contains("nextExperiments"));
         verify(repository).saveInterpretation(1L, value, "test-model");
@@ -43,6 +44,13 @@ class QuantExperimentAgentTest {
         };
         QuantExperiment experiment = new QuantExperiment(); experiment.setId(1L); experiment.setStatus("SUCCEEDED"); experiment.setResult(new BacktestResult());
         // 阿拉伯数字和全角数字都不能进入解释文本，服务端数值只在指标区展示。
-        assertThrows(BusinessException.class, () -> new QuantExperimentAgent(llm,repository).interpret(experiment));
+        assertThrows(BusinessException.class, () -> agent(llm,repository).interpret(experiment));
+    }
+
+    private QuantExperimentAgent agent(LlmChatClient llm, QuantExperimentRepository repository) {
+        QuantExperimentAgent agent = new QuantExperimentAgent();
+        ReflectionTestUtils.setField(agent, "llm", llm);
+        ReflectionTestUtils.setField(agent, "repository", repository);
+        return agent;
     }
 }

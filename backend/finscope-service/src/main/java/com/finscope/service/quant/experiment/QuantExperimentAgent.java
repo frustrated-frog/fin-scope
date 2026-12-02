@@ -10,17 +10,16 @@ import com.finscope.domain.quant.backtest.BacktestResult;
 import com.finscope.domain.quant.experiment.QuantExperiment;
 import com.finscope.rpc.llm.LlmChatClient;
 import org.springframework.stereotype.Component;
+import javax.annotation.Resource;
 import com.finscope.common.exception.BizErrorCode;
 
 @Component
 public class QuantExperimentAgent {
-    private final LlmChatClient llm;
-    private final QuantExperimentRepository repository;
+    @Resource(name = "quantDecisionClient")
+    private LlmChatClient llm;
+    @Resource
+    private QuantExperimentRepository repository;
     private final ObjectMapper mapper = new ObjectMapper();
-
-    public QuantExperimentAgent(LlmChatClient llm, QuantExperimentRepository repository) {
-        this.llm = llm; this.repository = repository;
-    }
 
     public String interpret(QuantExperiment experiment) {
         if (experiment == null || !"SUCCEEDED".equals(experiment.getStatus()) || experiment.getResult() == null) {

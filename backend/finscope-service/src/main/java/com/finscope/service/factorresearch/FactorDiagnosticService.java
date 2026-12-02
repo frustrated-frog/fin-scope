@@ -26,7 +26,8 @@ public class FactorDiagnosticService {
     @Resource private QuantDatasetService datasets;
     @Resource private FactorProviderRegistry providers;
     @Resource private PythonPaperClient paper;
-    @Resource private LlmChatClient llm;
+    @Resource(name = "quantDecisionClient")
+    private LlmChatClient llm;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public FactorDiagnosticReport evaluate(long datasetId, String code) {

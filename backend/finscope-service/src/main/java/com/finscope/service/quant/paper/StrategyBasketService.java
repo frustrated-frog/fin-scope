@@ -17,7 +17,7 @@ public class StrategyBasketService {
     private PythonPaperClient paper;
     @Resource
     private PaperPortfolioRiskService exposures;
-    @Resource
+    @Resource(name = "quantDecisionClient")
     private LunaResponsesClient luna;
 
     public JsonNode catalog() {
@@ -59,7 +59,7 @@ public class StrategyBasketService {
             row.set("initialWeight", sleeve.required("initial"));
         }
         if (!luna.isConfigured()) {
-            throw new BusinessException(ErrorCode.LLM_SERVICE_ERROR, "请配置本机 Luna 后生成组合讲解");
+            throw new BusinessException(ErrorCode.LLM_SERVICE_ERROR, "请配置本机 OpenAI 密钥后生成组合讲解");
         }
         addPeriodExposure(evidence, "opening", input, report, period.required("start").asText());
         addPeriodExposure(evidence, "closing", input, report, period.required("end").asText());

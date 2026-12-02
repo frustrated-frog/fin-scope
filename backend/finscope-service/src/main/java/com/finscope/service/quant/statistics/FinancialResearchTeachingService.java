@@ -14,7 +14,7 @@ import java.util.UUID;
 
 @Service
 public class FinancialResearchTeachingService {
-    @Resource
+    @Resource(name = "quantDecisionClient")
     private LunaResponsesClient luna;
 
     private final Map<String, ObjectNode> reports = new LinkedHashMap<>();
@@ -84,7 +84,7 @@ public class FinancialResearchTeachingService {
         }
         ObjectNode excerpt = context.deepCopy().retain("query", "tradingDays", "stocksWithReturns", view);
         if (!luna.isConfigured()) {
-            throw new BusinessException(ErrorCode.LLM_SERVICE_ERROR, "请配置本机 Luna 后生成研究讲解");
+            throw new BusinessException(ErrorCode.LLM_SERVICE_ERROR, "请配置本机 OpenAI 密钥后生成研究讲解");
         }
         try {
             String text = luna.completeText("你是中文量化研究助教。" + focus

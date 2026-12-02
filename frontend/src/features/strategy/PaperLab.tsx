@@ -511,7 +511,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
   const [autoStart, setAutoStart] = useState(!seed?.classic && !originalRecipe && !seed?.signalStudy);
   const submission = useRef<{ body: string; token: string }>();
   const parent = comparison;
-  const [engine, setEngine] = useState(originalRecipe || seed?.classic ? 'classic' : comparison && comparison.spec.rule.kind !== 'python' ? 'luna' : 'codex');
+  const [engine, setEngine] = useState(originalRecipe || seed?.classic ? 'classic' : comparison && comparison.spec.rule.kind !== 'python' ? 'rules' : 'codex');
   const [autoIterate, setAutoIterate] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -554,7 +554,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
     setBusy(true);
     setError('');
     try {
-      const coding = engine !== 'luna';
+      const coding = engine !== 'rules';
       const body = JSON.stringify(engine === 'classic' ? {recipe, question:hypothesis.trim() || undefined, reference:parent?.id, autoStart, capital:Number(capital),
         startDate:startDate || undefined, endDate:endDate || undefined} : engine === 'ridge' ? { autoStart, capital: Number(capital) } : { hypothesis, autoStart, capital: Number(capital), pool: parent ? undefined : pool, parent: parent?.id,
         factorCode: seed?.factorCode });
@@ -650,7 +650,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
           </header>
           <label>研究方式
             <select aria-label="策略引擎" value={engine} disabled={!!parent || busy || seed?.factorCode?.startsWith('paper:')} onChange={e => {setEngine(e.target.value); if (e.target.value === 'classic') {setAutoStart(false);} }}>
-              <option value="codex">自由编写策略 · Codex Python</option><option value="luna">验证因子规则 · Luna</option>
+              <option value="codex">自由编写策略 · Codex Python</option><option value="rules">验证因子规则 · GPT-6.2 Astra</option>
               {(originalRecipe || (!parent && !seed?.factorCode)) && <option value="classic">组合策略组件 · 可视化构建</option>}
               {!parent && !seed?.factorCode && <option value="ridge">对照因子权重 · Ridge 与等权</option>}
             </select>

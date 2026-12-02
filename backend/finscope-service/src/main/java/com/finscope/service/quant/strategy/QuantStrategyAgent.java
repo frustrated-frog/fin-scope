@@ -13,32 +13,22 @@ import com.finscope.rpc.llm.LlmChatClient;
 import com.finscope.service.quant.factor.FactorRegistry;
 import com.finscope.service.factorresearch.FactorProviderRegistry;
 import org.springframework.stereotype.Component;
-import org.springframework.beans.factory.annotation.Autowired;
+import javax.annotation.Resource;
 
 import java.time.LocalDateTime;
 import java.util.stream.Collectors;
 
 @Component
 public class QuantStrategyAgent {
-    private final LlmChatClient llm;
-    private final FactorRegistry registry;
-    private final QuantStrategySpecValidator validator;
+    @Resource(name = "quantResearchClient")
+    private LlmChatClient llm;
+    @Resource
+    private FactorRegistry registry;
+    @Resource
+    private FactorProviderRegistry providers;
     private final ObjectMapper mapper = new ObjectMapper()
             .registerModule(new JavaTimeModule())
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, true);
-
-    public QuantStrategyAgent(LlmChatClient llm, FactorRegistry registry) {
-        this(llm, registry, new QuantStrategySpecValidator(registry));
-    }
-
-    @Autowired
-    public QuantStrategyAgent(LlmChatClient llm, FactorRegistry registry, FactorProviderRegistry providers) {
-        this(llm, registry, new QuantStrategySpecValidator(registry, providers));
-    }
-
-    public QuantStrategyAgent(LlmChatClient llm, FactorRegistry registry, QuantStrategySpecValidator validator) {
-        this.llm = llm; this.registry = registry; this.validator = validator;
-    }
 
     public QuantStrategyDraft generate(Long datasetId, String prompt) {
         return generate(datasetId, prompt, true);
@@ -83,7 +73,7 @@ public class QuantStrategyAgent {
     private QuantStrategyDraft validatedDraft(Long datasetId, String prompt, String raw) throws Exception {
         QuantStrategySpec spec = mapper.readValue(extractJson(raw), QuantStrategySpec.class);
         if (!datasetId.equals(spec.getDatasetId())) throw new IllegalArgumentException("Agent 返回的数据集不匹配");
-        validator.validateOrThrow(spec);
+        new QuantStrategySpecValidator(registry, providers).validateOrThrow(spec);
         QuantStrategyDraft draft = new QuantStrategyDraft();
         draft.setDatasetId(datasetId); draft.setPrompt(prompt); draft.setRawResponse(raw);
         draft.setSpec(spec); draft.setNormalizedSpec(mapper.writeValueAsString(spec));

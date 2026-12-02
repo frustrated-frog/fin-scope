@@ -154,6 +154,10 @@ finscope:
     warmup-enabled: false
     warmup-interval-ms: 60000
   quant:
+    ai:
+      decision-model: gpt-6.2-sol
+      research-model: gpt-6.2-astra
+      reasoning-effort: low
     paper-pool-sync-ms: 900000
     autonomous-study-enabled: true
     autonomous-study-poll-ms: 60000

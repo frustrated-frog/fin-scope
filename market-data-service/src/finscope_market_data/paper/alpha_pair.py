@@ -13,7 +13,7 @@ from ..research_fundamentals import FinancialHistory
 from .alpha_daily import get, save
 from .alpha_trials import Panel, candidates, lot
 from .engine import new_book, execute
-from .research import invoke
+from .research import DECISION_MODEL, QUANT_EFFORT, invoke_decision
 
 ZONE = ZoneInfo("Asia/Shanghai")
 FILE = "a03-research-pair.json"
@@ -194,6 +194,7 @@ def build_block(pair, key, universe, day, ask):
         orders=orders,
         reason=reason,
         state=state,
+        **(dict(model=DECISION_MODEL, reasoningEffort=QUANT_EFFORT) if state == "Codex" else {}),
         equity=equity,
         age=len(pair["curve"]),
         targets={c: n for c, (n, _) in desired.items()},
@@ -201,7 +202,7 @@ def build_block(pair, key, universe, day, ask):
     )
 
 
-def prepare(root, pair, end, day, preview=False, ask=invoke):
+def prepare(root, pair, end, day, preview=False, ask=invoke_decision):
     universe, index = market_inputs(root, end, day, pair["spec"])
     plan = dict(
         day=day, asOf=end, index=index, candidates=universe[:30], count=len(universe), status="已冻结"

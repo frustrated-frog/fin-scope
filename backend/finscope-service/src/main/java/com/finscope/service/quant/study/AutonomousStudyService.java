@@ -33,8 +33,10 @@ public class AutonomousStudyService {
     private AutonomousStudyRepository studies;
     @Resource
     private PythonPaperClient paper;
-    @Resource
+    @Resource(name = "quantDecisionClient")
     private LunaResponsesClient llm;
+    @Resource(name = "quantResearchClient")
+    private LunaResponsesClient researchModel;
     @Resource
     private PaperStockNameRepository stocks;
     @Resource
@@ -79,6 +81,7 @@ public class AutonomousStudyService {
         studies.highlights().stream().map(this::view).forEach(highlights::add);
         page.put("hasMore", rows.size() > 20);
         page.put("model", llm.model());
+        page.put("researchModel", researchModel.model());
         return page;
     }
 
@@ -205,7 +208,7 @@ public class AutonomousStudyService {
                 entry.set(key, past.path("report").path(key));
             }
         }
-        ObjectNode answer = ask(PLAN, input, 1700);
+        ObjectNode answer = ask(researchModel, PLAN, input, 1700);
         JsonNode choice = answer.path("option");
         if (!choice.isIntegralNumber() || !choice.canConvertToInt() || choice.intValue()<0 || choice.intValue()>=options.size()) {
             throw new IllegalArgumentException("无效材料编号");
@@ -216,7 +219,7 @@ public class AutonomousStudyService {
         if (parent.isIntegralNumber() && parents.contains(parent.asLong())) {
             result.set("parentId",parent);
         }
-        result.put("model",llm.model());
+        result.put("model", researchModel.model());
         return result;
     }
 
@@ -245,7 +248,7 @@ public class AutonomousStudyService {
     }
 
     private ObjectNode lesson(JsonNode plan, JsonNode evidence) throws Exception {
-        ObjectNode answer = ask(TEACH, teachingEvidence(plan, evidence), 5200);
+        ObjectNode answer = ask(llm, TEACH, teachingEvidence(plan, evidence), 5200);
         ObjectNode report = fields(answer, List.of("finding","background","theory","mathematics","method",
                 "interpretation","limits","nextQuestion","outcome","value","reason"));
         if (!Set.of("SUPPORTED","MIXED","UNSUPPORTED").contains(report.path("outcome").asText())
@@ -287,11 +290,11 @@ public class AutonomousStudyService {
         }
     }
 
-    private ObjectNode ask(String prompt, ObjectNode input, int tokens) throws Exception {
-        if (!llm.isConfigured()) {
+    private ObjectNode ask(LunaResponsesClient client, String prompt, ObjectNode input, int tokens) throws Exception {
+        if (!client.isConfigured()) {
             throw new IllegalStateException("模型未配置");
         }
-        String text = llm.completeText(prompt, input.toString(), tokens);
+        String text = client.completeText(prompt, input.toString(), tokens);
         JsonNode value = json.readTree(text.strip().replaceFirst("^```(?:json)?\\s*", "").replaceFirst("\\s*```$", ""));
         if (!(value instanceof ObjectNode object)) {
             throw new IllegalArgumentException("模型响应格式无效");

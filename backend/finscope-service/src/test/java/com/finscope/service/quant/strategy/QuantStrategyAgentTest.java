@@ -9,6 +9,7 @@ import com.finscope.service.factorresearch.FactorProvider;
 import com.finscope.service.factorresearch.FactorProviderRegistry;
 import com.finscope.service.factorresearch.LegacyQuantFactorProvider;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -32,8 +33,8 @@ class QuantStrategyAgentTest {
         FactorRegistry legacy = new FactorRegistry();
         FactorProviderRegistry providers = new FactorProviderRegistry(java.util.Arrays.<FactorProvider>asList(
                 new LegacyQuantFactorProvider(), new CapitalFlowFactorProvider()));
-        QuantStrategyAgent agent = new QuantStrategyAgent(llm, legacy,
-                new QuantStrategySpecValidator(legacy, providers));
+        QuantStrategyAgent agent = agent(llm, legacy,
+                providers);
 
         QuantStrategyDraft draft = agent.generate(7L, "使用资金行为因子",
                 java.util.Collections.singleton("MAIN_FLOW_SHARE"));
@@ -54,8 +55,8 @@ class QuantStrategyAgentTest {
                 + "\"cost\":{\"buyCommission\":0.0003,\"sellCommission\":0.0003,\"stampDuty\":0.001,\"minimumCommission\":5}}\n```");
         FactorRegistry registry = new FactorRegistry();
 
-        QuantStrategyDraft draft = new QuantStrategyAgent(llm, registry,
-                new QuantStrategySpecValidator(registry)).generate(1L, "偏好质量和中期动量");
+        QuantStrategyDraft draft = agent(llm, registry,
+                null).generate(1L, "偏好质量和中期动量");
 
         assertEquals(QuantStrategyDraftStatus.VALIDATED, draft.getStatus());
         assertEquals("质量动量", draft.getSpec().getName());
@@ -65,7 +66,7 @@ class QuantStrategyAgentTest {
     @Test
     void refusesToInventDraftWhenLlmIsNotConfigured() {
         FactorRegistry registry = new FactorRegistry();
-        QuantStrategyDraft draft = new QuantStrategyAgent(client(null), registry, new QuantStrategySpecValidator(registry))
+        QuantStrategyDraft draft = agent(client(null), registry, null)
                 .generate(1L, "任意策略");
         assertEquals(QuantStrategyDraftStatus.FAILED, draft.getStatus());
         assertEquals("策略 Agent 尚未配置", draft.getValidationIssues().get(0));
@@ -90,8 +91,8 @@ class QuantStrategyAgentTest {
         };
         FactorRegistry registry = new FactorRegistry();
 
-        QuantStrategyDraft draft = new QuantStrategyAgent(llm, registry,
-                new QuantStrategySpecValidator(registry)).generate(1L, "质量价值");
+        QuantStrategyDraft draft = agent(llm, registry,
+                null).generate(1L, "质量价值");
 
         assertEquals(QuantStrategyDraftStatus.VALIDATED, draft.getStatus());
         assertEquals(2, calls.get());
@@ -113,7 +114,7 @@ class QuantStrategyAgentTest {
             public String complete(String systemPrompt, String userPrompt) { system.set(systemPrompt); return valid; }
         };
         FactorRegistry registry = new FactorRegistry();
-        QuantStrategyDraft draft = new QuantStrategyAgent(llm, registry, new QuantStrategySpecValidator(registry))
+        QuantStrategyDraft draft = agent(llm, registry, null)
                 .generate(1L, "只使用价量因子", false);
         assertEquals(QuantStrategyDraftStatus.VALIDATED, draft.getStatus());
         org.junit.jupiter.api.Assertions.assertFalse(system.get().contains("ROE("));
@@ -126,5 +127,13 @@ class QuantStrategyAgentTest {
             public String modelName() { return "test-model"; }
             public String complete(String systemPrompt, String userPrompt) { return response; }
         };
+    }
+
+    private QuantStrategyAgent agent(LlmChatClient llm, FactorRegistry registry, FactorProviderRegistry providers) {
+        QuantStrategyAgent agent = new QuantStrategyAgent();
+        ReflectionTestUtils.setField(agent, "llm", llm);
+        ReflectionTestUtils.setField(agent, "registry", registry);
+        ReflectionTestUtils.setField(agent, "providers", providers);
+        return agent;
     }
 }
