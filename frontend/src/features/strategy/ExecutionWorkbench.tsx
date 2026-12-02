@@ -66,7 +66,7 @@ export function ExecutionWorkbench({ accounts, selected, loading, error, onSelec
           const latest=a.sessions.find(s=>s.day===last?.day), exposure=a.equity>0 ? 1-a.cash/a.equity : null;
           return <tr key={a.id} data-pick={alphaId===a.id?'main':undefined} onClick={()=>selectAlpha?.(a.id)}>
             <th><button aria-pressed={alphaId===a.id} onClick={e=>{e.stopPropagation();selectAlpha?.(a.id);}}><small>研究</small>{a.title}</button>
-              <span className="rw-account-meta"><i className="rw-state">{a.management}</i><time>{last?.day??a.first+' 起'}</time></span></th>
+              <span className="rw-account-meta"><i className="rw-state" title={a.state}>{a.sessions[0]?.status ?? a.state}</i><small>本金 {amount(a.capital)} 元</small><time>{last?.day??a.first+' 起'}</time></span></th>
             <td>{a.curve.length>=2?<AccountTrend values={a.curve.slice(-20).map(p=>({at:p.day,equity:(1+p.net)*a.capital}))}/>:<small>等待收盘</small>}</td>
             <td>{amount(a.equity)}</td><td data-sign={Math.sign(last?.net??0)}>{pct(last?.net??null)}</td>
             <td>{pct(exposure).replace('+','')}</td><td>{amount(last?(last.net-(prior?.net??0))*a.capital:null,true)}</td>
@@ -80,7 +80,7 @@ export function ExecutionWorkbench({ accounts, selected, loading, error, onSelec
             <th><button aria-pressed={selected === v.id} onClick={event => { event.stopPropagation(); onSelect(v.id); }}>
               <small>#{v.id}</small><span>{v.spec.rule.name}</span></button>
               <span className="rw-account-meta"><i className="rw-state" data-running={lifecycleLabel(v) === '模拟中'}>{lifecycleLabel(v)}</i>
-                <time>{stamp?.slice(5,16).replace('T',' ') || '尚无执行记录'}</time></span></th>
+                <small>本金 {amount(v.spec.capital)} 元</small><time>{stamp?.slice(5,16).replace('T',' ') || '尚无执行记录'}</time></span></th>
             <td>{s && s.trend.length>=2?<AccountTrend values={s.trend}/>:<small>观测不足</small>}</td>
             <td>{amount(book?.equity ?? null)}</td><td data-sign={Math.sign(net ?? 0)}>{pct(net)}</td>
             <td><div className="rw-exposure">{exposure == null ? '—' : (100 * exposure).toFixed(1) + '%'}

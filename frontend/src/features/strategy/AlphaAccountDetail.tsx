@@ -181,7 +181,7 @@ export function AlphaAccountDetail({
         ) : (
           <div className="rw-body">
             <p>
-              {session.status}　{session.asOf && '信号截至 ' + session.asOf}　{session.model}　{session.reason}
+              {session.status}　{session.asOf && '信号截至 ' + session.asOf}　{session.model}　{session.reason && (session.model ? '模型说明　' : '') + session.reason}
             </p>
             {session.coverage && (
               <p>
@@ -204,6 +204,7 @@ export function AlphaAccountDetail({
                 ))}
               </details>
             )}
+            {session.model && <p>模型说明保留当时的判断。系统按资金权重、最低佣金和整手换算股数，以表中冻结的计划上限为准。</p>}
             {!session.orders.length ? (
               <p>
                 {session.status.includes('漏跑') ? '错过撮合窗口，未补单。' : '本次没有委托，维持持仓和现金。'}
