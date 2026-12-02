@@ -31,7 +31,13 @@ def account_feedback(root, accounts):
                     reason=str(v.get("reason", ""))[:280],
                     targets=s.get("targets", {}),
                     candidates=len(s.get("candidates", [])),
-                    decision=str(v.get("ruleDecision", {}))[:700],
+                    rule=v.get("ruleDecision", {}).get("option"),
+                    model=(s.get("ai") or {}).get("model"),
+                    modelOption=(s.get("ai") or {}).get("option"),
+                    modelReason=str(
+                        (s.get("ai") or {}).get("modelReason") or (s.get("ai") or {}).get("reason") or ""
+                    )[:700],
+                    answeredAt=(s.get("ai") or {}).get("answeredAt"),
                     events=[
                         {k: e.get(k) for k in ("code", "action", "side", "reason")}
                         for e in v.get("events", [])[:4]

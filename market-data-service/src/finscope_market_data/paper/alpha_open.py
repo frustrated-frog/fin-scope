@@ -127,5 +127,9 @@ async def opening_tick(root, paper, now):
             return
         if len(bars) != len(codes) and stamp.minute < 39:
             continue
-        plan.update(matched=stamp.isoformat(), settlement=match(plan, bars))
-        save(path, record)
+        latest = get(path)
+        current = latest.get("plan", {})
+        if current.get("stamp") != plan.get("stamp") or current.get("matched"):
+            continue
+        current.update(matched=stamp.isoformat(), settlement=match(plan, bars))
+        save(path, latest)

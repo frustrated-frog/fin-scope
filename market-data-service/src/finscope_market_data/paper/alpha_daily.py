@@ -4,6 +4,8 @@ import asyncio
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from os import replace
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -82,9 +84,10 @@ def accounts(root):
 
 
 def save(path, value):
-    pending = path.with_suffix(".tmp")
-    pending.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False))
-    pending.replace(path)
+    content = json.dumps(value, ensure_ascii=False, allow_nan=False)
+    with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
+        tmp.write(content)
+    replace(tmp.name, path)
 
 
 def get(path, otherwise=None):
@@ -120,13 +123,27 @@ formula 是单行 Python 数值表达式，正分降序入场，其余放弃。�
 
     costs = account_feedback(root, accounts(root))
     prompt += """补充可用的历史字段：pe 为当日 PE TTM 倍数；roe、profit、revenue 是已披露 ROE、利润同比和收入同比（小数）；sector20、market20、excess1 为行业和指数 20 日收益、个股减行业 1 日收益。orderEvent、approvalEvent 表示近三个交易日有本公司已确认订单或批准，adverseEvent 表示最近五个交易日有已知重大利空，newsCovered 表示新闻近三日每天至少有两家来源。缺实际输入的股票不会入选。提案请选择信息优势、行为偏差、资金行为或风险溢价之一；轮换与近期不同的机制，写出收益来源、可证伪预测、失效条件及单变量对照。优先解释真实成本、错过的领涨股和模型仓位决策。账户反馈是发现问题的当下材料，不属于历史选股因子。不得把过去检验段用于反复挑参数。"""
-    spec = invoke(Proposal, prompt + json.dumps([summary, costs, previous], ensure_ascii=False)).model_dump()
+    batch = get(root / "alpha-mechanisms.json", {})
+    tested = [
+        {k: r[k] for k in ("key", "capital", "net", "excess", "fees", "fills", "issues")}
+        for r in batch.get("results", {}).get("开发", [])
+    ]
+    pair = get(root / "a03-research-pair.json", {})
+    context = dict(
+        development=summary,
+        mechanismDevelopment=tested,
+        methods=batch.get("methods", {}),
+        accountFeedback=costs,
+        a03Pair=(pair.get("curve") or [])[-1:],
+        previous=previous,
+    )
+    spec = invoke(Proposal, prompt + json.dumps(context, ensure_ascii=False)).model_dump()
     if any(s["formula"].replace(" ", "") == spec["formula"].replace(" ", "") for s in previous):
         raise ValueError("模型重复提出相同选股公式")
     from .alpha_formula import compile_score
 
     compile_score(spec["formula"])
-    record = dict(date=today, spec=spec, results={}, gates={})
+    record = dict(date=today, spec=spec, results={}, gates={}, accountFeedback=costs)
     save(file, record)
     return record
 
@@ -205,6 +222,9 @@ def advance_archive(root, panel):
             )
             for i, k in enumerate(("ai", "hold"))
         ]
+        latest = get(path)
+        if latest.get("plan", {}).get("stamp") == plan.get("stamp") and latest.get("plan", {}).get("matched"):
+            record["plan"] = latest["plan"]
         save(path, record)
 
 
@@ -219,9 +239,15 @@ def run(root, today, end):
 
     active = {path: r for path in (root / "alpha-daily").glob("*.json") if (r := get(path)).get("enabled")}
     if active:
+        previous_plans = {path: r.get("plan", {}).get("stamp") for path, r in active.items()}
         plan_next(root, panel, list(active.values()))
         for path, r in active.items():
-            save(path, r)
+            plan = r.get("plan", {})
+            if (
+                plan.get("stamp") != previous_plans[path]
+                and datetime.now(ZONE).isoformat() < plan["day"] + "T09:30"
+            ):
+                save(path, r)
         if panel.days[-1] > end:
             del panel.groups[panel.days.pop()]
     record = propose(root, today)
@@ -253,6 +279,27 @@ def snapshot(root, date=None):
 
 
 async def maintain(root, router, stop, paper):
+    await asyncio.gather(_daily_worker(Path(root), router, stop), _opening_worker(Path(root), paper, stop))
+
+
+async def _opening_worker(root, paper, stop):
+    from .alpha_open import opening_tick
+    import logging
+
+    while not stop.is_set():
+        now = datetime.now(ZONE)
+        if now.hour == 9 and 35 <= now.minute < 40:
+            try:
+                await opening_tick(root, paper, now)
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Alpha opening unavailable: %s", type(exc).__name__)
+        try:
+            await asyncio.wait_for(stop.wait(), 10 if now.hour == 9 else 120)
+        except asyncio.TimeoutError:
+            pass
+
+
+async def _daily_worker(root, router, stop):
     from ..forecast.trading_calendar import previous_session
     from ..models import StockSymbol, DataCapability
     import logging
@@ -263,12 +310,6 @@ async def maintain(root, router, stop, paper):
         day = now.date().isoformat()
         delay = 20 if now.hour == 9 else 180
         if now.hour == 9 and 20 <= now.minute < 41:
-            from .alpha_open import opening_tick
-
-            try:
-                await opening_tick(root, paper, now)
-            except Exception as exc:
-                logging.getLogger(__name__).warning("Alpha opening unavailable: %s", type(exc).__name__)
             try:
                 await asyncio.wait_for(stop.wait(), 20)
             except asyncio.TimeoutError:

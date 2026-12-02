@@ -82,3 +82,24 @@ def test_coverage_does_not_treat_missing_news_as_reassurance(tmp_path):
         "2026-10-01", "2026-11-18", {}
     )
     assert not events and not feeds
+
+
+def test_overlapping_raw_cache_fetches_only_missing_dates(tmp_path, monkeypatch):
+    import json
+    from finscope_market_data.paper.alpha_tape import RawTape
+
+    tape = RawTape(tmp_path, "2026-11-03", "2026-11-06")
+    (tape.directory / "600001-2026-11-02-2026-11-05.json").write_text(
+        json.dumps({"2026-11-02": {"close": 3}, "2026-11-05": {"close": 10}})
+    )
+    calls = []
+
+    def query(code, left, right):
+        calls.append((str(left), str(right)))
+        return {"2026-11-06": {"close": 11}}
+
+    monkeypatch.setattr(tape, "fetch_days", query)
+    assert tape.close("600001", "2026-11-05") == 10
+    assert tape.close("600001", "2026-11-06") == 11
+    assert tape.close("600001", "2026-11-02") is None
+    assert calls == [("2026-11-06", "2026-11-06")]
