@@ -87,13 +87,16 @@ def produce(lab, version, rule, entry, history, state, at, clock):
     if issued:
         memory["intent"] = issued
     intent = memory.get("intent")
-    if intent and intent["targets"] is not None:
+    if intent or book["positions"]:
         protection = protect(book, None, history, at, recipe, bool(issued), capital, persistent=ai)
         for c, leg in (protection or {}).get("legs", {}).items():
             if leg.get("riskReason"):
+                state.setdefault("pendingExits", {}).setdefault(c, {})[version] = leg["riskReason"]
+                if not intent or intent["targets"] is None:
+                    continue
                 intent["targets"].pop(c, None)
                 intent.setdefault("riskExits", {})[c] = leg["riskReason"]
-        if book.get("riskState", {}).get("halted"):
+        if intent and book.get("riskState", {}).get("halted"):
             intent["targets"] = {}
     for field in ("strategyState", "dailyAlpha", "dailyAlphaReferences", "lastAllocation", "riskState"):
         if field in book:

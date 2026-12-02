@@ -414,3 +414,22 @@ def test_ai_member_uses_only_next_bar_open_for_remaining_return():
     refs = run(decision, [bar(entry, 11), bar(decision, 12)])
     assert remaining_return(signal, 12, refs, decision) == pytest.approx(11 * 1.03 / 12 - 1)
     assert run(decision, [bar(entry, 15)]) == {"cohort/A": 11}
+
+
+def test_exit_without_other_member_signal_survives_t1_and_partial_fill():
+    from finscope_market_data.paper.managed_engine import advance, make_plan
+    p = spec(slots=1)
+    state = initial(p)
+    state["book"].update(cash=97000, positions={"A":dict(lots=[["2026-10-12",300]],cost=3000)})
+    state.update(owners={"A":{"1":200,"2":100}}, marks={"A":10}, memberExits={"1":["A"]})
+    at = "2026-10-12T14:55:00+08:00"
+    assert "等待" in make_plan(state,p,at,set(),{},{},{},None,{})
+    bars = {"A":SimpleNamespace(open=10,close=10,high=11,low=9,volume=2000,estimated=False,actions=[])}
+    assert not advance(state,p,"2026-10-12T15:00:00+08:00",bars)
+    state["memberExits"] = {}
+    assert not advance(state,p,"2026-10-13T09:35:00+08:00",{})
+    for clock in ("09:40","09:45"):
+        fills = advance(state,p,f"2026-10-13T{clock}:00+08:00",bars)
+        assert fills[0]["quantity"] == 100
+    assert state["owners"]["A"] == {"1":0,"2":100}
+    assert not state["orders"]

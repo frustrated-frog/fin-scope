@@ -160,7 +160,41 @@ def record_fill(state, order, event, at):
     )
 
 
+def queue_exits(state, at):
+    """Latch each member's liquidation until its shares are gone, including across sessions."""
+    pending = state.setdefault("pendingExits", {})
+    for key, codes in state.get("memberExits", {}).items():
+        for c in codes:
+            pending.setdefault(c, {})[key] = "历史风险退出"
+    for key, memory in state.get("memberMemory", {}).items():
+        for c, reason in (memory.get("intent") or {}).get("riskExits", {}).items():
+            pending.setdefault(c, {})[key] = reason
+    for code, exits in list(pending.items()):
+        owners = state["owners"].get(code, {})
+        exits = {k: reason for k, reason in exits.items() if owners.get(k)}
+        if not exits:
+            del pending[code]
+            continue
+        pending[code] = exits
+        quantity = sum(owners[k] for k in exits)
+        desired = {k: n for k,n in owners.items() if k not in exits}
+        previous = next((o for o in state["orders"] if o["code"] == code), None)
+        if previous:
+            if previous.get("riskExit") and previous["sourceTargets"] == desired and previous["quantity"]-previous["done"] == quantity:
+                continue
+            previous.update(status="已撤销", reason="独立风险退出优先", updated=at)
+            state["orders"] = [o for o in state["orders"] if o is not previous]
+        state["orders"].append(dict(
+            code=code, side="SELL", planAt=at, referencePrice=state["marks"][code],
+            sourceTargets=desired, sources={k:dict(at=at,weight=0,reason=r) for k,r in exits.items()},
+            reasons=["独立风险退出", *sorted(set(exits.values()))],
+            targetWeight=sum(desired.values())*state["marks"][code]/equity(state["book"],state["marks"]),
+            riskExit=True, method="Immediate", quantity=quantity, quantityAtApproval=quantity,
+            done=0, status="待成交", children=[]))
+
+
 def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pools, store=None):
+    queue_exits(state, at)
     q, book = spec.policy, state["book"]
     day = at[:10]
     state["risk"] = None
@@ -230,6 +264,9 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
     state["orderRisk"] = {key: context[key] for key in ("covariance", "tilt", "sectors")}
     for c, row in sorted(state["targets"].items()):
         owners = state["owners"].setdefault(c, {})
+        if c in state.get("pendingExits", {}):
+            row["reasons"].append("独立风险退出优先，暂停普通调仓")
+            continue
         desired = distribute(row["shares"], contributions[c] or owners)
         before = dict(owners)
         state["targets"][c]["internalShares"] = (
@@ -335,7 +372,7 @@ def advance(state, spec, at, bars, *, close_inputs=None):
     for order in sorted(state["orders"], key=lambda o: (o["side"] == "BUY", o["code"])):
         if order.get("status") == "已撤销":
             continue
-        if not ev.adjacent(order["planAt"][:10], day) or index > spec.slots:
+        if not order.get("riskExit") and (not ev.adjacent(order["planAt"][:10], day) or index > spec.slots):
             order.update(status="已到期", reason="已过执行窗口", updated=at)
             continue
         c = order["code"]
@@ -377,7 +414,7 @@ def advance(state, spec, at, bars, *, close_inputs=None):
         order.setdefault("children", []).append(child)
         if order["done"] == order["quantity"]:
             status = "已成交"
-        elif index == spec.slots:
+        elif index == spec.slots and not order.get("riskExit"):
             status = "已到期"
         else:
             status = "部分成交" if order["done"] else "待成交"
@@ -389,6 +426,7 @@ def advance(state, spec, at, bars, *, close_inputs=None):
     state["orders"] = [o for o in state["orders"] if o["status"] in ("待成交", "部分成交")]
     state["previous"] = {c: b.volume for c, b in bars.items() if not b.estimated}
     state["previousAt"] = state["last"] = at
+    queue_exits(state, at)
     if clock == "15:00":
         state["targets"] = {}
         state["risk"] = None

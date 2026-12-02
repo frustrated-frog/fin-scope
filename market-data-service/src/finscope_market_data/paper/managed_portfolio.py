@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
+from .managed_engine import queue_exits
 from . import classic_universe, desk_replay, portfolio_evaluation as ev, portfolio_signals, portfolio_orders
 from .engine import INTERVAL, SHANGHAI, money
 from .managed_engine import PortfolioSpec, advance, initial, make_plan
@@ -599,6 +600,7 @@ async def live_tick(lab, row, data, now, timelines, rules):
     prior_orders = state["orders"]
     fills = advance(state, spec, at, bars)
     await portfolio_signals.refresh(lab, spec, rules, entries, histories, state, end, lambda: datetime.now(SHANGHAI))
+    queue_exits(state, at)
     if inputs:
         state["reason"] = make_plan(state, spec, at, **inputs)
     point = close_point(state, spec, inputs) if inputs else None
