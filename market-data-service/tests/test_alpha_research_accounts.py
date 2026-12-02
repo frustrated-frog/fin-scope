@@ -49,7 +49,7 @@ def test_reversal_exits_on_second_session_event_exits_on_withdrawal_and_halt():
     book = new_book(10000)
     book["positions"]["600001"] = dict(start=0, mark=10, entry=10, sector="设备")
     def orders(age, key, weak=False, halted=False):
-        return plan_orders(book, [("600002", "设备", "企稳")], key, age, 10000, m.POLICIES[key][1], m.RISK_STOP,
+        return plan_orders(book, [("600002", "设备", "企稳")], key, age, 10000, m.DURATION[key], m.RISK_STOP,
                            lambda *_: weak, halted, NS(close=lambda *_: 10), "d0", "d1", {}, Counter())
     assert orders(1, "rev2") == []
     assert [r["side"] for r in orders(2, "rev2")] == ["SELL", "BUY"]

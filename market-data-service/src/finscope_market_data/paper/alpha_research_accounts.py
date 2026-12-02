@@ -10,11 +10,12 @@ from pathlib import Path
 from ..forecast.trading_calendar import next_session, previous_session
 from ..research_fundamentals import FinancialHistory
 from .alpha_catalysts import NewsArchive, FrozenNews
-from .alpha_comparison import exit_condition
+from .releases.manifest import verify
 from .alpha_daily import get, save, ZONE
-from .alpha_mechanisms import build, POLICIES
+from .releases.signals_v1 import inputs as released_inputs, DURATION
 from .alpha_open import match
-from .alpha_replay import historical, plan_orders
+from .alpha_replay import historical
+from .releases.orders_v1 import plan_orders
 from .alpha_tape import RawTape
 from .alpha_forward_prices import ForwardTape, extend_panel
 from .alpha_trials import Panel, START, SPLIT, END
@@ -42,10 +43,7 @@ def enroll(root, now):
 
 
 def inputs(root, panel, news):
-    spec = get(root / "a03-research-pair.json")["spec"]
-    ranks, strong, lead, coverage, _, bad, laggards = build(panel, root, news, spec)
-    weak = {k: exit_condition(k, list(panel.groups), panel, strong, lead, bad, laggards) for k in KEYS}
-    return ranks, weak, coverage
+    return released_inputs(panel, root, news)
 
 
 def policy_reference(root):
@@ -61,7 +59,7 @@ def policy_reference(root):
     out = {}
     for phase, days in (("开发", [d for d in panel.groups if d < SPLIT]),
                         ("检验", [d for d in panel.groups if d >= SPLIT])):
-        out[phase] = [historical(panel, tape, days, ranks[k], k, CAPITAL, POLICIES[k][1], RISK_STOP,
+        out[phase] = [historical(panel, tape, days, ranks[k], k, CAPITAL, DURATION[k], RISK_STOP,
                                  weak[k], halt_at=HALT) for k in KEYS]
     if tape.errors:
         raise ValueError("历史参考分钟源读取失败")
@@ -96,6 +94,7 @@ def settle(ledger, panel, tape, day):
 
 
 def prepare(root, ledger, end, day):
+    verify()
     panel = Panel(root, end)
     if not panel.days or panel.days[-1] != end:
         raise ValueError("等待上一交易日沪深 300 收盘行情")
@@ -128,7 +127,7 @@ def prepare(root, ledger, end, day):
         issues = Counter()
         current = ledger["curve"][-1] if ledger["curve"] else {}
         book = ledger["books"][k]
-        orders = plan_orders(book, candidates, k, len(ledger["curve"]), current.get(k, CAPITAL), POLICIES[k][1],
+        orders = plan_orders(book, candidates, k, len(ledger["curve"]), current.get(k, CAPITAL), DURATION[k],
                              RISK_STOP, weak[k], current.get(k + "Halt", False), tape, end, day, panel.names, issues)
         reason = ("回撤触发组合风控，暂停新增头寸" if current.get(k + "Halt") else
                   f"冻结规则筛得 {len(candidates)} 只候选，按名额、行业、整手资金和退出条件生成 {len(orders)} 笔委托。"

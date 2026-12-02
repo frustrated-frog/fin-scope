@@ -1,3 +1,4 @@
+from finscope_market_data.paper.alpha_mechanisms import POLICIES
 from datetime import datetime
 from finscope_market_data.paper import alpha_registry as r
 from finscope_market_data.paper import alpha_research_accounts as live
@@ -10,7 +11,7 @@ def test_registration_preserves_frozen_version_and_separate_accounts(tmp_path):
     proposal = dict(date=r.ORIGINAL, results={}, spec=dict(title="A03 测试", rationale="测试", formula="r1", days=20, stop=6))
     save(root / "alpha-daily" / (r.ORIGINAL + ".json"), proposal)
     save(root / "alpha-quality.json", dict(results={}))
-    save(root / "alpha-mechanisms.json", dict(methods=live.POLICIES, results={}))
+    save(root / "alpha-mechanisms.json", dict(methods=POLICIES, results={}))
     live.enroll(root, datetime(2026, 12, 2))
     for _ in range(2):
         r.bootstrap(root)
