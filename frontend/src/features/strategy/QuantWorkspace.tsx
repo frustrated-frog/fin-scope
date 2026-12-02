@@ -72,9 +72,6 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     if (params.has('study') || window.location.hash === '#quant-learning') {
       return 'learning';
     }
-    if (params.has('alphaResearch')) {
-      return 'alphaResearch';
-    }
     if (params.has('factorDesk')) {
       return 'factors';
     }

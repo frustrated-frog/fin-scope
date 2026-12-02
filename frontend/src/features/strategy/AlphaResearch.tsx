@@ -30,10 +30,17 @@ type Row = {
   open: number;
 };
 type Study = { results: Record<string, Row[]>; gates: Record<string, string[]> };
+type Book = {
+  cash: number;
+  positions: Record<string, { lots: [string, number][]; mark: number; sector: string; entry: number }>;
+};
+type Opening = Record<'ai' | 'hold', { orders: Order[]; book: Book }>;
 type Daily = Study & {
   spec: { title: string; formula: string; rationale: string; stop: number; days: number };
   date: string;
   enabled?: string;
+  missed?: string[];
+  plan?: { day: string; stamp: string; matched?: string; accounts: Opening; settlement?: Opening };
 };
 type Account = {
   id: number;
@@ -43,11 +50,12 @@ type Account = {
   net: number;
   pool: number;
   fills: number;
-  stocks: { code: string; net: number; min: number; held: boolean }[];
+  stocks: { code: string; net: number; min: number; held: boolean; rejected?: string[] }[];
 };
 type Report = {
   status: { date?: string; state?: string };
   dates: string[];
+  active?: string[];
   baseline: (Study & { coverage: Record<string, number[]> }) | null;
   daily: Daily | null;
   accounts: Account[];
@@ -109,12 +117,14 @@ export function AlphaResearch() {
   const days = row?.curve.map((p) => p.day) ?? [];
   const cover = days.map((d) => baseline?.coverage[d]).filter((a): a is number[] => !!a);
   const sum = (i: number) => cover.reduce((n, a) => n + a[i], 0);
+  const plan = daily?.plan;
+  const opening = (plan?.settlement ?? plan?.accounts)?.[selected === 'hold' ? 'hold' : 'ai'];
   const reset = () => setCursor(-1);
   return (
     <section className="desk-study alpha-lab">
       <header className="ds-controls">
         <strong>每日 AI 策略</strong>
-        <span>北京时间 08 点起研发 · 21 点起更新前向模拟</span>
+        <span>北京时间 08 点研发 · 09:35 模拟撮合 · 21 点日终估值</span>
         <select
           aria-label="提案日期"
           value={day}
@@ -127,7 +137,10 @@ export function AlphaResearch() {
         >
           <option value="">最新提案</option>
           {data?.dates.map((d) => (
-            <option key={d}>{d}</option>
+            <option key={d} value={d}>
+              {d}
+              {data.active?.includes(d) ? ' · 模拟中' : ''}
+            </option>
           ))}
         </select>
         <span>
@@ -163,6 +176,41 @@ export function AlphaResearch() {
           </button>
         ))}
       </nav>
+      {forward && daily?.enabled && (
+        <article>
+          <header>
+            <strong>{selected === 'hold' ? '被动持有' : daily.spec.title} · 开盘模拟</strong>
+            <span>
+              开通 {daily.enabled} · 漏跑 {daily.missed?.length ?? 0} 天
+            </span>
+          </header>
+          {!!daily.missed?.length && <p>未补单日期 {daily.missed.join('、')}</p>}
+          {plan && opening ? (
+            <>
+              <p>
+                {plan.day} · 定单 {plan.stamp.slice(0, 16).replace('T', ' ')} ·{' '}
+                {plan.matched ? '已撮合 ' + plan.matched.slice(11, 19) : '未撮合'} · 现金 ¥{' '}
+                {cash(opening.book.cash)}
+              </p>
+              {opening.orders.map((o) => (
+                <p key={o.code}>
+                  {o.side === 'BUY' ? '买入' : '卖出'} {o.name} · {o.sector} · {o.note} ·{' '}
+                  {o.quantity ? o.quantity + ' 股 × ' + o.price : (o.reason ?? '等待开盘')}
+                </p>
+              ))}
+              {!opening.orders.length && <p>无需调整仓位</p>}
+              <footer>
+                当前持仓{' '}
+                {Object.entries(opening.book.positions)
+                  .map(([code, p]) => code + ' ' + p.lots.reduce((n, l) => n + l[1], 0) + ' 股')
+                  .join(' / ') || '空仓'}
+              </footer>
+            </>
+          ) : (
+            <p>等待生成盘前计划</p>
+          )}
+        </article>
+      )}
       {!row ? (
         <p>
           {!data
@@ -179,8 +227,8 @@ export function AlphaResearch() {
             <header>
               <strong>{row.label}</strong>
               <span>
-                {days[0]} — {days[days.length-1]} · {days.length} 个交易日 · {forward ? '前向日线模拟' : '历史回测'} · 沪深
-                300
+                {days[0]} — {days[days.length - 1]} · {days.length} 个交易日 ·{' '}
+                {forward ? '前向模拟 · 收盘估值' : '历史回测'} · 沪深 300
               </span>
             </header>
             <div className="al-kpi">
@@ -256,9 +304,10 @@ export function AlphaResearch() {
                       >
                         <td>
                           <button aria-pressed={r === row}>{r.label}</button>
-                          {r.curve[0].day !== days[0] || r.curve[r.curve.length-1]?.day !== days[days.length-1] ? (
+                          {r.curve[0].day !== days[0] ||
+                          r.curve[r.curve.length - 1]?.day !== days[days.length - 1] ? (
                             <small>
-                              {r.curve[0].day} — {r.curve[r.curve.length-1]?.day}
+                              {r.curve[0].day} — {r.curve[r.curve.length - 1]?.day}
                             </small>
                           ) : null}
                         </td>
@@ -300,7 +349,9 @@ export function AlphaResearch() {
               <p>
                 两档检验均需盈利、跑赢指数和被动对照、回撤不超 10%、估值完整、至少 3 个入场日和 5
                 次完整交易。补涨另需跑赢领涨和行业抽样。重复使用的历史区间只用于筛选。每日新提案通过后，从后续交易日开始独立记账，最多两套，各
-                1 万元，收盘后按日线模拟开盘成交，休眠期间无法实时运行。与盘中模拟账户分开。
+                1 万元。盘前冻结委托，09:35 至 09:40 前按首根 5
+                分钟线开盘价加滑点撮合，日终估值。模拟另设账户回撤达 10%
+                后停止买入并尝试退出。休眠漏跑不补单。此处独立记账，与原模拟账户分开。
               </p>
             </details>
           </article>
@@ -352,7 +403,8 @@ export function AlphaResearch() {
             </header>
             <p>
               累计 {percent(a.net)} · 原股票池等权 {percent(a.pool)} · {a.fills} 笔成交 · 费用 ¥ {cash(a.fees)}
-              ，占本金 {points(a.fees / a.capital)}%
+              ，占本金 {((100 * a.fees) / a.capital).toFixed(2)}%。保持原成交不变，简单加回费用后{' '}
+              {percent(a.net + a.fees / a.capital)}。
             </p>
             <details>
               <summary>
@@ -365,7 +417,14 @@ export function AlphaResearch() {
                       <td>{s.code}</td>
                       <td>{percent(s.net)}</td>
                       <td>期初一手约 ¥ {cash(s.min)}</td>
-                      <td>{s.held ? '曾成交' : '未成交'}</td>
+                      <td>
+                        {s.held ? '曾成交' : '未成交'}
+                        {s.rejected?.map((r) => (
+                          <small key={r} style={{ whiteSpace: 'normal' }}>
+                            {r}
+                          </small>
+                        ))}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
