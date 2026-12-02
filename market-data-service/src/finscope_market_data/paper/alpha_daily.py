@@ -124,7 +124,10 @@ formula 是单行 Python 数值表达式，正分降序入场，其余放弃。�
     return record
 
 
-def trial(panel, record):
+def trial(panel, record, root):
+    from .alpha_tape import RawTape
+    from .alpha_replay import historical
+    from .alpha_trials import candidates
     days = list(panel.groups)
     count = 28
     if len(days) < count * 2 or min(panel.cover[d][0] for d in days[-56:]) < 30:
@@ -134,12 +137,22 @@ def trial(panel, record):
         ("开发", [d for d in days[-120:] if d < split]),
         ("检验", [d for d in days if d >= split]),
     ):
-        record["results"][label] = [
-            replay(panel, window, k, cap, record["spec"] if k == "ai" else None)
-            for cap in CAPITALS
-            for k in ("ai", "hold")
-        ]
-    record["gates"]["ai"] = gate(record["results"]["检验"], "ai")
+        first = panel.days[panel.days.index(days[-min(len(days),120)]) - 1]
+        tape = RawTape(root, first, days[-1])
+        outcomes = []
+        for key in ("ai", "hold"):
+            ranks = {d: [(c,s,n) for c,s,_,n in candidates(panel,d,key,record["spec"])] for d in window}
+            for cap in CAPITALS:
+                row = historical(panel,tape,window,ranks,key,cap,record["spec"]["days"],
+                                 record["spec"]["stop"]/100,halt_at=.10)
+                row["label"] = record["spec"]["title"] if key == "ai" else "被动等额持有"
+                outcomes.append(row)
+        record["results"][label] = outcomes
+    record["executionMethod"] = "RAW_FIRST_5M"
+    issues = gate(record["results"]["检验"], "ai")
+    if any(r["issues"] for rows in record["results"].values() for r in rows):
+        issues.append("行情缺口或公司行动待核对")
+    record["gates"]["ai"] = issues
 
 
 def advance_archive(root, panel):
@@ -190,7 +203,7 @@ def run(root, today, end):
             del panel.groups[panel.days.pop()]
     record = propose(root, today)
     if not record["results"]:
-        trial(panel, record)
+        trial(panel, record, root)
         if not record["gates"]["ai"]:
             if sum(bool(get(p).get("enabled")) for p in (root / "alpha-daily").glob("*.json")) < 2:
                 record["enabled"] = datetime.now(ZONE).date().isoformat()
