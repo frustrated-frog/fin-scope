@@ -213,6 +213,7 @@ def simulate_bar(
             if (
                 p
                 or not allow_entries
+                or not r.get("eligibleForEntry", True)
                 or not r.get("price")
                 or state.get("riskHalt")
                 or (family != "A06" and decision.get("action") != "入场")
@@ -425,7 +426,8 @@ async def maintain(root, paper, stop):
                         if (
                             any(k not in frozen for k in FAMILIES)
                             or any(
-                                x.get("inputVersion", 0) < 4 for x in frozen.values()
+                                x.get("inputVersion", 0) < (5 if k == "A07" else 4)
+                                for k, x in frozen.items()
                             )
                             or (
                                 attempts < 3

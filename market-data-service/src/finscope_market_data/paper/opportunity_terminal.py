@@ -229,6 +229,14 @@ def opportunity(root, day=None):
         sessionResearch=get(root / "alpha-session-research.json", {}),
         economicSummary=dict(
             reports=economic.get("publications", 0),
+            revisedAnnual=sum(
+                any(
+                    u["impact"]["annualImpact"] is not None
+                    for u in r.get("updates", [])
+                )
+                for r in cases
+                if r["impact"]["annualImpact"] is None
+            ),
             groups=len(cases),
             projected=sum(r["impact"]["projectedProfit"] is not None for r in cases),
             annual=sum(r["impact"]["annualImpact"] is not None for r in cases),
@@ -458,6 +466,7 @@ def event_page(root, page, kind, search, economic=False):
         if (not kind or r["kind"] == kind)
         and (
             not query
+            or any(query in str(s.get("title") or "") for s in r.get("reports", []))
             or any(
                 query in str(r.get(k) or "") for k in ("name", "code", "title", "day")
             )

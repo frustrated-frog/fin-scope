@@ -81,6 +81,29 @@ def history_review(root, study, ask=invoke):
     return row
 
 
+def outside_pool(family, code, position):
+    """Keep risk and disposition available when an existing holding loses research coverage."""
+    return dict(
+        code=code,
+        name=position.get("name") or code,
+        sector=position.get("sector") or "未知",
+        price=None,
+        score=0,
+        lot=lot(code),
+        features={},
+        events=[],
+        eligibleForEntry=False,
+        signal="原持仓离开当日研究池，保留退出和减仓管理",
+        roundTrip=None,
+        estimate=dict(
+            net=None,
+            samples=0,
+            horizon=3 if family == "A06" else 5,
+            basis="研究覆盖不足，未估算新开仓或换股收益。",
+        ),
+    )
+
+
 def reviewed(family, rows, held, cash, asof, ask=invoke_decision, feedback=None):
     visible = sorted(
         rows, key=lambda r: (r["code"] not in held, -r.get("score", 0), r["code"])
@@ -114,6 +137,10 @@ def reviewed(family, rows, held, cash, asof, ask=invoke_decision, feedback=None)
     for rec in result.ideas:
         if (
             rec.code not in allowed
+            or (
+                rec.action == "入场"
+                and not allowed[rec.code].get("eligibleForEntry", True)
+            )
             or rec.code in seen
             or ((rec.weight > 0) != (rec.action in ("入场", "持有", "减仓")))
             or (rec.action in ("持有", "减仓", "退出") and rec.code not in held)
@@ -165,7 +192,7 @@ def dossiers(root, day, ask=invoke_decision):
             ("A06", q["candidates"]["rev2"]),
             ("A07", q["candidates"]["event"]),
         ):
-            version = 4
+            version = 5 if family == "A07" else 4
             if (
                 family in result
                 and result[family].get("inputVersion") == version
@@ -182,6 +209,12 @@ def dossiers(root, day, ask=invoke_decision):
             for c in dict.fromkeys([*known, *held]):
                 g = groups.get(c)
                 if not g:
+                    if c in held:
+                        row = outside_pool(family, c, held[c])
+                        row["events"] = [
+                            event_detail(db, c, n, end) for n in notes.get(c, [])
+                        ]
+                        rows.append(row)
                     continue
                 f = features(panel, h, day, c, g)
                 raw = tape.close(c, end)

@@ -13,7 +13,7 @@ from .alpha_tape import RawTape
 from .alpha_forward_prices import extend_panel, ForwardTape
 from .opportunity_accounts import successor
 from .opportunity_study import features, event_detail, FILE
-from .opportunity_decisions import reviewed
+from .opportunity_decisions import outside_pool, reviewed
 from .event_impact import impact
 from .opportunity_distribution import alternatives, context, estimate_opportunity
 from ..research_fundamentals import FinancialHistory
@@ -72,6 +72,11 @@ def scan(root, now, quotes=None):
     cut = now.replace(tzinfo=None).isoformat()
     h = FinancialHistory(root, end, end)
     names = {v[0]: c for c, v in h.valuations.get(end, {}).items()}
+    state = successor(root, "A07")
+    book = (state or {}).get("book", dict(positions={}, cash=10000))
+    for c, position in book["positions"].items():
+        if position.get("name"):
+            names.setdefault(position["name"], c)
     source = Path(get(root / "alpha-news-source.json")["path"])
     since = frame.get("newsThrough", end + "T15:00:00")
     with closing(
@@ -92,7 +97,9 @@ def scan(root, now, quotes=None):
         finance = get(root / "event-annual-reports.json", {})
         for code, n in found:
             if code not in groups:
-                continue
+                if code not in book["positions"]:
+                    continue
+                by.setdefault(code, outside_pool("A07", code, book["positions"][code]))
             if code not in by:
                 f = features(panel, h, day, code, groups[code])
                 by[code] = dict(

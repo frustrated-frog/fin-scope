@@ -100,3 +100,61 @@ def test_event_estimate_excludes_future_related_same_issuer_and_other_types():
         dict(economicCases=[r] * 10 + bad), "A07", {}, [current], "2026-10-09", 0.01
     )
     assert est["net"] == pytest.approx(0.09) and est["samples"] == 10
+
+
+def test_award_followup_preserves_named_project_across_unquoted_wire_and_excludes_unowned_subsidiaries():
+    a = disclosure("a", "测试中标复杂设备工程", "2026-09-28")
+    a["excerpt"] = (
+        "被公示为“高性能衍射光学元组件及专用设备标准化产线项目”中标人，金额6499.89万元。"
+    )
+    b = dict(
+        a,
+        id="b",
+        at="2026-10-13T17:21",
+        title="公司中标6499.89万元",
+        excerpt="公司为高性能衍射光学元组件及专用设备标准化产线项目中标人，工期213天。",
+    )
+    assert len(identity([a, b])) == 1
+    e = dict(kind="合同订单", title="非全资子公司", orderAmount=200, excerpt="")
+    assert impact(e, [], "2026-10-13")["ownerShare"] is None
+    assert impact(dict(e, title="控股孙公司"), [], "2026-10-13")["ownerShare"] is None
+
+
+def test_outside_universe_holding_can_exit_and_cannot_receive_new_entry():
+    from finscope_market_data.paper.opportunity_decisions import (
+        outside_pool,
+        reviewed,
+        Decision,
+        Recommendation,
+    )
+
+    c = "000001"
+    r = outside_pool("A07", c, dict(name="原持仓", sector="设备"))
+    assert r["eligibleForEntry"] is False and r["estimate"]["net"] is None
+
+    def ask(action):
+        return lambda *a: Decision(
+            market="市场未知",
+            cashReason="保持现金",
+            risks="覆盖不足",
+            ideas=[
+                Recommendation(
+                    code=c,
+                    action=action,
+                    weight=0.1 if action == "入场" else 0,
+                    reason="退出",
+                    pricedIn="未知",
+                    invalidation="数据不足",
+                    replacement="现金",
+                )
+            ],
+        )
+
+    assert (
+        reviewed("A07", [r], {c: {}}, 0, "2026-12-01", ask("退出"))["ideas"][0][
+            "action"
+        ]
+        == "退出"
+    )
+    with pytest.raises(ValueError):
+        reviewed("A07", [r], {c: {}}, 0, "2026-12-01", ask("入场"))

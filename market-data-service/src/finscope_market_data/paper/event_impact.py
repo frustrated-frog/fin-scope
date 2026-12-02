@@ -40,12 +40,31 @@ def identity(events):
             )
             shared = SequenceMatcher(None, t, old, autojunk=False).find_longest_match()
             wording = t[shared.a : shared.a + shared.size]
-            precise = bool(quoted(text) & quoted(other)) or (
-                shared.size >= 9
-                and bool(amounts(text) & amounts(other))
-                and re.search("医院|光学|设备|铁路|工程|标段|产线|园区", wording)
+            a, b = normalized(text), normalized(other)
+            same_project = any(q in b for q in quoted(text)) or any(
+                q in a for q in quoted(other)
             )
-            if precise:
+            common = SequenceMatcher(
+                None, a[:450], b[:450], autojunk=False
+            ).find_longest_match()
+            passage = a[common.a : common.a + common.size]
+            named_contract = common.size >= 17 and re.search(
+                "装修工程|标准化产线|标段|工业园区|改扩建工程|采购项目", passage
+            )
+            precise = (
+                same_project
+                or (
+                    delta.days <= 7
+                    and named_contract
+                    and bool(amounts(text) & amounts(other))
+                )
+                or (
+                    shared.size >= 9
+                    and bool(amounts(text) & amounts(other))
+                    and re.search("医院|光学|设备|铁路|工程|标段|产线|园区", wording)
+                )
+            )
+            if precise and delta.days <= 120:
                 matches.append(g)
                 break
             if delta.days > 7:
@@ -116,13 +135,15 @@ def impact(e, reports, cutoff):
         amt = None
     if amt is None and not foreign and e["kind"] == "合同订单":
         m = re.search(
-            r"(?:中标|合同金额|签订|订单总额|中标金额)(?:约|合计|为|人民币|：|:|共|总额|总计|金额|达|\s){0,8}([0-9.]+)(亿元|万元)",
+            r"(?:中标价|中标|合同金额|签订|订单总额|中标金额)(?:约|合计|为|人民币|：|:|共|总额|总计|金额|达|\s){0,8}([0-9.]+)(亿元|万元)",
             text,
         )
         if m:
             amt = float(m[1]) * (1e8 if m[2] == "亿元" else 1e4)
     seller = 1.0 if "联合体" not in text and "联合中标" not in text else None
-    equity = 1.0 if "子公司" not in text or "全资子公司" in text else None
+    subsidiary = bool(re.search("子公司|孙公司|参股企业|控股企业", text))
+    full = bool(re.search("(?<!非)全资(?:子|孙)公司", text))
+    equity = 1.0 if not subsidiary or full else None
     share = re.search(
         r"(?:本公司|公司|子公司)(?:承担|承接|所占|占联合体)(?:的)?(?:合同)?(?:份额|比例)(?:约为|为|约|：)?\s*([\d.]+)%",
         text,
@@ -228,16 +249,29 @@ def build(root):
         ) if len(others) >= 4 else None
 
     rows = []
-    for g in identity(get(root / "alpha-event-population.json")["items"]):
+    events = get(root / "alpha-event-population.json")["items"]
+    by_report = {(r["id"], r["at"]): r for r in events}
+    for g in identity(events):
         e = g["first"]
         calc = impact(e, finance.get(e["code"], []), e["pricedThrough"])
         market, sector = sector_move(e["code"], e["beforeEvent"], e["pricedThrough"])
+        updates = []
+        for ref in g["reports"][1:]:
+            later = by_report[ref["id"], ref["at"]]
+            later_impact = impact(
+                later, finance.get(e["code"], []), later["pricedThrough"]
+            )
+            if later_impact != (updates[-1]["impact"] if updates else calc):
+                updates.append(
+                    dict(at=later["at"], title=later["title"], impact=later_impact)
+                )
         rows.append(
             dict(
                 **{k: v for k, v in e.items() if k != "excerpt"},
                 economicKey=g["key"],
                 impact=calc,
                 reports=g["reports"],
+                updates=updates,
                 marketMove=market,
                 sectorMove=sector,
                 abnormal=e["sinceEvent"] - sector
