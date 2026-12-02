@@ -9,7 +9,13 @@ from ..providers.baostock_minutes import BaostockMinuteHistoryProvider
 
 
 def supplemental_window(bars, daily_open):
-    if len(bars) != 4 or abs(bars[0]["open"] / daily_open - 1) > 0.01:
+    archived = bars if isinstance(bars, dict) else None
+    ratio = 1.0
+    if archived:
+        bars = archived["bars"]
+        ratio = archived["previousQfqClose"] / archived["previousRawClose"]
+    tolerance = 0.001 if archived else 0.01
+    if len(bars) != 4 or abs(bars[0]["open"] * ratio / daily_open - 1) > tolerance:
         return None, None
     if any(b["volume"] <= 0 or b["amount"] <= 0 for b in bars):
         return None, None
@@ -40,6 +46,44 @@ def fetch(item):
     return key, None
 
 
+def previous_basis(panel, key):
+    day, code = key.split("/")
+    prev = panel.days[panel.days.index(day) - 1]
+    qfq = panel.prices[prev][code].close
+    at = datetime.fromisoformat(day + "T09:50")
+    rows = BaostockMinuteHistoryProvider().fetch(
+        code + (".SH" if code.startswith("6") else ".SZ"), at, start=datetime.fromisoformat(prev).date()
+    )
+    raw = next((b.close for b in rows if b.ended_at.isoformat() == prev + "T15:00:00"), None)
+    if not raw:
+        return None
+    bars = [b.model_dump(mode="json") for b in rows if b.ended_at.date() == at.date()]
+    value = dict(bars=bars, previousDay=prev, previousRawClose=raw, previousQfqClose=qfq)
+    ok, _ = supplemental_window(value, panel.prices[day][code].open)
+    return value if ok is not None else None
+
+
+def finish(root):
+    from .alpha_trials import Panel, baseline
+    from .alpha_daily import save, get
+    from ..providers.base import ProviderError
+
+    p = Panel(root)
+    path = root / "alpha-openings.json"
+    cache = get(path, {})
+    for key in p.missing_openings:
+        try:
+            value = previous_basis(p, key)
+        except ProviderError:
+            continue
+        if value:
+            cache[key] = value
+    save(path, cache)
+    revised = baseline(Panel(root))
+    save(root / "alpha-revised.json", revised)
+    return revised
+
+
 def backfill(root):
     from .alpha_trials import Panel, baseline
     from .alpha_daily import save, get
@@ -60,9 +104,7 @@ def backfill(root):
             failures = failures + 1 if all(isinstance(r, str) for _, r in batch) else 0
             if failures >= 2:
                 break
-    revised = baseline(Panel(root))
-    save(root / "alpha-revised.json", revised)
-    return revised
+    return finish(root)
 
 
 if __name__ == "__main__":

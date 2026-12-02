@@ -26,3 +26,12 @@ def test_supplement_requires_complete_aligned_window():
     assert supplemental_window(bars, 9) == (None, None)
     ok, b = supplemental_window(bars, 10)
     assert ok and b.open == 10 and b.volume == 1200
+
+
+def test_preceding_close_basis_is_required_for_large_adjustment():
+    bars = [dict(open=10, close=11, high=12, low=9, volume=1200, amount=13000)] * 4
+    assert supplemental_window(bars, 9.5) == (None, None)
+    archive = dict(previousQfqClose=19, previousRawClose=20, bars=bars)
+    ok, b = supplemental_window(archive, 9.5)
+    assert ok and b.open == 9.5 and b.volume == 1200
+    assert supplemental_window(archive, 9.3) == (None, None)

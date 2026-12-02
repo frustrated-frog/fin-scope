@@ -94,3 +94,42 @@ def test_12_months_not_annualized_short_sample():
 
 def test_same_signals_and_costs_different_positions():
     values()
+
+
+def test_open_is_idempotent_and_never_fills_after_cutoff(monkeypatch, tmp_path):
+    import asyncio
+    from finscope_market_data.paper import alpha_pair as m
+
+    p = pair()
+    day = p["first"]
+    r = rows()
+    b = build_block(p, "fixed", r, day, None)
+    p["plans"][day] = dict(arms={k: b for k in ("managed", "fixed")})
+    now = m.datetime.fromisoformat(day + "T09:36:00+08:00")
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, zone):
+            return now
+
+    class Feed:
+        calls = 0
+
+        async def panel(self, codes):
+            self.calls += 1
+            return {
+                "600001": [
+                    SimpleNamespace(
+                        observed_at=now.replace(minute=35), open=10, low=9, high=11, volume=100000
+                    )
+                ]
+            }
+
+    feed = Feed()
+    monkeypatch.setattr(m, "datetime", Clock)
+    asyncio.run(m.opening(tmp_path, p, feed, now.replace(minute=40)))
+    assert feed.calls == 0
+    asyncio.run(m.opening(tmp_path, p, feed, now))
+    asyncio.run(m.opening(tmp_path, p, feed, now))
+    assert feed.calls == 1
+    assert p["books"]["managed"]["fills"] == p["books"]["fixed"]["fills"] == 1
