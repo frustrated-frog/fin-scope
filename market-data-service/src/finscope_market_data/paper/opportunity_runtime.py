@@ -14,7 +14,7 @@ from .opportunity_decisions import dossiers
 from .opportunity_study import FILE
 from .releases import entry_v2
 from .releases.manifest import verify, verify_v2
-from .engine import execute
+from .engine import execute, sellable_shares
 from .research_rights import refresh, unresolved
 from .performance_ledger import benchmark_levels
 
@@ -48,7 +48,7 @@ def record(root, family, state):
     state["revision"] += 1
 
 
-def simulate_bar(family, state, frame, series, now, disabled):
+def simulate_bar(family, state, frame, series, now, disabled, *, allow_entries=True):
     book = state["book"]
     day = now.date().isoformat()
     clock = now.replace(tzinfo=None)
@@ -86,10 +86,13 @@ def simulate_bar(family, state, frame, series, now, disabled):
         )
         pending.clear()
         return
+    exits = state.setdefault("riskExits", {})
     for o in sorted(pending[:], key=lambda x: x["side"] == "BUY"):
         c = o["code"]
         if o["side"] == "BUY" and (
-            state.get("riskHalt")
+            not allow_entries
+            or c in exits
+            or state.get("riskHalt")
             or (
                 family in ("A03", "A07")
                 and recommendations.get(c, {}).get("action") != "入场"
@@ -148,14 +151,13 @@ def simulate_bar(family, state, frame, series, now, disabled):
             pending.remove(o)
     touched = {o["code"] for o in [*pending, *events] if o["available"][:10] == day}
     for c in [*positions, *[k for k in rows if k not in positions]]:
-        if c in touched or c not in observed:
+        if c not in observed:
             continue
         seq = observed[c]
         at, b = seq[-1]
-        if at.isoformat() <= state.setdefault("lastSignal", {}).get(c, ""):
-            continue
-        state["lastSignal"][c] = at.isoformat()
         p = positions.get(c)
+        if not p and (c in touched or not allow_entries):
+            continue
         r = rows.get(c, {})
         decision = recommendations.get(c, {})
         n = sum(q for _, q in p["lots"]) if p else 0
@@ -177,11 +179,19 @@ def simulate_bar(family, state, frame, series, now, disabled):
         if p and (
             state.get("riskHalt") or exit_note or decision.get("action") == "退出"
         ):
-            side, qty, reason = (
-                "SELL",
-                n,
-                exit_note or decision.get("reason") or "组合回撤风控",
-            )
+            exits.setdefault(c, exit_note or decision.get("reason") or "组合回撤风控")
+        forced = p and c in exits
+        if forced:
+            side, qty, reason = "SELL", sellable_shares(p, day), exits[c]
+            if any(o["code"] == c and o["side"] == "SELL" for o in pending):
+                continue
+            if at.isoformat() <= state.setdefault("lastRiskBar", {}).get(c, ""):
+                continue
+            state["lastRiskBar"][c] = at.isoformat()
+        elif c in touched or at.isoformat() <= state.setdefault("lastSignal", {}).get(
+            c, ""
+        ):
+            continue
         elif p and decision.get("action") == "减仓":
             side = "SELL"
             qty = max(
@@ -192,6 +202,7 @@ def simulate_bar(family, state, frame, series, now, disabled):
         else:
             if (
                 p
+                or not allow_entries
                 or not r.get("price")
                 or state.get("riskHalt")
                 or (family != "A06" and decision.get("action") != "入场")
@@ -234,6 +245,8 @@ def simulate_bar(family, state, frame, series, now, disabled):
             qty = int((nav(book) * weight - 5) / b.close / r["lot"]) * r["lot"]
             side = "BUY"
             reason = decision.get("reason", "反转综合排序及盘中回踩确认")
+        if not forced:
+            state.setdefault("lastSignal", {})[c] = at.isoformat()
         if qty <= 0:
             continue
         o = dict(
@@ -247,9 +260,12 @@ def simulate_bar(family, state, frame, series, now, disabled):
             budget=nav(book) * (decision.get("weight") or 1 / 3),
         )
         pending.append(o)
+    for c in list(exits):
+        if c not in positions:
+            del exits[c]
 
 
-async def tick(root, paper, family, now):
+async def tick(root, paper, family, now, *, allow_entries=True):
 
     state = successor(root, family)
     if not state or state["first"] > now.date().isoformat():
@@ -259,7 +275,10 @@ async def tick(root, paper, family, now):
     day = now.date().isoformat()
     frame = get(root / "opportunity-sessions" / (day + ".json"), {}).get(family)
     if not frame or datetime.fromisoformat(frame["created"]) >= now:
-        return
+        if not state["book"]["positions"] and not state["pending"]:
+            return
+        frame = dict(rows=[], asOf=day, created=now.isoformat())
+        allow_entries = False
     frame = deepcopy(frame)
     frame["rows"].sort(key=lambda x: (-x["score"], x["code"]))
     candidates = (
@@ -281,7 +300,7 @@ async def tick(root, paper, family, now):
             [
                 *state["book"]["positions"],
                 *[o["code"] for o in state["pending"]],
-                *[r["code"] for r in candidates],
+                *[r["code"] for r in candidates if allow_entries],
             ]
         )
     )
@@ -295,7 +314,15 @@ async def tick(root, paper, family, now):
     # Lock lifecycle and ledger commit together. A pause between fetching bars and matching takes effect.
     with transaction(root) as db:
         disabled = blocked(db, family + "/v2", frame["created"])
-        simulate_bar(family, state, frame, bars, datetime.now(ZONE), disabled)
+        simulate_bar(
+            family,
+            state,
+            frame,
+            bars,
+            datetime.now(ZONE),
+            disabled,
+            allow_entries=allow_entries,
+        )
         payload = {
             k: v for k, v in state.items() if k not in ("revision", "first", "release")
         }
@@ -431,10 +458,15 @@ async def maintain(root, paper, stop):
                             asyncio.to_thread(scan, root, now, quotes)
                         )
                     for family in FAMILIES:
-                        if family == "A07" and (scan_task is not None or not scan_ok):
-                            continue
                         try:
-                            await tick(root, paper, family, now)
+                            await tick(
+                                root,
+                                paper,
+                                family,
+                                now,
+                                allow_entries=family != "A07"
+                                or (scan_task is None and scan_ok),
+                            )
                         except Exception as e:
                             logging.getLogger(__name__).warning(
                                 "%s 独立撮合等待重试 %s", family, type(e).__name__
