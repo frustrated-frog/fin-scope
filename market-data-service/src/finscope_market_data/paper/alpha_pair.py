@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..forecast.trading_calendar import next_session, previous_session
 from ..research_fundamentals import FinancialHistory
 from .alpha_daily import get, save
+from .alpha_tape import RawTape
 from .alpha_trials import Panel, candidates, lot
 from .engine import new_book, execute
 from .research import DECISION_MODEL, QUANT_EFFORT, invoke_decision
@@ -72,14 +73,21 @@ def market_inputs(root, end, day, spec):
     panel.build(len(panel.days) - 1, members, set(), None)
     if panel.cover[day][0] < max(30, 0.8 * panel.cover[end][0]):
         raise ValueError("收盘行情覆盖不足，暂缓定单")
-    rows = []
-    for code, sector, _, signal in candidates(panel, day, "ai", spec):
-        price = panel.prices[end][code].close
+    rows, missing = [], []
+    tape = RawTape(root, end, end)
+    ranked = list(candidates(panel, day, "ai", spec))
+    for code, sector, _, signal in ranked:
+        price = tape.close(code, end)
+        if price is None:
+            missing.append(code)
+            continue
         if price * lot(code) + 5 <= CAP * 2:
             rows.append(
                 dict(code=code, name=panel.names.get(code, code), sector=sector, signal=signal, price=price)
             )
-    return rows, panel.index[end]["close"]
+    if tape.errors or (missing and not rows and len(missing) == len(ranked)):
+        raise ValueError("候选前收未复权行情不完整，等待重试")
+    return rows, panel.index[end]["close"], missing
 
 
 def constraints(pair, key):
@@ -203,9 +211,10 @@ def build_block(pair, key, universe, day, ask):
 
 
 def prepare(root, pair, end, day, preview=False, ask=invoke_decision):
-    universe, index = market_inputs(root, end, day, pair["spec"])
+    universe, index, missing = market_inputs(root, end, day, pair["spec"])
     plan = dict(
-        day=day, asOf=end, index=index, candidates=universe[:30], count=len(universe), status="已冻结"
+        day=day, asOf=end, index=index, candidates=universe[:30], count=len(universe), status="已冻结",
+        priceBasis="RAW_FIRST_5M", missingRawClose=missing,
     )
     plan["arms"] = {k: build_block(pair, k, universe, day, ask) for k in ARMS}
     at = datetime.now(ZONE)
@@ -303,6 +312,7 @@ def close(root, pair, end):
     panel = Panel(root, end)
     if panel.days[-1] != end:
         raise ValueError("指数估值缺失")
+    tape = RawTape(root, cutoff, end)
     for d in panel.days:
         if d <= cutoff or d < pair["first"]:
             continue
@@ -316,9 +326,9 @@ def close(root, pair, end):
         for k, book in pair["books"].items():
             row[k + "Stale"] = []
             for c, p in book["positions"].items():
-                b = panel.prices[d].get(c)
-                if b:
-                    p["mark"] = b.close
+                raw = tape.close(c, d)
+                if raw is not None:
+                    p["mark"] = raw
                 else:
                     row[k + "Stale"].append(c)
             marks = {c: round(shares(p) * p["mark"], 2) for c, p in book["positions"].items()}

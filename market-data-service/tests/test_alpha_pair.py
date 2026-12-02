@@ -74,7 +74,11 @@ def test_close_attributes_difference_and_never_replays_missed_open(monkeypatch, 
         prices={d: {r["code"]: SimpleNamespace(close=r["price"] + 1) for r in rows()} for d in dates},
     )
     monkeypatch.setattr(module, "Panel", lambda *_: panel)
+    raw = SimpleNamespace(close=lambda code, day: None if day == dates[-1] else 13)
+    monkeypatch.setattr(module, "RawTape", lambda *_: raw)
     close(tmp_path, p, dates[-1])
+    assert p["books"]["fixed"]["positions"]["600001"]["mark"] == 13
+    assert p["curve"][-1]["fixedStale"] == ["600001"]
     assert p["plans"][dates[-1]]["status"].startswith("漏跑")
     for r in p["curve"]:
         assert abs(sum(r["contributions"].values()) - r["change"]) < 0.02
