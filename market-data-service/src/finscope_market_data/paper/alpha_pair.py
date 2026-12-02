@@ -12,6 +12,7 @@ from ..forecast.trading_calendar import next_session, previous_session
 from ..research_fundamentals import FinancialHistory
 from .alpha_daily import get, save
 from .alpha_tape import RawTape
+from .alpha_forward_prices import ForwardTape, extend_panel
 from .alpha_trials import Panel, candidates, lot
 from .engine import new_book, execute
 from .research import DECISION_MODEL, QUANT_EFFORT, invoke_decision
@@ -68,13 +69,14 @@ def market_inputs(root, end, day, spec):
     panel = Panel(root, end)
     if panel.days[-1] != end:
         raise ValueError("指数未更新到上一交易日")
+    extend_panel(root, panel, end)
     members = FinancialHistory(root, end, end).industries(end)
     panel.days.append(day)
     panel.build(len(panel.days) - 1, members, set(), None)
     if panel.cover[day][0] < max(30, 0.8 * panel.cover[end][0]):
         raise ValueError("收盘行情覆盖不足，暂缓定单")
     rows, missing = [], []
-    tape = RawTape(root, end, end)
+    tape = ForwardTape(root, RawTape(root, end, end))
     ranked = list(candidates(panel, day, "ai", spec))
     for code, sector, _, signal in ranked:
         price = tape.close(code, end)

@@ -73,3 +73,11 @@ it('rebases both accounts and their benchmarks on common forward valuation dates
   expect(chart.left[1]).toBeCloseTo(10);
   expect(chart.right[1]).toBeCloseTo(-8);
 });
+
+it('shows intended budget separately from shares already filled', () => {
+  render(<AlphaAccountDetail account={{...account, sessions:[{day:'2026-12-03',status:'盘前方案已冻结', candidates:[],
+    orders:[{code:'600001',name:'样本',side:'BUY',note:'企稳确认',budget:3333.33}]}]}} version={version}/>);
+  expect(screen.getByText('3,333.33 元')).toBeInTheDocument();
+  expect(screen.getByText(/待撮合.*企稳确认/)).toBeInTheDocument();
+  expect(screen.getByText(/累计成交 0 笔/)).toBeInTheDocument();
+});

@@ -67,6 +67,9 @@ def plan_next(root, panel, records):
     if not day or not records:
         return
     day = str(day)
+    from .alpha_forward_prices import extend_panel
+
+    extend_panel(root, panel, end)
     members = FinancialHistory(root, end, end).industries(end)
     panel.days.append(day)
     panel.build(len(panel.days) - 1, members, set(), None)

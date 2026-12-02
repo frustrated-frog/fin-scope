@@ -7,7 +7,6 @@ from datetime import date
 
 from ..forecast.trading_calendar import next_session
 from .alpha_daily import get
-from .alpha_mechanisms import POLICIES
 from .alpha_research_accounts import CAPITAL, FILE, REFERENCE
 from .engine import new_book
 

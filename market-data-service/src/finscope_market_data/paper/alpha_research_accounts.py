@@ -16,6 +16,7 @@ from .alpha_mechanisms import build, POLICIES
 from .alpha_open import match
 from .alpha_replay import historical, plan_orders
 from .alpha_tape import RawTape
+from .alpha_forward_prices import ForwardTape, extend_panel
 from .alpha_trials import Panel, START, SPLIT, END
 from .engine import new_book
 
@@ -99,7 +100,7 @@ def prepare(root, ledger, end, day):
     if not panel.days or panel.days[-1] != end:
         raise ValueError("等待上一交易日沪深 300 收盘行情")
     cutoff = ledger["curve"][-1]["day"] if ledger["curve"] else ledger["created"][:10]
-    tape = RawTape(root, min(cutoff, end), end)
+    tape = ForwardTape(root, RawTape(root, min(cutoff, end), end))
     for d in panel.days:
         if d > cutoff:
             settle(ledger, panel, tape, d)
@@ -107,6 +108,10 @@ def prepare(root, ledger, end, day):
     if day in ledger["plans"] or day < ledger["first"]:
         return
     h = FinancialHistory(root, end, end)
+    price_source = extend_panel(root, panel, end)
+    # The previous shock uses its own prior-day membership and any missing, now-verified closes.
+    panel.cover[end][0] = 0
+    panel.build(len(panel.days) - 1, h.industries(panel.days[-2]), set(), None)
     panel.days.append(day)
     panel.build(len(panel.days) - 1, h.industries(end), set(), None)
     if panel.cover[day][0] < max(30, panel.cover[end][0] * 0.8) or not h.valuations.get(end):
@@ -117,7 +122,7 @@ def prepare(root, ledger, end, day):
     if not news_path.is_file():
         raise ValueError("缺少当时可用的新闻库")
     ranks, weak, coverage = inputs(root, panel, NewsArchive(news_path, panel.days[-7], end))
-    plan = dict(day=day, asOf=end, coverage=coverage[day], accounts={}, candidates={})
+    plan = dict(day=day, asOf=end, priceSource=price_source, coverage=coverage[day], accounts={}, candidates={})
     for k in KEYS:
         candidates = ranks[k][day]
         issues = Counter()
@@ -125,7 +130,10 @@ def prepare(root, ledger, end, day):
         book = ledger["books"][k]
         orders = plan_orders(book, candidates, k, len(ledger["curve"]), current.get(k, CAPITAL), POLICIES[k][1],
                              RISK_STOP, weak[k], current.get(k + "Halt", False), tape, end, day, panel.names, issues)
-        plan["accounts"][k] = dict(orders=orders, book=book, age=len(ledger["curve"]), issues=dict(issues))
+        reason = ("回撤触发组合风控，暂停新增头寸" if current.get(k + "Halt") else
+                  f"冻结规则筛得 {len(candidates)} 只候选，按名额、行业、整手资金和退出条件生成 {len(orders)} 笔委托。"
+                  if candidates or orders else "没有证券满足当日冻结信号，维持已有持仓及现金。")
+        plan["accounts"][k] = dict(orders=orders, book=book, age=len(ledger["curve"]), issues=dict(issues), reason=reason)
         plan["candidates"][k] = [dict(code=c, sector=s, name=panel.names.get(c,c), signal=n) for c,s,n in candidates]
     if tape.errors:
         raise ValueError("未复权行情源失败，暂缓冻结")

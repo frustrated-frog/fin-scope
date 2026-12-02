@@ -34,7 +34,10 @@ class TdxDailyRecord:
 
     @property
     def is_a_share(self):
-        code, market = self.symbol.code, self.symbol.market.value
+        return self.is_stock_code(self.symbol.market.value, self.symbol.code)
+
+    @staticmethod
+    def is_stock_code(market, code):
         return ((market == 'SH' and code.startswith(('60', '688', '689')))
             or (market == 'SZ' and code.startswith(('00', '30')))
             or (market == 'BJ' and code.startswith(('43', '83', '87', '92'))))
@@ -51,7 +54,8 @@ class TdxDailyPackageService:
     max_expanded_bytes = 96 * 1024 * 1024
 
     def __init__(self, cache_dir, *, download=None, max_packages=7,
-                 max_cache_bytes=64 * 1024 * 1024, minimum_a_shares=1000):
+                 max_cache_bytes=64 * 1024 * 1024, minimum_a_shares=1000, a_shares_only=False):
+        self.a_shares_only = a_shares_only
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.download = download or self._download
@@ -105,7 +109,7 @@ class TdxDailyPackageService:
         raise ProviderError('DIRECTORY_UNAVAILABLE', '近期官方盘后证券列表暂缺')
 
     def _checked_parse(self, content, business_date):
-        records = self.parse(content, business_date)
+        records = self.parse(content, business_date, a_shares_only=self.a_shares_only)
         counts = {market: sum(record.is_a_share and record.symbol.market.value == market
                              for record in records) for market in ('SH', 'SZ', 'BJ')}
         if sum(counts.values()) < self.minimum_a_shares or not counts['SH'] or not counts['SZ']:
@@ -147,7 +151,7 @@ class TdxDailyPackageService:
             raise ProviderError('PACKAGE_CONNECTION_ERROR', '通达信盘后包连接失败') from error
 
     @classmethod
-    def parse(cls, content, business_date):
+    def parse(cls, content, business_date, *, a_shares_only=False):
         if len(content) > cls.max_download_bytes:
             raise ProviderError('PACKAGE_TOO_LARGE', '通达信压缩包超过限额', False)
         key = business_date.strftime('%Y%m%d')[2:]
@@ -179,6 +183,8 @@ class TdxDailyPackageService:
                         start = sequence*512
                         if start+512 > len(blocks):
                             raise ValueError('block out of bounds')
+                        if a_shares_only and not TdxDailyRecord.is_stock_code(market.upper(), code):
+                            continue
                         previous,opening,high,low,close = struct.unpack_from('<5d',blocks,start+4)
                         volume = struct.unpack_from('<Q',blocks,start+56)[0]
                         amount = struct.unpack_from('<d',blocks,start+72)[0]

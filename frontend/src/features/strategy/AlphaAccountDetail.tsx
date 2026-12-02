@@ -212,7 +212,7 @@ export function AlphaAccountDetail({
               <table>
                 <thead>
                   <tr>
-                    {['证券', '方向', '成交股数', '成交价 / 元', '费用 / 元', '状态与原因'].map((x) => (
+                    {['证券', '方向', '计划上限', '成交股数', '成交价 / 元', '费用 / 元', '状态与原因'].map((x) => (
                       <th key={x}>{x}</th>
                     ))}
                   </tr>
@@ -224,6 +224,7 @@ export function AlphaAccountDetail({
                         {o.name} {o.code}
                       </th>
                       <td>{o.side === 'BUY' ? '买入' : '卖出'}</td>
+                      <td>{o.maxShares != null ? o.maxShares + ' 股' : o.side === 'BUY' && o.budget != null ? amount(o.budget) + ' 元' : '可卖持仓'}</td>
                       <td>{o.quantity ?? '—'}</td>
                       <td>{o.price ?? '—'}</td>
                       <td>{amount(o.fee ?? null)}</td>
