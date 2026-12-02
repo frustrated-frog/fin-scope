@@ -749,6 +749,8 @@ class PaperLab:
         def desk_study(query: desk_replay.StudyQuery):
             try:
                 from . import opportunity_terminal as terminal
+                if query.mode=="eventPopulation":
+                    return terminal.event_page(self.path.parent,query.page,query.eventKind,query.query)
                 if query.mode=="opportunityDesk":
                     return terminal.opportunity(self.path.parent,query.date)
                 if query.mode=="accountRanking":

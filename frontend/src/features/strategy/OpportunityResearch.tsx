@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { api } from '../../shared/api/client';
 import { pct, num, type Result, type EventRow } from './opportunityView';
 export function EventCard({ v }: { v: EventRow }) {
   return (
@@ -23,8 +24,20 @@ export function EventCard({ v }: { v: EventRow }) {
         {pct(v.orderRevenueRatio)}
       </div>
       <div>
-        消息前收盘至估值日 {pct(v.sinceEvent)}　{v.outcome && <>五日研究净回报 {pct(v.outcome.net)}</>}
+        事件前参考价至估值时点 {pct(v.sinceEvent)}　{v.outcome && <>五日研究净回报 {pct(v.outcome.net)}</>}
       </div>
+      {v.pricedThrough && (
+        <small>
+          估值截至 {v.pricedThrough.replace('T', ' ')}　
+          {v.eventVolume != null ? (
+            <>事件后完整五分钟成交量 {num(v.eventVolume)} 股</>
+          ) : (
+            <>
+              成交额相对事件前均值 {num(v.amountMultiple)} 倍　市盈率变化 {num(v.peChange)} 倍
+            </>
+          )}
+        </small>
+      )}
       {v.excerpt && (
         <details>
           <summary>当时可见的原文</summary>
@@ -34,10 +47,93 @@ export function EventCard({ v }: { v: EventRow }) {
     </article>
   );
 }
+function EventArchive({ data }: { data: Result }) {
+  const [page, turn] = useState(1),
+    [kind, filter] = useState(''),
+    [value, type] = useState(''),
+    [query, search] = useState(''),
+    [records, set] = useState<{ total: number; items: EventRow[] }>(),
+    [error, fail] = useState('');
+  useEffect(() => {
+    const ctrl = new AbortController();
+    fail('');
+    set(undefined);
+    api<{ total: number; items: EventRow[] }>('/api/quant/paper/versions/desk-studies', {
+      method: 'POST',
+      signal: ctrl.signal,
+      body: JSON.stringify({ mode: 'eventPopulation', version: 1, page, eventKind: kind, query }),
+    })
+      .then((v) => {
+        if (!ctrl.signal.aborted) {
+          set(v);
+        }
+      })
+      .catch((e) => {
+        if (!ctrl.signal.aborted) {
+          fail(String(e));
+        }
+      });
+    return () => ctrl.abort();
+  }, [page, kind, query]);
+  return (
+    <>
+      <div className="ot-controls">
+        <select
+          aria-label="事件类型"
+          value={kind}
+          onChange={(e) => {
+            filter(e.target.value);
+            turn(1);
+          }}
+        >
+          {['', ...new Set(data.eventGroups?.map((r) => r.kind))].map((k) => (
+            <option key={k} value={k}>
+              {k || '全部类型'}
+            </option>
+          ))}
+        </select>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            search(value);
+            turn(1);
+          }}
+        >
+          <input
+            aria-label="搜索历史事件"
+            placeholder="公司、代码或事件"
+            value={value}
+            maxLength={64}
+            onChange={(e) => type(e.target.value)}
+          />
+          <button>搜索</button>
+        </form>
+      </div>
+      <div className="ot-scroll">
+        {records?.items.map((v) => (
+          <EventCard key={v.id + v.at} v={v} />
+        ))}
+      </div>
+      <div className="ot-controls">
+        <button disabled={page <= 1} onClick={() => turn((p) => p - 1)}>
+          上一页
+        </button>
+        <span>
+          {error || (records ? page + ' / ' + Math.max(1, Math.ceil(records.total / 12)) : '读取中…')}
+        </span>
+        <button disabled={!records || page * 12 >= records.total} onClick={() => turn((p) => p + 1)}>
+          下一页
+        </button>
+      </div>
+    </>
+  );
+}
+
 export function Research({ data }: { data: Result }) {
   const [group, setGroup] = useState('全部'),
     [days, setDays] = useState(2),
     [search, setSearch] = useState('');
+  const [archive, openArchive] = useState(false);
   const ms = data.history.metrics ?? [];
   const observed = data.reversal.filter((r) => (r.name + r.code + r.day).includes(search));
   return (
@@ -147,6 +243,43 @@ export function Research({ data }: { data: Result }) {
           <h4>A07 · 事件经济影响</h4>
           <span>{data.history.events?.length ?? 0} 条历史信号</span>
         </header>
+        {!!data.eventCount && (
+          <>
+            <table>
+              <thead>
+                <tr>
+                  <th>首次观察 / 事件</th>
+                  <th>入选 V1</th>
+                  <th>到期 / 全部</th>
+                  <th>五日净回报</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.eventGroups?.map((g) => (
+                  <tr key={g.kind + g.qualified}>
+                    <th>{g.kind}</th>
+                    <td>{g.qualified ? '是' : '否'}</td>
+                    <td>
+                      {g.mature} / {g.total}
+                    </td>
+                    <td>{pct(g.net)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <details onToggle={(e) => openArchive(e.currentTarget.open)}>
+              <summary>检索全部 {data.eventCount} 条事件</summary>
+              {archive && <EventArchive data={data} />}
+            </details>
+          </>
+        )}
+        {data.eventLesson && (
+          <details>
+            <summary>{data.eventLesson.model} · 入选与未入选事件比较</summary>
+            <p>{data.eventLesson.finding}</p>
+            <p>{data.eventLesson.limitations}</p>
+          </details>
+        )}
         <div className="ot-scroll">
           {(data.history.events ?? []).map((e) => (
             <EventCard key={e.id + e.day} v={e} />

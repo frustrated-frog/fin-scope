@@ -25,6 +25,10 @@ export type EventRow = {
   annualRevenue?: number;
   orderRevenueRatio?: number;
   sinceEvent?: number;
+  peChange?: number;
+  amountMultiple?: number;
+  eventVolume?: number;
+  pricedThrough?: string;
   excerpt?: string;
   day?: string;
   outcome?: { net: number };
@@ -57,7 +61,7 @@ type Info = {
     profit?: number;
   };
   events: EventRow[];
-  estimate: { net?: number; samples: number; horizon: number };
+  estimate: { net?: number; samples: number; horizon: number; basis?: string };
 };
 export type Op = {
   timeline?: { day: string; stage: string; note: string }[];
@@ -98,6 +102,9 @@ type Metric = {
   win?: number;
 };
 export type Result = {
+  eventCount?: number;
+  eventGroups?: { kind: string; qualified: boolean; total: number; mature: number; net?: number }[];
+  eventLesson?: { model: string; finding: string; limitations: string };
   reference?: { phase: string; net: number; dd: number; fees: number; fills: number }[];
   day?: string;
   dates: string[];

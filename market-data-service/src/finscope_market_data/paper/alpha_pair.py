@@ -78,6 +78,8 @@ def market_inputs(root, end, day, spec):
 
 def prepare(root, pair, end, day, preview=False, ask=invoke_decision):
     verify()
+    if not preview and day in pair.get("plans", {}):
+        return
     universe, index, missing = market_inputs(root, end, day, pair["spec"])
     plan = dict(
         day=day, asOf=end, index=index, candidates=universe[:30], count=len(universe), status="已冻结",

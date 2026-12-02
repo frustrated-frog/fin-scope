@@ -88,6 +88,30 @@ def simulate_bar(family, state, frame, series, now, disabled):
         return
     for o in sorted(pending[:], key=lambda x: x["side"] == "BUY"):
         c = o["code"]
+        if o["side"] == "BUY" and (
+            state.get("riskHalt")
+            or (
+                family in ("A03", "A07")
+                and recommendations.get(c, {}).get("action") != "入场"
+            )
+            or (
+                family == "A07"
+                and any(
+                    e["kind"] in ("重大不利", "催化撤销")
+                    for e in rows.get(c, {}).get("events", [])
+                )
+            )
+        ):
+            events.append(
+                dict(
+                    o,
+                    at=stamp,
+                    action="未成交",
+                    reason="最新事件、风控或投资决定已撤回买单",
+                )
+            )
+            pending.remove(o)
+            continue
         seq = observed.get(c, [])
         due = datetime.fromisoformat(o["available"])
         if (
@@ -293,6 +317,8 @@ async def mark(root, paper, family, day):
         or any(r["day"] == day for r in state["curve"])
     ):
         return
+    if state.get("digest") != verify_v2():
+        raise ValueError("账户绑定的版本摘要不一致")
     book = state["book"]
     await refresh(paper, book, day)
     raw = await asyncio.to_thread(equity_closes, root, day) if book["positions"] else {}
@@ -327,9 +353,20 @@ async def mark(root, paper, family, day):
 async def maintain(root, paper, stop):
     from .opportunity_intraday import scan
 
+    loop = asyncio.get_running_loop()
+
+    def quotes(codes):
+        task = asyncio.run_coroutine_threadsafe(paper.panel(codes), loop)
+        try:
+            return task.result(timeout=25)
+        except TimeoutError:
+            task.cancel()
+            return {}
+
     attempted = {}
     last_scan = None
     scan_task = None
+    scan_ok = False
     while not stop.is_set():
         now = datetime.now(ZONE)
         today = now.date()
@@ -340,37 +377,68 @@ async def maintain(root, paper, stop):
                 due = next_session(
                     previous_session(today + timedelta(days=int(now.hour >= 16)))
                 )
-                if (
-                    due
-                    and not (
-                        root / "opportunity-sessions" / (str(due) + ".json")
-                    ).exists()
-                    and attempted.get(str(due), 0) + 600 < now.timestamp()
-                ):
-                    attempted[str(due)] = now.timestamp()
-                    await asyncio.to_thread(dossiers, root, str(due))
+                # Retry incomplete research only before opening. Never synthesize a missed morning plan.
+                if due and (due > today or (now.hour, now.minute) < (9, 30)):
+                    date_key = str(due)
+                    last, attempts = attempted.get(date_key, (0, 0))
+                    if last + 600 < now.timestamp():
+                        frozen = get(
+                            root / "opportunity-sessions" / (date_key + ".json"), {}
+                        )
+                        if (
+                            any(k not in frozen for k in FAMILIES)
+                            or frozen.get("A06", {}).get("inputVersion", 0) < 3
+                            or (
+                                attempts < 3
+                                and any(x.get("modelError") for x in frozen.values())
+                            )
+                        ):
+                            attempted[date_key] = (
+                                now.timestamp(),
+                                attempts + int(bool(frozen)),
+                            )
+                            await asyncio.to_thread(dossiers, root, date_key)
                 if (
                     now.hour >= 16
                     and str(previous_session(today + timedelta(days=1))) == day
                 ):
                     for family in FAMILIES:
-                        await mark(root, paper, family, day)
+                        try:
+                            await mark(root, paper, family, day)
+                        except Exception as e:
+                            logging.getLogger(__name__).warning(
+                                "%s 日终估值等待重试 %s", family, type(e).__name__
+                            )
                 if (
                     (9, 35) <= (now.hour, now.minute) <= (15, 0)
                     and not (11, 30) < (now.hour, now.minute) < (13, 5)
                     and due == today
                 ):
-                    for family in FAMILIES:
-                        await tick(root, paper, family, now)
                     slot = now.strftime("%Y-%m-%dT%H:") + str(now.minute // 5)
                     if scan_task and scan_task.done():
                         finished, scan_task = scan_task, None
-                        finished.result()
+                        try:
+                            finished.result()
+                            scan_ok = True
+                        except Exception as e:
+                            scan_ok = False
+                            logging.getLogger(__name__).warning(
+                                "盘中事件更新失败，暂停事件入场 %s", type(e).__name__
+                            )
                     if slot != last_scan and scan_task is None:
                         last_scan = slot
                         scan_task = asyncio.create_task(
-                            asyncio.to_thread(scan, root, now)
+                            asyncio.to_thread(scan, root, now, quotes)
                         )
+                    for family in FAMILIES:
+                        if family == "A07" and (scan_task is not None or not scan_ok):
+                            continue
+                        try:
+                            await tick(root, paper, family, now)
+                        except Exception as e:
+                            logging.getLogger(__name__).warning(
+                                "%s 独立撮合等待重试 %s", family, type(e).__name__
+                            )
         except Exception as e:
             logging.getLogger(__name__).warning(
                 "独立研究版本等待重试 %s", type(e).__name__

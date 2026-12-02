@@ -65,7 +65,7 @@ export function ForwardExcess({ regular, research }: { regular: PaperVersion[]; 
     return (
       research
         .find((s) => s.id === id)
-        ?.curve.map((p) => ({ day: p.day, equity: 1 + p.net, benchmark: 1 + p.index })) ??
+        ?.curve.map((p) => ({ day: p.day, equity: 1 + p.net, benchmark: p.index == null || p.stale?.length || p.rights?.length ? null : 1 + p.index })) ??
       normal[id ?? ''] ??
       []
     );

@@ -78,7 +78,7 @@ export interface AlphaAccount {
     pnl: number;
   }[];
   sessions: AlphaSession[];
-  curve: { day: string; net: number; index: number; stale?: string[]; halted?: boolean }[];
+  curve: { day: string; net: number; index: number; stale?: string[]; rights?: string[]; halted?: boolean }[];
 }
 interface Registry {
   running?: number;

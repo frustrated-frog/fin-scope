@@ -146,6 +146,20 @@ def timeline(account, code, day):
     return steps[-16:]
 
 
+def opportunity_stage(position, order):
+    held = sum(n for _, n in (position or {}).get("lots", []))
+    if not order:
+        return "持有机会" if held else "新增机会"
+    filled = order.get("action") == "成交"
+    if order["side"] == "BUY":
+        if filled or held:
+            return "持有机会"
+        return "已结束" if order.get("action") else "等待入场"
+    if filled:
+        return "持有机会" if held > (order.get("quantity") or 0) else "已结束"
+    return "退出观察"
+
+
 def opportunity(root, day=None):
     study = get(root / FILE, {})
     alpha = snapshot(root)
@@ -172,15 +186,7 @@ def opportunity(root, day=None):
             o = orders.get(c, {})
             h = held.get(c)
             r = candidates.get(c, {})
-            stage = (
-                "退出观察"
-                if o.get("side") == "SELL"
-                else "持有机会"
-                if h or (o.get("action") == "成交" and o.get("side") == "BUY")
-                else "等待入场"
-                if o.get("side") == "BUY"
-                else "新增机会"
-            )
+            stage = opportunity_stage(h, o)
             rows.append(
                 dict(
                     account=a["id"],
@@ -210,7 +216,11 @@ def opportunity(root, day=None):
         for r in study.get("rows", [])
     ]
     v1 = next((v["history"] for v in alpha["versions"] if v["id"] == "A06"), [])
+    events = get(root / "alpha-event-population.json", {})
     return dict(
+        eventGroups=events.get("cohorts", []),
+        eventCount=len(events.get("items", [])),
+        eventLesson=get(root / "alpha-event-population-lesson.json"),
         day=day,
         dates=dates,
         rows=rows,
@@ -421,3 +431,20 @@ def control(lab, account, action):
         raise ValueError("找不到账户")
     change(root, account, action, now)
     return dict(id=account, state=action)
+
+
+def event_page(root, page, kind, search):
+    source = get(root / "alpha-event-population.json", {}).get("items", [])
+    query = (search or "").strip()
+    rows = [
+        r
+        for r in reversed(source)
+        if (not kind or r["kind"] == kind)
+        and (
+            not query
+            or any(
+                query in str(r.get(k) or "") for k in ("name", "code", "title", "day")
+            )
+        )
+    ]
+    return dict(page=page, total=len(rows), items=rows[(page - 1) * 12 : page * 12])

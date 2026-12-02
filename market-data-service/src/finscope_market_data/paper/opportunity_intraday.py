@@ -1,7 +1,7 @@
 """Evaluate fresh issuer news in the active session and preserve every decision revision."""
 
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import sqlite3
 import re
@@ -36,6 +36,12 @@ def news_since(db, start, cut, names):
             continue
         rest = headline[i:].lstrip("：:， ")
         kind = issuer_event(rest)
+        if not kind and re.search(
+            r"未获批(?:上市|生产)|(?:中标|订单|获批|供货).{0,16}(?:不属实|被取消|已撤销)|"
+            r"(?:澄清|否认).{0,12}(?:中标|签约|获批|获得订单)",
+            rest,
+        ):
+            kind = "催化撤销"
         if not kind:
             for k, pattern in (
                 ("财报披露", "发布.{0,8}(?:财报|季度报告|年报)|净利润同比"),
@@ -53,7 +59,7 @@ def news_since(db, start, cut, names):
     return list(matches.values())
 
 
-def scan(root, now):
+def scan(root, now, quotes=None):
     day = now.date().isoformat()
     path = root / "opportunity-sessions" / (day + ".json")
     archive = get(path, {})
@@ -72,6 +78,7 @@ def scan(root, now):
         found = news_since(db, since, cut, names)
         if not found:
             return
+        reactions = quotes(list(dict.fromkeys(c for c, _ in found))) if quotes else {}
         panel = Panel(root, end)
         extend_panel(root, panel, end)
         panel.days.append(day)
@@ -99,6 +106,44 @@ def scan(root, now):
                     lot=200 if code.startswith(("688", "689")) else 100,
                 )
             ev = event_detail(db, code, n, cut)
+            bars = [
+                b
+                for b in reactions.get(code, [])
+                if b.observed_at.astimezone(ZONE).date() == now.date()
+                and b.observed_at.astimezone(ZONE) <= now
+                and not getattr(b, "estimated_volume", False)
+                and b.volume > 0
+            ]
+            reference = [
+                b
+                for b in bars
+                if b.observed_at.astimezone(ZONE).replace(tzinfo=None).isoformat()
+                <= n["at"]
+            ]
+            later = [
+                b
+                for b in bars
+                if b.observed_at.astimezone(ZONE).replace(tzinfo=None).isoformat()
+                > n["at"]
+            ]
+            base = reference[-1].close if reference else by[code]["price"]
+            ev.update(
+                sinceEvent=later[-1].close / base - 1 if later and base else None,
+                pricedThrough=later[-1].observed_at.astimezone(ZONE).isoformat()
+                if later
+                else None,
+                eventVolume=sum(
+                    b.volume
+                    for b in later
+                    if (
+                        b.observed_at.astimezone(ZONE).replace(tzinfo=None)
+                        - timedelta(minutes=5)
+                    ).isoformat()
+                    >= n["at"]
+                )
+                if later
+                else None,
+            )
             by[code]["events"].append(ev)
             by[code]["signal"] = n["title"]
             by[code]["score"] = len(by[code]["events"])

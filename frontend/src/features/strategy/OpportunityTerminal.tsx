@@ -39,7 +39,7 @@ function Detail({ r }: { r: Op }) {
         </dl>
         <p>
           相似信号 {v?.estimate.horizon ?? '—'} 日历史平均扣费回报 <b>{pct(v?.estimate.net)}</b>　
-          {v?.estimate.samples ?? 0} 个到期样本。少于 10 个留空。
+          {v?.estimate.samples ?? 0} 个到期样本。少于 10 个留空。{v?.estimate.basis}
         </p>
         <p>
           参考前收 {num(v?.price)} 元　单股预算往返成本率 {pct(v?.roundTrip)}
@@ -105,6 +105,7 @@ export function OpportunityTerminal() {
     [acct, choose] = useState(''),
     [stage, filter] = useState(''),
     [code, pick] = useState(''),
+    [order, sort] = useState('original'),
     [rev, reload] = useState(0);
   const { data, error } = useView<Result>('opportunityDesk', day, '', rev);
   if (!data?.rows) {
@@ -118,6 +119,13 @@ export function OpportunityTerminal() {
   const id = acct || data.accounts[0]?.id || '',
     rows = data.rows.filter((v) => v.account === id),
     visible = rows.filter((v) => !stage || v.stage === stage);
+  const isReversal = id.startsWith('A06/');
+  if (isReversal && order === 'research') {
+    visible.sort(
+      (a, b) =>
+        (b.research?.score ?? -Infinity) - (a.research?.score ?? -Infinity) || a.code.localeCompare(b.code),
+    );
+  }
   const chosen = visible.find((v) => v.code === code) ?? visible[0];
   const f = data.frames[id.split('/')[0]];
   return (
@@ -155,7 +163,7 @@ export function OpportunityTerminal() {
         <button onClick={() => reload((v) => v + 1)}>刷新</button>
       </div>
       <div className="ot-stages">
-        {stages.map((s) => (
+        {[...stages, ...(rows.some((r) => r.stage === '已结束') ? ['已结束'] : [])].map((s) => (
           <button key={s} aria-pressed={stage === s} onClick={() => filter(s === stage ? '' : s)}>
             <small>{s}</small>
             <b>{rows.filter((r) => r.stage === s).length}</b>
@@ -166,13 +174,29 @@ export function OpportunityTerminal() {
         <section className="rw-panel">
           <header>
             <h4>{stage || '全部投资机会'}</h4>
-            <span>选择证券查看依据 · {visible.length} 只</span>
+            <span>
+              {isReversal && (
+                <select aria-label="候选排序" value={order} onChange={(e) => sort(e.target.value)}>
+                  <option value="original">原策略顺序</option>
+                  <option value="research">V2 反转评分 ↓</option>
+                </select>
+              )}
+              　{visible.length} 只 · 点选查看
+            </span>
           </header>
           <div className="ot-scroll">
             <table>
               <thead>
                 <tr>
-                  {['股票 / 证券', '行业', '阶段', '前收 / 元', '历史净回报', '往返成本'].map((t) => (
+                  {[
+                    '股票 / 证券',
+                    '行业',
+                    ...(isReversal ? ['反转评分'] : []),
+                    '阶段',
+                    '前收 / 元',
+                    '历史净回报',
+                    '往返成本',
+                  ].map((t) => (
                     <th key={t}>{t}</th>
                   ))}
                 </tr>
@@ -186,6 +210,7 @@ export function OpportunityTerminal() {
                       </button>
                     </th>
                     <td>{r.research?.sector ?? '—'}</td>
+                    {isReversal && <td>{num(r.research?.score)}</td>}
                     <td>{r.stage}</td>
                     <td>{num(r.research?.price)}</td>
                     <td>{pct(r.research?.estimate.net)}</td>

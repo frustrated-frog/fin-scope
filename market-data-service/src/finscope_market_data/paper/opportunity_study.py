@@ -115,6 +115,32 @@ def summarize(rows):
     )
 
 
+def event_pricing(panel, h, code, available, day):
+    dates = [d for d in panel.days if d <= day]
+    first = next((i for i, d in enumerate(dates) if d + "T15:00:00" >= available), None)
+    before = dates[first - 1] if first is not None and first > 0 else None
+    base = panel.prices.get(before, {}).get(code)
+    last = panel.prices.get(day, {}).get(code)
+    turnover = [
+        v.amount
+        for d in dates[max(0, (first or 0) - 20) : first or 0]
+        if (v := panel.prices.get(d, {}).get(code)) is not None and v.amount > 0
+    ]
+    past_pe = h.valuations.get(before, {}).get(code, (None, None, None))[2]
+    last_pe = h.valuations.get(day, {}).get(code, (None, None, None))[2]
+    return dict(
+        sinceEvent=last.close / base.close - 1 if base and last else None,
+        pricedThrough=day,
+        beforeEvent=before,
+        amountMultiple=last.amount / fmean(turnover)
+        if last and len(turnover) >= 5 and last.amount > 0
+        else None,
+        peChange=last_pe - past_pe
+        if last_pe is not None and past_pe is not None
+        else None,
+    )
+
+
 def event_detail(db, code, event, end):
     cut = end if "T" in end else end + "T15:00:00"
     row = db.execute(
@@ -132,7 +158,7 @@ def event_detail(db, code, event, end):
     )
     amount = (
         float(amount[1]) * {"亿元": 1e8, "万元": 1e4, "元": 1}[amount[2]]
-        if amount
+        if amount and event["kind"] == "合同订单"
         else None
     )
     revenue = db.execute(
@@ -153,9 +179,15 @@ def event_detail(db, code, event, end):
         annualRevenue=base,
         orderRevenueRatio=amount / base if amount and base else None,
         beneficiary="子公司，合并权益比例待核" if "子公司" in txt else "公告列名主体",
-        economics="订单金额对应潜在收入，毛利、履约期与回款须分别核实。"
-        if event["kind"] == "合同订单"
-        else "批准改变可销售范围，销量、定价和回款尚需确认。",
+        economics={
+            "合同订单": "订单金额对应潜在收入，毛利、履约期与回款须分别核实。",
+            "监管批准": "批准改变可销售范围，销量、定价和回款尚需确认。",
+            "催化撤销": "原有投资假设需重审，并核实合同负债、款项回收和后续订单。",
+            "重大不利": "核实事件对经营、融资或回款的影响。股价反应不能代替损失金额。",
+            "财报披露": "核实收入和利润变化的来源、可持续性及经营现金流。",
+            "供需变化": "核实实际产销量、售价和单位成本，区分计划与已实现的收益。",
+            "产业政策": "核实适用主体、补贴或采购条件、影响期限和实际到账情况。",
+        }.get(event["kind"], "经济影响尚待核实。"),
     )
 
 
@@ -233,6 +265,7 @@ def run(root):
                 events.append(
                     dict(
                         **event_detail(nd, c, ex, f["asOf"]),
+                        **event_pricing(panel, h, c, ex["at"], f["asOf"]),
                         features=f,
                         outcome=outcome(panel, i, c, bar.open, 5) if bar else None,
                     )

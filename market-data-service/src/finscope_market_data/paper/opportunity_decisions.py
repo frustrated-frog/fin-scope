@@ -14,7 +14,7 @@ from .alpha_catalysts import NewsArchive
 from .alpha_trials import Panel, lot
 from .alpha_tape import RawTape
 from .alpha_forward_prices import extend_panel, ForwardTape
-from .opportunity_study import FILE, features, event_detail
+from .opportunity_study import FILE, features, event_detail, event_pricing
 from .releases.entry_v2 import score
 from .research import invoke, invoke_decision, RESEARCH_MODEL, DECISION_MODEL
 from ..research_fundamentals import FinancialHistory
@@ -47,11 +47,21 @@ class Decision(BaseModel):
 
 def estimate(study, family, feature, day):
     if family == "A06":
-        obs = [
-            v["results"].get("open/3")
+        comparable = [
+            v
             for v in study["rows"]
             if (v["features"]["market"] > 0) == (feature["market"] > 0)
+            and (o := v["results"].get("open/3"))
+            and o["mature"] <= day
         ]
+        scales = {"shock": 0.04, "rebound": 0.03, "risk": 0.02, "breadth": 0.30}
+        comparable.sort(
+            key=lambda v: sum(
+                abs(v["features"][k] - feature[k]) / scale
+                for k, scale in scales.items()
+            )
+        )
+        obs = [v["results"]["open/3"] for v in comparable[:15]]
     elif family == "A07":
         # Each event can appear on multiple signal dates. Use the first observation only.
         obs = list({v["id"]: v["outcome"] for v in reversed(study["events"])}.values())
@@ -62,7 +72,12 @@ def estimate(study, family, feature, day):
         samples=len(past),
         net=fmean(past) if len(past) >= 10 else None,
         horizon={"A03": 5, "A06": 3, "A07": 5}[family],
-        basis="同类已到期事件，3333 元名义投入，扣除双边估算成本",
+        basis=(
+            "先按市场五日涨跌分组，再按冲击、反弹、波动和行业上涨比例取最多15个最近似机会。"
+            if family == "A06"
+            else "同类已到期机会。"
+        )
+        + "每笔名义投入3333元，扣除估算成本。",
     )
 
 
@@ -160,7 +175,7 @@ def dossiers(root, day, ask=invoke_decision):
         raise ValueError("等待历史机会研究")
     panel = Panel(root, end)
     extend_panel(root, panel, end)
-    h = FinancialHistory(root, end, end)
+    h = FinancialHistory(root, panel.days[-12], end)
     panel.days.append(day)
     panel.build(len(panel.days) - 1, h.industries(end), set(), None)
     groups = {r[0]: g for g in panel.groups[day] for r in g[3]}
@@ -183,9 +198,10 @@ def dossiers(root, day, ask=invoke_decision):
             ("A06", q["candidates"]["rev2"]),
             ("A07", q["candidates"]["event"]),
         ):
+            version = 3 if family == "A06" else 2
             if (
                 family in result
-                and result[family].get("inputVersion") == 2
+                and result[family].get("inputVersion") == version
                 and not result[family].get("modelError")
             ):
                 continue
@@ -204,23 +220,7 @@ def dossiers(root, day, ask=invoke_decision):
                 raw = tape.close(c, end)
                 events = [event_detail(db, c, n, end) for n in notes.get(c, [])]
                 for ev in events:
-                    available = ev["at"]
-                    first = next(
-                        (
-                            i
-                            for i, d in enumerate(panel.days[:-1])
-                            if d + "T15:00:00" >= available
-                        ),
-                        None,
-                    )
-                    before = (
-                        panel.prices[panel.days[first - 1]].get(c) if first else None
-                    )
-                    ev["sinceEvent"] = (
-                        panel.prices[end][c].close / before.close - 1
-                        if before
-                        else None
-                    )
+                    ev.update(event_pricing(panel, h, c, ev["at"], end))
                 unit = lot(c)
                 cost = (
                     max(0, int((10000 / 3 - 5) / (raw * unit))) * unit * raw
@@ -246,7 +246,7 @@ def dossiers(root, day, ask=invoke_decision):
                     )
                 )
             item = dict(
-                inputVersion=2,
+                inputVersion=version,
                 asOf=end,
                 day=day,
                 rows=rows,

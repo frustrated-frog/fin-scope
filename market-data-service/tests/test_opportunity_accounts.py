@@ -182,3 +182,82 @@ def test_current_events_exclude_future_edits_and_false_mentions():
             db, "2026-12-02T10:30", "2026-12-02T14:00", {"样本公司": "000001"}
         )
         assert rows[0][1]["kind"] in ("催化撤销", "重大不利")
+
+
+def test_A07_pending_order_cancelled_on_new_denial_even_with_actionable_bar():
+    day = "2026-12-03"
+    now = datetime(2026, 12, 3, 10, 5, tzinfo=ZONE)
+    order = dict(code="000001", side="BUY", available=day + "T10:00:00", maxShares=100)
+    frame = dict(
+        asOf="2026-12-02",
+        created=now.isoformat(),
+        decision={"ideas": [dict(code="000001", action="入场")]},
+        rows=[dict(code="000001", events=[dict(kind="催化撤销")])],
+    )
+    state = dict(book=new_book(10000), pending=[order], events=[])
+    bar = NS(volume=10000, observed_at=now)
+    simulate_bar("A07", state, frame, {"000001": [bar]}, now, None)
+    assert not state["pending"] and not state["book"]["positions"]
+    assert state["events"][0]["action"] == "未成交" and state["book"]["cash"] == 10000
+
+
+def test_event_archive_filter_pagination_and_order(tmp_path):
+    from finscope_market_data.paper.alpha_daily import save
+    from finscope_market_data.paper.opportunity_terminal import event_page
+
+    rows = [
+        dict(
+            code="000001",
+            name="甲",
+            title=str(i),
+            kind="订单",
+            url=f"https://example.org/{i}",
+        )
+        for i in range(15)
+    ]
+    rows.append(dict(code="000002", name="乙", title="新药获批", kind="审批"))
+    save(tmp_path / "alpha-event-population.json", {"items": rows})
+    first = event_page(tmp_path, 1, "订单", "000001")
+    second = event_page(tmp_path, 2, "订单", "甲")
+    assert (
+        first["total"] == 15 and len(first["items"]) == 12 and len(second["items"]) == 3
+    )
+    assert (
+        first["items"][0]["url"].endswith("/14") and second["items"][-1]["title"] == "0"
+    )
+    assert event_page(tmp_path, 1, "审批", "新药")["total"] == 1
+
+
+def test_already_frozen_pair_cannot_be_replanned(tmp_path):
+    from finscope_market_data.paper.alpha_pair import prepare
+
+    existing = {"plans": {"2026-12-03": {"arms": {}, "frozen": "original"}}}
+    saved = deepcopy(existing)
+    prepare(tmp_path, existing, "2026-12-02", "2026-12-03")
+    assert existing == saved and not list(tmp_path.iterdir())
+
+
+def test_market_reaction_excludes_prices_after_cutoff():
+    from finscope_market_data.paper.opportunity_study import event_pricing
+
+    days = ["2026-12-01", "2026-12-02", "2026-12-03"]
+    panel = NS(
+        days=days,
+        prices={
+            d: {"A": NS(close=price, amount=100)}
+            for d, price in zip(days, [10, 12, 99])
+        },
+    )
+    h = NS(valuations={d: {"A": ("name", 0, pe)} for d, pe in zip(days, [5, 6, 100])})
+    actual = event_pricing(panel, h, "A", "2026-12-02T09:40", days[1])
+    assert actual["sinceEvent"] == pytest.approx(0.2) and actual["peChange"] == 1
+    assert actual["amountMultiple"] is None and actual["pricedThrough"] == days[1]
+
+
+def test_settled_and_rejected_orders_leave_the_waiting_stage():
+    from finscope_market_data.paper.opportunity_terminal import opportunity_stage
+    pos = dict(lots=[["2026-12-01", 300]])
+    assert opportunity_stage(None, dict(side="BUY", action="未成交")) == "已结束"
+    assert opportunity_stage(pos, dict(side="SELL", quantity=100, action="成交")) == "持有机会"
+    assert opportunity_stage(pos, dict(side="SELL", quantity=300, action="成交")) == "已结束"
+    assert opportunity_stage(pos, dict(side="SELL", action="未成交")) == "退出观察"
