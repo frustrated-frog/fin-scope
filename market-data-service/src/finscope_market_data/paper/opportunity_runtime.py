@@ -48,7 +48,17 @@ def record(root, family, state):
     state["revision"] += 1
 
 
-def simulate_bar(family, state, frame, series, now, disabled, *, allow_entries=True):
+def simulate_bar(
+    family,
+    state,
+    frame,
+    series,
+    now,
+    disabled,
+    *,
+    allow_entries=True,
+    exit_rule=entry_v2.exit_reason,
+):
     book = state["book"]
     day = now.date().isoformat()
     clock = now.replace(tzinfo=None)
@@ -165,7 +175,7 @@ def simulate_bar(family, state, frame, series, now, disabled, *, allow_entries=T
             p["mark"] = b.close
         age = len(state["curve"]) - (p["start"] if p else 0)
         exit_note = (
-            entry_v2.exit_reason(
+            exit_rule(
                 family,
                 age,
                 b.close / p["entry"] - 1,

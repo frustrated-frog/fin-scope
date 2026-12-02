@@ -1,6 +1,6 @@
 {
   "releases/entry_v2.py": "593ddc042c1e907415e5ba1e907b8de9d2b8b5f683f46a76f6ee9843d8feba92",
-  "opportunity_runtime.py": "cc12ed7bd710d987b6c9b8ed8aabe0436248223f17916e2300f614a7702bec53",
+  "opportunity_runtime.py": "cfa27378918c834b30af731c229564d7e45dc80c133e79e9f1f004efb13a9bc8",
   "opportunity_decisions.py": "89bca8a4a91a4ee4af80cf4f9a15e5a6ea8cb60b26bfe4a539297764b86ec77a",
   "opportunity_intraday.py": "9fdb26f71f120287c11771674dfbb98718b6323f4c87bf2f6fe5dd3063fbf1cb",
   "opportunity_study.py": "a23407e2c351b1034f88de8c0fc806d2afe7fe7eb3ff52a60ac780f6ec5f75c3",

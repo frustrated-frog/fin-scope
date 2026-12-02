@@ -43,3 +43,12 @@ def test_intraday_attribution_tracks_held_cash_and_fee_separately():
     actual = trading_hours(result, t, s)
     assert actual["complete"] and actual["buckets"]["开盘至10时"] == pytest.approx(0.1)
     assert not trading_hours(result, t, Bar(days=lambda _: {}))["complete"]
+
+
+def test_timed_control_preserves_common_loss_exit_but_does_not_take_early_profits():
+    from finscope_market_data.paper.reversal_comparison import timed_exit
+
+    rule = timed_exit(3)
+    assert rule("A06", 1, 0.05) is None
+    assert rule("A06", 1, -0.07) and rule("A06", 1, 0, True)
+    assert rule("A06", 3, 0) and timed_exit(1)("A06", 1, 0.02)

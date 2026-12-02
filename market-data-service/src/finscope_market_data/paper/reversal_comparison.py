@@ -11,6 +11,7 @@ from .alpha_research_accounts import inputs, FrozenNews, historical, RISK_STOP
 from .engine import new_book
 from .opportunity_runtime import simulate_bar, nav
 from .opportunity_study import FILE
+from .releases.entry_v2 import exit_reason
 from .releases.manifest import verify, verify_v2
 
 
@@ -64,7 +65,18 @@ class FrozenTape:
         return self.sessions.bars(c, d).get("09:35")
 
 
-def replay(panel, raw, sessions, days, study, capital):
+def timed_exit(max_age):
+    """Research control retaining the common downside and invalidation exits."""
+
+    def rule(family, age, gain, invalid=False):
+        if invalid or gain <= -0.06:
+            return exit_reason(family, age, gain, invalid)
+        return "固定到期" if age >= max_age else None
+
+    return rule
+
+
+def replay(panel, raw, sessions, days, study, capital, exit_rule=exit_reason):
     state = dict(
         book=new_book(capital), pending=[], events=[], curve=[], riskHalt=False
     )
@@ -117,7 +129,7 @@ def replay(panel, raw, sessions, days, study, capital):
             now = datetime.fromisoformat(day + "T" + t).replace(
                 tzinfo=ZONE
             ) + timedelta(seconds=1)
-            simulate_bar("A06", state, frame, observed, now, None)
+            simulate_bar("A06", state, frame, observed, now, None, exit_rule=exit_rule)
         for c, pos in book["positions"].items():
             price = raw.close(c, day)
             if price:
@@ -231,6 +243,7 @@ def run(root):
         rows[row["day"]].append(row)
     batches = []
     audit = {}
+    exits = []
     expected = get(root / "alpha-policy-history-v1.json")["results"]
     for phase, rng in (
         ("开发", [d for d in panel.groups if d < SPLIT]),
@@ -252,6 +265,25 @@ def run(root):
         if v1["curve"] != older["curve"] or v1["fees"] != older["fees"]:
             raise ValueError("原账户历史结果未复现")
         v2 = replay(panel, raw, sessions, rng, rows, 10000)
+        for label, result in (
+            (
+                "次日首个可卖窗口",
+                replay(panel, raw, sessions, rng, rows, 10000, timed_exit(1)),
+            ),
+            ("固定三日", replay(panel, raw, sessions, rng, rows, 10000, timed_exit(3))),
+            ("动态止盈、最长三日", v2),
+        ):
+            exits.append(
+                dict(
+                    phase=phase,
+                    label=label,
+                    **{
+                        k: result[k]
+                        for k in ("net", "dd", "fees", "fills", "missing", "corporate")
+                    },
+                )
+            )
+            audit[phase + label] = result["orders"]
         for version, r in (("V1", v1), ("V2", v2)):
             timing = trading_hours(r, raw, sessions)
             batches.append(
@@ -284,7 +316,10 @@ def run(root):
             )
             audit[phase + version] = r["orders"]
     save(root / "reversal-order-replay.json", audit)
-    save(root / "reversal-comparison.json", dict(digest=digest, batches=batches))
+    save(
+        root / "reversal-comparison.json",
+        dict(digest=digest, batches=batches, exits=exits),
+    )
     print(
         [
             (

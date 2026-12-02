@@ -221,6 +221,7 @@ def opportunity(root, day=None):
     cases = economic.get("items", [])
     comp = get(root / "reversal-comparison.json", {})
     return dict(
+        exitComparison=comp.get("exits", []),
         comparison=[
             {k: v for k, v in b.items() if k != "curve"}
             for b in comp.get("batches", [])
