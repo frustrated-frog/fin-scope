@@ -27,7 +27,7 @@ IndustryCaps = Annotated[
 
 class StudyQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    mode: Literal["capacity", "execution", "master", "market", "allocation", "style", "portfolio", "capitalPreview"]
+    mode: Literal["capacity", "execution", "master", "market", "allocation", "style", "portfolio", "capitalPreview","alphaResearch"]
     version: int = Field(gt=0)
     second: int | None = Field(default=None, gt=0)
     capital: float = Field(default=10000, ge=1000, le=100_000_000)

@@ -11,6 +11,7 @@ from statistics import fmean
 from types import SimpleNamespace
 
 from ..research_fundamentals import FinancialHistory
+from .alpha_formula import compile_score
 from .engine import new_book, execute
 
 START, SPLIT, END = "2026-09-07", "2026-10-26", "2026-12-01"
@@ -91,6 +92,14 @@ class Panel:
                             **{k: b[k] for k in ("open", "high", "low", "close", "volume", "amount")}
                         )
         self.days = sorted(self.index)
+        from ..forecast.trading_calendar import consecutive_observed_sessions
+        from datetime import date
+
+        if any(
+            not consecutive_observed_sessions(date.fromisoformat(a), date.fromisoformat(b))
+            for a, b in zip(self.days, self.days[1:])
+        ):
+            raise ValueError("沪深 300 交易日序列存在缺口")
         reports = defaultdict(set)
         for r in hist.versions:
             i = bisect_right(self.days, r["effective"][:10])
@@ -163,19 +172,36 @@ def candidates(panel, day, key, spec):
         return
     groups = panel.groups[day]
     ranked = []
+    if key == "ai":
+        evaluate = compile_score(spec["formula"])
+        i = panel.days.index(day)
+        market = panel.index[panel.days[i - 1]]["close"] / panel.index[panel.days[i - 6]]["close"] - 1
+        history = [panel.prices[d] for d in panel.days[i - 21 : i]]
     for i, (mean, sector, strong, rows) in enumerate(groups):
         if key not in ("hold", "ai") and (not strong or i >= (len(groups) + 4) // 5):
             continue
+        breadth = fmean(x[1] > 0 for x in rows)
         for c, r5, r1, vol, r20 in rows:
             if key == "catch" and not (r5 < mean and r1 > 0 and vol > 1):
                 continue
             note = f"行业 5 日 {mean:+.1%}，个股 {r5:+.1%}，成交额 {vol:.1f} 倍"
             if key == "ai":
-                score = (
-                    spec["trend"] * r20
-                    + spec["relative"] * (r5 - mean)
-                    + spec["sector"] * mean
-                    + spec["reaction"] * r1 * min(vol, 3)
+                bars = [h[c] for h in history]
+                returns = [b.close / a.close - 1 for a, b in zip(bars, bars[1:])]
+                risk = max(0, fmean(r * r for r in returns) - fmean(returns) ** 2) ** 0.5
+                lo, hi = min(b.low for b in bars[1:]), max(b.high for b in bars[1:])
+                score = evaluate(
+                    dict(
+                        r1=r1,
+                        r5=r5,
+                        r20=r20,
+                        industry=mean,
+                        breadth=breadth,
+                        market=market,
+                        vol=vol,
+                        risk=risk,
+                        location=(bars[-1].close - lo) / (hi - lo) if hi > lo else 0.5,
+                    )
                 )
                 if score <= 0:
                     continue
@@ -190,7 +216,7 @@ def candidates(panel, day, key, spec):
         yield c, sector, panel.prices[day].get(c), note
 
 
-def replay(panel, days, key, capital, spec=None):
+def replay(panel, days, key, capital, spec=None, resume=None):
     book = new_book(capital)
     positions = book["positions"]
     curve, orders = [], []
@@ -198,7 +224,15 @@ def replay(panel, days, key, capital, spec=None):
     drawdown = stale = 0
     duration = int(key) if key.isdigit() else spec["days"] if spec else 10
     base = panel.index[panel.days[panel.days.index(days[0]) - 1]]["close"]
-    for j, d in enumerate(days):
+    if resume:
+        book, base = resume["book"], resume["base"]
+        positions = book["positions"]
+        curve, orders = resume["curve"], resume["orders"]
+        equity, peak, stale, drawdown = resume["equity"], resume["peak"], resume["stale"], resume["dd"]
+        ix = panel.days.index(days[0])
+        if curve[-1]["day"] != panel.days[ix - 1]:
+            raise ValueError("前向模拟缺少衔接估值")
+    for j, d in enumerate(days, start=len(curve)):
         prices = panel.prices[d]
         prev = panel.prices[panel.days[panel.days.index(d) - 1]]
 
@@ -282,6 +316,10 @@ def replay(panel, days, key, capital, spec=None):
         fills=book["fills"],
         stale=stale,
         open=len(positions),
+        book=book,
+        base=base,
+        equity=equity,
+        peak=peak,
     )
 
 

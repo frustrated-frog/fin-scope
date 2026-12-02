@@ -748,6 +748,9 @@ class PaperLab:
         @router.post("/versions/desk-studies")
         def desk_study(query: desk_replay.StudyQuery):
             try:
+                if query.mode == "alphaResearch":
+                    from .alpha_daily import snapshot
+                    return snapshot(self.path.parent, query.date)
                 if query.mode == "capitalPreview":
                     return managed_portfolio.capital_preview(self, query)
                 return desk_replay.analyze(self, query)

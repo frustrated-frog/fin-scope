@@ -45,3 +45,27 @@ def test_stop_exits_at_next_open_and_sparse_trial_fails_gate():
     assert row["orders"][1]["note"] == "收盘触发止损"
     assert row["fees"] > 10 and row["net"] < 0
     assert "完整交易不足" in gate(rows, "catch")[0]
+    part = replay(panel, days[1:2], "catch", CAPITALS[0])
+    assert replay(panel, days[2:], "catch", CAPITALS[0], resume=part) == row
+
+
+def test_formula_is_numeric_only():
+    import pytest
+    from finscope_market_data.paper.alpha_formula import compile_score
+
+    f = compile_score("max(r1, 0)/vol if 0 < risk < .02 else 0")
+    assert f(dict(risk=0.01, r1=0.03, vol=2)) == 0.015
+    assert f(dict(risk=0.01, r1=0.03, vol=0)) == 0
+    for expr in ("r1.real", "r1**999", "r1[0]", "r1+open(1)", "future", "10"):
+        with pytest.raises(ValueError):
+            compile_score(expr)
+
+
+def test_saved_proposal_is_reused(tmp_path):
+    from finscope_market_data.paper.alpha_daily import propose, save
+
+    path = tmp_path / "alpha-daily"
+    path.mkdir()
+    saved = {"spec": {"title": "趋势"}}
+    save(path / "2026-12-02.json", saved)
+    assert propose(tmp_path, "2026-12-02") == saved

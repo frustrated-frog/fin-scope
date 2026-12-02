@@ -1,0 +1,203 @@
+"""Bounded daily Codex strategy authoring. No generated Python or live broker access."""
+
+import asyncio
+from datetime import datetime, timedelta
+import json
+from pathlib import Path
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, Field
+from .alpha_trials import Panel, baseline, gate, read, lot, replay, CAPITALS, SPLIT, END
+from .research import invoke
+
+ZONE = ZoneInfo("Asia/Shanghai")
+
+
+class Proposal(BaseModel):
+    title: str = Field(min_length=2, max_length=80)
+    rationale: str = Field(min_length=10, max_length=1500)
+    formula: str = Field(min_length=1, max_length=500)
+    days: Literal[5, 10, 15, 20]
+    stop: Literal[4, 6, 8, 10]
+
+
+def accounts(root):
+    out = []
+    with read(root, "paper-trading.db") as db:
+        for num, raw, cap in db.execute("""SELECT id,book,json_extract(spec,'$.capital') FROM paper_account
+                                          JOIN paper_version USING(id) WHERE id IN (1,2)"""):
+            book = json.loads(raw)
+            last = db.execute(
+                "select point from paper_point where id=? order by at desc limit 1", (num,)
+            ).fetchone()
+            if not last or not cap:
+                continue
+            p = json.loads(last[0])
+            traded = {
+                c
+                for (c,) in db.execute(
+                    """select distinct json_extract(e.value,'$.code') from paper_point p,
+               json_each(p.point,'$.events') e where p.id=? and json_extract(e.value,'$.action')='成交'""",
+                    (num,),
+                )
+            }
+            stocks = [
+                dict(code=c, net=book["marks"][c] / a - 1, min=round(a * lot(c) + 5, 2), held=c in traded)
+                for c, a in book["anchors"].items()
+                if a and c in book["marks"]
+            ]
+            out.append(
+                dict(
+                    id=num,
+                    at=p["at"],
+                    capital=cap,
+                    net=p["equity"] / cap - 1,
+                    pool=p["benchmark"] / cap - 1,
+                    fees=book["fees"],
+                    fills=book["fills"],
+                    stocks=sorted(stocks, key=lambda r: -r["net"]),
+                )
+            )
+    return out
+
+
+def save(path, value):
+    pending = path.with_suffix(".tmp")
+    pending.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False))
+    pending.replace(path)
+
+
+def get(path, otherwise=None):
+    return json.loads(path.read_bytes()) if path.exists() else otherwise
+
+
+def propose(root, today):
+    archive = root / "alpha-daily"
+    archive.mkdir(exist_ok=True)
+    file = archive / (today + ".json")
+    if file.exists():
+        return get(file)
+    previous = [get(p)["spec"] for p in sorted(archive.glob("*.json"))[-20:]]
+    dev = get(root / "alpha-baseline.json")["results"]["开发"]
+    summary = [{k: r[k] for k in ("label", "capital", "net", "dd", "excess", "fees", "fills")} for r in dev]
+    prompt = """提出一个有经济逻辑、低换手、与已有不同的 A 股日频策略，中文标题、假设、失效风险。
+只用昨日收盘信息选股，次日开盘成交；每个行业最多1只，最多3只，每只1/3权益，满 days 天或收盘跌破 stop% 后次日开盘退出。两档本金1万、10万，最低佣金5元。
+formula 是单行 Python 数值表达式，正分降序入场，其余放弃。只允许 + - * / abs min max、比较、and or、x if condition else 0；不支持指数、赋值或其他调用。
+变量仅限 r1 r5 r20(个股1、5、20日收益)，industry(行业5日均值)，breadth(行业5日上涨比例)，market(沪深300近5日)，vol(昨日成交额/前20日均额)，risk(20日每日收益标准差)，location(20日价格区间内收盘位置)。收益和风险为小数，1%=0.01。避免追极端波动和稀疏条件，不要承诺收益。
+开发期回测、模拟账户交易费用、最近方案如下。"""
+    costs = [{k: a[k] for k in ("capital", "fees", "fills")} for a in accounts(root)]
+    spec = invoke(Proposal, prompt + json.dumps([summary, costs, previous], ensure_ascii=False)).model_dump()
+    if any(s["formula"].replace(" ", "") == spec["formula"].replace(" ", "") for s in previous):
+        raise ValueError("模型重复提出相同选股公式")
+    from .alpha_formula import compile_score
+
+    compile_score(spec["formula"])
+    record = dict(date=today, spec=spec, results={}, gates={})
+    save(file, record)
+    return record
+
+
+def trial(panel, record):
+    days = list(panel.groups)
+    count = 28
+    if len(days) < count * 2 or min(panel.cover[d][0] for d in days[-56:]) < 30:
+        raise ValueError("缺少足量历史行业和价格")
+    split = SPLIT if days[-1] == END else days[-count]
+    for label, window in (
+        ("开发", [d for d in days[-120:] if d < split]),
+        ("检验", [d for d in days if d >= split]),
+    ):
+        record["results"][label] = [
+            replay(panel, window, k, cap, record["spec"] if k == "ai" else None)
+            for cap in CAPITALS
+            for k in ("ai", "hold")
+        ]
+    record["gates"]["ai"] = gate(record["results"]["检验"], "ai")
+
+
+def advance_archive(root, panel):
+    for path in sorted((root / "alpha-daily").glob("*.json")):
+        record = get(path)
+        if not record.get("enabled"):
+            continue
+        prior = record["results"].get("前向模拟", [])
+        cutoff = prior[0]["curve"][-1]["day"] if prior else record["enabled"]
+        days = [d for d in panel.groups if d > cutoff]
+        if not days:
+            continue
+        if min(panel.cover[d][0] for d in days) < 30:
+            raise ValueError("前向行情不足")
+        record["results"]["前向模拟"] = [
+            replay(panel, days, k, 10000, record["spec"] if k == "ai" else None, prior[i] if prior else None)
+            for i, k in enumerate(("ai", "hold"))
+        ]
+        save(path, record)
+
+
+def run(root, today, end):
+    panel = Panel(root, end)
+    if not panel.days or panel.days[-1] != end:
+        raise ValueError("沪深 300 收盘记录未更新")
+    if not (root / "alpha-baseline.json").exists():
+        save(root / "alpha-baseline.json", baseline(panel))
+    advance_archive(root, panel)
+    record = propose(root, today)
+    if not record["results"]:
+        trial(panel, record)
+        if not record["gates"]["ai"]:
+            if sum(bool(get(p).get("enabled")) for p in (root / "alpha-daily").glob("*.json")) < 2:
+                record["enabled"] = datetime.now(ZONE).date().isoformat()
+            else:
+                record["gates"]["ai"].append("前向模拟已满 2 个名额")
+        save(root / "alpha-daily" / (today + ".json"), record)
+    save(root / "alpha-status.json", dict(date=today, end=end, state="已完成"))
+
+
+def snapshot(root, date=None):
+    paths = sorted((root / "alpha-daily").glob("*.json"), reverse=True)
+    return dict(
+        status=get(root / "alpha-status.json", {}),
+        baseline=get(root / "alpha-baseline.json"),
+        dates=[p.stem for p in paths],
+        daily=next((get(p) for p in paths if date is None or p.stem == date), None),
+        accounts=accounts(root),
+    )
+
+
+async def maintain(root, router, stop):
+    from ..forecast.trading_calendar import previous_session
+    from ..models import StockSymbol, DataCapability
+    import logging
+
+    root = Path(root)
+    while not stop.is_set():
+        now = datetime.now(ZONE)
+        day = now.date().isoformat()
+        delay = 300
+        try:
+            status = get(root / "alpha-status.json", {})
+            if now.hour >= 8 and day > END and (root / "quant/industry-membership-history.json").exists():
+                cutoff = previous_session(now.date() + timedelta(days=int(now.hour >= 21)))
+                if cutoff is None:
+                    raise ValueError("交易日历未覆盖当前日期")
+                end = str(cutoff)
+                if (status.get("date"), status.get("end"), status.get("state")) != (day, end, "已完成"):
+                    save(root / "alpha-status.json", dict(date=day, end=end, state="计算中"))
+                    await router.fetch(
+                        DataCapability.DAILY_BARS,
+                        StockSymbol(market="SH", code="000300"),
+                        limit=850,
+                        require_adjusted=True,
+                        force_refresh=True,
+                    )
+                    await asyncio.to_thread(run, root, day, end)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Daily alpha failed: %s", type(exc).__name__)
+            detail = str(exc) if type(exc) in (ValueError, RuntimeError) else type(exc).__name__
+            save(root / "alpha-status.json", dict(date=day, state="一小时后重试 · " + detail[:120]))
+            delay = 3600
+        try:
+            await asyncio.wait_for(stop.wait(), delay)
+        except asyncio.TimeoutError:
+            pass
