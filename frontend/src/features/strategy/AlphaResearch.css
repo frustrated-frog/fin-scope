@@ -1,0 +1,134 @@
+.alpha-lab {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.alpha-lab article {
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 7px;
+  border: 1px solid var(--ds-line);
+  background: var(--panel, #14212b);
+}
+.alpha-lab article > header,
+.alpha-lab nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--ds-line);
+  background: linear-gradient(105deg, #438fe020, transparent);
+}
+.alpha-lab header span,
+.alpha-lab small {
+  font-size: 11px;
+  opacity: 0.82;
+}
+.alpha-lab nav span {
+  flex: 1;
+}
+.alpha-lab button,
+.alpha-lab select {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--ds-line);
+  padding: 5px 10px;
+  background: transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.alpha-lab nav [aria-pressed='true'] {
+  background: #438fe032;
+  border-color: #438fe0;
+}
+.al-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+.al-kpi {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+}
+.al-kpi > div {
+  border-left: 1px solid var(--ds-line);
+  padding: 11px 14px;
+  font-size: 11px;
+}
+.al-kpi b {
+  display: block;
+  font:
+    600 19px ui-monospace,
+    monospace;
+  margin-top: 6px;
+}
+.alpha-lab .positive {
+  color: #e96158;
+}
+.alpha-lab .negative {
+  color: #219873;
+}
+[data-theme='dark'] .alpha-lab .positive {
+  color: #ffa294;
+}
+[data-theme='dark'] .alpha-lab .negative {
+  color: #78dcc1;
+}
+.alpha-lab .qt-series {
+  margin: 10px 12px;
+}
+.alpha-lab table {
+  width: 100%;
+  font-size: 12px;
+  border-collapse: collapse;
+}
+.alpha-lab th,
+.alpha-lab td {
+  text-align: right;
+  padding: 8px;
+  border-bottom: 1px solid var(--ds-line);
+  white-space: nowrap;
+}
+.alpha-lab :is(td, th):first-child {
+  text-align: left;
+}
+.alpha-lab td button {
+  border: none;
+  padding: 0;
+  text-align: left;
+  white-space: normal;
+}
+.alpha-lab [data-chosen] {
+  cursor: pointer;
+}
+.alpha-lab [data-chosen='true'] {
+  background: #438fe029;
+  box-shadow: inset 3px 0 #438fe0;
+}
+.alpha-lab .al-scroll {
+  overflow: auto;
+  max-height: 340px;
+}
+.alpha-lab p,
+.alpha-lab code,
+.alpha-lab footer,
+.alpha-lab details {
+  display: block;
+  padding: 9px 13px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.alpha-lab code,
+.alpha-lab footer {
+  color: var(--ds-accent);
+  background: #438fe012;
+}
+.alpha-lab small {
+  display: block;
+}
+.alpha-lab summary {
+  cursor: pointer;
+}
