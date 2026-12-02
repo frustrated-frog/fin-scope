@@ -147,3 +147,13 @@ def test_catalyst_requires_an_operating_benefit_for_the_named_issuer():
     assert issuer_event("获得《药品注册证书》") == "监管批准"
     assert issuer_event("1类新药获批上市") == "监管批准"
     assert issuer_event("原设备项目中标无效") == "催化撤销"
+
+
+def test_separate_revocation_blocks_prior_contract_for_the_same_issuer():
+    from finscope_market_data.paper.alpha_catalysts import active_benefits
+
+    order = {"kind": "合同订单", "published": "2026-11-23"}
+    assert active_benefits([order], "2026-11-23") == [order]
+    assert not active_benefits([order], "2026-11-24")
+    for kind in ("催化撤销", "重大不利"):
+        assert not active_benefits([order, {"kind": kind, "published": "2026-11-24"}], "2026-11-23")

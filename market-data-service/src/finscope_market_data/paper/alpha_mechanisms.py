@@ -3,6 +3,7 @@
 from collections import defaultdict
 from statistics import fmean
 from ..research_fundamentals import FinancialHistory
+from .alpha_catalysts import active_benefits
 from .alpha_quality import quality_rows
 from .alpha_trials import candidates
 
@@ -132,14 +133,9 @@ def build(panel, root, news, spec):
                     reversal.append(
                         (gap, c, sector, f"冲击日相对行业 {gap:+.1%}，成交额 {v:.1f} 倍，次日企稳")
                     )
-                active = [
-                    n
-                    for n in notes.get(c, [])
-                    if n["kind"] in ("合同订单", "监管批准") and n["published"] >= panel.days[i - 3]
-                ]
+                active = active_benefits(notes.get(c, []), panel.days[i - 3])
                 if (
                     active
-                    and c not in bad
                     and r1 > max(0, returns)
                     and r5 < 0.15
                     and volume > 1

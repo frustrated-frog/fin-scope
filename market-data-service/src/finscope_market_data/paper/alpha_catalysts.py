@@ -46,6 +46,13 @@ def issuer_event(rest):
     return None
 
 
+def active_benefits(events, since):
+    # Without an authoritative contract ID, conflicting issuer-level reports block entry.
+    if any(n["kind"] in ("重大不利", "催化撤销") for n in events):
+        return []
+    return [n for n in events if n["kind"] in ("合同订单", "监管批准") and n["published"] >= since]
+
+
 class NewsArchive:
     def __init__(self, path, start, end):
         self.rows = []
