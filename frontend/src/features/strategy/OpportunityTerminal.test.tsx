@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { api } from '../../shared/api/client';
 import { OpportunityTerminal } from './OpportunityTerminal';
-import {AccountRanking} from './AccountRanking';
+import { AccountRanking } from './AccountRanking';
 vi.mock('../../shared/api/client', () => ({ api: vi.fn() }));
 beforeEach(() => vi.resetAllMocks());
 it('filters frozen opportunities and separates experimental advice and fills', async () => {
@@ -46,4 +46,70 @@ it('requires explicit confirmation before altering a running account', async () 
       true,
     ),
   );
+});
+
+it('switches the portfolio and signal evidence together between holdout and development', async () => {
+  const batch = {
+    version: 'V1',
+    days: 27,
+    capital: 10000,
+    fees: 100,
+    fills: 4,
+    dd: 0.02,
+    excess: 0,
+    timing: { complete: true, buckets: { 隔夜: -0.03 } },
+  };
+  vi.mocked(api).mockResolvedValue({
+    accounts: [],
+    dates: [],
+    frames: {},
+    rows: [],
+    history: {},
+    reversal: [],
+    comparison: [
+      { ...batch, phase: '开发', net: -0.05 },
+      { ...batch, phase: '检验', net: 0.18 },
+    ],
+    sessionResearch: {
+      families: [{ phase: '检验', key: 'A11', days: 26, priced: 78, selected: 78, net: -0.013 }],
+    },
+  });
+  render(<OpportunityTerminal />);
+  expect(await screen.findByText('18.00%')).toBeVisible();
+  expect(screen.getByText('A11 · 隔夜与盘中收益')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('研究分期'), { target: { value: '开发' } });
+  expect(screen.getByText('-5.00%')).toBeVisible();
+  expect(screen.queryByText('A11 · 隔夜与盘中收益')).toBeNull();
+});
+
+it('requests independent events by default and lets the reader inspect original reports', async () => {
+  vi.mocked(api).mockImplementation(async (_url, opts) => {
+    const req = JSON.parse(String(opts?.body));
+    if (req.mode === 'eventPopulation') {
+      return {
+        total: 1,
+        items: [
+          { id: '1', kind: '合同订单', title: req.economic ? '同一合同' : '首发报道', at: '2026-12-01' },
+        ],
+      };
+    }
+    return {
+      accounts: [],
+      dates: [],
+      frames: {},
+      rows: [],
+      history: {},
+      reversal: [],
+      eventCount: 3,
+      economicSummary: { reports: 3, groups: 1, projected: 0, annual: 0 },
+    };
+  });
+  render(<OpportunityTerminal />);
+  const summary = await screen.findByText('检索全部 3 条事件');
+  const details = summary.closest('details')!;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+  expect(await screen.findByText('同一合同')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('事件统计口径'), { target: { value: 'reports' } });
+  expect(await screen.findByText('首发报道')).toBeVisible();
 });

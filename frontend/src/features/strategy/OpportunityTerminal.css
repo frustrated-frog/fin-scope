@@ -157,3 +157,15 @@
   margin: 2px;
   font-size: 11px;
 }
+.ot-studies {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.ot-studies .ot-heading > span {
+  font-size: 12px;
+  color: var(--rw-muted, #a6b8c5);
+}
+.ot-studies h5 {
+  margin-top: 14px;
+}

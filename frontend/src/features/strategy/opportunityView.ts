@@ -27,6 +27,31 @@ export type EventRow = {
   sinceEvent?: number;
   peChange?: number;
   amountMultiple?: number;
+  impact?: {
+    orderAmount?: number | null;
+    annualRevenue?: number | null;
+    scale?: number | null;
+    years: number;
+    grossMargin?: number | null;
+    netMargin?: number | null;
+    contractShare?: number | null;
+    ownerShare?: number | null;
+    projectedProfit?: number | null;
+    annualImpact?: number | null;
+    normalProfit?: number | null;
+    termYears?: number | null;
+    available?: string;
+    reason: string;
+  };
+  updates?: {
+    at: string;
+    title: string;
+    impact: { termYears?: number; annualImpact?: number; projectedProfit?: number; reason: string };
+  }[];
+  reports?: { id: string; url?: string; title: string; at: string; source?: string }[];
+  marketMove?: number;
+  sectorMove?: number;
+  abnormal?: number;
   eventVolume?: number;
   pricedThrough?: string;
   excerpt?: string;
@@ -49,6 +74,7 @@ type Info = {
   price?: number;
   score: number;
   roundTrip?: number;
+  lot?: number;
   features: {
     market: number;
     sector5: number;
@@ -61,7 +87,19 @@ type Info = {
     profit?: number;
   };
   events: EventRow[];
-  estimate: { net?: number; samples: number; horizon: number; basis?: string };
+  cashEdge?: number | null;
+  versusHoldings?: { code: string; name: string; delta: number }[];
+  estimate: {
+    win?: number;
+    payoff?: number;
+    downside?: number;
+    median?: number;
+    worst?: number;
+    net?: number;
+    samples: number;
+    horizon: number;
+    basis?: string;
+  };
 };
 export type Op = {
   timeline?: { day: string; stage: string; note: string }[];
@@ -102,6 +140,51 @@ type Metric = {
   win?: number;
 };
 export type Result = {
+  exitComparison?: { phase: string; label: string; net: number; dd: number; fees: number; fills: number }[];
+  comparison?: {
+    version: string;
+    phase: string;
+    start: string;
+    end: string;
+    days: number;
+    capital: number;
+    net: number;
+    excess: number;
+    dd: number;
+    fees: number;
+    fills: number;
+    corporate: number;
+    timing: { complete: boolean; buckets: Record<string, number> };
+  }[];
+  sessionResearch?: {
+    factors?: {
+      phase: string;
+      label: string;
+      days: number;
+      ic?: number;
+      spread?: number;
+      candidates: number;
+    }[];
+    entries?: { phase: string; mode: string; exit: string; n: number; net?: number; baseline?: number }[];
+    families?: {
+      key: string;
+      phase: string;
+      days: number;
+      selected: number;
+      priced: number;
+      net?: number;
+      night?: number;
+      daypart?: number;
+      excess?: number;
+    }[];
+  };
+  economicSummary?: {
+    reports: number;
+    groups: number;
+    projected: number;
+    annual: number;
+    revisedAnnual?: number;
+  };
   eventCount?: number;
   eventGroups?: { kind: string; qualified: boolean; total: number; mature: number; net?: number }[];
   eventLesson?: { model: string; finding: string; limitations: string };

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import { pct, num, type Result, type EventRow } from './opportunityView';
 export function EventCard({ v }: { v: EventRow }) {
+  const i = v.impact;
   return (
     <article className="ot-event">
       <small>
@@ -20,8 +21,8 @@ export function EventCard({ v }: { v: EventRow }) {
         {v.beneficiary} · {v.economics}
       </p>
       <div>
-        订单金额 {num(v.orderAmount)} 元　最近已知年营收 {num(v.annualRevenue)} 元　比值{' '}
-        {pct(v.orderRevenueRatio)}
+        订单金额 {num(i ? i.orderAmount : v.orderAmount)} 元　最近已知年营收{' '}
+        {num(i ? i.annualRevenue : v.annualRevenue)} 元　比值 {pct(i ? i.scale : v.orderRevenueRatio)}
       </div>
       <div>
         事件前参考价至估值时点 {pct(v.sinceEvent)}　{v.outcome && <>五日研究净回报 {pct(v.outcome.net)}</>}
@@ -38,6 +39,50 @@ export function EventCard({ v }: { v: EventRow }) {
           )}
         </small>
       )}
+      {i && (
+        <details>
+          <summary>盈利影响与市场定价 · {v.reports?.length ?? 1} 条报道</summary>
+          <p>
+            历史净利率 {pct(i.netMargin)}　毛利率 {pct(i.grossMargin)}　正常年度归母利润 {num(i.normalProfit)}{' '}
+            元（{i.years} 年数据）　财报可得日 {i.available?.slice(0, 10) ?? '—'}
+          </p>
+          <p>
+            合同份额 {pct(i.contractShare)}　权益比例 {pct(i.ownerShare)}　履约期 {num(i.termYears)} 年
+          </p>
+          <p>
+            履约全期归属利润情景 {num(i.projectedProfit)} 元　年度影响 / 正常年度利润 {pct(i.annualImpact)}
+          </p>
+          <p>{i.reason}。公司历史利润率是估算依据，单个项目实际利润率可能不同。</p>
+          <p>
+            同期市场 {pct(v.marketMove)}　同行业 {pct(v.sectorMove)}　个股减行业{' '}
+            {v.abnormal == null ? '—' : (100 * v.abnormal).toFixed(2) + ' 个百分点'}
+          </p>
+          {!!v.updates?.length && (
+            <>
+              <h5>后续披露 · 不回填首次判断</h5>
+              {v.updates.map((u, j) => (
+                <p key={u.at + j}>
+                  {u.at.slice(0, 16).replace('T', ' ')}　{u.title}　期限 {num(u.impact.termYears)}{' '}
+                  年，归属利润情景 {num(u.impact.projectedProfit)} 元，年度影响 {pct(u.impact.annualImpact)}。
+                  {u.impact.reason}
+                </p>
+              ))}
+            </>
+          )}
+          {v.reports?.map((r, j) => (
+            <p key={r.id + r.at + j}>
+              {r.at.slice(0, 16).replace('T', ' ')}　{r.source}　
+              {r.url && /^https?:\/\//.test(r.url) ? (
+                <a href={r.url} target="_blank" rel="noreferrer">
+                  {r.title} ↗
+                </a>
+              ) : (
+                r.title
+              )}
+            </p>
+          ))}
+        </details>
+      )}
       {v.excerpt && (
         <details>
           <summary>当时可见的原文</summary>
@@ -50,6 +95,7 @@ export function EventCard({ v }: { v: EventRow }) {
 function EventArchive({ data }: { data: Result }) {
   const [page, turn] = useState(1),
     [kind, filter] = useState(''),
+    [economic, deduplicate] = useState(!!data.economicSummary?.groups),
     [value, type] = useState(''),
     [query, search] = useState(''),
     [records, set] = useState<{ total: number; items: EventRow[] }>(),
@@ -61,7 +107,7 @@ function EventArchive({ data }: { data: Result }) {
     api<{ total: number; items: EventRow[] }>('/api/quant/paper/versions/desk-studies', {
       method: 'POST',
       signal: ctrl.signal,
-      body: JSON.stringify({ mode: 'eventPopulation', version: 1, page, eventKind: kind, query }),
+      body: JSON.stringify({ mode: 'eventPopulation', version: 1, page, eventKind: kind, query, economic }),
     })
       .then((v) => {
         if (!ctrl.signal.aborted) {
@@ -74,10 +120,21 @@ function EventArchive({ data }: { data: Result }) {
         }
       });
     return () => ctrl.abort();
-  }, [page, kind, query]);
+  }, [page, kind, query, economic]);
   return (
     <>
       <div className="ot-controls">
+        <select
+          aria-label="事件统计口径"
+          value={economic ? 'groups' : 'reports'}
+          onChange={(e) => {
+            deduplicate(e.target.value === 'groups');
+            turn(1);
+          }}
+        >
+          <option value="groups">按经济事件归并</option>
+          <option value="reports">逐条原始报道</option>
+        </select>
         <select
           aria-label="事件类型"
           value={kind}
@@ -243,6 +300,14 @@ export function Research({ data }: { data: Result }) {
           <h4>A07 · 事件经济影响</h4>
           <span>{data.history.events?.length ?? 0} 条历史信号</span>
         </header>
+        {!!data.economicSummary?.groups && (
+          <p>
+            {data.economicSummary.reports} 条报道初步归并为 <b>{data.economicSummary.groups} 组经济事件</b>
+            。其中 {data.economicSummary.projected} 组可估履约全期归属利润，{data.economicSummary.annual}{' '}
+            组首次观察时可估年度影响，另有 {data.economicSummary.revisedAnnual ?? 0}{' '}
+            组在后续披露中补足。下表按首次观察到的报道统计。
+          </p>
+        )}
         {!!data.eventCount && (
           <>
             <table>

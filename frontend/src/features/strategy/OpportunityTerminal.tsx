@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { pct, num, useView, type Op, type Result } from './opportunityView';
 import { EventCard, Research } from './OpportunityResearch';
+import { OpportunityFindings } from './OpportunityFindings';
 import './OpportunityTerminal.css';
 const stages = ['新增机会', '等待入场', '持有机会', '退出观察'];
 function Detail({ r }: { r: Op }) {
@@ -26,6 +27,10 @@ function Detail({ r }: { r: Op }) {
             ['行业五日', pct(v?.features.sector5)],
             ['行业上涨占比', pct(v?.features.breadth)],
             ['日波动', pct(v?.features.risk)],
+            ['历史胜率', pct(v?.estimate.win)],
+            ['平均盈利 / 平均亏损', num(v?.estimate.payoff)],
+            ['较差十分位', pct(v?.estimate.downside)],
+            ['最差样本', pct(v?.estimate.worst)],
             ['PE / 倍', num(v?.features.pe)],
             ['营收同比 / %', num(v?.features.revenueGrowth)],
             ['利润同比 / %', num(v?.features.profit)],
@@ -43,7 +48,30 @@ function Detail({ r }: { r: Op }) {
         </p>
         <p>
           参考前收 {num(v?.price)} 元　单股预算往返成本率 {pct(v?.roundTrip)}
+          {v && v.roundTrip == null && '（参考价缺失或按单股预算无法买入一手，未给出扣费分布）'}
         </p>
+        {v && (
+          <>
+            <p>
+              相对持有现金（利息按零）　{pct(v.cashEdge)}　历史扣费中位数 {pct(v.estimate.median)}
+            </p>
+            {!!v.versusHoldings?.length && (
+              <p>
+                换入相对续持的历史收益差　
+                {v.versusHoldings
+                  .map((h) => h.name + ' ' + (h.delta * 100).toFixed(2) + ' 个百分点')
+                  .join('　')}
+              </p>
+            )}
+            {r.account.startsWith('A06/') && v.price != null && (
+              <p>
+                V2 回踩参考 {num(v.price * 0.995)}{' '}
+                元。完整五分钟线触及并收回此价后，才考虑下一根入场；开盘超过 {num(v.price * 1.035)}{' '}
+                元跳过。可卖后反弹 4.5% 兑现、下跌 6% 止损，最长持有三日。
+              </p>
+            )}
+          </>
+        )}
         <h5>投资判断与执行</h5>
         <p>本账户方案　{r.reason ?? '未归档账户说明'}</p>
         <p>
@@ -126,6 +154,14 @@ export function OpportunityTerminal() {
         (b.research?.score ?? -Infinity) - (a.research?.score ?? -Infinity) || a.code.localeCompare(b.code),
     );
   }
+  if (isReversal && (order === 'net' || order === 'downside')) {
+    const field = order;
+    visible.sort(
+      (a, b) =>
+        (b.research?.estimate[field] ?? -Infinity) - (a.research?.estimate[field] ?? -Infinity) ||
+        a.code.localeCompare(b.code),
+    );
+  }
   const chosen = visible.find((v) => v.code === code) ?? visible[0];
   const f = data.frames[id.split('/')[0]];
   return (
@@ -179,11 +215,20 @@ export function OpportunityTerminal() {
                 <select aria-label="候选排序" value={order} onChange={(e) => sort(e.target.value)}>
                   <option value="original">原策略顺序</option>
                   <option value="research">V2 反转评分 ↓</option>
+                  <option value="net">历史扣费均值 ↓</option>
+                  <option value="downside">下行十分位 ↓</option>
                 </select>
               )}
               　{visible.length} 只 · 点选查看
             </span>
           </header>
+          {isReversal && (
+            <p>
+              账户当日共 {rows.length} 只机会，其中 {rows.filter((r) => r.order?.side === 'BUY').length}{' '}
+              只有冻结买入委托。原版按冲击和账户约束选股，V2
+              只对评分前十二且得分为正的候选检查盘中回踩条件。排序不会改动委托。
+            </p>
+          )}
           <div className="ot-scroll">
             <table>
               <thead>
@@ -195,6 +240,8 @@ export function OpportunityTerminal() {
                     '阶段',
                     '前收 / 元',
                     '历史净回报',
+                    '下行十分位',
+                    '胜率',
                     '往返成本',
                   ].map((t) => (
                     <th key={t}>{t}</th>
@@ -214,6 +261,8 @@ export function OpportunityTerminal() {
                     <td>{r.stage}</td>
                     <td>{num(r.research?.price)}</td>
                     <td>{pct(r.research?.estimate.net)}</td>
+                    <td>{pct(r.research?.estimate.downside)}</td>
+                    <td>{pct(r.research?.estimate.win)}</td>
                     <td>{pct(r.research?.roundTrip)}</td>
                   </tr>
                 ))}
@@ -238,6 +287,7 @@ export function OpportunityTerminal() {
           </div>
         )}
       </div>
+      <OpportunityFindings data={data} />
       <Research data={data} />
     </div>
   );
