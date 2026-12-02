@@ -254,6 +254,9 @@ def run(root, today, end):
         if panel.days[-1] > end:
             del panel.groups[panel.days.pop()]
     record = propose(root, today)
+    from .alpha_registry import daily_version, write_versions
+
+    write_versions(root, [daily_version(record)])
     if not record["results"]:
         trial(panel, record, root)
         if not record["gates"]["ai"]:

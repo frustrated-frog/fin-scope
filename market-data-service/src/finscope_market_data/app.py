@@ -239,7 +239,9 @@ def create_app(
         price_task = asyncio.create_task(maintain_research_prices(config.data_dir, application.state.router, capture_stop))
         from .paper.alpha_daily import maintain as maintain_alpha
         from .paper.alpha_pair import maintain as maintain_pair
+        from .paper.alpha_registry import bootstrap as register_alpha_versions
         from .paper.alpha_research_accounts import maintain as maintain_research_accounts
+        await asyncio.to_thread(register_alpha_versions, config.data_dir)
         research_accounts_task = asyncio.create_task(maintain_research_accounts(config.data_dir, paper, capture_stop))
         pair_task=asyncio.create_task(maintain_pair(config.data_dir,paper,capture_stop))
         alpha_task = asyncio.create_task(maintain_alpha(config.data_dir, application.state.router, capture_stop, paper))

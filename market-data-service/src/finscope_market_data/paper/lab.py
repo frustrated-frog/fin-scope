@@ -748,6 +748,12 @@ class PaperLab:
         @router.post("/versions/desk-studies")
         def desk_study(query: desk_replay.StudyQuery):
             try:
+                if query.mode == "alphaRegistry":
+                    from .alpha_registry import snapshot
+                    return snapshot(self.path.parent)
+                if query.mode == "alphaPair":
+                    from .alpha_daily import get
+                    return {"pair": get(self.path.parent / "a03-research-pair.json")}
                 if query.mode == "alphaResearch":
                     from .alpha_daily import snapshot
                     return snapshot(self.path.parent, query.date)
