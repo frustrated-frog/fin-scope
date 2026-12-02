@@ -143,3 +143,18 @@ def test_gross_nav_excludes_cash_added_before_a_profitable_holding_period():
     assert sleeve["grossNav"] == pytest.approx(80000/75000)
     assert sleeve["profit"] == 4995.
     assert sleeve["nav"] == pytest.approx(79995/75000)
+
+
+def test_approval_respects_budget_capacity_cash_and_reserve():
+    state = initial(spec())
+    ledger.open_ledger(state, {"1": .3, "2": .6, "reserve": .1})
+    def buy(n):
+        return ledger.approve_purchase(state, {}, 100000, 10, 5, {"1": n})
+    assert "预算" in buy(5000)
+    assert buy(2900) is None
+    state["capitalDecision"] = {"capacities": {"1": 15000}}
+    assert "容量" in buy(2000)
+    state["sleeves"]["1"]["cash"] = 1000
+    assert "现金" in buy(100)
+    state["book"]["cash"] = 10500
+    assert "预留" in buy(100)

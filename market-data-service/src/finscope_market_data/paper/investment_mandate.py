@@ -105,6 +105,10 @@ def optimize(context, spec, baseline, actual):
         vector = np.zeros(2*n*periods)
         vector[t*2*n:t*2*n+n] = tilt
         constraints.append(LinearConstraint(vector, -q.momentumCap, q.momentumCap))
+        for bound in context.get("memberLimits", {}).values():
+            exposure_row = np.zeros(2*n*periods)
+            exposure_row[t*2*n:t*2*n+n] = [bound["fractions"].get(k, 0.) for k in keys]
+            constraints.append(LinearConstraint(exposure_row, -np.inf, bound["limit"]))
     stage_weights = [slice(t*2*n,t*2*n+n) for t in range(periods)]
     def stage_variance(x):
         return np.array([x[idx] @ cov @ x[idx] for idx in stage_weights])

@@ -107,7 +107,7 @@ def reconcile_ownership(owners, desired):
     return matched
 
 
-def record_fill(state, order, event, at):
+def fill_portions(state, order, quantity):
     c = order["code"]
     owners = state["owners"].setdefault(c, {})
     buying = order["side"] == "BUY"
@@ -120,7 +120,14 @@ def record_fill(state, order, event, at):
             v: sign * (desired.get(v, 0) - owners.get(v, 0))
             for v in desired.keys() | owners.keys()
         }
-    portions = distribute(event["quantity"], demand)
+    return distribute(quantity, demand)
+
+
+def record_fill(state, order, event, at):
+    c = order["code"]
+    buying = order["side"] == "BUY"
+    owners = state["owners"].setdefault(c, {})
+    portions = fill_portions(state, order, event["quantity"])
     fees = distribute(round(100 * event["fee"]), portions)
     gross = sleeves.split_amount(event["quantity"] * event["price"], portions)
     for version, quantity in portions.items():
@@ -197,6 +204,11 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
         tilt={c: tilt[c] for c in codes if c in tilt},
         model=model,
     )
+    if "sleeves" in state:
+        context["memberLimits"] = {
+            k: dict(limit=limit/nav, fractions={c: contributions[c].get(k, 0.)/raw[c] for c in raw})
+            for k, limit in sleeves.limits(state, nav).items()
+        }
     if spec.investment:
         keys = sorted(raw)
         context["forecast"] = investment_mandate.forecast_at(spec.investment, keys, [raw[k] for k in keys],
@@ -226,6 +238,14 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
             else 0
         )
         if state["targets"][c]["internalShares"] and "sleeves" in state:
+            acquired = {k: n-before.get(k, 0) for k, n in owners.items() if n > before.get(k, 0)}
+            state["owners"][c] = before
+            blocked = sleeves.approve_purchase(state, state["marks"], nav, rows[c]["price"], 0, acquired, internal=True)
+            if blocked:
+                row.update(internalShares=0, shares=rows[c]["shares"], sizedWeight=row["currentWeight"], estimate=0)
+                row["reasons"].append(blocked)
+                continue
+            state["owners"][c] = owners
             sleeves.cross(state, c, before, rows[c]["price"], at)
         delta = row["shares"] - rows[c]["shares"]
         if delta:
@@ -254,8 +274,6 @@ def make_plan(state, spec, at, pool, closes, actions, volumes, path, member_pool
                     planAt=at,
                 )
             )
-    if "sleeves" in state:
-        sleeves.fund_purchases(state, at)
     if state["orders"]:
         state["lastOrders"] = []
     state["planAt"] = at
@@ -339,7 +357,11 @@ def advance(state, spec, at, bars, *, close_inputs=None):
             continue
 
         def approve(quantity, price, fee):
-            return check_purchase(book, opening_marks, c, quantity, price, fee, state.get("orderRisk"), spec.policy)
+            blocked = check_purchase(book, opening_marks, c, quantity, price, fee, state.get("orderRisk"), spec.policy)
+            if blocked:
+                return blocked
+            portions = fill_portions(state, order, quantity)
+            return sleeves.approve_purchase(state, opening_marks, equity(book, opening_marks), price, fee, portions)
 
         event = match_child(book, c, order["side"], sent, bars.get(c), end, spec.policy, None, prior_volume=prior,
                             approve=approve if order["side"] == "BUY" else None)
@@ -377,7 +399,6 @@ def advance(state, spec, at, bars, *, close_inputs=None):
             else "缺少同步收盘输入"
         )
     if fills:
-        sleeves.fund_purchases(state, at)
         if state.get("pendingCapital"):
             sleeves.settle_budgets(state, at)
     book["equity"] = equity(book, state["marks"])

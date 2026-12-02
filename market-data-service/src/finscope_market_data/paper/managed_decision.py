@@ -56,6 +56,17 @@ def decide(context, spec):
         target=None,
     )
     weights, error = bounded_weights(raw, q.method, cov, tilt, sectors, q, reasons)
+    def constrain(target):
+        for member, bound in context.get("memberLimits", {}).items():
+            parts = bound["fractions"]
+            used = sum(w*parts.get(c, 0.) for c, w in target.items())
+            if used > bound["limit"] + 1e-10:
+                for c in target:
+                    if parts.get(c):
+                        target[c] *= bound["limit"]/used
+                        reasons[c].append(f"策略 #{member} 资本上限")
+    if not error:
+        constrain(weights)
     hold = False
     if spec.investment:
         risk.update(forecast=context.get("forecast"), objective=spec.investment.objective,
@@ -106,6 +117,7 @@ def decide(context, spec):
         except AllocationUnavailable as exc:
             error = str(exc)
     if not error:
+        constrain(weights)
         risk["desired"] = estimate(weights)
     targets, charges, remaining = size_plan(
         rows, weights, error or hold, cash, nav, q, reasons

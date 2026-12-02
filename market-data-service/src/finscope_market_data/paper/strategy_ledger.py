@@ -105,12 +105,26 @@ def transfer(state, donor, recipient, amount, at):
     return amount
 
 
-def fund_purchases(state, at):
-    for key, row in state["sleeves"].items():
-        if row["cash"] < -.005:
-            for donor in sorted(state["sleeves"]):
-                if donor != key and row["cash"] < -.005:
-                    transfer(state, donor, key, -row["cash"], at)
+def limits(state, nav):
+    capacities = state.get("capitalDecision", {}).get("capacities", {})
+    return {k: min(nav*w, capacities.get(k, nav))
+            for k, w in state["capitalWeights"].items() if k != "reserve"}
+
+
+def approve_purchase(state, marks, nav, price, fee, portions, *, internal=False):
+    gross = split_amount(sum(portions.values()) * price, portions)
+    charges = split_amount(fee, portions)
+    bounds = limits(state, nav - fee)
+    reserve = state["capitalWeights"].get("reserve", 0.) * (nav-fee)
+    if not internal and state["book"]["cash"] - sum(gross.values()) - fee < reserve - .005:
+        return "总账户预留现金不足"
+    for k, amount in gross.items():
+        used = sum(groups.get(k, 0)*marks.get(c, 0) for c, groups in state["owners"].items())
+        if used + amount > bounds[k] + .005:
+            return f"策略 #{k} 超出资金预算或容量上限"
+        if amount + charges.get(k, 0.) > state["sleeves"][k]["cash"] + .005:
+            return f"策略 #{k} 可用现金不足"
+    return None
 
 
 def settle_budgets(state, at):
