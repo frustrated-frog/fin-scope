@@ -5,7 +5,7 @@ from statistics import pstdev
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import allocation_options, alpha, investment_budget
 from .engine import COMMISSION_RATE, INTERVAL, MIN_COMMISSION, SELL_TAX, SHANGHAI, position_details
@@ -22,7 +22,7 @@ class AllocationDecision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     model: str = Field(min_length=1, max_length=100)
     stance: Literal["ALLOCATE", "WAIT"]
-    reason: str = Field(min_length=1, max_length=400)
+    reason: str = Field(min_length=1, max_length=8000)
     items: list[BudgetChoice] = Field(max_length=10)
 
 
@@ -30,7 +30,7 @@ class OptionDecision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     model: str = Field(min_length=1, max_length=100)
     option: Literal["HOLD", "PARTIAL", "FULL"]
-    reason: str = Field(min_length=1, max_length=400)
+    reason: str = Field(min_length=1, max_length=8000)
 
 
 def request_decision(url, evidence):
@@ -38,6 +38,19 @@ def request_decision(url, evidence):
     response.raise_for_status()
     schema = OptionDecision if "alternatives" in evidence else AllocationDecision
     return schema.model_validate(response.json()["data"])
+
+
+def unavailable(exc):
+    if isinstance(exc, ValidationError):
+        failure = exc.errors(include_input=False)[0]
+        cause = f"模型答复字段 {'.'.join(map(str, failure['loc']))} 校验失败（{failure['type']}）"
+    elif isinstance(exc, httpx.HTTPStatusError):
+        cause = f"决策服务返回 HTTP {exc.response.status_code}"
+    elif isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        cause = "决策响应超时"
+    else:
+        cause = f"决策不可用（{type(exc).__name__}）"
+    return cause + "，暂停加仓，继续执行已有减仓与风控"
 
 
 def observation(series, window):
@@ -85,7 +98,7 @@ class LiveAllocation:
                 raise TimeoutError("决策已跨过当前五分钟窗口")
             audit.update(answer.model_dump())
         except (httpx.HTTPError, ValueError, KeyError, TypeError, TimeoutError) as exc:
-            audit.update(stance="UNAVAILABLE", reason="模型决策未按时通过校验，本轮暂停加仓。", error=type(exc).__name__)
+            audit.update(stance="UNAVAILABLE", reason=unavailable(exc), error=type(exc).__name__)
         audit["answeredAt"] = self.clock().isoformat()
         selection["ai"] = audit
         if audit["stance"] == "ALLOCATE":
@@ -172,7 +185,7 @@ class LiveAllocation:
                 reason = answer.reason
                 audit.update(stance="ALLOCATE", reason=reason)
             except (httpx.HTTPError, ValueError, KeyError, TypeError, TimeoutError) as exc:
-                reason = selected.get("blocked") or "决策未按时通过校验，暂停加仓，继续执行已有减仓与风控"
+                reason = selected.get("blocked") or unavailable(exc)
                 audit.update(stance="UNAVAILABLE", reason=reason, error=type(exc).__name__)
                 selection.update(targets={}, skipped=reason)
                 self.pause_buys(book, positions)

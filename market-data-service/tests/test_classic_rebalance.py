@@ -208,3 +208,15 @@ def test_model_wait_or_invalid_output_cancels_outstanding_buys_and_preserves_ris
     assert not any(e["side"] == "BUY" for e in book["pending"])
     assert point["rebalance"]["legs"][B]["target"] == 0
     assert point["rebalance"]["legs"][A]["riskReason"]
+
+
+def test_model_can_explain_option_without_relaxing_allowed_actions():
+    from pydantic import ValidationError
+    from finscope_market_data.paper.live_allocation import OptionDecision, unavailable
+    assert OptionDecision(option="HOLD",model="test",reason="风险"*300).option == "HOLD"
+    try:
+        OptionDecision(option="BUY",model="test",reason="风险"*300)
+    except ValidationError as exc:
+        assert "option" in unavailable(exc)
+    else:
+        raise AssertionError("unknown investment option")
