@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { api } from '../../shared/api/client';
 import { TerminalSeries } from './TerminalSeries';
 import './AlphaResearch.css';
+import { AlphaPair, type Pair } from './AlphaPair';
 
 type Order = {
   name: string;
@@ -57,6 +58,9 @@ type Report = {
   dates: string[];
   active?: string[];
   baseline: (Study & { coverage: Record<string, number[]> }) | null;
+  revised?: Report['baseline'];
+  quality?: Study;
+  pair?: Pair;
   daily: Daily | null;
   accounts: Account[];
 };
@@ -65,6 +69,8 @@ const points = (v: number) => percent(v).slice(0, -1);
 const tint = (v: number) => (v > 0 ? 'positive' : v < 0 ? 'negative' : '');
 const cash = (v: number) => v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const notes: Record<string, string> = {
+  quality:
+    '利润同比超过 10%，营收同比、ROE 为正，PE TTM 在 0 至 30 倍之间。按利润增速（上限 100%）除以市盈率排序。持满 20 个交易日或亏损达 8% 次日开盘退出，期内不因名次波动换股。只使用前一交易日收盘已披露的财报与估值。',
   catch:
     '前一日行业 5 日涨幅位于前 20%，跑赢沪深 300，上涨股票至少六成且行业放量。从强行业中选涨幅落后、昨日放量上涨的股票。持有满 3 日后行业转弱、持满 10 日或收盘亏损达 6% 时，次日开盘卖出。',
   lead: '与补涨方案使用同一行业筛选和退出条件，行业内优先选 5 日涨幅最高的股票。',
@@ -75,6 +81,8 @@ const pead =
   '首次披露净利润同比增长、ROE 为正。下个交易日跳空强于行业和指数，前三根 5 分钟线完整且第 15 分钟高于开盘，按下一根开盘撮合。持有期满或收盘亏损达 6% 时次日退出。利润增长只是代理指标，缺少分析师预期。';
 
 export function AlphaResearch() {
+  const [paired, setPaired] = useState(() => new URLSearchParams(window.location.search).has('a03Pair'));
+  const [updated, useUpdated] = useState(true);
   const [day, date] = useState('');
   const [sample, change] = useState('检验');
   const [cap, capital] = useState(10000);
@@ -103,15 +111,17 @@ export function AlphaResearch() {
       });
     return () => ctrl.abort();
   }, [day, tick]);
-  const { baseline, daily } = data ?? {};
+  const { daily } = data ?? {};
+  const baseline = (updated ? data?.revised : null) ?? data?.baseline;
   const forward = sample === '前向模拟';
   const rows = [
     ...(daily?.results[sample] ?? []).filter((r) => r.key === 'ai' || forward),
     ...(baseline?.results[sample] ?? []),
+    ...(data?.quality?.results[sample] ?? []).filter((r) => r.key === 'quality'),
   ].filter((r) => r.capital === (forward ? 10000 : cap));
   const row = rows.find((r) => r.key === selected) ?? rows[0];
   const ai = row?.key === 'ai';
-  const study = ai || forward ? daily : baseline;
+  const study = row?.key === 'quality' ? data?.quality : ai || forward ? daily : baseline;
   const control = study?.results[sample]?.find((r) => r.key === 'hold' && r.capital === row?.capital);
   const gates = study?.gates[row?.key];
   const days = row?.curve.map((p) => p.day) ?? [];
@@ -125,313 +135,355 @@ export function AlphaResearch() {
       <header className="ds-controls">
         <strong>每日 AI 策略</strong>
         <span>北京时间 08 点研发 · 09:35 模拟撮合 · 21 点日终估值</span>
-        <select
-          aria-label="提案日期"
-          value={day}
-          onChange={(e) => {
-            date(e.target.value);
-            pick('ai');
-            change('检验');
-            reset();
-          }}
-        >
-          <option value="">最新提案</option>
-          {data?.dates.map((d) => (
-            <option key={d} value={d}>
-              {d}
-              {data.active?.includes(d) ? ' · 模拟中' : ''}
-            </option>
-          ))}
-        </select>
-        <span>
-          {data?.status.date} {data?.status.state ?? '等待本机任务'}
-        </span>
+        {!paired && (
+          <>
+            <select
+              aria-label="提案日期"
+              value={day}
+              onChange={(e) => {
+                date(e.target.value);
+                pick('ai');
+                change('检验');
+                reset();
+              }}
+            >
+              <option value="">最新提案</option>
+              {data?.dates.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                  {data.active?.includes(d) ? ' · 模拟中' : ''}
+                </option>
+              ))}
+            </select>
+            <span>
+              {data?.status.date} {data?.status.state ?? '等待本机任务'}
+            </span>
+          </>
+        )}
         <button onClick={() => refresh(tick + 1)}>刷新</button>
       </header>
-      {error && <p role="alert">{error}</p>}
       <nav>
-        {['开发', '检验', '前向模拟'].map((s) => (
-          <button
-            key={s}
-            aria-pressed={sample === s}
-            onClick={() => {
-              change(s);
-              reset();
-            }}
-          >
-            {s === '前向模拟' ? s : s + '期回测'}
-          </button>
-        ))}
-        <span />
-        {(forward ? [10000] : [10000, 100000]).map((c) => (
-          <button
-            key={c}
-            aria-pressed={forward || cap === c}
-            onClick={() => {
-              capital(c);
-              reset();
-            }}
-          >
-            {c / 10000} 万元
-          </button>
-        ))}
+        <button aria-pressed={!paired} onClick={() => setPaired(false)}>
+          策略筛选与回测
+        </button>
+        <button aria-pressed={paired} onClick={() => setPaired(true)}>
+          A03 · AI 与固定规则模拟
+        </button>
       </nav>
-      {forward && daily?.enabled && (
-        <article>
-          <header>
-            <strong>{selected === 'hold' ? '被动持有' : daily.spec.title} · 开盘模拟</strong>
-            <span>
-              开通 {daily.enabled} · 漏跑 {daily.missed?.length ?? 0} 天
-            </span>
-          </header>
-          {!!daily.missed?.length && <p>未补单日期 {daily.missed.join('、')}</p>}
-          {plan && opening ? (
-            <>
-              <p>
-                {plan.day} · 定单 {plan.stamp.slice(0, 16).replace('T', ' ')} ·{' '}
-                {plan.matched ? '已撮合 ' + plan.matched.slice(11, 19) : '未撮合'} · 现金 ¥{' '}
-                {cash(opening.book.cash)}
-              </p>
-              {opening.orders.map((o) => (
-                <p key={o.code}>
-                  {o.side === 'BUY' ? '买入' : '卖出'} {o.name} · {o.sector} · {o.note} ·{' '}
-                  {o.quantity ? o.quantity + ' 股 × ' + o.price : (o.reason ?? '等待开盘')}
-                </p>
-              ))}
-              {!opening.orders.length && <p>无需调整仓位</p>}
-              <footer>
-                当前持仓{' '}
-                {Object.entries(opening.book.positions)
-                  .map(([code, p]) => code + ' ' + p.lots.reduce((n, l) => n + l[1], 0) + ' 股')
-                  .join(' / ') || '空仓'}
-              </footer>
-            </>
-          ) : (
-            <p>等待生成盘前计划</p>
-          )}
-        </article>
-      )}
-      {!row ? (
-        <p>
-          {!data
-            ? '读取研究记录…'
-            : forward
-              ? daily?.enabled
-                ? '已入选，等待下一交易日收盘。'
-                : '所选提案尚未进入模拟，检验期列出了原因。'
-              : '尚无回测，请查看上方任务状态。'}
-        </p>
-      ) : (
+      {paired && <AlphaPair pair={data?.pair} />}
+      {error && <p role="alert">{error}</p>}
+      {!paired && (
         <>
-          <article>
-            <header>
-              <strong>{row.label}</strong>
-              <span>
-                {days[0]} — {days[days.length - 1]} · {days.length} 个交易日 ·{' '}
-                {forward ? '前向模拟 · 收盘估值' : '历史回测'} · 沪深 300
-              </span>
-            </header>
-            <div className="al-kpi">
-              {[
-                ['扣费收益', percent(row.net), tint(row.net)],
-                ['沪深 300', percent(row.net - row.excess)],
-                ['超额 / 百分点', points(row.excess), tint(row.excess)],
-                ['最大回撤', percent(-row.dd)],
-                ['佣金与税 / 元', cash(row.fees)],
-                ['成交 / 持仓', row.fills + ' 笔 / ' + row.open + ' 只'],
-              ].map(([k, v, c]) => (
-                <div key={k}>
-                  {k}
-                  <b className={c}>{v}</b>
-                </div>
-              ))}
-            </div>
-          </article>
-          <div className="al-grid">
-            <article>
-              <TerminalSeries
-                title="累计收益"
-                labels={days}
-                selected={cursor < 0 ? days.length - 1 : cursor}
-                onPick={setCursor}
-                format={percent}
-                baseline={0}
-                height={222}
-                lines={[
-                  { name: '所选策略', color: '#52adff', values: row.curve.map((p) => p.net) },
-                  { name: '沪深 300', color: '#99acbf', dashed: true, values: row.curve.map((p) => p.index) },
-                  ...(control && row.key !== 'hold'
-                    ? [{ name: '同期被动持有', color: '#ba91f9', values: control.curve.map((p) => p.net) }]
-                    : []),
-                ]}
-              />
-              <TerminalSeries
-                title="股票仓位"
-                labels={days}
-                selected={cursor < 0 ? days.length - 1 : cursor}
-                onPick={setCursor}
-                format={(v) => (100 * v).toFixed(1) + '%'}
-                baseline={0}
-                columns
-                height={96}
-                lines={[{ name: '日终仓位', color: '#55bed2', values: row.curve.map((p) => p.weight) }]}
-              />
-            </article>
+          <nav>
+            {['开发', '检验', '前向模拟'].map((s) => (
+              <button
+                key={s}
+                aria-pressed={sample === s}
+                onClick={() => {
+                  change(s);
+                  reset();
+                }}
+              >
+                {s === '前向模拟' ? s : s + '期回测'}
+              </button>
+            ))}
+            <span />
+            {(forward ? [10000] : [10000, 100000]).map((c) => (
+              <button
+                key={c}
+                aria-pressed={forward || cap === c}
+                onClick={() => {
+                  capital(c);
+                  reset();
+                }}
+              >
+                {c / 10000} 万元
+              </button>
+            ))}
+          </nav>
+          {!forward && data?.revised && (
             <article>
               <header>
-                <strong>策略与对照</strong>
-                <span>超额为百分点 · 点击切换</span>
+                <strong>A02 财报开盘数据</strong>
+                <button onClick={() => useUpdated(!updated)}>
+                  {updated ? '补数版 · 切换到原始版' : '原始版 · 切换到补数版'}
+                </button>
               </header>
-              <div className="al-scroll">
+              <p>
+                完整研究区间共 {Object.values(data.baseline?.coverage ?? {}).reduce((n, v) => n + v[1], 0)}{' '}
+                个跳空事件，原始版核对{' '}
+                {Object.values(data.baseline?.coverage ?? {}).reduce((n, v) => n + v[2], 0)}{' '}
+                个开盘窗口。补数版核对 {Object.values(data.revised.coverage).reduce((n, v) => n + v[2], 0)}{' '}
+                个。按相同规则重跑，切换可比较收益。
+              </p>
+            </article>
+          )}
+          {forward && daily?.enabled && (
+            <article>
+              <header>
+                <strong>{selected === 'hold' ? '被动持有' : daily.spec.title} · 开盘模拟</strong>
+                <span>
+                  开通 {daily.enabled} · 漏跑 {daily.missed?.length ?? 0} 天
+                </span>
+              </header>
+              {!!daily.missed?.length && <p>未补单日期 {daily.missed.join('、')}</p>}
+              {plan && opening ? (
+                <>
+                  <p>
+                    {plan.day} · 定单 {plan.stamp.slice(0, 16).replace('T', ' ')} ·{' '}
+                    {plan.matched ? '已撮合 ' + plan.matched.slice(11, 19) : '未撮合'} · 现金 ¥{' '}
+                    {cash(opening.book.cash)}
+                  </p>
+                  {opening.orders.map((o) => (
+                    <p key={o.code}>
+                      {o.side === 'BUY' ? '买入' : '卖出'} {o.name} · {o.sector} · {o.note} ·{' '}
+                      {o.quantity ? o.quantity + ' 股 × ' + o.price : (o.reason ?? '等待开盘')}
+                    </p>
+                  ))}
+                  {!opening.orders.length && <p>无需调整仓位</p>}
+                  <footer>
+                    当前持仓{' '}
+                    {Object.entries(opening.book.positions)
+                      .map(([code, p]) => code + ' ' + p.lots.reduce((n, l) => n + l[1], 0) + ' 股')
+                      .join(' / ') || '空仓'}
+                  </footer>
+                </>
+              ) : (
+                <p>等待生成盘前计划</p>
+              )}
+            </article>
+          )}
+          {!row ? (
+            <p>
+              {!data
+                ? '读取研究记录…'
+                : forward
+                  ? daily?.enabled
+                    ? '已入选，等待下一交易日收盘。'
+                    : '所选提案尚未进入模拟，检验期列出了原因。'
+                  : '尚无回测，请查看上方任务状态。'}
+            </p>
+          ) : (
+            <>
+              <article>
+                <header>
+                  <strong>{row.label}</strong>
+                  <span>
+                    {days[0]} — {days[days.length - 1]} · {days.length} 个交易日 ·{' '}
+                    {forward ? '前向模拟 · 收盘估值' : '历史回测'} · 沪深 300
+                  </span>
+                </header>
+                <div className="al-kpi">
+                  {[
+                    ['扣费收益', percent(row.net), tint(row.net)],
+                    ['沪深 300', percent(row.net - row.excess)],
+                    ['超额 / 百分点', points(row.excess), tint(row.excess)],
+                    ['最大回撤', percent(-row.dd)],
+                    ['佣金与税 / 元', cash(row.fees)],
+                    ['成交 / 持仓', row.fills + ' 笔 / ' + row.open + ' 只'],
+                  ].map(([k, v, c]) => (
+                    <div key={k}>
+                      {k}
+                      <b className={c}>{v}</b>
+                    </div>
+                  ))}
+                </div>
+              </article>
+              <div className="al-grid">
+                <article>
+                  <TerminalSeries
+                    title="累计收益"
+                    labels={days}
+                    selected={cursor < 0 ? days.length - 1 : cursor}
+                    onPick={setCursor}
+                    format={percent}
+                    baseline={0}
+                    height={222}
+                    lines={[
+                      { name: '所选策略', color: '#52adff', values: row.curve.map((p) => p.net) },
+                      {
+                        name: '沪深 300',
+                        color: '#99acbf',
+                        dashed: true,
+                        values: row.curve.map((p) => p.index),
+                      },
+                      ...(control && row.key !== 'hold'
+                        ? [{ name: '同期被动持有', color: '#ba91f9', values: control.curve.map((p) => p.net) }]
+                        : []),
+                    ]}
+                  />
+                  <TerminalSeries
+                    title="股票仓位"
+                    labels={days}
+                    selected={cursor < 0 ? days.length - 1 : cursor}
+                    onPick={setCursor}
+                    format={(v) => (100 * v).toFixed(1) + '%'}
+                    baseline={0}
+                    columns
+                    height={96}
+                    lines={[{ name: '日终仓位', color: '#55bed2', values: row.curve.map((p) => p.weight) }]}
+                  />
+                </article>
+                <article>
+                  <header>
+                    <strong>策略与对照</strong>
+                    <span>超额为百分点 · 点击切换</span>
+                  </header>
+                  <div className="al-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>策略 / 区间</th>
+                          <th>扣费</th>
+                          <th>超额</th>
+                          <th>回撤</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((r) => (
+                          <tr
+                            key={r.key}
+                            data-chosen={r === row}
+                            onClick={() => {
+                              pick(r.key);
+                              reset();
+                            }}
+                          >
+                            <td>
+                              <button aria-pressed={r === row}>{r.label}</button>
+                              {r.curve[0].day !== days[0] ||
+                              r.curve[r.curve.length - 1]?.day !== days[days.length - 1] ? (
+                                <small>
+                                  {r.curve[0].day} — {r.curve[r.curve.length - 1]?.day}
+                                </small>
+                              ) : null}
+                            </td>
+                            <td className={tint(r.net)}>{percent(r.net)}</td>
+                            <td className={tint(r.excess)}>{points(r.excess)}</td>
+                            <td>{percent(-r.dd)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <footer>
+                    <b>{gates ? (gates.length ? '暂缓模拟' : '通过检验') : '研究对照 · 不单独启动模拟'}</b>
+                    {gates?.map((s) => (
+                      <small key={s}>{s}</small>
+                    ))}
+                  </footer>
+                </article>
+              </div>
+              <article>
+                <header>
+                  <strong>{ai ? 'Codex 提案 · ' + daily?.date : '策略规则'}</strong>
+                  <span>{row.stale} 个持仓日沿用旧估值</span>
+                </header>
+                <p>{ai ? daily?.spec.rationale : (notes[row.key] ?? pead)}</p>
+                {ai && <code>{daily?.spec.formula}</code>}
+                {!ai && !notes[row.key] && (
+                  <footer>
+                    本区间 {sum(1)} 个跳空事件 → {sum(2)} 个开盘窗口可核对 → {sum(3)}{' '}
+                    个确认。缺失样本可能改变结论。
+                  </footer>
+                )}
+                <details>
+                  <summary>选股范围、交易成本与入选规则</summary>
+                  <p>
+                    沪深历史行业成分，连续 21 日行情，前 20 日平均成交额至少 2,000 万元，行业至少 5 只。最多 3
+                    只，各行业 1 只，每只预算 1/3。T+1、整手、单边佣金 0.03% 最低 5 元，卖出印花税
+                    0.05%，计入滑点。日线用复权开盘价近似成交，财报策略的分钟量按金额估算。期末持仓按收盘估值，未强制卖出。指数自区间前收起算。
+                  </p>
+                  <p>
+                    两档检验均需盈利、跑赢指数和被动对照、回撤不超 10%、估值完整、至少 3 个入场日和 5
+                    次完整交易。补涨另需跑赢领涨和行业抽样。重复使用的历史区间只用于筛选。每日新提案通过后，从后续交易日开始独立记账，最多两套，各
+                    1 万元。盘前冻结委托，09:35 至 09:40 前按首根 5
+                    分钟线开盘价加滑点撮合，日终估值。模拟另设账户回撤达 10%
+                    后停止买入并尝试退出。休眠漏跑不补单。此处独立记账，与原模拟账户分开。
+                  </p>
+                </details>
+              </article>
+              <article>
+                <header>
+                  <strong>买卖与风控</strong>
+                  <span>{row.orders.length} 条委托 · 按交易时间倒序</span>
+                </header>
+                <div className="al-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        {['时间', '证券', '行业', '操作', '股数', '价格', '税费 / 元', '决策原因'].map((h) => (
+                          <th key={h}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {row.orders
+                        .slice()
+                        .reverse()
+                        .map((e, i) => (
+                          <tr key={i}>
+                            <td>{e.available.replace('T', ' ')}</td>
+                            <td>
+                              {e.name} {e.code}
+                            </td>
+                            <td>{e.sector}</td>
+                            <td>{e.side === 'BUY' ? '买入' : '卖出'}</td>
+                            <td>{e.quantity ?? '未成交'}</td>
+                            <td>{e.price ?? '—'}</td>
+                            <td>{e.fee ?? '—'}</td>
+                            <td>{e.reason ?? e.note}</td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+                {!row.orders.length && <p>该区间无委托</p>}
+              </article>
+            </>
+          )}
+        </>
+      )}
+      <div className="al-grid">
+        {!paired &&
+          data?.accounts.map((a) => (
+            <article key={a.id}>
+              <header>
+                <strong>盘中账户 #{a.id}</strong>
+                <span>{a.at.slice(0, 16).replace('T', ' ')}</span>
+              </header>
+              <p>
+                累计 {percent(a.net)} · 原股票池等权 {percent(a.pool)} · {a.fills} 笔成交 · 费用 ¥{' '}
+                {cash(a.fees)}
+                ，占本金 {((100 * a.fees) / a.capital).toFixed(2)}%。保持原成交不变，简单加回费用后{' '}
+                {percent(a.net + a.fees / a.capital)}。
+              </p>
+              <details>
+                <summary>
+                  池内涨幅与成交覆盖 · {a.stocks.filter((s) => s.min > a.capital).length} 只期初一手超本金
+                </summary>
                 <table>
-                  <thead>
-                    <tr>
-                      <th>策略 / 区间</th>
-                      <th>扣费</th>
-                      <th>超额</th>
-                      <th>回撤</th>
-                    </tr>
-                  </thead>
                   <tbody>
-                    {rows.map((r) => (
-                      <tr
-                        key={r.key}
-                        data-chosen={r === row}
-                        onClick={() => {
-                          pick(r.key);
-                          reset();
-                        }}
-                      >
+                    {a.stocks.map((s) => (
+                      <tr key={s.code}>
+                        <td>{s.code}</td>
+                        <td>{percent(s.net)}</td>
+                        <td>期初一手约 ¥ {cash(s.min)}</td>
                         <td>
-                          <button aria-pressed={r === row}>{r.label}</button>
-                          {r.curve[0].day !== days[0] ||
-                          r.curve[r.curve.length - 1]?.day !== days[days.length - 1] ? (
-                            <small>
-                              {r.curve[0].day} — {r.curve[r.curve.length - 1]?.day}
+                          {s.held ? '曾成交' : '未成交'}
+                          {s.rejected?.map((r) => (
+                            <small key={r} style={{ whiteSpace: 'normal' }}>
+                              {r}
                             </small>
-                          ) : null}
+                          ))}
                         </td>
-                        <td className={tint(r.net)}>{percent(r.net)}</td>
-                        <td className={tint(r.excess)}>{points(r.excess)}</td>
-                        <td>{percent(-r.dd)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              </div>
-              <footer>
-                <b>{gates ? (gates.length ? '暂缓模拟' : '通过检验') : '研究对照 · 不单独启动模拟'}</b>
-                {gates?.map((s) => (
-                  <small key={s}>{s}</small>
-                ))}
-              </footer>
+              </details>
             </article>
-          </div>
-          <article>
-            <header>
-              <strong>{ai ? 'Codex 提案 · ' + daily?.date : '策略规则'}</strong>
-              <span>{row.stale} 个持仓日沿用旧估值</span>
-            </header>
-            <p>{ai ? daily?.spec.rationale : (notes[row.key] ?? pead)}</p>
-            {ai && <code>{daily?.spec.formula}</code>}
-            {!ai && !notes[row.key] && (
-              <footer>
-                本区间 {sum(1)} 个跳空事件 → {sum(2)} 个开盘窗口可核对 → {sum(3)} 个确认。缺失样本可能改变结论。
-              </footer>
-            )}
-            <details>
-              <summary>选股范围、交易成本与入选规则</summary>
-              <p>
-                沪深历史行业成分，连续 21 日行情，前 20 日平均成交额至少 2,000 万元，行业至少 5 只。最多 3
-                只，各行业 1 只，每只预算 1/3。T+1、整手、单边佣金 0.03% 最低 5 元，卖出印花税
-                0.05%，计入滑点。日线用复权开盘价近似成交，财报策略的分钟量按金额估算。期末持仓按收盘估值，未强制卖出。指数自区间前收起算。
-              </p>
-              <p>
-                两档检验均需盈利、跑赢指数和被动对照、回撤不超 10%、估值完整、至少 3 个入场日和 5
-                次完整交易。补涨另需跑赢领涨和行业抽样。重复使用的历史区间只用于筛选。每日新提案通过后，从后续交易日开始独立记账，最多两套，各
-                1 万元。盘前冻结委托，09:35 至 09:40 前按首根 5
-                分钟线开盘价加滑点撮合，日终估值。模拟另设账户回撤达 10%
-                后停止买入并尝试退出。休眠漏跑不补单。此处独立记账，与原模拟账户分开。
-              </p>
-            </details>
-          </article>
-          <article>
-            <header>
-              <strong>买卖与风控</strong>
-              <span>{row.orders.length} 条委托 · 按交易时间倒序</span>
-            </header>
-            <div className="al-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    {['时间', '证券', '行业', '操作', '股数', '价格', '税费 / 元', '决策原因'].map((h) => (
-                      <th key={h}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {row.orders
-                    .slice()
-                    .reverse()
-                    .map((e, i) => (
-                      <tr key={i}>
-                        <td>{e.available.replace('T', ' ')}</td>
-                        <td>
-                          {e.name} {e.code}
-                        </td>
-                        <td>{e.sector}</td>
-                        <td>{e.side === 'BUY' ? '买入' : '卖出'}</td>
-                        <td>{e.quantity ?? '未成交'}</td>
-                        <td>{e.price ?? '—'}</td>
-                        <td>{e.fee ?? '—'}</td>
-                        <td>{e.reason ?? e.note}</td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-            {!row.orders.length && <p>该区间无委托</p>}
-          </article>
-        </>
-      )}
-      <div className="al-grid">
-        {data?.accounts.map((a) => (
-          <article key={a.id}>
-            <header>
-              <strong>盘中账户 #{a.id}</strong>
-              <span>{a.at.slice(0, 16).replace('T', ' ')}</span>
-            </header>
-            <p>
-              累计 {percent(a.net)} · 原股票池等权 {percent(a.pool)} · {a.fills} 笔成交 · 费用 ¥ {cash(a.fees)}
-              ，占本金 {((100 * a.fees) / a.capital).toFixed(2)}%。保持原成交不变，简单加回费用后{' '}
-              {percent(a.net + a.fees / a.capital)}。
-            </p>
-            <details>
-              <summary>
-                池内涨幅与成交覆盖 · {a.stocks.filter((s) => s.min > a.capital).length} 只期初一手超本金
-              </summary>
-              <table>
-                <tbody>
-                  {a.stocks.map((s) => (
-                    <tr key={s.code}>
-                      <td>{s.code}</td>
-                      <td>{percent(s.net)}</td>
-                      <td>期初一手约 ¥ {cash(s.min)}</td>
-                      <td>
-                        {s.held ? '曾成交' : '未成交'}
-                        {s.rejected?.map((r) => (
-                          <small key={r} style={{ whiteSpace: 'normal' }}>
-                            {r}
-                          </small>
-                        ))}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </details>
-          </article>
-        ))}
+          ))}
       </div>
     </section>
   );
