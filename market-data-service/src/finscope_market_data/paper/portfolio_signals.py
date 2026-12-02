@@ -34,9 +34,9 @@ def entries(spec, rules, timelines, end):
     return {v: classic_universe.as_of(timelines[rules[v].recipe.base], end) for v in spec.budgets()}
 
 
-def produce(lab, version, rule, entry, history, state, at, clock):
+def produce(lab, version, rule, entry, history, state, at, clock, *, historical=False):
     recipe = rule.recipe
-    ai = recipe.family in RESEARCH_FAMILIES
+    ai = recipe.family in RESEARCH_FAMILIES and not historical
     memory = state.setdefault("memberMemory", {}).setdefault(version, {})
     holdings = deepcopy(state["book"]["positions"])
     marks = state["marks"]
@@ -105,7 +105,7 @@ def produce(lab, version, rule, entry, history, state, at, clock):
 
 async def refresh(lab, spec, rules, entries_by_version, histories, state, at, clock):
     state.setdefault("initialCapital", spec.policy.capital)
-    state["memberCapitalContext"] = spec.capitalPolicy is not None
+    state["memberCapitalContext"] = spec.capitalPolicy is not None or spec.historyMode == "RULES"
     memory = state.setdefault("memberMemory", {})
     selecting = any(selection_clock(rules[v].recipe.family, rules[v].recipe.rebalance, at.strftime("%H:%M"))
                     or rules[v].recipe.family in RESEARCH_FAMILIES and at.strftime("%H:%M") in alpha.CLOCKS
@@ -124,10 +124,15 @@ async def refresh(lab, spec, rules, entries_by_version, histories, state, at, cl
             log.exception("组合成员版本 %s 信号计算失败", v)
             memory.setdefault(v, {})["intent"] = dict(at=at.isoformat(), expires=at.isoformat(), targets=None,
                                                        reason="本次策略信号计算失败")
-        intent = memory.get(v, {}).get("intent")
-        if intent and intent["targets"] is not None and at.isoformat() < intent["expires"]:
-            state.setdefault("signalTimes", {})[v] = intent["at"]
-            state["signals"][v] = {c: w for c, w in intent["targets"].items()
-                                    if (intent.get("expiries", {}).get(c) or intent["expires"]) > at.isoformat()}
-        else:
-            state["signals"].pop(v, None)
+        publish(state, v, at)
+
+
+def publish(state, v, at):
+    memory = state["memberMemory"]
+    intent = memory.get(v, {}).get("intent")
+    if intent and intent["targets"] is not None and at.isoformat() < intent["expires"]:
+        state.setdefault("signalTimes", {})[v] = intent["at"]
+        state["signals"][v] = {c: w for c, w in intent["targets"].items()
+                                if (intent.get("expiries", {}).get(c) or intent["expires"]) > at.isoformat()}
+    else:
+        state["signals"].pop(v, None)

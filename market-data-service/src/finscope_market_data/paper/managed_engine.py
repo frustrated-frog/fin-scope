@@ -3,6 +3,7 @@
 from collections import defaultdict
 from datetime import datetime
 from math import floor
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -25,6 +26,7 @@ class PortfolioSpec(BaseModel):
         extra="forbid", allow_inf_nan=False, str_strip_whitespace=True
     )
     name: str = Field(min_length=1, max_length=64)
+    historyMode: Literal["FROZEN", "RULES"] = "FROZEN"
     policy: StudyQuery
     execution: Algorithm = "Immediate"
     slots: int = Field(default=6, ge=1, le=48)

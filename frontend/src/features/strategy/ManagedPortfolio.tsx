@@ -44,6 +44,7 @@ type Policy = {
   participation: number;
 };
 type Spec = {
+  historyMode?: "RULES" | "FROZEN";
   name: string;
   policy: Policy;
   capitalPolicy?: CapitalPolicy;
@@ -103,6 +104,7 @@ type Run = {
 type Detail = {
   id: number;
   spec: Spec;
+  replayStatus?: string | null;
   history: Run | null;
   account: Run | null;
   stockNames: Record<string, string>;
@@ -135,6 +137,7 @@ function DefinitionForm({
       name: String(form.get('name')).trim(),
       policy,
       ...parsePolicies(form, policy),
+      historyMode: form.get("historyMode") === "RULES" ? "RULES" : "FROZEN",
       execution: algorithm,
       slots: Number(form.get('slots')),
       continuous,
@@ -148,6 +151,13 @@ function DefinitionForm({
       <label>
         组合名称
         <input name="name" required maxLength={64} pattern=".*\S.*" placeholder="给当前配置命名" />
+      </label>
+      <label>
+        历史信号来源
+        <select name="historyMode">
+          <option value="FROZEN">冻结信号回放 · 归档目标</option>
+          <option value="RULES">全流程回测 · 按子账本重算规则</option>
+        </select>
       </label>
       <label>
         执行算法
@@ -424,6 +434,7 @@ export function ManagedPortfolio({
     [reload, refresh] = useState(0);
   const pending = useRef(false);
   const current = detail?.id === id ? detail : undefined;
+  const replaying = current?.replayStatus === 'RUNNING';
   const running = current?.account?.lifecycle === 'RUNNING';
   useEffect(() => {
     const ac = new AbortController();
@@ -464,12 +475,12 @@ export function ManagedPortfolio({
       }
     }
     void read();
-    const timer = running ? window.setInterval(read, 30000) : undefined;
+    const timer = running || replaying ? window.setInterval(read, replaying ? 2500 : 30000) : undefined;
     return () => {
       ac.abort();
       window.clearInterval(timer);
     };
-  }, [id, reload, running]);
+  }, [id, reload, running, replaying]);
   async function act(operation: Spec | Operation) {
     if (pending.current) {
       return;
@@ -568,10 +579,10 @@ export function ManagedPortfolio({
                       ? '模拟已暂停'
                       : current.history
                         ? '已完成回测'
-                        : '待回测'}
+                        : replaying ? '正在按历史行情重算成员策略…' : current.replayStatus || '待回测'}
                 </small>
                 {(!current.history || !current.history.snapshot.capitalLedger) && (
-                  <button disabled={!!busy} onClick={() => act('BACKTEST')}>
+                  <button disabled={!!busy || replaying} onClick={() => act('BACKTEST')}>
                     {current.history ? '补算历史资本账本' : '运行历史回测'}
                   </button>
                 )}
@@ -604,6 +615,11 @@ export function ManagedPortfolio({
           )}
           {spec && q && !showingPreview && (
             <div className="pf-run-spec">
+              <div>
+                <small>历史信号来源</small>
+                <b>{spec.historyMode === 'RULES' ? '按成员资金和持仓重算规则' : '沿用归档选股及退出信号'}</b>
+                <span>AI 成员历史使用规则或归档目标，持续模拟调用模型。</span>
+              </div>
               <div>
                 <small>策略预算</small>
                 {Object.entries(
@@ -682,7 +698,7 @@ export function ManagedPortfolio({
           >
             持续模拟
           </button>
-          <small>{selectedMode === 'account' ? current.account?.status : '冻结行情 · 扣费后'}</small>
+          <small>{selectedMode === 'account' ? current.account?.status : spec?.historyMode === 'RULES' ? '全流程规则回测 · AI 成员使用规则 · 扣费后' : '冻结信号回放 · 归档目标 · 扣费后' }</small>
         </nav>
       )}
       {run && current && !showingPreview && (

@@ -2,6 +2,8 @@
 
 import asyncio
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from datetime import date, datetime, timedelta
 from typing import Literal
 
@@ -12,10 +14,10 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
-from .managed_engine import queue_exits
+from .analysis import frames
 from . import classic_universe, desk_replay, portfolio_evaluation as ev, portfolio_signals, portfolio_orders
 from .engine import INTERVAL, SHANGHAI, money
-from .managed_engine import PortfolioSpec, advance, initial, make_plan
+from .managed_engine import PortfolioSpec, advance, initial, make_plan, queue_exits
 from .managed_decision import decide
 from . import strategy_ledger as sleeves, capital_attribution
 from . import portfolio_factor_model as factors
@@ -150,6 +152,41 @@ def historic_signals(source):
     return changes
 
 
+def rule_inputs(lab, sources):
+    streams = {}
+    with lab.db() as db:
+        rules = {str(s["version"]): lab.spec(db, s["version"]).rule for s in sources}
+    panels = {}
+    for s in sources:
+        v = str(s["version"])
+        if not rules[v].recipe or not rules[v].code:
+            raise ValueError(f"策略 #{v} 缺少可执行的归档规则")
+        panel = {}
+        for digest in s["history"]["classicSnapshots"]:
+            if digest not in panels:
+                panels[digest] = lab.jobs.read_panel(digest, daily_window=True)
+            panel.update(panels[digest])
+        streams[v] = (rules[v], s["history"]["universeTimeline"], frames(panel))
+    return streams
+
+
+def rerun_members(lab, streams, state, at):
+    for v, (rule, timeline, stream) in streams.items():
+        for when, panel in stream:
+            if when >= at:
+                break
+        else:
+            raise ValueError(f"策略 #{v} 缺少 {at} 的归档行情")
+        if when != at:
+            raise ValueError(f"策略 #{v} 在 {at} 的行情时点不一致")
+        entry = classic_universe.as_of(timeline, at)
+        codes = set((entry or {}).get("codes", [])) | set(state["book"]["positions"])
+        history = {c: panel[c] for c in codes if c in panel}
+        portfolio_signals.produce(lab, v, rule, entry, history, state, at, lambda: at, historical=True)
+        portfolio_signals.publish(state, v, at)
+    queue_exits(state, at.isoformat())
+
+
 def replay(lab, spec):
     sources = [desk_replay.load(lab, int(v)) for v in spec.budgets()]
     common = set.intersection(*(set(s["frames"]) for s in sources))
@@ -159,7 +196,9 @@ def replay(lab, spec):
     closes, actions, volumes = ev.sessions(sources, codes)
     state, curve, trades = initial(spec), [], []
     journal = {}
-    changes = {str(s["version"]): historic_signals(s) for s in sources}
+    streams = rule_inputs(lab, sources) if spec.historyMode == "RULES" else None
+    state.update(initialCapital=spec.policy.capital, memberCapitalContext=True)
+    changes = {} if streams else {str(s["version"]): historic_signals(s) for s in sources}
     last_at = max(common)
     times = sorted(
         common | {at for events in changes.values() for at in events if at <= last_at}
@@ -200,12 +239,16 @@ def replay(lab, spec):
                 path=lab.path, store=getattr(lab, "index_store", None),
             )
         prior_orders = state["orders"]
-        trades.extend(advance(state, spec, at, bars, close_inputs=inputs))
+        trades.extend(advance(state, spec, at, bars, close_inputs=None if streams else inputs))
+        if streams:
+            rerun_members(lab, streams, state, datetime.fromisoformat(at))
+            if inputs:
+                state["reason"] = make_plan(state, spec, at, **inputs)
         for order in prior_orders + state["orders"]:
             journal[(order["planAt"], order["code"])] = order
         if inputs:
             curve.append(close_point(state, spec, inputs))
-    if not curve or set(state["signals"]) != set(spec.budgets()):
+    if not curve or set(state.get("signalTimes", {})) != set(spec.budgets()):
         raise ValueError("共同区间缺少完整收盘或成员策略目标")
     return dict(snapshot=snapshot(state, spec), curve=curve, trades=trades, orderJournal=list(journal.values()))
 
@@ -238,6 +281,8 @@ def list_saved(lab):
 
 def save(lab, spec, now):
     data = spec.model_dump()
+    if spec.historyMode == "FROZEN":
+        data.pop("historyMode")
     if spec.investment is None:
         data.pop("investment")
     if spec.capitalPolicy is None:
@@ -269,7 +314,36 @@ def policy(db, pid):
     return row, PortfolioSpec.model_validate_json(row["definition"])
 
 
+_replays = ThreadPoolExecutor(max_workers=1, thread_name_prefix="portfolio-replay")
+_replay_lock = Lock()
+_replay_status = {}
+
+
+def request_backtest(lab, pid):
+    with lab.db() as db:
+        row, spec = policy(db, pid)
+    if spec.historyMode != "RULES" or row["history"]:
+        return backtest(lab, pid)
+    key = (lab.path, pid)
+
+    def run():
+        try:
+            backtest(lab, pid)
+        except Exception as exc:
+            log.exception("组合 %s 规则回测失败", pid)
+            _replay_status[key] = str(exc) if isinstance(exc, ValueError) else "规则回测失败，请检查归档行情和本机策略运行环境"
+        else:
+            _replay_status.pop(key, None)
+
+    with _replay_lock:
+        if _replay_status.get(key) != "RUNNING":
+            _replay_status[key] = "RUNNING"
+            _replays.submit(run)
+    return read(lab, pid)
+
+
 def read(lab, pid):
+    replay_status = _replay_status.get((lab.path, pid))
     with lab.db() as db:
         row, spec = policy(db, pid)
         a = db.execute("SELECT * FROM portfolio_account WHERE id=?", (pid,)).fetchone()
@@ -320,6 +394,7 @@ def read(lab, pid):
         members = {str(r["id"]): r["lifecycle"] for r in db.execute(
             f"SELECT id,lifecycle FROM paper_account WHERE id IN ({slots})", ids)}
         return dict(
+            replayStatus=replay_status if not history else None,
             memberState={v: members.get(v, "UNDEPLOYED") for v in spec.budgets()},
             id=pid,
             spec=spec.model_dump(),

@@ -433,3 +433,23 @@ def test_exit_without_other_member_signal_survives_t1_and_partial_fill():
         assert fills[0]["quantity"] == 100
     assert state["owners"]["A"] == {"1":0,"2":100}
     assert not state["orders"]
+
+
+def test_rules_reselect_from_member_cash_instead_of_archived_targets(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    lab = SimpleNamespace(path=tmp_path/"book.db")
+    rules, _ = member_rules(["A","B"])
+    def streams(lab, sources):
+        return {str(s["version"]): (rules[str(s["version"])], s["history"]["universeTimeline"],
+                ((datetime.fromisoformat(t), {c:[b] for c,b in bars.items()}) for t,bars in s["frames"].items()))
+                for s in sources}
+    def select(history, book, at, equity):
+        code = "A" if equity < 50000 else "B"
+        book["strategyState"] = {"selection":dict(at=at.isoformat(), targets={code:.4})}
+    monkeypatch.setattr(portfolios.desk_replay, "load", lambda _, v: frozen(v))
+    monkeypatch.setattr(portfolios, "rule_inputs", streams)
+    monkeypatch.setattr(portfolios.portfolio_signals, "PythonStrategy",
+                        lambda *a, **kw: nullcontext(SimpleNamespace(decide=select)))
+    result = portfolios.replay(lab, spec(historyMode="RULES", capitalPolicy={"members":{"1":.3,"2":.7}}))
+    assert result["trades"]
+    assert all(set(t["sources"]) == ({"1"} if t["code"] == "A" else {"2"}) for t in result["trades"])

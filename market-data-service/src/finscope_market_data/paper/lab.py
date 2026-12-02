@@ -798,7 +798,7 @@ class PaperLab:
         def managed_action(pid: int, action: Literal["backtest", "start", "pause"]):
             try:
                 if action == "backtest":
-                    return managed_portfolio.backtest(self, pid)
+                    return managed_portfolio.request_backtest(self, pid)
                 return managed_portfolio.control(self, pid, action, stamp())
             except (ValueError, FileNotFoundError) as exc:
                 raise HTTPException(422, "缺少冻结行情文件" if isinstance(exc, FileNotFoundError) else str(exc)) from exc
