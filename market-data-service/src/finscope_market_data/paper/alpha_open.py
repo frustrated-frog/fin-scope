@@ -11,7 +11,7 @@ from .engine import execute, new_book
 ZONE = ZoneInfo("Asia/Shanghai")
 
 
-def prepare(panel, record, day, stamp):
+def prepare(panel, record, day, stamp, raw_tape=None):
     if day <= record["enabled"] or stamp >= day + "T09:30" or record.get("plan", {}).get("day") == day:
         return
     previous = record["results"].get("前向模拟", [])
@@ -44,11 +44,10 @@ def prepare(panel, record, day, stamp):
         if (key == "hold" and book["fills"]) or halt or len(sectors) >= 3:
             continue
         for c, s, _, note in candidates(panel, day, key, spec):
-            if (
-                c in positions
-                or s in sectors
-                or panel.prices[panel.days[-2]][c].close * lot(c) + 5 > equity / 3
-            ):
+            if c in positions or s in sectors:
+                continue
+            price = raw_tape.close(c, panel.days[-2]) if raw_tape else panel.prices[panel.days[-2]][c].close
+            if price is None or price * lot(c) + 5 > equity / 3:
                 continue
             orders.append(dict(side="BUY", code=c, sector=s, note=note, budget=equity / 3))
             sectors.add(s)
@@ -74,7 +73,10 @@ def plan_next(root, panel, records):
     if panel.cover[day][0] < max(30, panel.cover[end][0] * 0.8):
         raise ValueError("次日可选范围不足上日八成，等待补数")
     for record in records:
-        prepare(panel, record, day, datetime.now(ZONE).isoformat())
+        from .alpha_tape import RawTape
+
+        raw = RawTape(root, end, end) if record.get("executionMethod") == "RAW_FIRST_5M" else None
+        prepare(panel, record, day, datetime.now(ZONE).isoformat(), raw_tape=raw)
 
 
 def match(plan, bars):

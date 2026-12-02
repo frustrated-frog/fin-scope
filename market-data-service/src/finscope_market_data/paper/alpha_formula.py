@@ -17,7 +17,9 @@ OPS = {
     ast.Eq: operator.eq,
     ast.NotEq: operator.ne,
 }
-NAMES = set("r1 r5 r20 industry breadth market vol risk location".split())
+from .alpha_inputs import EXTRA
+
+NAMES = EXTRA | set("r1 r5 r20 industry breadth market vol risk location".split())
 
 
 def node(n):
@@ -67,13 +69,17 @@ def compile_score(expr):
     tree = ast.parse(expr.strip(), mode="eval").body
     if len(expr) > 500 or not any(isinstance(v, ast.Name) and v.id in NAMES for v in ast.walk(tree)):
         raise ValueError("公式缺少行情变量或过长")
+    used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in NAMES}
     formula = node(tree)
 
     def evaluate(features):
+        if any(features.get(k) is None for k in used):
+            return 0
         try:
             score = formula(features)
             return score if math.isfinite(score) else 0
         except ArithmeticError:
             return 0
 
+    evaluate.fields = used
     return evaluate

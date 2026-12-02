@@ -41,3 +41,44 @@ def test_forward_capacity_unadjusted_lots_and_no_replacement_order():
     assert r["fills"] == 1 and r["orders"][0]["quantity"] == 100 and r["orders"][0]["code"] == "000001"
     assert r["orders"][1]["action"] == "未成交" and r["issues"]["缺首根五分钟线"] == 1
     assert abs(sum(x["pnl"] for x in r["contributions"]) - r["net"] * 10000) < 0.01
+
+
+def test_formula_skips_missing_financial_fields():
+    from finscope_market_data.paper.alpha_formula import compile_score
+
+    score = compile_score("r20 / pe if pe > 0 and orderEvent else 0")
+    assert score(dict(r20=0.10, orderEvent=1, pe=None)) == 0
+    assert score(dict(r20=0.10, orderEvent=None, pe=10)) == 0
+    assert score(dict(r20=0.10, orderEvent=1, pe=10)) == 0.01
+
+
+def test_news_cutoff_revision_and_named_subject(tmp_path):
+    import sqlite3
+    from finscope_market_data.paper.alpha_catalysts import NewsArchive
+
+    path = tmp_path / "news.db"
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE news_report(id,published_at,first_seen_at,provider_code);
+            CREATE TABLE news_report_version(report_id,version,title,detected_at);
+            INSERT INTO news_report VALUES('a','2026-11-18T10:00','2026-11-18T11:00','CLS');
+            INSERT INTO news_report_version VALUES('a',1,'甲公司：中标设备项目','2026-11-18T10:00');
+            INSERT INTO news_report_version VALUES('a',2,'甲公司：未中标设备项目','2026-11-18T14:00');
+        """)
+    arc = NewsArchive(path, "2026-11-17", "2026-11-18")
+
+    def query(t):
+        return arc.window("2026-11-17", "2026-11-18T" + t, {"甲公司": "000001"})[0]
+
+    assert not query("10:30")
+    assert query("12:00")["000001"][0]["kind"] == "合同订单"
+    assert not query("14:30")
+
+
+def test_coverage_does_not_treat_missing_news_as_reassurance(tmp_path):
+    from finscope_market_data.paper.alpha_catalysts import NewsArchive
+
+    events, feeds = NewsArchive(tmp_path / "absent", "2026-10-01", "2026-11-18").window(
+        "2026-10-01", "2026-11-18", {}
+    )
+    assert not events and not feeds

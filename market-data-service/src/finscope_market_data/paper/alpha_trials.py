@@ -62,6 +62,7 @@ def opening(db, code, day, price):
 
 class Panel:
     def __init__(self, root, end=END):
+        self.root = root
         self.prices = defaultdict(dict)
         self.index = {}
         self.names = {}
@@ -82,6 +83,7 @@ class Panel:
                     d = b["trade_date"]
                     if not (
                         "2026-07-15" <= d <= end
+                        and b.get("adjustment") == "QFQ"
                         and b.get("is_complete")
                         and min(b["low"], b["open"], b["close"]) > 0
                     ):
@@ -190,14 +192,23 @@ def candidates(panel, day, key, spec):
     groups = panel.groups[day]
     ranked = []
     if key == "ai":
+        from .alpha_inputs import ResearchInputs, EXTRA
+
         evaluate = compile_score(spec["formula"])
+        extended = evaluate.fields & EXTRA
+        if extended and not hasattr(panel, "research_inputs"):
+            panel.research_inputs = ResearchInputs(panel)
         i = panel.days.index(day)
+        session_index = i
         market = panel.index[panel.days[i - 1]]["close"] / panel.index[panel.days[i - 6]]["close"] - 1
         history = [panel.prices[d] for d in panel.days[i - 21 : i]]
     for i, (mean, sector, strong, rows) in enumerate(groups):
         if key not in ("hold", "ai") and (not strong or i >= (len(groups) + 4) // 5):
             continue
         breadth = fmean(x[1] > 0 for x in rows)
+        if key == "ai" and extended:
+            sector20 = fmean(x[4] for x in rows)
+            sector1 = fmean(x[2] for x in rows)
         for c, r5, r1, vol, r20 in rows:
             if key == "catch" and not (r5 < mean and r1 > 0 and vol > 1):
                 continue
@@ -207,8 +218,19 @@ def candidates(panel, day, key, spec):
                 returns = [b.close / a.close - 1 for a, b in zip(bars, bars[1:])]
                 risk = max(0, fmean(r * r for r in returns) - fmean(returns) ** 2) ** 0.5
                 lo, hi = min(b.low for b in bars[1:]), max(b.high for b in bars[1:])
+                other = {}
+                if extended:
+                    other = panel.research_inputs.values(panel, session_index, c)
+                    other.update(
+                        sector20=sector20,
+                        excess1=r1 - sector1,
+                        market20=panel.index[panel.days[session_index - 1]]["close"]
+                        / panel.index[panel.days[session_index - 21]]["close"]
+                        - 1,
+                    )
                 score = evaluate(
                     dict(
+                        **other,
                         r1=r1,
                         r5=r5,
                         r20=r20,
@@ -233,7 +255,7 @@ def candidates(panel, day, key, spec):
         yield c, sector, panel.prices[day].get(c), note
 
 
-def replay(panel, days, key, capital, spec=None, resume=None, settlements=None):
+def replay(panel, days, key, capital, spec=None, resume=None, settlements=None, raw_tape=None):
     book = new_book(capital)
     positions = book["positions"]
     curve, orders = [], []
@@ -316,8 +338,9 @@ def replay(panel, days, key, capital, spec=None, resume=None, settlements=None):
                         break
         equity = book["cash"]
         for c, p in positions.items():
-            if c in prices:
-                p["mark"] = prices[c].close
+            mark = raw_tape.close(c, d) if raw_tape else (prices[c].close if c in prices else None)
+            if mark is not None:
+                p["mark"] = mark
             else:
                 stale += 1
             equity += p["mark"] * sum(n for _, n in p["lots"])
