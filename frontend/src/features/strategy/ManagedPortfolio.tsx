@@ -13,6 +13,7 @@ import {
   allocationMethods,
   cycles,
   objectives,
+  twoPeriodNote,
   forecasts,
   costModels,
   type CapitalPolicy,
@@ -653,6 +654,15 @@ export function ManagedPortfolio({
                       : '按目标比例调整'}{' '}
                   · 调整 {pct(q.fraction)}
                 </span>
+                {spec.investment?.objective === 'TWO_PERIOD' && <span>{twoPeriodNote}</span>}
+                {spec.investment?.forecast.views.map((v, i) => (
+                  <span key={i}>
+                    {current?.stockNames[v.asset] || '名称待补'}
+                    {v.relativeTo && ' 相对 ' + (current?.stockNames[v.relativeTo] || '名称待补')}
+                    {' · '}{pct(v.periodReturn)} · 置信度 {pct(v.confidence)} · {' '}
+                    {v.formedAt ? v.formedAt.replace('T', ' ') + ' 形成 · ' + v.effective + ' 至 ' + v.expires : '旧观点缺少日期，后续配置停用'}
+                  </span>
+                ))}
                 {spec.continuous && (
                   <span>
                     风险厌恶 {spec.riskAversion} · 换手惩罚 {spec.tradePenaltyBps} bp · 免交易偏差{' '}

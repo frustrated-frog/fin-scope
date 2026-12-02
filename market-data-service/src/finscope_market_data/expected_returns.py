@@ -1,10 +1,11 @@
 """Annual arithmetic return estimates from dated daily observations. Cash earns zero in the allocation book."""
 from contextlib import closing
+from datetime import date, datetime, time
 import sqlite3
 from typing import Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import factor_library
 from .cross_section_pricing import standard_design
@@ -20,6 +21,24 @@ class InvestmentView(BaseModel):
     relativeTo: str | None = Field(default=None, min_length=1, max_length=20)
     periodReturn: float = Field(ge=-1, le=2)
     confidence: float = Field(ge=0, le=1)
+    formedAt: str | None = None
+    effective: str | None = None
+    expires: str | None = None
+
+    @model_validator(mode="after")
+    def dates(self):
+        dates = (self.formedAt, self.effective, self.expires)
+        if all(x is None for x in dates):
+            return self
+        if not all(dates):
+            raise ValueError("请填写观点形成时间、生效日和最后有效日")
+        formed = datetime.fromisoformat(self.formedAt)
+        first, last = date.fromisoformat(self.effective), date.fromisoformat(self.expires)
+        if formed.tzinfo or formed > datetime.combine(first, time(15)) or first > last:
+            raise ValueError("观点须在生效日北京时间收盘前形成，最后有效日须在生效日或之后")
+        self.formedAt = formed.isoformat()
+        self.effective, self.expires = str(first), str(last)
+        return self
 
 
 class ForecastPolicy(BaseModel):

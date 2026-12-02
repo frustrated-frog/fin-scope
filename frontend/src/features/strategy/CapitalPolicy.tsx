@@ -11,6 +11,7 @@ export const allocationMethods = {
   CAPACITY: '流动性容量约束',
 };
 export const cycles = { WEEKLY: '每周', MONTHLY: '每月', QUARTERLY: '每季度' };
+export const twoPeriodNote = '两期共用收益预测、协方差和仓位约束，分别计算调仓成本。本次只执行第一期。';
 export const objectives = {
   MIN_VARIANCE: '最小方差',
   MAX_SHARPE: '最大夏普',
@@ -51,7 +52,7 @@ export type Investment = {
     prior: string;
     aversion: number;
     uncertainty: number;
-    views: { asset: string; relativeTo: string | null; periodReturn: number; confidence: number }[];
+    views: { asset: string; relativeTo: string | null; periodReturn: number; confidence: number; formedAt?: string; effective?: string; expires?: string }[];
   };
 };
 const entries = (v: Record<string, string>) =>
@@ -129,6 +130,9 @@ export function parsePolicies(form: FormData, policy: Policy) {
     policy.riskDays = num('savedRiskDays');
     const views = form.getAll('viewAsset').map((asset, i) => ({
       asset: String(asset),
+      formedAt: String(form.getAll('formedAt')[i]),
+      effective: String(form.getAll('effective')[i]),
+      expires: String(form.getAll('expires')[i]),
       relativeTo: String(form.getAll('viewRelative')[i]) || null,
       periodReturn: Number(form.getAll('viewReturn')[i]) / 100,
       confidence: Number(form.getAll('viewConfidence')[i]) / 100,
@@ -167,6 +171,7 @@ export function CapitalPolicyFields({
     [invest, setInvest] = useState(false);
   const [extra, setExtra] = useState<number[]>([]),
     [addId, setAddId] = useState('');
+  const [objective, setObjective] = useState('MAX_UTILITY');
   const [model, setModel] = useState('SHRUNK'),
     [viewIds, setViews] = useState<number[]>([]);
   const ids = [...new Set([policy.version, ...(policy.second ? [policy.second] : []), ...extra])];
@@ -328,7 +333,7 @@ export function CapitalPolicyFields({
             />
             <label>
               优化目标
-              <select name="objective" defaultValue="MAX_UTILITY">
+              <select name="objective" value={objective} onChange={(e) => setObjective(e.target.value)}>
                 {entries(objectives)}
               </select>
             </label>
@@ -355,10 +360,11 @@ export function CapitalPolicyFields({
               </select>
             </label>
           </div>
+          {objective === 'TWO_PERIOD' && <p className="ds-note">{twoPeriodNote}</p>}
           {model === 'BLACK_LITTERMAN' && (
             <>
               <p className="ds-note">
-                观点仅在相关股票同时进入当日候选集时生效。相对观点使用两只股票在预测期限内的收益差。
+                按北京时间收盘筛选有效观点，相关股票须同时入选。添加同一标的或同一配对的新版本，生效后取代旧版。相对观点使用两只股票在预测期限内的收益差。
               </p>
               {viewIds.map((id) => (
                 <div className="cm-fields" key={id}>
@@ -370,6 +376,9 @@ export function CapitalPolicyFields({
                     相对股票（可选）
                     <input name="viewRelative" pattern="[0-9]{6}" maxLength={6} />
                   </label>
+                  <label>形成时间（北京）<input name="formedAt" type="datetime-local" required /></label>
+                  <label>生效日<input name="effective" type="date" required /></label>
+                  <label>最后有效日<input name="expires" type="date" required /></label>
                   <Numeric name="viewReturn" label="期限收益（%）" value={1} min={-100} max={200} />
                   <Numeric name="viewConfidence" label="置信度（%）" value={50} min={0} max={100} />
                   <button type="button" onClick={() => setViews(viewIds.filter((i) => i !== id))}>

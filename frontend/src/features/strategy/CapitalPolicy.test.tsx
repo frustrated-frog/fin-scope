@@ -28,6 +28,9 @@ it('saves normalized strategy weights and an independent BL view, stock cycle, r
   await user.selectOptions(screen.getByLabelText('股票配置周期'), 'WEEKLY');
   await user.selectOptions(screen.getByLabelText('优化目标'), 'TWO_PERIOD');
   await user.selectOptions(screen.getByLabelText('成本估计'), 'IMPACT');
+  await user.type(screen.getByLabelText('生效日'), '2026-11-03');
+  await user.type(screen.getByLabelText('最后有效日'), '2026-12-03');
+  (screen.getByLabelText('形成时间（北京）') as HTMLInputElement).value = '2026-11-02T16:30';
   const result = parsePolicies(new FormData(container.querySelector('form')!), policy);
   expect(result.capitalPolicy).toMatchObject({
     method: 'DYNAMIC_BUDGET',
@@ -40,7 +43,7 @@ it('saves normalized strategy weights and an independent BL view, stock cycle, r
     stockCycle: 'WEEKLY',
     forecast: {
       model: 'BLACK_LITTERMAN',
-      views: [{ asset: '600000', relativeTo: '601398', periodReturn: 0.01, confidence: 0.5 }],
+      views: [{ asset: '600000', relativeTo: '601398', periodReturn: 0.01, confidence: 0.5, formedAt: '2026-11-02T16:30', effective: '2026-11-03', expires: '2026-12-03' }],
     },
   });
   expect(policy).toMatchObject({ riskModel: 'EWMA', riskDays: 20 });

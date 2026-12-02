@@ -76,3 +76,15 @@ def test_market_cap_prior_uses_only_the_requested_close_and_requires_all_stock_v
     assert cap_weights(tmp_path, keys, "2026-11-23") == pytest.approx([.25, .75])
     assert cap_weights(tmp_path, keys, "2026-11-24") is None
     assert cap_weights(tmp_path, ["SH:000001", "SH:600000"], "2026-11-23") is None
+
+
+def test_dated_views_replace_without_lookahead_or_revival():
+    from finscope_market_data.paper.investment_mandate import active_views
+    def view(start, end):
+        return dict(asset="A", periodReturn=.02, confidence=.5,
+                    formedAt=start+"T14:00", effective=start, expires=end)
+    a,b = ForecastPolicy(views=[view("2026-10-01","2026-12-31"),view("2026-11-01","2026-11-30")]).views
+    for day, expected in [("2026-09-30",[]),("2026-10-01",[a]),("2026-11-30",[b]),("2026-12-01",[])]:
+        assert active_views([b,a],["A"],day) == expected
+    with pytest.raises(ValueError):
+        ForecastPolicy(views=[dict(view("2026-11-01","2026-11-30"), formedAt="2026-11-01T16:00")])

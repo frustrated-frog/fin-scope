@@ -280,6 +280,15 @@ def list_saved(lab):
 
 
 def save(lab, spec, now):
+    if spec.investment:
+        versions = set()
+        for v in spec.investment.forecast.views:
+            if not v.formedAt:
+                raise ValueError("组合观点须填写形成时间、生效日和最后有效日")
+            identity = (v.asset, v.relativeTo, v.effective, v.formedAt)
+            if identity in versions:
+                raise ValueError("同一标的组合的观点版本时间重复")
+            versions.add(identity)
     data = spec.model_dump()
     if spec.historyMode == "FROZEN":
         data.pop("historyMode")
@@ -388,6 +397,11 @@ def read(lab, pid):
             if run:
                 for point in run["curve"]:
                     codes.update(event["code"] for event in (point.get("capitalLedger") or {}).get("events", []) if "code" in event)
+        if spec.investment:
+            for view in spec.investment.forecast.views:
+                codes.add(view.asset)
+                if view.relativeTo:
+                    codes.add(view.relativeTo)
         # Kept for clients which display the separate comparison accounts.
         ids = list(spec.budgets())
         slots = ",".join("?" for _ in ids)

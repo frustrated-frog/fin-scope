@@ -25,6 +25,19 @@ class InvestmentMandate(BaseModel):
     stockCycle: Literal["DAILY","WEEKLY"] = "DAILY"
 
 
+def active_views(views, keys, day):
+    latest = {}
+    for v in views:
+        if not v.effective or day < v.effective:
+            continue
+        pair = (v.asset, v.relativeTo)
+        previous = latest.get(pair)
+        if previous is None or (v.effective, v.formedAt) >= (previous.effective, previous.formedAt):
+            latest[pair] = v
+    return [v for v in latest.values() if day <= v.expires and v.asset in keys
+            and (not v.relativeTo or v.relativeTo in keys)]
+
+
 def forecast_at(policy, keys, reference, covariance, day, window, closes, actions, path, store):
     if not keys:
         return dict(annual={}, samples=0)
@@ -47,7 +60,7 @@ def forecast_at(policy, keys, reference, covariance, day, window, closes, action
     matrix = prices[1:]/prices[:-1]-1
     intervals = list(zip(dates, dates[1:]))
     _, factors = expected_returns.factor_sample(root, intervals)
-    valid_views = [v for v in policy.forecast.views if v.asset in keys and (not v.relativeTo or v.relativeTo in keys)]
+    valid_views = active_views(policy.forecast.views, keys, day)
     params = policy.forecast.model_copy(update={"views":valid_views})
     caps = expected_returns.cap_weights(root, [stock_key(k) or k for k in keys], day) if params.prior == "MARKET_CAP" else None
     daily_cov = np.array([[covariance[c][k] for k in keys] for c in keys])

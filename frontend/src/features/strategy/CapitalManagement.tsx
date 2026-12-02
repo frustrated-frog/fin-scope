@@ -67,8 +67,8 @@ export type CapitalRun = { curve: CapitalPoint[]; snapshot: { capitalLedger?: Ca
 const colors = ['#59c5d5', '#8299ef', '#d5aa71', '#ac86cf', '#72b791', '#e39186', '#8ab4d0', '#9aab7a'];
 const swatch = (key: string, i: number) => (key === 'reserve' ? '#637381' : colors[i % colors.length]);
 const capitalNames: Record<string, string> = {
-  strategy: '固定预算下的策略收益',
-  allocation: '资本配置影响',
+  strategy: '初始权重估算毛收益',
+  allocation: '资本权重偏离贡献',
   execution: '成交价差',
   fees: '交易费用',
 };
@@ -261,7 +261,7 @@ export function CapitalManagement({
   return (
     <div className="cm-report">
       <div className="cm-heading">
-        <h3>{preview ? '冻结行情回放 · 固定预算' : '策略资本分布'}</h3>
+        <h3>{preview ? '冻结信号回放 · 固定预算' : '策略资本分布'}</h3>
         <label>
           账本时点{' '}
           <select value={selected?.day ?? ''} onChange={(e) => setDate(e.target.value)}>
@@ -455,6 +455,7 @@ export function CapitalManagement({
         >
           {perf ? (
             <>
+              <p className="ds-note">按每日期初权益、初始权重与成员毛净值涨跌估算基础收益。实际毛收益与估算值之差含权重漂移。衡量调拨增益需独立运行两套预算政策。</p>
               <Contributions data={perf.capital} labels={capitalNames} />
               <p className="cm-total">
                 {base ? '区间盈亏' : '累计盈亏'} <b>{yuan(perf.net)}</b>
