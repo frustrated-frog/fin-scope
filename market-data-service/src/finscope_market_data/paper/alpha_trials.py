@@ -67,6 +67,7 @@ class Panel:
         self.names = {}
         self.groups = {}
         self.events = defaultdict(dict)
+        self.missing_openings = {}
         self.cover = defaultdict(lambda: [0, 0, 0, 0])
         hist = FinancialHistory(root, end, end)
         for records in hist.valuations.values():
@@ -110,6 +111,8 @@ class Panel:
                 and (r["roe"] or 0) > 0
             ):
                 reports[self.days[i]].add(r["code"])
+        supplement = root / "alpha-openings.json"
+        self.supplement = json.loads(supplement.read_bytes()) if supplement.exists() else {}
         with read(root, "overnight-research.db") as db:
             for i, d in enumerate(self.days):
                 if d >= START and i >= 21:
@@ -158,6 +161,16 @@ class Panel:
                     continue
                 self.cover[d][1] += 1
                 ok, bar = opening(db, c, d, self.prices[d][c].open)
+                if ok is None or (ok and bar is None):
+                    from .alpha_backfill import supplemental_window
+
+                    extra, fill = supplemental_window(
+                        self.supplement.get(d + "/" + c, []), self.prices[d][c].open
+                    )
+                    if extra is not None and (ok is None or extra == ok):
+                        ok, bar = extra, fill
+                    else:
+                        self.missing_openings[d + "/" + c] = self.prices[d][c].open
                 self.cover[d][2] += ok is not None
                 if ok:
                     self.cover[d][3] += 1
@@ -166,6 +179,10 @@ class Panel:
 
 
 def candidates(panel, day, key, spec):
+    if key == "quality":
+        for _, c, sector, note in panel.quality[day]:
+            yield c, sector, panel.prices[day].get(c), note
+        return
     if key.isdigit():
         for code, (gap, sector, bar) in sorted(panel.events[day].items(), key=lambda x: (-x[1][0], x[0])):
             yield code, sector, bar, f"利润同比增长，跳空 {gap:.1%} 强于行业和指数，首 15 分钟收涨"
