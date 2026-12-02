@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import correlation
-from .alpha_catalysts import NewsArchive
+from .alpha_catalysts import FrozenNews
 from .alpha_daily import get, save
 from .alpha_mechanisms import build, POLICIES
 from .alpha_replay import historical
@@ -33,8 +33,9 @@ def run(root, news_path):
     if min(p.groups) != START or max(p.groups) != END:
         raise ValueError("冻结区间的历史行情不完整")
     prev = p.days[p.days.index(START) - 1]
-    news = NewsArchive(news_path, p.days[p.days.index(START) - 6], END)
+    news = FrozenNews(root, news_path, p.days[p.days.index(START) - 6], END)
     ranks, strong, lead, coverage, examples, bad, laggards = build(p, root, news, pair["spec"])
+    news.seal()
     tape = RawTape(root, prev, END)
     report = dict(
         start=START,
@@ -43,7 +44,7 @@ def run(root, news_path):
         methods=POLICIES,
         coverage=coverage,
         examples=examples,
-        newsVersions=len(news.rows),
+        newsVersions=news.archive["versions"],
         results={},
         legacy={},
     )

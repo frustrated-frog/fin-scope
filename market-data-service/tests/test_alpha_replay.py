@@ -103,3 +103,24 @@ def test_overlapping_raw_cache_fetches_only_missing_dates(tmp_path, monkeypatch)
     assert tape.close("600001", "2026-11-06") == 11
     assert tape.close("600001", "2026-11-02") is None
     assert calls == [("2026-11-06", "2026-11-06")]
+
+
+def test_fixed_news_windows_remain_readable_after_source_retention(tmp_path, monkeypatch):
+    from finscope_market_data.paper import alpha_catalysts as m
+
+    original = tmp_path / "source.db"
+    original.touch()
+    previous = {"000001": [{"kind": "合同订单", "at": "2026-11-18T12:00", "published": "2026-11-18T10:00"}]}
+    monkeypatch.setattr(
+        m,
+        "NewsArchive",
+        lambda *args: NS(rows=[None], window=lambda *_: (previous, {"2026-11-18": {"财联社", "公告"}})),
+    )
+    first = m.FrozenNews(tmp_path, original, "2026-11-10", "2026-11-18")
+    args = ("2026-11-10", "2026-11-18T15:00", {})
+    first.window(*args)
+    first.seal()
+    original.unlink()
+    frozen = m.FrozenNews(tmp_path, original, "2026-11-10", "2026-11-18")
+    events, feeds = frozen.window(*args)
+    assert frozen.archive["versions"] == 1 and events == previous and len(feeds["2026-11-18"]) == 2
