@@ -69,3 +69,27 @@ def test_saved_proposal_is_reused(tmp_path):
     saved = {"spec": {"title": "趋势"}}
     save(path / "2026-12-02.json", saved)
     assert propose(tmp_path, "2026-12-02") == saved
+
+
+def test_live_open_missed_day_never_creates_fills(monkeypatch):
+    from finscope_market_data.paper import alpha_open
+
+    days = ["2026-11-30", "2026-12-01", "2026-12-02"]
+    panel = SimpleNamespace(
+        days=days[:2],
+        names={},
+        index={d: dict(close=100) for d in days},
+        prices={d: {"600001": SimpleNamespace(close=10)} for d in days},
+    )
+    record = dict(enabled=days[0], results={}, spec=dict(stop=6, days=10, title="测试"))
+    monkeypatch.setattr(alpha_open, "candidates", lambda *_: [("600001", "甲", None, "测试")])
+    alpha_open.prepare(panel, record, days[1], days[1] + "T09:30:00")
+    assert "plan" not in record
+    alpha_open.prepare(panel, record, days[1], days[1] + "T08:00:00")
+    plan = record["plan"]
+    assert not alpha_open.match(plan, {})["ai"]["book"]["fills"]
+    trade = alpha_open.match(plan, {"600001": SimpleNamespace(open=9.8, volume=20000, high=10, low=9.5)})
+    assert plan["accounts"]["ai"]["book"]["fills"] == 0
+    panel.days = days
+    row = replay(panel, days[1:], "ai", 10000, record["spec"], settlements={days[1]: trade})
+    assert row["fills"] == 1 and row["orders"][0]["quantity"] == 300 and row["net"] > 0

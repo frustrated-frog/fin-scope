@@ -238,7 +238,7 @@ def create_app(
         research_task = asyncio.create_task(maintain_research_archive(config.data_dir, capture_stop, paper.index_store))
         price_task = asyncio.create_task(maintain_research_prices(config.data_dir, application.state.router, capture_stop))
         from .paper.alpha_daily import maintain as maintain_alpha
-        alpha_task = asyncio.create_task(maintain_alpha(config.data_dir, application.state.router, capture_stop))
+        alpha_task = asyncio.create_task(maintain_alpha(config.data_dir, application.state.router, capture_stop, paper))
         dataset_task = asyncio.create_task(paper.datasets.run(capture_stop))
         coding_task = asyncio.create_task(paper.jobs.run(capture_stop))
         paper_task = asyncio.create_task(paper.run(capture_stop))

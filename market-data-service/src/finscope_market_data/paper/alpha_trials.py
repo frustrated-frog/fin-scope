@@ -216,7 +216,7 @@ def candidates(panel, day, key, spec):
         yield c, sector, panel.prices[day].get(c), note
 
 
-def replay(panel, days, key, capital, spec=None, resume=None):
+def replay(panel, days, key, capital, spec=None, resume=None, settlements=None):
     book = new_book(capital)
     positions = book["positions"]
     curve, orders = [], []
@@ -255,37 +255,48 @@ def replay(panel, days, key, capital, spec=None, resume=None):
             orders.append(event)
             return event
 
-        exited = set()
-        strong = {s for _, s, v, _ in panel.groups[d] if v}
-        for c, pos in list(positions.items()):
-            age = j - pos["start"]
-            stop = spec["stop"] / 100 if spec else 0.06
-            weakened = key in ("catch", "lead", "peer") and age >= 3 and pos["sector"] not in strong
-            note = (
-                "持有期满"
-                if age >= duration
-                else "行业强度减弱"
-                if weakened
-                else "收盘触发止损"
-                if pos["mark"] <= pos["entry"] * (1 - stop)
-                else ""
-            )
-            if note and key != "hold":
-                exited.add(c)
-                order(c, "SELL", prices.get(c), note, pos["sector"])
-        sectors = {p["sector"] for p in positions.values()}
-        slots = 3 - len(positions)
-        if slots and (key != "hold" or j == 0):
-            for c, s, b, note in candidates(panel, d, key, spec):
-                if c in exited or c in positions or s in sectors or prev[c].close * lot(c) + 5 > equity / 3:
-                    continue
-                sectors.add(s)
-                e = order(c, "BUY", b, note, s)
-                if e["action"] == "成交":
-                    positions[c].update(start=j, entry=e["price"], mark=e["price"], sector=s)
-                slots -= 1
-                if not slots:
-                    break
+        if settlements is not None:
+            if d in settlements:
+                book = settlements[d][key]["book"]
+                positions = book["positions"]
+                orders.extend(settlements[d][key]["orders"])
+        else:
+            exited = set()
+            strong = {s for _, s, v, _ in panel.groups[d] if v}
+            for c, pos in list(positions.items()):
+                age = j - pos["start"]
+                stop = spec["stop"] / 100 if spec else 0.06
+                weakened = key in ("catch", "lead", "peer") and age >= 3 and pos["sector"] not in strong
+                note = (
+                    "持有期满"
+                    if age >= duration
+                    else "行业强度减弱"
+                    if weakened
+                    else "收盘触发止损"
+                    if pos["mark"] <= pos["entry"] * (1 - stop)
+                    else ""
+                )
+                if note and key != "hold":
+                    exited.add(c)
+                    order(c, "SELL", prices.get(c), note, pos["sector"])
+            sectors = {p["sector"] for p in positions.values()}
+            slots = 3 - len(positions)
+            if slots and (key != "hold" or j == 0):
+                for c, s, b, note in candidates(panel, d, key, spec):
+                    if (
+                        c in exited
+                        or c in positions
+                        or s in sectors
+                        or prev[c].close * lot(c) + 5 > equity / 3
+                    ):
+                        continue
+                    sectors.add(s)
+                    e = order(c, "BUY", b, note, s)
+                    if e["action"] == "成交":
+                        positions[c].update(start=j, entry=e["price"], mark=e["price"], sector=s)
+                    slots -= 1
+                    if not slots:
+                        break
         equity = book["cash"]
         for c, p in positions.items():
             if c in prices:

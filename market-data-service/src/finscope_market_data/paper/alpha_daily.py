@@ -25,6 +25,7 @@ class Proposal(BaseModel):
 def accounts(root):
     out = []
     with read(root, "paper-trading.db") as db:
+        db.execute("BEGIN")
         for num, raw, cap in db.execute("""SELECT id,book,json_extract(spec,'$.capital') FROM paper_account
                                           JOIN paper_version USING(id) WHERE id IN (1,2)"""):
             book = json.loads(raw)
@@ -42,8 +43,22 @@ def accounts(root):
                     (num,),
                 )
             }
+            rejected = {}
+            for code, reason, n in db.execute(
+                """SELECT json_extract(e.value,'$.code'),json_extract(e.value,'$.reason'),count(*)
+                 FROM paper_point p,json_each(p.point,'$.events') e WHERE p.id=? AND json_extract(e.value,'$.action')='未成交'
+                 AND json_extract(e.value,'$.side')='BUY' GROUP BY 1,2""",
+                (num,),
+            ):
+                rejected.setdefault(code, []).append(f"{reason} ×{n}")
             stocks = [
-                dict(code=c, net=book["marks"][c] / a - 1, min=round(a * lot(c) + 5, 2), held=c in traded)
+                dict(
+                    code=c,
+                    net=book["marks"][c] / a - 1,
+                    min=round(a * lot(c) + 5, 2),
+                    held=c in traded,
+                    rejected=rejected.get(c, []),
+                )
                 for c, a in book["anchors"].items()
                 if a and c in book["marks"]
             ]
@@ -78,7 +93,18 @@ def propose(root, today):
     file = archive / (today + ".json")
     if file.exists():
         return get(file)
-    previous = [get(p)["spec"] for p in sorted(archive.glob("*.json"))[-20:]]
+    history = [get(p) for p in sorted(archive.glob("*.json"))[-20:]]
+    previous = [
+        dict(
+            **r["spec"],
+            development=[
+                {k: a[k] for k in ("capital", "net", "dd", "fills")}
+                for a in r["results"].get("开发", [])
+                if a["key"] == "ai"
+            ],
+        )
+        for r in history
+    ]
     dev = get(root / "alpha-baseline.json")["results"]["开发"]
     summary = [{k: r[k] for k in ("label", "capital", "net", "dd", "excess", "fees", "fills")} for r in dev]
     prompt = """提出一个有经济逻辑、低换手、与已有不同的 A 股日频策略，中文标题、假设、失效风险。
@@ -128,8 +154,19 @@ def advance_archive(root, panel):
             continue
         if min(panel.cover[d][0] for d in days) < 30:
             raise ValueError("前向行情不足")
+        plan = record.get("plan", {})
+        settlements = {plan["day"]: plan["settlement"]} if plan.get("matched") else {}
+        record.setdefault("missed", []).extend(d for d in days if d not in settlements)
         record["results"]["前向模拟"] = [
-            replay(panel, days, k, 10000, record["spec"] if k == "ai" else None, prior[i] if prior else None)
+            replay(
+                panel,
+                days,
+                k,
+                10000,
+                record["spec"] if k == "ai" else None,
+                prior[i] if prior else None,
+                settlements=settlements,
+            )
             for i, k in enumerate(("ai", "hold"))
         ]
         save(path, record)
@@ -142,6 +179,15 @@ def run(root, today, end):
     if not (root / "alpha-baseline.json").exists():
         save(root / "alpha-baseline.json", baseline(panel))
     advance_archive(root, panel)
+    from .alpha_open import plan_next
+
+    active = {path: r for path in (root / "alpha-daily").glob("*.json") if (r := get(path)).get("enabled")}
+    if active:
+        plan_next(root, panel, list(active.values()))
+        for path, r in active.items():
+            save(path, r)
+        if panel.days[-1] > end:
+            del panel.groups[panel.days.pop()]
     record = propose(root, today)
     if not record["results"]:
         trial(panel, record)
@@ -160,12 +206,13 @@ def snapshot(root, date=None):
         status=get(root / "alpha-status.json", {}),
         baseline=get(root / "alpha-baseline.json"),
         dates=[p.stem for p in paths],
+        active=[p.stem for p in paths if get(p).get("enabled")],
         daily=next((get(p) for p in paths if date is None or p.stem == date), None),
         accounts=accounts(root),
     )
 
 
-async def maintain(root, router, stop):
+async def maintain(root, router, stop, paper):
     from ..forecast.trading_calendar import previous_session
     from ..models import StockSymbol, DataCapability
     import logging
@@ -174,7 +221,19 @@ async def maintain(root, router, stop):
     while not stop.is_set():
         now = datetime.now(ZONE)
         day = now.date().isoformat()
-        delay = 300
+        delay = 20 if now.hour == 9 else 180
+        if now.hour == 9 and 20 <= now.minute < 41:
+            from .alpha_open import opening_tick
+
+            try:
+                await opening_tick(root, paper, now)
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Alpha opening unavailable: %s", type(exc).__name__)
+            try:
+                await asyncio.wait_for(stop.wait(), 20)
+            except asyncio.TimeoutError:
+                pass
+            continue
         try:
             status = get(root / "alpha-status.json", {})
             if now.hour >= 8 and day > END and (root / "quant/industry-membership-history.json").exists():
@@ -196,7 +255,11 @@ async def maintain(root, router, stop):
             logging.getLogger(__name__).warning("Daily alpha failed: %s", type(exc).__name__)
             detail = str(exc) if type(exc) in (ValueError, RuntimeError) else type(exc).__name__
             save(root / "alpha-status.json", dict(date=day, state="一小时后重试 · " + detail[:120]))
-            delay = 3600
+            delay = (
+                min(3600, max(30, (9 * 60 + 20 - now.hour * 60 - now.minute) * 60))
+                if now.hour < 9 or (now.hour == 9 and now.minute < 20)
+                else 3600
+            )
         try:
             await asyncio.wait_for(stop.wait(), delay)
         except asyncio.TimeoutError:
