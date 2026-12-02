@@ -205,6 +205,8 @@ def snapshot(root, date=None):
     return dict(
         status=get(root / "alpha-status.json", {}),
         baseline=get(root / "alpha-baseline.json"),
+        revised=get(root/"alpha-revised.json"),quality=get(root/"alpha-quality.json"),
+        pair=get(root/"a03-research-pair.json"),
         dates=[p.stem for p in paths],
         active=[p.stem for p in paths if get(p).get("enabled")],
         daily=next((get(p) for p in paths if date is None or p.stem == date), None),
