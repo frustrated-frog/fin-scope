@@ -132,3 +132,34 @@
 .alpha-lab summary {
   cursor: pointer;
 }
+
+.am-study {
+  display: grid;
+  gap: 10px;
+}
+.am-study > nav {
+  justify-content: flex-start;
+}
+.am-study nav small {
+  font:
+    600 11px ui-monospace,
+    monospace;
+  color: var(--text-muted);
+}
+.am-study nav label {
+  font-size: 12px;
+}
+.am-study .am-grid {
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
+}
+.am-study article {
+  display: flex;
+  flex-direction: column;
+}
+.am-study article > footer {
+  margin-top: auto;
+  border-top: 1px solid var(--ds-line);
+}
+.am-study summary {
+  cursor: pointer;
+}

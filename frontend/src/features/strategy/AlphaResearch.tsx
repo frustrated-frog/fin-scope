@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { api } from '../../shared/api/client';
 import { TerminalSeries } from './TerminalSeries';
 import './AlphaResearch.css';
+import { AlphaMechanisms, type MechanismStudy } from './AlphaMechanisms';
 import { AlphaPair, type Pair } from './AlphaPair';
 
 type Order = {
@@ -37,7 +38,18 @@ type Book = {
 };
 type Opening = Record<'ai' | 'hold', { orders: Order[]; book: Book }>;
 type Daily = Study & {
-  spec: { title: string; formula: string; rationale: string; stop: number; days: number };
+  executionMethod?: string;
+  spec: {
+    source?: string;
+    prediction?: string;
+    falsifier?: string;
+    comparison?: string;
+    title: string;
+    formula: string;
+    rationale: string;
+    stop: number;
+    days: number;
+  };
   date: string;
   enabled?: string;
   missed?: string[];
@@ -60,6 +72,7 @@ type Report = {
   baseline: (Study & { coverage: Record<string, number[]> }) | null;
   revised?: Report['baseline'];
   quality?: Study;
+  mechanisms?: MechanismStudy;
   pair?: Pair;
   daily: Daily | null;
   accounts: Account[];
@@ -81,7 +94,11 @@ const pead =
   '首次披露净利润同比增长、ROE 为正。下个交易日跳空强于行业和指数，前三根 5 分钟线完整且第 15 分钟高于开盘，按下一根开盘撮合。持有期满或收盘亏损达 6% 时次日退出。利润增长只是代理指标，缺少分析师预期。';
 
 export function AlphaResearch() {
-  const [paired, setPaired] = useState(() => new URLSearchParams(window.location.search).has('a03Pair'));
+  const [view, setView] = useState(() => {
+    const query = new URLSearchParams(window.location.search);
+    return query.has('alphaMechanisms') ? 'mechanisms' : query.has('a03Pair') ? 'pair' : 'daily';
+  });
+  const paired = view === 'pair';
   const [updated, useUpdated] = useState(true);
   const [day, date] = useState('');
   const [sample, change] = useState('检验');
@@ -135,7 +152,7 @@ export function AlphaResearch() {
       <header className="ds-controls">
         <strong>每日 AI 策略</strong>
         <span>北京时间 08 点研发 · 09:35 模拟撮合 · 21 点日终估值</span>
-        {!paired && (
+        {view === 'daily' && (
           <>
             <select
               aria-label="提案日期"
@@ -163,16 +180,20 @@ export function AlphaResearch() {
         <button onClick={() => refresh(tick + 1)}>刷新</button>
       </header>
       <nav>
-        <button aria-pressed={!paired} onClick={() => setPaired(false)}>
+        <button aria-pressed={view === 'daily'} onClick={() => setView('daily')}>
           策略筛选与回测
         </button>
-        <button aria-pressed={paired} onClick={() => setPaired(true)}>
+        <button aria-pressed={view === 'mechanisms'} onClick={() => setView('mechanisms')}>
+          策略机制对照
+        </button>
+        <button aria-pressed={paired} onClick={() => setView('pair')}>
           A03 · AI 与固定规则模拟
         </button>
       </nav>
+      {view === 'mechanisms' && <AlphaMechanisms study={data?.mechanisms} />}
       {paired && <AlphaPair pair={data?.pair} />}
       {error && <p role="alert">{error}</p>}
-      {!paired && (
+      {view === 'daily' && (
         <>
           <nav>
             {['开发', '检验', '前向模拟'].map((s) => (
@@ -308,7 +329,13 @@ export function AlphaResearch() {
                         values: row.curve.map((p) => p.index),
                       },
                       ...(control && row.key !== 'hold'
-                        ? [{ name: '同期被动持有', color: '#ba91f9', values: control.curve.map((p) => p.net) }]
+                        ? [
+                            {
+                              name: '同期被动持有',
+                              color: '#ba91f9',
+                              values: control.curve.map((p) => p.net),
+                            },
+                          ]
                         : []),
                     ]}
                   />
@@ -380,6 +407,15 @@ export function AlphaResearch() {
                   <span>{row.stale} 个持仓日沿用旧估值</span>
                 </header>
                 <p>{ai ? daily?.spec.rationale : (notes[row.key] ?? pead)}</p>
+                {ai && daily?.spec.source && (
+                  <p>
+                    {daily.spec.source} · 可检验预测　{daily.spec.prediction}
+                    <br />
+                    失效条件　{daily.spec.falsifier}
+                    <br />
+                    对照　{daily.spec.comparison}
+                  </p>
+                )}
                 {ai && <code>{daily?.spec.formula}</code>}
                 {!ai && !notes[row.key] && (
                   <footer>
@@ -392,7 +428,11 @@ export function AlphaResearch() {
                   <p>
                     沪深历史行业成分，连续 21 日行情，前 20 日平均成交额至少 2,000 万元，行业至少 5 只。最多 3
                     只，各行业 1 只，每只预算 1/3。T+1、整手、单边佣金 0.03% 最低 5 元，卖出印花税
-                    0.05%，计入滑点。日线用复权开盘价近似成交，财报策略的分钟量按金额估算。期末持仓按收盘估值，未强制卖出。指数自区间前收起算。
+                    0.05%，计入滑点。
+                    {ai && daily?.executionMethod === 'RAW_FIRST_5M'
+                      ? '本提案按首根五分钟实际未复权行情撮合。'
+                      : '存档日线用复权开盘近似成交，存档财报策略的分钟量按金额估算。'}
+                    期末持仓按收盘估值，未强制卖出。指数自区间前收起算。
                   </p>
                   <p>
                     两档检验均需盈利、跑赢指数和被动对照、回撤不超 10%、估值完整、至少 3 个入场日和 5
@@ -412,9 +452,11 @@ export function AlphaResearch() {
                   <table>
                     <thead>
                       <tr>
-                        {['时间', '证券', '行业', '操作', '股数', '价格', '税费 / 元', '决策原因'].map((h) => (
-                          <th key={h}>{h}</th>
-                        ))}
+                        {['时间', '证券', '行业', '操作', '股数', '价格', '税费 / 元', '决策原因'].map(
+                          (h) => (
+                            <th key={h}>{h}</th>
+                          ),
+                        )}
                       </tr>
                     </thead>
                     <tbody>
