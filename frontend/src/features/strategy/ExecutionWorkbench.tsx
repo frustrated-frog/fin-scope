@@ -66,7 +66,7 @@ export function ExecutionWorkbench({ accounts, selected, loading, error, onSelec
           const latest=a.sessions.find(s=>s.day===last?.day), exposure=a.equity>0 ? 1-a.cash/a.equity : null;
           return <tr key={a.id} data-pick={alphaId===a.id?'main':undefined} onClick={()=>selectAlpha?.(a.id)}>
             <th><button aria-pressed={alphaId===a.id} onClick={e=>{e.stopPropagation();selectAlpha?.(a.id);}}><small>研究</small>{a.title}</button>
-              <span className="rw-account-meta"><i className="rw-state" title={a.state}>{a.sessions[0]?.status ?? a.state}</i><small>本金 {amount(a.capital)} 元</small><time>{last?.day??a.first+' 起'}</time></span></th>
+              <span className="rw-account-meta"><i className="rw-state" title={a.state}>{({OPENED:'已开户',RUNNING:'运行中',RISK_STOP:'风险停止',PAUSED:'已暂停',STOPPED:'已停止'} as Record<string,string>)[a.lifecycle??''] ?? a.sessions[0]?.status ?? a.state}</i><small>本金 {amount(a.capital)} 元</small><time>{last?.day??a.first+' 起'}</time></span></th>
             <td>{a.curve.length>=2?<AccountTrend values={a.curve.slice(-20).map(p=>({at:p.day,equity:(1+p.net)*a.capital}))}/>:<small>等待收盘</small>}</td>
             <td>{amount(a.equity)}</td><td data-sign={Math.sign(last?.net??0)}>{pct(last?.net??null)}</td>
             <td>{pct(exposure).replace('+','')}</td><td>{amount(last?(last.net-(prior?.net??0))*a.capital:null,true)}</td>

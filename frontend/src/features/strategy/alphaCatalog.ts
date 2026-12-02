@@ -13,6 +13,7 @@ export interface AlphaHistory {
   fees: number;
 }
 export interface AlphaVersion {
+  revision?: number;
   id: string;
   title: string;
   rationale: string;
@@ -60,6 +61,8 @@ export interface AlphaAccount {
   first: string;
   state: string;
   management: string;
+  lifecycle?: string;
+  receivable?: number;
   capital: number;
   cash: number;
   fees: number;
@@ -78,6 +81,7 @@ export interface AlphaAccount {
   curve: { day: string; net: number; index: number; stale?: string[]; halted?: boolean }[];
 }
 interface Registry {
+  running?: number;
   versions: AlphaVersion[];
   accounts: AlphaAccount[];
 }
@@ -120,6 +124,7 @@ export function useAlphaCatalog() {
   return { ...data, error, refresh: () => setAttempt((n) => n + 1) };
 }
 export function studyUrl(v: AlphaVersion) {
+  if(v.revision===2){return '?agentView=strategy&quantTab=opportunities';}
   const query = new URLSearchParams({ agentView: 'strategy', quantTab: 'alphaResearch', alphaStudy: v.id });
   if (v.date) {
     query.set('proposalDay', v.date);

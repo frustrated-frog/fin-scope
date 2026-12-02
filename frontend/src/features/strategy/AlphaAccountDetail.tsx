@@ -12,7 +12,7 @@ export function AlphaRuleDetail({ version: v }: { version: AlphaVersion }) {
     <section className="rw-panel rw-inspect">
       <header>
         <h4>选中策略</h4>
-        <span>{v.id} · 冻结版本 1</span>
+        <span>{v.id} · 冻结版本 {v.revision??1}</span>
       </header>
       <div className="rw-body">
         <h5>{v.title}</h5>

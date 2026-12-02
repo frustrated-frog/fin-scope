@@ -1,0 +1,159 @@
+.ot-terminal {
+  display: grid;
+  gap: 9px;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.ot-terminal .ot-heading,
+.ot-terminal .ot-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.ot-heading {
+  padding: 10px 14px;
+  border: 1px solid var(--rw-line, #2d3e4b);
+  background: var(--rw-panel, #14212b);
+}
+.ot-heading > div {
+  margin-right: auto;
+}
+.ot-heading h3 {
+  margin: 2px 0;
+  font-size: 19px;
+}
+.ot-heading small,
+.ot-terminal h5 {
+  letter-spacing: 0.05em;
+  color: var(--rw-accent, #64b8da);
+}
+.ot-terminal .ot-controls {
+  padding: 6px 10px;
+}
+.ot-terminal select,
+.ot-terminal input {
+  max-width: 340px;
+}
+.ot-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+.ot-terminal .rw-panel {
+  min-width: 0;
+  align-self: stretch;
+}
+.ot-terminal .rw-panel > header {
+  min-height: 34px;
+}
+.ot-terminal table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.ot-terminal td,
+.ot-terminal th {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--rw-line, #2d3e4b);
+  text-align: right;
+}
+.ot-terminal th:first-child {
+  text-align: left;
+}
+.ot-terminal th small {
+  display: block;
+  font-weight: 400;
+}
+.ot-terminal small,
+.ot-terminal dt,
+.ot-terminal header span {
+  color: var(--rw-muted, #a6b8c5);
+  font-size: 11px;
+}
+.ot-terminal p,
+.ot-terminal h5 {
+  margin: 8px 12px;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.ot-terminal p {
+  white-space: pre-line;
+}
+.ot-terminal button {
+  cursor: pointer;
+}
+.ot-terminal button[aria-pressed='true'],
+.ot-terminal tr[data-picked='true'] {
+  background: var(--rw-selected, #213c50);
+}
+.ot-stages {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.ot-stages button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--rw-panel, #14212b);
+  border: 1px solid var(--rw-line, #2d3e4b);
+  padding: 9px 12px;
+}
+.ot-stages b {
+  font:
+    600 21px ui-monospace,
+    monospace;
+}
+.ot-scroll {
+  max-height: 370px;
+  overflow: auto;
+}
+.ot-scroll thead {
+  position: sticky;
+  top: 0;
+  background: var(--rw-panel, #14212b);
+  z-index: 1;
+}
+.ot-terminal summary {
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.ot-detail > div {
+  padding: 9px 12px;
+}
+.ot-detail dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+.ot-detail dl div {
+  background: var(--rw-panel, #14212b);
+  padding: 5px;
+}
+.ot-detail dd {
+  margin: 2px 0;
+  font-size: 13px;
+}
+.ot-detail p {
+  margin-left: 0;
+}
+.ot-event {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  margin: 6px 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--rw-line, #2d3e4b);
+}
+.ot-event p {
+  margin: 0;
+}
+.ot-event a {
+  color: var(--rw-accent, #85c6ed);
+}
+.ot-terminal td button {
+  margin: 2px;
+  font-size: 11px;
+}

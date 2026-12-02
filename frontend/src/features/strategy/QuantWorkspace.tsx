@@ -36,6 +36,8 @@ import { StockTerminal } from './StockTerminal';
 
 import { CapitalWorkspace } from './CapitalWorkspace';
 import { DeskStudy, studyTitles, type DeskMode } from './DeskStudy';
+import { OpportunityTerminal } from './OpportunityTerminal';
+import {AccountRanking} from './AccountRanking';
 import { InvestmentDesk, StudyClassroom, investmentTitles } from './InvestmentDesk';
 
 import { AlphaResearch } from './AlphaResearch';
@@ -467,7 +469,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       window.history.replaceState(window.history.state,'',url);
     }
   },[symbol, pane,alphaId,deskRecord,paperDay,requestedDaily,selectedExperimentId,initialAnalysis,researchId,paperId,paperSeed,comparison,factorKey,factorFrom,returnView,dailyFrom,selectedDatasetId]);
-  const running = paperCatalog.rows.filter(item => lifecycleLabel(item) === '模拟中').length + alphaCatalog.accounts.length;
+  const running = alphaCatalog.running ?? (paperCatalog.rows.filter(item => lifecycleLabel(item) === '模拟中').length + alphaCatalog.accounts.filter(a=>a.lifecycle==='RUNNING').length);
   const handoff = factorKey.startsWith('code/') ? researchFactors.find(d=>d.identity.code===factorKey.slice(5)) : undefined;
   function showDailyExperiment(id:number) {
     setDeskRecord('daily-' + id);
@@ -520,6 +522,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       window.history.replaceState(null,'',url);
       setPane('portfolioPlan');
     }}>查看组合方案的行业归因 ↗</button></div></div>}
+    {pane==='opportunities' && <OpportunityTerminal/>}
     {(pane in investmentTitles) && <InvestmentDesk key={pane} mode={pane as keyof typeof investmentTitles} versions={pane==='signals'||pane==='opportunities'?gridBases:paperCatalog.rows} onCompare={(v,q)=>openPaper({hypothesis:q??''},v)}/>}
     {pane==='classroom' && <StudyClassroom versions={gridBases}/>}
     {pane === 'portfolioPlan' && <PortfolioPlan versions={gridBases} loading={paperCatalog.loading} error={paperCatalog.error}/>}
@@ -596,6 +599,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       <button onClick={alphaCatalog.refresh}>重读研究账户</button></div>}
     {pane === 'paper' && <ExecutionWorkbench research={alphaCatalog.accounts} alphaId={alphaId} selectAlpha={showAlphaAccount} accounts={accounts} selected={alphaId ? undefined : activeAccount?.id}
       loading={paperCatalog.loading} error={paperCatalog.error} retry={paperCatalog.refresh} onSelect={showAccount}/>}
+    {pane === 'paper' && <AccountRanking onChange={()=>{alphaCatalog.refresh();paperCatalog.refresh();}}/>}
     {pane === 'paper' && <ForwardExcess regular={accounts} research={alphaCatalog.accounts}/>}
     {pane === 'paper' && alphaId && alphaAccount && alphaVersion && <AlphaAccountDetail key={alphaId+(paperDay??'')} initialDay={paperDay} account={alphaAccount} version={alphaVersion}/>}
     {pane === 'paper' && alphaId && !alphaAccount && <p role="status">{alphaCatalog.versions.length ? '没有关联的研究账户。' : '正在读取研究账户…'}</p>}
