@@ -8,7 +8,10 @@ import type { QuantExperiment, QuantStrategySpec } from './quantTypes';
 import { legName, methods } from './CapitalStudy';
 import { allocations, bases, families, frequencies, intervals } from './ClassicStrategies';
 
+import type { AlphaVersion } from './alphaCatalog';
+
 export interface ResearchRecord {
+  alpha?: AlphaVersion;
   key: string; id: number; name: string; status: string; created?: string;
   paper?: PaperVersion; daily?: QuantExperiment; spec?: QuantStrategySpec | null;
 }
@@ -19,6 +22,9 @@ export interface ResultSeries {
 }
 
 async function readResult(record: ResearchRecord, signal: AbortSignal): Promise<ResultSeries | null> {
+  if (record.alpha) {
+    return null;
+  }
   if (record.paper) {
     const r = await api<LedgerReport>('/api/quant/paper/versions/' + record.id + '/performance-ledger?source=HISTORY', { signal });
     if (r.state !== 'READY') {
@@ -51,7 +57,7 @@ export function useRecordResults(records: ResearchRecord[]) {
   latest.current = records;
   useEffect(() => {
     const ctrl = new AbortController();
-    const pending = latest.current.filter(r => !cache.current.has(r.key));
+    const pending = latest.current.filter(r => !r.alpha && !cache.current.has(r.key));
     async function work() {
       for (let record = pending.shift(); record && !ctrl.signal.aborted; record = pending.shift()) {
         const key = record.key;
@@ -77,6 +83,9 @@ export function useRecordResults(records: ResearchRecord[]) {
 }
 
 export function recordSettings(record: ResearchRecord): Record<string, string> {
+  if (record.alpha) {
+    return {调仓:"开盘", 资金分配:"每股 ≤ 1/3", 持股上限:"3"};
+  }
   const version = record.paper;
   if (!version) {
     const spec = record.spec;

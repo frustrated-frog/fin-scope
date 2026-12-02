@@ -5,6 +5,8 @@ import { ResearchBasis } from './ClassicStrategies';
 import { factorDirectory } from './factorDirectory';
 import { recordSettings, useRecordResults, type ResearchRecord, type ResultSeries } from './researchRecords';
 import './RecordWorkbench.css';
+import { liveUrl } from './alphaCatalog';
+import { AlphaRuleDetail } from './AlphaAccountDetail';
 
 type Result = ResultSeries | 'error' | null | undefined;
 type Props = {
@@ -145,7 +147,7 @@ export function RecordWorkbench({ mode, records, selected, select, onOpen, onAcc
   const [offset, setOffset] = useState<number>();
   const [reference, setReference] = useState<string | null>();
   const [override, setOverride] = useState<'main' | 'base'>('main');
-  const matching = records.filter(r => (r.name + ' #' + r.id + ' ' + r.status).toLowerCase().includes(filter.trim().toLowerCase()));
+  const matching = records.filter(r => (r.name + ' ' + (r.alpha?.id ?? '#' + r.id) + ' ' + r.status).toLowerCase().includes(filter.trim().toLowerCase()));
   const initial = mode === 'experiments' ? featured(records.flatMap(r => r.paper ? [r.paper] : [])) : undefined;
   const active = records.find(r => r.key === selected) ?? records.find(r => initial && r.paper?.id === initial.id) ?? records[0];
   const pageSize = mode === 'experiments' ? 8 : 12;
@@ -189,11 +191,11 @@ export function RecordWorkbench({ mode, records, selected, select, onOpen, onAcc
         const sim = r.paper?.book && r.paper.spec.capital > 0 ? r.paper.book.equity / r.paper.spec.capital - 1 : null;
         return <tr key={r.key} data-pick={r.key === active?.key ? 'main' : isLab && r.key === b?.key ? 'base' : undefined} onClick={() => pick(r)}>
           <th><button aria-pressed={r.key === active?.key || (isLab && r.key === b?.key)} onClick={e => { e.stopPropagation(); pick(r); }}>
-            <small>{r.daily ? '日频 ' : ''}#{r.id}</small><span>{r.name}</span></button></th>
-          <td>{settings['调仓'] ?? '盘中'}</td><td>{allocation || '—'}</td><td><ResultValue value={data?.net}/></td>
+            <small>{r.alpha ? r.alpha.id : <>{r.daily ? '日频 ' : ''}#{r.id}</>}</small><span>{r.name}</span></button></th>
+          <td>{settings['调仓'] ?? '盘中'}</td><td>{allocation || '—'}</td><td><ResultValue value={r.alpha?.history.find(h=>h.phase==='检验' && h.capital===10000)?.net ?? data?.net}/></td>
           {isLab ? <><td title={data?.benchmark}><ResultValue value={data?.excess}/></td><td>{pct(data?.drawdown == null ? null : -data.drawdown)}</td><td>{amount(data?.fees ?? null)}</td>
             <td>{data ? data.start.slice(2) + ' → ' + data.end.slice(2) : result === 'error' ? '读取失败' : result === undefined ? '读取中' : r.daily?.status && r.daily.status !== 'SUCCEEDED' ? r.status : '收盘样本不足'}</td></> :
-            <><td><ResultValue value={sim}/></td><td><Stamp value={r.status}/></td></>}
+            <><td>{r.alpha?.accounts.length ? <a href={liveUrl(r.alpha.accounts[0])} onClick={e=>e.stopPropagation()}>查看账户 ↗</a> : <ResultValue value={sim}/>}</td><td><Stamp value={r.status}/></td></>}
         </tr>;
       })}</tbody></table></div>
       {!visible.length && <p>{loading ? '正在读取版本…' : filter ? '没有匹配的研究记录。' : '暂无研究记录。'}</p>}
@@ -202,7 +204,7 @@ export function RecordWorkbench({ mode, records, selected, select, onOpen, onAcc
         {matching.length > pageSize && <div><button disabled={!currentPage} onClick={() => setOffset(currentPage - 1)} aria-label="上一页">‹</button>
           {currentPage + 1} / {Math.ceil(matching.length / pageSize)}<button disabled={(currentPage + 1) * pageSize >= matching.length} onClick={() => setOffset(currentPage + 1)} aria-label="下一页">›</button></div>}</footer>
     </section>
-    {active && (!isLab ? <RuleDetail record={active} result={results[active.key]} onOpen={onOpen} onAccount={onAccount} onFactors={onFactors}/> :
+    {active && (!isLab ? active.alpha ? <AlphaRuleDetail version={active.alpha}/> : <RuleDetail record={active} result={results[active.key]} onOpen={onOpen} onAccount={onAccount} onFactors={onFactors}/> :
       <><div className="rw-context"><b>主实验 #{active.id}　{active.name}</b>
         {b && <span>对照 #{b.id}　{b.name} <button onClick={() => setReference(null)} aria-label="移除对照">×</button></span>}
         <div className="rw-actions"><button onClick={() => onOpen(active)}>回测详情 ↗</button>

@@ -1,0 +1,70 @@
+.ar-terminal {
+  display: grid;
+  gap: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.ar-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 9px;
+}
+.ar-summary {
+  display: grid;
+  grid-template-columns: 1.3fr repeat(4, 1fr);
+  border-bottom: 1px solid #2d3e4b;
+}
+.ar-summary > div {
+  padding: 8px 12px;
+  display: grid;
+  border-inline-end: 1px solid #2d3e4b;
+  gap: 3px;
+}
+.ar-summary strong {
+  font:
+    600 19px/1.25 ui-monospace,
+    monospace;
+}
+.ar-summary small {
+  color: var(--rw-muted);
+  font-size: 11px;
+}
+.ar-summary > div:first-child strong,
+.ar-terminal a,
+.ar-links a {
+  color: #8bd5e8;
+}
+.ar-terminal [data-sign='1'] {
+  color: #f3afa5;
+}
+.ar-terminal [data-sign='-1'] {
+  color: #81d4b7;
+}
+.ar-formula {
+  display: block;
+  margin: 8px 0;
+  background: #0d1924;
+  padding: 8px;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+.ar-links {
+  display: flex;
+  gap: 12px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.ar-terminal .rw-body summary {
+  cursor: pointer;
+  color: #91cded;
+}
+.rw-fleet .rw-accounts .rw-scroll {
+  max-height: 390px;
+}
+.ar-terminal select {
+  font: inherit;
+  padding: 2px 6px;
+}
+.ar-account-filters {
+  padding: 5px 10px;
+  border-bottom: 1px solid #2d3e4b;
+}

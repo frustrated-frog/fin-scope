@@ -68,15 +68,16 @@ export type AccountFeedback = {
 };
 export function AlphaMechanisms({
   study,
-  feedback = [],
+  feedback = [], initialGroup, onAccount,
 }: {
   study?: MechanismStudy | null;
-  feedback?: AccountFeedback[];
+  feedback?: AccountFeedback[]; initialGroup?: string; onAccount?: (id:string)=>void;
 }) {
-  const [group, setGroup] = useState<keyof typeof labels>('A03');
+  const initial = Object.prototype.hasOwnProperty.call(labels, initialGroup ?? '') ? initialGroup as keyof typeof labels : 'A03';
+  const [group, setGroup] = useState<keyof typeof labels>(initial);
   const [phase, setPhase] = useState('检验');
   const [cap, setCap] = useState(10000);
-  const [key, setKey] = useState('a03');
+  const [key, setKey] = useState(initial==='A05' ? 'lead5' : groups[initial][0]);
   const [cursor, setCursor] = useState(-1);
   if (!study) {
     return (
@@ -119,6 +120,7 @@ export function AlphaMechanisms({
             <small>{g}</small> {labels[g]}
           </button>
         ))}
+        {onAccount && group!=='A05' && <button onClick={()=>onAccount(group==='A03'?'A03/fixed':group==='A06'?'A06/rev2':'A07/event')}>查看 {group} 研究账户 ↗</button>}
         <span />
         <label>
           样本{' '}

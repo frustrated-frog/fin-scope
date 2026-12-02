@@ -4,7 +4,7 @@ import './ResearchWorkspace.css';
 type Section = 'catalog' | 'experiments' | 'paper';
 
 const sections = {
-  catalog: { title: '策略与因子', metric: '盘中规则版本' },
+  catalog: { title: '策略与因子', metric: '策略版本' },
   experiments: { title: '回测实验', metric: '实验记录' },
   paper: { title: '模拟执行', metric: '运行中账户' },
 };

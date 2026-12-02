@@ -3,7 +3,7 @@ import { api } from '../../shared/api/client';
 import { TerminalSeries } from './TerminalSeries';
 import './AlphaResearch.css';
 import { AlphaMechanisms, type MechanismStudy, type AccountFeedback } from './AlphaMechanisms';
-import { AlphaPair, type Pair } from './AlphaPair';
+
 
 type Order = {
   name: string;
@@ -74,7 +74,6 @@ type Report = {
   quality?: Study;
   mechanisms?: MechanismStudy;
   feedback?: AccountFeedback[];
-  pair?: Pair;
   daily: Daily | null;
   accounts: Account[];
 };
@@ -94,17 +93,18 @@ const notes: Record<string, string> = {
 const pead =
   '首次披露净利润同比增长、ROE 为正。下个交易日跳空强于行业和指数，前三根 5 分钟线完整且第 15 分钟高于开盘，按下一根开盘撮合。持有期满或收盘亏损达 6% 时次日退出。利润增长只是代理指标，缺少分析师预期。';
 
-export function AlphaResearch() {
+export function AlphaResearch({onAccounts}: {onAccounts:(id?:string)=>void}) {
+  const params = new URLSearchParams(window.location.search);
+  const studyId = params.get('alphaStudy') ?? '';
   const [view, setView] = useState(() => {
     const query = new URLSearchParams(window.location.search);
-    return query.has('alphaMechanisms') ? 'mechanisms' : query.has('a03Pair') ? 'pair' : 'daily';
+    return query.has('alphaMechanisms') || ['A03','A05','A06','A07'].includes(studyId) ? 'mechanisms' : 'daily';
   });
-  const paired = view === 'pair';
   const [updated, useUpdated] = useState(true);
-  const [day, date] = useState('');
+  const [day, date] = useState(params.get('proposalDay') ?? '');
   const [sample, change] = useState('检验');
   const [cap, capital] = useState(10000);
-  const [selected, pick] = useState('ai');
+  const [selected, pick] = useState(studyId==='A04' ? 'quality' : 'ai');
   const [cursor, setCursor] = useState(-1);
   const [data, set] = useState<Report>();
   const [error, fail] = useState('');
@@ -187,13 +187,12 @@ export function AlphaResearch() {
         <button aria-pressed={view === 'mechanisms'} onClick={() => setView('mechanisms')}>
           策略机制对照
         </button>
-        <button aria-pressed={paired} onClick={() => setView('pair')}>
-          A03 · AI 与固定规则模拟
+        <button onClick={() => onAccounts()}>
+          查看模拟执行 ↗
         </button>
       </nav>
       {view === 'mechanisms' && !data && !error && <p role="status">正在读取策略机制对照与账户反馈…</p>}
-      {view === 'mechanisms' && data && <AlphaMechanisms study={data.mechanisms} feedback={data.feedback} />}
-      {paired && <AlphaPair pair={data?.pair} />}
+      {view === 'mechanisms' && data && <AlphaMechanisms initialGroup={studyId} onAccount={onAccounts} study={data.mechanisms} feedback={data.feedback} />}
       {error && <p role="alert">{error}</p>}
       {view === 'daily' && (
         <>
@@ -441,7 +440,7 @@ export function AlphaResearch() {
                     次完整交易。补涨另需跑赢领涨和行业抽样。重复使用的历史区间只用于筛选。每日新提案通过后，从后续交易日开始独立记账，最多两套，各
                     1 万元。盘前冻结委托，09:35 至 09:40 前按首根 5
                     分钟线开盘价加滑点撮合，日终估值。模拟另设账户回撤达 10%
-                    后停止买入并尝试退出。休眠漏跑不补单。此处独立记账，与原模拟账户分开。
+                    后停止买入并尝试退出。休眠漏跑不补单。各账户独立记账，已开户的提案可在「模拟执行 → 账户运行」查看。
                   </p>
                 </details>
               </article>
@@ -489,8 +488,7 @@ export function AlphaResearch() {
         </>
       )}
       <div className="al-grid">
-        {!paired &&
-          data?.accounts.map((a) => (
+        {data?.accounts.map((a) => (
             <article key={a.id}>
               <header>
                 <strong>盘中账户 #{a.id}</strong>
