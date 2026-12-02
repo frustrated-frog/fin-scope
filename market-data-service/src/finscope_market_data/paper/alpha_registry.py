@@ -46,6 +46,12 @@ def bootstrap(root):
         if method in mechanisms.get("methods", {}):
             title, days, rule = mechanisms["methods"][method]
             versions.append(dict(id=id_, title=title, method=method, days=days, stop=6, rationale=rule, rule=rule))
+    if (root/"alpha-opportunity-study-v2.json").is_file():
+        for family,days,rule in (("A03",5,"Sol 比较机会与现金，盘中突破确认后挂出下一根可执行委托。"),
+                ("A06",3,"历史冲击、行业广度、企稳及风险排序。回踩确认后入场，反弹兑现、止损或到期退出。"),
+                ("A07",5,"Sol 基于有可得时间的事件评估经济影响。在事件之后的盘中量价确认后入场，利好兑现或撤销退出。")):
+            versions.append(dict(id=family+"@2",revision=2,title=family+" V2 · "+{"A03":"机会管理","A06":"回踩确认","A07":"事件重估"}[family],
+                                 method=family.lower()+"_v2",rationale=rule,rule=rule,days=days,stop=6))
     write_versions(root, versions)
 
 
@@ -69,22 +75,22 @@ def account(v, arm, first, status, book, curve, plans):
     return dict(id=v["id"] + "/" + arm, strategy=v["id"], title=v["title"] + " · " + ARMS[arm],
                 management="AI 管理" if arm == "managed" else "固定规则", first=first, state=status,
                 capital=CAPITAL, cash=book["cash"], fees=book["fees"], fills=book["fills"], holdings=holdings,
-                equity=round(book["cash"] + sum(h["shares"] * h["mark"] for h in holdings), 2),
+                receivable=book.get("dividendReceivable",0),equity=round(book["cash"] + book.get("dividendReceivable",0)+sum(h["shares"] * h["mark"] for h in holdings), 2),
                 curve=curve, sessions=plans, benchmark="沪深 300")
 
 
 def research_account(v, ledger, arm, pair):
     curve = [dict(day=r["day"], net=r[arm] / CAPITAL - 1, index=r["index"] / ledger["indexBase"] - 1,
-                  stale=r.get(arm + "Stale", []), halted=bool(r.get(arm + "Halt"))) for r in ledger["curve"]]
+                  weight=r.get(arm+"Weight"),fees=r.get(arm+"Fees"),rights=r.get(arm+"Rights",[]),stale=r.get(arm + "Stale", []), halted=bool(r.get(arm + "Halt"))) for r in ledger["curve"]]
     plans = []
     for d, p in sorted(ledger["plans"].items(), reverse=True)[:90]:
         block = p.get("arms" if pair else "accounts", {}).get(arm, {})
         matched = p.get("execution", {}).get(arm)
         candidates = p.get("candidates", [] if pair else {})
         ranked = candidates if pair else candidates.get(arm, [])
-        plans.append(dict(day=d, asOf=p.get("asOf"), frozen=p.get("frozen"), status=p.get("status"),
+        plans.append(dict(day=d, asOf=p.get("asOf"), frozen=p.get("frozen"), status=p.get("status"),matched=p.get("matched"),
                           reason=block.get("reason"), model=block.get("model"), coverage=p.get("coverage"),
-                          issues=block.get("issues", {}), candidates=ranked,
+                          priorHoldings=block.get("book",{}).get("positions",{}),targets=block.get("targets",{}),equity=block.get("equity"),issues=block.get("issues", {}), candidates=ranked,
                           orders=matched["events" if pair else "orders"] if matched else block.get("orders", [])))
     return account(v, arm, ledger["first"], ledger["status"], ledger["books"][arm], curve, plans)
 
@@ -136,4 +142,14 @@ def snapshot(root):
         v["history"] = history(quality if key == "quality" else mechanisms if id_ in FAMILIES else daily, key)
         v["reference"] = history(reference, key) if key in ("rev2","event") else []
         v["status"] = "研究模拟" if v["accounts"] else "仅历史研究" if v["history"] else "等待回测"
-    return dict(versions=versions, accounts=accounts)
+    from .opportunity_terminal import research_accounts
+    research_accounts(root,accounts)
+    for v in versions:
+        v["accounts"]=[a["id"] for a in accounts if a["strategy"]==v["id"]]
+        if v.get("revision")==2:
+            v["status"]="研究模拟" if v["accounts"] else "独立版本 · 待开户"
+    with closing(sqlite3.connect(root/"paper-trading.db")) as db:
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        native=sum(db.execute("SELECT count(*) FROM "+t+" WHERE lifecycle='RUNNING'").fetchone()[0]
+                   for t in ("paper_account","portfolio_account") if t in tables)
+    return dict(versions=versions, accounts=accounts,running=native+sum(a["lifecycle"]=="RUNNING" for a in accounts))

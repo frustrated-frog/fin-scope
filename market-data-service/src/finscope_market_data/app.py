@@ -243,6 +243,8 @@ def create_app(
         from .paper.alpha_research_accounts import maintain as maintain_research_accounts
         await asyncio.to_thread(register_alpha_versions, config.data_dir)
         research_accounts_task = asyncio.create_task(maintain_research_accounts(config.data_dir, paper, capture_stop))
+        from .paper.opportunity_runtime import maintain as maintain_opportunities
+        opportunity_task=asyncio.create_task(maintain_opportunities(config.data_dir,paper,capture_stop))
         pair_task=asyncio.create_task(maintain_pair(config.data_dir,paper,capture_stop))
         alpha_task = asyncio.create_task(maintain_alpha(config.data_dir, application.state.router, capture_stop, paper))
         dataset_task = asyncio.create_task(paper.datasets.run(capture_stop))
@@ -266,6 +268,8 @@ def create_app(
             research_task.cancel()
             price_task.cancel()
             await asyncio.gather(research_task, price_task, return_exceptions=True)
+            opportunity_task.cancel()
+            await asyncio.gather(opportunity_task,return_exceptions=True)
             await research_accounts_task
             await pair_task
             await alpha_task

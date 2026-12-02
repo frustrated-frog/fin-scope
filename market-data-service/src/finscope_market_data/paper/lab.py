@@ -748,6 +748,13 @@ class PaperLab:
         @router.post("/versions/desk-studies")
         def desk_study(query: desk_replay.StudyQuery):
             try:
+                from . import opportunity_terminal as terminal
+                if query.mode=="opportunityDesk":
+                    return terminal.opportunity(self.path.parent,query.date)
+                if query.mode=="accountRanking":
+                    return terminal.leaderboard(self,query.compareDate,query.date)
+                if query.mode=="accountControl":
+                    return terminal.control(self,query.account,query.action)
                 if query.mode == "alphaRegistry":
                     from .alpha_registry import snapshot
                     return snapshot(self.path.parent)

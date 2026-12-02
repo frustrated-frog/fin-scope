@@ -224,6 +224,8 @@ def replay(panel, days, key, capital, spec=None, resume=None, settlements=None, 
             return event
 
         if settlements is not None:
+            from . import research_rights
+            research_rights.capture(book,d)
             if d in settlements:
                 book = settlements[d][key]["book"]
                 positions = book["positions"]
@@ -265,7 +267,7 @@ def replay(panel, days, key, capital, spec=None, resume=None, settlements=None, 
                     slots -= 1
                     if not slots:
                         break
-        equity = book["cash"]
+        equity = book["cash"] + book.get("dividendReceivable",0)
         for c, p in positions.items():
             mark = raw_tape.close(c, d) if raw_tape else (prices[c].close if c in prices else None)
             if mark is not None:
@@ -280,7 +282,9 @@ def replay(panel, days, key, capital, spec=None, resume=None, settlements=None, 
                 day=d,
                 net=equity / capital - 1,
                 index=panel.index[d]["close"] / base - 1,
-                weight=1 - book["cash"] / equity,
+                weight=(equity-book["cash"]-book.get("dividendReceivable",0))/equity,
+                fees=book["fees"],
+                **(dict(rights=research_rights.unresolved(book),halted=drawdown>=0.10) if settlements is not None else {}),
             )
         )
     return dict(

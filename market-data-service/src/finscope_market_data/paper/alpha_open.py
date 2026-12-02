@@ -134,5 +134,19 @@ async def opening_tick(root, paper, now):
         current = latest.get("plan", {})
         if current.get("stamp") != plan.get("stamp") or current.get("matched"):
             continue
-        current.update(matched=stamp.isoformat(), settlement=match(plan, bars))
-        save(path, latest)
+        from .alpha_registry import daily_version
+        from .opportunity_accounts import transaction,filter_block
+        from .research_rights import adjusted
+        family=daily_version(record)["id"]
+        blocks={k:await adjusted(paper,b,day) for k,b in plan["accounts"].items()}
+        if datetime.now(ZONE).strftime("%Y-%m-%dT%H:%M") >= day+"T09:40":
+            continue
+        with transaction(root) as db:
+            effective={};cancelled={}
+            for k,b in blocks.items():
+                effective[k],cancelled[k]=filter_block(db,family+"/"+k,current.get("stamp"),b)
+            settlement=match(dict(plan,accounts=effective),bars)
+            for k,r in settlement.items():
+                r["orders"].extend(cancelled[k])
+            current.update(matched=stamp.isoformat(), settlement=settlement)
+            save(path, latest)

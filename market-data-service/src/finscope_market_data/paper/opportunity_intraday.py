@@ -1,0 +1,126 @@
+"""Evaluate fresh issuer news in the active session and preserve every decision revision."""
+
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+import sqlite3
+import re
+
+from .alpha_daily import ZONE, get, save
+from .alpha_catalysts import issuer_event
+from .alpha_trials import Panel
+from .alpha_tape import RawTape
+from .alpha_forward_prices import extend_panel, ForwardTape
+from .opportunity_accounts import successor
+from .opportunity_study import features, event_detail, FILE
+from .opportunity_decisions import reviewed, estimate
+from ..research_fundamentals import FinancialHistory
+
+
+def news_since(db, start, cut, names):
+    matches = {}
+    # Latest version of an item by the cutoff. All three availability clocks must have elapsed.
+    for id_, title, pub, at in db.execute(
+        """SELECT v.report_id,v.title,r.published_at,
+            max(r.published_at,r.first_seen_at,v.detected_at) AS at FROM news_report_version v JOIN news_report r
+            ON r.id=v.report_id WHERE v.detected_at>=? AND at>? AND at<=? ORDER BY at,v.version""",
+        (start[:10], start, cut),
+    ):
+        headline = title.strip("【 ")
+        code = None
+        for i in range(min(16, len(headline)), 1, -1):
+            code = names.get(headline[:i])
+            if code:
+                break
+        if not code:
+            continue
+        rest = headline[i:].lstrip("：:， ")
+        kind = issuer_event(rest)
+        if not kind:
+            for k, pattern in (
+                ("财报披露", "发布.{0,8}(?:财报|季度报告|年报)|净利润同比"),
+                ("产业政策", "获得.{0,12}补贴|纳入.{0,12}采购目录"),
+                ("供需变化", "正式投产|宣布.{0,10}(?:停产|提价)|产能.{0,8}投产"),
+            ):
+                if re.search(pattern, rest):
+                    kind = k
+                    break
+        if kind:
+            matches[id_] = (
+                code,
+                dict(id=id_, title=title, published=pub, at=at, kind=kind),
+            )
+    return list(matches.values())
+
+
+def scan(root, now):
+    day = now.date().isoformat()
+    path = root / "opportunity-sessions" / (day + ".json")
+    archive = get(path, {})
+    if "A07" not in archive:
+        return
+    frame = archive["A07"]
+    end = frame["asOf"]
+    cut = now.replace(tzinfo=None).isoformat()
+    h = FinancialHistory(root, end, end)
+    names = {v[0]: c for c, v in h.valuations.get(end, {}).items()}
+    source = Path(get(root / "alpha-news-source.json")["path"])
+    since = frame.get("newsThrough", end + "T15:00:00")
+    with closing(
+        sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)
+    ) as db:
+        found = news_since(db, since, cut, names)
+        if not found:
+            return
+        panel = Panel(root, end)
+        extend_panel(root, panel, end)
+        panel.days.append(day)
+        panel.build(len(panel.days) - 1, h.industries(end), set(), None)
+        groups = {r[0]: g for g in panel.groups[day] for r in g[3]}
+        tape = ForwardTape(root, RawTape(root, end, end))
+        by = {r["code"]: dict(r, events=list(r["events"])) for r in frame["rows"]}
+        study = get(root / FILE)
+        for code, n in found:
+            if code not in groups:
+                continue
+            if code not in by:
+                f = features(panel, h, day, code, groups[code])
+                by[code] = dict(
+                    code=code,
+                    name=h.valuations[end][code][0],
+                    sector=groups[code][1],
+                    price=tape.close(code, end),
+                    score=0,
+                    features=f,
+                    estimate=estimate(study, "A07", f, end),
+                    roundTrip=None,
+                    signal=n["title"],
+                    events=[],
+                    lot=200 if code.startswith(("688", "689")) else 100,
+                )
+            ev = event_detail(db, code, n, cut)
+            by[code]["events"].append(ev)
+            by[code]["signal"] = n["title"]
+            by[code]["score"] = len(by[code]["events"])
+    state = successor(root, "A07")
+    book = (state or {}).get("book", dict(positions={}, cash=10000))
+    from copy import deepcopy
+
+    frame.setdefault("revisions", []).append(
+        {
+            k: deepcopy(frame.get(k))
+            for k in ("created", "decision", "modelError", "newsThrough", "rows")
+        }
+    )
+    frame.update(rows=list(by.values()), newsThrough=cut)
+    try:
+        frame["decision"] = reviewed(
+            "A07", frame["rows"], book["positions"], book["cash"], cut
+        )
+        frame.pop("modelError", None)
+    except (RuntimeError, ValueError, TimeoutError, OSError) as exc:
+        frame.update(
+            modelError=type(exc).__name__ + " · 新事件未获合规判断", decision=None
+        )
+    frame["created"] = datetime.now(ZONE).isoformat()
+    save(path, archive)

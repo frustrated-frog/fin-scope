@@ -532,7 +532,11 @@ def control(lab, pid, action, now):
         account = db.execute(
             "SELECT * FROM portfolio_account WHERE id=?", (pid,)
         ).fetchone()
-        if action == "pause":
+        if account and account["lifecycle"]=="STOPPED":
+            if action!="stop":
+                raise ValueError("已停止的组合不能恢复")
+            return {"id":pid,"lifecycle":"STOPPED"}
+        if action in ("pause","stop"):
             if not account:
                 raise ValueError("组合尚未启动")
             state = json.loads(account["state"])
@@ -542,8 +546,8 @@ def control(lab, pid, action, now):
             portfolio_orders.store(db, pid, "account", state["orders"])
             state["orders"] = []
             db.execute(
-                "UPDATE portfolio_account SET lifecycle='PAUSED',state=?,status='已暂停，待执行委托已撤销',revision=revision+1 WHERE id=?",
-                (encode(state), pid),
+                "UPDATE portfolio_account SET lifecycle=?,state=?,status=?,revision=revision+1 WHERE id=?",
+                ("STOPPED" if action=="stop" else "PAUSED",encode(state),"已停止" if action=="stop" else "已暂停，待执行委托已撤销", pid),
             )
         elif not account or account["lifecycle"] != "RUNNING":
             if not row["history"]:

@@ -86,3 +86,44 @@ def historical(panel, tape, days, ranks, key, capital, duration, stop, weak=None
             key=lambda r: -abs(r["pnl"]),
         ),
     )
+
+
+def sources_of_return(result, raw):
+    """Attribute archived fills between closes, including sell-day overnight returns."""
+    capital=result["capital"]
+    holdings={}
+    before=capital
+    daily=[]
+    for mark in result["curve"]:
+        day=mark["day"];fees=overnight=intraday=0.;complete=True
+        changed={k:[v[0],v[1]] for k,v in holdings.items()}
+        orders=[o for o in result["orders"] if o["available"][:10]==day and o["action"]=="成交"]
+        for code,(quantity,prior) in holdings.items():
+            bar=raw.first(code,day)
+            if not bar:
+                complete=False
+                continue
+            overnight+=quantity*(bar.open-prior)
+            changed[code]=[quantity,bar.open]
+        for o in orders:
+            c=o["code"];q=o["quantity"];price=o["price"];fees+=o["fee"]
+            n,basis=changed.get(c,[0,0])
+            if o["side"]=="BUY":
+                changed[c]=[n+q,(n*basis+q*price)/(n+q)]
+            else:
+                intraday+=q*(price-basis);changed[c]=[n-q,basis]
+        holdings={}
+        for c,(q,basis) in changed.items():
+            if q:
+                close=raw.close(c,day)
+                if close is None:
+                    complete=False
+                    close=basis
+                intraday+=q*(close-basis);holdings[c]=(q,close)
+        after=capital*(1+mark["net"])
+        daily.append(dict(day=day,overnight=overnight/capital,intraday=intraday/capital,cost=fees/capital,
+                          actual=(after-before)/capital,complete=complete));before=after
+    residual=result["net"]-sum(r["overnight"]+r["intraday"]-r["cost"] for r in daily)
+    return dict(net=result["net"],overnight=sum(r["overnight"] for r in daily),intraday=sum(r["intraday"] for r in daily),
+                cost=result["fees"]/capital,residual=residual,reconciled=all(r["complete"] for r in daily) and abs(residual)<.00005,
+                days=len(daily),fills=result["fills"],daily=daily)

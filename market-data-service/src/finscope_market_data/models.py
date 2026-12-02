@@ -318,6 +318,8 @@ class StockValuationSnapshot(BaseModel):
 
 class CorporateAction(BaseModel):
     ex_date: str
+    pay_date: str | None = None
+    listing_date: str | None = None
     event_types: list[str] = Field(default_factory=list)
     dividend_per_share: float = 0
     per_share_bonus: float = 0

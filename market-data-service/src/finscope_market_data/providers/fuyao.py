@@ -332,6 +332,8 @@ class FuyaoMarketDataProvider:
             event_types.append("UNKNOWN")
         return CorporateAction(
             ex_date=_date_time(_required(item, "ex_date_ms")).date().isoformat(),
+            pay_date=_date_time(item["pay_date_ms"]).date().isoformat() if item.get("pay_date_ms") else None,
+            listing_date=_date_time(item["listing_date_ms"]).date().isoformat() if item.get("listing_date_ms") else None,
             event_types=event_types,
             dividend_per_share=dividend,
             per_share_bonus=bonus,

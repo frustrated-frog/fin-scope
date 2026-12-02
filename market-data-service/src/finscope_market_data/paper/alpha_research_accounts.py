@@ -19,6 +19,8 @@ from .releases.orders_v1 import plan_orders
 from .alpha_tape import RawTape
 from .alpha_forward_prices import ForwardTape, extend_panel
 from .alpha_trials import Panel, START, SPLIT, END
+from .opportunity_accounts import transaction, filter_block
+from . import research_rights
 from .engine import new_book
 
 FILE = "alpha-research-accounts-v1.json"
@@ -77,6 +79,7 @@ def settle(ledger, panel, tape, day):
     ledger.setdefault("indexBase", panel.index[prior]["close"])
     row = dict(day=day, index=panel.index[day]["close"])
     for k, book in ledger["books"].items():
+        research_rights.capture(book,day)
         stale = []
         for c, p in book["positions"].items():
             raw = tape.close(c, day)
@@ -84,11 +87,14 @@ def settle(ledger, panel, tape, day):
                 stale.append(c)
             else:
                 p["mark"] = raw
-        equity = round(book["cash"] + sum(p["mark"] * sum(n for _, n in p["lots"])
+        equity = round(book["cash"] + book.get("dividendReceivable",0) + sum(p["mark"] * sum(n for _, n in p["lots"])
                                           for p in book["positions"].values()), 2)
         peak = max([CAPITAL] + [r[k] for r in ledger["curve"]])
         row.update({k: equity, k + "Stale": stale,
                     k + "Halt": bool(ledger["curve"] and ledger["curve"][-1][k + "Halt"]) or equity <= peak * (1 - HALT)})
+        row[k+"Weight"] = (equity-book["cash"]-book.get("dividendReceivable",0))/equity if equity else None
+        row[k+"Fees"] = book["fees"]
+        row[k+"Rights"] = research_rights.unresolved(book)
         book["equity"] = equity
     ledger["curve"].append(row)
 
@@ -156,16 +162,26 @@ async def opening(root, ledger, paper, now):
     stamp = datetime.now(ZONE)
     if stamp.date() != now.date() or stamp.hour != 9 or not 35 <= stamp.minute < 40 or (stamp.minute < 39 and codes - bars.keys()):
         return
-    result = match(plan, bars)
-    for k, item in result.items():
-        for order in item["orders"]:
-            p = item["book"]["positions"].get(order["code"])
-            if p:
-                p["name"] = order["name"]
-        ledger["books"][k] = item["book"]
-    plan.update(matched=stamp.isoformat(), execution=result, status="已撮合")
-    ledger["status"] = "开盘已撮合，等待收盘估值"
-    save(root / FILE, ledger)
+    blocks={k:await research_rights.adjusted(paper,b,day) for k,b in plan["accounts"].items()}
+    if datetime.now(ZONE).strftime("%Y-%m-%dT%H:%M") >= day+"T09:40":
+        return
+    with transaction(root) as db:
+        effective={}
+        cancelled={}
+        for k,block in blocks.items():
+            effective[k],cancelled[k]=filter_block(db,("A06/" if k=="rev2" else "A07/")+k,plan.get("frozen"),block)
+        result = match(dict(plan,accounts=effective), bars)
+        for k, item in result.items():
+            item["orders"].extend(cancelled[k])
+            for order in item["orders"]:
+                p = item["book"]["positions"].get(order["code"])
+                if p:
+                    p["name"] = order["name"]
+            ledger["books"][k] = item["book"]
+        plan.update(matched=stamp.isoformat(), execution=result, status="已撮合")
+        ledger["status"] = "开盘已撮合，等待收盘估值"
+        save(root / FILE, ledger)
+
 
 
 async def maintain(root, paper, stop):
@@ -188,6 +204,8 @@ async def maintain(root, paper, stop):
                             end = previous_session(now.date() + timedelta(days=int(now.hour >= 21)))
                             future = next_session(end) if end else None
                             if future and str(future) >= ledger["first"] and str(future) not in ledger["plans"]:
+                                for book in ledger["books"].values():
+                                    await research_rights.refresh(paper,book,str(end))
                                 await asyncio.to_thread(prepare, root, ledger, str(end), str(future))
                     except Exception as exc:
                         # Reload the last committed state. Never publish a partly marked day.

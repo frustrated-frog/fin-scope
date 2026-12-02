@@ -17,6 +17,8 @@ from .alpha_forward_prices import ForwardTape, extend_panel
 from .alpha_trials import Panel, lot
 from .releases.rank_v1 import candidates
 from .releases.allocation_v1 import Allocation, Target, shares, value, constraints, build_block
+from .opportunity_accounts import transaction, filter_block
+from . import research_rights
 from .engine import new_book, execute
 from .research import DECISION_MODEL, QUANT_EFFORT, invoke_decision
 
@@ -150,11 +152,19 @@ async def opening(root, pair, paper, now):
         or (stamp.minute < 39 and len(bars) < len(codes))
     ):
         return
-    plan["execution"] = {k: match_book(plan["arms"][k], bars, day) for k in ARMS}
-    plan.update(status="已撮合", matched=stamp.isoformat())
-    pair["status"] = "开盘已撮合，等待收盘估值"
-    pair["books"] = {k: v["book"] for k, v in plan["execution"].items()}
-    save(root / FILE, pair)
+    blocks = {k:await research_rights.adjusted(paper,plan["arms"][k],day) for k in ARMS}
+    if datetime.now(ZONE).strftime("%Y-%m-%dT%H:%M") >= day+"T09:40":
+        return
+    with transaction(root) as db:
+        result = {}
+        for k,block in blocks.items():
+            effective,cancelled=filter_block(db,"A03/"+k,plan.get("frozen"),block)
+            result[k]=match_book(effective,bars,day)
+            result[k]["events"].extend(cancelled)
+        plan.update(execution=result,status="已撮合",matched=stamp.isoformat())
+        pair["status"] = "开盘已撮合，等待收盘估值"
+        pair["books"] = {k: v["book"] for k, v in result.items()}
+        save(root / FILE, pair)
 
 
 def rolling(pair, row):
@@ -189,6 +199,7 @@ def close(root, pair, end):
         pair.setdefault("indexBase", panel.index[panel.days[panel.days.index(d) - 1]]["close"])
         contributions = {}
         for k, book in pair["books"].items():
+            research_rights.capture(book,d)
             row[k + "Stale"] = []
             for c, p in book["positions"].items():
                 raw = tape.close(c, d)
@@ -207,7 +218,9 @@ def close(root, pair, end):
             for c, amount in amounts.items():
                 contributions[c] = contributions.get(c, 0) + amount * (1 if k == "managed" else -1)
             row[k + "Marks"] = marks
-            row[k] = round(value(book), 2)
+            row[k] = round(value(book) + book.get("dividendReceivable",0), 2)
+            row[k+"Weight"] = sum(marks.values())/row[k] if row[k] else None
+            row[k+"Rights"] = research_rights.unresolved(book)
             row[k + "Halt"] = bool(prior.get(k + "Halt")) or row[k] <= 0.9 * max(
                 [CAP] + [v[k] for v in pair["curve"]]
             )
@@ -239,6 +252,8 @@ async def maintain(root, paper, stop):
                     end = previous_session(today + timedelta(days=int(now.hour >= 21)))
                     future = next_session(end) if end else None
                     if future and str(future) >= pair["first"] and str(future) not in pair["plans"]:
+                        for book in pair["books"].values():
+                            await research_rights.refresh(paper,book,str(end))
                         await asyncio.to_thread(close, root, pair, str(end))
                         await asyncio.to_thread(prepare, root, pair, str(end), str(future))
             except Exception as exc:
