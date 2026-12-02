@@ -39,6 +39,7 @@ export type MechanismStudy = {
   examples: { id: string; day: string; name: string; kind: string; title: string; at: string }[];
 };
 const pct = (n: number) => (n > 0 ? '+' : '') + (n * 100).toFixed(2) + '%';
+const availablePct = (value?: number) => (value == null ? '暂无数据' : pct(value));
 const pp = (n: number) => pct(n).replace('%', '');
 const color = (n: number) => (n > 0 ? 'positive' : n < 0 ? 'negative' : '');
 const groups: Record<string, string[]> = {
@@ -212,7 +213,7 @@ export function AlphaMechanisms({
             ]}
           />
           <footer>
-            {dates.length} 个交易日 · 当日股票仓位 {pct(row.curve[selected]?.weight ?? 0)} · 与 A03
+            {dates.length} 个交易日 · 当日股票仓位 {availablePct(row.curve[selected]?.weight)} · 与 A03
             日收益相关系数 {row.corrA03?.toFixed(2) ?? '样本无波动'}
           </footer>
         </article>
@@ -320,7 +321,7 @@ export function AlphaMechanisms({
                 <small>{a.at?.slice(0, 16).replace('T', ' ') ?? a.status}</small>
                 {a.id === 1 && (
                   <p>
-                    账户 {pct(a.net ?? 0)}，原池等权 {pct(a.pool ?? 0)}。
+                    账户收益 {availablePct(a.net)}，原池等权 {availablePct(a.pool)}。
                     {(a.missedLeaders ?? []).map((s) => (
                       <small key={s.code}>
                         {s.code}　{pct(s.net)}　{s.rejected?.join('、') || '期间无成交'}
@@ -330,7 +331,7 @@ export function AlphaMechanisms({
                 )}
                 {a.id === 2 && (
                   <p>
-                    {a.fills} 笔成交，累计费用 ¥ {a.fees?.toFixed(2)}，占本金 {pct(a.feeShare ?? 0)}。
+                    {a.fills ?? '—'} 笔成交，累计费用 ¥ {a.fees?.toFixed(2) ?? '—'}，占本金 {availablePct(a.feeShare)}。
                     {a.recentTrades?.slice(0, 4).map((e, i) => (
                       <small key={i}>
                         {e.at.slice(5, 16).replace('T', ' ')}　{e.code}　{e.side === 'BUY' ? '买入' : '卖出'}

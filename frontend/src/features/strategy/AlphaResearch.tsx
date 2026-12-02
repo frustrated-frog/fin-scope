@@ -191,7 +191,8 @@ export function AlphaResearch() {
           A03 · AI 与固定规则模拟
         </button>
       </nav>
-      {view === 'mechanisms' && <AlphaMechanisms study={data?.mechanisms} feedback={data?.feedback} />}
+      {view === 'mechanisms' && !data && !error && <p role="status">正在读取策略机制对照与账户反馈…</p>}
+      {view === 'mechanisms' && data && <AlphaMechanisms study={data.mechanisms} feedback={data.feedback} />}
       {paired && <AlphaPair pair={data?.pair} />}
       {error && <p role="alert">{error}</p>}
       {view === 'daily' && (
