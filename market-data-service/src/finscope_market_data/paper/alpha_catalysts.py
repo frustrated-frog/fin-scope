@@ -9,15 +9,41 @@ import sqlite3
 ADVERSE = re.compile(
     "被立案|收到立案|涉嫌重大|涉嫌信息披露违法|重大违法|退市风险警示|债务逾期|债券违约|终止重大|业绩预亏|预计亏损|合同终止|终止合同"
 )
-CONTRACT = re.compile("中标|签订.{0,8}(?:合同|订单)|签署.{0,8}(?:采购合同|供货协议)")
-APPROVAL = re.compile("获批上市|获.{0,6}注册证|获批生产")
+# A tender won for an operating project or a signed seller-side agreement.
+AWARD = re.compile("中标.{0,45}(?:项目|工程|标段|采购|供货|设备|服务|系统|总承包)|(?:项目|工程|设备|服务).{0,12}中标")
+SELLER = re.compile(
+    "(?:签订|签署).{0,22}(?:供货|供销|销售)(?:协议|合同)|"
+    "(?:作为|系)(?:总承包方|承包方|施工方).{0,20}(?:签订|签署).{0,20}合同|"
+    "(?:签订|签署).{0,12}(?:销售订单|供货订单)|(?:取得|获得|获|收到|斩获).{0,16}(?:销售|供货|批量|量产)订单"
+)
+NON_OPERATING = re.compile(
+    "互换便利|SFISF|质押式回购|建设用地|土地出让|土地使用权|借款|贷款|债券|资产收购|股权转让|"
+    "累计中标|累计签订|季度.{0,12}中标|招标人|采购方为本公司|作为采购方|作为买方"
+)
+APPROVAL = re.compile(
+    "获.{0,12}(?:药品|中成药|医疗器械)注册证|(?:新药|适应症|药品|药物|注射液|胶囊|片剂).{0,30}获批(?:上市|生产)"
+)
 EXCLUDE = re.compile(
-    "未中标|未获批|尚未|拟中标|预中标|中标候选|不涉及|否认|传闻|澄清|取消|终止|解除|子公司.{0,8}拟|签订意向"
+    "未中标|未获批|尚未|拟中标|拟签|预中标|中标候选|不涉及|否认|网传|不属实|传闻|澄清|取消|终止|解除|意向|拟获批"
 )
 REVOKED = re.compile(
     "取消中标|未中标|中标无效|撤销.{0,6}(?:中标|批准|注册证)|终止.{0,4}(?:合同|订单)|(?:合同|订单).{0,4}终止"
 )
 DENIAL = re.compile("未被立案|未收到立案|不存在.{0,8}(?:债务逾期|重大违法|退市风险)|未发生.{0,6}违约")
+
+
+def issuer_event(rest):
+    if ADVERSE.search(rest) and not DENIAL.search(rest):
+        return "重大不利"
+    if REVOKED.search(rest):
+        return "催化撤销"
+    if EXCLUDE.search(rest):
+        return None
+    if APPROVAL.search(rest):
+        return "监管批准"
+    if not NON_OPERATING.search(rest) and (AWARD.search(rest) or SELLER.search(rest)):
+        return "合同订单"
+    return None
 
 
 class NewsArchive:
@@ -59,19 +85,7 @@ class NewsArchive:
             rest = headline[size:].lstrip("：:， ")
             if not rest or rest[0] in "与和、":
                 continue
-            kind = (
-                "重大不利"
-                if ADVERSE.search(rest) and not DENIAL.search(rest)
-                else "催化撤销"
-                if REVOKED.search(rest)
-                else None
-                if EXCLUDE.search(rest)
-                else "合同订单"
-                if CONTRACT.search(rest)
-                else "监管批准"
-                if APPROVAL.search(rest)
-                else None
-            )
+            kind = issuer_event(rest)
             if kind and published >= start:
                 out[code].append(dict(id=id_, at=stamp, published=published, title=title, kind=kind))
         for items in out.values():
@@ -85,7 +99,7 @@ class FrozenNews:
     def __init__(self, root, database, first, last):
         import json
 
-        self.file = root / f"alpha-news-windows-v1-{first}-{last}.json"
+        self.file = root / f"alpha-news-windows-v2-{first}-{last}.json"
         self.source = None
         if self.file.exists():
             self.archive = json.loads(self.file.read_bytes())

@@ -124,3 +124,26 @@ def test_fixed_news_windows_remain_readable_after_source_retention(tmp_path, mon
     frozen = m.FrozenNews(tmp_path, original, "2026-11-10", "2026-11-18")
     events, feeds = frozen.window(*args)
     assert frozen.archive["versions"] == 1 and events == previous and len(feeds["2026-11-18"]) == 2
+
+
+def test_catalyst_requires_an_operating_benefit_for_the_named_issuer():
+    from finscope_market_data.paper.alpha_catalysts import issuer_event
+
+    for title in (
+        "中标央行第三批互换便利操作100亿元",
+        "全资子公司签订国有建设用地出让合同",
+        "作为采购方签订设备采购合同",
+        "子公司签订41.65亿元EPC总承包合同",
+        "关于收到中标通知书的公告",
+        "拟签订销售合同",
+        "子公司入选设备项目中标候选人",
+        "网传公司中标设备项目不属实",
+        "第三季度建筑业新中标且签约项目21个",
+        "首次公开发行股票获批上市",
+    ):
+        assert issuer_event(title) is None, title
+    for title in ("中标1.14亿元运维服务项目", "子公司签订6.2亿元供货合同", "获得批量订单"):
+        assert issuer_event(title) == "合同订单", title
+    assert issuer_event("获得《药品注册证书》") == "监管批准"
+    assert issuer_event("1类新药获批上市") == "监管批准"
+    assert issuer_event("原设备项目中标无效") == "催化撤销"
