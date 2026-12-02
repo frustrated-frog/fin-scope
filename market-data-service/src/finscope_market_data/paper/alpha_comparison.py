@@ -25,6 +25,30 @@ def daily_corr(a, b):
     return correlation(x, y) if len(x) == len(y) and len(set(x)) > 1 and len(set(y)) > 1 else None
 
 
+def exit_condition(key, days, p, strong, lead, bad, laggards):
+    weak = None
+    if key == "lead":
+        weak = lambda d, c, pos: days.index(d) - pos["start"] >= 3 and pos["sector"] not in lead[d]
+    elif key.startswith("lead"):
+        weak = lambda d, c, pos: pos["sector"] not in strong[d] or c in laggards[d]
+    elif key == "event":
+        weak = lambda d, c, pos: (
+            c in bad[d]
+            or pos["sector"]
+            not in {
+                s
+                for mean, s, _, _ in p.groups[d]
+                if mean
+                > p.index[p.days[p.days.index(d) - 1]]["close"]
+                / p.index[p.days[p.days.index(d) - 6]]["close"]
+                - 1
+            }
+        )
+    elif key.startswith("rev"):
+        weak = lambda d, c, pos: c in bad[d]
+    return weak
+
+
 def run(root, news_path):
     pair = get(root / "a03-research-pair.json")
     if news_path and news_path.is_file():
@@ -58,26 +82,7 @@ def run(root, news_path):
 
     def job(arg):
         phase, key, cap, days = arg
-        weak = None
-        if key == "lead":
-            weak = lambda d, c, pos: days.index(d) - pos["start"] >= 3 and pos["sector"] not in lead[d]
-        elif key.startswith("lead"):
-            weak = lambda d, c, pos: pos["sector"] not in strong[d] or c in laggards[d]
-        elif key == "event":
-            weak = lambda d, c, pos: (
-                c in bad[d]
-                or pos["sector"]
-                not in {
-                    s
-                    for mean, s, _, _ in p.groups[d]
-                    if mean
-                    > p.index[p.days[p.days.index(d) - 1]]["close"]
-                    / p.index[p.days[p.days.index(d) - 6]]["close"]
-                    - 1
-                }
-            )
-        elif key.startswith("rev"):
-            weak = lambda d, c, pos: c in bad[d]
+        weak = exit_condition(key, days, p, strong, lead, bad, laggards)
         row = historical(p, tape, days, ranks[key], key, cap, POLICIES[key][1], 0.06, weak)
         row["candidates"] = sum(len(ranks[key][d]) for d in days)
         print(phase, key, cap, tape.directory.name, len(tape.memo), flush=True)

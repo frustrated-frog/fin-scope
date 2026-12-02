@@ -6,6 +6,44 @@ from .alpha_trials import lot
 from .engine import new_book
 
 
+def plan_orders(book, ranked, key, age, equity, duration, stop, weak, halted, tape, prev, day, names, issues):
+    orders, occupied = [], set()
+    held = book["positions"]
+    for c, p in held.items():
+        reason = (
+            "账户回撤触及上限"
+            if halted
+            else "持有期满"
+            if age - p["start"] >= duration
+            else "收盘止损"
+            if p["mark"] <= p["entry"] * (1 - stop)
+            else "行业或事件条件失效"
+            if weak and weak(day, c, p)
+            else None
+        )
+        if reason and key != "hold":
+            orders.append(dict(code=c, sector=p["sector"], side="SELL", note=reason))
+        else:
+            occupied.add(p["sector"])
+    if not (key == "hold" and book["fills"]) and not halted:
+        for c, sector, note in ranked:
+            if len(occupied) >= 3:
+                break
+            if c in held or sector in occupied:
+                continue
+            price = tape.close(c, prev)
+            if not price:
+                issues["缺盘前未复权价"] += 1
+                continue
+            if price * lot(c) + 5 > equity / 3:
+                continue
+            orders.append(dict(code=c, sector=sector, note=note, side="BUY", budget=equity / 3))
+            occupied.add(sector)
+    for o in orders:
+        o.update(available=day + "T09:30", name=names.get(o["code"], o["code"]))
+    return orders
+
+
 def historical(panel, tape, days, ranks, key, capital, duration, stop, weak=None, halt_at=None):
     book = new_book(capital)
     equity = peak = capital
@@ -17,40 +55,9 @@ def historical(panel, tape, days, ranks, key, capital, duration, stop, weak=None
     pnl = defaultdict(float)
     for age, day in enumerate(days):
         prev = panel.days[panel.days.index(day) - 1]
-        orders, occupied = [], set()
         held = book["positions"]
-        for c, p in held.items():
-            reason = (
-                "账户回撤触及上限"
-                if halt_at is not None and dd >= halt_at
-                else "持有期满"
-                if age - p["start"] >= duration
-                else "收盘止损"
-                if p["mark"] <= p["entry"] * (1 - stop)
-                else "行业或事件条件失效"
-                if weak and weak(day, c, p)
-                else None
-            )
-            if reason and key != "hold":
-                orders.append(dict(code=c, sector=p["sector"], side="SELL", note=reason))
-            else:
-                occupied.add(p["sector"])
-        if not (key == "hold" and book["fills"]) and (halt_at is None or dd < halt_at):
-            for c, sector, note in ranks[day]:
-                if len(occupied) >= 3:
-                    break
-                if c in held or sector in occupied:
-                    continue
-                price = tape.close(c, prev)
-                if not price:
-                    issues["缺盘前未复权价"] += 1
-                    continue
-                if price * lot(c) + 5 > equity / 3:
-                    continue
-                orders.append(dict(code=c, sector=sector, note=note, side="BUY", budget=equity / 3))
-                occupied.add(sector)
-        for o in orders:
-            o.update(available=day + "T09:30", name=panel.names.get(o["code"], o["code"]))
+        orders = plan_orders(book, ranks[day], key, age, equity, duration, stop, weak,
+                             halt_at is not None and dd >= halt_at, tape, prev, day, panel.names, issues)
         bars = {o["code"]: tape.first(o["code"], day) for o in orders}
         old = {c: sum(q for _, q in p["lots"]) * p["mark"] for c, p in held.items()}
         # Check both carried and exiting holdings for an adjustment in the overnight interval.
