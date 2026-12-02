@@ -14,6 +14,9 @@ APPROVAL = re.compile("获批上市|获.{0,6}注册证|获批生产")
 EXCLUDE = re.compile(
     "未中标|未获批|尚未|拟中标|预中标|中标候选|不涉及|否认|传闻|澄清|取消|终止|解除|子公司.{0,8}拟|签订意向"
 )
+REVOKED = re.compile(
+    "取消中标|未中标|中标无效|撤销.{0,6}(?:中标|批准|注册证)|终止.{0,4}(?:合同|订单)|(?:合同|订单).{0,4}终止"
+)
 DENIAL = re.compile("未被立案|未收到立案|不存在.{0,8}(?:债务逾期|重大违法|退市风险)|未发生.{0,6}违约")
 
 
@@ -25,7 +28,7 @@ class NewsArchive:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             self.rows = db.execute(
                 """
-                SELECT v.report_id,v.version,v.title,r.provider_code,
+                SELECT v.report_id,v.version,v.title,r.provider_code,r.published_at,
                        max(r.published_at,r.first_seen_at,v.detected_at) AS available
                 FROM news_report_version v JOIN news_report r ON r.id=v.report_id
                 WHERE available>=? AND available<? ORDER BY available,v.report_id,v.version
@@ -37,14 +40,14 @@ class NewsArchive:
         # Most recent version of each source item as it was known by the requested close.
         records = {}
         feeds = defaultdict(set)
-        for id_, version, title, source, stamp in self.rows:
+        for id_, version, title, source, published, stamp in self.rows:
             if stamp > cutoff:
                 break
             if stamp >= start:
-                records[id_] = (title, stamp)
+                records[id_] = (title, stamp, published)
                 feeds[stamp[:10]].add(source)
         out = defaultdict(list)
-        for id_, (title, stamp) in records.items():
+        for id_, (title, stamp, published) in records.items():
             headline = title.strip("【 ")
             # Require a named issuer in the subject; exclude broad commentary and inferred beneficiaries.
             for size in range(min(16, len(headline)), 1, -1):
@@ -59,6 +62,8 @@ class NewsArchive:
             kind = (
                 "重大不利"
                 if ADVERSE.search(rest) and not DENIAL.search(rest)
+                else "催化撤销"
+                if REVOKED.search(rest)
                 else None
                 if EXCLUDE.search(rest)
                 else "合同订单"
@@ -67,6 +72,8 @@ class NewsArchive:
                 if APPROVAL.search(rest)
                 else None
             )
-            if kind:
-                out[code].append(dict(id=id_, at=stamp, title=title, kind=kind))
+            if kind and published >= start:
+                out[code].append(dict(id=id_, at=stamp, published=published, title=title, kind=kind))
+        for items in out.values():
+            items.sort(key=lambda n: (n["at"], n["id"]))
         return out, feeds

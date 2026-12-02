@@ -48,7 +48,30 @@ const groups: Record<string, string[]> = {
   A07: ['event', 'hold'],
 };
 const labels = { A03: '趋势回踩', A05: '行业领涨', A06: '条件反转', A07: '新闻催化' };
-export function AlphaMechanisms({ study }: { study?: MechanismStudy | null }) {
+export type AccountFeedback = {
+  id: number;
+  at?: string;
+  status?: string;
+  feeShare?: number;
+  fees?: number;
+  fills?: number;
+  pool?: number;
+  net?: number;
+  missedLeaders?: { code: string; net: number; rejected?: string[] }[];
+  recentTrades?: { code: string; side: string; at: string; fee: number }[];
+  rule?: string;
+  model?: string;
+  modelOption?: string;
+  modelReason?: string;
+  answeredAt?: string;
+};
+export function AlphaMechanisms({
+  study,
+  feedback = [],
+}: {
+  study?: MechanismStudy | null;
+  feedback?: AccountFeedback[];
+}) {
   const [group, setGroup] = useState<keyof typeof labels>('A03');
   const [phase, setPhase] = useState('检验');
   const [cap, setCap] = useState(10000);
@@ -70,7 +93,7 @@ export function AlphaMechanisms({ study }: { study?: MechanismStudy | null }) {
   if (!row) {
     return <p>当前区间没有可用结果。</p>;
   }
-  const base = rows.find((r) => r.key === (group === 'A05' ? 'lead' : 'a03'));
+  const base = rows.find((r) => r.key === (group === 'A05' ? 'lead' : group === 'A07' ? 'hold' : 'a03'));
   const selected = cursor < 0 ? row.curve.length - 1 : Math.min(cursor, row.curve.length - 1);
   const dates = row.curve.map((p) => p.day);
   const issues = Object.entries(row.issues).filter(([, n]) => n > 0);
@@ -134,7 +157,7 @@ export function AlphaMechanisms({ study }: { study?: MechanismStudy | null }) {
           <table>
             <thead>
               <tr>
-                {['方案', '扣费收益', '超额 / 百分点', '最大回撤', '成交 / 笔'].map((h) => (
+                {['方案', '扣费收益', '超额 / 点', '较对照 / 点', '最大回撤', '成交 / 笔'].map((h) => (
                   <th key={h}>{h}</th>
                 ))}
               </tr>
@@ -147,6 +170,7 @@ export function AlphaMechanisms({ study }: { study?: MechanismStudy | null }) {
                   </td>
                   <td className={color(r.net)}>{pct(r.net)}</td>
                   <td className={color(r.excess)}>{pp(r.excess)}</td>
+                  <td>{base ? pp(r.net - base.net) : '—'}</td>
                   <td>{pct(-r.dd)}</td>
                   <td>{r.fills}</td>
                 </tr>
@@ -276,6 +300,57 @@ export function AlphaMechanisms({ study }: { study?: MechanismStudy | null }) {
           )}
         </article>
       </div>
+      {feedback.length > 0 && (
+        <article>
+          <header>
+            <strong>模拟账户给下一轮研发的问题</strong>
+            <span>独立账本 · 以下信息不参与上方历史选股</span>
+          </header>
+          <div className="am-feedback">
+            {feedback.map((a) => (
+              <details key={a.id}>
+                <summary>
+                  #{a.id}　
+                  {a.id === 1
+                    ? '哪些领涨股没有买到'
+                    : a.id === 2
+                      ? '换手花了多少手续费'
+                      : 'AI 与规则如何取舍'}
+                </summary>
+                <small>{a.at?.slice(0, 16).replace('T', ' ') ?? a.status}</small>
+                {a.id === 1 && (
+                  <p>
+                    账户 {pct(a.net ?? 0)}，原池等权 {pct(a.pool ?? 0)}。
+                    {(a.missedLeaders ?? []).map((s) => (
+                      <small key={s.code}>
+                        {s.code}　{pct(s.net)}　{s.rejected?.join('、') || '期间无成交'}
+                      </small>
+                    ))}
+                  </p>
+                )}
+                {a.id === 2 && (
+                  <p>
+                    {a.fills} 笔成交，累计费用 ¥ {a.fees?.toFixed(2)}，占本金 {pct(a.feeShare ?? 0)}。
+                    {a.recentTrades?.slice(0, 4).map((e, i) => (
+                      <small key={i}>
+                        {e.at.slice(5, 16).replace('T', ' ')}　{e.code}　{e.side === 'BUY' ? '买入' : '卖出'}
+                        　费用 ¥ {e.fee?.toFixed(2)}
+                      </small>
+                    ))}
+                  </p>
+                )}
+                {a.id > 2 && (
+                  <p>
+                    模型 {a.modelOption ?? '无答复'} · 规则 {a.rule ?? '无决策'}
+                    <br />
+                    {a.modelReason || '没有可核对的模型说明。'}
+                  </p>
+                )}
+              </details>
+            ))}
+          </div>
+        </article>
+      )}
       <footer>
         历史研究专用 · 同一时点行业成分、同一本金和费用 · 各期重置现金 ·
         本批次不创建账户。反复检验同一段历史会增加选择偏差。

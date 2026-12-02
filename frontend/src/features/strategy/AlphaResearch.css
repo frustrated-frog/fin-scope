@@ -163,3 +163,13 @@
 .am-study summary {
   cursor: pointer;
 }
+.am-feedback {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.am-feedback details + details {
+  border-left: 1px solid var(--ds-line);
+}
+.am-feedback small {
+  display: block;
+}

@@ -46,12 +46,14 @@ class ResearchInputs:
         filing = self.history.report(c, prev + "T15:00:00")
         if filing and date.fromisoformat(filing["period"]) < date.fromisoformat(prev) - timedelta(days=210):
             filing = None
-        active = {n["kind"] for n in ev.get(c, []) if n["at"] >= panel.days[i - 3]}
+        active = {n["kind"] for n in ev.get(c, []) if n["published"] >= panel.days[i - 3]}
         return dict(
             pe=val[2] if val else None,
             **{k: filing.get(k) if filing else None for k in ("roe", "profit", "revenue")},
             newsCovered=int(covered),
             orderEvent=int("合同订单" in active) if covered else None,
             approvalEvent=int("监管批准" in active) if covered else None,
-            adverseEvent=int("重大不利" in {n["kind"] for n in ev.get(c, [])}) if covered else None,
+            adverseEvent=int(bool({"重大不利", "催化撤销"} & {n["kind"] for n in ev.get(c, [])}))
+            if covered
+            else None,
         )

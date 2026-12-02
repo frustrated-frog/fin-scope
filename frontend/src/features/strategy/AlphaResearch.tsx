@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { api } from '../../shared/api/client';
 import { TerminalSeries } from './TerminalSeries';
 import './AlphaResearch.css';
-import { AlphaMechanisms, type MechanismStudy } from './AlphaMechanisms';
+import { AlphaMechanisms, type MechanismStudy, type AccountFeedback } from './AlphaMechanisms';
 import { AlphaPair, type Pair } from './AlphaPair';
 
 type Order = {
@@ -73,6 +73,7 @@ type Report = {
   revised?: Report['baseline'];
   quality?: Study;
   mechanisms?: MechanismStudy;
+  feedback?: AccountFeedback[];
   pair?: Pair;
   daily: Daily | null;
   accounts: Account[];
@@ -190,7 +191,7 @@ export function AlphaResearch() {
           A03 · AI 与固定规则模拟
         </button>
       </nav>
-      {view === 'mechanisms' && <AlphaMechanisms study={data?.mechanisms} />}
+      {view === 'mechanisms' && <AlphaMechanisms study={data?.mechanisms} feedback={data?.feedback} />}
       {paired && <AlphaPair pair={data?.pair} />}
       {error && <p role="alert">{error}</p>}
       {view === 'daily' && (

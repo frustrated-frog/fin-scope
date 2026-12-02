@@ -63,7 +63,8 @@ def build(panel, root, news, spec):
         covered = all(len(feeds[x]) >= 2 for x in panel.days[i - 3 : i])
         coverage[d] = dict(covered=covered, events=sum(map(len, notes.values())), stocks=len(names))
         bad = {c for c, ns in notes.items() if any(n["kind"] == "重大不利" for n in ns)}
-        adverse[d] = bad
+        withdrawn = {c for c, ns in notes.items() if any(n["kind"] == "催化撤销" for n in ns)}
+        adverse[d] = bad | withdrawn
 
         def rank(key, s):
             return [(c, g, n) for c, g, _, n in candidates(panel, d, key, s)]
@@ -120,6 +121,8 @@ def build(panel, root, news, spec):
                 if (
                     c in shocks
                     and covered
+                    and c in h.valuations.get(prev, {})
+                    and "ST" not in h.valuations[prev][c][0].upper()
                     and c not in bad
                     and r1 > 0
                     and prior
@@ -130,7 +133,9 @@ def build(panel, root, news, spec):
                         (gap, c, sector, f"冲击日相对行业 {gap:+.1%}，成交额 {v:.1f} 倍，次日企稳")
                     )
                 active = [
-                    n for n in notes.get(c, []) if n["kind"] != "重大不利" and n["at"] >= panel.days[i - 3]
+                    n
+                    for n in notes.get(c, [])
+                    if n["kind"] in ("合同订单", "监管批准") and n["published"] >= panel.days[i - 3]
                 ]
                 if (
                     active

@@ -72,7 +72,7 @@ def test_news_cutoff_revision_and_named_subject(tmp_path):
 
     assert not query("10:30")
     assert query("12:00")["000001"][0]["kind"] == "合同订单"
-    assert not query("14:30")
+    assert query("14:30")["000001"][0]["kind"] == "催化撤销"
 
 
 def test_coverage_does_not_treat_missing_news_as_reassurance(tmp_path):

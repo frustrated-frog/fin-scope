@@ -263,6 +263,9 @@ def run(root, today, end):
 
 
 def snapshot(root, date=None):
+    from .alpha_feedback import account_feedback
+
+    current_accounts = accounts(root)
     paths = sorted((root / "alpha-daily").glob("*.json"), reverse=True)
     return dict(
         status=get(root / "alpha-status.json", {}),
@@ -274,7 +277,8 @@ def snapshot(root, date=None):
         dates=[p.stem for p in paths],
         active=[p.stem for p in paths if get(p).get("enabled")],
         daily=next((get(p) for p in paths if date is None or p.stem == date), None),
-        accounts=accounts(root),
+        accounts=current_accounts,
+        feedback=account_feedback(root, current_accounts),
     )
 
 
