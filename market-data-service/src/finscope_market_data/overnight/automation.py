@@ -32,7 +32,7 @@ class OvernightAutomation:
         self.store.put('context', value)
         return {'receivedAt': value['receivedAt']}
 
-    def status(self):
+    def status(self, *, summary=False):
         now = self.clock()
         context = self.store.get('context') or AutomationContext().model_dump(mode='json', by_alias=True)
         received = context.get('receivedAt')
@@ -56,16 +56,26 @@ class OvernightAutomation:
         elif now.strftime('%H:%M') >= '15:10':
             holding_status = 'ACTIVE'
         jobs = self.store.jobs()
-        return {'enabled': context['enabled'], 'candidateLimit': context['candidateLimit'],
+        if summary:
+            # Each mode can have a different latest session, particularly before the close.
+            latest_by_mode = {}
+            for job in jobs:
+                mode, day = job.get('mode'), job.get('signalDate', '')
+                latest_by_mode[mode] = max(day, latest_by_mode.get(mode, ''))
+            jobs = [job for job in jobs if job.get('signalDate', '') == latest_by_mode[job.get('mode')]]
+        state = {'enabled': context['enabled'], 'candidateLimit': context['candidateLimit'],
             'serverTime': now.isoformat(), 'calendarAvailable': next_day is not None,
             'tradingDay': next_session(now.date() - timedelta(days=1)) == now.date(),
             'nextTailAt': next_tail, 'ledgerReceivedAt': received, 'ledgerFresh': fresh,
             'positionCount': len(context['positions']), 'holdingStatus': holding_status,
-            'joint': self.service.joint.status(now) if getattr(self.service, 'joint', None) is not None else None,
             'heartbeat': self.store.get('heartbeat'),
-            'history': {'archive': self.service.store.archive_summary(), 'desiredDays': DESIRED_DAYS, 'coverage': self.service.store.coverage(now),
-                'jobs': [{k: v for k, v in job.items() if k != 'token'} for job in self.store.jobs(history=True)]},
             'jobs': [{k: v for k, v in job.items() if k not in ('token', 'observations')} for job in jobs]}
+        if not summary:
+            state['joint'] = self.service.joint.status(now) if getattr(self.service, 'joint', None) is not None else None
+            state['history'] = {'archive': self.service.store.archive_summary(), 'desiredDays': DESIRED_DAYS,
+                                'coverage': self.service.store.coverage(now),
+                                'jobs': [{k: v for k, v in job.items() if k != 'token'} for job in self.store.jobs(history=True)]}
+        return state
 
     def tick(self, queued_at=None):
         if not self._tick_lock.acquire(blocking=False):

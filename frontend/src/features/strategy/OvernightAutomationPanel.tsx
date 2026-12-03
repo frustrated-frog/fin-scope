@@ -16,27 +16,25 @@ const states: Record<string, string> = {
 };
 const formatTime = (value?: string) => value ? value.slice(0, 16).replace('T', ' ') : '待确认';
 
-export function OvernightAutomationPanel({ mode, records, renderReport, view = 'today', revision = 0 }: {
-  view?: 'today' | 'performance'; revision?: number;
-  mode: OvernightMode; records: OvernightReport[]; renderReport: (report: OvernightReport) => ReactNode;
-}) {
+const automationUrl = '/api/quant/overnight/automation';
+
+function useAutomationState(url?: string) {
   const [state, setState] = useState<OvernightAutomationState>();
   const [error, setError] = useState('');
-  const [tool, setTool] = useState<'runtime' | 'research'>();
-  const [selected, setSelected] = useState<string>();
-  const [chosenWindow, setChosenWindow] = useState('');
-  const [expanded, setExpanded] = useState(false);
-  useEffect(() => { setSelected(undefined); }, [mode]);
   useEffect(() => {
+    if (!url) {
+      return;
+    }
     let active = true;
     let pending = false;
+    const requestUrl = url;
     async function load() {
       if (pending) {
         return;
       }
       pending = true;
       try {
-        const value = await api<OvernightAutomationState>('/api/quant/overnight/automation');
+        const value = await api<OvernightAutomationState>(requestUrl);
         if (!Array.isArray(value.jobs)) {
           throw new Error('请重启 Java 与 Python 服务以加载自动研究接口');
         }
@@ -55,7 +53,22 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
     void load();
     const timer = window.setInterval(() => { void load(); }, 30000);
     return () => { active = false; window.clearInterval(timer); };
-  }, []);
+  }, [url]);
+  return { state, error };
+}
+
+export function OvernightAutomationPanel({ mode, records, renderReport, view = 'today', revision = 0 }: {
+  view?: 'today' | 'performance'; revision?: number;
+  mode: OvernightMode; records: OvernightReport[]; renderReport: (report: OvernightReport) => ReactNode;
+}) {
+  const [tool, setTool] = useState<'runtime' | 'research'>();
+  const [selected, setSelected] = useState<string>();
+  const [chosenWindow, setChosenWindow] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const { state, error } = useAutomationState(`${automationUrl}?summary=true`);
+  const details = useAutomationState(tool || view === 'performance' ? automationUrl : undefined);
+  const detailsNotice = details.error || (!details.state ? '正在读取研究统计…' : '');
+  useEffect(() => { setSelected(undefined); }, [mode]);
 
   const jobs = state?.jobs.filter(job => job.mode === mode) ?? [];
   const days = jobs.map(job => job.signalDate).sort();
@@ -96,7 +109,8 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
       <button type="button" onClick={() => setTool('research')}>模型研究 ↗</button></div>
     </div>
     {error && <p role="alert" className="overnight-auto-notice">{error}。连接恢复后自动刷新；下方保留上次读取的记录。</p>}
-    {view === 'performance' ? <OvernightPerformance state={state?.joint} mode={mode} revision={revision} /> : <>
+    {detailsNotice && view === 'performance' && <p role="status">{detailsNotice}</p>}
+    {view === 'performance' ? details.state && <OvernightPerformance state={details.state.joint} mode={mode} revision={revision} /> : <>
     <div className="overnight-session">
       <div><span className="overnight-auto-kicker">{mode === 'TAIL_ENTRY' ? '收盘之前 · 自动发现' : '收盘之后 · 真实持仓'}</span>
         <h4>{mode === 'TAIL_ENTRY' ? '为下一交易日，提前看一步' : '从已有持仓，判断下一步'}</h4>
@@ -147,12 +161,13 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
       })()}
     </OvernightSheet>}
     {tool && <OvernightSheet title={tool === 'runtime' ? '运行状态' : '模型研究'} onClose={() => setTool(undefined)}>
-      {tool === 'research' ? <><OvernightJointPanel state={state?.joint} mode={mode} />
-        {!state?.joint && <p>模型信息尚未就绪，连接恢复后自动更新。</p>}
+      {detailsNotice && <p role="status">{detailsNotice}</p>}
+      {tool === 'research' ? <>{details.state && <OvernightJointPanel state={details.state.joint} mode={mode} />}
+        {details.state && !details.state.joint && <p>模型信息尚未就绪，连接恢复后自动更新。</p>}
         {mode === 'TAIL_ENTRY' && research.map(job => <OvernightJointRanking key={job.key} job={job} />)}
-        <OvernightHistoryStatus history={state?.history} /></> : <>
+        <OvernightHistoryStatus history={details.state?.history} /></> : <>
         <p>{headline} · 最近心跳 {formatTime(state?.heartbeat?.lastTickAt)}</p>
-        {state?.history?.archive && <p>档案覆盖 {state.history.archive.firstGeneratedAt?.slice(0, 10) ?? '—'} 至 {state.history.archive.lastGeneratedAt?.slice(0, 10) ?? '—'} · {state.history.archive.signalDays} 个信号日 / {state.history.archive.recordCount} 份记录，其中 {state.history.archive.directionCount} 份含涨跌概率。记录数量不代表预测成功数量。</p>}
+        {details.state?.history?.archive && <p>档案覆盖 {details.state.history.archive.firstGeneratedAt?.slice(0, 10) ?? '—'} 至 {details.state.history.archive.lastGeneratedAt?.slice(0, 10) ?? '—'} · {details.state.history.archive.signalDays} 个信号日 / {details.state.history.archive.recordCount} 份记录，其中 {details.state.history.archive.directionCount} 份含涨跌概率。记录数量不代表预测成功数量。</p>}
         <p>心跳代表任务服务状态，不代表行情新鲜度。页面每 30 秒自动更新。</p>
         {state?.heartbeat?.error && <p role="alert">{state.heartbeat.error}</p>}
         <div className="overnight-run-list">{latest.map(job => <article key={job.key}><header><b>{job.cutoff} · {job.phase === 'DISCOVER' ? '市场扫描' : job.instrumentName ?? '自动研判'}</b><span>{states[job.status] ?? job.status}</span></header>

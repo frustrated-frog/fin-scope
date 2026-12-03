@@ -27,8 +27,26 @@ test('presents automatically discovered results without requiring a code or acti
   await userEvent.click(screen.getByText('澳弘电子'));
   expect(screen.getByText(/有效样本仅/)).toBeVisible();
   expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(fetcher.mock.calls[0][0]).toBe('/api/quant/overnight/automation');
+  expect(fetcher.mock.calls[0][0]).toBe('/api/quant/overnight/automation?summary=true');
   expect(fetcher.mock.calls[0][1]?.method).toBeUndefined();
+});
+
+test('keeps frozen candidates visible when model diagnostics time out', async () => {
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith('?summary=true')) {
+      return apiResponse(state);
+    }
+    return new Response('', { status: 504 });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<OvernightAutomationPanel mode="TAIL_ENTRY" records={[]} renderReport={() => null} />);
+  expect(await screen.findByText('澳弘电子')).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await userEvent.click(screen.getByRole('button', { name: '模型研究 ↗' }));
+  expect(await screen.findByText(/HTTP 504/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '关闭详情' }));
+  expect(screen.getByText('澳弘电子')).toBeVisible();
+  expect(screen.getByText('自动研究已开启')).toBeVisible();
 });
 
 test('distinguishes a stale ledger from a genuinely empty account and keeps old jobs dated', async () => {

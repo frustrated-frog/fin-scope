@@ -64,6 +64,23 @@ def test_automation_evaluates_wider_pool_and_keeps_every_frozen_result(flow):
     assert job['attemptedCount'] == 18
 
 
+def test_summary_keeps_latest_windows_per_mode_without_reading_diagnostics(flow, monkeypatch):
+    auto, now, _, _ = flow
+    holding = {'signalDate': '2026-09-18', 'mode': 'AFTER_CLOSE_HOLDING', 'phase': 'PREDICT'}
+    auto.store.claim('prior-holding', now[0], holding)
+    auto.store.claim('prior-tail', now[0], {**holding, 'mode': 'TAIL_ENTRY'})
+    auto.tick()
+    now[0] = now[0].replace(minute=30)
+    auto.tick()
+    monkeypatch.setattr(auto.service.store, 'coverage', lambda *_: pytest.fail('summary scanned minute history'))
+    monkeypatch.setattr(auto.service, 'joint', SimpleNamespace(status=lambda *_: pytest.fail('summary loaded models')), raising=False)
+    summary = auto.status(summary=True)
+    assert 'history' not in summary and 'joint' not in summary
+    jobs = {job['key']: job for job in summary['jobs']}
+    assert set(jobs) == {'prior-holding', '2026-09-21|SCAN|14:30', '2026-09-21|TAIL|14:30'}
+    assert jobs['2026-09-21|TAIL|14:30']['results'][0]['instrumentCode'] == '605058.SH'
+
+
 def test_expanded_pool_does_not_generate_after_window_deadline(flow):
     auto, now, calls, _ = flow
     from finscope_market_data.overnight.models import OvernightRequest

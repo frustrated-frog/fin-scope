@@ -99,14 +99,14 @@ class PythonOvernightClientTest {
     @Test
     void preservesSharedTrainingAndForwardValidationState() throws Exception {
         var http = mock(FinanceHttpClient.class);
-        when(http.get(anyString(), any(), anyMap())).thenReturn(new FinanceHttpResponse(200,
+        when(http.get(anyString(), any(), anyMap(), eq(8 * 1024 * 1024), anyInt())).thenReturn(new FinanceHttpResponse(200,
                 "{\"enabled\":true,\"jobs\":[],\"joint\":{\"protocol\":\"overnight-joint-v1\","
                     + "\"poolSize\":120,\"readySymbols\":23,\"forward\":{\"requiredDays\":60,\"groups\":[]}}}",
                 Instant.now(), "test"));
         var client = new PythonOvernightClient();
         ReflectionTestUtils.setField(client, "http", http);
         ReflectionTestUtils.setField(client, "baseUrl", "http://localhost:8000");
-        var state = client.automationState();
+        var state = client.automationState(false);
         assertEquals("overnight-joint-v1", state.getJoint().get("protocol"));
         assertEquals(120, state.getJoint().get("poolSize"));
         assertEquals(Map.of("requiredDays", 60, "groups", List.of()), state.getJoint().get("forward"));
@@ -123,12 +123,12 @@ class PythonOvernightClientTest {
                   "contextSnapshots":[{"relativeStrength":{
                     "capturedIndices":2,"expectedIndices":3,"pairedSymbols":0}}]}}
                 """;
-        when(http.get(anyString(), any(), anyMap())).thenReturn(
+        when(http.get(anyString(), any(), anyMap(), eq(8 * 1024 * 1024), anyInt())).thenReturn(
                 new FinanceHttpResponse(200, payload, Instant.now(), "test"));
         var client = new PythonOvernightClient();
         ReflectionTestUtils.setField(client, "http", http);
         ReflectionTestUtils.setField(client, "baseUrl", "http://localhost:8000");
-        var state = new ObjectMapper().valueToTree(client.automationState());
+        var state = new ObjectMapper().valueToTree(client.automationState(false));
         var result = state.path("joint").path("selectionForward").path("groups").get(0);
         assertEquals(9, result.path("scheduledCount").asInt());
         assertEquals(5, result.path("pairedCount").asInt());

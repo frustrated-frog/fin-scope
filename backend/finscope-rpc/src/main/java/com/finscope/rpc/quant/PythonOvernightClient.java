@@ -26,8 +26,8 @@ import java.util.Map;
 
 @Component
 public class PythonOvernightClient {
-    // Fifty frozen reports include validation evidence and can exceed the default 2 MiB.
-    private static final int HISTORY_MAX_BYTES = 8 * 1024 * 1024;
+    // Both frozen reports and full model diagnostics can exceed the default 2 MiB.
+    private static final int RESEARCH_MAX_BYTES = 8 * 1024 * 1024;
     @Resource
     private FinanceHttpClient http;
     @Value("${finscope.python-market-data.base-url:http://127.0.0.1:8000}")
@@ -61,8 +61,8 @@ public class PythonOvernightClient {
     public List<OvernightResearchReport> history(boolean settle) {
         try {
             FinanceHttpResponse response = settle
-                    ? http.postJson("PYTHON_OVERNIGHT", endpoint("settle"), "{}", Collections.emptyMap(), timeoutMs, HISTORY_MAX_BYTES)
-                    : http.get("PYTHON_OVERNIGHT", endpoint("history"), Collections.emptyMap(), HISTORY_MAX_BYTES, timeoutMs);
+                    ? http.postJson("PYTHON_OVERNIGHT", endpoint("settle"), "{}", Collections.emptyMap(), timeoutMs, RESEARCH_MAX_BYTES)
+                    : http.get("PYTHON_OVERNIGHT", endpoint("history"), Collections.emptyMap(), RESEARCH_MAX_BYTES, timeoutMs);
             List<OvernightResearchReport> reports = json.readValue(response.getBody(),
                     new TypeReference<List<OvernightResearchReport>>() { });
             for (OvernightResearchReport report : reports) {
@@ -80,8 +80,16 @@ public class PythonOvernightClient {
         return readAudit("capture", OvernightCaptureState.class);
     }
 
-    public OvernightAutomationState automationState() {
-        return readAudit("automation", OvernightAutomationState.class);
+    public OvernightAutomationState automationState(boolean summary) {
+        try {
+            URI uri = endpoint(summary ? "automation?summary=true" : "automation");
+            FinanceHttpResponse response = http.get("PYTHON_OVERNIGHT", uri, Collections.emptyMap(), RESEARCH_MAX_BYTES, timeoutMs);
+            return json.readValue(response.getBody(), OvernightAutomationState.class);
+        } catch (ProviderContractException error) {
+            throw error;
+        } catch (Exception error) {
+            throw new ProviderContractException("SCHEMA_DRIFT", "隔夜研究状态暂不可用", false, error);
+        }
     }
 
     public void syncAutomationContext(OvernightAutomationContext context) {

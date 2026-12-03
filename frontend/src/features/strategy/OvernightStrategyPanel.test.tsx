@@ -12,7 +12,7 @@ const blocked = { mode: 'TAIL_ENTRY', instrumentCode: '605058.SH', signalDate: '
 test('keeps entry cutoff separate from ledger holding research and never fabricates missing probabilities', async () => {
   const requests: Array<Record<string, unknown>> = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input).endsWith('/automation')) {
+    if (String(input).includes('/overnight/automation')) {
       return apiResponse({ enabled: true, candidateLimit: 6, serverTime: '2026-09-23T12:00:00', jobs: [], calendarAvailable: true });
     }
     if (String(input).endsWith('/capture')) {
@@ -94,7 +94,7 @@ test('keeps archives during contract or connection errors and recovers after the
     if (String(input).endsWith('/stock-account')) {
       return apiResponse({ positions: [] });
     }
-    if (String(input).endsWith('/automation')) {
+    if (String(input).includes('/overnight/automation')) {
       return apiResponse({ enabled: true, jobs: [], serverTime: '2026-09-16T14:31:00' });
     }
     if (failure) {

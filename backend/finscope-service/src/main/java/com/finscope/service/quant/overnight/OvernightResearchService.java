@@ -58,8 +58,8 @@ public class OvernightResearchService {
         return client.captureState();
     }
 
-    public OvernightAutomationState automationState() {
-        return client.automationState();
+    public OvernightAutomationState automationState(boolean summary) {
+        return client.automationState(summary);
     }
 
     public OvernightValidationSummary validation() {
