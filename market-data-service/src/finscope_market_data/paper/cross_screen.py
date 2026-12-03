@@ -1,0 +1,97 @@
+"""Delayed-close historical signal screen with fractional weights and explicit cost sensitivity."""
+from dataclasses import dataclass, field
+
+from .cross_panel import period
+from .engine import COMMISSION_RATE, SELL_TAX, SLIPPAGE
+
+
+@dataclass
+class Screen:
+    cash: float = 1.
+    legs: dict = field(default_factory=dict)
+    pending: dict | None = None
+    carried: int = 0
+    turnover: float = 0.
+    rebalances: int = 0
+    fees: float = 0.
+    nav: float = 1.
+
+    def mark(self, close, day):
+        self.carried += sum(close(day, c) is None for c in self.legs)
+        self.legs = {c: (q, close(day, c) or mark) for c, (q, mark) in self.legs.items()}
+        values = {c: q * mark for c, (q, mark) in self.legs.items()}
+        equity = self.cash + sum(values.values())
+        desired = self.pending
+        if desired is not None and values.keys() | desired.keys():
+            for c in sorted(values.keys() | desired.keys()):
+                price = close(day, c)
+                if price is None:
+                    continue
+                before = values.get(c, 0.)
+                target = equity * desired.get(c, 0.)
+                delta = target - before
+                if delta < 0:
+                    self.trade(c, price, target, delta, COMMISSION_RATE + SELL_TAX + SLIPPAGE)
+            for c, weight in desired.items():
+                price = close(day, c)
+                if price is None:
+                    continue
+                before = values.get(c, 0.)
+                rate = COMMISSION_RATE + SLIPPAGE
+                delta = min(max(0., equity * weight - before), self.cash / (1 + rate))
+                if delta > 0:
+                    self.trade(c, price, before + delta, delta, rate)
+            self.rebalances += 1
+        self.nav = self.cash + sum(q * mark for q, mark in self.legs.values())
+        self.pending = None
+        return self.nav
+
+    def trade(self, code, price, target, delta, rate):
+        self.cash -= delta + abs(delta) * rate
+        self.fees += abs(delta) * rate
+        self.turnover += abs(delta)
+        if target > 0:
+            self.legs[code] = (target / price, price)
+        else:
+            self.legs.pop(code, None)
+
+
+def evaluate(panel, program, runtime):
+    days = [d for d in panel.days if d >= str(program.start)]
+    if len(days) < program.holdoutDays + 12:
+        raise ValueError("档案日频样本无法覆盖所选开发段与留出段")
+    split = len(days) - program.holdoutDays
+    return [sample(panel, part, program, runtime) for part in (days[:split], days[split:])]
+
+
+def sample(panel, days, program, runtime):
+    arms = Screen(), Screen()
+    prior = None
+    curve, sizes = [], []
+    distinct = 0
+    sessions_with_targets = 0
+    for day in days:
+        curve.append([day, *(arm.mark(panel.close, day) for arm in arms)])
+        key = period(day, program.cadence)
+        if key == prior:
+            continue
+        rows = panel.rows(day)
+        if not rows:
+            continue
+        prior = key
+        sizes.append(len(rows))
+        for control, arm in enumerate(arms):
+            arm.pending = runtime.decide_cross_section(rows, day, control=bool(control))
+        if day != days[-1]:
+            distinct += arms[0].pending != arms[1].pending
+            sessions_with_targets += bool(arms[0].pending)
+    main, control = arms
+    index = panel.index[days[-1]] / panel.index[days[0]] - 1
+    highest, drawdown = 1., 0.
+    for _, value, _ in curve:
+        highest = max(highest, value)
+        drawdown = max(drawdown, 1 - value / highest)
+    return dict(start=days[0], end=days[-1], days=len(days), net=main.nav-1, baseline=control.nav-1, benchmark=index,
+                maximumDrawdown=drawdown, carriedMarks=main.carried, turnover=main.turnover, estimatedCosts=main.fees,
+                evaluatedSlices=len(sizes), maxStocks=max(sizes, default=0), distinctDecisions=distinct,
+                sessionsWithTargets=sessions_with_targets, curve=curve)

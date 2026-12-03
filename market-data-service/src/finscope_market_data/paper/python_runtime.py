@@ -62,6 +62,9 @@ for line in sys.stdin:
             ns={}
             exec(source,ns)
             ctx=json.loads(line)
+            if ctx.pop('_crossSection',False):
+                emit({'result':ns['decide'](ctx)})
+                continue
             history={c:(history.get(c,[])+rows)[-49:] for c,rows in ctx['bars'].items()}
             for c,rows in history.items():
                 last_ex=next((i for i in range(len(rows)-1,-1,-1) if rows[i].get('exDate')),None)
@@ -257,7 +260,7 @@ class PythonStrategy:
             for c, series in histories.items()
         }
         self.last = {c: series[-1].observed_at for c, series in histories.items()}
-        self.send(
+        reply = self.exchange(
             dict(
                 **({"selectionBase": book.get("selectionBase", [])} if self.sdk_version == 4 else {}),
                 _factorReport=self.collect_factors,
@@ -274,6 +277,12 @@ class PythonStrategy:
                 state=book.get("strategyState", {}),
             )
         )
+        if self.collect_factors:
+            self.read_factors(reply, histories)
+        return self.apply_decision(reply, histories, book)
+
+    def exchange(self, request):
+        self.send(request)
         deadline = time.monotonic() + 10
         raw = bytearray()
         with selectors.DefaultSelector() as selector:
@@ -291,27 +300,42 @@ class PythonStrategy:
         reply = json.loads(raw)
         if "error" in reply:
             raise ValueError(str(reply["error"])[:1600])
-        if self.collect_factors:
-            values = reply.get("factors")
-            if not isinstance(values, dict) or not 1 <= len(values) <= 4:
-                raise ValueError("factors(bars) 须返回一至四个命名因子")
-            for name, scores in values.items():
-                if (
-                    not name.strip()
-                    or len(name) > 80
-                    or not isinstance(scores, dict)
-                    or not scores.keys() <= histories.keys()
-                ):
-                    raise ValueError("因子名称或标的无效")
-                if not all(
-                    type(v) in (int, float) and abs(v) <= 1e100 and math.isfinite(v)
-                    for v in scores.values()
-                ):
-                    raise ValueError("独立因子须返回有限数字，缺失标的可省略")
-            if self.factor_names is not None and self.factor_names != values.keys():
-                raise ValueError("同一版本的因子名称须保持一致")
-            self.factor_names = set(values)
-            self.factor_values = values
+        return reply
+
+    def decide_cross_section(self, rows, day, *, control=False):
+        reply = self.exchange(dict(_crossSection=True, day=day, rows=rows, control=control))
+        weights = reply["result"]
+        if weights is not None and (
+            not isinstance(weights, dict) or len(weights) > 40 or not weights.keys() <= rows.keys()
+            or any(type(w) not in (int, float) or not 0 < w <= 1 for w in weights.values())
+            or sum(weights.values()) > 1.00000001
+        ):
+            raise ValueError("日频权重须为已知证券的正数，最多 40 只，合计不超过 100%")
+        return weights
+
+    def read_factors(self, reply, histories):
+        values = reply.get("factors")
+        if not isinstance(values, dict) or not 1 <= len(values) <= 4:
+            raise ValueError("factors(bars) 须返回一至四个命名因子")
+        for name, scores in values.items():
+            if (
+                not name.strip()
+                or len(name) > 80
+                or not isinstance(scores, dict)
+                or not scores.keys() <= histories.keys()
+            ):
+                raise ValueError("因子名称或标的无效")
+            if not all(
+                type(v) in (int, float) and abs(v) <= 1e100 and math.isfinite(v)
+                for v in scores.values()
+            ):
+                raise ValueError("独立因子须返回有限数字，缺失标的可省略")
+        if self.factor_names is not None and self.factor_names != values.keys():
+            raise ValueError("同一版本的因子名称须保持一致")
+        self.factor_names = set(values)
+        self.factor_values = values
+
+    def apply_decision(self, reply, histories, book):
         result = reply["result"]
         if not isinstance(result, dict) or not {"weights", "scores"}.issubset(result):
             raise ValueError("decide(ctx) 须返回含 weights 与 scores 的对象")

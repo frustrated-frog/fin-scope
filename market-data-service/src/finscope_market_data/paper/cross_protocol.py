@@ -1,0 +1,77 @@
+"""Frozen contract for daily cross-sectional strategy experiments."""
+from datetime import date
+import json
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+BRIEFS = {
+    "VALUE": ("https://doi.org/10.1111/j.1540-6261.1992.tb04398.x",
+              "Fama–French 1992: joint size and book-to-market sorts; isolate the incremental value leg against size alone. "
+              "Positive inverse PB is a local book-to-market proxy. Reproduce neither US breakpoints nor a long-short portfolio."),
+    "QUALITY": ("https://www.nber.org/papers/w15940",
+                "Novy-Marx: gross profits divided by assets, with controls for value. Archive has ROE and revenue growth, "
+                "not gross profits/assets. Label the local quality substitute and test its incremental effect relative to value."),
+    "RESIDUAL": ("https://repub.eur.nl/pub/22252/ResidualMomentum-2011.pdf",
+                 "Blitz, Huij and Martens: rank stocks on risk-adjusted residual returns and compare raw price momentum. "
+                 "A dated industry-median subtraction is a local proxy, not their factor-regression replication."),
+    "LOW_RISK": ("https://archive.nyu.edu/handle/2451/29593",
+                 "Baker, Bradley and Wurgler: historical low-volatility and low-beta portfolios. Use 20-session volatility "
+                 "within a comparable liquid sample and test incremental selection relative to that same sample."),
+    "DISCLOSURE": ("https://www.jstor.org/stable/2491062",
+                   "Bernard and Thomas: post-announcement drift by earnings surprise with an event clock. "
+                   "Use newly public year-over-year earnings change as a proxy for surprise, compare against recent filings without it."),
+}
+
+CONTRACT = """Write deterministic Python 3.12 standard-library source. Define decide(ctx) that returns a dict with
+weights (code → positive absolute target weight, weighted sum <= 1; omitted means exit), or None (maintain current targets).
+Each date's ctx contains day (YYYY-MM-DD), rows (code → dict of nullable fields below), and control (bool).
+On the exact same eligible sample, sizing and cadence, the control removes only the tested investment idea.
+Callers run the code on each completed close selected by cadence: DAILY, WEEKLY (first observed session of ISO week),
+or MONTHLY (first observed session of month). Research assigns weights after the following day's close and tests later
+close-to-close returns. Forward execution creates orders from the close, trades the next morning, and applies actual lots/fees.
+Use up to 40 positions, stable ticker tie-breaks, handle sparse and missing fields. An empty dict means cash.
+Fields: return_1, momentum_5, relative_momentum_20 (raw twenty-session stock return), momentum_60, volatility_20,
+drawdown_60, amount_ratio_20, avg_amount_20, cap, pe, pb, roe, revenue (revenue growth), industry,
+earnings_yoy (current published cumulative net profit against the same financial quarter a year before, only positive base),
+filing_age (calendar days since effective date). For weekly/monthly polling no extra calendar check is needed.
+No imports beyond the standard library and no data outside ctx. Use the actual fields. No future observations.
+Write hypothesis, falsifier, originalMethod, adaptation and controlDescription in Chinese. Keep explainers short.
+Choose start (ISO date) and holdoutDays consistent with the hypothesis; available dates and coverage are supplied.
+Do not report results or tune against future holdout. Across the five slots propose distinct mechanisms and portfolio construction.
+"""
+
+Family = Literal["VALUE", "QUALITY", "RESIDUAL", "LOW_RISK", "DISCLOSURE"]
+
+
+class CrossProgram(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    family: Family
+    name: str = Field(min_length=1, max_length=90)
+    hypothesis: str = Field(min_length=5, max_length=700)
+    falsifier: str = Field(min_length=5, max_length=500)
+    originalMethod: str = Field(min_length=5, max_length=700)
+    adaptation: str = Field(min_length=5, max_length=700)
+    controlDescription: str = Field(min_length=5, max_length=500)
+    cadence: Literal["DAILY", "WEEKLY", "MONTHLY"]
+    start: date
+    holdoutDays: int = Field(ge=10, le=80)
+    code: str = Field(min_length=4, max_length=12000)
+
+
+class CrossBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    programs: list[CrossProgram]
+
+    @model_validator(mode="after")
+    def independent(self):
+        if len(self.programs) != len(BRIEFS) or {p.family for p in self.programs} != set(BRIEFS):
+            raise ValueError("首批须覆盖五种不同的投资思想")
+        if len({p.code for p in self.programs}) != len(self.programs):
+            raise ValueError("首批策略须交付五份独立代码")
+        return self
+
+
+def author_batch(invoke, first, end, evidence=None):
+    material = dict(availableStart=first, availableEnd=end, sourceBriefs=BRIEFS, previousEvidence=evidence or [])
+    return invoke(CrossBatch, CONTRACT + "\n" + json.dumps(material, ensure_ascii=False)).programs
