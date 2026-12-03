@@ -1,5 +1,6 @@
 """Delayed-close historical signal screen with fractional weights and explicit cost sensitivity."""
 from dataclasses import dataclass, field
+from statistics import stdev
 
 from .cross_panel import period
 from .engine import COMMISSION_RATE, SELL_TAX, SLIPPAGE
@@ -94,4 +95,12 @@ def sample(panel, days, program, runtime):
     return dict(start=days[0], end=days[-1], days=len(days), net=main.nav-1, baseline=control.nav-1, benchmark=index,
                 maximumDrawdown=drawdown, carriedMarks=main.carried, turnover=main.turnover, estimatedCosts=main.fees,
                 evaluatedSlices=len(sizes), maxStocks=max(sizes, default=0), distinctDecisions=distinct,
-                sessionsWithTargets=sessions_with_targets, curve=curve)
+                sessionsWithTargets=sessions_with_targets, curve=curve, **volatility(curve))
+
+
+def volatility(curve):
+    def observed(column):
+        moves = [current[column] / prior[column] - 1 for prior, current in zip(curve, curve[1:]) if prior[column] > 0]
+        return stdev(moves) if len(moves) >= 2 else None
+
+    return dict(dailyVolatility=observed(1), baselineDailyVolatility=observed(2))

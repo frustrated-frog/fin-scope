@@ -87,6 +87,39 @@ def save(db, job, result):
                   ON CONFLICT(job) DO UPDATE SET result=excluded.result""", (job, encoded(result)))
 
 
+def recheck_volatility(jobs, job, invoke, program_type):
+    with jobs.lab.db() as db:
+        record = db.execute("""SELECT j.request,w.result FROM paper_job j JOIN paper_walk_result w ON j.id=w.job
+            WHERE j.id=? AND j.state='DONE' AND json_extract(j.request,'$.crossSection')=1""", (job,)).fetchone()
+    if not record:
+        raise ValueError("找不到已完成的日频研究")
+    result = json.loads(record["result"])
+    study = result["studies"].get("LOW_RISK", {})
+    if study.get("supplementalReview"):
+        return study["supplementalReview"]
+    if study.get("versions") or not study.get("holdout", {}).get("curve"):
+        raise ValueError("仅对缺少波动率证据、尚未开户的原研究补充评议")
+    for phase in ("development", "holdout"):
+        study[phase].update(cross_screen.volatility(study[phase]["curve"]))
+    review = review_batch(invoke, {"LOW_RISK": study})["LOW_RISK"]
+    with jobs.lab.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute("SELECT result FROM paper_walk_result WHERE job=?", (job,)).fetchone()[0]
+        if json.loads(current)["studies"]["LOW_RISK"].get("supplementalReview"):
+            return json.loads(current)["studies"]["LOW_RISK"]["supplementalReview"]
+        if current != record["result"]:
+            raise ValueError("研究结果在补充评议期间有更新，请重新加载")
+        study["supplementalReview"] = review.reason
+        if review.observe and study["holdout"]["distinctDecisions"] and study["holdout"]["sessionsWithTargets"]:
+            batch = CrossBatch.model_validate(dict(programs=json.loads(record["request"])["programs"]))
+            original = next(p for p in batch.programs if p.family == "LOW_RISK")
+            study["versions"] = publish(jobs, db, job, original, result["image"], study, program_type)
+        save(db, job, result)
+        status = "低波动补充评议完成，已开户" if study["versions"] else "低波动补充评议完成，保留研究证据"
+        db.execute("UPDATE paper_job SET log=json_insert(log,'$[#]',?) WHERE id=?", (status, job))
+    return review.reason
+
+
 def publish(jobs, db, job, candidate, image, evidence, program_type):
     # The hash identifies the pinned programme and research result. Prospective inputs are dated separately.
     digest = hashlib.sha256(encoded([candidate.model_dump(mode="json"), evidence]).encode()).hexdigest()
@@ -117,6 +150,8 @@ def reports(jobs):
             for study in studies:
                 for phase in ("development", "holdout"):
                     if phase in study:
+                        if "curve" in study[phase] and "dailyVolatility" not in study[phase]:
+                            study[phase].update(cross_screen.volatility(study[phase]["curve"]))
                         study[phase].pop("curve", None)
                 versions = []
                 for version in study["versions"]:
@@ -150,6 +185,7 @@ if __name__ == "__main__":
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--date", type=date.fromisoformat)
     parser.add_argument("--programs", type=Path, help="沿用已经生成并保存的五套 Astra 策略原稿")
+    parser.add_argument("--review-volatility", type=int, metavar="JOB", help="只补评已冻结低波动策略的原定指标")
     args = parser.parse_args()
     now = datetime.now(SHANGHAI)
     day = previous_session(now.date() + timedelta(days=int(now.hour >= 15)))
@@ -157,4 +193,8 @@ if __name__ == "__main__":
         parser.error("研究日期必须对应已完成的交易日")
     programs = CrossBatch.model_validate(dict(programs=json.loads(args.programs.read_bytes()))).programs if args.programs else None
     lab = PaperLab(args.data_dir / "paper-trading.db", lambda: None)
-    print(encoded(enqueue(lab.jobs, args.date or day, programs)))
+    if args.review_volatility:
+        from .research import invoke, Program
+        print(encoded({"review": recheck_volatility(lab.jobs, args.review_volatility, invoke, Program)}))
+    else:
+        print(encoded(enqueue(lab.jobs, args.date or day, programs)))
