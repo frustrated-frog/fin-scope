@@ -3,6 +3,7 @@ import asyncio
 from bisect import bisect_right
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 import hashlib
 import json
 import logging
@@ -17,7 +18,7 @@ from finscope_market_data.discovery import daily_matrix
 from .opening_feed import OpeningFeed
 from . import classic_study, classic_universe, learning, managed_portfolio, performance, portfolio_signals, portfolio_orders
 from .. import financial_statistics, panel_statistics, research_panel
-from . import asset_pricing
+from . import asset_pricing, strategy_context, strategy_feedback
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
 from . import desk_replay, daily_python, continuous_comparison, allocation_observation, allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
 from .alpha import FrozenAlpha
@@ -87,6 +88,7 @@ class PaperLab:
         self.action_queries = {}
         self.action_day = None
         self.features = ForwardFeatures(self)
+        self.strategy_facts = lru_cache(maxsize=12)(strategy_context.for_sessions)
 
     @contextmanager
     def db(self):
@@ -559,9 +561,16 @@ class PaperLab:
                 if not history:
                     raise ValueError("等待核验公司行为")
                 if multi:
-                    enriched = await asyncio.gather(*(self.features.attach(c, bars, end, daily_window=bool(recipe))
+                    enriched = await asyncio.gather(*(self.features.attach(c, bars, end, daily_window=bool(recipe) or spec.rule.sdkVersion == 5)
                                                       for c, bars in history.items()))
                     history = dict(zip(history, enriched))
+                if spec.rule.sdkVersion == 5:
+                    day = end.date().isoformat()
+                    context = await asyncio.to_thread(
+                        self.strategy_facts, self.path.parent, tuple(sorted(spec.codes)), (day,)
+                    )
+                    for code, bars in history.items():
+                        bars[-1] = bars[-1].model_copy(update={"researchFacts": context.get(day, {}).get(code, {})})
                 book.setdefault("lastObserved",{}).update({c:end.isoformat() for c in history})
             except ValueError:
                 with self.db() as db:
@@ -655,6 +664,8 @@ class PaperLab:
                            ("策略运行失败，本时点未执行",row["id"],row["revision"]))
             return
         journal = investment_journal.record(book, point) if recipe and recipe.family in RESEARCH_FAMILIES else []
+        if isinstance(spec.rule, PythonRule) and spec.rule.sdkVersion == 5:
+            strategy_feedback.observe(book, point, history, end)
         forward_attribution.record_marks(book, point)
         point["previousAt"] = last
         previous = datetime.fromisoformat(last).astimezone(SHANGHAI)

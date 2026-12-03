@@ -106,7 +106,7 @@ def development_tools(config):
         try:
             source, _ = bind(code, library)
             return evaluate(
-                panel, source, context["image"], context["capital"], targets=targets
+                panel, source, context["image"], context["capital"], targets=targets, sdk_version=context.get("sdkVersion", 3)
             )
         except (ValueError, TypeError, KeyError, ArithmeticError, OSError) as exc:
             audit("试跑失败 · " + str(exc).splitlines()[-1][:220])

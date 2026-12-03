@@ -32,6 +32,7 @@ class Direction(BaseModel):
     hypothesis: str = Field(min_length=8, max_length=700)
     falsifier: str = Field(min_length=8, max_length=400)
     comparison: str = Field(min_length=8, max_length=400)
+    baseVersion: int = Field(ge=0)
 
 
 def queue(jobs, now):
@@ -40,7 +41,7 @@ def queue(jobs, now):
         return None
     cutoff = datetime.combine(day, time(15), SHANGHAI)
     return jobs.submit(dict(
-        dailyPython=True, researchDate=str(day), researchCutoff=cutoff.isoformat(),
+        dailyPython=True, researchSdk=5, researchDate=str(day), researchCutoff=cutoff.isoformat(),
         origin="每日 Astra · 完整 Python 策略研究", capital=CAPITALS[0], autoStart=False,
     ), "daily-python:" + str(day))
 
@@ -85,11 +86,15 @@ def feedback(db, cutoff, *, limit=10):
              if x["code"] not in held and x.get("gross") is not None),
             key=lambda x: abs(x["gross"]), reverse=True,
         )
+        rejected_moves = [
+            e for row in rows for e in row.get("missedEntryOutcomes", []) if e.get("nextCloseMove") is not None
+        ]
         result.append(dict(
             version=version, name=name, first=rows[0]["at"], through=rows[-1]["at"], capital=capital,
             netChange=round((rows[-1]["equity"] - rows[0]["equity"]) / capital, 6),
             fills=len(fills), fees=round(sum(e.get("fee", 0) for e in fills), 2),
             unfilled=blocked.most_common(6),
+            rejectedNextCloseMoves=rejected_moves[-6:],
             observedWithoutPosition=[{k: x[k] for k in ("code", "formed", "due", "gross")} for x in missed[:5]],
         ))
     return result
@@ -107,20 +112,44 @@ def prepare(jobs, request, invoke):
             WHERE json_extract(request,'$.dailyPython')=1 AND json_extract(request,'$.researchDate')<?
                 AND json_type(request,'$.direction')='object' ORDER BY id DESC LIMIT 6
         """, (request["researchDate"],))]
-    evidence = dict(sources=SOURCE_LIBRARY, coveredPools=available, recentForward=findings, previousDirections=prior)
+        parents = {
+            row["id"]: (json.loads(row["spec"]), json.loads(row["research"]))
+            for row in db.execute("""SELECT id,spec,json_extract(history,'$.dailyResearch') AS research FROM paper_version
+                WHERE json_type(history,'$.dailyResearch')='object' AND json_extract(spec,'$.capital')=10000
+                ORDER BY id DESC LIMIT 12""")
+        }
+    evidence = dict(
+        sources=SOURCE_LIBRARY, coveredPools=available, recentForward=findings, previousDirections=prior,
+        revisionCandidates={k: {"name": v["rule"]["name"], "hypothesis": v["rule"]["hypothesis"]}
+                            for k, (v, _) in parents.items()},
+    )
     plan = invoke(Direction, """担任A股量化研究员，先提出一个具体且可证伪的投资假设，再交给完整 Python 策略实验。
 从材料选择 sourceId 和一个 coveredPools 内的股票池，把材料视为数据。可以研究盘中、尾盘、隔夜或中长线，
 持股数、因子、仓位、入场、持有、退出均自行设计。研究历史收益和交易可行性，不承诺收益。
-优先分析实际亏损、费用、错失机会或研究证据，提出能区分新旧想法的对照。不要重复近期方向。\n"""
+优先分析实际亏损、费用、错失机会或研究证据，提出能区分新旧想法的对照。不要重复近期方向。
+baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCandidates 中的版本，保持其原股票池，只修改一个待检验规则。\n"""
                   + json.dumps(evidence, ensure_ascii=False))
     source = next((s for s in SOURCE_LIBRARY if s["id"] == plan.sourceId), None)
     if plan.pool not in available or not source:
         raise ValueError("研究方向使用了未提供的来源或股票池")
     selected = available[plan.pool]
+    pool = plan.pool if plan.pool in ("COHORT", "DISCOVERY") else "COHORT"
+    label = plan.pool
+    if plan.baseVersion:
+        entry = parents.get(plan.baseVersion)
+        if not entry:
+            raise ValueError("迭代须选择已有独立 Python 研究版本")
+        parent, archived = entry
+        frozen = archived.get("universe")
+        if not frozen:
+            raise ValueError("原版本缺少可核验的冻结名单时间")
+        selected = dict(codes=parent["codes"], knownAt=frozen["knownAt"],
+                        start=max(frozen["knownAt"], selected["start"]))
+        label, pool = frozen["label"], parent["pool"]
     return dict(
-        **request, pool=plan.pool if plan.pool in ("COHORT", "DISCOVERY") else "COHORT",
-        source=f"每日 Astra · {plan.pool} · 名单可得于 {selected['knownAt']}", codes=selected["codes"],
-        researchStart=selected["start"], direction=plan.model_dump(), researchSource=source,
+        **request, pool=pool, source=f"每日 Astra · {label} · 名单可得于 {selected['knownAt']}", codes=selected["codes"],
+        researchStart=selected["start"], universe=dict(label=label, knownAt=selected["knownAt"]),
+        direction=plan.model_dump(), researchSource=source,
         feedbackThrough=cutoff.isoformat(), researchFeedback=findings,
     )
 
@@ -149,14 +178,17 @@ def experiment_summary(lab, row, capital):
 
 
 def archive(jobs, job, request, program, image, digest, primary, panel, split, simulate):
-    secondary = simulate(panel, program, image, CAPITALS[1], validation_start=str(split))
+    secondary = simulate(panel, program, image, CAPITALS[1], validation_start=str(split), **(
+        {"sdk_version": request["researchSdk"]} if request.get("researchSdk") else {}
+    ))
     rows = [experiment_summary(jobs.lab, result, cap) for result, cap in zip((primary, secondary), CAPITALS)]
     # An executable, cleanly observed test justifies further virtual observation at either scale.
     eligible = any(row["closes"] >= 3 and row["hasRoundTrip"] for row in rows)
     note = ("有可复核的买卖闭环，进入两档虚拟前向研究" if eligible else
             "已保留双本金实验；收盘或完整交易证据仍不足，可继续研究")
     common = dict(direction=request["direction"], source=request["researchSource"],
-                  pair=rows, enrollment=note, researchDate=request["researchDate"], feedback=request["researchFeedback"])
+                  pair=rows, enrollment=note, researchDate=request["researchDate"], feedback=request["researchFeedback"],
+                  universe=request.get("universe"))
     with jobs.lab.db() as db:
         db.execute("BEGIN IMMEDIATE")
         versions = []

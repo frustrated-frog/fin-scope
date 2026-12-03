@@ -246,7 +246,7 @@ def factor_report(panel, observations, targets=None):
     return reports
 
 
-def evaluate(panel, code, image, capital, *, factors=True, targets=None):
+def evaluate(panel, code, image, capital, *, factors=True, targets=None, sdk_version=3):
     """Only callers holding a development dataset may expose this result to the agent."""
     book = new_book(capital)
     peak = capital
@@ -254,7 +254,7 @@ def evaluate(panel, code, image, capital, *, factors=True, targets=None):
     reasons = Counter()
     observations = []
     deadline = monotonic() + 480
-    with PythonStrategy(code, image, collect_factors=factors) as runtime:
+    with PythonStrategy(code, image, collect_factors=factors, sdk_version=sdk_version) as runtime:
         for end, history in frames(panel):
             if monotonic() > deadline:
                 raise ValueError("开发段试跑超时")

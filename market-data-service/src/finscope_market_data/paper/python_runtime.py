@@ -31,6 +31,13 @@ return 1-4 named independent numeric factors, {factor_name:{available_code:finit
 Use these same factor functions in decide(ctx); expose each raw factor before mixing/ranking.
 With short windows return the named factor mapped to {}. No portfolio inputs to factors(). Explain the hypothesis and factor in Chinese."""
 
+DAILY_SDK = """For complete daily research jobs only, each latest bar may have researchFacts:
+knownThrough (previous completed trading day), industry, valuation {day,cap,pe,pb},
+filing {period,effective,roe,profit,revenue}, newsCoverageDays and events [{kind,at,published}].
+Use only these dates as observed. Missing or null facts mean unknown, not zero.
+The latest bar can carry dailyWindow of completed daily candles. Both fields are available in factors(bars).
+News observations cover prior sessions, not today's intraday news."""
+
 GUEST = """
 import sys,json,contextlib,traceback
 send=sys.stdout
@@ -227,7 +234,9 @@ class PythonStrategy:
                 dict(
                     at=b.observed_at.isoformat(),
                     **self.bar_features(c, b),
-                    **({"dailyWindow": getattr(b, "dailyWindow", ())} if self.sdk_version == 4 and b.observed_at == end else {}),
+                    **({"dailyWindow": getattr(b, "dailyWindow", ())} if self.sdk_version >= 4 and b.observed_at == end else {}),
+                    **({"researchFacts": getattr(b, "researchFacts", {})}
+                       if self.sdk_version == 5 and b.observed_at == end else {}),
                     open=b.open,
                     high=b.high,
                     low=b.low,
