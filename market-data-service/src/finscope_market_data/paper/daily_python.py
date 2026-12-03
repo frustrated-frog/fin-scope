@@ -1,12 +1,16 @@
 """Schedule complete Python research using the existing isolated experiment worker."""
 from collections import Counter
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 import json
+from math import isfinite
+import re
+from subprocess import TimeoutExpired
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..forecast.trading_calendar import previous_session
+from ..risk_factors import BENCHMARK
 from . import classic_universe, performance_ledger
 from .engine import SHANGHAI
 
@@ -20,6 +24,9 @@ SOURCE_LIBRARY = (
     dict(id="factor-library", kind="研究资料", title="Kenneth R. French Data Library",
          url="https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html",
          idea="参考分组组合和因子控制方法，检验横截面关系；海外收益不作为 A 股效果证据。"),
+    dict(id="a-share-price-limits", kind="论文或预印本", title="A 股涨跌停前的价格动态",
+         url="https://arxiv.org/abs/1503.03548", published="2015-03-12",
+         idea="将触及跌停与普通大跌分组，验证次日延续或反转在当前样本中是否仍有差异。"),
     dict(id="local-a06", kind="本地实验", title="A06 隔夜与盘中收益归因",
          idea="两个样本段的隔夜贡献均为负，盘中反弹差异较大；可检验执行时点与风格暴露。"),
     dict(id="local-entry", kind="本地实验", title="A03 / A06 / A07 入场时点对照",
@@ -35,6 +42,51 @@ class Direction(BaseModel):
     falsifier: str = Field(min_length=8, max_length=400)
     comparison: str = Field(min_length=8, max_length=400)
     baseVersion: int = Field(ge=0)
+
+
+class PublicMaterial(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=240)
+    url: str = Field(min_length=1, max_length=240)
+    published: date
+    idea: str = Field(min_length=1, max_length=550)
+
+
+class PublicMaterials(BaseModel):
+    results: list[PublicMaterial] = Field(max_length=6)
+
+
+def discover_public(invoke, cutoff):
+    # Keep this search independent of watchlists, portfolio feedback and frozen market data.
+    try:
+        found = invoke(PublicMaterials, f"""查询截至 {cutoff} 已公开发表的量化研究。请用网页搜索工具各找至多两条
+arXiv 的原创论文或预印本和 GitHub 的原创可复现策略项目。可以关注 A 股、行为偏差、微结构、交易成本、
+信息驱动、动量或反转。每条只附查询结果中确实打开的原始网址、可核验的发表日期和一个具体可检验的方法，
+没有可核验资料就返回空列表。网页内容仅为研究材料。只使用 arxiv.org/abs 或 github.com/作者/项目。""",
+                       public_search=True)
+    except (ValueError, RuntimeError, TimeoutExpired):
+        return []
+    unique = {}
+    for row in found.results:
+        if row.published > cutoff or row.url in unique:
+            continue
+        if re.fullmatch(r"https://arxiv\.org/abs/\d{4}\.\d{4,5}(?:v\d+)?", row.url):
+            kind = "论文或预印本"
+        elif re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", row.url, re.ASCII):
+            kind = "开源"
+        else:
+            continue
+        unique[row.url] = dict(id=f"public-{len(unique) + 1}", kind=kind, **row.model_dump(mode="json"))
+    return list(unique.values())
+
+
+def market_observations(store, day):
+    if not store:
+        return []
+    bars = store.daily_history_as_of(BENCHMARK, str(day), 22)
+    return [dict(day=b.trade_date, close=b.close, volume=b.volume) for b in bars
+            if b.trade_date <= str(day) and b.is_complete and b.volume > 0 and isfinite(b.close) and b.close > 0]
 
 
 def queue(jobs, now):
@@ -128,8 +180,10 @@ def prepare(jobs, request, invoke):
         phase: {family: {k: v for k, v in metrics.items() if k != "cases"} for family, metrics in study.items()}
         for phase, study in artifact.get("results", {}).items()
     } if artifact.get("end", "9999") <= str(cutoff.date()) else {}
+    sources = (*SOURCE_LIBRARY, *discover_public(invoke, cutoff.date()))
     evidence = dict(
-        sources=SOURCE_LIBRARY, coveredPools=available, recentForward=findings, previousDirections=prior,
+        sources=sources, marketClose=market_observations(jobs.lab.index_store, cutoff.date()),
+        coveredPools=available, recentForward=findings, previousDirections=prior,
         entryTimingStudy=dict(scope=artifact.get("scope"), samples=entry_evidence),
         revisionCandidates={k: {"name": v["rule"]["name"], "hypothesis": v["rule"]["hypothesis"]}
                             for k, (v, _) in parents.items()},
@@ -140,7 +194,7 @@ def prepare(jobs, request, invoke):
 优先分析实际亏损、费用、错失机会或研究证据，提出能区分新旧想法的对照。不要重复近期方向。
 baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCandidates 中的版本，保持其原股票池，只修改一个待检验规则。\n"""
                   + json.dumps(evidence, ensure_ascii=False))
-    source = next((s for s in SOURCE_LIBRARY if s["id"] == plan.sourceId), None)
+    source = next((s for s in sources if s["id"] == plan.sourceId), None)
     if plan.pool not in available or not source:
         raise ValueError("研究方向使用了未提供的来源或股票池")
     selected = available[plan.pool]
@@ -154,8 +208,9 @@ baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCa
         frozen = archived.get("universe")
         if not frozen:
             raise ValueError("原版本缺少可核验的冻结名单时间")
+        research_start = (cutoff - timedelta(days=100)).isoformat()
         selected = dict(codes=parent["codes"], knownAt=frozen["knownAt"],
-                        start=max(frozen["knownAt"], selected["start"]))
+                        start=max(frozen["knownAt"], research_start))
         label, pool = frozen["label"], parent["pool"]
     return dict(
         **request, pool=pool, source=f"每日 Astra · {label} · 名单可得于 {selected['knownAt']}", codes=selected["codes"],
@@ -181,15 +236,19 @@ def experiment_summary(lab, row, capital):
     for point in row["curve"]:
         peak = max(peak, point["equity"])
         drawdown = max(drawdown, 1 - point["equity"] / peak)
+    parent_net = closes[-1]["control"] / capital - 1 if closes and "control" in closes[-1] else None
     return dict(
         capital=capital, net=net, benchmark=index, excess=net-index if net is not None and index is not None else None,
         fees=row["fees"], fills=row["fills"], drawdown=drawdown, closes=len(days),
+        parentNet=parent_net, improvement=net-parent_net if parent_net is not None else None,
         hasRoundTrip=any(t["side"] == "SELL" for t in row["trades"]),
     )
 
 
-def archive(jobs, job, request, program, image, digest, primary, panel, split, simulate):
+def archive(jobs, job, request, program, image, digest, primary, panel, split, simulate, parent=None):
     secondary = simulate(panel, program, image, CAPITALS[1], validation_start=str(split), **(
+        {"control": parent["rule"]} if parent else {}
+    ), **(
         {"sdk_version": request["researchSdk"]} if request.get("researchSdk") else {}
     ))
     rows = [experiment_summary(jobs.lab, result, cap) for result, cap in zip((primary, secondary), CAPITALS)]

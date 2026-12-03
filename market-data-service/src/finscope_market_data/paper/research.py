@@ -127,7 +127,7 @@ def invoke_decision(output_type, message):
     return invoke(output_type, message, model=DECISION_MODEL)
 
 
-def invoke(output_type, message, context=None, *, model=RESEARCH_MODEL):
+def invoke(output_type, message, context=None, *, model=RESEARCH_MODEL, public_search=False):
     executable = shutil.which("codex")
     if not executable:
         raise RuntimeError("未找到 Codex CLI，请在运行行情服务的环境中安装并登录")
@@ -180,7 +180,7 @@ def invoke(output_type, message, context=None, *, model=RESEARCH_MODEL):
                 "exec",
                 "--ignore-user-config",
                 "--model",
-                model,
+                DECISION_MODEL if public_search else model,
                 "-c",
                 f'model_reasoning_effort="{QUANT_EFFORT}"',
                 "--ephemeral",
@@ -200,7 +200,7 @@ def invoke(output_type, message, context=None, *, model=RESEARCH_MODEL):
                 "--disable",
                 "plugins",
                 "-c",
-                'web_search="disabled"',
+                'web_search="cached"' if public_search else 'web_search="disabled"',
                 *gateway,
                 "--output-schema",
                 str(path / "schema.json"),
@@ -212,7 +212,7 @@ def invoke(output_type, message, context=None, *, model=RESEARCH_MODEL):
             env=env,
             input=message,
             text=True,
-            timeout=900,
+            timeout=210 if public_search else 900,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -1213,7 +1213,7 @@ class ResearchJobs:
             program,
             image,
             request["capital"],
-            parent["rule"] if parent else None,
+            research_parent["rule"] if research_parent else None,
             expected_development=selected["metrics"],
             validation_start=str(split),
             **({"sdk_version": request["researchSdk"]} if request.get("researchSdk") else {}),
@@ -1241,7 +1241,8 @@ class ResearchJobs:
             b.estimated_volume for rows in panel.values() for b in rows
         )
         if request.get("dailyPython"):
-            await asyncio.to_thread(daily_python.archive, self, job, request, program, image, digest, summary, panel, split, simulate)
+            await asyncio.to_thread(daily_python.archive, self, job, request, program, image, digest,
+                                    summary, panel, split, simulate, research_parent)
             return
         self.save_version(job, request, program, image, digest, summary)
 

@@ -75,7 +75,7 @@ type PythonResearch = {
   enrollment?: string;
   versions: { id: number; capital: number; started?: string; lifecycle?: string }[];
   forward?: { id: number; day: string; days: number; net: number; excess: number | null }[];
-  pair: { capital: number; net: number | null; excess: number | null; drawdown: number; fees: number; fills: number; closes: number }[];
+  pair: { capital: number; net: number | null; excess: number | null; improvement?: number | null; drawdown: number; fees: number; fills: number; closes: number }[];
 };
 type Report = {
   pythonResearch?: PythonResearch[];
@@ -232,7 +232,8 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
                 <tbody>{research.pair.map(row => {
                   const version = research.versions.find(item => item.capital === row.capital);
                   return <tr key={row.capital}>
-                    <th>{cash(row.capital)}</th><td>{row.net == null ? '缺收盘' : percent(row.net)}</td>
+                    <th>{cash(row.capital)}</th><td>{row.net == null ? '缺收盘' : percent(row.net)}
+                      {row.improvement != null && <small> 较原版 {points(row.improvement)} 个百分点</small>}</td>
                     <td>{row.excess == null ? '缺共同收盘' : points(row.excess) + ' 个百分点'}</td>
                     <td>{percent(row.drawdown)}</td><td>{cash(row.fees)}</td><td>{row.fills}</td><td>{row.closes}</td>
                     <td>{version && <button onClick={() => onExperiment?.(version.id)}>查回测</button>}

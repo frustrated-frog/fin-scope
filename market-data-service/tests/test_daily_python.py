@@ -87,3 +87,28 @@ def test_forward_pair_waits_for_common_valued_close(tmp_path):
     assert [(row["id"], row["day"], row["days"]) for row in rows] == [(1, "2026-12-04", 1), (2, "2026-12-04", 1)]
     assert [row["net"] for row in rows] == pytest.approx([.03, .015])
     assert [row["excess"] for row in rows] == pytest.approx([.02, .005])
+
+
+def test_public_materials_are_dated_and_limited_to_primary_pages():
+    def query(schema, prompt, *, public_search):
+        assert public_search and str(NOW.date()) in prompt
+        return schema(results=[
+            dict(title="预印本", url="https://arxiv.org/abs/2210.12345v1", published="2022-10-22", idea="检验交易成本"),
+            dict(title="以后发布", url="https://github.com/research/future", published="2027-01-01", idea="开盘滑点"),
+            dict(title="转链", url="https://arxiv.org.example.org/abs/2210.12345", published="2022-10-22", idea="微结构"),
+        ])
+
+    [source] = daily_python.discover_public(query, NOW.date())
+    assert source["id"] == "public-1" and source["published"] == "2022-10-22"
+
+
+def test_iteration_reports_frozen_rules_control_at_the_same_close(tmp_path):
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    day = str(NOW.date())
+    summary = daily_python.experiment_summary(lab, dict(curve=[
+        dict(at=day+"T15:00:00+08:00", equity=10400, control=10100),
+        dict(at=day+"T15:05:00+08:00", equity=12000, control=10000),
+    ], fees=5, fills=1, trades=[]), 10000)
+    assert summary["net"] == pytest.approx(.04)
+    assert summary["parentNet"] == pytest.approx(.01)
+    assert summary["improvement"] == pytest.approx(.03)
