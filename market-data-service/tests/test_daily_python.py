@@ -1,5 +1,8 @@
 from datetime import datetime, timedelta
 import json
+from types import SimpleNamespace
+
+import pytest
 
 from finscope_market_data.paper import daily_python
 from finscope_market_data.paper.lab import PaperLab
@@ -56,3 +59,31 @@ def test_dual_capital_uses_frozen_code_and_allows_useful_negative_evidence(tmp_p
     assert all(r["net"] < 0 and r["benchmark"] is None for r in report["pair"])
     with lab.db() as db:
         assert db.execute("SELECT COUNT(*) FROM paper_point").fetchone()[0] == 0
+
+
+def test_forward_pair_waits_for_common_valued_close(tmp_path):
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    versions = [dict(id=1, started="2026-12-03", capital=10000),
+                dict(id=2, started="2026-12-03", capital=100000)]
+
+    def index_history(code, through, count):
+        assert through == "2026-12-04"
+        return [SimpleNamespace(trade_date=day, close=close, is_complete=True, volume=1)
+                for day, close in (("2026-12-02", 4000), ("2026-12-04", 4040))]
+
+    with lab.db() as db:
+        assert daily_python.forward_pair(db, versions, None) == []
+        for version, day, equity, stale in (
+            (1, "2026-12-03", 10100, []), (2, "2026-12-03", 107000, ["600000"]),
+            (1, "2026-12-04", 10300, []), (2, "2026-12-04", 101500, []),
+            (1, "2026-12-07", 11200, []),
+        ):
+            db.execute("INSERT INTO paper_point VALUES(?,?,?)", (
+                version, day + "T15:00:00+08:00",
+                json.dumps(dict(equity=equity, stale=stale, holdings={"600000": 100})),
+            ))
+        rows = daily_python.forward_pair(db, versions, SimpleNamespace(daily_history_as_of=index_history))
+
+    assert [(row["id"], row["day"], row["days"]) for row in rows] == [(1, "2026-12-04", 1), (2, "2026-12-04", 1)]
+    assert [row["net"] for row in rows] == pytest.approx([.03, .015])
+    assert [row["excess"] for row in rows] == pytest.approx([.02, .005])

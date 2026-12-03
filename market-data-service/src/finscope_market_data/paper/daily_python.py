@@ -213,6 +213,28 @@ def archive(jobs, job, request, program, image, digest, primary, panel, split, s
                    (versions[0], note, job))
 
 
+def forward_pair(db, versions, store):
+    from .continuous_comparison import account_closes
+
+    if not versions or not all(v["started"] for v in versions):
+        return []
+    own = {v["id"]: account_closes(db, v["id"], "") for v in versions}
+    shared = sorted(set.intersection(*(set(rows) for rows in own.values())))
+    if not shared:
+        return []
+    first = min(d for rows in own.values() for d in rows)
+    prior = previous_session(datetime.fromisoformat(first).date())
+    # Compute the percent in a fixed notional so rounding to cents does not collapse small differences.
+    levels = performance_ledger.benchmark_levels(store, [str(prior), *shared], 100000.) if prior else {}
+    index = levels[shared[-1]] / 100000 - 1 if shared[-1] in levels else None
+    result = []
+    for version in versions:
+        key = version["id"]
+        net = own[key][shared[-1]] / version["capital"] - 1
+        result.append(dict(id=key, day=shared[-1], days=len(shared), net=net, excess=net-index if index is not None else None))
+    return result
+
+
 def reports(jobs):
     with jobs.lab.db() as db:
         jobs.schema(db)
@@ -237,5 +259,6 @@ def reports(jobs):
                 direction=request.get("direction"), source=request.get("researchSource"),
                 versions=[{k: v[k] for k in ("id", "capital", "name", "started", "lifecycle")} for v in versions],
                 pair=report.get("pair", []), enrollment=report.get("enrollment"),
+                forward=forward_pair(db, versions, jobs.lab.index_store),
             ))
         return rows

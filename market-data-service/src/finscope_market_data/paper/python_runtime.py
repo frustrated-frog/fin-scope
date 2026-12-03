@@ -13,6 +13,8 @@ from .timeframes import Timeframes
 from .engine import COMMISSION_RATE, MIN_COMMISSION, SELL_TAX, SLIPPAGE, position_details
 
 IMAGE = "python:3.12-slim"
+DAILY_STATE_BYTES = 65536
+DAILY_RESPONSE_BYTES = 262144
 SDK = """Implement decide(ctx) using Python 3.12 standard library. At each completed five-minute bar,
 ctx contains at (Shanghai ISO time), equity, cash, positions (code -> shares), state (your prior JSON object), positionDetails (each held code: shares, sellable, frozen, averageCost, oldestLotDate, holdingCalendarDays), session (MORNING or AFTERNOON),
 costs (commissionRate, minimumCommissionCny, sellTaxRate, slippageRate). Respect sellable before targeting exits;
@@ -36,7 +38,9 @@ knownThrough (previous completed trading day), industry, valuation {day,cap,pe,p
 filing {period,effective,roe,profit,revenue}, newsCoverageDays and events [{kind,at,published}].
 Use only these dates as observed. Missing or null facts mean unknown, not zero.
 The latest bar can carry dailyWindow of completed daily candles. Both fields are available in factors(bars).
-News observations cover prior sessions, not today's intraday news."""
+News observations cover prior sessions, not today's intraday news.
+Keep state compact (maximum 64 KiB). Prefer the supplied dailyWindow over storing duplicate history;
+store only strategy-specific state and prefer a bounded per-symbol memory."""
 
 GUEST = """
 import sys,json,contextlib,traceback
@@ -61,6 +65,8 @@ for line in sys.stdin:
             history={c:(history.get(c,[])+rows)[-49:] for c,rows in ctx['bars'].items()}
             for c,rows in history.items():
                 last_ex=next((i for i in range(len(rows)-1,-1,-1) if rows[i].get('exDate')),None)
+                for prior in rows[:-1]:
+                    prior.pop('researchFacts',None)
                 if last_ex is not None:
                     history[c]=rows[last_ex:]
             ctx['bars']={c:[dict(b) for b in rows] for c,rows in history.items()}
@@ -278,7 +284,8 @@ class PythonStrategy:
                 ):
                     raise ValueError("策略计算超时")
                 chunk = os.read(self.process.stdout.fileno(), 8192)
-                if not chunk or len(raw) + len(chunk) > 65536:
+                response_limit = DAILY_RESPONSE_BYTES if self.sdk_version == 5 else 65536
+                if not chunk or len(raw) + len(chunk) > response_limit:
                     raise ValueError("策略退出或输出过大")
                 raw.extend(chunk)
         reply = json.loads(raw)
@@ -327,11 +334,9 @@ class PythonStrategy:
             or sum(weights.values()) > 1.00000001
         ):
             raise ValueError("目标仓位缺少得分、做空或总权重超过100%")
-        if (
-            not isinstance(state, dict)
-            or len(json.dumps(state, allow_nan=False)) > 8192
-        ):
-            raise ValueError("state 必须为不超过 8KB 的 JSON 对象")
+        state_limit = DAILY_STATE_BYTES if self.sdk_version == 5 else 8192
+        if not isinstance(state, dict) or len(json.dumps(state, allow_nan=False)) > state_limit:
+            raise ValueError(f"state 必须为不超过 {state_limit // 1024} KiB 的 JSON 对象")
         reasons = result.get("reasons", {}) if self.sdk_version >= 3 else {}
         if (not isinstance(reasons, dict) or not reasons.keys() <= weights.keys()
                 or any(not isinstance(v, str) or not 0 < len(v) <= 400 for v in reasons.values())):

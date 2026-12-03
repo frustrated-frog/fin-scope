@@ -70,10 +70,11 @@ type PythonResearch = {
   day: string;
   state: string;
   message: string;
-  direction?: { mechanism: string; hypothesis: string; falsifier: string; comparison: string };
+  direction?: { mechanism: string; hypothesis: string; falsifier: string; comparison: string; baseVersion?: number };
   source?: { title: string; url?: string };
   enrollment?: string;
   versions: { id: number; capital: number; started?: string; lifecycle?: string }[];
+  forward?: { id: number; day: string; days: number; net: number; excess: number | null }[];
   pair: { capital: number; net: number | null; excess: number | null; drawdown: number; fees: number; fills: number; closes: number }[];
 };
 type Report = {
@@ -218,9 +219,14 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
             {data?.pythonResearch?.map((research, index) => <details key={research.id} open={index === 0 || undefined}>
               <summary>{research.day} · {research.direction?.hypothesis ?? '正在形成研究假设'}</summary>
               <p>{research.message}</p>
-              {research.direction && <p>{research.direction.mechanism} · 证伪条件 {research.direction.falsifier} · 对照 {research.direction.comparison}</p>}
+              {research.direction && <p>{research.direction.mechanism} · 证伪条件 {research.direction.falsifier} · 对照 {research.direction.comparison}
+                {!!research.direction.baseVersion && <> · 从 #{research.direction.baseVersion} 独立迭代</>}</p>}
               {research.source?.url && <a href={research.source.url} target="_blank" rel="noreferrer">{research.source.title}</a>}
-              {research.enrollment && <p>{research.enrollment}。前向收益在账户页查看。</p>}
+              {research.enrollment && <p>{research.enrollment}。</p>}
+              {!!research.forward?.length && <div aria-label="共同收盘的前向结果">
+                {research.forward.map(row => <p key={row.id}>前向 #{row.id} · 截至 {row.day} · {row.days} 个共同收盘日 ·
+                  扣费收益 {percent(row.net)} · {row.excess == null ? '沪深 300 缺共同收盘' : '相对沪深 300 ' + points(row.excess) + ' 个百分点'}</p>)}
+              </div>}
               {!!research.pair.length && <table>
                 <thead><tr>{['本金 / 元','扣费收益','相对沪深 300','最大回撤','费用 / 元','成交','收盘日','实验与账户'].map(label => <th key={label}>{label}</th>)}</tr></thead>
                 <tbody>{research.pair.map(row => {
