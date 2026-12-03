@@ -40,34 +40,9 @@
 }
 
 .app-shell .brand p,
-.app-shell .sidebar .signal-label,
 .app-shell .sidebar .nav-group-label,
 .app-shell .sidebar .nav-copy small {
   color: var(--nav-muted);
-}
-
-.app-shell .sidebar-signal {
-  border-color: var(--nav-line);
-  border-radius: 14px;
-  background: linear-gradient(125deg, rgba(132, 166, 222, 0.10), rgba(164, 132, 215, 0.06));
-  box-shadow: inset 0 1px 0 rgba(227, 239, 255, 0.12);
-  padding: 12px;
-}
-
-.app-shell .sidebar-signal::before {
-  display: none;
-}
-
-.app-shell .sidebar-signal strong {
-  color: var(--nav-ink);
-}
-
-.app-shell .signal-flow span {
-  background: var(--nav-line);
-}
-
-.app-shell .signal-flow span:nth-child(-n + 3) {
-  background: linear-gradient(90deg, #59a7c8, #8d86d8);
 }
 
 .app-shell .sidebar > nav {

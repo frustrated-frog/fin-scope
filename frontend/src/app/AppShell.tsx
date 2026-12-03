@@ -89,17 +89,6 @@ export function AppShell({
             <p>Research Intelligence</p>
           </div>
         </div>
-        <div className="sidebar-signal">
-          <span className="signal-label">Pipeline</span>
-          <strong>Research / Evidence / Brief / Knowledge</strong>
-          <div className="signal-flow" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-            <span />
-            <span />
-          </div>
-        </div>
         <nav aria-label="Workspace">
           {navGroups.map((group) => (
             <section className="nav-group" key={group.label} aria-label={group.label}>
