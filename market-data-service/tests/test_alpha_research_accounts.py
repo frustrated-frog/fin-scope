@@ -26,10 +26,11 @@ def test_independent_enrollment_matching_cash_and_no_late_fill(tmp_path, monkeyp
         "rev2": block, "event": dict(block, orders=[])})
     class Feed:
         calls = 0
-        async def panel(self, codes):
+        async def collect(self, codes, now, clock):
             self.calls += 1
-            return {"600001": [NS(observed_at=now.replace(minute=35), volume=100000, open=9, high=10, low=8)]}
+            return {"600001": NS(observed_at=now.replace(minute=35), volume=100000, open=9, high=10, low=8)}, {}
     feed = Feed()
+    feed.opening_feed = feed
     asyncio.run(m.opening(tmp_path, ledger, feed, now.replace(minute=40)))
     assert not feed.calls
     for _ in range(2):

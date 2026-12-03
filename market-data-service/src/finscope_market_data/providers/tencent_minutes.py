@@ -1,11 +1,15 @@
 """Recent minute prices; missing amount is explicit and never estimated."""
 from datetime import datetime
 import math
+import asyncio
 from zoneinfo import ZoneInfo
 
 from finscope_market_data.models import DataCapability, MinutePriceBar
 from finscope_market_data.providers.base import ProviderError
 from finscope_market_data.providers.http import ProviderHttpClient
+
+
+MINUTE_HOSTS = ("https://ifzq.gtimg.cn", "https://proxy.finance.qq.com/ifzqgtimg")
 
 
 class TencentMinuteBarProvider:
@@ -27,19 +31,62 @@ class TencentMinuteBarProvider:
         if frequency not in {1,5,15,30,60} or not 1 <= count <= 320:
             raise ProviderError('INVALID_REQUEST','腾讯分钟周期或数量不支持',False)
         error = None
-        for host in ('https://ifzq.gtimg.cn','https://proxy.finance.qq.com/ifzqgtimg'):
+        for host in MINUTE_HOSTS:
             try:
-                payload = await self.http.get_json(self.provider_code,host+'/appstock/app/kline/mkline',
-                    params={'param':f'{symbol.prefixed_code},m{frequency},,{count}'},headers={'Referer':'https://gu.qq.com/'})
-                if payload.get('code') != 0:
-                    raise ValueError('minute business error')
-                rows = payload['data'][symbol.prefixed_code][f'm{frequency}']
-                return self.parse(rows,symbol,frequency)
+                return await self.read_host(host, symbol, frequency, count)
             except (ValueError,KeyError,TypeError) as failure:
                 error = ProviderError('SCHEMA_DRIFT','腾讯分钟线协议无效',False)
             except ProviderError as failure:
                 error = failure
         raise error
+
+    async def read_host(self, host, symbol, frequency, count):
+        payload = await self.http.get_json(
+            self.provider_code, host + "/appstock/app/kline/mkline",
+            params={"param": f"{symbol.prefixed_code},m{frequency},,{count}"},
+            headers={"Referer": "https://gu.qq.com/"},
+        )
+        if payload.get("code") != 0:
+            raise ValueError("minute business error")
+        return self.parse(payload["data"][symbol.prefixed_code][f"m{frequency}"], symbol, frequency)
+
+    async def opening_bar(self, symbol, target, deadline, clock):
+        """Require a fresh response containing the exact completed five-minute bar."""
+        attempts = []
+        for host in MINUTE_HOSTS:
+            started = clock()
+            remaining = (deadline - started).total_seconds()
+            if remaining <= 0:
+                break
+            row = dict(source=self.provider_code, host=host, requestedAt=started.isoformat())
+            quote = None
+            try:
+                async with asyncio.timeout(min(4., remaining)):
+                    bars = await self.read_host(host, symbol, 5, 6)
+                row["latestBar"] = bars[-1].observed_at.isoformat()
+                quote = next((bar for bar in bars if bar.observed_at == target), None)
+                if quote is None:
+                    row["result"] = "首根五分钟线尚未返回"
+                elif quote.volume <= 0 or getattr(quote, "estimated_volume", False):
+                    row["result"] = "首根五分钟线没有可信成交量"
+                    quote = None
+                else:
+                    row["result"] = "取得合格行情"
+            except ProviderError as error:
+                row["result"] = error.error_type
+            except TimeoutError:
+                row["result"] = "请求超时"
+            except (ValueError, KeyError, TypeError):
+                row["result"] = "行情响应格式异常"
+            arrived = clock()
+            row["receivedAt"] = arrived.isoformat()
+            if arrived >= deadline:
+                row["result"] = "行情到达时撮合已截止"
+                quote = None
+            attempts.append(row)
+            if quote is not None:
+                return quote, attempts
+        return None, attempts
 
     @staticmethod
     def parse(rows,symbol,frequency):

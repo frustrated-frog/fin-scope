@@ -21,6 +21,7 @@ from .alpha_forward_prices import ForwardTape, extend_panel
 from .alpha_trials import Panel, START, SPLIT, END
 from .opportunity_accounts import transaction, filter_block
 from . import research_rights
+from .opening_feed import attach_quote_audit, opening_window
 from .engine import new_book
 
 FILE = "alpha-research-accounts-v1.json"
@@ -157,21 +158,27 @@ async def opening(root, ledger, paper, now):
             or now.hour != 9 or not 35 <= now.minute < 40):
         return
     codes = {o["code"] for block in plan["accounts"].values() for o in block["orders"]}
-    bars = {c: b for c, seq in (await paper.panel(sorted(codes)) if codes else {}).items() for b in seq
-            if b.observed_at.astimezone(ZONE).strftime("%Y-%m-%dT%H:%M") == day + "T09:35"}
-    stamp = datetime.now(ZONE)
-    if stamp.date() != now.date() or stamp.hour != 9 or not 35 <= stamp.minute < 40 or (stamp.minute < 39 and codes - bars.keys()):
+    clock = lambda: datetime.now(ZONE)
+    bars, quotes = await paper.opening_feed.collect(codes, now, clock)
+    stamp = clock()
+    if stamp.date() != now.date() or not opening_window(stamp) or (stamp.minute < 39 and codes - bars.keys()):
         return
-    blocks={k:await research_rights.adjusted(paper,b,day) for k,b in plan["accounts"].items()}
-    if datetime.now(ZONE).strftime("%Y-%m-%dT%H:%M") >= day+"T09:40":
+    blocks = dict(zip(KEYS, await asyncio.gather(
+        *(research_rights.adjusted(paper, plan["accounts"][k], day) for k in KEYS)
+    )))
+    if not opening_window(clock()):
         return
     with transaction(root) as db:
+        stamp = clock()
+        if stamp.date() != now.date() or not opening_window(stamp):
+            return
         effective={}
         cancelled={}
         for k,block in blocks.items():
             effective[k],cancelled[k]=filter_block(db,("A06/" if k=="rev2" else "A07/")+k,plan.get("frozen"),block)
         result = match(dict(plan,accounts=effective), bars)
         for k, item in result.items():
+            attach_quote_audit(item["orders"], bars, quotes)
             item["orders"].extend(cancelled[k])
             for order in item["orders"]:
                 p = item["book"]["positions"].get(order["code"])
@@ -188,7 +195,7 @@ async def maintain(root, paper, stop):
     root = Path(root)
     while not stop.is_set():
         now = datetime.now(ZONE)
-        delay = 10 if now.hour == 9 else 60
+        delay = 5 if now.hour == 9 else 60
         if (root / FILE).is_file():
             with (root / (FILE + ".lock")).open("a") as lock:
                 try:

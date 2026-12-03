@@ -119,17 +119,16 @@ def test_open_is_idempotent_and_never_fills_after_cutoff(monkeypatch, tmp_path):
     class Feed:
         calls = 0
 
-        async def panel(self, codes):
+        async def collect(self, codes, now, clock):
             self.calls += 1
             return {
-                "600001": [
-                    SimpleNamespace(
-                        observed_at=now.replace(minute=35), open=10, low=9, high=11, volume=100000
-                    )
-                ]
-            }
+                "600001": SimpleNamespace(
+                    observed_at=now.replace(minute=35), open=10, low=9, high=11, volume=100000
+                )
+            }, {}
 
     feed = Feed()
+    feed.opening_feed = feed
     monkeypatch.setattr(m, "datetime", Clock)
     asyncio.run(m.opening(tmp_path, p, feed, now.replace(minute=40)))
     assert feed.calls == 0

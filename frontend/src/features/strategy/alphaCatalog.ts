@@ -41,6 +41,7 @@ interface AlphaOrder {
   price?: number;
   fee?: number;
   budget?: number;
+  openingQuotes?: { source: string; host: string; requestedAt: string; receivedAt: string; latestBar?: string; result: string }[];
 }
 export interface AlphaSession {
   day: string;

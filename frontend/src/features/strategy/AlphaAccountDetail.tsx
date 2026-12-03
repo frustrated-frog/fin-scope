@@ -232,6 +232,13 @@ export function AlphaAccountDetail({
                       <td>
                         {o.action ?? (session.status.includes('漏跑') ? '未执行' : '待撮合')} ·{' '}
                         {o.reason ?? o.note}
+                        {!!o.openingQuotes?.length && <details>
+                          <summary>开盘行情 · {o.openingQuotes.length} 次请求</summary>
+                          {o.openingQuotes.map((quote, j) => <p key={j}>
+                            {quote.host.replace("https://", "")} · {quote.requestedAt.slice(11, 19)} 请求 · {quote.receivedAt.slice(11, 19)} 返回
+                            {quote.latestBar && ' · 最新行情 ' + quote.latestBar.slice(5, 16).replace('T', ' ')} · {quote.result}
+                          </p>)}
+                        </details>}
                       </td>
                     </tr>
                   ))}

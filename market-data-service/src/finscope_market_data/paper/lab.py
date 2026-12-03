@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from finscope_market_data.models import DataCapability, MinutePriceBar, StockSymbol
 from finscope_market_data.discovery import daily_matrix
+from .opening_feed import OpeningFeed
 from . import classic_study, classic_universe, learning, managed_portfolio, performance, portfolio_signals, portfolio_orders
 from .. import financial_statistics, panel_statistics, research_panel
 from . import asset_pricing
@@ -77,6 +78,7 @@ class PaperLab:
         self.index_store = index_store
         self.path = path
         self.router = router
+        self.opening_feed = OpeningFeed(router)
         self.name_lookup = name_lookup
         self.datasets = ResearchDatasets(self,archive,history_provider,fallback_provider)
         self.jobs = ResearchJobs(self, archive, history_provider)

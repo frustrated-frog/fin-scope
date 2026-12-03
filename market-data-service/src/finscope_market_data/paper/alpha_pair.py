@@ -19,6 +19,7 @@ from .releases.rank_v1 import candidates
 from .releases.allocation_v1 import Allocation, Target, shares, value, constraints, build_block
 from .opportunity_accounts import transaction, filter_block
 from . import research_rights
+from .opening_feed import attach_quote_audit, opening_window
 from .engine import new_book, execute
 from .research import DECISION_MODEL, QUANT_EFFORT, invoke_decision
 
@@ -139,29 +140,25 @@ async def opening(root, pair, paper, now):
     if not plan or "execution" in plan or not (now.hour == 9 and 35 <= now.minute < 40):
         return
     codes = {o["code"] for b in plan["arms"].values() for o in b["orders"]}
-    panels = await paper.panel(sorted(codes)) if codes else {}
-    bars = {
-        c: b
-        for c, seq in panels.items()
-        for b in seq
-        if b.observed_at.astimezone(ZONE).strftime("%Y-%m-%dT%H:%M") == day + "T09:35"
-    }
-    stamp = datetime.now(ZONE)
-    if (
-        stamp.date() != now.date()
-        or stamp.hour != 9
-        or stamp.minute >= 40
-        or (stamp.minute < 39 and len(bars) < len(codes))
-    ):
+    clock = lambda: datetime.now(ZONE)
+    bars, quotes = await paper.opening_feed.collect(codes, now, clock)
+    stamp = clock()
+    if stamp.date() != now.date() or not opening_window(stamp) or (stamp.minute < 39 and codes - bars.keys()):
         return
-    blocks = {k:await research_rights.adjusted(paper,plan["arms"][k],day) for k in ARMS}
-    if datetime.now(ZONE).strftime("%Y-%m-%dT%H:%M") >= day+"T09:40":
+    blocks = dict(zip(ARMS, await asyncio.gather(
+        *(research_rights.adjusted(paper, plan["arms"][k], day) for k in ARMS)
+    )))
+    if not opening_window(clock()):
         return
     with transaction(root) as db:
+        stamp = clock()
+        if stamp.date() != now.date() or not opening_window(stamp):
+            return
         result = {}
         for k,block in blocks.items():
             effective,cancelled=filter_block(db,"A03/"+k,plan.get("frozen"),block)
             result[k]=match_book(effective,bars,day)
+            attach_quote_audit(result[k]["events"], bars, quotes)
             result[k]["events"].extend(cancelled)
         plan.update(execution=result,status="已撮合",matched=stamp.isoformat())
         pair["status"] = "开盘已撮合，等待收盘估值"
@@ -241,15 +238,15 @@ async def maintain(root, paper, stop):
     root = Path(root)
     path = root / FILE
     while not stop.is_set():
-        delay = 45
+        now = datetime.now(ZONE)
+        delay = 5 if now.hour == 9 else 45
         if path.is_file():
-            now = datetime.now(ZONE)
             today = now.date()
             pair = get(path)
             try:
                 if now.hour == 9 and 35 <= now.minute < 40:
                     await opening(root, pair, paper, now)
-                    delay = 10
+                    delay = 5
                 elif now.hour >= 21 or now.hour < 9 or (now.hour == 9 and now.minute < 10):
                     end = previous_session(today + timedelta(days=int(now.hour >= 21)))
                     future = next_session(end) if end else None
