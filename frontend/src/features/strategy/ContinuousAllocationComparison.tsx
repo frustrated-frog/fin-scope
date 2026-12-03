@@ -12,6 +12,7 @@ export interface ContinuousComparisonGroup {
     started: string;
     fills: number;
     fees: number;
+    minCommissionExtra?: number | null;
     closes: number;
     lifecycle: string;
   }[];
@@ -30,16 +31,18 @@ export function ContinuousAllocationComparison({ groups, onAccount }: {
           ? group.dates[0] + ' 至 ' + group.dates[group.dates.length - 1] + ' · ' + group.dates.length + ' 个共同收盘日'
           : '等待首个共同收盘日'}</p>
         <table>
-          <thead><tr>{['方案','累计收益','相对沪深 300','费用 / 元','成交','收盘日'].map(x => <th key={x}>{x}</th>)}</tr></thead>
+          <thead><tr>{['方案','累计收益','相对沪深 300','费用 / 元','最低佣金额外支出 / 元','成交','收盘日'].map(x => <th key={x}>{x}</th>)}</tr></thead>
           <tbody>
             <tr><th>空仓基准</th><td>{pct(group.cashNet)}</td>
               <td>{pct(group.cashNet == null || group.benchmark == null ? null : group.cashNet - group.benchmark)}</td>
-              <td>{group.cashNet == null ? '—' : '0'}</td><td>{group.cashNet == null ? '—' : '0'}</td><td>{group.dates.length}</td></tr>
+              <td>{group.cashNet == null ? '—' : '0'}</td><td>{group.cashNet == null ? '—' : '0'}</td>
+              <td>{group.cashNet == null ? '—' : '0'}</td><td>{group.dates.length}</td></tr>
             {group.accounts.map(account => <tr key={account.id}>
               <th><button onClick={() => onAccount(account.id)}>{account.mode === 'LOTS' ? '整手分配' : account.mode === 'LOTS_GATE' ? '整手分配（保留门槛）' : '原规则'} #{account.id} ↗</button></th>
               <td>{pct(account.net)}</td>
               <td>{pct(account.net == null || group.benchmark == null ? null : account.net - group.benchmark)}</td>
               <td>{account.net == null ? '—' : amount(account.fees)}</td>
+              <td>{account.minCommissionExtra == null ? '—' : amount(account.minCommissionExtra)}</td>
               <td>{account.net == null ? '—' : account.fills}</td><td>{account.closes}</td>
             </tr>)}
           </tbody>

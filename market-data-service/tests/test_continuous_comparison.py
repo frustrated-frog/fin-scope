@@ -6,7 +6,7 @@ import pytest
 
 from finscope_market_data.paper import allocation_options, continuous_comparison as study
 from finscope_market_data.paper.classic_recipe import Recipe
-from finscope_market_data.paper.engine import new_book
+from finscope_market_data.paper.engine import COMMISSION_RATE, MIN_COMMISSION, new_book
 from finscope_market_data.paper.lab import PaperLab
 
 
@@ -33,13 +33,14 @@ def test_enroll_paired_books_only_once_without_touching_source(tmp_path):
         versions = [v["id"] for v in report[0]["accounts"]]
         for i, version in enumerate(versions):
             at = "2026-12-04T15:00:00+08:00"
-            point = json.dumps(dict(equity=10000 - i*100, stale=[], events=[dict(action="成交", fee=5)]))
+            point = json.dumps(dict(equity=10000 - i*100, stale=[], events=[dict(action="成交", fee=5, price=10, quantity=100)]))
             db.execute("INSERT INTO paper_point VALUES(?,?,?)", (version, at, point))
         assert study.report(db, 17, "2026-12-03")[0]["dates"] == []
         observed = study.report(db, 17, "")[0]
         assert observed["dates"] == ["2026-12-04"]
         assert observed["accounts"][1]["net"] == pytest.approx(-.01)
         assert observed["accounts"][0]["fees"] == 5
+        assert observed["accounts"][0]["minCommissionExtra"] == pytest.approx(MIN_COMMISSION - 1000 * COMMISSION_RATE)
 
 
 def test_lot_mode_puts_the_same_negative_forecast_to_a_market_test(monkeypatch):

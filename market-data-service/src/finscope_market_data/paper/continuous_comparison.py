@@ -5,7 +5,7 @@ import json
 
 from ..forecast.trading_calendar import previous_session
 from . import allocation_options, allocation_observation, performance_ledger
-from .engine import SHANGHAI, money
+from .engine import COMMISSION_RATE, MIN_COMMISSION, SHANGHAI, money
 
 SOURCES = {17: "AI_TREND", 18: "AI_DEFENSIVE"}
 CAPITALS = (10000, 100000)
@@ -107,11 +107,15 @@ def report(db, source, through, index_store=None):
             version = v["id"]
             v.update(net=series[version][shared[-1]] / capital - 1 if shared else None, closes=len(series[version]))
             fills = db.execute("""
-                SELECT COUNT(*), COALESCE(SUM(json_extract(e.value,'$.fee')),0)
+                SELECT json_extract(e.value,'$.fee'),json_extract(e.value,'$.price'),json_extract(e.value,'$.quantity')
                 FROM paper_point p,json_each(p.point,'$.events') e
                 WHERE p.id=? AND p.at<=? AND json_extract(e.value,'$.action')='成交'
-            """, (version, shared[-1] + "T15:00:00+08:00" if shared else "")).fetchone()
-            v.update(fills=fills[0], fees=money(fills[1]))
+            """, (version, shared[-1] + "T15:00:00+08:00" if shared else "")).fetchall()
+            min_extra = None
+            if shared and all(price and quantity for _, price, quantity in fills):
+                proportional = [money(money(price * quantity) * COMMISSION_RATE) for _, price, quantity in fills]
+                min_extra = money(sum(max(0., MIN_COMMISSION - fee) for fee in proportional))
+            v.update(fills=len(fills), fees=money(sum(fee or 0. for fee, _, _ in fills)), minCommissionExtra=min_extra)
         benchmark = None
         if shared:
             first = min(d for values in series.values() for d in values)
