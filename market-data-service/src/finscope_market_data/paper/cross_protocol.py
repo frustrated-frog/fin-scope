@@ -72,6 +72,38 @@ class CrossBatch(BaseModel):
         return self
 
 
+class CrossJudgment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    family: Family
+    observe: bool
+    reason: str = Field(min_length=5, max_length=550)
+
+
+class CrossReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decisions: list[CrossJudgment]
+
+
 def author_batch(invoke, first, end, evidence=None):
     material = dict(availableStart=first, availableEnd=end, sourceBriefs=BRIEFS, previousEvidence=evidence or [])
     return invoke(CrossBatch, CONTRACT + "\n" + json.dumps(material, ensure_ascii=False)).programs
+
+
+def review_batch(invoke, studies):
+    evidence = [
+        {**{key: row[key] for key in ("family", "name", "hypothesis", "falsifier", "controlDescription")},
+         **{phase: {k: v for k, v in row[phase].items() if k != "curve"}
+            for phase in ("development", "holdout")}}
+        for row in studies.values() if "holdout" in row
+    ]
+    if not evidence:
+        return {}
+    review = invoke(CrossReview, """按每项留出证据判断是否值得投入独立虚拟资金前向研究。
+分别比较核心因子对照、现金、沪深300、样本和数据可用性。observe=true 代表有具体值得继续验证的理由，
+不要求短期扣费收益为正，也不要跨策略用同一收益率阈值。observe=false 要陈述证据不足或证伪的原因。
+这次评议不能修改冻结代码或调参。逐项返回且每个 family 恰好一次。理由使用中文。\n"""
+                    + json.dumps(evidence, ensure_ascii=False))
+    choices = {row.family: row for row in review.decisions}
+    if len(review.decisions) != len(evidence) or choices.keys() != {row["family"] for row in evidence}:
+        raise ValueError("策略评议未覆盖全部有效留出结果，可重试且保留原检验证据")
+    return choices
