@@ -19,7 +19,7 @@ from . import classic_study, classic_universe, learning, managed_portfolio, perf
 from .. import financial_statistics, panel_statistics, research_panel
 from . import asset_pricing
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
-from . import desk_replay, allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
+from . import desk_replay, allocation_observation, allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
 from .alpha import FrozenAlpha
 from .classic_components import RESEARCH_FAMILIES, selection_clock
 from .live_allocation import LiveAllocation
@@ -93,7 +93,7 @@ class PaperLab:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
             db.row_factory = sqlite3.Row
-            db.executescript(managed_portfolio.SCHEMA + """
+            db.executescript(managed_portfolio.SCHEMA + allocation_observation.SCHEMA + """
               CREATE TABLE IF NOT EXISTS paper_version (
                 id INTEGER PRIMARY KEY, fingerprint TEXT UNIQUE NOT NULL, spec TEXT NOT NULL,
                 history TEXT NOT NULL, created TEXT NOT NULL);
@@ -365,6 +365,7 @@ class PaperLab:
                              (version, selected, selected+"Z")).fetchone()
             evidence=db.execute("SELECT evidence FROM paper_forward_evidence WHERE version=?", (version,)).fetchone()
             health = self.execution_health(db, version, account, stamp())
+            observation = allocation_observation.report(db, version, selected) if allocation_observation.supports(version, recipe) else None
             maturities = [v for r in db.execute("""SELECT json_extract(point,'$.maturedAlpha') FROM paper_point
                 WHERE id=? AND at<? AND json_type(point,'$.maturedAlpha')='array' ORDER BY at DESC LIMIT 24""",
                 (version, selected+"Z")) for v in json.loads(r[0])]
@@ -392,7 +393,7 @@ class PaperLab:
         codes.update(r["code"] for r in journal)
         if quality:
             codes.update(item["code"] for item in quality["cases"])
-        return dict(executionQuality=quality, alphaResearch=study, investmentJournal=journal, signalOutcomes=maturities, stockNames=self.name_lookup(codes) if self.name_lookup else {},
+        return dict(executionQuality=quality, allocationObservation=observation, alphaResearch=study, investmentJournal=journal, signalOutcomes=maturities, stockNames=self.name_lookup(codes) if self.name_lookup else {},
                     executionHealth=health,forwardEvidence=json.loads(evidence[0]) if evidence else None,history=history, days=days, day=selected, points=points, daily=daily, spec=spec.model_dump(),
                     daySummary=self.day_summary(points, json.loads(prior[0]) if prior else None, spec.capital),
                     forwardPerformance=performance.report(daily, spec.capital, book["fees"], book.get("executionCosts")) if book else None,
@@ -665,6 +666,14 @@ class PaperLab:
                 db.execute("INSERT INTO paper_point VALUES(?,?,?)", (row["id"], point["at"], dumps(point)))
                 db.executemany("INSERT INTO paper_investment_event VALUES(?,?,?,?,?)",
                                [(row["id"], point["at"], i, r["code"], dumps(r)) for i, r in enumerate(journal)])
+        if changed.rowcount == 1 and allocation_observation.supports(row["id"], recipe):
+            try:
+                with self.db() as db:
+                    allocation_observation.observe(
+                        db, row["id"], point, history, book.get("actionWindows", {}), recipe, spec.capital, end, stamp(),
+                    )
+            except Exception:
+                log.exception("allocation observation failed for account %s at %s", row["id"], end)
 
     async def forward(self, book, rule, spec, history, end, seen, decision_clock=None):
         if isinstance(rule, PythonRule):

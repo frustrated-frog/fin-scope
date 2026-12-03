@@ -1,3 +1,4 @@
+import { AllocationObservation, type AllocationCohort } from './AllocationObservation';
 import type { RuleDecision, DecisionTracking } from './AllocationReview';
 import { InvestmentSignals, type JournalEntry, type SignalOutcome, type SignalStudy, type InvestmentPoint } from './InvestmentSignals';
 import { ExecutionQuality, type QualityReport, type ExecutionLesson } from './ExecutionQuality';
@@ -148,6 +149,7 @@ const factorLabels: Record<string, string> = {
 };
 
 interface Detail {
+  allocationObservation?: AllocationCohort[] | null;
   alphaResearch?:SignalStudy|null;
   investmentJournal?:JournalEntry[];
   signalOutcomes?:SignalOutcome[];
@@ -782,6 +784,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                     <PortfolioOverview book={book} capital={spec.capital} daily={detail.daily} performance={detail.forwardPerformance} name={stockName}/>
                   </details>
                 </>}
+                {accountsOnly && detail?.allocationObservation && <AllocationObservation rows={detail.allocationObservation} name={stockName} />}
                 {accountsOnly && detail && <ForwardPerformanceLedger version={active.id} stockNames={detail.stockNames}
                   latestClose={detail.daily?.filter(p => p.at.slice(11,16) === '15:00').slice(-1)[0]?.at}/>}
                 {accountsOnly && detail && <ForwardFactorDisclosure version={active.id} day={detail.day}/>}

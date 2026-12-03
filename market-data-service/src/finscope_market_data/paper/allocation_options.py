@@ -37,7 +37,7 @@ def remaining_return(signal, price, references, at):
     return ref * (1 + signal["expectedReturn"]) / price - 1 if ref and price else None
 
 
-def build(book, ceilings, signals, histories, recipe, at, references, *, risk_aversion=3., cost_scale=1.):
+def build(book, ceilings, signals, histories, recipe, at, references, *, risk_aversion=3., cost_scale=1., require_positive_edge=True):
     positions = position_details(book, at)
     before = {c: p["shares"] for c,p in positions.items()}
     equity, marks = book["equity"], book["marks"]
@@ -123,7 +123,7 @@ def build(book, ceilings, signals, histories, recipe, at, references, *, risk_av
                 reason = "缺少组合风险估计，无法比较增量风险"
             elif buys and recipe.targetVol and (vol is None or vol > recipe.targetVol + 1e-8):
                 reason = "波动率超标或风险样本不足"
-            elif buys and (net is None or net <= 0):
+            elif require_positive_edge and buys and (net is None or net <= 0):
                 reason = "缺少同期限收益证据或预期增益无法覆盖成本"
         result.append(dict(key=key, shares=targets, weights=weights, changes=changes, limits=limits,
                            cash=money(cash), gross=gross, cost=cost, net=net, annualVol=vol, riskPenalty=penalty,
