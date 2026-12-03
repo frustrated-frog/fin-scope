@@ -231,7 +231,7 @@ def advance_archive(root, panel):
         save(path, record)
 
 
-def run(root, today, end):
+def run(root, today, end, *, new_formula=True):
     panel = Panel(root, end)
     if not panel.days or panel.days[-1] != end:
         raise ValueError("沪深 300 收盘记录未更新")
@@ -253,6 +253,9 @@ def run(root, today, end):
                 save(path, r)
         if panel.days[-1] > end:
             del panel.groups[panel.days.pop()]
+    if not new_formula:
+        save(root / "alpha-status.json", dict(date=today, end=end, state="已完成"))
+        return
     record = propose(root, today)
     from .alpha_registry import daily_version, write_versions
 
@@ -289,7 +292,7 @@ def snapshot(root, date=None):
 
 
 async def maintain(root, router, stop, paper):
-    await asyncio.gather(_daily_worker(Path(root), router, stop), _opening_worker(Path(root), paper, stop))
+    await asyncio.gather(_daily_worker(Path(root), router, stop, paper), _opening_worker(Path(root), paper, stop))
 
 
 async def _opening_worker(root, paper, stop):
@@ -309,7 +312,7 @@ async def _opening_worker(root, paper, stop):
             pass
 
 
-async def _daily_worker(root, router, stop):
+async def _daily_worker(root, router, stop, paper):
     from ..forecast.trading_calendar import previous_session
     from ..models import StockSymbol, DataCapability
     import logging
@@ -326,6 +329,8 @@ async def _daily_worker(root, router, stop):
                 pass
             continue
         try:
+            from . import daily_python
+            await asyncio.to_thread(daily_python.queue, paper.jobs, now)
             status = get(root / "alpha-status.json", {})
             if now.hour >= 8 and day > END and (root / "quant/industry-membership-history.json").exists():
                 cutoff = previous_session(now.date() + timedelta(days=int(now.hour >= 21)))
@@ -341,7 +346,7 @@ async def _daily_worker(root, router, stop):
                         require_adjusted=True,
                         force_refresh=True,
                     )
-                    await asyncio.to_thread(run, root, day, end)
+                    await asyncio.to_thread(run, root, day, end, new_formula=False)
         except Exception as exc:
             logging.getLogger(__name__).warning("Daily alpha failed: %s", type(exc).__name__)
             detail = str(exc) if type(exc) in (ValueError, RuntimeError) else type(exc).__name__

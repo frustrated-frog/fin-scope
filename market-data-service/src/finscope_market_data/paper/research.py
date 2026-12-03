@@ -23,7 +23,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 
-from . import classic_study, factor_library, forward_attribution, tail_experiment
+from . import classic_study, daily_python, factor_library, forward_attribution, tail_experiment
 from .classic_recipe import ClassicRequest, Recipe
 from .capital_policy import Policy
 from .actions import annotate
@@ -593,6 +593,8 @@ class ResearchJobs:
                     created=r["created"],
                     log=json.loads(r["log"]),
                     hypothesis=json.loads(r["request"])["origin"],
+                    dailyResearch=bool(json.loads(r["request"]).get("dailyPython")),
+                    researchDate=json.loads(r["request"]).get("researchDate"),
                 )
                 for r in db.execute("SELECT * FROM paper_job ORDER BY id DESC LIMIT 60")
             ]
@@ -920,6 +922,13 @@ class ResearchJobs:
                 "所选因子的知识截止时间晚于开发段或无法核验，请使用更新的行情"
             )
         prompt["requiredFactor"] = required
+        if request.get("dailyPython"):
+            prompt.update(
+                autonomousDesign="自主设计因子、入场时点、持有、仓位与退出；无机会可空仓。交易由程序实施。"
+                                 "只读取开发段；将前向反馈用于提出假设，不作为历史因子。",
+                direction=request["direction"], researchSource=request["researchSource"],
+                researchFeedback=request["researchFeedback"],
+            )
         context = dict(
             factorLibrary=available,
             developmentFile=str(path),
@@ -1054,6 +1063,11 @@ class ResearchJobs:
         if request.get("replay"):
             await self.verify(job, request["replay"])
             return
+        if request.get("dailyPython") and not request.get("direction"):
+            self.update(job, "CODING", "Astra 根据研究资料和真实模拟反馈确定投资假设")
+            request = await asyncio.to_thread(daily_python.prepare, self, request, invoke)
+            with self.lab.db() as db:
+                db.execute("UPDATE paper_job SET request=? WHERE id=?", (json.dumps(request, ensure_ascii=False), job))
         self.update(job, "DATA", "读取冻结股票池，准备行情快照")
         forward = request.get("forwardEvidence")
         if forward and not request.get("forwardDecision"):
@@ -1079,7 +1093,13 @@ class ResearchJobs:
             else request.get("snapshot")
         )
         if not digest:
-            digest = await self.snapshot(request["codes"], job)
+            if request.get("dailyPython"):
+                digest = await self.snapshot(
+                    request["codes"], job, eligible_from=datetime.fromisoformat(request["researchStart"]),
+                    cutoff=datetime.fromisoformat(request["researchCutoff"]), full_interval=True,
+                )
+            else:
+                digest = await self.snapshot(request["codes"], job)
         panel = await asyncio.to_thread(self.read_panel, digest)
         days = sorted({b.observed_at.date() for bars in panel.values() for b in bars})
         if len(days) < 3:
@@ -1090,6 +1110,8 @@ class ResearchJobs:
                 )
             raise ValueError("行情快照不足三个交易日，请待历史补齐后重试")
         split = days[min(len(days) - 1, max(1, int(0.8 * len(days))))]
+        if request.get("dailyPython") and len(days) < 15:
+            raise ValueError("自主策略历史不足 15 个观测日，待补齐行情后重试")
         boundary = forward["lastDay"] if forward else None
         if request.get("requiredFactor"):
             asset = self.factor_assets(request["requiredFactor"])
@@ -1192,9 +1214,12 @@ class ResearchJobs:
         summary["estimatedVolumeBars"] = sum(
             b.estimated_volume for rows in panel.values() for b in rows
         )
+        if request.get("dailyPython"):
+            await asyncio.to_thread(daily_python.archive, self, job, request, program, image, digest, summary, panel, split, simulate)
+            return
         self.save_version(job, request, program, image, digest, summary)
 
-    def save_version(self, job, request, program, image, digest, summary):
+    def insert_version(self, db, fingerprint, request, program, image, digest, summary):
         rule = dict(
             kind="python",
             sdkVersion=4 if request.get("recipe") else 3,
@@ -1211,18 +1236,18 @@ class ResearchJobs:
             if k in request
         }
         spec["rule"] = rule
+        version = db.execute(
+            "INSERT INTO paper_version(fingerprint,spec,history,created) VALUES(?,?,?,?)",
+            (fingerprint, json.dumps(spec, ensure_ascii=False), json.dumps(summary, allow_nan=False),
+             datetime.now(SHANGHAI).isoformat()),
+        ).lastrowid
+        if request["autoStart"]:
+            self.lab.open_account(db, version, self.lab.spec(db, version))
+        return version
+
+    def save_version(self, job, request, program, image, digest, summary):
         with self.lab.db() as db:
-            version = db.execute(
-                "INSERT INTO paper_version(fingerprint,spec,history,created) VALUES(?,?,?,?)",
-                (
-                    "codex-job-" + str(job),
-                    json.dumps(spec, ensure_ascii=False),
-                    json.dumps(summary),
-                    datetime.now(SHANGHAI).isoformat(),
-                ),
-            ).lastrowid
-            if request["autoStart"]:
-                self.lab.open_account(db, version, self.lab.spec(db, version))
+            version = self.insert_version(db, "codex-job-" + str(job), request, program, image, digest, summary)
             db.execute(
                 "UPDATE paper_job SET state='DONE',version=?,log=json_insert(log,'$[#]',?) WHERE id=?",
                 (version, "已保存源码、因子、行情快照及独立验证结果", job),

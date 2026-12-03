@@ -15,7 +15,7 @@ def local(at):
 
 
 @lru_cache(maxsize=96)
-def discovery_entry(path, modified):
+def discovery_entry(path, modified, limit=24):
     report = json.loads(path.read_bytes())
     known = local(datetime.fromisoformat(report["retrieved_at"]))
     close = local(datetime.combine(datetime.fromisoformat(report["as_of_date"]).date(), time(15)))
@@ -25,15 +25,15 @@ def discovery_entry(path, modified):
         if (re.fullmatch(r"(00|30|60|68)\d{4}", code) and "ST" not in row.get("name", "").upper()
                 and code not in codes):
             codes.append(code)
-        if len(codes) == 24:
+        if len(codes) == limit:
             break
     return dict(at=max(known, close).isoformat(), date=report["as_of_date"], codes=codes)
 
 
-def schedule(lab, base, cutoff, start=None):
+def schedule(lab, base, cutoff, start=None, *, limit=24):
     if base == "DISCOVERY":
         directory = lab.path.parent / "discovery-research"
-        entries = [discovery_entry(p, p.stat().st_mtime_ns) for p in directory.glob("????-??-??.json")
+        entries = [discovery_entry(p, p.stat().st_mtime_ns, limit) for p in directory.glob("????-??-??.json")
                    if p.stem <= str(cutoff.date())]
         # A late backfill of an older report must never replace a newer business date.
         timeline = []
@@ -57,7 +57,7 @@ def schedule(lab, base, cutoff, start=None):
                 timeline[-1] = entry
             else:
                 timeline.append(entry)
-            if len(known) == 24:
+            if len(known) == limit:
                 break
     timeline = [r for r in timeline if r["at"] <= cutoff.isoformat()]
     if not timeline:

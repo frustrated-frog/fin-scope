@@ -65,7 +65,19 @@ type Account = {
   fills: number;
   stocks: { code: string; net: number; min: number; held: boolean; rejected?: string[] }[];
 };
+type PythonResearch = {
+  id: number;
+  day: string;
+  state: string;
+  message: string;
+  direction?: { mechanism: string; hypothesis: string; falsifier: string; comparison: string };
+  source?: { title: string; url?: string };
+  enrollment?: string;
+  versions: { id: number; capital: number; started?: string; lifecycle?: string }[];
+  pair: { capital: number; net: number | null; excess: number | null; drawdown: number; fees: number; fills: number; closes: number }[];
+};
 type Report = {
+  pythonResearch?: PythonResearch[];
   status: { date?: string; state?: string };
   dates: string[];
   active?: string[];
@@ -93,7 +105,11 @@ const notes: Record<string, string> = {
 const pead =
   '首次披露净利润同比增长、ROE 为正。下个交易日跳空强于行业和指数，前三根 5 分钟线完整且第 15 分钟高于开盘，按下一根开盘撮合。持有期满或收盘亏损达 6% 时次日退出。利润增长只是代理指标，缺少分析师预期。';
 
-export function AlphaResearch({onAccounts}: {onAccounts:(id?:string)=>void}) {
+export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
+  onAccounts: (id?: string) => void;
+  onPaperAccount?: (id: number) => void;
+  onExperiment?: (id: number) => void;
+}) {
   const params = new URLSearchParams(window.location.search);
   const studyId = params.get('alphaStudy') ?? '';
   const [view, setView] = useState(() => {
@@ -152,7 +168,7 @@ export function AlphaResearch({onAccounts}: {onAccounts:(id?:string)=>void}) {
     <section className="desk-study alpha-lab">
       <header className="ds-controls">
         <strong>每日 AI 策略</strong>
-        <span>北京时间 08 点研发 · 09:35 模拟撮合 · 21 点日终估值</span>
+        <span>交易日晚间自主研究 · 冻结原策略按各自规则运行</span>
         {view === 'daily' && (
           <>
             <select
@@ -196,6 +212,30 @@ export function AlphaResearch({onAccounts}: {onAccounts:(id?:string)=>void}) {
       {error && <p role="alert">{error}</p>}
       {view === 'daily' && (
         <>
+          <article className="rw-panel" aria-label="Astra 完整策略研究">
+            <header><strong>Astra 完整策略研究</strong><span>同策略 · 双本金 · 历史留出段</span></header>
+            {!data?.pythonResearch?.length && <p>等待首个完整 Python 研究任务。</p>}
+            {data?.pythonResearch?.map((research, index) => <details key={research.id} open={index === 0 || undefined}>
+              <summary>{research.day} · {research.direction?.hypothesis ?? '正在形成研究假设'}</summary>
+              <p>{research.message}</p>
+              {research.direction && <p>{research.direction.mechanism} · 证伪条件 {research.direction.falsifier} · 对照 {research.direction.comparison}</p>}
+              {research.source?.url && <a href={research.source.url} target="_blank" rel="noreferrer">{research.source.title}</a>}
+              {research.enrollment && <p>{research.enrollment}。前向收益在账户页查看。</p>}
+              {!!research.pair.length && <table>
+                <thead><tr>{['本金 / 元','扣费收益','相对沪深 300','最大回撤','费用 / 元','成交','收盘日','实验与账户'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+                <tbody>{research.pair.map(row => {
+                  const version = research.versions.find(item => item.capital === row.capital);
+                  return <tr key={row.capital}>
+                    <th>{cash(row.capital)}</th><td>{row.net == null ? '缺收盘' : percent(row.net)}</td>
+                    <td>{row.excess == null ? '缺共同收盘' : points(row.excess) + ' 个百分点'}</td>
+                    <td>{percent(row.drawdown)}</td><td>{cash(row.fees)}</td><td>{row.fills}</td><td>{row.closes}</td>
+                    <td>{version && <button onClick={() => onExperiment?.(version.id)}>查回测</button>}
+                      {version?.started && <button onClick={() => onPaperAccount?.(version.id)}>查模拟账户</button>}</td>
+                  </tr>;
+                })}</tbody>
+              </table>}
+            </details>)}
+          </article>
           <nav>
             {['开发', '检验', '前向模拟'].map((s) => (
               <button

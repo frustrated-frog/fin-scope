@@ -512,7 +512,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
         onClick={() => setPane(id)}>{label}</button>)}
     </nav>}
 
-    {pane==='alphaResearch' && <AlphaResearch onAccounts={showAlphaAccount}/>}
+    {pane==='alphaResearch' && <AlphaResearch onAccounts={showAlphaAccount} onPaperAccount={id => { paperCatalog.refresh(); showAccount(id); }} onExperiment={showPaperVersion}/>}
     {pane==='signals' && librarySwitch}
     {pane==='master' && <CapitalWorkspace versions={gridBases} loading={paperCatalog.loading} error={paperCatalog.error}/>}
     {(pane in studyTitles && pane!=='master') && <DeskStudy key={pane} mode={pane as DeskMode} versions={gridBases}/>}

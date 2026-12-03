@@ -19,7 +19,7 @@ from . import classic_study, classic_universe, learning, managed_portfolio, perf
 from .. import financial_statistics, panel_statistics, research_panel
 from . import asset_pricing
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
-from . import desk_replay, allocation_observation, allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
+from . import desk_replay, daily_python, allocation_observation, allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
 from .alpha import FrozenAlpha
 from .classic_components import RESEARCH_FAMILIES, selection_clock
 from .live_allocation import LiveAllocation
@@ -59,7 +59,7 @@ class Research(BaseModel):
     pool: Literal["DISCOVERY", "WATCHLIST", "COHORT"]
     source: str = Field(max_length=500)
     capital: float = Field(gt=0, le=1e10, allow_inf_nan=False)
-    codes: list[str] = Field(min_length=1, max_length=24)
+    codes: list[str] = Field(min_length=1, max_length=48)
     origin: str = Field(max_length=2000)
     parent: int | None = None
 
@@ -776,7 +776,7 @@ class PaperLab:
                     return {"pair": get(self.path.parent / "a03-research-pair.json")}
                 if query.mode == "alphaResearch":
                     from .alpha_daily import snapshot
-                    return snapshot(self.path.parent, query.date)
+                    return {**snapshot(self.path.parent, query.date), "pythonResearch": daily_python.reports(self.jobs)}
                 if query.mode == "capitalPreview":
                     return managed_portfolio.capital_preview(self, query)
                 return desk_replay.analyze(self, query)
