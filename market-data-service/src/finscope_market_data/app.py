@@ -242,6 +242,8 @@ def create_app(
         from .paper.alpha_registry import bootstrap as register_alpha_versions
         from .paper.alpha_research_accounts import maintain as maintain_research_accounts
         await asyncio.to_thread(register_alpha_versions, config.data_dir)
+        from .paper.continuous_comparison import enroll as enroll_allocation_studies
+        await asyncio.to_thread(enroll_allocation_studies, paper)
         research_accounts_task = asyncio.create_task(maintain_research_accounts(config.data_dir, paper, capture_stop))
         from .paper.opportunity_runtime import maintain as maintain_opportunities
         opportunity_task=asyncio.create_task(maintain_opportunities(config.data_dir,paper,capture_stop))

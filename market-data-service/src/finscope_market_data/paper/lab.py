@@ -19,7 +19,7 @@ from . import classic_study, classic_universe, learning, managed_portfolio, perf
 from .. import financial_statistics, panel_statistics, research_panel
 from . import asset_pricing
 from . import account_risk, allocation_view, autonomous_quant, capital_policy, capital_study, parameter_grid, strategy_basket, walk_forward
-from . import desk_replay, daily_python, allocation_observation, allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
+from . import desk_replay, daily_python, continuous_comparison, allocation_observation, allocation_replay, execution_quality, alpha, alpha_outcomes, investment_budget, investment_journal
 from .alpha import FrozenAlpha
 from .classic_components import RESEARCH_FAMILIES, selection_clock
 from .live_allocation import LiveAllocation
@@ -196,6 +196,8 @@ class PaperLab:
 
     def open_account(self, db, version, spec):
         book = new_book(spec.capital)
+        if isinstance(spec.rule, PythonRule) and spec.rule.studyMode:
+            book["allocationStudy"] = spec.rule.studyMode
         baseline = self.spec(db, spec.parent).rule.model_dump() if spec.parent else None
         if spec.pool == "COHORT" and not baseline:
             row = db.execute("SELECT json_extract(history,'$.baselineRule') FROM paper_version WHERE id=?", (version,)).fetchone()
@@ -366,6 +368,8 @@ class PaperLab:
             evidence=db.execute("SELECT evidence FROM paper_forward_evidence WHERE version=?", (version,)).fetchone()
             health = self.execution_health(db, version, account, stamp())
             observation = allocation_observation.report(db, version, selected) if allocation_observation.supports(version, recipe) else None
+            comparison_source = getattr(spec.rule, "studySource", None) or version
+            continuous = continuous_comparison.report(db, comparison_source, selected, self.index_store) if comparison_source in continuous_comparison.SOURCES else None
             maturities = [v for r in db.execute("""SELECT json_extract(point,'$.maturedAlpha') FROM paper_point
                 WHERE id=? AND at<? AND json_type(point,'$.maturedAlpha')='array' ORDER BY at DESC LIMIT 24""",
                 (version, selected+"Z")) for v in json.loads(r[0])]
@@ -393,7 +397,7 @@ class PaperLab:
         codes.update(r["code"] for r in journal)
         if quality:
             codes.update(item["code"] for item in quality["cases"])
-        return dict(executionQuality=quality, allocationObservation=observation, alphaResearch=study, investmentJournal=journal, signalOutcomes=maturities, stockNames=self.name_lookup(codes) if self.name_lookup else {},
+        return dict(executionQuality=quality, allocationObservation=observation, continuousComparison=continuous, alphaResearch=study, investmentJournal=journal, signalOutcomes=maturities, stockNames=self.name_lookup(codes) if self.name_lookup else {},
                     executionHealth=health,forwardEvidence=json.loads(evidence[0]) if evidence else None,history=history, days=days, day=selected, points=points, daily=daily, spec=spec.model_dump(),
                     daySummary=self.day_summary(points, json.loads(prior[0]) if prior else None, spec.capital),
                     forwardPerformance=performance.report(daily, spec.capital, book["fees"], book.get("executionCosts")) if book else None,
@@ -577,14 +581,16 @@ class PaperLab:
                                 runtime = capital_policy.ManagedSelection(runtime, policy.method, policy.leg, policy.fixed, market)
                             if recipe.family in RESEARCH_FAMILIES:
                                 runtime = LiveAllocation(runtime, recipe, self.decision_url,
-                                                         use_daily_signals=True, rule_only=rule_only, clock=stamp)
+                                                         use_daily_signals=True, rule_only=rule_only or spec.rule.studyMode is not None,
+                                                         lot_only=spec.rule.studyMode in ("LOTS", "LOTS_GATE"),
+                                                         lot_gate=spec.rule.studyMode == "LOTS_GATE", clock=stamp)
                             return classic_study.step(ledger, history, entry, end, seen, spec.capital, runtime, stamp, execution=execution)
                     return classic_study.step(ledger, history, entry, end, seen, spec.capital, decision_clock=stamp, execution=execution)
 
                 def classic_tick():
                     if recipe.family not in RESEARCH_FAMILIES:
                         return run_classic(book)
-                    if "ruleShadow" not in book and not book["last"]:
+                    if not spec.rule.studyMode and "ruleShadow" not in book and not book["last"]:
                         book["ruleShadow"] = new_book(spec.capital)
                     issued = alpha.issue_daily(book, history, entry, recipe, end, lambda: self.alpha.for_version(row["id"]))
                     tick = run_classic(book)

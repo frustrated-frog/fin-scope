@@ -63,12 +63,14 @@ def observation(series, window):
 
 
 class LiveAllocation:
-    def __init__(self, runtime, recipe, url, *, ask=request_decision, clock=None, use_daily_signals=False, rule_only=False):
+    def __init__(self, runtime, recipe, url, *, ask=request_decision, clock=None, use_daily_signals=False, rule_only=False, lot_only=False, lot_gate=False):
         self.runtime = runtime
         self.recipe = recipe
         self.url = url
         self.use_daily_signals = use_daily_signals
         self.rule_only = rule_only
+        self.lot_only = lot_only
+        self.lot_gate = lot_gate
         self.ask = ask
         self.clock = clock or (lambda: datetime.now(SHANGHAI))
 
@@ -166,7 +168,23 @@ class LiveAllocation:
                         riskState=book.get("riskState", {}), limits=self.recipe.model_dump(),
                         alternatives=options)
         selected = allocation_options.rule_choice(options)
-        if self.rule_only:
+        if self.lot_only:
+            selection.pop("studyBlocked", None)
+            from .continuous_comparison import lot_choice
+            selected = (options[0] if cause else
+                        lot_choice(book, ceilings, signals, histories, self.recipe, end, refs, options[0]))
+            selection["optionEconomics"] = {k: selected[k] for k in ("net", "cost", "annualVol", "riskPenalty")}
+            reason = "按同批候选的排序与整手可买性配仓，预期收益只记录；保留交易和风险约束"
+            if self.lot_gate:
+                buys = any(leg["delta"] > 0 for leg in selected["changes"])
+                net = selected["net"]
+                if buys and (net is None or net <= 0):
+                    selection["studyBlocked"] = dict(shares=selected["shares"], net=net)
+                    selected = options[0]
+                    reason = "同一整手方案未通过原预期净增益门槛，维持原仓"
+                else:
+                    reason = "按同一整手分配方案执行，并使用原预期净增益门槛"
+        elif self.rule_only:
             selection["optionEconomics"] = {k:selected[k] for k in ("net","cost","annualVol","riskPenalty")}
             reason = "按预计净增益扣除增量风险代价排序，同值优先维持原仓"
         else:

@@ -101,7 +101,9 @@ class FrozenAlpha:
         with self.lab.db() as db:
             source = db.execute("""SELECT fingerprint, json_extract(spec,'$.rule.recipe'),
                 json_extract(history,'$.classicSnapshots'), json_extract(history,'$.universeTimeline')
-                FROM paper_version WHERE id=?""", (version,)).fetchone()
+                FROM paper_version WHERE id=COALESCE(
+                    (SELECT json_extract(spec,'$.rule.studySource') FROM paper_version WHERE id=?), ?
+                )""", (version, version)).fetchone()
         if not source or not all(source):
             return {}
         try:

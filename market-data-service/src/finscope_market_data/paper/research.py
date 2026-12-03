@@ -52,6 +52,8 @@ class PythonRule(Program):
     recipe: Recipe | None = None
     capitalPolicy: Policy | None = None
     executionVersion: Literal[1, 2] = 1
+    studyMode: Literal["ORIGINAL", "LOTS_GATE", "LOTS"] | None = None
+    studySource: int | None = None
     exDateAccounting: bool = False
     factorDiagnostics: bool = False
     image: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
@@ -401,6 +403,8 @@ class ResearchJobs:
                     "SELECT history FROM paper_version WHERE id=?", (version,)
                 ).fetchone()[0]
             )
+        if spec.rule.studyMode:
+            raise ValueError("连续建仓对照仅从新行情运行，没有可复验的历史成交")
         self.update(job, "BACKTEST", "按原始源码、运行镜像和冻结行情复验")
         if spec.rule.capitalPolicy:
             from . import capital_study

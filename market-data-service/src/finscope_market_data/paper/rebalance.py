@@ -80,12 +80,14 @@ def reconcile(book, plan, histories, base, at, fee_limit):
             quantity = gap if gap > 0 else min(-gap, sellable)
             notional = quantity * bars[-1].close
             estimate = max(MIN_COMMISSION, notional * COMMISSION_RATE) + (notional * SELL_TAX if side == "SELL" else 0)
-            if fee_limit and estimate * 10000 > notional * fee_limit:
+            hard_exit = side == "SELL" and book.get("allocationStudy") and leg.get("riskReason")
+            order_fee_limit = 0. if hard_exit else fee_limit
+            if order_fee_limit and estimate * 10000 > notional * order_fee_limit:
                 leg["reason"] = "预计佣金与印花税超过费率上限"
                 continue
             orders.append(dict(code=code, side=side, reason=reason, score=leg["score"],
                                rank=len(orders)+1, maxShares=quantity, budget=money(notional),
-                               planAt=plan["at"], maxFeeBps=fee_limit))
+                               planAt=plan["at"], maxFeeBps=order_fee_limit))
             if "allocationReason" in leg:
                 orders[-1]["signalReason"] = leg.get("riskReason") or leg["allocationReason"]
         leg["reason"] = reason

@@ -25,10 +25,12 @@ def supports(version, recipe):
     return recipe is not None and ACCOUNTS.get(version) == recipe.family
 
 
-def affordable_weight(code, price, cap, capital):
+def affordable_weight(code, price, cap, capital, held_shares=0):
     lot = 200 if code.startswith(("688", "689")) else 100
     shares = target_shares(code, cap, capital, price)
-    while shares and shares * price + sum(allocation_options.quote_cost(shares, price)) > capital * cap:
+    while shares > held_shares and (
+        shares * price + sum(allocation_options.quote_cost(shares - held_shares, price)) > capital * cap
+    ):
         shares -= lot
     return shares * price / capital
 
