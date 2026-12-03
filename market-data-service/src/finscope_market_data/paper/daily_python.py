@@ -93,6 +93,13 @@ def queue(jobs, now):
     day = now.date()
     if now.time() < time(20) or previous_session(day + timedelta(days=1)) != day:
         return None
+    with jobs.lab.db() as db:
+        jobs.schema(db)
+        pending = db.execute("""SELECT id FROM paper_job
+            WHERE (json_extract(request,'$.dailyPython')=1 OR json_extract(request,'$.crossSection')=1)
+              AND state NOT IN ('DONE','FAILED','CONCLUDED') ORDER BY id LIMIT 1""").fetchone()
+    if pending:
+        return {"jobId": pending["id"]}
     cutoff = datetime.combine(day, time(15), SHANGHAI)
     return jobs.submit(dict(
         dailyPython=True, researchSdk=5, researchDate=str(day), researchCutoff=cutoff.isoformat(),
@@ -124,7 +131,8 @@ def feedback(db, cutoff, *, limit=10):
         SELECT a.id,json_extract(v.spec,'$.rule.name') AS name,json_extract(v.spec,'$.capital') AS capital
         FROM paper_account a JOIN paper_version v USING(id) WHERE a.started<?
         ORDER BY CASE WHEN a.id IN (1,2,3,14,15,17,18) THEN 0
-                      WHEN json_type(v.history,'$.dailyResearch')='object' THEN 1 ELSE 2 END,
+                      WHEN json_type(v.history,'$.dailyResearch')='object'
+                        OR json_type(v.history,'$.crossResearch')='object' THEN 1 ELSE 2 END,
                  a.id DESC LIMIT ?
     """, (end, limit))
     for version, name, capital in accounts:

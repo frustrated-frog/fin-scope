@@ -238,6 +238,7 @@ def create_app(
         research_task = asyncio.create_task(maintain_research_archive(config.data_dir, capture_stop, paper.index_store))
         price_task = asyncio.create_task(maintain_research_prices(config.data_dir, application.state.router, capture_stop))
         from .paper.alpha_daily import maintain as maintain_alpha
+        from .paper.cross_live import run as maintain_cross_section
         from .paper.alpha_pair import maintain as maintain_pair
         from .paper.alpha_registry import bootstrap as register_alpha_versions
         from .paper.alpha_research_accounts import maintain as maintain_research_accounts
@@ -252,6 +253,7 @@ def create_app(
         dataset_task = asyncio.create_task(paper.datasets.run(capture_stop))
         coding_task = asyncio.create_task(paper.jobs.run(capture_stop))
         paper_task = asyncio.create_task(paper.run(capture_stop))
+        cross_task = asyncio.create_task(maintain_cross_section(paper, capture_stop))
         capture_task = asyncio.create_task(capture.run(capture_stop))
         automation_task = asyncio.create_task(automation.run(capture_stop))
         history_task = asyncio.create_task(history_backfill.run(capture_stop))
@@ -278,6 +280,7 @@ def create_app(
             await dataset_task
             await coding_task
             await paper_task
+            await cross_task
             await capture_task
             await automation_task
             await history_task

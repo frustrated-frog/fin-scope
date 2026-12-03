@@ -3,6 +3,7 @@ import { api } from '../../shared/api/client';
 import { TerminalSeries } from './TerminalSeries';
 import './AlphaResearch.css';
 import { AlphaMechanisms, type MechanismStudy, type AccountFeedback } from './AlphaMechanisms';
+import { CrossSectionResearch, type CrossCampaign } from './CrossSectionResearch';
 
 
 type Order = {
@@ -78,6 +79,7 @@ type PythonResearch = {
   pair: { capital: number; net: number | null; excess: number | null; improvement?: number | null; drawdown: number; fees: number; fills: number; closes: number }[];
 };
 type Report = {
+  crossResearch?: CrossCampaign[];
   pythonResearch?: PythonResearch[];
   status: { date?: string; state?: string };
   dates: string[];
@@ -213,6 +215,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
       {error && <p role="alert">{error}</p>}
       {view === 'daily' && (
         <>
+          <CrossSectionResearch campaigns={data?.crossResearch ?? []} onAccount={onPaperAccount} />
           <article className="rw-panel" aria-label="Astra 完整策略研究">
             <header><strong>Astra 完整策略研究</strong><span>同策略 · 双本金 · 历史留出段</span></header>
             {!data?.pythonResearch?.length && <p>等待首个完整 Python 研究任务。</p>}

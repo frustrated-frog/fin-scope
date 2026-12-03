@@ -11,7 +11,7 @@ import sqlite3
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from finscope_market_data.models import DataCapability, MinutePriceBar, StockSymbol
 from finscope_market_data.discovery import daily_matrix
@@ -60,9 +60,15 @@ class Research(BaseModel):
     pool: Literal["DISCOVERY", "WATCHLIST", "COHORT"]
     source: str = Field(max_length=500)
     capital: float = Field(gt=0, le=1e10, allow_inf_nan=False)
-    codes: list[str] = Field(min_length=1, max_length=48)
+    codes: list[str] = Field(max_length=48)
     origin: str = Field(max_length=2000)
     parent: int | None = None
+
+    @model_validator(mode="after")
+    def checked_membership(self):
+        if not self.codes and not getattr(self.rule, "crossCadence", None):
+            raise ValueError("请输入历史或前向交易的股票名单")
+        return self
 
 
 def stamp():
@@ -362,13 +368,15 @@ class PaperLab:
                 SELECT p.point FROM paper_point p JOIN
                 (SELECT max(at) AS at FROM paper_point WHERE id=? GROUP BY substr(at,1,10)
                  ) d ON p.at=d.at WHERE p.id=? ORDER BY p.at""", (version,version))]
-            daily = [{k:p[k] for k in ("at","equity","benchmark","control") if k in p} for p in closes]
+            cross_daily = getattr(spec.rule, "crossCadence", None)
+            daily = [{k:p[k] for k in ("at","equity","benchmark","control") if k in p} for p in closes
+                     if not cross_daily or p["at"][11:16] == "15:00"]
             prior = db.execute("SELECT point FROM paper_point WHERE id=? AND at<? ORDER BY at DESC LIMIT 1",
                                (version, selected)).fetchone()
             row = db.execute("SELECT review FROM paper_review WHERE id=? AND at>=? AND at<? ORDER BY at DESC LIMIT 1",
                              (version, selected, selected+"Z")).fetchone()
             evidence=db.execute("SELECT evidence FROM paper_forward_evidence WHERE version=?", (version,)).fetchone()
-            health = self.execution_health(db, version, account, stamp())
+            health = None if cross_daily else self.execution_health(db, version, account, stamp())
             observation = allocation_observation.report(db, version, selected) if allocation_observation.supports(version, recipe) else None
             comparison_source = getattr(spec.rule, "studySource", None) or version
             continuous = continuous_comparison.report(db, comparison_source, selected, self.index_store) if comparison_source in continuous_comparison.SOURCES else None
@@ -435,7 +443,8 @@ class PaperLab:
                                       or "13:05" <= now.strftime("%H:%M") <= "15:06"):
             return
         with self.db() as db:
-            rows = db.execute("SELECT a.*,v.spec FROM paper_account a JOIN paper_version v ON a.id=v.id WHERE lifecycle='RUNNING'").fetchall()
+            rows = db.execute("""SELECT a.*,v.spec FROM paper_account a JOIN paper_version v ON a.id=v.id
+                WHERE lifecycle='RUNNING' AND json_extract(v.spec,'$.rule.crossCadence') IS NULL""").fetchall()
         timelines = {}
         codes = set()
         for row in rows:
@@ -793,7 +802,9 @@ class PaperLab:
                     return {"pair": get(self.path.parent / "a03-research-pair.json")}
                 if query.mode == "alphaResearch":
                     from .alpha_daily import snapshot
-                    return {**snapshot(self.path.parent, query.date), "pythonResearch": daily_python.reports(self.jobs)}
+                    from .cross_job import reports as cross_reports
+                    return {**snapshot(self.path.parent, query.date), "pythonResearch": daily_python.reports(self.jobs),
+                            "crossResearch": cross_reports(self.jobs)}
                 if query.mode == "capitalPreview":
                     return managed_portfolio.capital_preview(self, query)
                 return desk_replay.analyze(self, query)

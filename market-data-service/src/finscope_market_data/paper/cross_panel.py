@@ -24,9 +24,12 @@ class CrossPanel:
         warmup = str(date.fromisoformat(first) - timedelta(days=120))
         self.prices = store.research_prices(keys | {BENCHMARK}, warmup, end)
         if close_prices:
-            for key, bar in close_prices.items():
-                if key in keys or key == BENCHMARK:
-                    self.prices.setdefault(key, {}).setdefault(end, bar)
+            for key, bars in close_prices.items():
+                if key in keys:
+                    native = self.prices.setdefault(key, {})
+                    for day, bar in bars.items():
+                        if warmup <= day <= end and not valid_bar(native.get(day), False):
+                            native[day] = bar
         self.index = {day: bar[1] for day, bar in self.prices.get(BENCHMARK, {}).items() if valid_bar(bar, True)}
         self.days = sorted(day for day in self.index if first <= day <= end)
         self.features = HistoricalFeatures(keys, sorted(self.index), self.prices, self.facts)

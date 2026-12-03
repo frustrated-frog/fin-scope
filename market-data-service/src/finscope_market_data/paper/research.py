@@ -23,7 +23,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 
-from . import classic_study, daily_python, factor_library, forward_attribution, strategy_context, tail_experiment
+from . import classic_study, cross_job, daily_python, factor_library, forward_attribution, strategy_context, tail_experiment
 from .classic_recipe import ClassicRequest, Recipe
 from .capital_policy import Policy
 from .actions import annotate
@@ -54,6 +54,7 @@ class PythonRule(Program):
     executionVersion: Literal[1, 2] = 1
     studyMode: Literal["ORIGINAL", "LOTS_GATE", "LOTS"] | None = None
     studySource: int | None = None
+    crossCadence: Literal["DAILY", "WEEKLY", "MONTHLY"] | None = None
     exDateAccounting: bool = False
     factorDiagnostics: bool = False
     image: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
@@ -372,7 +373,7 @@ class ResearchJobs:
         if value.parent:
             with self.lab.db() as db:
                 spec = self.lab.spec(db, value.parent)
-            if not isinstance(spec.rule, PythonRule):
+            if not isinstance(spec.rule, PythonRule) or spec.rule.crossCadence:
                 raise ValueError("对照需要已有的 Python 策略版本")
             request.update(
                 pool=spec.pool,
@@ -389,6 +390,8 @@ class ResearchJobs:
             spec = self.lab.spec(db, version)
             if not isinstance(spec.rule, PythonRule):
                 raise ValueError("仅 Python 策略保存了可重放的行情快照")
+            if spec.rule.crossCadence:
+                raise ValueError("日频策略的开发及留出证据保存在原研究报告")
         return self.submit({"origin": "复验 · " + spec.rule.name, "replay": version})
 
     async def verify(self, job, version):
@@ -1067,6 +1070,9 @@ class ResearchJobs:
             trials = self.trials(job)
 
     async def process(self, job, request):
+        if request.get("crossSection"):
+            await asyncio.to_thread(cross_job.run, self, job, request, invoke, Program)
+            return
         if request.get("researchMode") == "WALK_FORWARD":
             from . import walk_forward
             await asyncio.to_thread(walk_forward.run, self, job, request)
@@ -1251,6 +1257,7 @@ class ResearchJobs:
             kind="python",
             sdkVersion=4 if request.get("recipe") else request.get("researchSdk", 3),
             **({"recipe": request["recipe"], "executionVersion": request.get("executionVersion", 1)} if request.get("recipe") else {}),
+            **({"crossCadence": request["crossCadence"]} if request.get("crossCadence") else {}),
             exDateAccounting=True,
             factorDiagnostics=not bool(request.get("recipe")),
             **program.model_dump(),
