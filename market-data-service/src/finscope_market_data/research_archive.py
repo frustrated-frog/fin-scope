@@ -51,12 +51,14 @@ def save(path, kind, day, rows, fetched):
         db.execute("INSERT OR REPLACE INTO partition_log VALUES(?,?,?,?)", (kind, day, fetched, len(rows)))
 
 
-def quarter_ends(end):
-    return sorted([date(y, m, d) for y in (end.year - 1, end.year) for m, d in
-                   ((3, 31), (6, 30), (9, 30), (12, 31)) if date(y, m, d) < end], reverse=True)[:5]
+def quarter_ends(end, start=None):
+    first = start or date(end.year - 1, 1, 1)
+    periods = sorted([date(y, m, d) for y in range(first.year, end.year + 1) for m, d in
+                      ((3, 31), (6, 30), (9, 30), (12, 31)) if first <= date(y, m, d) < end], reverse=True)
+    return periods if start else periods[:5]
 
 
-async def sync(root, start, end):
+async def sync(root, start, end, *, filings_only=False):
     path = root / DB_NAME
     root.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as db:
@@ -64,11 +66,11 @@ async def sync(root, start, end):
         done = {(k, d): f for k, d, f in db.execute("SELECT kind,day,fetched FROM partition_log")}
     now = datetime.now(ZONE).replace(tzinfo=None)
     sessions = []
-    day = previous_session(end + timedelta(days=1))
+    day = None if filings_only else previous_session(end + timedelta(days=1))
     while day and day >= start:
         sessions.append(day)
         day = previous_session(day)
-    work = [("filing", d) for d in quarter_ends(end)] + [("valuation", d) for d in sessions]
+    work = [("filing", d) for d in quarter_ends(end, start if filings_only else None)] + [("valuation", d) for d in sessions]
     http = ProviderHttpClient(timeout_seconds=15, minimum_interval_seconds=.12)
     failures = []
     try:
@@ -114,7 +116,8 @@ if __name__ == "__main__":
     parser.add_argument("--start", type=date.fromisoformat, required=True)
     parser.add_argument("--end", type=date.fromisoformat, required=True)
     parser.add_argument("--data", type=Path, default=Path("data"))
+    parser.add_argument("--filings-only", action="store_true", help="仅补指定区间的季度财报及披露时间")
     args = parser.parse_args()
     if args.end < args.start or args.end > datetime.now(ZONE).date():
         parser.error("invalid date range")
-    raise SystemExit(bool(asyncio.run(sync(args.data, args.start, args.end))))
+    raise SystemExit(bool(asyncio.run(sync(args.data, args.start, args.end, filings_only=args.filings_only))))

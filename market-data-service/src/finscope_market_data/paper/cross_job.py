@@ -1,14 +1,14 @@
 """Persistent daily research campaigns extending the existing paper research queue."""
+from contextlib import closing
 import hashlib
 import json
+import sqlite3
 
+from ..research_archive import DB_NAME
 from . import cross_screen, daily_python
 from .cross_panel import CrossPanel
 from .cross_protocol import BRIEFS, CrossBatch, author_batch, review_batch
 from .python_runtime import PythonStrategy, image_id
-
-FIRST = "2026-06-01"
-
 
 def enqueue(jobs, day, programs=None):
     request = dict(crossSection=True, researchDate=str(day), origin="Astra · 首批沪深日频策略")
@@ -17,11 +17,22 @@ def enqueue(jobs, day, programs=None):
     return jobs.submit(request, "cross-section:initial")
 
 
+def observed_window(root, cutoff):
+    path = root / DB_NAME
+    if path.is_file():
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            first, end = db.execute("SELECT min(day),max(day) FROM valuation WHERE day<=?", (cutoff,)).fetchone()
+        if first:
+            return first, end
+    raise ValueError("等待有日期的全市场估值档案")
+
+
 def run(jobs, job, request, invoke, program_type):
     day = request["researchDate"]
     if not request.get("programs"):
         jobs.update(job, "CODING", "Astra 正在按原创文献设计五套沪深日频策略")
-        programs = author_batch(invoke, FIRST, day)
+        first, end = observed_window(jobs.lab.path.parent, day)
+        programs = author_batch(invoke, first, end)
         request["programs"] = [p.model_dump(mode="json") for p in programs]
         with jobs.lab.db() as db:
             db.execute("UPDATE paper_job SET request=? WHERE id=?", (encoded(request), job))
@@ -142,7 +153,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     now = datetime.now(SHANGHAI)
     day = previous_session(now.date() + timedelta(days=int(now.hour >= 15)))
-    if not day or args.date and (args.date > day or previous_session(args.date + timedelta(days=1)) != args.date):
+    if not day or (args.date and (args.date > day or previous_session(args.date + timedelta(days=1)) != args.date)):
         parser.error("研究日期必须对应已完成的交易日")
     programs = CrossBatch.model_validate(dict(programs=json.loads(args.programs.read_bytes()))).programs if args.programs else None
     lab = PaperLab(args.data_dir / "paper-trading.db", lambda: None)

@@ -112,3 +112,15 @@ def test_missing_valuation_date_cannot_supply_a_new_rolling_universe(sample):
     assert result["factorStudy"]["timeline"][-1]["nav"] == [None, None, None]
     fixed = analyze(root, prices, PanelQuery(**args, universe="VALUATION", poolDay=day), datetime(2026, 11, 24, 16))
     assert len(fixed["crossSection"]["rows"]) == 1 and fixed["series"][-1]["eligible"] == 1
+
+
+def test_explicit_filing_dates_can_cover_older_quarters():
+    from datetime import date
+    from finscope_market_data.research_archive import quarter_ends
+
+    end = date(2025, 9, 29)
+    chosen = quarter_ends(end, date(2023, 12, 31))
+    assert chosen[0] == date(2025, 6, 30)
+    assert chosen[-1] == date(2023, 12, 31)
+    assert len(chosen) == 7
+    assert quarter_ends(end) == chosen[:5]
