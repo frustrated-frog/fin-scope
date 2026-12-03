@@ -25,6 +25,7 @@ def test_close_can_freeze_next_session_only():
     [order] = book["pending"]
     assert order["frozenAt"] == published.isoformat()
     assert order["available"] == opening.isoformat()
+    assert book["last"] is None
     assert cross_live.plan_valid(book, at("2026-12-04T09:35:00"))
     assert not cross_live.plan_valid(book, at("2026-12-07T09:35:00"))
 

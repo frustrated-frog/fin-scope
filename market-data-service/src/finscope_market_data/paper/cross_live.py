@@ -129,8 +129,10 @@ def prepare_orders(book, rows, raw, day, target, program, capital, clock, end):
     permitted = {code: value for code, value in desired.items() if code in marks}
     scores = dict(permitted)
     if permitted:
+        last, stale = book["last"], book.get("stale", [])
         advance(book, None, marks, end, end, capital, decide=lambda *_: (permitted, scores),
                 check_sellable=False)
+        book.update(last=last, stale=stale)
     ticket(book, day, target, published)
     book["crossPlan"].update(
         orders=len(book["pending"]), targets=len(weights), missingRaw=len(weights.keys() - raw.keys()),
