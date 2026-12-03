@@ -22,6 +22,8 @@ SOURCE_LIBRARY = (
          idea="参考分组组合和因子控制方法，检验横截面关系；海外收益不作为 A 股效果证据。"),
     dict(id="local-a06", kind="本地实验", title="A06 隔夜与盘中收益归因",
          idea="两个样本段的隔夜贡献均为负，盘中反弹差异较大；可检验执行时点与风格暴露。"),
+    dict(id="local-entry", kind="本地实验", title="A03 / A06 / A07 入场时点对照",
+         idea="在冻结的原入选样本上比较开盘与发布确认后入场，再用新时期验证。A07 区分事件首次可用与价格已兑现。"),
 )
 
 
@@ -69,7 +71,9 @@ def feedback(db, cutoff, *, limit=10):
     accounts = db.execute("""
         SELECT a.id,json_extract(v.spec,'$.rule.name') AS name,json_extract(v.spec,'$.capital') AS capital
         FROM paper_account a JOIN paper_version v USING(id) WHERE a.started<?
-        ORDER BY CASE WHEN a.id IN (17,18) THEN 0 ELSE 1 END,a.id DESC LIMIT ?
+        ORDER BY CASE WHEN a.id IN (1,2,3,14,15,17,18) THEN 0
+                      WHEN json_type(v.history,'$.dailyResearch')='object' THEN 1 ELSE 2 END,
+                 a.id DESC LIMIT ?
     """, (end, limit))
     for version, name, capital in accounts:
         rows = [json.loads(raw) for raw, in db.execute(
@@ -118,8 +122,15 @@ def prepare(jobs, request, invoke):
                 WHERE json_type(history,'$.dailyResearch')='object' AND json_extract(spec,'$.capital')=10000
                 ORDER BY id DESC LIMIT 12""")
         }
+    from .alpha_daily import get
+    artifact = get(jobs.lab.path.parent / "alpha-entry-window-v1.json", {})
+    entry_evidence = {
+        phase: {family: {k: v for k, v in metrics.items() if k != "cases"} for family, metrics in study.items()}
+        for phase, study in artifact.get("results", {}).items()
+    } if artifact.get("end", "9999") <= str(cutoff.date()) else {}
     evidence = dict(
         sources=SOURCE_LIBRARY, coveredPools=available, recentForward=findings, previousDirections=prior,
+        entryTimingStudy=dict(scope=artifact.get("scope"), samples=entry_evidence),
         revisionCandidates={k: {"name": v["rule"]["name"], "hypothesis": v["rule"]["hypothesis"]}
                             for k, (v, _) in parents.items()},
     )
