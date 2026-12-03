@@ -88,10 +88,18 @@ def research_account(v, ledger, arm, pair):
         matched = p.get("execution", {}).get(arm)
         candidates = p.get("candidates", [] if pair else {})
         ranked = candidates if pair else candidates.get(arm, [])
+        if matched:
+            orders = matched["events" if pair else "orders"]
+        else:
+            attempts = p.get("openingQuoteAttempts", {})
+            orders = [
+                dict(o, openingQuotes=attempts[o["code"]]) if o["code"] in attempts else o
+                for o in block.get("orders", [])
+            ]
         plans.append(dict(day=d, asOf=p.get("asOf"), frozen=p.get("frozen"), status=p.get("status"),matched=p.get("matched"),
                           reason=block.get("reason"), model=block.get("model"), coverage=p.get("coverage"),
                           priorHoldings=block.get("book",{}).get("positions",{}),targets=block.get("targets",{}),equity=block.get("equity"),issues=block.get("issues", {}), candidates=ranked,
-                          orders=matched["events" if pair else "orders"] if matched else block.get("orders", [])))
+                          orders=orders))
     return account(v, arm, ledger["first"], ledger["status"], ledger["books"][arm], curve, plans)
 
 

@@ -19,7 +19,7 @@ from .releases.rank_v1 import candidates
 from .releases.allocation_v1 import Allocation, Target, shares, value, constraints, build_block
 from .opportunity_accounts import transaction, filter_block
 from . import research_rights
-from .opening_feed import attach_quote_audit, opening_window
+from .opening_feed import attach_quote_audit, opening_window, ready_to_match, record_attempts
 from .engine import new_book, execute
 from .research import DECISION_MODEL, QUANT_EFFORT, invoke_decision
 
@@ -143,8 +143,11 @@ async def opening(root, pair, paper, now):
     clock = lambda: datetime.now(ZONE)
     bars, quotes = await paper.opening_feed.collect(codes, now, clock)
     stamp = clock()
-    if stamp.date() != now.date() or not opening_window(stamp) or (stamp.minute < 39 and codes - bars.keys()):
+    if record_attempts(plan, quotes):
+        save(root / FILE, pair)
+    if not ready_to_match(codes, bars, now, stamp):
         return
+    traces = plan.get("openingQuoteAttempts", {})
     blocks = dict(zip(ARMS, await asyncio.gather(
         *(research_rights.adjusted(paper, plan["arms"][k], day) for k in ARMS)
     )))
@@ -158,8 +161,9 @@ async def opening(root, pair, paper, now):
         for k,block in blocks.items():
             effective,cancelled=filter_block(db,"A03/"+k,plan.get("frozen"),block)
             result[k]=match_book(effective,bars,day)
-            attach_quote_audit(result[k]["events"], bars, quotes)
+            attach_quote_audit(result[k]["events"], bars, traces)
             result[k]["events"].extend(cancelled)
+        plan.pop("openingQuoteAttempts", None)
         plan.update(execution=result,status="已撮合",matched=stamp.isoformat())
         pair["status"] = "开盘已撮合，等待收盘估值"
         pair["books"] = {k: v["book"] for k, v in result.items()}

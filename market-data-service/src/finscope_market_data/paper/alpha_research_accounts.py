@@ -21,7 +21,7 @@ from .alpha_forward_prices import ForwardTape, extend_panel
 from .alpha_trials import Panel, START, SPLIT, END
 from .opportunity_accounts import transaction, filter_block
 from . import research_rights
-from .opening_feed import attach_quote_audit, opening_window
+from .opening_feed import attach_quote_audit, opening_window, ready_to_match, record_attempts
 from .engine import new_book
 
 FILE = "alpha-research-accounts-v1.json"
@@ -161,8 +161,11 @@ async def opening(root, ledger, paper, now):
     clock = lambda: datetime.now(ZONE)
     bars, quotes = await paper.opening_feed.collect(codes, now, clock)
     stamp = clock()
-    if stamp.date() != now.date() or not opening_window(stamp) or (stamp.minute < 39 and codes - bars.keys()):
+    if record_attempts(plan, quotes):
+        save(root / FILE, ledger)
+    if not ready_to_match(codes, bars, now, stamp):
         return
+    traces = plan.get("openingQuoteAttempts", {})
     blocks = dict(zip(KEYS, await asyncio.gather(
         *(research_rights.adjusted(paper, plan["accounts"][k], day) for k in KEYS)
     )))
@@ -178,13 +181,14 @@ async def opening(root, ledger, paper, now):
             effective[k],cancelled[k]=filter_block(db,("A06/" if k=="rev2" else "A07/")+k,plan.get("frozen"),block)
         result = match(dict(plan,accounts=effective), bars)
         for k, item in result.items():
-            attach_quote_audit(item["orders"], bars, quotes)
+            attach_quote_audit(item["orders"], bars, traces)
             item["orders"].extend(cancelled[k])
             for order in item["orders"]:
                 p = item["book"]["positions"].get(order["code"])
                 if p:
                     p["name"] = order["name"]
             ledger["books"][k] = item["book"]
+        plan.pop("openingQuoteAttempts", None)
         plan.update(matched=stamp.isoformat(), execution=result, status="已撮合")
         ledger["status"] = "开盘已撮合，等待收盘估值"
         save(root / FILE, ledger)

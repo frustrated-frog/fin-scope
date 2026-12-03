@@ -47,3 +47,19 @@ async def test_opening_reports_missing_volume_and_does_not_fetch_after_cutoff():
     late = now + timedelta(minutes=1)
     assert await feed.collect({"601328"}, late, lambda: late) == ({}, {})
     assert len(http.urls) == 2
+
+
+def test_quote_audit_survives_waiting_without_starting_partial_matching_early():
+    from finscope_market_data.paper.opening_feed import ready_to_match, record_attempts
+
+    at = datetime.fromisoformat("2026-12-03T09:39:10+08:00")
+    codes = {"601328", "000883"}
+    plan = {}
+    trace = {"601328": [dict(host="primary", requestedAt=at.isoformat(), result="取得合格行情")]}
+    assert record_attempts(plan, trace)
+    assert not record_attempts(plan, trace)
+    assert plan["openingQuoteAttempts"] == trace
+    bars = {"601328": object()}
+    assert not ready_to_match(codes, bars, at, at)
+    assert ready_to_match(codes, bars, at, at + timedelta(seconds=20))
+    assert not ready_to_match(codes, bars, at, at + timedelta(minutes=1))

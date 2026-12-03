@@ -13,6 +13,28 @@ def opening_window(now):
     return now.hour == 9 and 35 <= now.minute < 40
 
 
+def ready_to_match(codes, bars, now, stamp):
+    return (
+        stamp.date() == now.date() and opening_window(stamp)
+        and (codes <= bars.keys() or (stamp.minute, stamp.second) >= (39, 30))
+    )
+
+
+def record_attempts(plan, attempts):
+    if not attempts:
+        return False
+    saved = plan.setdefault("openingQuoteAttempts", {})
+    changed = False
+    for code, entries in attempts.items():
+        previous = saved.get(code, [])
+        merged = {(r["requestedAt"], r["host"]): r for r in (*previous, *entries)}
+        latest = sorted(merged.values(), key=lambda r: r["requestedAt"])[-40:]
+        if latest != previous:
+            saved[code] = latest
+            changed = True
+    return changed
+
+
 class OpeningFeed:
     def __init__(self, router):
         self.router = router
@@ -41,7 +63,7 @@ class OpeningFeed:
                 if code in self.quotes:
                     return
                 symbol = StockSymbol(market="SH" if code.startswith("6") else "SZ", code=code)
-                bar, attempts = await provider.opening_bar(symbol, target, deadline, clock)
+                bar, attempts = await provider.opening_bar(symbol, target, deadline - timedelta(seconds=10), clock)
                 if attempts:
                     self.attempts.setdefault(code, []).extend(attempts)
                     for attempt in attempts:
