@@ -8,6 +8,7 @@ from ..providers.base import ProviderError
 from ..providers.tdx_package import TdxDailyPackageService
 from .cross_execution import ArchivedTape, needs, replay
 from .engine import SLIPPAGE, execute_priced, money
+from . import cross_targets
 
 PARTICIPATION = 0.01
 METHOD = "TDX_DAILY_OPEN_V1"
@@ -101,14 +102,24 @@ def rejection(order, row, day):
     return None
 
 
-def evaluate(root, panel, phases, capital):
+def match_targets(book, weights, bars, end, retry):
+    return cross_targets.trade(book, weights, bars, end.replace(hour=9, minute=30),
+                               quote=lambda bar: bar.open,
+                               capacity=lambda bar: (int(bar.prior_volume * PARTICIPATION),
+                                                     "前一交易日成交量的 1% 不足一个交易单位"),
+                               reject=rejection, retry=retry)
+
+
+def evaluate(root, panel, phases, capital, *, target_aware=False):
     required = {}
     for sample in phases.values():
         for code, dates in needs(sample).items():
             required.setdefault(code, set()).update(dates)
     days = sorted({d for sample in phases.values() for d, *_ in sample["curve"]})
     tape = DailyTape(root, days, required)
-    return {"method": METHOD, "participation": PARTICIPATION, "unavailableDates": tape.errors, **{
-        phase: replay(panel, sample, tape, capital, opening_match=match_open)
+    matcher = {"target_match": match_targets} if target_aware else {"opening_match": match_open}
+    return {"method": "TDX_DAILY_OPEN_TARGET_V2" if target_aware else METHOD,
+            "participation": PARTICIPATION, "unavailableDates": tape.errors, **{
+        phase: replay(panel, sample, tape, capital, **matcher)
         for phase, sample in phases.items()
     }}

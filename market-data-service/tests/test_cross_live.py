@@ -1,6 +1,9 @@
 from datetime import datetime
 from types import SimpleNamespace
 
+
+import pytest
+
 from finscope_market_data.paper import cross_live
 from finscope_market_data.paper.engine import new_book
 
@@ -43,3 +46,26 @@ def test_omitted_position_only_exits_when_raw_mark_is_present():
                               target, model, 10000, close, end)
     [order] = book["pending"]
     assert order["side"] == "SELL"
+
+
+@pytest.mark.asyncio
+async def test_valuation_checks_dividend_on_non_rebalance_day(monkeypatch):
+    from datetime import date
+    import json
+    from types import SimpleNamespace
+    from finscope_market_data.paper import cross_live as live
+
+    day = date(2026, 12, 3)
+    monkeypatch.setattr(live, "previous_session", lambda *_: day)
+
+    async def events(code, start, end):
+        assert (code, start, end) == ("600001", str(day), str(day))
+        return [dict(ex_date=str(day), pay_date=str(day), dividend_per_share=1., per_share_bonus=0.)]
+
+    book = dict(positions={"600001": dict(lots=[["2026-12-01", 100]], price=10.)}, cash=0,
+                crossPeriod="week-model", pending=[])
+    row = dict(id=1, started="2026-12-01T15:00:00+08:00", book=json.dumps(book))
+    stamp = datetime.fromisoformat("2026-12-03T17:00:00+08:00")
+    refreshed = await live.closing_rights(SimpleNamespace(action_events=events), [row], stamp)
+    assert refreshed[1]["cash"] == 100
+    assert json.loads(row["book"])["cash"] == 0

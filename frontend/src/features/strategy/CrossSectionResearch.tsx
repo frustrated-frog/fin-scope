@@ -26,8 +26,9 @@ type DailyStudy = {
   forward?: { id: number; day: string; days: number; net: number; excess: number | null }[];
   funding?: { amount: number; reason: string };
   execution?: { development?: ExecutionSample; holdout?: ExecutionSample };
-  dailyExecution?: { development?: ExecutionSample; holdout?: ExecutionSample; unavailableDates: Record<string, string>;
+  dailyExecution?: { method?: string; development?: ExecutionSample; holdout?: ExecutionSample; unavailableDates: Record<string, string>;
     alignedSignal?: { development?: AlignedSignal; holdout?: AlignedSignal } };
+  targetExecution?: DailyStudy["dailyExecution"];
   labelClock?: string;
   nextHypothesis?: string;
   followupJob?: number;
@@ -59,6 +60,7 @@ type ExecutionLeg = {
   averageTargetHeld: number | null;
   meanExposure?: number | null;
   maximumDrawdown?: number | null;
+  completion?: { fullOrders: number; partialOrders: number; unfilledOrders: number; retryOrders: number };
 };
 
 type ExecutionSample = {
@@ -198,10 +200,11 @@ function SignalEvidence({ data }: { data: DiscoveryEvidence }) {
 function DailyApproximation({ data }: { data: NonNullable<DailyStudy['dailyExecution']> }) {
   const rate = (value: number | null | undefined) => value == null ? '—' : percent(value);
   const missing = Object.keys(data.unavailableDates).length;
+  const pooled = data.method === "TDX_DAILY_OPEN_TARGET_V2";
   return <>
-    <p>日线可交易近似 · 官方未复权开盘、整手、费用与滑点。每笔最多按前一日成交量的 1% 估算，
+    <p>{pooled ? "日线整手配平与剩余目标复核" : "日线可交易近似"} · 官方未复权开盘、整手、费用与滑点。每笔最多按前一日成交量的 1% 估算，
       开盘触及不利方向的估算涨跌停时不成交。{missing > 0 && `${missing} 日盘后包缺失。`}</p>
-    <table aria-label="日线开盘整手回放">
+    <table aria-label={pooled ? "整手配平后日线回放" : "日线开盘整手回放"}>
       <thead><tr>{['区间／组合', '扣费收益', '最大回撤', '现金／沪深300', '平均股票仓位', '成交／报价／委托',
         '费用／元', '旧估值／公司行为待核', '平均目标权重偏离'].map(label => <th key={label}>{label}</th>)}</tr></thead>
       <tbody>{(['development', 'holdout'] as const).flatMap(phase => {
@@ -217,7 +220,12 @@ function DailyApproximation({ data }: { data: NonNullable<DailyStudy['dailyExecu
         }) : [];
       })}</tbody>
     </table>
-    {data.alignedSignal?.holdout && <p>留出期同权重、次日开盘分数仓位筛查 · 策略
+    {!!data.holdout?.strategy.completion && (["strategy", "control"] as const).map(side => {
+      const result = data.holdout?.[side].completion;
+      return result && <p key={side}>{side === "strategy" ? "策略" : "对照"} · 完成 {result.fullOrders} 笔
+        · 部分 {result.partialOrders} 笔 · 未成 {result.unfilledOrders} 笔 · 次开盘重试 {result.retryOrders} 笔</p>;
+    })}
+    {!pooled && data.alignedSignal?.holdout && <p>留出期同权重、次日开盘分数仓位筛查 · 策略
       {' '}{rate(data.alignedSignal.holdout.net)} · 对照 {rate(data.alignedSignal.holdout.baseline)}</p>}
   </>;
 }
@@ -259,6 +267,7 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
           </table>
         </>}
         {study.dailyExecution && <DailyApproximation data={study.dailyExecution} />}
+        {study.targetExecution && <DailyApproximation data={study.targetExecution} />}
         {study.nextHypothesis && <p>下一轮 · {study.nextHypothesis}{study.followupJob && ` · 研究 #${study.followupJob}`}</p>}
         {study.execution?.holdout && <>
           <p>可执行回放使用次日首根未复权五分钟行情、整手和实际模拟费率。缺报价与未核验公司行为单列。</p>

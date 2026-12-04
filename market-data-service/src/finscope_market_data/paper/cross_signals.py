@@ -6,6 +6,7 @@ from datetime import date, timedelta
 import numpy as np
 
 from .. import factor_library
+from ..research_panel import stock_key
 from .cross_panel import CrossPanel, available
 
 FIT_DAYS = 40
@@ -96,34 +97,71 @@ class ResearchPanel(CrossPanel):
         self.add_residual(day, rows, groups)
         return rows
 
-    def add_residual(self, day, rows, groups):
+    def style_window(self, day):
         end = self.features.dates[day]
         start = end - FIT_DAYS - SCORE_DAYS
         if start < 0:
-            return
+            return [], [], {"indexWarmup": FIT_DAYS + SCORE_DAYS - end}
         days = self.feature_days[start:end+1]
-        styles = []
+        missing, values = {}, []
         for prior, stamp in zip(days, days[1:]):
             row = self.styles.get(stamp, {})
             formed = row.get("formed")
+            if not row:
+                missing[stamp] = "缺风格档案"
+                continue
             if row.get("prior") != prior or not formed or formed >= prior:
-                return
-            styles.append([available(row["values"][k]) for k in ("size", "value")])
-        styles = np.asarray(styles, dtype=float)
-        if not np.isfinite(styles).all():
+                missing[stamp] = "风格形成时点或指数交易日不连续"
+                continue
+            observation = [available(row["values"][k]) for k in ("size", "value")]
+            if any(v is None for v in observation):
+                missing[stamp] = "缺规模或价值因子收益"
+                continue
+            values.append(observation)
+        return days, values, missing
+
+    def add_residual(self, day, rows, groups):
+        dates, values, missing = self.style_window(day)
+        if missing:
             return
-        market = np.asarray([self.index[d] for d in days])
+        end = self.features.dates[day]
+        start = end - FIT_DAYS - SCORE_DAYS
+        market = np.asarray([self.index[d] for d in dates])
         market = market[1:] / market[:-1] - 1
+        styles = np.asarray(values, dtype=float)
         for codes in groups.values():
-            keys = [("SH:" if code.startswith("6") else "SZ:") + code for code in codes]
-            columns = self.features.keys.get_indexer(keys)
-            eligible = (columns >= 0) & (self.features.streak[end, columns] >= len(days))
+            columns = self.features.keys.get_indexer([stock_key(code) for code in codes])
+            eligible = (columns >= 0) & (self.features.streak[end, columns] >= len(dates))
             if eligible.sum() < 8:
                 continue
             closes = self.features.close[start:end+1, columns[eligible]].T
             residual = residual_scores(closes[:, 1:] / closes[:, :-1] - 1, market, styles)
             for code, value in zip(np.asarray(codes)[eligible], residual):
                 rows[code]["residual_momentum"] = available(value)
+
+    def residual_coverage(self, day):
+        _, _, gaps = self.style_window(day)
+        members = self.members.get(day, {})
+        industry = self.facts.industries(day)
+        end = self.features.dates[day]
+        eligible = defaultdict(int)
+        missing_industry = complete_prices = 0
+        for key, member in members.items():
+            column = self.features.keys.get_loc(key)
+            if self.features.streak[end, column] < FIT_DAYS + SCORE_DAYS + 1:
+                continue
+            complete_prices += 1
+            group = industry.get(member["code"])
+            if group:
+                eligible[group] += 1
+            else:
+                missing_industry += 1
+        actual = (sum(row["residual_momentum"] is not None for row in self.rows(day).values())
+                  if not gaps and eligible else 0)
+        group_ready = sum(n for n in eligible.values() if n >= 8)
+        return dict(day=day, members=len(members), completePriceWindows=complete_prices,
+                    missingIndustry=missing_industry, peerReady=group_ready, styleGaps=gaps,
+                    regressionUnusable=group_ready-actual if not gaps else None, usable=actual)
 
 
 MARKET_FIELDS = {

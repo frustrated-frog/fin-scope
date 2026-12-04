@@ -21,7 +21,7 @@ def test_campaign_saves_exploration_and_opens_only_reviewed_arms(tmp_path, monke
     monkeypatch.setattr(cross_job, "CrossPanel", lambda *_: object())
     monkeypatch.setattr(cross_job, "image_id", lambda: "sha256:" + "a"*64)
     monkeypatch.setattr(cross_job, "PythonStrategy", lambda *_: nullcontext())
-    monkeypatch.setattr(cross_job.cross_screen, "evaluate", lambda *_: ({"net": .01}, {
+    monkeypatch.setattr(cross_job.cross_screen, "evaluate", lambda *_args, **_kwargs: ({"net": .01}, {
         "net": -.02, "baseline": -.03, "distinctDecisions": 2, "sessionsWithTargets": 2,
     }))
 
@@ -71,7 +71,7 @@ def test_alpha_campaign_freezes_program_before_holdout_and_opens_independent_pai
     })
     sample = dict(net=.01, baseline=.005, distinctDecisions=2, sessionsWithTargets=2, decisions={}, curve=[])
     monkeypatch.setattr(cross_job.cross_screen, "evaluate", lambda *_args, **_kwargs: (sample, sample))
-    monkeypatch.setattr(cross_job.cross_daily_execution, "evaluate", lambda *_:
+    monkeypatch.setattr(cross_job.cross_daily_execution, "evaluate", lambda *_args, **_kwargs:
                         {p: cross_job.cross_execution.replay() for p in ("development", "holdout")})
 
     def investigate(_panel, phase, **options):

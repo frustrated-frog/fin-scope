@@ -201,7 +201,7 @@ def losses(book, day, tape):
     research_rights.apply(book, day)
 
 
-def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None):
+def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None, target_match=None):
     days = [p[0] for p in sample["curve"]]
     books = [new_book(capital), new_book(capital)]
     diagnostics = [Counter(), Counter()]
@@ -210,7 +210,9 @@ def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None
     curve = []
     exposures = [[], []]
     matcher = opening_match or cross_live.match_open
+    retries = [{}, {}]
     plan_day = None
+    retry_day = None
     for day in days:
         today = date.fromisoformat(day)
         opening = datetime.combine(today, time(9, 35), SHANGHAI)
@@ -218,7 +220,24 @@ def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None
         for i, book in enumerate(books):
             trades = []
             losses(book, day, tape)
-            if plan_day == day:
+            if target_match and ((plan_day == day and book.get("crossPlan", {}).get("day") == day)
+                                 or (retry_day == day and plan_day != day and retries[i])):
+                target = book["crossTargets"]
+                raw = tape.openings(day, target.keys() | book["positions"].keys() | retries[i].keys())
+                trades, retained = target_match(book, target, raw, opening, None if plan_day == day else retries[i])
+                retries[i] = retained if plan_day == day else {}
+                if retry_day == day and plan_day != day:
+                    diagnostics[i]["retryOrders"] += len(trades)
+                for e in trades:
+                    events[i].append(dict(e, at=e["available"]))
+                    diagnostics[i]["requestedOrders"] += 1
+                    diagnostics[i]["openingQuotes"] += e["code"] in raw
+                    diagnostics[i]["requestedShares"] += e["quantityRequested"] or 0
+                    diagnostics[i]["filledShares"] += e.get("quantity", 0)
+                    diagnostics[i][e["fillStatus"]] += 1
+                    if e["action"] != "成交":
+                        diagnostics[i][e["reason"]] += 1
+            elif not target_match and plan_day == day:
                 codes = {order["code"] for order in book["pending"]}
                 raw = tape.openings(day, codes | book["positions"].keys())
                 diagnostics[i]["openingQuotes"] += len(codes & raw.keys())
@@ -233,7 +252,7 @@ def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None
             if attribution is not None:
                 attribution.record(i, day, book, closing, trades)
             diagnostics[i]["heldMarks"] += len(book["positions"])
-            if opening_match and not closing["stale"] and book["equity"] > 0:
+            if (opening_match or target_match) and not closing["stale"] and book["equity"] > 0:
                 exposures[i].append((book["equity"] - book["cash"] - book.get("dividendReceivable", 0)) / book["equity"])
             diagnostics[i]["staleMarks"] += len(closing["stale"])
             diagnostics[i]["unresolvedActionDays"] += sum(not claim["verified"] for claim in book["entitlements"].values()
@@ -241,6 +260,10 @@ def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None
             if book.get("crossPlan", {}).get("day") == day and not closing["stale"]:
                 deviations[i].append(cross_live.target_deviation(book))
         curve.append([day, *(b["equity"] / capital for b in books)])
+        if target_match and plan_day == day:
+            retry_day = None
+            if day != days[-1] and consecutive_observed_sessions(today, date.fromisoformat(days[len(curve)])):
+                retry_day = days[len(curve)]
         plan_day = None
         decisions = sample["decisions"].get(day)
         if not decisions or day == days[-1]:
@@ -251,6 +274,15 @@ def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None
         plan_day = str(next_day)
         for i, (book, weights) in enumerate(zip(books, decisions)):
             if weights is None:
+                if target_match:
+                    retries[i] = {}
+                    book["crossPlan"] = {}
+                continue
+            if target_match:
+                retries[i] = {}
+                book["crossTargets"] = weights
+                book["crossPlan"] = {"day": plan_day}
+                diagnostics[i]["targets"] += len(weights)
                 continue
             codes = weights.keys() | book["positions"].keys()
             cross_live.plan_weights(book, tape.closes(day, codes), day, next_day, weights, capital,
@@ -258,7 +290,14 @@ def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None
             for key in ("targets", "belowLot", "missingRaw"):
                 diagnostics[i][key] += book["crossPlan"][key]
     result = [metrics(book, counts, drift, capital) for book, counts, drift in zip(books, diagnostics, deviations)]
-    if opening_match:
+    if target_match:
+        for row, count in zip(result, diagnostics):
+            row["completion"] = dict(fullOrders=count["FILLED"], partialOrders=count["PARTIAL"],
+                                     unfilledOrders=count["UNFILLED"], retryOrders=count["retryOrders"],
+                                     sharesRequested=count["requestedShares"], sharesFilled=count["filledShares"])
+            for key in ("FILLED", "PARTIAL", "UNFILLED", "retryOrders", "requestedShares", "filledShares"):
+                row["rejected"].pop(key, None)
+    if opening_match or target_match:
         for row, values, index in zip(result, exposures, (1, 2)):
             peak = 1.
             drawdown = 0.

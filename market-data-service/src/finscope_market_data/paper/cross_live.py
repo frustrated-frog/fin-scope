@@ -7,11 +7,11 @@ import logging
 from ..forecast.trading_calendar import next_session, previous_session
 from ..research_panel import stock_key
 from ..risk_factors import BENCHMARK
-from . import alpha_forward_prices, forward_attribution, research_rights
+from . import alpha_forward_prices, cross_targets, forward_attribution, research_rights
 from .alpha_daily import get
 from .cross_panel import CrossPanel, period
 from .cross_signals import ClockedPanel, ResearchPanel
-from .engine import COMMISSION_RATE, MIN_COMMISSION, SHANGHAI, SLIPPAGE, advance, money, valid_bar
+from .engine import COMMISSION_RATE, MIN_COMMISSION, SHANGHAI, SLIPPAGE, advance, money, unfilled_reason, valid_bar
 from .opening_feed import attach_quote_audit, opening_window, ready_to_match
 from .python_runtime import PythonStrategy
 
@@ -49,14 +49,22 @@ def ticket(book, day, target, published):
 def plan_valid(book, stamp):
     plan = book.get("crossPlan", {})
     day = str(stamp.date())
-    return (plan.get("day") == day and bool(book["pending"])
+    return (plan.get("day") == day and (bool(book["pending"]) or plan.get("targetExecution") and not plan.get("consumed"))
             and plan.get("frozen", "9999") < day + "T09:30:00")
+
+
+def requested_codes(book):
+    plan = book["crossPlan"]
+    if plan.get("targetExecution"):
+        retry = plan.get("remaining")
+        return retry.keys() if retry is not None else book["crossTargets"].keys() | book["positions"].keys()
+    return {order["code"] for order in book["pending"]}
 
 
 async def execute_open(paper, rows, stamp):
     plans = [(row, json.loads(row["book"])) for row in rows]
     plans = [(row, book) for row, book in plans if plan_valid(book, stamp)]
-    codes = {order["code"] for _, book in plans for order in book["pending"]}
+    codes = {code for _, book in plans for code in requested_codes(book)}
     if not codes:
         return
     bars, attempts = await paper.opening_feed.collect(codes, stamp, now)
@@ -64,15 +72,22 @@ async def execute_open(paper, rows, stamp):
     bars = {c: bar for c, bar in bars.items()
             if valid_bar(bar) and bar.observed_at == end and not getattr(bar, "estimated_volume", False)}
     current = now()
-    if not ready_to_match(codes, bars, stamp, current):
+    plans = [(row, book) for row, book in plans if ready_to_match(requested_codes(book), bars, stamp, current)]
+    if not plans:
         return
     day = str(stamp.date())
-    await asyncio.gather(*(research_rights.refresh(paper, book, day) for _, book in plans), return_exceptions=False)
+    seconds = (end + timedelta(minutes=5) - current).total_seconds()
+    try:
+        async with asyncio.timeout(max(0., seconds - 1.)):
+            await asyncio.gather(*(research_rights.refresh(paper, book, day, only_current=True) for _, book in plans))
+    except TimeoutError:
+        log.info("开盘权益待核验，下一次日终估值重试")
     if not opening_window(now()):
         return
     for row, book in plans:
         spec = json.loads(row["spec"])
-        point = match_open(book, bars, end, current, spec["capital"])
+        matcher = match_weight_open if book["crossPlan"].get("targetExecution") else match_open
+        point = matcher(book, bars, end, current, spec["capital"])
         attach_quote_audit(point["events"], bars, attempts)
         write(paper, row, book, "开盘撮合完成，等待有效收盘", point)
 
@@ -89,6 +104,42 @@ def match_open(book, bars, end, published, capital):
     if "crossTargets" in book:
         book["crossRealized"] = target_deviation(book)
         point["targetDeviation"] = book["crossRealized"]
+    return point
+
+
+def freeze_weights(book, weights, day, target, published, *, remaining=None):
+    book["crossTargets"] = weights
+    book["pending"] = []
+    book["crossPlan"] = dict(day=str(target), asOf=day, frozen=published.isoformat(), targetExecution=True,
+                             remaining=remaining, targets=len(weights), belowLot=0, missingRaw=0)
+    book["crossPlan"]["orders"] = len(requested_codes(book))
+
+
+def match_weight_open(book, bars, end, published, capital):
+    plan = book["crossPlan"]
+    day = end.date().isoformat()
+    opening = end.replace(minute=30)
+    plan["consumed"] = True
+    prices = {c: bars[c] for c in bars.keys() & (book["crossTargets"].keys() | book["positions"].keys())}
+    trades, remaining = cross_targets.trade(
+        book, book["crossTargets"], prices, opening, quote=lambda bar: bar.open,
+        capacity=lambda bar: (int(bar.volume * .05), "首根五分钟成交量的 5% 不足一个交易单位"),
+        reject=lambda order, bar, _: unfilled_reason(order, bar, end), retry=plan.get("remaining"),
+        bounds=lambda bar: (bar.low, bar.high),
+    )
+    next_day = next_session(end.date())
+    if remaining and plan.get("remaining") is None and next_day:
+        freeze_weights(book, book["crossTargets"], day, next_day, published, remaining=remaining)
+    book["stale"] = sorted(book["positions"].keys() - prices.keys())
+    book["equity"] = money(book["cash"] + book.get("dividendReceivable", 0.) +
+                           sum(p["price"] * sum(q for _, q in p["lots"]) for p in book["positions"].values()))
+    book["last"] = end.isoformat()
+    book["crossRealized"] = target_deviation(book)
+    point = dict(at=end.isoformat(), equity=book["equity"], cash=book["cash"], stale=book["stale"],
+                 events=trades, holdings={c: sum(q for _, q in p["lots"]) for c, p in book["positions"].items()},
+                 benchmark=book.get("crossBenchmark", capital), scores={}, targetDeviation=book["crossRealized"],
+                 reason="按开盘价格分配整手及跟踪未完成目标")
+    forward_attribution.record_marks(book, point)
     return point
 
 
@@ -151,7 +202,7 @@ def settle(book, raw, end, capital, index):
     return point
 
 
-def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *, capital_aware=False, control=False):
+def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *, capital_aware=False, control=False, target_aware=False):
     options = {"capital": capital} if capital_aware else {}
     if control:
         options["control"] = True
@@ -161,7 +212,10 @@ def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *
         return False
     if weights is None:
         return True
-    plan_weights(book, raw, day, target, weights, capital, published, end, track=capital_aware)
+    if target_aware:
+        freeze_weights(book, weights, day, target, published)
+    else:
+        plan_weights(book, raw, day, target, weights, capital, published, end, track=capital_aware)
     return True
 
 
@@ -196,7 +250,7 @@ def plan_weights(book, raw, day, target, weights, capital, published, end, *, tr
         )
 
 
-def evening(paper, rows, stamp):
+def evening(paper, rows, stamp, *, refreshed=None):
     day = previous_session(stamp.date() + timedelta(days=int(stamp.hour >= 17)))
     if not day:
         return
@@ -209,7 +263,7 @@ def evening(paper, rows, stamp):
     for row in rows:
         spec = json.loads(row["spec"])
         cadence = spec["rule"]["crossCadence"]
-        cache = json.loads(row["book"])
+        cache = (refreshed or {}).get(row["id"]) or json.loads(row["book"])
         plan_due = cache.get("crossPeriod") != repr(period(as_of, cadence)) or cache.get("crossRetry")
         if plan_due or (row["started"] < end.isoformat() and cache.get("crossMarkDay") != as_of):
             selected.append((row, spec, cache, plan_due))
@@ -245,12 +299,28 @@ def evening(paper, rows, stamp):
             with PythonStrategy(rule["code"], rule["image"]) as runtime:
                 planned = prepare_orders(book, market, raw, as_of, next_day, runtime, spec["capital"], now, end,
                                          capital_aware=rule.get("crossCapitalAware", False),
-                                         control=rule.get("crossControl", False))
+                                         control=rule.get("crossControl", False),
+                                         target_aware=rule.get("crossTargetExecution", False))
             if planned:
                 book["crossPeriod"] = repr(period(as_of, rule["crossCadence"]))
                 book.pop("crossRetry", None)
         status = "等待当日公开估值及日线" if due and not market else "日频计划已检查，等待下一交易日"
         write(paper, row, book, status, point)
+
+
+async def closing_rights(paper, rows, stamp):
+    day = previous_session(stamp.date() + timedelta(days=int(stamp.hour >= 17)))
+    if not day:
+        return {}
+    as_of = day.isoformat()
+    closing = datetime.combine(day, time(15), SHANGHAI).isoformat()
+    resolved = {}
+    for row in rows:
+        book = json.loads(row["book"])
+        if row["started"] < closing and book.get("crossMarkDay") != as_of and book["positions"]:
+            await research_rights.refresh(paper, book, as_of, recent_days=7)
+            resolved[row["id"]] = book
+    return resolved
 
 
 async def run(paper, stop):
@@ -262,7 +332,9 @@ async def run(paper, stop):
                 await execute_open(paper, accounts(paper), stamp)
             elif (stamp.hour >= 17 or stamp.hour < 9) and (next_review is None or stamp >= next_review):
                 next_review = stamp + timedelta(minutes=5)
-                await asyncio.to_thread(evening, paper, accounts(paper), stamp)
+                rows = accounts(paper)
+                refreshed = await closing_rights(paper, rows, stamp)
+                await asyncio.to_thread(evening, paper, rows, stamp, refreshed=refreshed)
         except Exception:
             log.exception("沪深日频组合处理失败")
         try:

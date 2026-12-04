@@ -26,3 +26,32 @@ def test_daily_open_uses_previous_volume_and_open_only():
     book["pending"] = [dict(code="600001", side="SELL", available=at, budget=10000.)]
     assert match_open(book, raw, end, end, 20000.)["events"][0]["reason"] == "T+1 限制，可卖股数为零"
     assert book["positions"]["600001"]["price"] == 10.
+
+
+def test_target_allocation_pools_odd_lots_and_retries_only_partial_targets():
+    from finscope_market_data.paper.cross_daily_execution import match_targets
+
+    end = datetime(2026, 9, 1, 9, 35, tzinfo=SHANGHAI)
+    book = new_book(10000.)
+    prices = {
+        "600001": SimpleNamespace(open=55., reference=55., prior_volume=30000, name="甲"),
+        "600002": SimpleNamespace(open=40., reference=40., prior_volume=30000, name="乙"),
+    }
+    events, remaining = match_targets(book, {"600001": .5, "600002": .5}, prices, end, None)
+    assert {event["code"] for event in events} == set(prices)
+    assert remaining == {}
+    assert all(event["fillStatus"] == "FILLED" for event in events)
+    assert sum(pos["price"] * sum(q for _, q in pos["lots"]) for pos in book["positions"].values()) == 9500
+
+    book = new_book(10000.)
+    second = datetime(2026, 9, 2, 9, 35, tzinfo=SHANGHAI)
+    bar = SimpleNamespace(open=10., reference=10., prior_volume=10000, name="甲")
+    events, remaining = match_targets(book, {"600001": .95}, {"600001": bar}, end, None)
+    assert events[0]["quantityRequested"] == 900
+    assert events[0]["quantityRemaining"] == 800
+    assert events[0]["fillStatus"] == "PARTIAL"
+    bar.prior_volume = 500000
+    events, remaining = match_targets(book, {"600001": .95, "600002": .04}, {"600001": bar}, second, remaining)
+    assert [event["code"] for event in events] == ["600001"]
+    assert events[0]["fillStatus"] == "FILLED"
+    assert remaining == {}

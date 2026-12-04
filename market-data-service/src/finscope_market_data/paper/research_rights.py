@@ -69,16 +69,19 @@ def capture(book, day):
                     verified=False,
                     profile={
                         key: p[key]
-                        for key in ("mark", "entry", "sector", "start", "name")
+                        for key in ("mark", "price", "entry", "sector", "start", "name")
                         if key in p
                     },
                 ),
             )
 
 
-async def refresh(paper, book, day):
+async def refresh(paper, book, day, *, only_current=False, recent_days=None):
     capture(book, day)
+    lower = day if only_current else (str(date.fromisoformat(day) - timedelta(days=recent_days)) if recent_days else None)
     for claim in book.get("entitlements", {}).values():
+        if lower and claim["day"] < lower:
+            continue
         if claim.get("verified") and not any(
             (a["dividend_per_share"] and not a.get("paid"))
             or (a["per_share_bonus"] and not a.get("released"))

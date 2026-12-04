@@ -7,7 +7,7 @@ from .alpha_daily import get, save
 from .alpha_replay import historical
 from .alpha_research_accounts import FILE as LIVE_FILE, CAPITAL, HALT, RISK_STOP, inputs
 from .alpha_trials import START, END, SPLIT, Panel, read
-from .opportunity_study import minute_rows, outcome
+from .opportunity_study import FILE as CANDIDATE_ARCHIVE, minute_rows, outcome
 from .releases.manifest import verify
 from .reversal_comparison import FrozenTape, Sessions, trading_hours
 
@@ -24,6 +24,20 @@ def conditional(ranks, market):
     return {day: ranked if market[day] >= 0 else [] for day, ranked in ranks.items()}
 
 
+def rank_variants(ranks, archive):
+    features = {(row["day"], row["code"]): row["features"] for row in archive}
+    out = {}
+    for label, field in (("成交额冲击优先", "amountRatio"), ("企稳幅度优先", "rebound"), ("中期趋势优先", "trend")):
+        selected = {}
+        for day, candidates in ranks.items():
+            scored = [(features.get((day, row[0]), {}).get(field), i, row)
+                      for i, row in enumerate(candidates)]
+            selected[day] = [row for _, _, row in sorted(scored, key=lambda x: (
+                x[0] is None, -x[0] if x[0] is not None else 0, x[1]))]
+        out[label] = selected
+    return out
+
+
 def archived_sample(root, panel):
     source = Path(get(root / "alpha-news-source.json")["path"])
     news = FrozenNews(root, source, panel.days[panel.days.index(START) - 6], END)
@@ -35,9 +49,10 @@ def archived_sample(root, panel):
     market = {day: market_five(panel, day) for day in ranks}
     filtered = conditional(ranks, market)
     comparison = []
+    rankings = rank_variants(ranks, get(root / CANDIDATE_ARCHIVE, {}).get("rows", []))
     for phase, days in (("开发", [d for d in ranks if d < SPLIT]), ("原检验", [d for d in ranks if d >= SPLIT])):
         arms = []
-        for label, selected in (("原 V1", ranks), ("仅过去五日非下跌时新买入", filtered)):
+        for label, selected in (("原 V1", ranks), ("仅过去五日非下跌时新买入", filtered), *rankings.items()):
             result = historical(panel, raw, days, selected, "rev2", CAPITAL, HOLDING, RISK_STOP,
                                 weak["rev2"], halt_at=HALT)
             if label == "原 V1":
@@ -86,7 +101,9 @@ def run(root, end):
         raise ValueError("A06 条件研究的观察日期不能早于原检验截止日")
     verify()
     previous = get(root / FILE, {})
-    historical = previous.get("historical") or archived_sample(root, Panel(root, END))
+    historical = previous.get("historical")
+    if not historical or len(historical[0]["arms"]) != 5:
+        historical = archived_sample(root, Panel(root, END))
     panel = Panel(root, end)
     result = dict(asOf=end, rule="沪深300过去五日累计收益非负时允许新买入",
                   historical=historical, fresh=fresh_sample(root, panel))

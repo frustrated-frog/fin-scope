@@ -244,7 +244,7 @@ def run(jobs, job, request, invoke, program_type):
             if daily and terms:
                 jobs.update(job, "VALIDATING", "按官方日线开盘、整手及费用回放 · " + candidate.name)
                 row["dailyExecution"] = cross_daily_execution.evaluate(
-                    jobs.lab.path.parent, panel, dict(development=development, holdout=holdout), terms["amount"]
+                    jobs.lab.path.parent, panel, dict(development=development, holdout=holdout), terms["amount"], target_aware=True
                 )
             row.update(development=development, holdout=holdout)
             if terms and (not daily or request.get("fillRaw") or request.get("fillCloses")):
@@ -350,7 +350,8 @@ def save(db, job, result):
                   ON CONFLICT(job) DO UPDATE SET result=excluded.result""", (job, encoded(result)))
 
 
-def audit_daily(jobs, job, family, *, retry=False):
+def audit_daily(jobs, job, family, *, retry=False, target_aware=False):
+    section = "targetExecution" if target_aware else "dailyExecution"
     with jobs.lab.db() as db:
         record = db.execute("""SELECT w.result FROM paper_job j JOIN paper_walk_result w ON j.id=w.job
             WHERE j.id=? AND j.state='DONE' AND json_extract(j.request,'$.crossSection')=1""", (job,)).fetchone()
@@ -358,7 +359,7 @@ def audit_daily(jobs, job, family, *, retry=False):
         raise ValueError("等待日频策略研究完成")
     original = json.loads(record[0])
     row = original["studies"].get(family, {})
-    previous = row.get("dailyExecution")
+    previous = row.get(section)
     if previous and (not retry or not previous.get("unavailableDates")):
         return previous
     if not row.get("funding") or not row.get("holdout", {}).get("decisions"):
@@ -366,7 +367,7 @@ def audit_daily(jobs, job, family, *, retry=False):
     phases = {name: row[name] for name in ("development", "holdout")}
     index = {day: price for phase in phases for day, price in row["execution"][phase]["indexCurve"].items()}
     result = cross_daily_execution.evaluate(jobs.lab.path.parent, SimpleNamespace(index=index),
-                                            phases, row["funding"]["amount"])
+                                            phases, row["funding"]["amount"], target_aware=target_aware)
     first, last = phases["development"]["start"], phases["holdout"]["end"]
     panel = CrossPanel(jobs.lab.path.parent, jobs.lab.index_store, first, last)
     result["alignedSignal"] = {name: cross_screen.align_frozen(panel, sample) for name, sample in phases.items()}
@@ -374,13 +375,24 @@ def audit_daily(jobs, job, family, *, retry=False):
         db.execute("BEGIN IMMEDIATE")
         latest = json.loads(db.execute("SELECT result FROM paper_walk_result WHERE job=?", (job,)).fetchone()[0])
         latest_study = latest["studies"][family]
-        current = latest_study.get("dailyExecution")
+        current = latest_study.get(section)
         if current and (not retry or len(current["unavailableDates"]) <= len(result["unavailableDates"])):
             return current
         if any(latest_study[name]["decisions"] != sample["decisions"] for name, sample in phases.items()):
             raise ValueError("冻结决策在回放期间更新")
-        latest_study["dailyExecution"] = result
+        latest_study[section] = result
         save(db, job, latest)
+    return result
+
+
+def audit_residual(jobs, day):
+    root = jobs.lab.path.parent
+    first, _ = observed_window(root, day)
+    panel = ResearchPanel(root, jobs.lab.index_store, first, day)
+    days = [panel.residual_coverage(d) for d in panel.days]
+    from .alpha_daily import save as archive
+    result = dict(asOf=day, days=days)
+    archive(root / "residual-coverage-audit.json", result)
     return result
 
 
@@ -536,7 +548,7 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
                        strategyCapital=bool(terms))
         if paired:
             request.update(crossSignalSet="ALPHA_V2" if isinstance(candidate, ClockedProgram) else "ALPHA_V1",
-                           crossControl=control)
+                           crossControl=control, crossTargetExecution=isinstance(candidate, ClockedProgram))
         metadata = {k: v for k, v in evidence.items() if k != "versions"}
         summary = dict(engine="DAILY_CROSS_SECTION_SCREEN_V1", crossResearch=metadata, curve=[])
         daily = evidence.get("dailyExecution", {}).get("holdout")
@@ -586,13 +598,13 @@ def reports(jobs):
                             study[phase].update(cross_screen.volatility(study[phase]["curve"]))
                         study[phase].pop("curve", None)
                         study[phase].pop("decisions", None)
-                        for kind in ("execution", "dailyExecution"):
+                        for kind in ("execution", "dailyExecution", "targetExecution"):
                             executable = study.get(kind, {}).get(phase)
                             if executable:
                                 trim_execution(executable)
-                        aligned = study.get("dailyExecution", {}).get("alignedSignal", {}).get(phase)
-                        if aligned:
-                            aligned.pop("curve", None)
+                            aligned = study.get(kind, {}).get("alignedSignal", {}).get(phase)
+                            if aligned:
+                                aligned.pop("curve", None)
                 versions = []
                 for version in study["versions"]:
                     account = db.execute("SELECT started,lifecycle,status,book FROM paper_account WHERE id=?",
@@ -639,8 +651,10 @@ if __name__ == "__main__":
     parser.add_argument("--observe-discovery", type=int, metavar="JOB", help="用独立前向账户观测冻结策略及同条件对照")
     parser.add_argument("--attribute-october", type=int, metavar="JOB", help="归因已冻结低波动策略和对照的十月亏损")
     parser.add_argument("--follow-discovery", type=int, metavar="JOB", help="登记旧研究的一次新日期复验")
+    parser.add_argument("--audit-residual", action="store_true", help="按日期诊断残差样本的行情、行业与风格缺口")
     parser.add_argument("--a06-study", action="store_true", help="研究 A06 市场条件与开盘修复")
     parser.add_argument("--retry-daily", action="store_true", help="重试旧回放中缺失的日线日期")
+    parser.add_argument("--target-aware", action="store_true", help="按实际开盘整手配平，允许到下一开盘继续剩余目标")
     parser.add_argument("--audit-daily", type=int, metavar="JOB", help="冻结权重的官方日线开盘整手回放")
     parser.add_argument("--audit-quotes", type=int, metavar="JOB", help="补核已完成研究的留出历史行情")
     parser.add_argument("--family", choices=tuple(BRIEFS), default="QUALITY")
@@ -654,13 +668,17 @@ if __name__ == "__main__":
     lab = PaperLab(args.data_dir / "paper-trading.db", lambda: None)
     if args.follow_discovery:
         print(encoded(dict(jobId=follow_discovery(lab.jobs, args.follow_discovery))))
+    elif args.audit_residual:
+        from ..snapshot_store import SnapshotStore
+        lab.index_store = SnapshotStore(args.data_dir / "market-data-snapshots.db")
+        print(encoded(audit_residual(lab.jobs, str(args.date or day))))
     elif args.a06_study:
         from .a06_regime import run as study_a06
         print(encoded(study_a06(args.data_dir, str(args.date or day))))
     elif args.audit_daily:
         from ..snapshot_store import SnapshotStore
         lab.index_store = SnapshotStore(args.data_dir / "market-data-snapshots.db")
-        audit = audit_daily(lab.jobs, args.audit_daily, args.family, retry=args.retry_daily)
+        audit = audit_daily(lab.jobs, args.audit_daily, args.family, retry=args.retry_daily, target_aware=args.target_aware)
         for phase in ("development", "holdout"):
             trim_execution(audit[phase])
             if phase in audit.get("alignedSignal", {}):
