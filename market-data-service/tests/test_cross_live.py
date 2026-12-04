@@ -69,3 +69,47 @@ async def test_valuation_checks_dividend_on_non_rebalance_day(monkeypatch):
     refreshed = await live.closing_rights(SimpleNamespace(action_events=events), [row], stamp)
     assert refreshed[1]["cash"] == 100
     assert json.loads(row["book"])["cash"] == 0
+
+
+def test_unconsumed_weight_plan_is_retried_once_without_a_pending_order():
+    from datetime import date
+
+    book = new_book(10000)
+    cross_live.freeze_weights(book, {"600001": .9}, "2026-12-03", date(2026, 12, 4),
+                              at("2026-12-03T18:00:00"))
+    assert not book["pending"]
+    missed = cross_live.expire_weight_plan(book, "2026-12-04", date(2026, 12, 7),
+                                         at("2026-12-04T18:00:00"))
+    assert len(missed) == 1 and missed[0]["fillStatus"] == "UNFILLED"
+    assert book["crossPlan"]["day"] == "2026-12-07"
+    assert book["crossPlan"]["retryAttempt"]
+    assert not cross_live.expire_weight_plan(book, "2026-12-04", date(2026, 12, 7),
+                                            at("2026-12-04T18:05:00"))
+    assert cross_live.expire_weight_plan(book, "2026-12-07", date(2026, 12, 8),
+                                        at("2026-12-07T18:00:00"))
+    assert book["crossPlan"]["consumed"]
+    assert book["lastMissedTargetPlan"]["retried"] is None
+
+
+@pytest.mark.asyncio
+async def test_closing_reconciles_old_receivable_for_sold_stock_once(monkeypatch):
+    from datetime import date
+    import json
+
+    now = date(2026, 12, 4)
+    monkeypatch.setattr(cross_live, "previous_session", lambda *_: now)
+
+    async def events(code, start, end):
+        assert (code, start, end) == ("600001", "2026-11-09", "2026-11-09")
+        return [dict(ex_date=start, pay_date="2026-12-04", dividend_per_share=.5, per_share_bonus=0.)]
+
+    book = new_book(10000)
+    book["entitlements"] = {"2026-11-09/600001": dict(day="2026-11-09", code="600001", shares=100,
+                                                    verified=False, profile={})}
+    row = dict(id=1, started="2026-11-06T18:00:00+08:00", book=json.dumps(book))
+    provider = SimpleNamespace(action_events=events)
+    refreshed = await cross_live.closing_rights(provider, [row], at("2026-12-04T18:00:00"))
+    assert refreshed[1]["cash"] == 10050
+    assert refreshed[1]["dividendReceivable"] == 0
+    row["book"] = json.dumps(refreshed[1])
+    assert not await cross_live.closing_rights(provider, [row], at("2026-12-04T18:05:00"))

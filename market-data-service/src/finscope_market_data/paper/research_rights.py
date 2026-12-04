@@ -1,5 +1,7 @@
 """Research books retain entitlement quantities even if the underlying was subsequently sold."""
 
+import asyncio
+from collections import defaultdict
 from copy import deepcopy
 from datetime import date, timedelta
 
@@ -80,34 +82,80 @@ async def refresh(paper, book, day, *, only_current=False, recent_days=None):
     capture(book, day)
     lower = day if only_current else (str(date.fromisoformat(day) - timedelta(days=recent_days)) if recent_days else None)
     for claim in book.get("entitlements", {}).values():
-        if lower and claim["day"] < lower:
+        if claim["day"] > day or lower and claim["day"] < lower:
             continue
-        if claim.get("verified") and not any(
-            (a["dividend_per_share"] and not a.get("paid"))
-            or (a["per_share_bonus"] and not a.get("released"))
-            for a in claim["events"]
+        if needs_check(claim) and hasattr(paper, "action_events"):
+            events = await paper.action_events(claim["code"], claim["day"], claim["day"])
+            merge(claim, events)
+    apply(book, day)
+
+
+def needs_check(claim):
+    return not claim.get("verified") or any(
+        (a["dividend_per_share"] and not a.get("paid"))
+        or (a["per_share_bonus"] and not a.get("released"))
+        for a in claim.get("events", [])
+    )
+
+
+def merge(claim, events):
+    if events is None:
+        return
+    due = [a for a in events if a["ex_date"] == claim["day"]]
+    if any(a.get("termsKnown") is False for a in due):
+        return
+    existing = {e["ex_date"]: e for e in claim.get("events", [])}
+    for a in due:
+        old = existing.get(a["ex_date"], {})
+        if old.get("recognized") and any(
+            old[k] != a[k] for k in ("dividend_per_share", "per_share_bonus")
         ):
+            claim["conflict"] = True
             continue
-        if not hasattr(paper, "action_events"):
-            continue
-        events = await paper.action_events(claim["code"], claim["day"], claim["day"])
-        if events is None or any(e.get("termsKnown") is False for e in events):
-            continue
-        existing = {e["ex_date"]: e for e in claim.get("events", [])}
-        for a in events:
-            if a["ex_date"] != claim["day"]:
-                continue
-            old = existing.get(a["ex_date"], {})
-            if old.get("recognized") and any(
-                old[k] != a[k] for k in ("dividend_per_share", "per_share_bonus")
-            ):
-                claim["conflict"] = True
-                continue
-            existing[a["ex_date"]] = {
-                **old,
-                **{k: v for k, v in a.items() if v is not None},
-            }
-        claim.update(verified=True, events=list(existing.values()))
+        existing[a["ex_date"]] = {**old, **{k: v for k, v in a.items() if v is not None}}
+    claim.update(verified=True, events=list(existing.values()))
+
+
+def has_pending(book):
+    return any(needs_check(claim) for claim in book.get("entitlements", {}).values())
+
+
+async def refresh_closing(paper, book, day):
+    capture(book, day)
+    if not hasattr(paper, "action_events"):
+        apply(book, day)
+        return
+    groups = defaultdict(list)
+    for claim in book["entitlements"].values():
+        if claim["day"] <= day and needs_check(claim):
+            groups[claim["code"]].append(claim)
+    current = {code for code, claims in groups.items() if any(c["day"] == day for c in claims)}
+    # Visit codes no longer held in round-robin order, even if a provider is down.
+    cursor = book.get("crossRightsCursor", "")
+    older = sorted(groups.keys() - current, key=lambda code: (code <= cursor, code))[:8]
+    if older:
+        book["crossRightsCursor"] = older[-1]
+    limit = asyncio.Semaphore(4)
+
+    async def check(code):
+        claims = groups[code]
+        start = min(c["day"] for c in claims)
+        last = max(c["day"] for c in claims)
+        # Known but unpaid rights can receive updated payment or listing terms.
+        async with limit:
+            try:
+                async with asyncio.timeout(5):
+                    events = await paper.action_events(code, start, last)
+            except TimeoutError:
+                return
+        for claim in claims:
+            merge(claim, events)
+
+    try:
+        async with asyncio.timeout(12):
+            await asyncio.gather(*(check(code) for code in [*older, *sorted(current)]))
+    except TimeoutError:
+        pass
     apply(book, day)
 
 

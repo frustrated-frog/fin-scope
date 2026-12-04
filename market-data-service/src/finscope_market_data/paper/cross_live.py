@@ -107,11 +107,11 @@ def match_open(book, bars, end, published, capital):
     return point
 
 
-def freeze_weights(book, weights, day, target, published, *, remaining=None):
+def freeze_weights(book, weights, day, target, published, *, remaining=None, retry_attempt=False):
     book["crossTargets"] = weights
     book["pending"] = []
     book["crossPlan"] = dict(day=str(target), asOf=day, frozen=published.isoformat(), targetExecution=True,
-                             remaining=remaining, targets=len(weights), belowLot=0, missingRaw=0)
+                             remaining=remaining, retryAttempt=retry_attempt, targets=len(weights), belowLot=0, missingRaw=0)
     book["crossPlan"]["orders"] = len(requested_codes(book))
 
 
@@ -128,8 +128,8 @@ def match_weight_open(book, bars, end, published, capital):
         bounds=lambda bar: (bar.low, bar.high),
     )
     next_day = next_session(end.date())
-    if remaining and plan.get("remaining") is None and next_day:
-        freeze_weights(book, book["crossTargets"], day, next_day, published, remaining=remaining)
+    if remaining and plan.get("remaining") is None and not plan.get("retryAttempt") and next_day:
+        freeze_weights(book, book["crossTargets"], day, next_day, published, remaining=remaining, retry_attempt=True)
     book["stale"] = sorted(book["positions"].keys() - prices.keys())
     book["equity"] = money(book["cash"] + book.get("dividendReceivable", 0.) +
                            sum(p["price"] * sum(q for _, q in p["lots"]) for p in book["positions"].values()))
@@ -250,6 +250,25 @@ def plan_weights(book, raw, day, target, weights, capital, published, end, *, tr
         )
 
 
+def expire_weight_plan(book, as_of, next_day, published):
+    plan = book.get("crossPlan", {})
+    if not plan.get("targetExecution") or plan.get("consumed") or plan["day"] > as_of:
+        return []
+    plan["consumed"] = True
+    codes = sorted(requested_codes(book))
+    if not codes:
+        return []
+    events = [dict(code=code, action="未成交", fillStatus="UNFILLED", reason="开盘撮合窗口已过",
+                   available=plan["day"] + "T09:30:00+08:00",
+                   side=(plan.get("remaining") or {}).get(code)) for code in codes]
+    timely = published < datetime.combine(next_day, time(9, 30), SHANGHAI)
+    retry = plan["day"] == as_of and plan.get("remaining") is None and not plan.get("retryAttempt") and timely
+    book["lastMissedTargetPlan"] = dict(day=plan["day"], count=len(codes), retried=str(next_day) if retry else None)
+    if retry:
+        freeze_weights(book, book["crossTargets"], as_of, next_day, published, retry_attempt=True)
+    return events
+
+
 def evening(paper, rows, stamp, *, refreshed=None):
     day = previous_session(stamp.date() + timedelta(days=int(stamp.hour >= 17)))
     if not day:
@@ -265,7 +284,7 @@ def evening(paper, rows, stamp, *, refreshed=None):
         cadence = spec["rule"]["crossCadence"]
         cache = (refreshed or {}).get(row["id"]) or json.loads(row["book"])
         plan_due = cache.get("crossPeriod") != repr(period(as_of, cadence)) or cache.get("crossRetry")
-        if plan_due or (row["started"] < end.isoformat() and cache.get("crossMarkDay") != as_of):
+        if plan_due or row["id"] in (refreshed or {}) or (row["started"] < end.isoformat() and cache.get("crossMarkDay") != as_of):
             selected.append((row, spec, cache, plan_due))
     if not selected:
         return
@@ -282,8 +301,10 @@ def evening(paper, rows, stamp, *, refreshed=None):
             markets[signal_set] = panel_type(root, paper.index_store, as_of, as_of, close_prices=prices).rows(as_of)
     for row, spec, book, due in selected:
         point = None
+        missed = expire_weight_plan(book, as_of, next_day, stamp)
         if row["started"] < end.isoformat() and book.get("crossMarkDay") != as_of:
             point = settle(book, raw, end, spec["capital"], benchmark)
+            point["events"].extend(missed)
             if book["pending"] and book.get("crossPlan", {}).get("day", "9999") <= as_of:
                 point["events"] = [dict(o, action="未成交", reason="开盘撮合窗口已过") for o in book["pending"]]
                 book["pending"] = []
@@ -317,8 +338,9 @@ async def closing_rights(paper, rows, stamp):
     resolved = {}
     for row in rows:
         book = json.loads(row["book"])
-        if row["started"] < closing and book.get("crossMarkDay") != as_of and book["positions"]:
-            await research_rights.refresh(paper, book, as_of, recent_days=7)
+        new_mark = book.get("crossMarkDay") != as_of
+        if row["started"] < closing and new_mark and (book["positions"] or research_rights.has_pending(book)):
+            await research_rights.refresh_closing(paper, book, as_of)
             resolved[row["id"]] = book
     return resolved
 
