@@ -26,6 +26,7 @@ type DailyStudy = {
   forward?: { id: number; day: string; days: number; net: number; excess: number | null }[];
   funding?: { amount: number; reason: string };
   execution?: { development?: ExecutionSample; holdout?: ExecutionSample };
+  quoteAudit?: ExecutionSample & { officialClosesAdded: number };
   versions: { id: number; capital: number; status?: string;
     exposure?: { targetHeld: number; targetCount: number; deviation: number; stale: number };
     plan?: { day: string; orders: number; targets: number; belowLot: number; missingRaw: number; belowLotWeight?: number } }[];
@@ -100,7 +101,8 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
           <table aria-label="整手可执行回放">
             <thead><tr>{['区间／组合', '扣费收益', '成交', '费用 / 元', '开盘报价覆盖', '沿用旧价', '公司行为未核验', '平均目标偏离'].map(label =>
               <th key={label}>{label}</th>)}</tr></thead>
-            <tbody>{([['开发段', study.execution.development], ['留出段', study.execution.holdout]] as const)
+            <tbody>{([['开发段', study.execution.development], ['留出段', study.execution.holdout],
+              ['补核行情后的留出段', study.quoteAudit]] as const)
               .flatMap(([label, sample]) => sample ? (['strategy', 'control'] as const).map(side => {
                 const row = sample[side];
                 return <tr key={label + side}>

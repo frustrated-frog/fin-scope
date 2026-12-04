@@ -5,6 +5,7 @@ import json
 import sqlite3
 from datetime import date
 from statistics import median
+from types import SimpleNamespace
 
 from ..research_archive import DB_NAME
 from . import cross_execution, cross_live, cross_screen, daily_python
@@ -174,6 +175,42 @@ def save(db, job, result):
                   ON CONFLICT(job) DO UPDATE SET result=excluded.result""", (job, encoded(result)))
 
 
+def audit_quotes(jobs, job, family):
+    with jobs.lab.db() as db:
+        saved = db.execute("""SELECT w.result FROM paper_job j JOIN paper_walk_result w ON j.id=w.job
+            WHERE j.id=? AND j.state='DONE' AND json_extract(j.request,'$.crossSection')=1""", (job,)).fetchone()
+    if not saved:
+        raise ValueError("等待独立研究完成再补核行情")
+    result = json.loads(saved[0])
+    row = result["studies"].get(family)
+    if not row or "holdout" not in row.get("execution", {}):
+        raise ValueError("缺少对应策略的留出段可执行回放")
+    if row.get("quoteAudit"):
+        return row["quoteAudit"]
+    prior = row["execution"]["holdout"]
+    sample = row["holdout"]
+    index = SimpleNamespace(index=prior["indexCurve"])
+    tape = cross_execution.ArchivedTape(jobs.lab.path.parent, prior["start"], prior["end"])
+    needed = cross_execution.needs(sample)
+    tape.warm(needed)
+    completed = tape.warm_closes(needed, sample["decisions"])
+    replay = cross_execution.replay(index, sample, tape, prior["capital"])
+    missing = cross_execution.missing_openings([replay])
+    if missing:
+        tape.warm(missing, fill=True)
+        replay = cross_execution.replay(index, sample, tape, prior["capital"])
+    audit = dict(replay, officialClosesAdded=completed)
+    with jobs.lab.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute("SELECT result FROM paper_walk_result WHERE job=?", (job,)).fetchone()
+        latest = json.loads(current[0])
+        study = latest["studies"][family]
+        if not study.get("quoteAudit"):
+            study["quoteAudit"] = audit
+            save(db, job, latest)
+        return study["quoteAudit"]
+
+
 def recheck_volatility(jobs, job, invoke, program_type):
     with jobs.lab.db() as db:
         record = db.execute("""SELECT j.request,w.result FROM paper_job j JOIN paper_walk_result w ON j.id=w.job
@@ -248,6 +285,8 @@ def reports(jobs):
             for study in studies:
                 if study["family"] == "DISCLOSURE" and not request.get("strategyCapital"):
                     study["notice"] = "已归档的旧利润增速口径。修正结果见独立复核任务。"
+                if study.get("quoteAudit"):
+                    trim_execution(study["quoteAudit"])
                 for phase in ("development", "holdout"):
                     if phase in study:
                         if "curve" in study[phase] and "dailyVolatility" not in study[phase]:
@@ -256,10 +295,7 @@ def reports(jobs):
                         study[phase].pop("decisions", None)
                         executable = study.get("execution", {}).get(phase)
                         if executable:
-                            executable.pop("curve", None)
-                            executable.pop("orders", None)
-                            executable.pop("controlOrders", None)
-                            executable.pop("indexCurve", None)
+                            trim_execution(executable)
                 versions = []
                 for version in study["versions"]:
                     account = db.execute("SELECT started,lifecycle,status,book FROM paper_account WHERE id=?",
@@ -274,6 +310,11 @@ def reports(jobs):
                              day=request["researchDate"], sourceJob=request.get("sourceJob"), studies=studies,
                              message=(json.loads(campaign["log"]) or ["等待日频研究"])[-1]))
     return rows
+
+
+def trim_execution(sample):
+    for key in ("curve", "orders", "controlOrders", "indexCurve"):
+        sample.pop(key, None)
 
 
 def encoded(value):
@@ -295,6 +336,8 @@ if __name__ == "__main__":
     parser.add_argument("--programs", type=Path, help="沿用已经生成并保存的五套 Astra 策略原稿")
     parser.add_argument("--from-campaign", type=int, help="沿用已有策略代码开展独立本金研究及财报修正")
     parser.add_argument("--fill-raw", action="store_true", help="为冻结决策补取缺失历史原始行情")
+    parser.add_argument("--audit-quotes", type=int, metavar="JOB", help="补核已完成研究的留出历史行情")
+    parser.add_argument("--family", choices=tuple(BRIEFS), default="QUALITY")
     parser.add_argument("--review-volatility", type=int, metavar="JOB", help="只补评已冻结低波动策略的原定指标")
     args = parser.parse_args()
     now = datetime.now(SHANGHAI)
@@ -306,6 +349,10 @@ if __name__ == "__main__":
     if args.review_volatility:
         from .research import invoke, Program
         print(encoded({"review": recheck_volatility(lab.jobs, args.review_volatility, invoke, Program)}))
+    elif args.audit_quotes:
+        audit = audit_quotes(lab.jobs, args.audit_quotes, args.family)
+        trim_execution(audit)
+        print(encoded(audit))
     elif args.from_campaign:
         print(encoded(enqueue_revision(lab.jobs, args.from_campaign, fill=args.fill_raw)))
     else:
