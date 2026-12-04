@@ -10,6 +10,7 @@ from ..risk_factors import BENCHMARK
 from . import alpha_forward_prices, forward_attribution, research_rights
 from .alpha_daily import get
 from .cross_panel import CrossPanel, period
+from .cross_signals import ResearchPanel
 from .engine import COMMISSION_RATE, MIN_COMMISSION, SHANGHAI, SLIPPAGE, advance, money, valid_bar
 from .opening_feed import attach_quote_audit, opening_window, ready_to_match
 from .python_runtime import PythonStrategy
@@ -150,8 +151,11 @@ def settle(book, raw, end, capital, index):
     return point
 
 
-def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *, capital_aware=False):
-    weights = program.decide_cross_section(rows, day, **({"capital": capital} if capital_aware else {}))
+def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *, capital_aware=False, control=False):
+    options = {"capital": capital} if capital_aware else {}
+    if control:
+        options["control"] = True
+    weights = program.decide_cross_section(rows, day, **options)
     published = clock()
     if published >= datetime.combine(target, time(9, 30), SHANGHAI):
         return False
@@ -215,11 +219,13 @@ def evening(paper, rows, stamp):
     raw = alpha_forward_prices.equity_closes(root, as_of)
     recent = paper.index_store.daily_history_as_of(BENCHMARK, as_of, 1)
     benchmark = next((b.close for b in recent if b.trade_date == as_of and b.is_complete and b.close > 0), None)
-    market = {}
-    if any(due or book["pending"] for _, _, book, due in selected):
-        panel = CrossPanel(root, paper.index_store, as_of, as_of,
-                           close_prices=validation_additions(root, as_of))
-        market = panel.rows(as_of)
+    markets = {}
+    pending_signal_sets = {spec["rule"].get("crossSignalSet") for _, spec, book, due in selected if due or book["pending"]}
+    if pending_signal_sets:
+        prices = validation_additions(root, as_of)
+        for signal_set in pending_signal_sets:
+            panel_type = ResearchPanel if signal_set == "ALPHA_V1" else CrossPanel
+            markets[signal_set] = panel_type(root, paper.index_store, as_of, as_of, close_prices=prices).rows(as_of)
     for row, spec, book, due in selected:
         point = None
         if row["started"] < end.isoformat() and book.get("crossMarkDay") != as_of:
@@ -230,14 +236,16 @@ def evening(paper, rows, stamp):
                 book["crossRetry"] = True
                 due = True
             forward_attribution.record_marks(book, point)
+        rule = spec["rule"]
+        market = markets.get(rule.get("crossSignalSet"), {})
         if due and market:
-            rule = spec["rule"]
             # Start the benchmark at the preceding close even before the first marked portfolio day.
             if benchmark:
                 book.setdefault("crossIndexBase", benchmark)
             with PythonStrategy(rule["code"], rule["image"]) as runtime:
                 planned = prepare_orders(book, market, raw, as_of, next_day, runtime, spec["capital"], now, end,
-                                         capital_aware=rule.get("crossCapitalAware", False))
+                                         capital_aware=rule.get("crossCapitalAware", False),
+                                         control=rule.get("crossControl", False))
             if planned:
                 book["crossPeriod"] = repr(period(as_of, rule["crossCadence"]))
                 book.pop("crossRetry", None)

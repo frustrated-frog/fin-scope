@@ -38,3 +38,56 @@ def test_campaign_saves_exploration_and_opens_only_reviewed_arms(tmp_path, monke
     with lab.db() as db:
         assert db.execute("SELECT count(*) FROM paper_account").fetchone()[0] == 2
         assert db.execute("SELECT count(*) FROM paper_point").fetchone()[0] == 0
+
+
+def test_alpha_campaign_freezes_program_before_holdout_and_opens_only_explicit_pair(tmp_path, monkeypatch):
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    start = date(2026, 8, 3)
+    days = [str(start + timedelta(days=i)) for i in range(32)]
+    job = cross_job.enqueue_discovery(lab.jobs, days[-1], days[20])["jobId"]
+    candidate = CrossProgram(family="RESIDUAL", name="行业残差", hypothesis="一个可检验的假设",
+                             falsifier="检验落后时证伪", originalMethod="市场及行业回归",
+                             adaptation="使用当日可见指标", controlDescription="同股池和仓位",
+                             cadence="WEEKLY", start=start, holdoutDays=12, code="def decide(ctx): return {}")
+    monkeypatch.setattr(cross_job, "observed_window", lambda *_: (days[0], days[-1]))
+    monkeypatch.setattr(cross_job, "ResearchPanel", lambda *_: SimpleNamespace(days=days))
+    monkeypatch.setattr(cross_job, "image_id", lambda: "sha256:" + "a"*64)
+    monkeypatch.setattr(cross_job, "PythonStrategy", lambda *_: nullcontext())
+    monkeypatch.setattr(cross_job, "funding_inputs", lambda *_: {})
+    monkeypatch.setattr(cross_job, "choose_funding", lambda *_: {"RESIDUAL": {"amount": 1000000}})
+    monkeypatch.setattr(cross_job.cross_execution, "ArchivedTape", lambda *_: SimpleNamespace(warm=lambda *_: None, errors={}))
+    monkeypatch.setattr(cross_job.cross_execution, "replay", lambda *_: {
+        "strategy": {"fills": 2, "fees": 10}, "control": {"fills": 2, "fees": 15},
+        "orders": [], "controlOrders": [], "curve": [], "indexCurve": {},
+    })
+    sample = dict(net=.01, baseline=.005, distinctDecisions=2, sessionsWithTargets=2, decisions={}, curve=[])
+    monkeypatch.setattr(cross_job.cross_screen, "evaluate", lambda *_: (sample, sample))
+
+    def investigate(_panel, phase):
+        with lab.db() as db:
+            archived = json.loads(db.execute("SELECT request FROM paper_job WHERE id=?", (job,)).fetchone()[0])
+        assert ("programs" in archived) == (phase[0] == days[20])
+        return {"start": phase[0], "end": phase[-1]}
+
+    def author(_invoke, first, holdout, evidence, prior):
+        assert (first, holdout, evidence["end"], prior) == (days[0], 12, days[19], [])
+        return candidate
+
+    monkeypatch.setattr(cross_job.cross_alpha_evidence, "investigate", investigate)
+    monkeypatch.setattr(cross_job, "author_discovery", author)
+    monkeypatch.setattr(cross_job, "review_batch",
+                        lambda *_args, **_kwargs: {"RESIDUAL": SimpleNamespace(observe=True, reason="值得再研究")})
+    with lab.db() as db:
+        request = json.loads(db.execute("SELECT request FROM paper_job WHERE id=?", (job,)).fetchone()[0])
+    cross_job.run(lab.jobs, job, request, None, Program)
+    with lab.db() as db:
+        assert db.execute("SELECT count(*) FROM paper_account").fetchone()[0] == 0
+    assert cross_job.observe_discovery(lab.jobs, job, Program) == cross_job.observe_discovery(lab.jobs, job, Program)
+    with lab.db() as db:
+        assert [tuple(row) for row in db.execute("""
+            SELECT json_extract(spec,'$.rule.crossSignalSet'),json_extract(spec,'$.rule.crossControl')
+            FROM paper_version ORDER BY id""")] == [("ALPHA_V1", 0), ("ALPHA_V1", 1)]
+        assert db.execute("SELECT count(*) FROM paper_point").fetchone()[0] == 0

@@ -20,14 +20,18 @@ type DailyStudy = {
   adaptation: string;
   falsifier: string;
   controlDescription: string;
-  source: string;
+  source?: string;
   development?: Sample;
   holdout?: Sample;
   forward?: { id: number; day: string; days: number; net: number; excess: number | null }[];
   funding?: { amount: number; reason: string };
   execution?: { development?: ExecutionSample; holdout?: ExecutionSample };
   quoteAudit?: ExecutionSample & { officialClosesAdded: number };
-  versions: { id: number; capital: number; status?: string;
+  octoberAttribution?: {
+    start: string; end: string; reproduced: { strategy: boolean; control: boolean };
+    strategy: Contribution; control: Contribution;
+  };
+  versions: { id: number; capital: number; status?: string; control?: boolean;
     exposure?: { targetHeld: number; targetCount: number; deviation: number; stale: number };
     plan?: { day: string; orders: number; targets: number; belowLot: number; missingRaw: number; belowLotWeight?: number } }[];
   error?: string;
@@ -56,16 +60,109 @@ type ExecutionSample = {
   baselineDailyVolatility?: number | null;
 };
 
+type Contribution = {
+  net: number | null;
+  carriedMarks: number;
+  industries: { key: string; contribution: number }[];
+};
+
+type SignalSummary = {
+  rankIc: number | null;
+  ic: number | null;
+  spread: number | null;
+  icDays: number;
+  stocks: number;
+  signals: number;
+  buckets: (number | null)[];
+};
+
+type DiscoveryEvidence = {
+  development: SignalPhase;
+  holdout?: SignalPhase;
+  a06?: {
+    start: string;
+    end: string;
+    outcomes: { phase: string; market: string; n: number; days: number; mean: number | null;
+      intraday: number | null; overnight: number | null }[];
+    matchedEntries?: { phase: string; market: string; horizon: number; mode: string; n: number; days: number;
+      net: number | null; opening: number | null }[];
+  };
+};
+
+type SignalPhase = {
+  start: string;
+  end: string;
+  metrics: (SignalSummary & { field: string; horizon: number; mode: string;
+    upMarket: SignalSummary; downMarket: SignalSummary })[];
+};
+
+const signalLabels: Record<string, string> = {
+  residual_momentum: '回归残差动量',
+  relative_momentum_20: '原始20日动量',
+  earnings_acceleration: '利润同比增速变化',
+  earnings_yoy: '利润同比',
+  industry_momentum: '行业强度',
+  industry_relative_momentum: '相对行业动量',
+  amount_ratio_20: '成交额比',
+  value_yield: '账面市值比',
+  low_volatility: '低波动',
+};
+
 export type CrossCampaign = {
   id: number;
   day: string;
   message: string;
   sourceJob?: number | null;
   studies: DailyStudy[];
+  discovery?: DiscoveryEvidence | null;
 };
 
 function percent(value: number) {
   return (value > 0 ? '+' : '') + (100 * value).toFixed(2) + '%';
+}
+
+function SignalEvidence({ data }: { data: DiscoveryEvidence }) {
+  const rate = (value: number | null) => value == null ? '—' : percent(value);
+  const correlation = (value: number | null) => value == null ? '—' : value.toFixed(3);
+  return <>
+    {([['开发段', data.development], ['留出段', data.holdout]] as const).map(([label, phase]) => phase && (
+      <details key={label}>
+        <summary>{label}因子诊断 · {phase.start} 至 {phase.end}</summary>
+        <p>次日开盘起算，扣除同期沪深300收益，未扣交易费。5、20、60日结果都须在各段内成熟；空值表示证据不足。</p>
+        <table aria-label={label + '因子诊断'}>
+          <thead><tr>{['因子', '期限', '排序', 'IC／Rank IC', '有效日', '结果／信号', '低／中／高组', '高低差',
+            '市场走强／走弱 Rank IC'].map(title => <th key={title}>{title}</th>)}</tr></thead>
+          <tbody>{phase.metrics.map(row => <tr key={`${row.field}:${row.horizon}:${row.mode}`}>
+            <th>{signalLabels[row.field] ?? row.field}</th><td>{row.horizon} 日</td>
+            <td>{row.mode === 'INDUSTRY' ? '行业内' : '全样本'}</td>
+            <td>{correlation(row.ic)}／{correlation(row.rankIc)}</td><td>{row.icDays}</td>
+            <td>{row.stocks}/{row.signals}</td><td>{row.buckets.map(rate).join('／')}</td><td>{rate(row.spread)}</td>
+            <td>{correlation(row.upMarket.rankIc)}／{correlation(row.downMarket.rankIc)}</td>
+          </tr>)}</tbody>
+        </table>
+      </details>
+    ))}
+    {data.a06 && <details>
+      <summary>A06 条件反转 · {data.a06.start} 至 {data.a06.end}</summary>
+      <p>冻结候选的开盘入场、三日到期。隔夜与盘中为费用前均值，末列为估算扣费均值。</p>
+      <table aria-label="A06 候选收益拆分">
+        <thead><tr>{['区间', '沪深300近5日', '样本', '隔夜', '盘中', '扣费'].map(title => <th key={title}>{title}</th>)}</tr></thead>
+        <tbody>{data.a06.outcomes.map(row => <tr key={row.phase + row.market}>
+          <th>{row.phase}</th><td>{row.market}</td><td>{row.n} 个候选 · {row.days} 日</td>
+          <td>{rate(row.overnight)}</td><td>{rate(row.intraday)}</td><td>{rate(row.mean)}</td>
+        </tr>)}</tbody>
+      </table>
+      {!!data.a06.matchedEntries?.length && <table aria-label="A06 已触发的配对入场">
+        <thead><tr>{['区间', '沪深300近5日', '退出', '已触发入场', '配对样本', '延后扣费', '同样本开盘扣费'].map(title =>
+          <th key={title}>{title}</th>)}</tr></thead>
+        <tbody>{data.a06.matchedEntries.map(row => <tr key={[row.phase, row.market, row.mode, row.horizon].join(':')}>
+          <th>{row.phase}</th><td>{row.market}</td><td>第 {row.horizon} 日开盘</td>
+          <td>{row.mode === 'pullback' ? '回踩' : '价格确认'}</td><td>{row.n} 个 · {row.days} 日</td>
+          <td>{rate(row.net)}</td><td>{rate(row.opening)}</td>
+        </tr>)}</tbody>
+      </table>}
+    </details>}
+  </>;
 }
 
 export function CrossSectionResearch({ campaigns, onAccount }: {
@@ -77,10 +174,11 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
     <header><strong>沪深日频策略研究</strong><span>每日证券名单 · 论文方法与本地对照</span></header>
     {campaigns.map(batch => <section key={batch.id}>
       <p>{batch.day} · 研究 #{batch.id}{batch.sourceJob && ` · 沿用研究 #${batch.sourceJob} 源码`} · {batch.message}</p>
+      {batch.discovery && <SignalEvidence data={batch.discovery} />}
       {batch.studies.map(study => <details key={study.family}>
         <summary>{study.name} · {study.versions.length ? '前向研究' : '探索中'}</summary>
         <p>{study.hypothesis}。证伪条件 {study.falsifier}</p>
-        <p>{study.originalMethod} <a href={study.source} target="_blank" rel="noreferrer">原始论文</a></p>
+        <p>{study.originalMethod} {study.source && <a href={study.source} target="_blank" rel="noreferrer">原始论文</a>}</p>
         <p>{study.adaptation}。对照 {study.controlDescription}</p>
         {study.funding && <p>虚拟研究本金 {study.funding.amount.toLocaleString('zh-CN')} 元 · {study.funding.reason}</p>}
         {study.error && <p>{study.error}</p>}
@@ -124,9 +222,19 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
               }) : [])}</tbody>
           </table>
         </>}
+        {study.octoberAttribution && <details>
+          <summary>{study.octoberAttribution.start} 至 {study.octoberAttribution.end} · 重放归因</summary>
+          {(['strategy', 'control'] as const).map(side => {
+            const report = study.octoberAttribution!;
+            const row = report[side];
+            return <p key={side}>{side === 'strategy' ? '策略' : '对照'}扣费 {row.net == null ? '—' : percent(row.net)}
+              {' · 行业贡献 '}{row.industries.slice(0, 3).map(item => `${item.key} ${percent(item.contribution)}`).join('／')}
+              {' · '}{row.carriedMarks} 次沿用估值{!report.reproduced[side] && ' · 全期重放与原归档存在行情版本差异'}</p>;
+          })}
+        </details>}
         {study.versions.map(version => <p key={version.id}>
           <button onClick={() => onAccount?.(version.id)}>
-            {version.capital.toLocaleString('zh-CN')} 元模拟账户 #{version.id}
+            {version.capital.toLocaleString('zh-CN')} 元{version.control ? '对照' : '模拟'}账户 #{version.id}
           </button>
           {' '}{version.status}
           {version.plan && <span> · {version.plan.day} 冻结 {version.plan.orders} 笔委托

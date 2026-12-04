@@ -167,6 +167,8 @@ def feedback(db, cutoff, *, limit=10):
 
 
 def prepare(jobs, request, invoke):
+    from .cross_job import lessons
+
     cutoff = datetime.fromisoformat(request["researchCutoff"])
     available = pools(jobs.lab, cutoff)
     if not available:
@@ -174,6 +176,7 @@ def prepare(jobs, request, invoke):
     with jobs.lab.db() as db:
         jobs.schema(db)
         findings = feedback(db, cutoff)
+        cross_section = lessons(db, cutoff.date().isoformat())
         prior = [json.loads(row[0]) for row in db.execute("""
             SELECT json_extract(request,'$.direction') FROM paper_job
             WHERE json_extract(request,'$.dailyPython')=1 AND json_extract(request,'$.researchDate')<?
@@ -196,6 +199,7 @@ def prepare(jobs, request, invoke):
     evidence = dict(
         sources=sources, marketClose=market_observations(jobs.lab.index_store, cutoff.date()),
         coveredPools=available, recentForward=findings, previousDirections=prior,
+        crossSectionExperiments=cross_section,
         entryTimingStudy=dict(scope=artifact.get("scope"), samples=entry_evidence),
         revisionCandidates={k: {"name": v["rule"]["name"], "hypothesis": v["rule"]["hypothesis"]}
                             for k, (v, _) in parents.items()},

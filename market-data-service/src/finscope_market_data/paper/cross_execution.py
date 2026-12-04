@@ -200,7 +200,7 @@ def losses(book, day, tape):
     research_rights.apply(book, day)
 
 
-def replay(panel, sample, tape, capital):
+def replay(panel, sample, tape, capital, *, attribution=None):
     days = [p[0] for p in sample["curve"]]
     books = [new_book(capital), new_book(capital)]
     diagnostics = [Counter(), Counter()]
@@ -213,6 +213,7 @@ def replay(panel, sample, tape, capital):
         opening = datetime.combine(today, time(9, 35), SHANGHAI)
         close_at = datetime.combine(today, time(15), SHANGHAI)
         for i, book in enumerate(books):
+            trades = []
             losses(book, day, tape)
             if plan_day == day:
                 codes = {order["code"] for order in book["pending"]}
@@ -220,11 +221,14 @@ def replay(panel, sample, tape, capital):
                 diagnostics[i]["openingQuotes"] += len(codes & raw.keys())
                 diagnostics[i]["requestedOrders"] += len(book["pending"])
                 point = cross_live.match_open(book, raw, opening, opening, capital)
-                for e in point["events"]:
+                trades = point["events"]
+                for e in trades:
                     events[i].append(dict(e, at=point["at"]))
                     if e["action"] != "成交":
                         diagnostics[i][e["reason"]] += 1
             closing = cross_live.settle(book, tape.closes(day, book["positions"]), close_at, capital, panel.index[day])
+            if attribution is not None:
+                attribution.record(i, day, book, closing, trades)
             diagnostics[i]["heldMarks"] += len(book["positions"])
             diagnostics[i]["staleMarks"] += len(closing["stale"])
             diagnostics[i]["unresolvedActionDays"] += sum(not claim["verified"] for claim in book["entitlements"].values()
