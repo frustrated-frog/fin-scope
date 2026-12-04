@@ -640,6 +640,9 @@ class ResearchJobs:
             db.execute(
                 "UPDATE paper_job SET state='QUEUED' WHERE state NOT IN ('QUEUED','DONE','FAILED','CONCLUDED','WAITING_DATA')"
             )
+            db.execute("""UPDATE paper_job SET state='QUEUED' WHERE state='WAITING_DATA'
+                AND json_type(request,'$.parentDiscovery')='integer'
+                AND json_type(request,'$.programs') IS NULL""")
         while not stop.is_set():
             with self.lab.db() as db:
                 now = datetime.now(SHANGHAI)

@@ -96,7 +96,7 @@ def test_alpha_campaign_freezes_program_before_holdout_and_opens_independent_pai
     cross_job.run(lab.jobs, job, request, None, Program)
     with lab.db() as db:
         assert db.execute("SELECT count(*) FROM paper_account").fetchone()[0] == (2 if use_daily else 0)
-        waiters = db.execute("SELECT request FROM paper_job WHERE state='WAITING_DATA'").fetchall()
+        waiters = db.execute("SELECT request FROM paper_job WHERE state='QUEUED' AND json_type(request,'$.parentDiscovery')='integer'").fetchall()
         assert len(waiters) == int(use_daily)
         if use_daily:
             child = json.loads(waiters[0][0])
@@ -109,3 +109,20 @@ def test_alpha_campaign_freezes_program_before_holdout_and_opens_independent_pai
             SELECT json_extract(spec,'$.rule.crossSignalSet'),json_extract(spec,'$.rule.crossControl')
             FROM paper_version ORDER BY id""")] == [(f"ALPHA_V{2 if use_daily else 1}", control) for control in (0, 1)]
         assert db.execute("SELECT count(*) FROM paper_point").fetchone()[0] == 0
+
+
+def test_waiting_cross_study_does_not_block_daily_queue(tmp_path):
+    from datetime import datetime
+
+    from finscope_market_data.paper import daily_python
+    from finscope_market_data.paper.engine import SHANGHAI
+
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    with lab.db() as db:
+        lab.jobs.schema(db)
+        db.execute("INSERT INTO paper_job(id,state,request,created) VALUES(27,'WAITING_DATA',?,?)",
+                   (json.dumps(dict(crossSection=True)), "2026-12-04"))
+    now = datetime(2026, 12, 4, 20, 10, tzinfo=SHANGHAI)
+    scheduled = daily_python.queue(lab.jobs, now)
+    assert scheduled["jobId"] != 27
+    assert scheduled == daily_python.queue(lab.jobs, now)

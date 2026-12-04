@@ -63,7 +63,7 @@ def waiting_child(db, parent, after, reason, cadence):
     stamp = datetime.now(SHANGHAI).isoformat()
     key = f"cross-section:next-alpha:{parent}"
     db.execute("""INSERT OR IGNORE INTO paper_job(state,request,created,auto_key,log)
-                  VALUES('WAITING_DATA',?,?,?,?)""", (encoded(request), stamp, key, encoded([f"等待 {request['minimumSessions']} 个独立留出交易日"])))
+                  VALUES('QUEUED',?,?,?,?)""", (encoded(request), stamp, key, encoded(["已登记独立复验，先冻结新的投资规则"])))
     return db.execute("SELECT id FROM paper_job WHERE auto_key=?", (key,)).fetchone()[0]
 
 
@@ -82,6 +82,32 @@ def follow_discovery(jobs, parent, after=None):
         return waiting_child(db, parent, max(after or earliest, earliest), reason, request["programs"][0]["cadence"])
 
 
+def freeze_followup(jobs, job, request, invoke):
+    parent = request["parentDiscovery"]
+    with jobs.lab.db() as db:
+        record = db.execute("""SELECT j.request,w.result FROM paper_job j
+            JOIN paper_walk_result w ON w.job=j.id WHERE j.id=? AND j.state='DONE'""", (parent,)).fetchone()
+        if not record:
+            raise ValueError("需要已完成的父研究")
+        original, result = map(json.loads, record)
+        previous = original["programs"][0]
+        evidence = result["discovery"]["development"]
+        lessons_known = lessons(db, request["holdoutAfter"], before_job=job)
+    parent_study = result["studies"][previous["family"]]
+    earlier = [dict(job=parent, program=previous, nextHypothesis=request["followupHypothesis"],
+                    review=parent_study.get("review"),
+                    dailyMetrics={side: parent_study.get("dailyExecution", {}).get("holdout", {}).get(side)
+                                  for side in ("strategy", "control")}), *lessons_known]
+    jobs.update(job, "CODING", "根据父研究证据先冻结独立复验策略")
+    candidate = author_aligned(invoke, evidence["start"], request["minimumSessions"], evidence, earlier)
+    if candidate.code.strip() == previous["code"].strip():
+        raise ValueError("迭代研究返回了原冻结源码")
+    frozen = datetime.now(SHANGHAI).isoformat()
+    request.update(programFrozenAt=frozen, holdoutAfter=max(request["holdoutAfter"], frozen[:10]),
+                   minimumSessions={"DAILY": 10, "WEEKLY": 20, "MONTHLY": 45}[candidate.cadence])
+    persist_programs(jobs, job, request, [candidate])
+
+
 def prepare_followup(jobs, job, request):
     today = datetime.now(SHANGHAI).date().isoformat()
     _, last = observed_window(jobs.lab.path.parent, today)
@@ -95,7 +121,8 @@ def prepare_followup(jobs, job, request):
             db.execute("""UPDATE paper_job SET request=?,state='WAITING_DATA',log=json_insert(log,'$[#]',?)
                           WHERE id=?""", (encoded(request), f"新留出段已有 {len(fresh)} 个收盘交易日，等待满 {minimum} 日", job))
             return False
-        request.update(researchDate=fresh[min(max(39, minimum-1), len(fresh)-1)], holdoutStart=fresh[0])
+        eligible = fresh[:max(40, minimum)]
+        request.update(researchDate=eligible[-1], holdoutStart=eligible[0], validationSessions=len(eligible))
         db.execute("UPDATE paper_job SET request=? WHERE id=?", (encoded(request), job))
     return True
 
@@ -111,8 +138,11 @@ def observed_window(root, cutoff):
 
 
 def run(jobs, job, request, invoke, program_type):
-    if request.get("parentDiscovery") and not request.get("holdoutStart") and not prepare_followup(jobs, job, request):
-        return
+    if request.get("parentDiscovery"):
+        if not request.get("programs"):
+            freeze_followup(jobs, job, request, invoke)
+        if not request.get("holdoutStart") and not prepare_followup(jobs, job, request):
+            return
     day = request["researchDate"]
     daily = request.get("dailyApprox")
     discovery = request.get("alphaDiscovery")
@@ -159,6 +189,8 @@ def run(jobs, job, request, invoke, program_type):
             persist_programs(jobs, job, request, [candidate])
         model = ClockedProgram if daily else CrossProgram
         programs = [model.model_validate(request["programs"][0])]
+        if request.get("programFrozenAt"):
+            programs = [programs[0].model_copy(update={"holdoutDays": len(hold)})]
         if "holdout" not in evidence:
             jobs.update(job, "VALIDATING", "策略源码已冻结，计算留出段预测力")
             evidence["holdout"] = cross_alpha_evidence.investigate(panel, hold, aligned=True) if daily else (

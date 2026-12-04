@@ -99,7 +99,7 @@ def queue(jobs, now):
         jobs.schema(db)
         pending = db.execute("""SELECT id FROM paper_job
             WHERE (json_extract(request,'$.dailyPython')=1 OR json_extract(request,'$.crossSection')=1)
-              AND state NOT IN ('DONE','FAILED','CONCLUDED') ORDER BY id LIMIT 1""").fetchone()
+              AND state NOT IN ('DONE','FAILED','CONCLUDED','WAITING_DATA') ORDER BY id LIMIT 1""").fetchone()
     if pending:
         return {"jobId": pending["id"]}
     cutoff = datetime.combine(day, time(15), SHANGHAI)
