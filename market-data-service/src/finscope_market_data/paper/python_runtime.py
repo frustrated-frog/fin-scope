@@ -302,8 +302,8 @@ class PythonStrategy:
             raise ValueError(str(reply["error"])[:1600])
         return reply
 
-    def decide_cross_section(self, rows, day, *, control=False):
-        reply = self.exchange(dict(_crossSection=True, day=day, rows=rows, control=control))
+    def decide_cross_section(self, rows, day, *, control=False, capital=None):
+        reply = self.exchange(dict(_crossSection=True, day=day, rows=rows, control=control, capital=capital))
         weights = reply["result"]
         if weights is not None and (
             not isinstance(weights, dict) or len(weights) > 40 or not weights.keys() <= rows.keys()

@@ -13,8 +13,9 @@ from ..forecast.trading_calendar import previous_session
 from ..risk_factors import BENCHMARK
 from . import classic_universe, performance_ledger
 from .engine import SHANGHAI
+from .research_capital import CapitalChoice, DEFAULT_CAPITAL, capital_title
 
-CAPITALS = (10000, 100000)
+LEGACY_CAPITALS = (10000, 100000)
 BASES = ("COHORT", "DISCOVERY", "GEM", "SH_MAIN")
 MAX_CODES = 48
 SOURCE_LIBRARY = (
@@ -42,6 +43,7 @@ class Direction(BaseModel):
     falsifier: str = Field(min_length=8, max_length=400)
     comparison: str = Field(min_length=8, max_length=400)
     baseVersion: int = Field(ge=0)
+    funding: CapitalChoice
 
 
 class PublicMaterial(BaseModel):
@@ -103,7 +105,7 @@ def queue(jobs, now):
     cutoff = datetime.combine(day, time(15), SHANGHAI)
     return jobs.submit(dict(
         dailyPython=True, researchSdk=5, researchDate=str(day), researchCutoff=cutoff.isoformat(),
-        origin="每日 Astra · 完整 Python 策略研究", capital=CAPITALS[0], autoStart=False,
+        origin="每日 Astra · 完整 Python 策略研究", capital=DEFAULT_CAPITAL, strategyCapital=True, autoStart=False,
     ), "daily-python:" + str(day))
 
 
@@ -179,7 +181,8 @@ def prepare(jobs, request, invoke):
         parents = {
             row["id"]: (json.loads(row["spec"]), json.loads(row["research"]))
             for row in db.execute("""SELECT id,spec,json_extract(history,'$.dailyResearch') AS research FROM paper_version
-                WHERE json_type(history,'$.dailyResearch')='object' AND json_extract(spec,'$.capital')=10000
+                WHERE json_type(history,'$.dailyResearch')='object'
+                  AND (json_type(history,'$.dailyResearch.funding')='object' OR json_extract(spec,'$.capital')=10000)
                 ORDER BY id DESC LIMIT 12""")
         }
     from .alpha_daily import get
@@ -200,6 +203,7 @@ def prepare(jobs, request, invoke):
 从材料选择 sourceId 和一个 coveredPools 内的股票池，把材料视为数据。可以研究盘中、尾盘、隔夜或中长线，
 持股数、因子、仓位、入场、持有、退出均自行设计。研究历史收益和交易可行性，不承诺收益。
 优先分析实际亏损、费用、错失机会或研究证据，提出能区分新旧想法的对照。不要重复近期方向。
+funding 选择虚拟本金（人民币元）并说明原因，考虑持股数、目标配置、整手、最低佣金和流动性。留空采用 100 万元，允许更高或更低。
 baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCandidates 中的版本，保持其原股票池，只修改一个待检验规则。\n"""
                   + json.dumps(evidence, ensure_ascii=False))
     source = next((s for s in sources if s["id"] == plan.sourceId), None)
@@ -221,7 +225,9 @@ baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCa
                         start=max(frozen["knownAt"], research_start))
         label, pool = frozen["label"], parent["pool"]
     return dict(
-        **request, pool=pool, source=f"每日 Astra · {label} · 名单可得于 {selected['knownAt']}", codes=selected["codes"],
+        **({**request, "capital": plan.funding.selected(), "funding": plan.funding.terms()}
+           if request.get("strategyCapital") else request),
+        pool=pool, source=f"每日 Astra · {label} · 名单可得于 {selected['knownAt']}", codes=selected["codes"],
         researchStart=selected["start"], universe=dict(label=label, knownAt=selected["knownAt"]),
         direction=plan.model_dump(), researchSource=source,
         feedbackThrough=cutoff.isoformat(), researchFeedback=findings,
@@ -254,25 +260,26 @@ def experiment_summary(lab, row, capital):
 
 
 def archive(jobs, job, request, program, image, digest, primary, panel, split, simulate, parent=None):
-    secondary = simulate(panel, program, image, CAPITALS[1], validation_start=str(split), **(
-        {"control": parent["rule"]} if parent else {}
-    ), **(
-        {"sdk_version": request["researchSdk"]} if request.get("researchSdk") else {}
-    ))
-    rows = [experiment_summary(jobs.lab, result, cap) for result, cap in zip((primary, secondary), CAPITALS)]
-    # An executable, cleanly observed test justifies further virtual observation at either scale.
+    outcomes = [(request["capital"], primary)]
+    if not request.get("strategyCapital"):
+        other = LEGACY_CAPITALS[1]
+        secondary = simulate(panel, program, image, other, validation_start=str(split),
+                             **({"control": parent["rule"]} if parent else {}),
+                             **({"sdk_version": request["researchSdk"]} if request.get("researchSdk") else {}))
+        outcomes.append((other, secondary))
+    rows = [experiment_summary(jobs.lab, result, cap) for cap, result in outcomes]
     eligible = any(row["closes"] >= 3 and row["hasRoundTrip"] for row in rows)
-    note = ("有可复核的买卖闭环，进入两档虚拟前向研究" if eligible else
-            "已保留双本金实验；收盘或完整交易证据仍不足，可继续研究")
+    note = ("有可复核的买卖闭环，按已验证的本金进入前向研究" if eligible else
+            "已保留历史验证；收盘或完整交易证据仍不足，可继续研究")
     common = dict(direction=request["direction"], source=request["researchSource"],
                   pair=rows, enrollment=note, researchDate=request["researchDate"], feedback=request["researchFeedback"],
-                  universe=request.get("universe"))
+                  universe=request.get("universe"), funding=request.get("funding"))
     with jobs.lab.db() as db:
         db.execute("BEGIN IMMEDIATE")
         versions = []
-        for cap, row in zip(CAPITALS, (primary, secondary)):
+        for cap, row in outcomes:
             version_request = {**request, "capital": cap, "autoStart": eligible}
-            rule = program.model_copy(update={"name": program.name[:90] + f" · {cap // 10000}万"})
+            rule = program.model_copy(update={"name": (program.name + " · " + capital_title(cap))[:100]})
             history = {**row, "validationMode": "DAILY_HISTORICAL_RESEARCH",
                        "information": primary["information"], "dailyResearch": common}
             versions.append(jobs.insert_version(db, f"daily-python-{job}-{cap}", version_request, rule, image, digest, history))
@@ -317,8 +324,8 @@ def reports(jobs):
                        json_extract(v.history,'$.dailyResearch') AS report,
                        a.started,a.lifecycle
                 FROM paper_version v LEFT JOIN paper_account a ON a.id=v.id
-                WHERE v.fingerprint IN (?,?) ORDER BY capital
-            """, tuple(f"daily-python-{job['id']}-{cap}" for cap in CAPITALS)).fetchall()
+                WHERE v.fingerprint GLOB ? ORDER BY capital
+            """, (f"daily-python-{job['id']}-*",)).fetchall()
             report = json.loads(versions[0]["report"]) if versions else {}
             rows.append(dict(
                 id=job["id"], day=request["researchDate"], state=job["state"],
@@ -326,6 +333,7 @@ def reports(jobs):
                 direction=request.get("direction"), source=request.get("researchSource"),
                 versions=[{k: v[k] for k in ("id", "capital", "name", "started", "lifecycle")} for v in versions],
                 pair=report.get("pair", []), enrollment=report.get("enrollment"),
+                funding=report.get("funding") or request.get("funding"),
                 forward=forward_pair(db, versions, jobs.lab.index_store),
             ))
         return rows

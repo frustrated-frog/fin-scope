@@ -29,6 +29,7 @@ def test_campaign_saves_exploration_and_opens_only_reviewed_arms(tmp_path, monke
     ident = 1
     with lab.db() as db:
         request = json.loads(db.execute("SELECT request FROM paper_job WHERE id=?", (ident,)).fetchone()[0])
+    request.pop("strategyCapital")  # Saved campaigns created before flexible capital.
     cross_job.run(lab.jobs, ident, request, invoke, Program)
     [campaign] = cross_job.reports(lab.jobs)
     assert campaign["state"] == "DONE"

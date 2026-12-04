@@ -10,7 +10,7 @@ from ..risk_factors import BENCHMARK
 from . import alpha_forward_prices, forward_attribution, research_rights
 from .alpha_daily import get
 from .cross_panel import CrossPanel, period
-from .engine import MIN_COMMISSION, SHANGHAI, advance, money, valid_bar
+from .engine import COMMISSION_RATE, MIN_COMMISSION, SHANGHAI, SLIPPAGE, advance, money, valid_bar
 from .opening_feed import attach_quote_audit, opening_window, ready_to_match
 from .python_runtime import PythonStrategy
 
@@ -71,16 +71,42 @@ async def execute_open(paper, rows, stamp):
         return
     for row, book in plans:
         spec = json.loads(row["spec"])
-        requested = {o["code"] for o in book["pending"]}
-        data = {code: [bars[code]] for code in requested & bars.keys()}
-        point = advance(book, None, data, end, current, spec["capital"], decide=lambda *_: ({}, {}))
-        point.update(benchmark=book.get("crossBenchmark", spec["capital"]), reason="冻结日频计划的开盘撮合")
+        point = match_open(book, bars, end, current, spec["capital"])
         attach_quote_audit(point["events"], bars, attempts)
-        point["stale"] = [c for c in book["positions"] if c not in data]
-        book["stale"] = point["stale"]
-        forward_attribution.record_marks(book, point)
         write(paper, row, book, "开盘撮合完成，等待有效收盘", point)
 
+
+def match_open(book, bars, end, published, capital):
+    requested = {order["code"] for order in book["pending"]}
+    relevant = requested | book["positions"].keys() if "crossTargets" in book else requested
+    data = {code: [bars[code]] for code in relevant & bars.keys()}
+    point = advance(book, None, data, end, published, capital, decide=lambda *_: ({}, {}))
+    point.update(benchmark=book.get("crossBenchmark", capital), reason="冻结日频计划的开盘撮合")
+    point["stale"] = sorted(book["positions"].keys() - data.keys())
+    book["stale"] = point["stale"]
+    forward_attribution.record_marks(book, point)
+    if "crossTargets" in book:
+        book["crossRealized"] = target_deviation(book)
+        point["targetDeviation"] = book["crossRealized"]
+    return point
+
+
+def one_lot_cost(code, close):
+    gross = close * (1 + SLIPPAGE) * (200 if code.startswith(("688", "689")) else 100)
+    return gross + max(MIN_COMMISSION, gross * COMMISSION_RATE)
+
+
+def target_deviation(book):
+    targets = book["crossTargets"]
+    equity = book["equity"]
+    weights = {c: p["price"] * sum(q for _, q in p["lots"]) / equity
+               for c, p in book["positions"].items()} if equity > 0 else {}
+    target_exposure, exposure = sum(targets.values()), sum(weights.values())
+    distance = sum(abs(weights.get(c, 0.) - targets.get(c, 0.)) for c in targets.keys() | weights.keys())
+    return dict(targetCount=len(targets), heldCount=len(weights), targetHeld=len(targets.keys() & weights.keys()),
+                targetExposure=target_exposure, actualExposure=exposure,
+                deviation=(distance + abs(target_exposure - exposure)) / 2,
+                stale=len(book.get("stale", [])))
 
 def validation_additions(root, day):
     out = {}
@@ -110,20 +136,29 @@ def settle(book, raw, end, capital, index):
         book["crossBenchmark"] = money(capital * index / book["crossIndexBase"])
     book["crossMarkDay"] = str(end.date())
     book["last"] = end.isoformat()
-    return dict(at=end.isoformat(), equity=book["equity"], cash=book["cash"],
+    point = dict(at=end.isoformat(), equity=book["equity"], cash=book["cash"],
                 benchmark=book.get("crossBenchmark", capital), scores={}, stale=stale, events=[],
                 holdings={c: sum(q for _, q in p["lots"]) for c, p in book["positions"].items()},
                 reason="官方未复权收盘估值", unresolvedActions=research_rights.unresolved(book))
+    if "crossTargets" in book:
+        book["crossRealized"] = target_deviation(book)
+        point["targetDeviation"] = book["crossRealized"]
+    return point
 
 
-def prepare_orders(book, rows, raw, day, target, program, capital, clock, end):
-    weights = program.decide_cross_section(rows, day)
+def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *, capital_aware=False):
+    weights = program.decide_cross_section(rows, day, **({"capital": capital} if capital_aware else {}))
     published = clock()
     if published >= datetime.combine(target, time(9, 30), SHANGHAI):
         return False
     if weights is None:
         return True
-    # Explicit zero exits. An unpriced name and a frozen corporate-action claim keep their existing state.
+    plan_weights(book, raw, day, target, weights, capital, published, end, track=capital_aware)
+    return True
+
+
+def plan_weights(book, raw, day, target, weights, capital, published, end, *, track=False):
+    # Explicit zero exits. An unpriced name keeps its existing state.
     desired = weights | {code: 0. for code in book["positions"] if code not in weights}
     marks = {code: [raw[code]] for code in desired.keys() & raw.keys()}
     permitted = {code: value for code, value in desired.items() if code in marks}
@@ -139,7 +174,18 @@ def prepare_orders(book, rows, raw, day, target, program, capital, clock, end):
         belowLot=sum(book["equity"] * w < raw[c].close * (200 if c.startswith(("688","689")) else 100) + MIN_COMMISSION
                      for c, w in weights.items() if c in raw and c not in book["positions"]),
     )
-    return True
+    if track:
+        book["crossTargets"] = weights
+        book["crossPlan"].update(
+            targetExposure=sum(weights.values()),
+            belowLotWeight=sum(w for c, w in weights.items() if c in raw and c not in book["positions"]
+                               and book["equity"] * w < one_lot_cost(c, raw[c].close)),
+            missingRawWeight=sum(weights[c] for c in weights.keys() - raw.keys()),
+        )
+        book["crossPlan"]["belowLot"] = sum(
+            book["equity"] * w < one_lot_cost(c, raw[c].close)
+            for c, w in weights.items() if c in raw and c not in book["positions"]
+        )
 
 
 def evening(paper, rows, stamp):
@@ -186,7 +232,8 @@ def evening(paper, rows, stamp):
             if benchmark:
                 book.setdefault("crossIndexBase", benchmark)
             with PythonStrategy(rule["code"], rule["image"]) as runtime:
-                planned = prepare_orders(book, market, raw, as_of, next_day, runtime, spec["capital"], now, end)
+                planned = prepare_orders(book, market, raw, as_of, next_day, runtime, spec["capital"], now, end,
+                                         capital_aware=rule.get("crossCapitalAware", False))
             if planned:
                 book["crossPeriod"] = repr(period(as_of, rule["crossCadence"]))
                 book.pop("crossRetry", None)

@@ -3,18 +3,38 @@ from contextlib import closing
 import hashlib
 import json
 import sqlite3
+from datetime import date
 
 from ..research_archive import DB_NAME
-from . import cross_screen, daily_python
+from . import cross_execution, cross_live, cross_screen, daily_python
 from .cross_panel import CrossPanel
-from .cross_protocol import BRIEFS, CrossBatch, author_batch, review_batch
+from .cross_protocol import BRIEFS, CrossBatch, CrossProgram, author_batch, choose_funding, review_batch
 from .python_runtime import PythonStrategy, image_id
+from .research_capital import DEFAULT_CAPITAL, capital_title
 
-def enqueue(jobs, day, programs=None):
-    request = dict(crossSection=True, researchDate=str(day), origin="Astra · 首批沪深日频策略")
+
+def enqueue(jobs, day, programs=None, *, fill=False):
+    request = dict(crossSection=True, researchDate=str(day), origin="Astra · 沪深日频策略",
+                   strategyCapital=True, fillRaw=fill)
     if programs is not None:
         request["programs"] = [p.model_dump(mode="json") for p in programs]
-    return jobs.submit(request, "cross-section:initial")
+    return jobs.submit(request, "cross-section:full:" + str(day))
+
+
+def enqueue_revision(jobs, source, *, fill=False):
+    with jobs.lab.db() as db:
+        record = db.execute("""SELECT request FROM paper_job
+            WHERE id=? AND state='DONE' AND json_extract(request,'$.crossSection')=1""", (source,)).fetchone()
+    if not record:
+        raise ValueError("找不到已完成的原日频策略研究")
+    old = json.loads(record["request"])
+    families = {"QUALITY", "LOW_RISK", "DISCLOSURE"}
+    programs = [p for p in old["programs"] if p["family"] in families]
+    if {p["family"] for p in programs} != families:
+        raise ValueError("原研究未包含质量、低波动和财报披露代码")
+    request = dict(crossSection=True, researchDate=old["researchDate"], origin="Astra · 本金扩展及财报修正",
+                   strategyCapital=True, sourceJob=source, programs=programs, fillRaw=fill)
+    return jobs.submit(request, f"cross-section:capital:{source}")
 
 
 def observed_window(root, cutoff):
@@ -37,7 +57,9 @@ def run(jobs, job, request, invoke, program_type):
         with jobs.lab.db() as db:
             db.execute("UPDATE paper_job SET request=? WHERE id=?", (encoded(request), job))
     else:
-        programs = CrossBatch.model_validate(dict(programs=request["programs"])).programs
+        programs = [CrossProgram.model_validate(p) for p in request["programs"]] if request.get("sourceJob") else (
+            CrossBatch.model_validate(dict(programs=request["programs"])).programs
+        )
     with jobs.lab.db() as db:
         saved = db.execute("SELECT result FROM paper_walk_result WHERE job=?", (job,)).fetchone()
     result = json.loads(saved[0]) if saved else dict(asOf=day, studies={})
@@ -47,16 +69,43 @@ def run(jobs, job, request, invoke, program_type):
         panel = CrossPanel(jobs.lab.path.parent, jobs.lab.index_store, min(str(p.start) for p in programs), day)
     pinned_image = result.get("image") or image_id()
     result["image"] = pinned_image
+    funding = result.get("funding", {})
+    tape = None
+    if request.get("strategyCapital") and panel:
+        if not panel.days:
+            raise ValueError("缺少研究区间的指数收盘和交易日")
+        tape = cross_execution.ArchivedTape(jobs.lab.path.parent, panel.days[0], panel.days[-1])
+        if not funding:
+            jobs.update(job, "DATA", "根据目标权重与整手预算确定虚拟研究本金")
+            funding = choose_funding(invoke, funding_inputs(panel, programs, tape, pinned_image))
+            result["funding"] = funding
+            with jobs.lab.db() as db:
+                save(db, job, result)
     for candidate in programs:
         if candidate.family in result["studies"]:
             continue
         jobs.update(job, "DEVELOPMENT", "运行日频开发段与时间留出检验 · " + candidate.name)
         row = {k: v for k, v in candidate.model_dump(mode="json").items() if k != "code"}
         row["source"] = BRIEFS[candidate.family][0]
+        terms = funding.get(candidate.family)
         try:
             with PythonStrategy(candidate.code, pinned_image) as runtime:
-                development, holdout = cross_screen.evaluate(panel, candidate, runtime)
+                development, holdout = cross_screen.evaluate(panel, candidate, runtime, terms["amount"]) if terms else (
+                    cross_screen.evaluate(panel, candidate, runtime)
+                )
             row.update(development=development, holdout=holdout)
+            if terms:
+                row["funding"] = terms
+                jobs.update(job, "VALIDATING", "按已选本金回放次日真实开盘撮合 · " + candidate.name)
+                required = cross_execution.needs(development)
+                for code, days in cross_execution.needs(holdout).items():
+                    required[code] = sorted(set(required.get(code, [])) | set(days))
+                tape.warm(required, request.get("fillRaw", False))
+                row["execution"] = {
+                    phase: cross_execution.replay(panel, row[phase], tape, terms["amount"])
+                    for phase in ("development", "holdout")
+                }
+                row["execution"]["dataErrors"] = {c: tape.errors[c] for c in required.keys() & tape.errors.keys()}
         except (ValueError, OSError, BrokenPipeError) as exc:
             jobs.update(job, "DEBUG", f"{candidate.name} · {str(exc)[:300]}")
             row["error"] = str(exc)[:400]
@@ -74,12 +123,38 @@ def run(jobs, job, request, invoke, program_type):
             if not review:
                 continue
             row["review"] = review.reason
-            if review.observe and row["holdout"]["distinctDecisions"] and row["holdout"]["sessionsWithTargets"]:
+            requested = request.get("sourceJob") and candidate.family in ("QUALITY", "LOW_RISK")
+            if requested or (review.observe and row["holdout"]["distinctDecisions"] and row["holdout"]["sessionsWithTargets"]
+                             and (not row.get("funding") or row.get("execution", {}).get("holdout", {}).get("strategy", {}).get("fills"))):
                 row["versions"] = publish(jobs, db, job, candidate, pinned_image, row, program_type)
         save(db, job, result)
         count = sum(bool(row["versions"]) for row in result["studies"].values())
         db.execute("""UPDATE paper_job SET state='DONE',log=json_insert(log,'$[#]',?) WHERE id=?""",
-                   (f"五套策略完成研究，{count} 套进入双本金前向观察", job))
+                   (f"{len(programs)} 套策略完成研究，{count} 套进入独立前向观察", job))
+
+
+def funding_inputs(panel, programs, tape, image):
+    evidence = {}
+    for program in programs:
+        available = [d for d in panel.days if d >= str(program.start)]
+        dev = available[:-program.holdoutDays]
+        day = next((d for d in reversed(dev) if panel.members.get(d)), None)
+        weights = {}
+        rows = panel.rows(day) if day else {}
+        if rows:
+            with PythonStrategy(program.code, image) as runtime:
+                weights = runtime.decide_cross_section(rows, day, capital=DEFAULT_CAPITAL) or {}
+        tape.warm({code: [day] for code in weights})
+        raw = tape.closes(day, weights)
+        minimums = sorted(cross_live.one_lot_cost(c, raw[c].close) / w for c, w in weights.items() if c in raw)
+        evidence[program.family] = dict(
+            name=program.name, cadence=program.cadence, signalDay=day, defaultCapital=DEFAULT_CAPITAL,
+            targets=len(weights), priced=len(minimums), defaultAffordable=sum(x <= DEFAULT_CAPITAL for x in minimums),
+            minimumCapitalForAllObserved=round(max(minimums)) if minimums else None,
+            medianOneLotCapital=round(minimums[len(minimums)//2]) if minimums else None,
+            minimumCapitalFor90Percent=round(minimums[(len(minimums)*9-1)//10]) if minimums else None,
+        )
+    return evidence
 
 
 def save(db, job, result):
@@ -124,13 +199,23 @@ def publish(jobs, db, job, candidate, image, evidence, program_type):
     # The hash identifies the pinned programme and research result. Prospective inputs are dated separately.
     digest = hashlib.sha256(encoded([candidate.model_dump(mode="json"), evidence]).encode()).hexdigest()
     ids = []
-    for capital in daily_python.CAPITALS:
-        rule = program_type(name=candidate.name[:87] + f" · {capital // 10000}万", code=candidate.code,
+    terms = evidence.get("funding")
+    capitals = (terms["amount"],) if terms else daily_python.LEGACY_CAPITALS
+    for capital in capitals:
+        rule = program_type(name=(candidate.name + " · " + capital_title(capital))[:100], code=candidate.code,
                             hypothesis=candidate.hypothesis, factor=candidate.adaptation)
         request = dict(pool="COHORT", source="沪深每日估值证券名单", codes=[], capital=capital,
-                       origin="Astra · 日频策略研究", autoStart=False, crossCadence=candidate.cadence)
+                       origin="Astra · 日频策略研究", autoStart=False, crossCadence=candidate.cadence,
+                       strategyCapital=bool(terms))
         metadata = {k: v for k, v in evidence.items() if k != "versions"}
         summary = dict(engine="DAILY_CROSS_SECTION_SCREEN_V1", crossResearch=metadata, curve=[])
+        executable = evidence.get("execution", {}).get("holdout")
+        if executable:
+            summary.update(engine="DAILY_CROSS_SECTION_EXECUTION_V2", fills=executable["strategy"]["fills"],
+                           fees=executable["strategy"]["fees"], trades=executable["orders"],
+                           curve=[dict(at=day + "T15:00:00+08:00", equity=main * capital, control=control * capital,
+                                       benchmark=executable["indexCurve"][day] * capital)
+                                  for day, main, control in executable["curve"]])
         version = jobs.insert_version(db, f"cross-section:{job}:{candidate.family}:{capital}", request, rule, image, digest, summary)
         jobs.lab.open_account(db, version, jobs.lab.spec(db, version))
         ids.append(dict(id=version, capital=capital))
@@ -153,13 +238,20 @@ def reports(jobs):
                         if "curve" in study[phase] and "dailyVolatility" not in study[phase]:
                             study[phase].update(cross_screen.volatility(study[phase]["curve"]))
                         study[phase].pop("curve", None)
+                        study[phase].pop("decisions", None)
+                        executable = study.get("execution", {}).get(phase)
+                        if executable:
+                            executable.pop("curve", None)
+                            executable.pop("orders", None)
+                            executable.pop("indexCurve", None)
                 versions = []
                 for version in study["versions"]:
                     account = db.execute("SELECT started,lifecycle,status,book FROM paper_account WHERE id=?",
                                          (version["id"],)).fetchone()
                     if account:
                         versions.append(dict(version, started=account["started"], lifecycle=account["lifecycle"],
-                                             status=account["status"], plan=json.loads(account["book"]).get("crossPlan")))
+                                             status=account["status"], plan=json.loads(account["book"]).get("crossPlan"),
+                                             exposure=json.loads(account["book"]).get("crossRealized")))
                 study["forward"] = daily_python.forward_pair(db, versions, jobs.lab.index_store)
                 study["versions"] = versions
             rows.append(dict(id=campaign["id"], state=campaign["state"],
@@ -185,6 +277,8 @@ if __name__ == "__main__":
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--date", type=date.fromisoformat)
     parser.add_argument("--programs", type=Path, help="沿用已经生成并保存的五套 Astra 策略原稿")
+    parser.add_argument("--from-campaign", type=int, help="沿用已有策略代码开展独立本金研究及财报修正")
+    parser.add_argument("--fill-raw", action="store_true", help="为冻结决策补取缺失历史原始行情")
     parser.add_argument("--review-volatility", type=int, metavar="JOB", help="只补评已冻结低波动策略的原定指标")
     args = parser.parse_args()
     now = datetime.now(SHANGHAI)
@@ -196,5 +290,7 @@ if __name__ == "__main__":
     if args.review_volatility:
         from .research import invoke, Program
         print(encoded({"review": recheck_volatility(lab.jobs, args.review_volatility, invoke, Program)}))
+    elif args.from_campaign:
+        print(encoded(enqueue_revision(lab.jobs, args.from_campaign, fill=args.fill_raw)))
     else:
-        print(encoded(enqueue(lab.jobs, args.date or day, programs)))
+        print(encoded(enqueue(lab.jobs, args.date or day, programs, fill=args.fill_raw)))

@@ -112,3 +112,27 @@ def test_iteration_reports_frozen_rules_control_at_the_same_close(tmp_path):
     assert summary["net"] == pytest.approx(.04)
     assert summary["parentNet"] == pytest.approx(.01)
     assert summary["improvement"] == pytest.approx(.03)
+
+
+def test_new_strategy_uses_its_capital_for_research_and_single_forward_book(tmp_path):
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    request = dict(dailyPython=True, strategyCapital=True, researchDate="2026-12-03",
+                   capital=2_300_000, funding={"amount": 2_300_000, "reason": "按组合权重"},
+                   origin="独立实验", pool="COHORT", source="登记研究池", codes=["600000"],
+                   autoStart=False, direction={}, researchSource={}, researchFeedback=[])
+    job = lab.jobs.submit(request)["jobId"]
+    program = Program(name="研究策略", hypothesis="可复核的测试假设", factor="测试因子", code="def decide(ctx): pass")
+    days = ["2026-12-01", "2026-12-02", "2026-12-03"]
+    outcome = dict(curve=[{"at": day + "T15:00:00+08:00", "equity": 2_250_000} for day in days],
+                   fees=12., fills=2, trades=[dict(side="BUY"), dict(side="SELL")], information={})
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("新策略不应附加固定本金的第二次模拟")
+
+    daily_python.archive(lab.jobs, job, request, program, "sha256:" + "a" * 64, "b" * 64, outcome,
+                         {}, days[0], unexpected)
+    [report] = daily_python.reports(lab.jobs)
+    [version] = report["versions"]
+    assert version["capital"] == 2_300_000 and version["lifecycle"] == "RUNNING"
+    with lab.db() as db:
+        assert json.loads(db.execute("SELECT book FROM paper_account").fetchone()[0])["cash"] == 2_300_000

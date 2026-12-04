@@ -1,0 +1,223 @@
+"""Raw, next-open historical execution of frozen cross-sectional decisions."""
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import date, datetime, time
+import json
+from math import isfinite
+import sqlite3
+from statistics import fmean
+from types import SimpleNamespace
+
+from ..forecast.trading_calendar import consecutive_observed_sessions
+from ..research_panel import stock_key
+from . import cross_live, research_rights
+from .alpha_tape import RawTape
+from .cross_screen import volatility
+from .engine import SHANGHAI, new_book
+
+
+class ArchivedTape:
+    """Use recorded unadjusted bars, optionally filling missing research data with BaoStock."""
+    def __init__(self, root, first, last):
+        self.root = root
+        self.first, self.last = first, last
+        self.raw = RawTape(root, first, last)
+        self.data, self.rights, self.errors = {}, {}, {}
+        self.archive = root / "overnight-research.db"
+        self.snapshots = root / "market-data-snapshots.db"
+
+    @staticmethod
+    def read(path):
+        return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15))
+
+    def load(self, code):
+        prices, rights = {}, []
+        symbol = code + (".SH" if code.startswith("6") else ".SZ")
+        if self.archive.is_file():
+            with self.read(self.archive) as db:
+                for table in ("overnight_historical_minute", "overnight_minute"):
+                    for stamp, payload in db.execute(f"""SELECT ended_at,payload FROM {table}
+                       WHERE code=? AND ended_at BETWEEN ? AND ? AND substr(ended_at,12,8) IN ('09:35:00','15:00:00')""",
+                                                      (symbol, self.first, self.last + "Z")):
+                        price = json.loads(payload)
+                        day = prices.setdefault(stamp[:10], {})
+                        if stamp[11:16] == "15:00" and price.get("close", 0.) > 0:
+                            day.setdefault("close", price["close"])
+                        elif stamp[11:16] == "09:35" and valid_open(price):
+                            day.setdefault("first", price)
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='overnight_action_verification'").fetchone():
+                    for payload, in db.execute("""SELECT payload FROM overnight_action_verification
+                            WHERE code=? ORDER BY received_at DESC""", (symbol,)):
+                        row = json.loads(payload)
+                        if row.get("status") == "COVERED":
+                            rights.append((row["fromDate"], row["throughDate"], None, set(row["exDates"])))
+        if self.snapshots.is_file():
+            with self.read(self.snapshots) as db:
+                for scope, payload in db.execute("""SELECT request_scope,payload_json FROM market_data_scoped_snapshot
+                    WHERE capability='CORPORATE_ACTIONS' AND symbol_key=? ORDER BY updated_at DESC""", (stock_key(code),)):
+                    bounds = scope.split("|")
+                    entry = json.loads(payload)
+                    if len(bounds) == 2 and entry.get("quality_status") in ("FRESH_PRIMARY", "FRESH_FALLBACK") and entry.get("data"):
+                        items = entry["data"]["items"]
+                        rights.insert(0, (*bounds, items, set()))
+        for path in sorted(self.raw.directory.glob(code + "-????-??-??-????-??-??.json")):
+            if path.name[7:17] > self.last or path.name[18:28] < self.first:
+                continue
+            for date_key, bar in json.loads(path.read_bytes()).items():
+                if self.first <= date_key <= self.last:
+                    row = prices.setdefault(date_key, {})
+                    for key, value in bar.items():
+                        row.setdefault(key, value)
+        return prices, rights
+
+    def warm(self, required, fill=False):
+        for code in sorted(required.keys() - self.data.keys()):
+            self.data[code], self.rights[code] = self.load(code)
+        if not fill:
+            return
+        missing = [code for code, days in required.items()
+                   if any("first" not in self.data[code].get(d, {}) or "close" not in self.data[code].get(d, {})
+                          for d in days)]
+        if not missing:
+            return
+
+        def fetch(code):
+            days = required[code]
+            # Request only the holding/evaluation span of this instrument.
+            tape = RawTape(self.root, min(days), max(days))
+            try:
+                return code, tape.load(code), tape.errors.get(code)
+            except (OSError, ValueError, RuntimeError) as exc:
+                return code, {}, type(exc).__name__
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for code, days, error in pool.map(fetch, sorted(missing)):
+                if error:
+                    self.errors[code] = error
+                for d, row in days.items():
+                    self.data[code].setdefault(d, {}).update(row)
+
+    def closes(self, day, codes):
+        result = {}
+        for c in codes:
+            value = self.data.get(c, {}).get(day, {}).get("close")
+            if isinstance(value, (int, float)) and isfinite(value) and value > 0:
+                result[c] = SimpleNamespace(close=value)
+        return result
+
+    def openings(self, day, codes):
+        out = {}
+        for c in codes:
+            row = self.data.get(c, {}).get(day, {}).get("first")
+            if row and valid_open(row):
+                out[c] = SimpleNamespace(**{k: row[k] for k in ("open", "high", "low", "close", "volume")})
+        return out
+
+    def actions(self, code, day):
+        for first, last, items, ex_dates in self.rights.get(code, ()):
+            if first <= day <= last:
+                if items is not None:
+                    return [item for item in items if item["ex_date"] == day]
+                if day not in ex_dates:
+                    return []
+        return None
+
+
+def valid_open(row):
+    fields = (row.get("low"), row.get("open"), row.get("close"), row.get("high"), row.get("volume"))
+    if not all(isinstance(x, (int, float)) and isfinite(x) for x in fields):
+        return False
+    low, opening, close, high, volume = fields
+    return 0 < low <= min(opening, close) <= max(opening, close) <= high and volume > 0
+
+
+def needs(sample):
+    days = [p[0] for p in sample["curve"]]
+    active = {}
+    for day, pair in sample["decisions"].items():
+        for weights in pair:
+            for code in weights or {}:
+                active.setdefault(code, day)
+    # Positions can persist if a sale or valuation is unavailable.
+    return {code: [day for day in days if day >= start] for code, start in active.items()}
+
+
+def losses(book, day, tape):
+    research_rights.capture(book, day)
+    for claim in book["entitlements"].values():
+        if claim["day"] != day:
+            continue
+        events = tape.actions(claim["code"], day)
+        if events is not None and all(e.get("termsKnown", True) for e in events):
+            claim.update(verified=True, events=events)
+    research_rights.apply(book, day)
+
+
+def replay(panel, sample, tape, capital):
+    days = [p[0] for p in sample["curve"]]
+    books = [new_book(capital), new_book(capital)]
+    diagnostics = [Counter(), Counter()]
+    deviations = [[], []]
+    events = [[], []]
+    curve = []
+    plan_day = None
+    for day in days:
+        today = date.fromisoformat(day)
+        opening = datetime.combine(today, time(9, 35), SHANGHAI)
+        close_at = datetime.combine(today, time(15), SHANGHAI)
+        for i, book in enumerate(books):
+            losses(book, day, tape)
+            if plan_day == day:
+                codes = {order["code"] for order in book["pending"]}
+                raw = tape.openings(day, codes | book["positions"].keys())
+                diagnostics[i]["openingQuotes"] += len(codes & raw.keys())
+                diagnostics[i]["requestedOrders"] += len(book["pending"])
+                point = cross_live.match_open(book, raw, opening, opening, capital)
+                for e in point["events"]:
+                    events[i].append(dict(e, at=point["at"]))
+                    if e["action"] != "成交":
+                        diagnostics[i][e["reason"]] += 1
+            closing = cross_live.settle(book, tape.closes(day, book["positions"]), close_at, capital, panel.index[day])
+            diagnostics[i]["heldMarks"] += len(book["positions"])
+            diagnostics[i]["staleMarks"] += len(closing["stale"])
+            diagnostics[i]["unresolvedActionDays"] += sum(not claim["verified"] for claim in book["entitlements"].values()
+                                                         if claim["day"] == day)
+            if plan_day == day and "crossTargets" in book and not closing["stale"]:
+                deviations[i].append(cross_live.target_deviation(book))
+        curve.append([day, *(b["equity"] / capital for b in books)])
+        plan_day = None
+        decisions = sample["decisions"].get(day)
+        if not decisions or day == days[-1]:
+            continue
+        next_day = date.fromisoformat(days[len(curve)])
+        if not consecutive_observed_sessions(today, next_day):
+            continue
+        plan_day = str(next_day)
+        for i, (book, weights) in enumerate(zip(books, decisions)):
+            if weights is None:
+                continue
+            codes = weights.keys() | book["positions"].keys()
+            cross_live.plan_weights(book, tape.closes(day, codes), day, next_day, weights, capital,
+                                    close_at, close_at, track=True)
+            for key in ("targets", "belowLot", "missingRaw"):
+                diagnostics[i][key] += book["crossPlan"][key]
+    result = [metrics(book, counts, drift, capital) for book, counts, drift in zip(books, diagnostics, deviations)]
+    return dict(start=days[0], end=days[-1], days=len(days), capital=capital, strategy=result[0], control=result[1],
+                benchmark=panel.index[days[-1]] / panel.index[days[0]] - 1, curve=curve, orders=events[0],
+                indexCurve={day: panel.index[day] / panel.index[days[0]] for day in days},
+                **volatility(curve))
+
+
+def metrics(book, counts, drift, capital):
+    return dict(net=book["equity"] / capital - 1,
+                fees=book["fees"], fills=book["fills"], holdings=len(book["positions"]),
+                observedOpening=counts["openingQuotes"], requested=counts["requestedOrders"],
+                staleMarks=counts["staleMarks"], heldMarks=counts["heldMarks"],
+                unresolvedActionDays=counts["unresolvedActionDays"],
+                belowLot=counts["belowLot"], missingRaw=counts["missingRaw"], targets=counts["targets"],
+                meanDeviation=fmean(d["deviation"] for d in drift) if drift else None,
+                averageTargetHeld=fmean(d["targetHeld"] for d in drift) if drift else None,
+                rejected={k:v for k,v in counts.items() if k not in (
+                    "openingQuotes", "requestedOrders", "staleMarks", "heldMarks", "unresolvedActionDays",
+                    "belowLot", "missingRaw", "targets")})

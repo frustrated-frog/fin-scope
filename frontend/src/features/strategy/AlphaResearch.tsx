@@ -74,6 +74,7 @@ type PythonResearch = {
   direction?: { mechanism: string; hypothesis: string; falsifier: string; comparison: string; baseVersion?: number };
   source?: { title: string; url?: string };
   enrollment?: string;
+  funding?: { amount: number; reason: string };
   versions: { id: number; capital: number; started?: string; lifecycle?: string }[];
   forward?: { id: number; day: string; days: number; net: number; excess: number | null }[];
   pair: { capital: number; net: number | null; excess: number | null; improvement?: number | null; drawdown: number; fees: number; fills: number; closes: number }[];
@@ -217,7 +218,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
         <>
           <CrossSectionResearch campaigns={data?.crossResearch ?? []} onAccount={onPaperAccount} />
           <article className="rw-panel" aria-label="Astra 完整策略研究">
-            <header><strong>Astra 完整策略研究</strong><span>同策略 · 双本金 · 历史留出段</span></header>
+            <header><strong>Astra 完整策略研究</strong><span>虚拟本金 · 历史留出段</span></header>
             {!data?.pythonResearch?.length && <p>等待首个完整 Python 研究任务。</p>}
             {data?.pythonResearch?.map((research, index) => <details key={research.id} open={index === 0 || undefined}>
               <summary>{research.day} · {research.direction?.hypothesis ?? '正在形成研究假设'}</summary>
@@ -225,6 +226,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
               {research.direction && <p>{research.direction.mechanism} · 证伪条件 {research.direction.falsifier} · 对照 {research.direction.comparison}
                 {!!research.direction.baseVersion && <> · 从 #{research.direction.baseVersion} 独立迭代</>}</p>}
               {research.source?.url && <a href={research.source.url} target="_blank" rel="noreferrer">{research.source.title}</a>}
+              {research.funding && <p>研究本金 {cash(research.funding.amount)} 元 · {research.funding.reason}</p>}
               {research.enrollment && <p>{research.enrollment}。</p>}
               {!!research.forward?.length && <div aria-label="共同收盘的前向结果">
                 {research.forward.map(row => <p key={row.id}>前向 #{row.id} · 截至 {row.day} · {row.days} 个共同收盘日 ·

@@ -57,20 +57,21 @@ class Screen:
             self.legs.pop(code, None)
 
 
-def evaluate(panel, program, runtime):
+def evaluate(panel, program, runtime, capital=None):
     days = [d for d in panel.days if d >= str(program.start)]
     if len(days) < program.holdoutDays + 12:
         raise ValueError("档案日频样本无法覆盖所选开发段与留出段")
     split = len(days) - program.holdoutDays
-    return [sample(panel, part, program, runtime) for part in (days[:split], days[split:])]
+    return [sample(panel, part, program, runtime, capital) for part in (days[:split], days[split:])]
 
 
-def sample(panel, days, program, runtime):
+def sample(panel, days, program, runtime, capital=None):
     arms = Screen(), Screen()
     prior = None
     curve, sizes = [], []
     distinct = 0
     sessions_with_targets = 0
+    decisions = {}
     for day in days:
         curve.append([day, *(arm.mark(panel.close, day) for arm in arms)])
         key = period(day, program.cadence)
@@ -82,7 +83,10 @@ def sample(panel, days, program, runtime):
         prior = key
         sizes.append(len(rows))
         for control, arm in enumerate(arms):
-            arm.pending = runtime.decide_cross_section(rows, day, control=bool(control))
+            arm.pending = runtime.decide_cross_section(rows, day, control=bool(control),
+                                                       **({"capital": capital} if capital is not None else {}))
+        if capital is not None:
+            decisions[day] = [arm.pending for arm in arms]
         if day != days[-1]:
             distinct += arms[0].pending != arms[1].pending
             sessions_with_targets += bool(arms[0].pending)
@@ -95,7 +99,7 @@ def sample(panel, days, program, runtime):
     return dict(start=days[0], end=days[-1], days=len(days), net=main.nav-1, baseline=control.nav-1, benchmark=index,
                 maximumDrawdown=drawdown, carriedMarks=main.carried, turnover=main.turnover, estimatedCosts=main.fees,
                 evaluatedSlices=len(sizes), maxStocks=max(sizes, default=0), distinctDecisions=distinct,
-                sessionsWithTargets=sessions_with_targets, curve=curve, **volatility(curve))
+                sessionsWithTargets=sessions_with_targets, curve=curve, decisions=decisions, **volatility(curve))
 
 
 def volatility(curve):
