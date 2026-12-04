@@ -30,12 +30,13 @@ type DailyStudy = {
     exposure?: { targetHeld: number; targetCount: number; deviation: number; stale: number };
     plan?: { day: string; orders: number; targets: number; belowLot: number; missingRaw: number; belowLotWeight?: number } }[];
   error?: string;
+  notice?: string;
   review?: string;
   supplementalReview?: string;
 };
 
 type ExecutionLeg = {
-  net: number;
+  net: number | null;
   fees: number;
   fills: number;
   observedOpening: number;
@@ -52,6 +53,7 @@ export type CrossCampaign = {
   id: number;
   day: string;
   message: string;
+  sourceJob?: number | null;
   studies: DailyStudy[];
 };
 
@@ -67,7 +69,7 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
   return <article className="rw-panel" aria-label="沪深日频策略研究">
     <header><strong>沪深日频策略研究</strong><span>每日证券名单 · 论文方法与本地对照</span></header>
     {campaigns.map(batch => <section key={batch.id}>
-      <p>{batch.day} · 研究 #{batch.id} · {batch.message}</p>
+      <p>{batch.day} · 研究 #{batch.id}{batch.sourceJob && ` · 沿用研究 #${batch.sourceJob} 源码`} · {batch.message}</p>
       {batch.studies.map(study => <details key={study.family}>
         <summary>{study.name} · {study.versions.length ? '前向研究' : '探索中'}</summary>
         <p>{study.hypothesis}。证伪条件 {study.falsifier}</p>
@@ -75,6 +77,7 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
         <p>{study.adaptation}。对照 {study.controlDescription}</p>
         {study.funding && <p>虚拟研究本金 {study.funding.amount.toLocaleString('zh-CN')} 元 · {study.funding.reason}</p>}
         {study.error && <p>{study.error}</p>}
+        {study.notice && <p>{study.notice}</p>}
         {study.review && <p>留出评议 · {study.review}</p>}
         {study.supplementalReview && <p>补充评议 · {study.supplementalReview}</p>}
         {study.holdout && <>
@@ -101,7 +104,8 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
               .flatMap(([label, sample]) => sample ? (['strategy', 'control'] as const).map(side => {
                 const row = sample[side];
                 return <tr key={label + side}>
-                  <th>{label} · {side === 'strategy' ? '策略' : '对照'}</th><td>{percent(row.net)}</td><td>{row.fills}</td>
+                  <th>{label} · {side === 'strategy' ? '策略' : '对照'}</th>
+                  <td>{row.net == null ? '缺可用行情' : percent(row.net)}</td><td>{row.fills}</td>
                   <td>{row.fees.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</td>
                   <td>{row.observedOpening}/{row.requested}</td><td>{row.staleMarks}</td>
                   <td>{row.unresolvedActionDays}</td>

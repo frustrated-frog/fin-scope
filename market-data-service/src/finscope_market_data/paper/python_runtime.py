@@ -285,6 +285,10 @@ class PythonStrategy:
         self.send(request)
         deadline = time.monotonic() + 10
         raw = bytearray()
+        if request.get("_crossSection") and request.get("capital") is not None:
+            response_limit = 1_048_576
+        else:
+            response_limit = DAILY_RESPONSE_BYTES if self.sdk_version == 5 else 65536
         with selectors.DefaultSelector() as selector:
             selector.register(self.process.stdout, selectors.EVENT_READ)
             while not raw.endswith(b"\n"):
@@ -293,7 +297,6 @@ class PythonStrategy:
                 ):
                     raise ValueError("策略计算超时")
                 chunk = os.read(self.process.stdout.fileno(), 8192)
-                response_limit = DAILY_RESPONSE_BYTES if self.sdk_version == 5 else 65536
                 if not chunk or len(raw) + len(chunk) > response_limit:
                     raise ValueError("策略退出或输出过大")
                 raw.extend(chunk)
@@ -306,11 +309,11 @@ class PythonStrategy:
         reply = self.exchange(dict(_crossSection=True, day=day, rows=rows, control=control, capital=capital))
         weights = reply["result"]
         if weights is not None and (
-            not isinstance(weights, dict) or len(weights) > 40 or not weights.keys() <= rows.keys()
+            not isinstance(weights, dict) or (capital is None and len(weights) > 40) or not weights.keys() <= rows.keys()
             or any(type(w) not in (int, float) or not 0 < w <= 1 for w in weights.values())
             or sum(weights.values()) > 1.00000001
         ):
-            raise ValueError("日频权重须为已知证券的正数，最多 40 只，合计不超过 100%")
+            raise ValueError("日频权重须为本次可见证券的正数，合计不超过 100%，并满足对应版本的持仓协议")
         return weights
 
     def read_factors(self, reply, histories):

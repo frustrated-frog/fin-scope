@@ -76,15 +76,17 @@ class ArchivedTape:
             self.data[code], self.rights[code] = self.load(code)
         if not fill:
             return
-        missing = [code for code, days in required.items()
-                   if any("first" not in self.data[code].get(d, {}) or "close" not in self.data[code].get(d, {})
-                          for d in days)]
+        missing = {
+            code: [d for d in days if not {"first", "close"} <= self.data[code].get(d, {}).keys()]
+            for code, days in required.items()
+        }
+        missing = {code: days for code, days in missing.items() if days}
         if not missing:
             return
 
         def fetch(code):
-            days = required[code]
-            # Request only the holding/evaluation span of this instrument.
+            days = missing[code]
+            # Request only the still-uncovered portion of this instrument's evaluation span.
             tape = RawTape(self.root, min(days), max(days))
             try:
                 return code, tape.load(code), tape.errors.get(code)
@@ -96,7 +98,9 @@ class ArchivedTape:
                 if error:
                     self.errors[code] = error
                 for d, row in days.items():
-                    self.data[code].setdefault(d, {}).update(row)
+                    known = self.data[code].setdefault(d, {})
+                    for field, value in row.items():
+                        known.setdefault(field, value)
 
     def closes(self, day, codes):
         result = {}
@@ -183,7 +187,7 @@ def replay(panel, sample, tape, capital):
             diagnostics[i]["staleMarks"] += len(closing["stale"])
             diagnostics[i]["unresolvedActionDays"] += sum(not claim["verified"] for claim in book["entitlements"].values()
                                                          if claim["day"] == day)
-            if plan_day == day and "crossTargets" in book and not closing["stale"]:
+            if book.get("crossPlan", {}).get("day") == day and not closing["stale"]:
                 deviations[i].append(cross_live.target_deviation(book))
         curve.append([day, *(b["equity"] / capital for b in books)])
         plan_day = None
@@ -203,14 +207,20 @@ def replay(panel, sample, tape, capital):
             for key in ("targets", "belowLot", "missingRaw"):
                 diagnostics[i][key] += book["crossPlan"][key]
     result = [metrics(book, counts, drift, capital) for book, counts, drift in zip(books, diagnostics, deviations)]
+    variation = volatility(curve)
+    for row, key in zip(result, ("dailyVolatility", "baselineDailyVolatility")):
+        if row["net"] is None:
+            variation[key] = None
     return dict(start=days[0], end=days[-1], days=len(days), capital=capital, strategy=result[0], control=result[1],
                 benchmark=panel.index[days[-1]] / panel.index[days[0]] - 1, curve=curve, orders=events[0],
                 indexCurve={day: panel.index[day] / panel.index[days[0]] for day in days},
-                **volatility(curve))
+                **variation)
 
 
 def metrics(book, counts, drift, capital):
-    return dict(net=book["equity"] / capital - 1,
+    unseen = (counts["requestedOrders"] and not counts["openingQuotes"]
+              or counts["targets"] and counts["targets"] == counts["missingRaw"])
+    return dict(net=None if unseen and not book["fills"] else book["equity"] / capital - 1,
                 fees=book["fees"], fills=book["fills"], holdings=len(book["positions"]),
                 observedOpening=counts["openingQuotes"], requested=counts["requestedOrders"],
                 staleMarks=counts["staleMarks"], heldMarks=counts["heldMarks"],

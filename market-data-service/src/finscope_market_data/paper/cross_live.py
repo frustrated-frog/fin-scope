@@ -122,6 +122,10 @@ def validation_additions(root, day):
 
 
 def settle(book, raw, end, capital, index):
+    if "crossTargets" in book:
+        day = str(end.date())
+        research_rights.capture(book, day)
+        research_rights.apply(book, day)
     stale = []
     for code, position in book["positions"].items():
         if code in raw:

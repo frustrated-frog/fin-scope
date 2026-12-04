@@ -88,6 +88,8 @@ def run(jobs, job, request, invoke, program_type):
         row = {k: v for k, v in candidate.model_dump(mode="json").items() if k != "code"}
         row["source"] = BRIEFS[candidate.family][0]
         terms = funding.get(candidate.family)
+        if terms:
+            row["funding"] = terms
         try:
             with PythonStrategy(candidate.code, pinned_image) as runtime:
                 development, holdout = cross_screen.evaluate(panel, candidate, runtime, terms["amount"]) if terms else (
@@ -95,7 +97,6 @@ def run(jobs, job, request, invoke, program_type):
                 )
             row.update(development=development, holdout=holdout)
             if terms:
-                row["funding"] = terms
                 jobs.update(job, "VALIDATING", "按已选本金回放次日真实开盘撮合 · " + candidate.name)
                 required = cross_execution.needs(development)
                 for code, days in cross_execution.needs(holdout).items():
@@ -231,8 +232,11 @@ def reports(jobs):
         rows = []
         for campaign in campaigns:
             data = json.loads(campaign["result"] or "{}")
+            request = json.loads(campaign["request"])
             studies = list(data.get("studies", {}).values())
             for study in studies:
+                if study["family"] == "DISCLOSURE" and not request.get("strategyCapital"):
+                    study["notice"] = "已归档的旧利润增速口径。修正结果见独立复核任务。"
                 for phase in ("development", "holdout"):
                     if phase in study:
                         if "curve" in study[phase] and "dailyVolatility" not in study[phase]:
@@ -255,7 +259,7 @@ def reports(jobs):
                 study["forward"] = daily_python.forward_pair(db, versions, jobs.lab.index_store)
                 study["versions"] = versions
             rows.append(dict(id=campaign["id"], state=campaign["state"],
-                             day=json.loads(campaign["request"])["researchDate"], studies=studies,
+                             day=request["researchDate"], sourceJob=request.get("sourceJob"), studies=studies,
                              message=(json.loads(campaign["log"]) or ["等待日频研究"])[-1]))
     return rows
 

@@ -172,6 +172,7 @@ def prepare(jobs, request, invoke):
     if not available:
         raise ValueError("没有在开发期已登记且有足够历史跨度的候选股票池")
     with jobs.lab.db() as db:
+        jobs.schema(db)
         findings = feedback(db, cutoff)
         prior = [json.loads(row[0]) for row in db.execute("""
             SELECT json_extract(request,'$.direction') FROM paper_job

@@ -136,3 +136,23 @@ def test_new_strategy_uses_its_capital_for_research_and_single_forward_book(tmp_
     assert version["capital"] == 2_300_000 and version["lifecycle"] == "RUNNING"
     with lab.db() as db:
         assert json.loads(db.execute("SELECT book FROM paper_account").fetchone()[0])["cash"] == 2_300_000
+
+
+def test_direction_freezes_model_selected_capital_before_research(tmp_path, monkeypatch):
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    day = NOW.date().isoformat()
+    monkeypatch.setattr(daily_python, "pools", lambda *_: {"COHORT": {
+        "codes": ["600000"], "start": "2026-09-01", "knownAt": "2026-09-01",
+    }})
+    monkeypatch.setattr(daily_python, "discover_public", lambda *_: [])
+
+    def invoke(schema, _):
+        return schema(mechanism="行为偏差", sourceId="qlib", pool="COHORT",
+                      hypothesis="研究价格调整后的独立回归信号", falsifier="如对照持续领先则否定",
+                      comparison="对照同池等权方案", baseVersion=0,
+                      funding={"capital": 1_350_000, "reason": "按整手权重预算"})
+
+    request = dict(researchDate=day, researchCutoff=day + "T15:00:00+08:00",
+                   strategyCapital=True, capital=1_000_000)
+    draft = daily_python.prepare(lab.jobs, request, invoke)
+    assert draft["capital"] == draft["funding"]["amount"] == 1_350_000

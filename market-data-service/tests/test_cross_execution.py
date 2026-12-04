@@ -29,6 +29,17 @@ def test_replay_executes_only_from_next_raw_open_and_reconciles_lot_fees():
     assert sell["side"] == "SELL" and sell["fee"] > 5
     assert sell["at"].startswith(days[2] + "T09:35")
     assert row["strategy"]["net"] < 0
-    assert row["control"]["net"] == pytest.approx(0)
+    assert row["control"]["net"] is None
     assert row["control"]["requested"] == 1 and row["control"]["observedOpening"] == 0
     assert row["strategy"]["averageTargetHeld"] == pytest.approx(.5)
+
+
+def test_replay_separates_missing_prices_from_observed_cash():
+    days = ["2026-12-01", "2026-12-02"]
+    panel = SimpleNamespace(index=dict.fromkeys(days, 100.))
+    sample = dict(curve=[[day, 1., 1.] for day in days], decisions={days[0]: [{"600000": .5}, {}]})
+    tape = SimpleNamespace(closes=lambda *_: {}, openings=lambda *_: {}, actions=lambda *_: None)
+    result = replay(panel, sample, tape, 10000)
+    assert result["strategy"]["net"] is None
+    assert result["strategy"]["missingRaw"] == 1
+    assert result["control"]["net"] == 0

@@ -32,7 +32,8 @@ On the exact same eligible sample, sizing and cadence, the control removes only 
 Callers run the code on each completed close selected by cadence: DAILY, WEEKLY (first observed session of ISO week),
 or MONTHLY (first observed session of month). Research assigns weights after the following day's close and tests later
 close-to-close returns. Forward execution creates orders from the close, trades the next morning, and applies actual lots/fees.
-Use up to 40 positions, stable ticker tie-breaks, handle sparse and missing fields. An empty dict means cash.
+Select holding count based on the hypothesis and available research capital. Use stable ticker tie-breaks and handle sparse fields.
+An empty dict means cash. For a custom schedule request DAILY and return None on non-decision dates.
 Fields: return_1, momentum_5, relative_momentum_20 (raw twenty-session stock return), momentum_60, volatility_20,
 drawdown_60, amount_ratio_20, avg_amount_20, cap, pe, pb, roe, revenue (revenue growth), industry,
 earnings_yoy (the disclosed net-profit growth rate as a decimal; null if unavailable),
