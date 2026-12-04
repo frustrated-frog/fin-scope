@@ -118,7 +118,7 @@ def review_batch(invoke, studies):
          **{phase: {k: v for k, v in row[phase].items() if k not in ("curve", "decisions")}
             for phase in ("development", "holdout")},
          "execution": {k: v for k, v in (row.get("execution", {}).get("holdout") or {}).items()
-                       if k not in ("curve", "orders", "indexCurve")}}
+                       if k not in ("curve", "orders", "controlOrders", "indexCurve")}}
         for row in studies.values() if "holdout" in row
     ]
     if not evidence:

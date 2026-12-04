@@ -4,6 +4,7 @@ import hashlib
 import json
 import sqlite3
 from datetime import date
+from statistics import median
 
 from ..research_archive import DB_NAME
 from . import cross_execution, cross_live, cross_screen, daily_python
@@ -102,10 +103,20 @@ def run(jobs, job, request, invoke, program_type):
                 for code, days in cross_execution.needs(holdout).items():
                     required[code] = sorted(set(required.get(code, [])) | set(days))
                 tape.warm(required, request.get("fillRaw", False))
+                signals = set(development["decisions"]) | set(holdout["decisions"])
+                completed_closes = tape.warm_closes(required, signals) if request.get("fillRaw") else 0
                 row["execution"] = {
                     phase: cross_execution.replay(panel, row[phase], tape, terms["amount"])
                     for phase in ("development", "holdout")
                 }
+                missing = cross_execution.missing_openings(row["execution"].values())
+                if request.get("fillRaw") and missing:
+                    tape.warm(missing, fill=True)
+                    row["execution"] = {
+                        phase: cross_execution.replay(panel, row[phase], tape, terms["amount"])
+                        for phase in ("development", "holdout")
+                    }
+                row["execution"]["officialClosesAdded"] = completed_closes
                 row["execution"]["dataErrors"] = {c: tape.errors[c] for c in required.keys() & tape.errors.keys()}
         except (ValueError, OSError, BrokenPipeError) as exc:
             jobs.update(job, "DEBUG", f"{candidate.name} · {str(exc)[:300]}")
@@ -152,7 +163,7 @@ def funding_inputs(panel, programs, tape, image):
             name=program.name, cadence=program.cadence, signalDay=day, defaultCapital=DEFAULT_CAPITAL,
             targets=len(weights), priced=len(minimums), defaultAffordable=sum(x <= DEFAULT_CAPITAL for x in minimums),
             minimumCapitalForAllObserved=round(max(minimums)) if minimums else None,
-            medianOneLotCapital=round(minimums[len(minimums)//2]) if minimums else None,
+            medianOneLotCapital=round(median(minimums)) if minimums else None,
             minimumCapitalFor90Percent=round(minimums[(len(minimums)*9-1)//10]) if minimums else None,
         )
     return evidence
@@ -247,6 +258,7 @@ def reports(jobs):
                         if executable:
                             executable.pop("curve", None)
                             executable.pop("orders", None)
+                            executable.pop("controlOrders", None)
                             executable.pop("indexCurve", None)
                 versions = []
                 for version in study["versions"]:

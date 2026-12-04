@@ -10,6 +10,8 @@ from statistics import fmean
 from types import SimpleNamespace
 
 from ..forecast.trading_calendar import consecutive_observed_sessions
+from ..providers.base import ProviderError
+from ..providers.tdx_package import TdxDailyPackageService
 from ..research_panel import stock_key
 from . import cross_live, research_rights
 from .alpha_tape import RawTape
@@ -93,14 +95,23 @@ class ArchivedTape:
             except (OSError, ValueError, RuntimeError) as exc:
                 return code, {}, type(exc).__name__
 
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            for code, days, error in pool.map(fetch, sorted(missing)):
+        def collect(result):
+            for code, days, error in result:
                 if error:
                     self.errors[code] = error
+                else:
+                    self.errors.pop(code, None)
                 for d, row in days.items():
                     known = self.data[code].setdefault(d, {})
                     for field, value in row.items():
                         known.setdefault(field, value)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            collect(pool.map(fetch, sorted(missing)))
+        transient = [c for c in missing if self.errors.get(c) in ("TIMEOUT", "HISTORY_UNAVAILABLE")]
+        if transient:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                collect(pool.map(fetch, sorted(transient)))
 
     def closes(self, day, codes):
         result = {}
@@ -109,6 +120,28 @@ class ArchivedTape:
             if isinstance(value, (int, float)) and isfinite(value) and value > 0:
                 result[c] = SimpleNamespace(close=value)
         return result
+
+    def warm_closes(self, required, signal_days):
+        missing = {
+            day: {code for code, days in required.items() if day in days and not self.closes(day, (code,))}
+            for day in signal_days
+        }
+        dates = {day: codes for day, codes in missing.items() if codes}
+        if not dates:
+            return 0
+        source = TdxDailyPackageService(self.root / "paper-cross-close-packages", a_shares_only=True)
+        filled = 0
+        for day, codes in sorted(dates.items()):
+            try:
+                records = source.fetch(date.fromisoformat(day))
+            except (ProviderError, OSError):
+                continue
+            for row in records:
+                code = row.symbol.code
+                if code in codes and row.symbol.market.value in ("SH", "SZ") and row.volume > 0 and row.amount > 0:
+                    self.data[code].setdefault(day, {})["close"] = row.close
+                    filled += 1
+        return filled
 
     def openings(self, day, codes):
         out = {}
@@ -145,6 +178,15 @@ def needs(sample):
                 active.setdefault(code, day)
     # Positions can persist if a sale or valuation is unavailable.
     return {code: [day for day in days if day >= start] for code, start in active.items()}
+
+
+def missing_openings(results):
+    required = {}
+    for result in results:
+        for order in result["orders"] + result["controlOrders"]:
+            if order["action"] == "未成交" and order["reason"] == "该股票行情缺失":
+                required.setdefault(order["code"], set()).add(order["at"][:10])
+    return required
 
 
 def losses(book, day, tape):
@@ -213,6 +255,7 @@ def replay(panel, sample, tape, capital):
             variation[key] = None
     return dict(start=days[0], end=days[-1], days=len(days), capital=capital, strategy=result[0], control=result[1],
                 benchmark=panel.index[days[-1]] / panel.index[days[0]] - 1, curve=curve, orders=events[0],
+                controlOrders=events[1],
                 indexCurve={day: panel.index[day] / panel.index[days[0]] for day in days},
                 **variation)
 

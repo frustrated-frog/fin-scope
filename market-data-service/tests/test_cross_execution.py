@@ -43,3 +43,18 @@ def test_replay_separates_missing_prices_from_observed_cash():
     assert result["strategy"]["net"] is None
     assert result["strategy"]["missingRaw"] == 1
     assert result["control"]["net"] == 0
+
+
+def test_official_close_fills_only_the_price_used_for_planning(tmp_path, monkeypatch):
+    from finscope_market_data.paper import cross_execution
+
+    day = "2026-12-01"
+    tape = cross_execution.ArchivedTape(tmp_path, day, day)
+    tape.warm({"600000": [day]})
+    official = SimpleNamespace(symbol=SimpleNamespace(code="600000", market=SimpleNamespace(value="SH")),
+                               close=22., amount=2_000., volume=100)
+    monkeypatch.setattr(cross_execution, "TdxDailyPackageService",
+                        lambda *args, **kwargs: SimpleNamespace(fetch=lambda _: [official]))
+    assert tape.warm_closes({"600000": [day]}, {day}) == 1
+    assert tape.closes(day, ("600000",))["600000"].close == 22.
+    assert not tape.openings(day, ("600000",))
