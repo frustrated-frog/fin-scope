@@ -15,6 +15,7 @@ from finscope_market_data.forecast.trading_calendar import consecutive_observed_
 from finscope_market_data.overnight.joint_dataset import date_weights
 from . import factor_proposal
 from .return_targets import has_capacity
+from .engine import COMMISSION_RATE, MIN_COMMISSION, SELL_TAX, SLIPPAGE, money
 from .timeframes import FEATURES, Timeframes
 
 NAME = "尾盘多周期 · Ridge 隔夜选股"
@@ -22,7 +23,7 @@ HYPOTHESIS = "14:45 已收盘的多周期价格信息能否改善隔夜选股？
 DEFAULT_FEATURES = FEATURES[:4]
 
 
-def samples(code, bars, joined=""):
+def samples(code, bars, joined="", *, exit_label="09:45", net_budget=None):
     """Rows are keyed by the date when the label becomes observable, not just the entry date."""
     state = Timeframes(candles=True)
     days = {}
@@ -41,7 +42,7 @@ def samples(code, bars, joined=""):
         if clock == "14:45" and (first_signal is None or at >= first_signal):
             row["feature"] = factor_proposal.factor_inputs(getattr(b, "multiTimeframe", state.features),
                                                            getattr(b, "completedBars", state.candles))
-        if clock in ("09:35", "14:55", "09:45"):
+        if clock in ("09:35", "14:55", exit_label):
             row[clock] = b
     result = []
     for day, following in zip(days, list(days)[1:]):
@@ -50,11 +51,30 @@ def samples(code, bars, joined=""):
                 or "unverified" in before or "unverified" in after or after.get("ex")
                 or "09:35" not in after):
             continue
-        entry, exit_bar = before.get("14:55"), after.get("09:45")
-        if has_capacity(entry, lot) and has_capacity(exit_bar, lot):
+        entry, exit_bar = before.get("14:55"), after.get(exit_label)
+        if not (has_capacity(entry, lot) and has_capacity(exit_bar, lot)):
+            continue
+        target = exit_bar.open / entry.open - 1
+        if net_budget is not None:
+            target = simulated_net(entry, exit_bar, lot, net_budget)
+        if target is not None:
             result.append(dict(code=code, signalDate=str(day), exitDate=str(following),
-                               features=before["feature"], target=exit_bar.open / entry.open - 1))
+                               features=before["feature"], target=target))
     return result
+
+
+def simulated_net(entry, exit_bar, lot, budget):
+    buying = round(min(entry.high, max(entry.low, entry.open * (1 + SLIPPAGE))), 4)
+    selling = round(max(exit_bar.low, min(exit_bar.high, exit_bar.open * (1 - SLIPPAGE))), 4)
+    quantity = min(int(budget / buying), int(entry.volume * .05), int(exit_bar.volume * .05)) // lot * lot
+    while quantity and money(quantity * buying + max(MIN_COMMISSION, quantity * buying * COMMISSION_RATE)) > budget:
+        quantity -= lot
+    if not quantity:
+        return None
+    bought, sold = money(quantity * buying), money(quantity * selling)
+    cost = bought + money(max(MIN_COMMISSION, bought * COMMISSION_RATE))
+    proceeds = sold - money(max(MIN_COMMISSION, sold * COMMISSION_RATE) + sold * SELL_TAX)
+    return proceeds / cost - 1
 
 
 def train(rows, through, features=DEFAULT_FEATURES, alpha=20., formulas=None):
@@ -84,7 +104,7 @@ def train(rows, through, features=DEFAULT_FEATURES, alpha=20., formulas=None):
                     json.dumps(usable, sort_keys=True, separators=(",", ":")).encode()).hexdigest())
 
 
-def source(model, equal=False):
+def source(model, equal=False, *, earliest_exit=None):
     config = {k: model[k] for k in ("features", "mean", "scale", "coefficients", "intercept")}
     if equal:
         config.update(coefficients=[1/len(config["features"])] * len(config["features"]), intercept=0.)
@@ -94,7 +114,7 @@ def source(model, equal=False):
         config["formulas"] = model["formulas"]
         helpers = "\n\n".join(inspect.getsource(fn) for fn in (
             factor_proposal.factor_inputs, factor_proposal.value_of, factor_proposal.factor_values))
-    return "MODEL = " + repr(config) + "\n" + helpers + '''
+    code = "MODEL = " + repr(config) + "\n" + helpers + '''
 
 def factors(bars):
     result = {name: {} for name in MODEL['features']}
@@ -144,3 +164,7 @@ def decide(ctx):
                 available -= 1
     return {'weights': weights, 'scores': score, 'reasons': reasons, 'state': {}}
 '''
+
+    if earliest_exit:
+        code = code.replace("and clock != '14:45':", f"and {earliest_exit!r} <= clock < '14:45':")
+    return code

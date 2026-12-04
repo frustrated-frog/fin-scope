@@ -198,7 +198,7 @@ def settle_fill(book, code, side, day, quantity, gross, fee):
     book["fees"] = money(book["fees"] + fee)
 
 
-def advance(book, rule, histories, end, available, capital, *, universe=None, decide=None, legacy=False, decision_clock=None, check_sellable=True):
+def advance(book, rule, histories, end, available, capital, *, universe=None, decide=None, legacy=False, decision_clock=None, check_sellable=True, classic_exit=None):
     """Only histories with a fresh closed bar may signal or fill."""
     universe = universe or list(histories)
     waiting = []
@@ -259,7 +259,10 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
             side = "BUY" if delta > 0 else "SELL"
             reason = explanations.get(code, f"策略目标仓位 {targets[code]:.1%}")
         elif code in values and value <= rule.exit:
-            side, reason = "SELL", "得分降至退出阈值"
+            side = "SELL"
+            reason = classic_exit(code, value, scores, book, histories, end) if classic_exit else "得分降至退出阈值"
+            if reason is None:
+                continue
         elif code not in values and free > 0 and value >= rule.entry and rank <= rule.slots:
             side, reason = "BUY", "排名进入目标范围并达到买入阈值"
             free -= 1

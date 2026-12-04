@@ -803,8 +803,9 @@ class PaperLab:
                 if query.mode == "alphaResearch":
                     from .alpha_daily import snapshot
                     from .cross_job import reports as cross_reports
+                    from .existing_strategy_study import summaries
                     return {**snapshot(self.path.parent, query.date), "pythonResearch": daily_python.reports(self.jobs),
-                            "crossResearch": cross_reports(self.jobs)}
+                            "crossResearch": cross_reports(self.jobs), "existingStudies": summaries(self.path.parent)}
                 if query.mode == "capitalPreview":
                     return managed_portfolio.capital_preview(self, query)
                 return desk_replay.analyze(self, query)

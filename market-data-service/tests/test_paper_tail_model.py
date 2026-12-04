@@ -145,3 +145,14 @@ def test_formula_interpreter_rejects_missing_inputs_and_unavailable_operations()
     assert factor_proposal.factor_values(specs, {"return5m": -.2}) == {"第一项": -.2}
     assert factor_proposal.factor_values(specs, {"return5m": -.2, "return15m": 0}) == {"第一项": -.2}
     assert factor_proposal.factor_values(specs, {"return5m": -.2, "return15m": .1})["第二项"] == 2
+
+
+def test_fee_adjusted_label_uses_executable_size_and_keeps_frozen_default():
+    bars = panel()["600000"]
+    gross = tail_model.samples("600000", bars)[0]
+    net = tail_model.samples("600000", bars, net_budget=3200)[0]
+    later = tail_model.samples("600000", bars, net_budget=3200, exit_label="10:05")[0]
+    assert net["signalDate"] == gross["signalDate"] == later["signalDate"]
+    assert net["target"] < gross["target"]
+    assert later["target"] > net["target"]
+    assert not tail_model.samples("600000", bars, net_budget=100)

@@ -79,7 +79,20 @@ type PythonResearch = {
   forward?: { id: number; day: string; days: number; net: number; excess: number | null }[];
   pair: { capital: number; net: number | null; excess: number | null; improvement?: number | null; drawdown: number; fees: number; fills: number; closes: number }[];
 };
+type ExistingStudy = {
+  key: string;
+  title: string;
+  start?: string;
+  end?: string;
+  benchmarkLabel?: string;
+  arms: { label: string; net: number | null; fees: number; fills: number; control?: number | null; benchmark: number | null }[];
+  net?: number;
+  fills?: number;
+  topContribution?: number;
+  reconciliation?: number;
+};
 type Report = {
+  existingStudies?: ExistingStudy[];
   crossResearch?: CrossCampaign[];
   pythonResearch?: PythonResearch[];
   status: { date?: string; state?: string };
@@ -216,6 +229,22 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
       {error && <p role="alert">{error}</p>}
       {view === 'daily' && (
         <>
+          {!!data?.existingStudies?.length && <article className="rw-panel" aria-label="既有策略复验">
+            <header><strong>既有策略复验</strong><span>冻结原版本 · 历史回放</span></header>
+            {data.existingStudies.map(study => <details key={study.key}>
+              <summary>{study.title}{study.start && ` · ${study.start} 至 ${study.end}`}</summary>
+              {study.arms.length ? <table>
+                <thead><tr>{['版本', '扣费收益', '策略对照', study.benchmarkLabel ?? '基准', '费用／元', '成交'].map(label =>
+                  <th key={label}>{label}</th>)}</tr></thead>
+                <tbody>{study.arms.map(row => <tr key={row.label}><th>{row.label}</th>
+                  <td>{row.net == null ? '—' : percent(row.net)}</td>
+                  <td>{row.control == null ? '—' : percent(row.control)}</td>
+                  <td>{row.benchmark == null ? '—' : percent(row.benchmark)}</td>
+                  <td>{cash(row.fees)}</td><td>{row.fills}</td></tr>)}</tbody>
+              </table> : <p>成交 {study.fills} 笔，扣费 {percent(study.net ?? 0)}，前三只贡献股合计
+                {' '}{cash(study.topContribution ?? 0)} 元，成交及期末估值与原净值对账差 {cash(study.reconciliation ?? 0)} 元。</p>}
+            </details>)}
+          </article>}
           <CrossSectionResearch campaigns={data?.crossResearch ?? []} onAccount={onPaperAccount} />
           <article className="rw-panel" aria-label="Astra 完整策略研究">
             <header><strong>Astra 完整策略研究</strong><span>虚拟本金 · 历史留出段</span></header>
