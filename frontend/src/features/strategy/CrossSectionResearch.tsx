@@ -48,7 +48,13 @@ type ExecutionLeg = {
   averageTargetHeld: number | null;
 };
 
-type ExecutionSample = { capital: number; strategy: ExecutionLeg; control: ExecutionLeg };
+type ExecutionSample = {
+  capital: number;
+  strategy: ExecutionLeg;
+  control: ExecutionLeg;
+  dailyVolatility?: number | null;
+  baselineDailyVolatility?: number | null;
+};
 
 export type CrossCampaign = {
   id: number;
@@ -99,15 +105,17 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
         {study.execution?.holdout && <>
           <p>可执行回放使用次日首根未复权五分钟行情、整手和实际模拟费率。缺报价与未核验公司行为单列。</p>
           <table aria-label="整手可执行回放">
-            <thead><tr>{['区间／组合', '扣费收益', '成交', '费用 / 元', '开盘报价覆盖', '沿用旧价', '公司行为未核验', '平均目标偏离'].map(label =>
+            <thead><tr>{['区间／组合', '扣费收益', '日波动率', '成交', '费用 / 元', '开盘报价覆盖', '沿用旧价', '公司行为未核验', '平均目标偏离'].map(label =>
               <th key={label}>{label}</th>)}</tr></thead>
             <tbody>{([['开发段', study.execution.development], ['留出段', study.execution.holdout],
               ['补核行情后的留出段', study.quoteAudit]] as const)
               .flatMap(([label, sample]) => sample ? (['strategy', 'control'] as const).map(side => {
                 const row = sample[side];
+                const vol = side === 'strategy' ? sample.dailyVolatility : sample.baselineDailyVolatility;
                 return <tr key={label + side}>
                   <th>{label} · {side === 'strategy' ? '策略' : '对照'}</th>
-                  <td>{row.net == null ? '缺可用行情' : percent(row.net)}</td><td>{row.fills}</td>
+                  <td>{row.net == null ? '缺可用行情' : percent(row.net)}</td>
+                  <td>{vol == null ? '—' : (100 * vol).toFixed(2) + '%'}</td><td>{row.fills}</td>
                   <td>{row.fees.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</td>
                   <td>{row.observedOpening}/{row.requested}</td><td>{row.staleMarks}</td>
                   <td>{row.unresolvedActionDays}</td>
