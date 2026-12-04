@@ -154,6 +154,8 @@ class PaperLab:
         if spec.capital <= 0:
             raise HTTPException(422, "本金至少一分钱")
         payload = spec.model_dump(mode="json")
+        if payload["rule"].get("minimumHoldSessions") is None:
+            payload["rule"].pop("minimumHoldSessions", None)
         fingerprint = hashlib.sha256(dumps([ENGINE, payload]).encode()).hexdigest()
         parent = None
         with self.db() as db:
@@ -202,7 +204,7 @@ class PaperLab:
             raise HTTPException(404, "实验版本不存在")
         return Research.model_validate_json(row[0])
 
-    def open_account(self, db, version, spec):
+    def open_account(self, db, version, spec, *, started=None):
         book = new_book(spec.capital)
         if isinstance(spec.rule, PythonRule) and spec.rule.studyMode:
             book["allocationStudy"] = spec.rule.studyMode
@@ -214,7 +216,7 @@ class PaperLab:
             book["control"] = new_book(spec.capital)
             book["controlRule"] = baseline
         db.execute("INSERT OR IGNORE INTO paper_account(id,started,book,status) VALUES(?,?,?,?)",
-                   (version, stamp().isoformat(), dumps(book), "等待盘中行情"))
+                   (version, started or stamp().isoformat(), dumps(book), "等待盘中行情"))
 
     def deploy(self, version):
         with self.db() as db:
@@ -803,9 +805,13 @@ class PaperLab:
                 if query.mode == "alphaResearch":
                     from .alpha_daily import snapshot
                     from .cross_job import reports as cross_reports
+                    from .existing_strategy_forward import momentum_status
                     from .existing_strategy_study import summaries
+                    with self.db() as db:
+                        validation = momentum_status(db)
                     return {**snapshot(self.path.parent, query.date), "pythonResearch": daily_python.reports(self.jobs),
-                            "crossResearch": cross_reports(self.jobs), "existingStudies": summaries(self.path.parent)}
+                            "crossResearch": cross_reports(self.jobs), "existingStudies": summaries(self.path.parent),
+                            "momentumForward": validation}
                 if query.mode == "capitalPreview":
                     return managed_portfolio.capital_preview(self, query)
                 return desk_replay.analyze(self, query)

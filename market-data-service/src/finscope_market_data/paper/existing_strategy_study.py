@@ -40,13 +40,9 @@ def measured_panel(db, codes, warmup, end):
     ] for code in codes}
 
 
-def exit_policy(mode, rule, sessions):
+def exit_policy(mode, rule):
     def decide(code, value, scores, book, histories, at):
         original = "得分降至退出阈值"
-        if mode == "最短持有":
-            # Follow the newest lot's age, so partial replenishment cannot be sold prematurely.
-            newest = max(d for d, _ in book["positions"][code]["lots"])
-            return original if sessions[at.date().isoformat()] - sessions[newest] >= 2 else None
         if mode == "趋势持有":
             history = histories[code]
             return original if len(history) < 13 or history[-1].close <= history[-13].close else None
@@ -65,16 +61,16 @@ def momentum(db, first, end):
     panel = measured_panel(db, spec["codes"], warm, end)
     coverage = {c: len(bars) for c, bars in panel.items()}
     ordered = list(PaperLab.frames(panel, datetime.fromisoformat(end + "T15:00:00").replace(tzinfo=SHANGHAI)))
-    sessions = {d: i for i, d in enumerate(sorted({str(at.date()) for at, _ in ordered}))}
     arms = {}
     for label in ("原规则", "最短持有", "趋势持有", "择优换仓"):
         book = new_book(spec["capital"])
+        candidate = rule.model_copy(update={"minimumHoldSessions": 2}) if label == "最短持有" else rule
         curve = []
         for at, histories in ordered:
             if str(at.date()) < first:
                 continue
-            point = advance(book, rule, histories, at, at+timedelta(seconds=3), spec["capital"],
-                            classic_exit=exit_policy(label, rule, sessions))
+            point = advance(book, candidate, histories, at, at+timedelta(seconds=3), spec["capital"],
+                            classic_exit=exit_policy(label, rule))
             curve.append(point)
         if not curve:
             raise ValueError("原股票池缺少共同的五分钟行情")
@@ -183,6 +179,13 @@ def reversal(root):
                 wins=sum(r["pnl"] > 0 for r in rows), losses=sum(r["pnl"] < 0 for r in rows))
 
 
+def quality_source(code, quality_score):
+    marker = "0 if ctx['control'] else (roe[c]+growth[c])/2"
+    if code.count(marker) != 1:
+        raise ValueError("原质量合成行已改变，无法验证单一因子替换")
+    return code.replace(marker, "0 if ctx['control'] else " + quality_score)
+
+
 def quality(db, root):
     archived = db.execute("""SELECT p.request,w.result FROM paper_job p JOIN paper_walk_result w ON p.id=w.job
         WHERE p.id=25""").fetchone()
@@ -197,13 +200,11 @@ def quality(db, root):
     # Identical eligibility, value ranks, number of positions, sizing and evaluation dates.
     variants = {"原质量合成": "(roe[c]+growth[c])/2", "仅 ROE": "roe[c]",
                 "仅营收增长": "growth[c]", "质量与价值交互": "((roe[c]+growth[c])/2)*value[c]"}
-    marker = "0 if ctx['control'] else (roe[c]+growth[c])/2"
-    if program.code.count(marker) != 1:
-        raise ValueError("原质量合成行已改变，无法验证单一因子替换")
+
     phases = {}
     capital = study["funding"]["amount"]
     for label, score in variants.items():
-        candidate = program.code.replace(marker, "0 if ctx['control'] else " + score)
+        candidate = quality_source(program.code, score)
         with PythonStrategy(candidate, evidence["image"]) as runtime:
             phases[label] = cross_screen.sample(panel, days, program, runtime, capital, aligned=True)
     executed = cross_daily_execution.evaluate(root, panel, phases, capital, target_aware=True)

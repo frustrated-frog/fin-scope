@@ -93,6 +93,8 @@ type ExistingStudy = {
 };
 type Report = {
   existingStudies?: ExistingStudy[];
+  momentumForward?: { id: number; started: string; commonCloses: number; day?: string; net?: number;
+    control?: number; benchmark?: number };
   crossResearch?: CrossCampaign[];
   pythonResearch?: PythonResearch[];
   status: { date?: string; state?: string };
@@ -233,6 +235,12 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
             <header><strong>既有策略复验</strong><span>冻结原版本 · 历史回放</span></header>
             {data.existingStudies.map(study => <details key={study.key}>
               <summary>{study.title}{study.start && ` · ${study.start} 至 ${study.end}`}</summary>
+              {study.key === '1' && data.momentumForward && <p>
+                <button onClick={() => onPaperAccount?.(data.momentumForward!.id)}>独立模拟 #{data.momentumForward.id}</button>
+                {' · '}{data.momentumForward.commonCloses && data.momentumForward.net != null && data.momentumForward.control != null
+                  ? `${data.momentumForward.day} · ${data.momentumForward.commonCloses} 个共同收盘 · 最短持有 ${percent(data.momentumForward.net)}／原规则 ${percent(data.momentumForward.control)}`
+                  : '等待首个共同收盘'}
+              </p>}
               {study.arms.length ? <table>
                 <thead><tr>{['版本', '扣费收益', '策略对照', study.benchmarkLabel ?? '基准', '费用／元', '成交'].map(label =>
                   <th key={label}>{label}</th>)}</tr></thead>

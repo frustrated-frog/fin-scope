@@ -532,7 +532,7 @@ def observe_discovery(jobs, job, program_type):
         return row["versions"]
 
 
-def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=False):
+def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=False, opened_at=None):
     # The hash identifies the pinned programme and research result. Prospective inputs are dated separately.
     digest = hashlib.sha256(encoded([candidate.model_dump(mode="json"), evidence]).encode()).hexdigest()
     ids = []
@@ -563,7 +563,7 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
                                   for day, main, base in executable["curve"]])
         key = f"cross-section:{job}:{candidate.family}:{capital}" + (":control" if control else "")
         version = jobs.insert_version(db, key, request, rule, image, digest, summary)
-        jobs.lab.open_account(db, version, jobs.lab.spec(db, version))
+        jobs.lab.open_account(db, version, jobs.lab.spec(db, version), started=opened_at)
         ids.append(dict(id=version, capital=capital, **({"control": control} if paired else {})))
     return ids
 
@@ -616,7 +616,8 @@ def reports(jobs):
                 study["forward"] = daily_python.forward_pair(db, versions, jobs.lab.index_store)
                 study["versions"] = versions
             rows.append(dict(id=campaign["id"], state=campaign["state"],
-                             day=request["researchDate"], sourceJob=request.get("sourceJob"), parentDiscovery=request.get("parentDiscovery"), studies=studies,
+                             day=request["researchDate"], sourceJob=request.get("sourceJob"), parentDiscovery=request.get("parentDiscovery"),
+                             referenceJob=request.get("referenceJob"), studies=studies,
                              discovery=data.get("discovery"),
                              message=(json.loads(campaign["log"]) or ["等待日频研究"])[-1]))
     return rows

@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from finscope_market_data.forecast.trading_calendar import previous_session
 from .actions import apply_entitlements
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -31,6 +32,7 @@ class Rule(BaseModel):
     entry: float = Field(ge=-20, le=20)
     exit: float = Field(ge=-20, le=20)
     slots: int = Field(ge=1, le=10)
+    minimumHoldSessions: int | None = Field(default=None, ge=1, le=5)
 
     @model_validator(mode="after")
     def check(self):
@@ -91,6 +93,15 @@ SLIPPAGE = 0.0005
 
 def sellable_shares(position, day):
     return sum(q for bought, q in position.get("lots", []) if bought < day)
+
+
+def minimum_hold_ready(position, today, sessions):
+    cutoff = today
+    for _ in range(sessions):
+        cutoff = previous_session(cutoff)
+        if cutoff is None:
+            return False
+    return all(day <= cutoff.isoformat() for day, qty in position["lots"] if qty)
 
 
 def position_details(book, end):
@@ -260,6 +271,9 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
             reason = explanations.get(code, f"策略目标仓位 {targets[code]:.1%}")
         elif code in values and value <= rule.exit:
             side = "SELL"
+            sessions = getattr(rule, "minimumHoldSessions", None)
+            if sessions and not minimum_hold_ready(book["positions"][code], end.date(), sessions):
+                continue
             reason = classic_exit(code, value, scores, book, histories, end) if classic_exit else "得分降至退出阈值"
             if reason is None:
                 continue

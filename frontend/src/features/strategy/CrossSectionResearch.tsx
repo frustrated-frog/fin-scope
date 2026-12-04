@@ -134,6 +134,7 @@ export type CrossCampaign = {
   message: string;
   sourceJob?: number | null;
   parentDiscovery?: number | null;
+  referenceJob?: number | null;
   studies: DailyStudy[];
   discovery?: DiscoveryEvidence | null;
 };
@@ -238,7 +239,7 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
   return <article className="rw-panel" aria-label="沪深日频策略研究">
     <header><strong>沪深日频策略研究</strong><span>每日证券名单 · 论文方法与本地对照</span></header>
     {campaigns.map(batch => <section key={batch.id}>
-      <p>{batch.day} · 研究 #{batch.id}{batch.sourceJob && ` · 沿用研究 #${batch.sourceJob} 源码`}{batch.parentDiscovery && ` · 复验研究 #${batch.parentDiscovery}`} · {batch.message}</p>
+      <p>{batch.day} · 研究 #{batch.id}{batch.sourceJob && ` · 沿用研究 #${batch.sourceJob} 源码`}{batch.parentDiscovery && ` · 复验研究 #${batch.parentDiscovery}`}{batch.referenceJob && ` · 参考研究 #${batch.referenceJob}`} · {batch.message}</p>
       {batch.discovery && <SignalEvidence data={batch.discovery} />}
       {batch.studies.map(study => <details key={study.family}>
         <summary>{study.name} · {study.versions.length ? '前向研究' : '探索中'}</summary>
