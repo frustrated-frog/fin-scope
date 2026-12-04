@@ -10,7 +10,7 @@ from ..risk_factors import BENCHMARK
 from . import alpha_forward_prices, forward_attribution, research_rights
 from .alpha_daily import get
 from .cross_panel import CrossPanel, period
-from .cross_signals import ResearchPanel
+from .cross_signals import ClockedPanel, ResearchPanel
 from .engine import COMMISSION_RATE, MIN_COMMISSION, SHANGHAI, SLIPPAGE, advance, money, valid_bar
 from .opening_feed import attach_quote_audit, opening_window, ready_to_match
 from .python_runtime import PythonStrategy
@@ -224,7 +224,7 @@ def evening(paper, rows, stamp):
     if pending_signal_sets:
         prices = validation_additions(root, as_of)
         for signal_set in pending_signal_sets:
-            panel_type = ResearchPanel if signal_set == "ALPHA_V1" else CrossPanel
+            panel_type = {"ALPHA_V1": ResearchPanel, "ALPHA_V2": ClockedPanel}.get(signal_set, CrossPanel)
             markets[signal_set] = panel_type(root, paper.index_store, as_of, as_of, close_prices=prices).rows(as_of)
     for row, spec, book, due in selected:
         point = None

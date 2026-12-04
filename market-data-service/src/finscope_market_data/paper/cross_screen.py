@@ -1,7 +1,9 @@
 """Delayed-close historical signal screen with fractional weights and explicit cost sensitivity."""
+from datetime import date
 from dataclasses import dataclass, field
 from statistics import stdev
 
+from ..forecast.trading_calendar import consecutive_observed_sessions
 from .cross_panel import period
 from .engine import COMMISSION_RATE, SELL_TAX, SLIPPAGE
 
@@ -17,8 +19,9 @@ class Screen:
     fees: float = 0.
     nav: float = 1.
 
-    def mark(self, close, day):
-        self.carried += sum(close(day, c) is None for c in self.legs)
+    def mark(self, close, day, *, count_missing=True):
+        if count_missing:
+            self.carried += sum(close(day, c) is None for c in self.legs)
         self.legs = {c: (q, close(day, c) or mark) for c, (q, mark) in self.legs.items()}
         values = {c: q * mark for c, (q, mark) in self.legs.items()}
         equity = self.cash + sum(values.values())
@@ -57,15 +60,15 @@ class Screen:
             self.legs.pop(code, None)
 
 
-def evaluate(panel, program, runtime, capital=None):
+def evaluate(panel, program, runtime, capital=None, *, aligned=False):
     days = [d for d in panel.days if d >= str(program.start)]
     if len(days) < program.holdoutDays + 12:
         raise ValueError("档案日频样本无法覆盖所选开发段与留出段")
     split = len(days) - program.holdoutDays
-    return [sample(panel, part, program, runtime, capital) for part in (days[:split], days[split:])]
+    return [sample(panel, part, program, runtime, capital, aligned=aligned) for part in (days[:split], days[split:])]
 
 
-def sample(panel, days, program, runtime, capital=None):
+def sample(panel, days, program, runtime, capital=None, *, aligned=False):
     arms = Screen(), Screen()
     prior = None
     curve, sizes = [], []
@@ -73,7 +76,10 @@ def sample(panel, days, program, runtime, capital=None):
     sessions_with_targets = 0
     decisions = {}
     for day in days:
-        curve.append([day, *(arm.mark(panel.close, day) for arm in arms)])
+        if aligned:
+            curve.append(open_close(panel, arms, day, curve[-1][0] if curve else None))
+        else:
+            curve.append([day, *(arm.mark(panel.close, day) for arm in arms)])
         key = period(day, program.cadence)
         if key == prior:
             continue
@@ -100,6 +106,27 @@ def sample(panel, days, program, runtime, capital=None):
                 maximumDrawdown=drawdown, carriedMarks=main.carried, turnover=main.turnover, estimatedCosts=main.fees,
                 evaluatedSlices=len(sizes), maxStocks=max(sizes, default=0), distinctDecisions=distinct,
                 sessionsWithTargets=sessions_with_targets, curve=curve, decisions=decisions, **volatility(curve))
+
+
+def open_close(panel, arms, day, previous):
+    consecutive = previous and consecutive_observed_sessions(date.fromisoformat(previous), date.fromisoformat(day))
+    for arm in arms:
+        if arm.pending is not None and consecutive:
+            arm.mark(panel.opening, day, count_missing=False)
+        arm.pending = None
+    return [day, *(arm.mark(panel.close, day) for arm in arms)]
+
+
+def align_frozen(panel, sample):
+    """Evaluate the same saved signals, with next-open exposure and unchanged daily marks."""
+    arms = Screen(), Screen()
+    curve = []
+    for day, *_ in sample["curve"]:
+        curve.append(open_close(panel, arms, day, curve[-1][0] if curve else None))
+        for arm, weights in zip(arms, sample["decisions"].get(day, ())):
+            arm.pending = weights
+    return dict(start=curve[0][0], end=curve[-1][0], days=len(curve), net=arms[0].nav-1,
+                baseline=arms[1].nav-1, benchmark=sample["benchmark"], curve=curve, **volatility(curve))
 
 
 def volatility(curve):

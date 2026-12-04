@@ -56,7 +56,7 @@ class PythonRule(Program):
     studySource: int | None = None
     crossCadence: Literal["DAILY", "WEEKLY", "MONTHLY"] | None = None
     crossCapitalAware: bool = False
-    crossSignalSet: Literal["ALPHA_V1"] | None = None
+    crossSignalSet: Literal["ALPHA_V1", "ALPHA_V2"] | None = None
     crossControl: bool = False
     exDateAccounting: bool = False
     factorDiagnostics: bool = False

@@ -1,4 +1,5 @@
 """Time-bounded factor diagnostics and paired A06 mechanism evidence."""
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from statistics import fmean
 
@@ -10,6 +11,7 @@ from ..factor_horizons import buckets
 from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 from .alpha_daily import get
+from .cross_panel import period
 from .cross_signals import FIELDS
 
 HORIZONS = (5, 20, 60)
@@ -36,6 +38,69 @@ def forward_returns(panel, day, days):
         market = panel.index[days[end]] / panel.prices[BENCHMARK][entry][0] - 1
         outcomes[horizon] = pd.Series(values - market, index=np.asarray(keys)[valid])
     return outcomes
+
+
+CLOCKS = {
+    "OPEN_1": "次日开盘至再下一交易日开盘",
+    "OPEN_2": "次日开盘至持有两日后的开盘",
+    "OPEN_3": "次日开盘至持有三日后的开盘",
+    "OPEN_5": "次日开盘至持有五日后的开盘",
+    "WEEKLY": "每周信号的次日开盘至下一次周度调仓开盘",
+    "MONTHLY": "每月信号的次日开盘至下一次月度调仓开盘",
+}
+
+
+def rebalance_dates(panel, phase, cadence):
+    seen = set()
+    chosen = []
+    for day in panel.days:
+        key = period(day, cadence)
+        if day in phase and key not in seen and panel.members.get(day):
+            seen.add(key)
+            chosen.append(panel.features.dates[day])
+    return chosen
+
+
+def opening_windows(panel, phase):
+    phase_set = set(phase)
+    schedules = {cadence: rebalance_dates(panel, phase_set, cadence) for cadence in ("WEEKLY", "MONTHLY")}
+    for day in phase:
+        start = panel.features.dates[day] + 1
+        for label in CLOCKS:
+            if label.startswith("OPEN_"):
+                exit_at = start + int(label[5:])
+            else:
+                choices = schedules[label]
+                if start-1 not in choices:
+                    continue
+                next_choice = bisect_right(choices, start-1)
+                if next_choice == len(choices):
+                    continue
+                exit_at = choices[next_choice] + 1
+            if exit_at < len(panel.feature_days) and panel.feature_days[exit_at] in phase_set:
+                yield day, label, start, exit_at
+
+
+def opening_labels(panel, phase):
+    outcome = defaultdict(dict)
+    features = panel.features
+    for day, label, start, exit_at in opening_windows(panel, phase):
+        members = panel.members.get(day)
+        if not members:
+            continue
+        entry, exit_day = panel.feature_days[start], panel.feature_days[exit_at]
+        keys = np.asarray(list(members))
+        columns = features.keys.get_indexer(keys)
+        valid = features.streak[exit_at, columns] >= exit_at-start+1
+        index = panel.prices[BENCHMARK]
+        benchmark = index[exit_day][0] / index[entry][0] - 1
+        paired = {}
+        for key in keys[valid]:
+            a, b = panel.prices[key].get(entry), panel.prices[key].get(exit_day)
+            if valid_bar(a, False) and valid_bar(b, False):
+                paired[key] = b[0] / a[0] - 1 - benchmark
+        outcome[day][label] = pd.Series(paired, dtype=float)
+    return outcome
 
 
 def slice_metrics(score, outcome, industries=None):
@@ -70,19 +135,20 @@ def summarize(rows):
                 counts=[sum(r["counts"][i] for r in rows) for i in range(3)])
 
 
-def investigate(panel, phase):
+def investigate(panel, phase, *, aligned=False):
     by_key = defaultdict(list)
     last = panel.features.dates[phase[-1]] + 1
     dates = panel.feature_days[:last]
+    windows = opening_labels(panel, phase) if aligned else {}
     for day in phase:
         i = panel.features.dates[day]
-        if i < 20 or i + min(HORIZONS) >= last or not panel.members.get(day):
+        if i < 20 or (day not in windows if aligned else i + min(HORIZONS) >= last) or not panel.members.get(day):
             continue
         rows = panel.rows(day)
         if not rows:
             continue
         frame = pd.DataFrame.from_dict({stock_key(code): row for code, row in rows.items()}, orient="index")
-        returns = forward_returns(panel, day, dates)
+        returns = windows.pop(day) if aligned else forward_returns(panel, day, dates)
         market_up = panel.index[day] >= panel.index[dates[i-20]]
         for field in FIELDS:
             # Earnings vintages that are months old should not be mistaken for new disclosure signals.
@@ -94,11 +160,13 @@ def investigate(panel, phase):
                     by_key[field, horizon, mode].append((market_up, metrics))
     evidence = []
     for (field, horizon, mode), slices in by_key.items():
-        evidence.append(dict(field=field, horizon=horizon, mode=mode,
+        evidence.append(dict(field=field, horizon=int(horizon[5:]) if aligned and horizon.startswith("OPEN_") else (None if aligned else horizon),
+                             **({"clock": horizon} if aligned else {}), mode=mode,
                              **summarize([r for _, r in slices]),
                              upMarket=summarize([r for up, r in slices if up]),
                              downMarket=summarize([r for up, r in slices if not up])))
-    return dict(start=phase[0], end=phase[-1], days=len(phase), metrics=evidence)
+    return dict(start=phase[0], end=phase[-1], days=len(phase), metrics=evidence,
+                **({"clocks": CLOCKS} if aligned else {}))
 
 
 def a06_review(root):

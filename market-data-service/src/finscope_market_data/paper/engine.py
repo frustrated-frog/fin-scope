@@ -115,9 +115,16 @@ def execute(book, order, bar, end, *, participation=0.05, extra_slippage=0., liq
     slippage = SLIPPAGE + extra_slippage
     adjusted = bar.open * (1 + slippage if side == "BUY" else 1 - slippage)
     price = round(min(bar.high, max(bar.low, adjusted)), 4)
+    return execute_priced(book, order, bar.open, price, end, int(bar.volume * participation),
+                          liquidity_left=liquidity_left, approve=approve,
+                          capacity_reason=f"本根成交量的 {participation:.0%} 不足一个交易单位")
+
+
+def execute_priced(book, order, opening, price, end, capacity, *, capacity_reason, liquidity_left=None, approve=None):
+    code, side = order["code"], order["side"]
     lot = 200 if code.startswith(("688", "689")) else 100
     pos = book["positions"].get(code, {})
-    capacity = int(bar.volume * participation) // lot * lot
+    capacity = capacity // lot * lot
     if liquidity_left is not None:
         capacity = min(capacity, liquidity_left // lot * lot)
     if side == "BUY":
@@ -131,7 +138,7 @@ def execute(book, order, bar, end, *, participation=0.05, extra_slippage=0., liq
     if quantity <= 0:
         reason = "可用资金不足一个交易单位" if side == "BUY" else "T+1 限制，可卖股数为零"
         if capacity <= 0:
-            reason = f"本根成交量的 {participation:.0%} 不足一个交易单位"
+            reason = capacity_reason
         return {**order, "action": "未成交", "reason": reason}
     gross = money(quantity * price)
     fee = money(max(MIN_COMMISSION, gross * COMMISSION_RATE) + (gross * SELL_TAX if side == "SELL" else 0))
@@ -154,7 +161,7 @@ def execute(book, order, bar, end, *, participation=0.05, extra_slippage=0., liq
         gross = money(quantity * price)
         fee = money(max(MIN_COMMISSION, gross * COMMISSION_RATE))
     settle_fill(book, code, side, end.date().isoformat(), quantity, gross, fee)
-    event = dict(**order, action="成交", price=price, quantity=quantity, fee=fee, executionOpen=bar.open)
+    event = dict(**order, action="成交", price=price, quantity=quantity, fee=fee, executionOpen=opening)
     if risk_limit:
         event["riskLimit"] = risk_limit
     if "planAt" in order:

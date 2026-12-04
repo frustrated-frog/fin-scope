@@ -33,12 +33,12 @@ class ArchivedTape:
     def read(path):
         return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15))
 
-    def load(self, code):
+    def load(self, code, *, include_prices=True):
         prices, rights = {}, []
         symbol = code + (".SH" if code.startswith("6") else ".SZ")
         if self.archive.is_file():
             with self.read(self.archive) as db:
-                for table in ("overnight_historical_minute", "overnight_minute"):
+                for table in (("overnight_historical_minute", "overnight_minute") if include_prices else ()):
                     for stamp, payload in db.execute(f"""SELECT ended_at,payload FROM {table}
                        WHERE code=? AND ended_at BETWEEN ? AND ? AND substr(ended_at,12,8) IN ('09:35:00','15:00:00')""",
                                                       (symbol, self.first, self.last + "Z")):
@@ -63,7 +63,8 @@ class ArchivedTape:
                     if len(bounds) == 2 and entry.get("quality_status") in ("FRESH_PRIMARY", "FRESH_FALLBACK") and entry.get("data"):
                         items = entry["data"]["items"]
                         rights.insert(0, (*bounds, items, set()))
-        for path in sorted(self.raw.directory.glob(code + "-????-??-??-????-??-??.json")):
+        windows = self.raw.directory.glob(code + "-????-??-??-????-??-??.json") if include_prices else ()
+        for path in sorted(windows):
             if path.name[7:17] > self.last or path.name[18:28] < self.first:
                 continue
             for date_key, bar in json.loads(path.read_bytes()).items():
@@ -200,13 +201,15 @@ def losses(book, day, tape):
     research_rights.apply(book, day)
 
 
-def replay(panel, sample, tape, capital, *, attribution=None):
+def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None):
     days = [p[0] for p in sample["curve"]]
     books = [new_book(capital), new_book(capital)]
     diagnostics = [Counter(), Counter()]
     deviations = [[], []]
     events = [[], []]
     curve = []
+    exposures = [[], []]
+    matcher = opening_match or cross_live.match_open
     plan_day = None
     for day in days:
         today = date.fromisoformat(day)
@@ -220,7 +223,7 @@ def replay(panel, sample, tape, capital, *, attribution=None):
                 raw = tape.openings(day, codes | book["positions"].keys())
                 diagnostics[i]["openingQuotes"] += len(codes & raw.keys())
                 diagnostics[i]["requestedOrders"] += len(book["pending"])
-                point = cross_live.match_open(book, raw, opening, opening, capital)
+                point = matcher(book, raw, opening, opening, capital)
                 trades = point["events"]
                 for e in trades:
                     events[i].append(dict(e, at=point["at"]))
@@ -230,6 +233,8 @@ def replay(panel, sample, tape, capital, *, attribution=None):
             if attribution is not None:
                 attribution.record(i, day, book, closing, trades)
             diagnostics[i]["heldMarks"] += len(book["positions"])
+            if opening_match and not closing["stale"] and book["equity"] > 0:
+                exposures[i].append((book["equity"] - book["cash"] - book.get("dividendReceivable", 0)) / book["equity"])
             diagnostics[i]["staleMarks"] += len(closing["stale"])
             diagnostics[i]["unresolvedActionDays"] += sum(not claim["verified"] for claim in book["entitlements"].values()
                                                          if claim["day"] == day)
@@ -253,6 +258,15 @@ def replay(panel, sample, tape, capital, *, attribution=None):
             for key in ("targets", "belowLot", "missingRaw"):
                 diagnostics[i][key] += book["crossPlan"][key]
     result = [metrics(book, counts, drift, capital) for book, counts, drift in zip(books, diagnostics, deviations)]
+    if opening_match:
+        for row, values, index in zip(result, exposures, (1, 2)):
+            peak = 1.
+            drawdown = 0.
+            for point in curve:
+                peak = max(peak, point[index])
+                drawdown = max(drawdown, 1 - point[index] / peak)
+            row.update(meanExposure=fmean(values) if values else None,
+                       exposureDays=len(values), maximumDrawdown=drawdown if row["net"] is not None else None)
     variation = volatility(curve)
     for row, key in zip(result, ("dailyVolatility", "baselineDailyVolatility")):
         if row["net"] is None:

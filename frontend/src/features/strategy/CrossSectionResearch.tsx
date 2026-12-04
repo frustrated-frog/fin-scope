@@ -26,6 +26,11 @@ type DailyStudy = {
   forward?: { id: number; day: string; days: number; net: number; excess: number | null }[];
   funding?: { amount: number; reason: string };
   execution?: { development?: ExecutionSample; holdout?: ExecutionSample };
+  dailyExecution?: { development?: ExecutionSample; holdout?: ExecutionSample; unavailableDates: Record<string, string>;
+    alignedSignal?: { development?: AlignedSignal; holdout?: AlignedSignal } };
+  labelClock?: string;
+  nextHypothesis?: string;
+  followupJob?: number;
   quoteAudit?: ExecutionSample & { officialClosesAdded: number };
   octoberAttribution?: {
     start: string; end: string; reproduced: { strategy: boolean; control: boolean };
@@ -40,6 +45,8 @@ type DailyStudy = {
   supplementalReview?: string;
 };
 
+type AlignedSignal = Pick<Sample, "start" | "end" | "days" | "net" | "baseline" | "benchmark">;
+
 type ExecutionLeg = {
   net: number | null;
   fees: number;
@@ -50,10 +57,13 @@ type ExecutionLeg = {
   unresolvedActionDays: number;
   meanDeviation: number | null;
   averageTargetHeld: number | null;
+  meanExposure?: number | null;
+  maximumDrawdown?: number | null;
 };
 
 type ExecutionSample = {
   capital: number;
+  benchmark?: number;
   strategy: ExecutionLeg;
   control: ExecutionLeg;
   dailyVolatility?: number | null;
@@ -86,13 +96,21 @@ type DiscoveryEvidence = {
       intraday: number | null; overnight: number | null }[];
     matchedEntries?: { phase: string; market: string; horizon: number; mode: string; n: number; days: number;
       net: number | null; opening: number | null }[];
+    regime?: {
+      asOf: string;
+      historical: { phase: string; start: string; end: string; eligibleDays: number; days: number;
+        arms: { label: string; net: number; fills: number; timing: { buckets: Record<string, number> } }[] }[];
+      fresh: { day: string; n: number; priced10: number; matured: number; expired: boolean;
+        openingToTen: number | null; dayTwoNet: number | null }[];
+    };
   };
 };
 
 type SignalPhase = {
   start: string;
   end: string;
-  metrics: (SignalSummary & { field: string; horizon: number; mode: string;
+  clocks?: Record<string, string>;
+  metrics: (SignalSummary & { field: string; horizon: number | null; clock?: string; mode: string;
     upMarket: SignalSummary; downMarket: SignalSummary })[];
 };
 
@@ -113,6 +131,7 @@ export type CrossCampaign = {
   day: string;
   message: string;
   sourceJob?: number | null;
+  parentDiscovery?: number | null;
   studies: DailyStudy[];
   discovery?: DiscoveryEvidence | null;
 };
@@ -128,12 +147,14 @@ function SignalEvidence({ data }: { data: DiscoveryEvidence }) {
     {([['开发段', data.development], ['留出段', data.holdout]] as const).map(([label, phase]) => phase && (
       <details key={label}>
         <summary>{label}因子诊断 · {phase.start} 至 {phase.end}</summary>
-        <p>次日开盘起算，扣除同期沪深300收益，未扣交易费。5、20、60日结果都须在各段内成熟；空值表示证据不足。</p>
+        <p>{phase.clocks
+          ? '用开盘到开盘测量，周度、月度样本对齐下一次调仓。收益扣除同期沪深300，未计交易费。'
+          : '次日开盘起算，扣除同期沪深300收益，未扣交易费。5、20、60日结果都须在各段内成熟。'}</p>
         <table aria-label={label + '因子诊断'}>
           <thead><tr>{['因子', '期限', '排序', 'IC／Rank IC', '有效日', '结果／信号', '低／中／高组', '高低差',
             '市场走强／走弱 Rank IC'].map(title => <th key={title}>{title}</th>)}</tr></thead>
-          <tbody>{phase.metrics.map(row => <tr key={`${row.field}:${row.horizon}:${row.mode}`}>
-            <th>{signalLabels[row.field] ?? row.field}</th><td>{row.horizon} 日</td>
+          <tbody>{phase.metrics.map(row => <tr key={`${row.field}:${row.clock ?? row.horizon}:${row.mode}`}>
+            <th>{signalLabels[row.field] ?? row.field}</th><td>{row.clock ? phase.clocks?.[row.clock] ?? row.clock : `${row.horizon} 日`}</td>
             <td>{row.mode === 'INDUSTRY' ? '行业内' : '全样本'}</td>
             <td>{correlation(row.ic)}／{correlation(row.rankIc)}</td><td>{row.icDays}</td>
             <td>{row.stocks}/{row.signals}</td><td>{row.buckets.map(rate).join('／')}</td><td>{rate(row.spread)}</td>
@@ -152,6 +173,15 @@ function SignalEvidence({ data }: { data: DiscoveryEvidence }) {
           <td>{rate(row.overnight)}</td><td>{rate(row.intraday)}</td><td>{rate(row.mean)}</td>
         </tr>)}</tbody>
       </table>
+      {data.a06.regime && <>
+        <p>A06 独立条件对照 · 过去五日市场非下跌才新增头寸 · 更新至 {data.a06.regime.asOf}</p>
+        {data.a06.regime.historical.map(phase => <p key={phase.phase}>{phase.phase} · {phase.start} 至 {phase.end}
+          {' · '}{phase.eligibleDays}/{phase.days} 日有符合条件的候选 · {phase.arms.map(arm =>
+            `${arm.label} ${rate(arm.net)}（${arm.fills} 笔成交）`).join('／')}</p>)}
+        {data.a06.regime.fresh.map(day => <p key={day.day}>{day.day} · {day.n} 个新候选 · 开盘至10点
+          {' '}{rate(day.openingToTen)}（{day.priced10} 个有行情） · 两日 {day.expired
+            ? `${rate(day.dayTwoNet)}（${day.matured} 个可估）` : '待到期'}</p>)}
+      </>}
       {!!data.a06.matchedEntries?.length && <table aria-label="A06 已触发的配对入场">
         <thead><tr>{['区间', '沪深300近5日', '退出', '已触发入场', '配对样本', '延后扣费', '同样本开盘扣费'].map(title =>
           <th key={title}>{title}</th>)}</tr></thead>
@@ -165,6 +195,33 @@ function SignalEvidence({ data }: { data: DiscoveryEvidence }) {
   </>;
 }
 
+function DailyApproximation({ data }: { data: NonNullable<DailyStudy['dailyExecution']> }) {
+  const rate = (value: number | null | undefined) => value == null ? '—' : percent(value);
+  const missing = Object.keys(data.unavailableDates).length;
+  return <>
+    <p>日线可交易近似 · 官方未复权开盘、整手、费用与滑点。每笔最多按前一日成交量的 1% 估算，
+      开盘触及不利方向的估算涨跌停时不成交。{missing > 0 && `${missing} 日盘后包缺失。`}</p>
+    <table aria-label="日线开盘整手回放">
+      <thead><tr>{['区间／组合', '扣费收益', '最大回撤', '现金／沪深300', '平均股票仓位', '成交／报价／委托',
+        '费用／元', '旧估值／公司行为待核', '平均目标权重偏离'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+      <tbody>{(['development', 'holdout'] as const).flatMap(phase => {
+        const sample = data[phase];
+        const label = phase === 'development' ? '开发段' : '留出段';
+        return sample ? (['strategy', 'control'] as const).map(side => {
+          const row = sample[side];
+          return <tr key={phase + side}><th>{label} · {side === 'strategy' ? '策略' : '对照'}</th>
+            <td>{rate(row.net)}</td><td>{rate(row.maximumDrawdown)}</td><td>0%／{rate(sample.benchmark)}</td>
+            <td>{rate(row.meanExposure)}</td><td>{row.fills}/{row.observedOpening}/{row.requested}</td>
+            <td>{row.fees.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</td>
+            <td>{row.staleMarks}/{row.unresolvedActionDays}</td><td>{rate(row.meanDeviation)}</td></tr>;
+        }) : [];
+      })}</tbody>
+    </table>
+    {data.alignedSignal?.holdout && <p>留出期同权重、次日开盘分数仓位筛查 · 策略
+      {' '}{rate(data.alignedSignal.holdout.net)} · 对照 {rate(data.alignedSignal.holdout.baseline)}</p>}
+  </>;
+}
+
 export function CrossSectionResearch({ campaigns, onAccount }: {
   campaigns: CrossCampaign[];
   onAccount?: (id: number) => void;
@@ -173,7 +230,7 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
   return <article className="rw-panel" aria-label="沪深日频策略研究">
     <header><strong>沪深日频策略研究</strong><span>每日证券名单 · 论文方法与本地对照</span></header>
     {campaigns.map(batch => <section key={batch.id}>
-      <p>{batch.day} · 研究 #{batch.id}{batch.sourceJob && ` · 沿用研究 #${batch.sourceJob} 源码`} · {batch.message}</p>
+      <p>{batch.day} · 研究 #{batch.id}{batch.sourceJob && ` · 沿用研究 #${batch.sourceJob} 源码`}{batch.parentDiscovery && ` · 复验研究 #${batch.parentDiscovery}`} · {batch.message}</p>
       {batch.discovery && <SignalEvidence data={batch.discovery} />}
       {batch.studies.map(study => <details key={study.family}>
         <summary>{study.name} · {study.versions.length ? '前向研究' : '探索中'}</summary>
@@ -186,7 +243,8 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
         {study.review && <p>留出评议 · {study.review}</p>}
         {study.supplementalReview && <p>补充评议 · {study.supplementalReview}</p>}
         {study.holdout && <>
-          <p>历史信号筛查采用滞后一日收盘、可分割仓位及比例成本。</p>
+          <p>{study.labelClock ? '信号筛查在次日开盘调整可分割仓位，计入比例成本。'
+            : '历史信号筛查采用滞后一日收盘、可分割仓位及比例成本。'}</p>
           <table>
             <thead><tr>{['区间', '日期', '最大截面', '估算扣费收益', '去掉因子后', '沪深 300', '最大回撤', '日波动率（策略／对照）', '沿用旧价次数'].map(label =>
               <th key={label}>{label}</th>)}</tr></thead>
@@ -200,6 +258,8 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
             </tr>)}</tbody>
           </table>
         </>}
+        {study.dailyExecution && <DailyApproximation data={study.dailyExecution} />}
+        {study.nextHypothesis && <p>下一轮 · {study.nextHypothesis}{study.followupJob && ` · 研究 #${study.followupJob}`}</p>}
         {study.execution?.holdout && <>
           <p>可执行回放使用次日首根未复权五分钟行情、整手和实际模拟费率。缺报价与未核验公司行为单列。</p>
           <table aria-label="整手可执行回放">

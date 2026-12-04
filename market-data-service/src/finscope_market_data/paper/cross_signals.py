@@ -124,3 +124,25 @@ class ResearchPanel(CrossPanel):
             residual = residual_scores(closes[:, 1:] / closes[:, :-1] - 1, market, styles)
             for code, value in zip(np.asarray(codes)[eligible], residual):
                 rows[code]["residual_momentum"] = available(value)
+
+
+MARKET_FIELDS = {
+    "market_return_5": "沪深300截至信号收盘的五日收益",
+    "market_return_20": "沪深300截至信号收盘的二十日收益",
+    "market_breadth_20": "当期可计算二十日动量的证券中上涨占比",
+}
+
+
+class ClockedPanel(ResearchPanel):
+    def rows(self, day):
+        rows = super().rows(day)
+        if not rows:
+            return rows
+        index = self.features.dates[day]
+        returns = [r["relative_momentum_20"] for r in rows.values() if r["relative_momentum_20"] is not None]
+        state = {f"market_return_{n}": (self.index[day] / self.index[self.feature_days[index-n]] - 1 if index >= n else None)
+                 for n in (5, 20)}
+        state["market_breadth_20"] = sum(v > 0 for v in returns) / len(returns) if returns else None
+        for row in rows.values():
+            row.update(state)
+        return rows

@@ -52,6 +52,10 @@ class CrossPanel:
             result[key[3:]] = row
         return result
 
+    def opening(self, day, code):
+        bar = self.prices.get(stock_key(code), {}).get(day)
+        return bar[0] if valid_bar(bar, False) else None
+
     def close(self, day, code):
         bar = self.prices.get(stock_key(code), {}).get(day)
         return bar[1] if valid_bar(bar, False) else None

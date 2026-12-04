@@ -81,3 +81,23 @@ def test_attribution_reconciles_cash_fills_and_marks_on_first_day():
     assert side["net"] == pytest.approx(.0095)
     assert side["industries"] == [{"key": "机械", "contribution": pytest.approx(.0095)}]
     assert side["unallocated"] == 0.
+
+
+def test_weekly_labels_use_next_scheduled_open_and_never_cross_phase():
+    days = ["2026-08-03", "2026-08-04", "2026-08-05", "2026-08-06", "2026-08-07",
+            "2026-08-10", "2026-08-11", "2026-08-12"]
+    panel = SimpleNamespace(days=days, feature_days=days, members={d: {"SH:600001": {}} for d in days},
+                            features=SimpleNamespace(dates={d: i for i, d in enumerate(days)}))
+    early = [item for item in cross_alpha_evidence.opening_windows(panel, days[:6]) if item[1] == "WEEKLY"]
+    both = [item for item in cross_alpha_evidence.opening_windows(panel, days) if item[1] == "WEEKLY"]
+    assert early == []
+    assert both == [(days[0], "WEEKLY", 1, 6)]
+
+
+def test_next_open_screen_does_not_trade_at_close_when_open_quote_missing():
+    from finscope_market_data.paper.cross_screen import align_frozen
+
+    days = ["2026-08-03", "2026-08-04", "2026-08-05"]
+    panel = SimpleNamespace(opening=lambda *_: None, close=lambda day, *_: 10 if day == days[1] else 20)
+    sample = dict(curve=[[d, 1, 1] for d in days], benchmark=0, decisions={days[0]: [{"600001": 1}, {}]})
+    assert align_frozen(panel, sample)["net"] == 0.
