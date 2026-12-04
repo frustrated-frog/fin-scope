@@ -24,11 +24,11 @@ def enqueue(jobs, day, programs=None, *, fill=False):
     return jobs.submit(request, "cross-section:full:" + str(day))
 
 
-def enqueue_discovery(jobs, day, split, *, fill=False):
+def enqueue_discovery(jobs, day, split, *, fill=False, fill_closes=False):
     if split >= day:
         raise ValueError("留出起点必须早于研究截止日")
     request = dict(crossSection=True, alphaDiscovery=True, researchDate=str(day), holdoutStart=str(split),
-                   origin="Astra · 横截面收益机制", strategyCapital=True, fillRaw=fill)
+                   origin="Astra · 横截面收益机制", strategyCapital=True, fillRaw=fill, fillCloses=fill_closes)
     return jobs.submit(request, f"cross-section:alpha-v1:{day}:{split}")
 
 
@@ -142,7 +142,8 @@ def run(jobs, job, request, invoke, program_type):
                     required[code] = sorted(set(required.get(code, [])) | set(days))
                 tape.warm(required, request.get("fillRaw", False))
                 signals = set(development["decisions"]) | set(holdout["decisions"])
-                completed_closes = tape.warm_closes(required, signals) if request.get("fillRaw") else 0
+                completed_closes = (tape.warm_closes(required, signals)
+                                    if request.get("fillRaw") or request.get("fillCloses") else 0)
                 row["execution"] = {
                     phase: cross_execution.replay(panel, row[phase], tape, terms["amount"])
                     for phase in ("development", "holdout")
@@ -452,6 +453,7 @@ if __name__ == "__main__":
     parser.add_argument("--programs", type=Path, help="沿用已经生成并保存的五套 Astra 策略原稿")
     parser.add_argument("--from-campaign", type=int, help="沿用已有策略代码开展独立本金研究及财报修正")
     parser.add_argument("--discover", type=date.fromisoformat, metavar="HOLDOUT_START", help="独立 Alpha 研究及留出起点")
+    parser.add_argument("--fill-closes", action="store_true", help="补取日频方案制定所需的官方未复权收盘")
     parser.add_argument("--fill-raw", action="store_true", help="为冻结决策补取缺失历史原始行情")
     parser.add_argument("--observe-discovery", type=int, metavar="JOB", help="用独立前向账户观测冻结策略及同条件对照")
     parser.add_argument("--attribute-october", type=int, metavar="JOB", help="归因已冻结低波动策略和对照的十月亏损")
@@ -478,7 +480,7 @@ if __name__ == "__main__":
         trim_execution(audit)
         print(encoded(audit))
     elif args.discover:
-        print(encoded(enqueue_discovery(lab.jobs, args.date or day, args.discover, fill=args.fill_raw)))
+        print(encoded(enqueue_discovery(lab.jobs, args.date or day, args.discover, fill=args.fill_raw, fill_closes=args.fill_closes)))
     elif args.from_campaign:
         print(encoded(enqueue_revision(lab.jobs, args.from_campaign, fill=args.fill_raw)))
     else:
