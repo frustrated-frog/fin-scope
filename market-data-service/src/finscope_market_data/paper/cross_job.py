@@ -96,7 +96,7 @@ def freeze_followup(jobs, job, request, invoke):
     parent_study = result["studies"][previous["family"]]
     earlier = [dict(job=parent, program=previous, nextHypothesis=request["followupHypothesis"],
                     review=parent_study.get("review"),
-                    dailyMetrics={side: parent_study.get("dailyExecution", {}).get("holdout", {}).get(side)
+                    dailyMetrics={side: (parent_study.get("targetExecution") or parent_study.get("dailyExecution", {})).get("holdout", {}).get(side)
                                   for side in ("strategy", "control")}), *lessons_known]
     jobs.update(job, "CODING", "根据父研究证据先冻结独立复验策略")
     candidate = author_aligned(invoke, evidence["start"], request["minimumSessions"], evidence, earlier)
@@ -408,7 +408,7 @@ def lessons(db, before_day, *, before_job=None):
                                        .get(leg, {}).get(k)
                                for k in ("net", "fees", "fills", "observedOpening", "requested")}
                          for leg in ("strategy", "control")},
-             daily={leg: {k: row.get("dailyExecution", {}).get("holdout", {}).get(leg, {}).get(k)
+             daily={leg: {k: (row.get("targetExecution") or row.get("dailyExecution", {})).get("holdout", {}).get(leg, {}).get(k)
                           for k in ("net", "fees", "fills", "observedOpening", "requested", "meanExposure", "meanDeviation")}
                     for leg in ("strategy", "control")})
         for job, archived in rows for row in json.loads(archived).get("studies", {}).values() if "holdout" in row
@@ -555,7 +555,7 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
         executable = daily or evidence.get("execution", {}).get("holdout")
         if executable:
             leg = executable["control" if control else "strategy"]
-            summary.update(engine="DAILY_OPEN_APPROXIMATION_V1" if daily else "DAILY_CROSS_SECTION_EXECUTION_V2", fills=leg["fills"],
+            summary.update(engine=evidence["dailyExecution"].get("method", "TDX_DAILY_OPEN_V1") if daily else "DAILY_CROSS_SECTION_EXECUTION_V2", fills=leg["fills"],
                            fees=leg["fees"], trades=executable["controlOrders" if control else "orders"],
                            curve=[dict(at=day + "T15:00:00+08:00", equity=(base if control else main) * capital,
                                        control=(main if control else base) * capital,

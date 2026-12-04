@@ -220,13 +220,13 @@ def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None
         for i, book in enumerate(books):
             trades = []
             losses(book, day, tape)
-            if target_match and ((plan_day == day and book.get("crossPlan", {}).get("day") == day)
-                                 or (retry_day == day and plan_day != day and retries[i])):
+            fresh = plan_day == day and book.get("crossPlan", {}).get("day") == day
+            if target_match and (fresh or (retry_day == day and retries[i])):
                 target = book["crossTargets"]
                 raw = tape.openings(day, target.keys() | book["positions"].keys() | retries[i].keys())
-                trades, retained = target_match(book, target, raw, opening, None if plan_day == day else retries[i])
-                retries[i] = retained if plan_day == day else {}
-                if retry_day == day and plan_day != day:
+                trades, retained = target_match(book, target, raw, opening, None if fresh else retries[i])
+                retries[i] = retained if fresh else {}
+                if not fresh:
                     diagnostics[i]["retryOrders"] += len(trades)
                 for e in trades:
                     events[i].append(dict(e, at=e["available"]))
@@ -274,9 +274,6 @@ def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None
         plan_day = str(next_day)
         for i, (book, weights) in enumerate(zip(books, decisions)):
             if weights is None:
-                if target_match:
-                    retries[i] = {}
-                    book["crossPlan"] = {}
                 continue
             if target_match:
                 retries[i] = {}

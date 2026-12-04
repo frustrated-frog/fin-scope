@@ -101,3 +101,16 @@ def test_next_open_screen_does_not_trade_at_close_when_open_quote_missing():
     panel = SimpleNamespace(opening=lambda *_: None, close=lambda day, *_: 10 if day == days[1] else 20)
     sample = dict(curve=[[d, 1, 1] for d in days], benchmark=0, decisions={days[0]: [{"600001": 1}, {}]})
     assert align_frozen(panel, sample)["net"] == 0.
+
+
+def test_residual_style_window_explains_unavailable_dependency():
+    panel = object.__new__(cross_signals.ResearchPanel)
+    days = [f"{i:02d}" for i in range(65)]
+    panel.feature_days = days
+    panel.features = SimpleNamespace(dates={day: i for i, day in enumerate(days)})
+    panel.styles = {days[i]: {"prior": days[i-1], "formed": days[i-2], "values": {"size": .01, "value": .02}}
+                    for i in range(2, len(days))}
+    panel.styles.pop("23")
+    panel.styles["41"]["values"]["size"] = None
+    _, _, gaps = panel.style_window("64")
+    assert gaps == {"23": "缺风格档案", "41": "缺规模或价值因子收益"}
