@@ -33,7 +33,7 @@ close-to-close returns. Forward execution creates orders from the close, trades 
 Use up to 40 positions, stable ticker tie-breaks, handle sparse and missing fields. An empty dict means cash.
 Fields: return_1, momentum_5, relative_momentum_20 (raw twenty-session stock return), momentum_60, volatility_20,
 drawdown_60, amount_ratio_20, avg_amount_20, cap, pe, pb, roe, revenue (revenue growth), industry,
-earnings_yoy (current published cumulative net profit against the same financial quarter a year before, only positive base),
+earnings_yoy (the disclosed net-profit growth rate as a decimal; null if unavailable),
 filing_age (calendar days since effective date). For weekly/monthly polling no extra calendar check is needed.
 No imports beyond the standard library and no data outside ctx. Use the actual fields. No future observations.
 Write hypothesis, falsifier, originalMethod, adaptation and controlDescription in Chinese. Keep explainers short.

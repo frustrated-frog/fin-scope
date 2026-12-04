@@ -38,3 +38,20 @@ def test_holdout_restarts_in_cash_and_requires_requested_coverage():
     program.holdoutDays = 13
     with pytest.raises(ValueError, match="样本"):
         cross_screen.evaluate(panel, program, runtime)
+
+
+def test_disclosed_earnings_growth_is_the_provider_rate():
+    import pandas as pd
+    from finscope_market_data.paper.cross_panel import CrossPanel
+
+    day, key = "2026-11-09", "SH:600000"
+    panel = CrossPanel.__new__(CrossPanel)
+    panel.members = {day: {key: {"code": "600000"}}}
+    panel.prices = {key: {day: (10., 10., "QFQ", 10000.)}}
+    panel.features = SimpleNamespace(frame=lambda members, day, cutoff: (
+        pd.DataFrame({"industry": ["金融"]}, index=[key]),
+        [{"effective": "2026-11-06T23:59:59", "profit": -.25}],
+    ))
+    [row] = panel.rows(day).values()
+    assert row["earnings_yoy"] == -.25
+    assert row["filing_age"] == 3

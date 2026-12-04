@@ -1,6 +1,4 @@
 """Build dated cross-sections using the same financial joins as the research terminal."""
-from bisect import bisect_right
-from collections import defaultdict
 from datetime import date, timedelta
 from math import isfinite
 
@@ -33,9 +31,6 @@ class CrossPanel:
         self.index = {day: bar[1] for day, bar in self.prices.get(BENCHMARK, {}).items() if valid_bar(bar, True)}
         self.days = sorted(day for day in self.index if first <= day <= end)
         self.features = HistoricalFeatures(keys, sorted(self.index), self.prices, self.facts)
-        self.versions = defaultdict(list)
-        for row in self.facts.versions:
-            self.versions[row["code"], row["period"]].append(row)
 
     def rows(self, day):
         members = self.members.get(day)
@@ -52,13 +47,8 @@ class CrossPanel:
             if filing:
                 effective = date.fromisoformat(filing["effective"][:10])
                 row["filing_age"] = (date.fromisoformat(day) - effective).days
-                period = filing["period"]
-                prior = str(int(period[:4]) - 1) + period[4:]
-                old = self.versions[filing["code"], prior]
-                i = bisect_right(old, as_of, key=lambda item: item["effective"])
-                base = old[i - 1]["profit"] if i else None
-                if base is not None and base > 0 and filing["profit"] is not None:
-                    row["earnings_yoy"] = available(filing["profit"] / base - 1)
+                # The archive stores Eastmoney SJLTZ as a decimal year-on-year growth rate.
+                row["earnings_yoy"] = available(filing["profit"])
             result[key[3:]] = row
         return result
 
