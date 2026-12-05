@@ -28,7 +28,7 @@ from .classic_recipe import ClassicRequest
 from .tail_experiment import RidgeRequest
 from .timeframes import ForwardFeatures
 from .datasets import ResearchDatasets
-from . import attribution, forward_attribution, ledger_factor_risk, performance_ledger
+from . import attribution, decision_inputs, forward_attribution, ledger_factor_risk, performance_ledger
 from .actions import read_actions, verified_dates
 from .engine import ENGINE, INTERVAL, SHANGHAI, Rule, advance, money, new_book, valid_bar
 
@@ -120,7 +120,7 @@ class PaperLab:
               CREATE INDEX IF NOT EXISTS paper_investment_stock ON paper_investment_event(version,code,at);
               CREATE TABLE IF NOT EXISTS paper_point (
                 id INTEGER NOT NULL, at TEXT NOT NULL, point TEXT NOT NULL, PRIMARY KEY(id,at));
-            """)
+            """ + decision_inputs.SCHEMA)
             if "lifecycle" not in {r["name"] for r in db.execute("PRAGMA table_info(paper_account)")}:
                 db.execute("ALTER TABLE paper_account ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'RUNNING'")
             yield db
@@ -563,6 +563,13 @@ class PaperLab:
         last = max(book["last"] or row["started"], book.get("resumedAt", ""))
         if end.isoformat() <= last:
             return
+        ready = seen
+
+        def decision_clock():
+            nonlocal ready
+            ready = stamp()
+            return ready
+
         unverified = []
         if isinstance(spec.rule,PythonRule) and spec.rule.exDateAccounting:
             try:
@@ -646,7 +653,7 @@ class PaperLab:
                     return tick
                 point = await asyncio.to_thread(classic_tick)
             else:
-                point = await self.forward(book, spec.rule, spec, history, end, seen, decision_clock=stamp)
+                point = await self.forward(book, spec.rule, spec, history, end, seen, decision_clock=decision_clock)
             if unverified:
                 point["unverifiedActions"] = unverified
             limited = [c for c, bars in history.items() if getattr(bars[-1], "shortHistory", False)]
@@ -657,7 +664,7 @@ class PaperLab:
                 control_rule = PythonRule.model_validate(rule) if rule.get("kind") == "python" else Rule.model_validate(rule)
                 control = await self.forward(book["control"], control_rule, spec, history, end, seen, decision_clock=stamp)
                 # Both legs may trade only after the slower decision was available.
-                announced = stamp().isoformat()
+                announced = decision_clock().isoformat()
                 for ledger, tick in ((book, point), (book["control"], control)):
                     new_signals = {e["code"] for e in tick["events"] if e["action"] == "信号"}
                     for order in ledger["pending"]:
@@ -687,11 +694,14 @@ class PaperLab:
             previous < start + i * INTERVAL < end
             for start in (morning, afternoon) for i in range(24)
         )
+        inputs = decision_inputs.encode(history, spec.codes, seen, ready) if isinstance(spec.rule, Rule) else None
         with self.db() as db:
             changed = db.execute("UPDATE paper_account SET book=?,revision=revision+1,status=? WHERE id=? AND revision=?",
                                  (dumps(book), "部分行情缺失，沿用最近估值" if book["stale"] else "已同步盘中行情", row["id"], row["revision"]))
             if changed.rowcount == 1:
                 db.execute("INSERT INTO paper_point VALUES(?,?,?)", (row["id"], point["at"], dumps(point)))
+                if inputs is not None:
+                    db.execute("INSERT INTO paper_decision_input VALUES(?,?,?)", (row["id"], point["at"], inputs))
                 db.executemany("INSERT INTO paper_investment_event VALUES(?,?,?,?,?)",
                                [(row["id"], point["at"], i, r["code"], dumps(r)) for i, r in enumerate(journal)])
         if changed.rowcount == 1 and allocation_observation.supports(row["id"], recipe):

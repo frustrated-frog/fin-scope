@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 import json
 from statistics import fmean
 
-from .engine import advance, new_book
+from . import decision_inputs
+from .engine import advance, money, new_book, score
 
 
 def frames(panel, points):
@@ -30,7 +31,7 @@ def fill_key(event):
     return tuple(event[k] for k in ("code", "side", "quantity", "price", "fee"))
 
 
-def replay(panel, points, rule, capital, *, recorded_scores=True):
+def replay(panel, points, rule, capital, *, recorded_scores=True, snapshots=None):
     book = new_book(capital)
     attribution = Counter()
     rejected = Counter()
@@ -39,13 +40,18 @@ def replay(panel, points, rule, capital, *, recorded_scores=True):
     previous = dict(equity=capital, benchmark=capital, holdings={})
     marked = {}
     for observed, (at, histories, announced, visible) in zip(points, frames(panel, points)):
-        if recorded_scores:
+        snapshot = (snapshots or {}).get(observed["at"])
+        universe = list(panel)
+        if snapshot:
+            histories, announced, universe = snapshot
+            visible = set(histories)
+        if recorded_scores and not snapshot:
             # The rule's score is independent of holdings. Both exit variants can use the same stored rankings.
             observed_scores = {code: observed["scores"].get(code) if code in histories else None for code in panel}
             current = advance(book, rule, histories, at, announced, capital, universe=list(panel),
                               decide=lambda *_: (None, observed_scores))
         else:
-            current = advance(book, rule, histories, at, announced, capital, universe=list(panel))
+            current = advance(book, rule, histories, at, announced, capital, universe=universe)
         matching["missingQuotes"] += len(visible - histories.keys())
         matching["scoreFrames"] += current["scores"] == observed["scores"]
         matching["equityFrames"] += current["equity"] == observed["equity"]
@@ -75,6 +81,47 @@ def replay(panel, points, rule, capital, *, recorded_scores=True):
                 rejected=dict(rejected), **matching)
 
 
+def input_audit(panel, points, rule, snapshots):
+    def top(scores):
+        return sorted((c for c in scores if scores[c] is not None), key=lambda c: (-scores[c], c))[:rule.slots]
+
+    counts = Counter({key: 0 for key in ("scoreValues", "matchedValues", "topRankFrames", "markedPrices", "differentMarks",
+                                         "capturedFrames", "capturedScoreMatches", "missingArchiveBars",
+                                         "differentPriceBars", "differentVolumeBars")})
+    securities = {code: Counter() for code in panel}
+    for point, (_, histories, _, _) in zip(points, frames(panel, points)):
+        computed = {code: score(rule, histories[code]) if code in histories else None for code in panel}
+        recorded = point["scores"]
+        counts["topRankFrames"] += top(computed) == top(recorded)
+        for code in computed:
+            if code in recorded and recorded[code] is not None:
+                counts["scoreValues"] += 1
+                counts["matchedValues"] += computed[code] == recorded[code]
+                securities[code]["scoreDifferences"] += computed[code] != recorded[code]
+            if code in histories and code in point.get("positionValues", {}):
+                counts["markedPrices"] += 1
+                mark = money(point["holdings"][code] * histories[code][-1].close)
+                counts["differentMarks"] += mark != point["positionValues"][code]
+
+        if point["at"] not in snapshots:
+            continue
+        exact, _, universe = snapshots[point["at"]]
+        counts["capturedFrames"] += 1
+        counts["capturedScoreMatches"] += {
+            code: score(rule, exact[code]) if code in exact else None for code in universe
+        } == recorded
+        for code, window in exact.items():
+            archived = {bar.observed_at: bar for bar in histories.get(code, ())}
+            for bar in window:
+                ref = archived.get(bar.observed_at)
+                if ref is None:
+                    counts["missingArchiveBars"] += 1
+                    continue
+                counts["differentPriceBars"] += any(getattr(ref, f) != getattr(bar, f) for f in ("open", "high", "low", "close"))
+                counts["differentVolumeBars"] += ref.volume != bar.volume
+    return dict(counts, byCode={code: dict(row) for code, row in securities.items()})
+
+
 def study(db, panel, rule, capital, first, end):
     account = db.execute("SELECT started FROM paper_account WHERE id=1").fetchone()
     if not account:
@@ -84,9 +131,11 @@ def study(db, panel, rule, capital, first, end):
         WHERE id=1 AND at>=? AND at<=? ORDER BY at""", (account[0], end + "T15:00:00+08:00"))]
     if not points or points[0]["at"][:10] != first:
         return None
+    snapshots = decision_inputs.read(db, 1, points[0]["at"], points[-1]["at"])
     archived = replay(panel, points, rule, capital, recorded_scores=False)
-    base = replay(panel, points, rule, capital)
-    held = replay(panel, points, rule.model_copy(update={"minimumHoldSessions": 2}), capital)
+    base = replay(panel, points, rule, capital, snapshots=snapshots)
+    held = replay(panel, points, rule.model_copy(update={"minimumHoldSessions": 2}), capital, snapshots=snapshots)
     actual = points[-1]["equity"]/capital-1
     return dict(start=points[0]["at"], end=points[-1]["at"], points=len(points), actual=actual,
-                fitGap=base["net"]-actual, archivedScores=archived, original=base, minimumHold=held)
+                fitGap=base["net"]-actual, archivedScores=archived, original=base, minimumHold=held,
+                inputAudit=input_audit(panel, points, rule, snapshots))

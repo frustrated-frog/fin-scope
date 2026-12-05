@@ -93,6 +93,16 @@ async def test_replay_manual_deployment_and_paired_forward_evidence(tmp_path, mo
     assert len(detail["points"]) == 4 and len(detail["daily"]) == 1
     assert detail["book"]["fills"] == 0 and detail["book"]["control"]["fills"] == 1
     assert detail["daily"][0]["control"] != detail["daily"][0]["equity"]
+    from finscope_market_data.paper import decision_inputs
+    from finscope_market_data.paper.engine import score
+    with lab.db() as db:
+        captured = decision_inputs.read(db, version, detail["points"][0]["at"], detail["points"][-1]["at"])
+    assert len(captured) == 4
+    for point in detail["points"]:
+        window, ready, universe = captured[point["at"]]
+        assert universe == ["600000"]
+        assert score(child.rule, window["600000"]) == point["scores"]["600000"]
+        assert ready == datetime.fromisoformat(point["at"]) + timedelta(seconds=10)
     assert lab.detail(parent,"")["book"] is None
     review = module.Review(at=detail["points"][-1]["at"],model="test",text="样本不足")
     lab.save_review(version, review)
