@@ -15,7 +15,7 @@ from finscope_market_data.forecast.trading_calendar import consecutive_observed_
 from finscope_market_data.overnight.joint_dataset import date_weights
 from . import factor_proposal
 from .return_targets import has_capacity
-from .engine import COMMISSION_RATE, MIN_COMMISSION, SELL_TAX, SLIPPAGE, money
+from .engine import COMMISSION_RATE, INTERVAL, MIN_COMMISSION, SELL_TAX, SLIPPAGE, execute, money, new_book
 from .timeframes import FEATURES, Timeframes
 
 NAME = "尾盘多周期 · Ridge 隔夜选股"
@@ -23,8 +23,10 @@ HYPOTHESIS = "14:45 已收盘的多周期价格信息能否改善隔夜选股？
 DEFAULT_FEATURES = FEATURES[:4]
 
 
-def samples(code, bars, joined="", *, exit_label="09:45", net_budget=None):
+def samples(code, bars, joined="", *, exit_label="09:45", net_budget=None, include_execution=False):
     """Rows are keyed by the date when the label becomes observable, not just the entry date."""
+    if include_execution and not net_budget:
+        raise ValueError("独立买入定量需要正数本金")
     state = Timeframes(candles=True)
     days = {}
     lot = 200 if code.startswith(("688", "689")) else 100
@@ -58,9 +60,29 @@ def samples(code, bars, joined="", *, exit_label="09:45", net_budget=None):
         if net_budget is not None:
             target = simulated_net(entry, exit_bar, lot, net_budget)
         if target is not None:
-            result.append(dict(code=code, signalDate=str(day), exitDate=str(following),
-                               features=before["feature"], target=target))
+            sample = dict(code=code, signalDate=str(day), exitDate=str(following), features=before["feature"], target=target)
+            if include_execution:
+                sample["execution"] = target_at_exit(code, entry, exit_bar, net_budget)
+            result.append(sample)
     return result
+
+
+def target_at_exit(code, entry, exit_bar, budget):
+    """Size the buy from its own bar and mark any unsold shares at the exit observation."""
+    book = new_book(budget)
+    def fill(side, bar):
+        at = bar.observed_at
+        order = dict(code=code, side=side, budget=budget, available=(at - 2 * INTERVAL).isoformat())
+        return execute(book, order, bar, at)
+
+    buy = fill("BUY", entry)
+    if buy["action"] != "成交":
+        return None
+    basis = money(budget - book["cash"])
+    sell = fill("SELL", exit_bar)
+    remaining = buy["quantity"] - sell.get("quantity", 0)
+    equity = book["cash"] + remaining * exit_bar.close
+    return dict(target=(equity - budget) / basis, bought=buy["quantity"], unsold=remaining)
 
 
 def simulated_net(entry, exit_bar, lot, budget):

@@ -9,7 +9,7 @@ import sqlite3
 from statistics import fmean
 from types import SimpleNamespace
 
-from . import cross_daily_execution, cross_screen, tail_model
+from . import cross_daily_execution, cross_screen, momentum_observed, tail_model
 from .alpha_daily import get, save
 from .alpha_trials import START, END, Panel
 from .cross_panel import CrossPanel
@@ -78,7 +78,8 @@ def momentum(db, first, end):
         arms[label] = dict(net=book["equity"]/spec["capital"]-1, fees=book["fees"], fills=book["fills"],
                            holdings=len(book["positions"]), performance=model)
     return dict(start=curve[0]["at"], end=curve[-1]["at"], stocks=len(panel), points=len(curve), coverage=coverage,
-                poolBenchmark=curve[-1]["benchmark"]/spec["capital"]-1, arms=arms)
+                poolBenchmark=curve[-1]["benchmark"]/spec["capital"]-1, arms=arms,
+                observed=momentum_observed.study(db, panel, rule, spec["capital"], first, end))
 
 
 def examine_ridge(db, root):
@@ -87,25 +88,39 @@ def examine_ridge(db, root):
     model, split = history["model"], history["validationStart"]
     joined = {r["code"]: r["joined"] for r in history["members"]}
     archives = history["researchSnapshots"]
-    labels = {"原毛收益": {}, "同开盘扣费": {"net_budget": spec["capital"]*.32},
+    labels = {"原毛收益": {}, "同开盘扣费": {"net_budget": spec["capital"]*.32, "include_execution": True},
               "延至十点扣费": {"net_budget": spec["capital"]*.32, "exit_label": "10:05"}}
     training = {k: [] for k in labels}
+    matched_gross, executable = [], []
     for i, digest in enumerate(archives):
         panel = lab.jobs.read_panel(digest)
         if i == 0:
             traded = panel
         for code, bars in panel.items():
             development = [b for b in bars if str(b.observed_at.date()) < split]
-            for label, options in labels.items():
-                training[label].extend(tail_model.samples(code, development, joined[code], **options))
+            batch = {label: tail_model.samples(code, development, joined[code], **options) for label, options in labels.items()}
+            gross = {r["signalDate"]: r for r in batch["原毛收益"]}
+            for net in batch["同开盘扣费"]:
+                fill = net.pop("execution")
+                if fill is None:
+                    raise ValueError("历史可配对样本的买入无法按当时容量复现")
+                matched_gross.append(gross[net["signalDate"]])
+                executable.append((dict(net, target=fill["target"]), fill))
+            for label, rows in batch.items():
+                training[label].extend(rows)
+    training["同样本毛收益"] = matched_gross
+    training["买入独立定量扣费"] = [row for row, _ in executable]
     fits = {"原毛收益": model}
     rebuild = tail_model.train(training["原毛收益"], split, alpha=model["alpha"], formulas=model["formulas"])
-    for label in ("同开盘扣费", "延至十点扣费"):
-        fits[label] = tail_model.train(training[label], split, alpha=model["alpha"], formulas=model["formulas"])
+    for label, rows in training.items():
+        if label != "原毛收益":
+            fits[label] = tail_model.train(rows, split, alpha=model["alpha"], formulas=model["formulas"])
     variants = {"原毛收益": (model, None, spec["rule"]["code"]),
                 "同开盘扣费": (fits["同开盘扣费"], None, None),
                 "原评分延至十点": (model, "09:55", None),
-                "延至十点扣费": (fits["延至十点扣费"], "09:55", None)}
+                "延至十点扣费": (fits["延至十点扣费"], "09:55", None),
+                "同样本毛收益": (fits["同样本毛收益"], None, None),
+                "买入独立定量扣费": (fits["买入独立定量扣费"], None, None)}
     arms = {}
     for label, (fit, cutoff, fixed) in variants.items():
         baseline = dict(history["baselineRule"])
@@ -119,6 +134,8 @@ def examine_ridge(db, root):
                            trainingSamples=fit["samples"])
     return dict(start=split, end=history["lastDay"], reproducedTrainingHash=rebuild["sampleHash"] == model["sampleHash"],
                 reproduction=dict(frozenReturn=history["validationReturn"], replayReturn=arms["原毛收益"]["validationReturn"]),
+                matchedSample=dict(rows=fits["同样本毛收益"]["samples"],
+                                   partialExitRows=sum(fill["unsold"] > 0 for row, fill in executable if row["exitDate"] < split)),
                 arms=arms)
 
 

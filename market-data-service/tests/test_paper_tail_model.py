@@ -55,6 +55,19 @@ def test_incomplete_next_open_and_unknown_corporate_actions_exclude_label():
     assert first not in {r["signalDate"] for r in tail_model.samples(code, bars)}
 
 
+def test_independent_buy_label_keeps_entry_size_and_marks_unsold_shares():
+    code, bars = next(iter(panel().items()))
+    buy, sell = bars[46], bars[48 + 2]
+    budget = 10000.
+    full = tail_model.target_at_exit(code, buy, sell, budget)
+    sell.volume = 2000
+    partial = tail_model.target_at_exit(code, buy, sell, budget)
+    assert full["bought"] == partial["bought"]
+    assert full["unsold"] == 0
+    assert partial["unsold"] == partial["bought"] - 100
+    assert partial["target"] != full["target"]
+
+
 def test_dated_snapshot_warms_daily_trends_without_exposing_pre_membership_bars(tmp_path):
     import gzip
     import hashlib
