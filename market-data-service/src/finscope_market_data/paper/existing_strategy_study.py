@@ -9,7 +9,8 @@ import sqlite3
 from statistics import fmean
 from types import SimpleNamespace
 
-from . import cross_daily_execution, cross_screen, momentum_observed, quality_attribution, reversal_exit_study, tail_model
+from . import cross_daily_execution, cross_screen, momentum_observed, quality_attribution, quality_roe_study
+from . import reversal_exit_study, ridge_signal_study, tail_model
 from .alpha_daily import get, save
 from .alpha_trials import START, END, Panel
 from .cross_panel import CrossPanel
@@ -79,10 +80,11 @@ def momentum(db, first, end):
                            holdings=len(book["positions"]), performance=model)
     return dict(start=curve[0]["at"], end=curve[-1]["at"], stocks=len(panel), points=len(curve), coverage=coverage,
                 poolBenchmark=curve[-1]["benchmark"]/spec["capital"]-1, arms=arms,
-                observed=momentum_observed.study(db, panel, rule, spec["capital"], first, end))
+                observed=momentum_observed.study(db, panel, rule, spec["capital"], first, end,
+                                                replacement=exit_policy("择优换仓", rule)))
 
 
-def examine_ridge(db, root):
+def examine_ridge(db, root, *, signals_only=False):
     spec, history = version(db, 3)
     lab = PaperLab(root/"paper-trading.db", lambda: None)
     model, split = history["model"], history["validationStart"]
@@ -91,7 +93,7 @@ def examine_ridge(db, root):
     labels = {"原毛收益": {}, "同开盘扣费": {"net_budget": spec["capital"]*.32, "include_execution": True},
               "延至十点扣费": {"net_budget": spec["capital"]*.32, "exit_label": "10:05"}}
     training = {k: [] for k in labels}
-    matched_gross, executable = [], []
+    matched_gross, executable, relaxed_development = [], [], []
     for i, digest in enumerate(archives):
         panel = lab.jobs.read_panel(digest)
         if i == 0:
@@ -99,6 +101,8 @@ def examine_ridge(db, root):
         for code, bars in panel.items():
             development = [b for b in bars if str(b.observed_at.date()) < split]
             batch = {label: tail_model.samples(code, development, joined[code], **options) for label, options in labels.items()}
+            relaxed_development.extend(tail_model.samples(code, development, joined[code], net_budget=spec["capital"]*.32,
+                                                         include_execution=True, allow_blocked_exit=True))
             gross = {r["signalDate"]: r for r in batch["原毛收益"]}
             for net in batch["同开盘扣费"]:
                 fill = net.pop("execution")
@@ -115,6 +119,10 @@ def examine_ridge(db, root):
     for label, rows in training.items():
         if label != "原毛收益":
             fits[label] = tail_model.train(rows, split, alpha=model["alpha"], formulas=model["formulas"])
+    evidence = ridge_signal_study.evidence(traded, joined, split, spec["capital"]*.32,
+        {k: fits[k] for k in ("原毛收益", "同样本毛收益", "同开盘扣费", "买入独立定量扣费")}, relaxed_development)
+    if signals_only:
+        return dict(start=split, end=history["lastDay"], rankEvidence=evidence)
     variants = {"原毛收益": (model, None, spec["rule"]["code"]),
                 "同开盘扣费": (fits["同开盘扣费"], None, None),
                 "原评分延至十点": (model, "09:55", None),
@@ -136,7 +144,7 @@ def examine_ridge(db, root):
                 reproduction=dict(frozenReturn=history["validationReturn"], replayReturn=arms["原毛收益"]["validationReturn"]),
                 matchedSample=dict(rows=fits["同样本毛收益"]["samples"],
                                    partialExitRows=sum(fill["unsold"] > 0 for row, fill in executable if row["exitDate"] < split)),
-                arms=arms)
+                arms=arms, rankEvidence=evidence)
 
 
 def reversal(root):
@@ -204,7 +212,7 @@ def quality_source(code, quality_score):
     return code.replace(marker, "0 if ctx['control'] else " + quality_score)
 
 
-def quality(db, root):
+def quality(db, root, *, roe_only=False):
     archived = db.execute("""SELECT p.request,w.result FROM paper_job p JOIN paper_walk_result w ON p.id=w.job
         WHERE p.id=25""").fetchone()
     if not archived:
@@ -221,6 +229,8 @@ def quality(db, root):
 
     phases = {}
     capital = study["funding"]["amount"]
+    if roe_only:
+        return quality_roe_study.study(root, panel, days, capital, program.cadence)
     for label, score in variants.items():
         candidate = quality_source(program.code, score)
         with PythonStrategy(candidate, evidence["image"]) as runtime:
@@ -237,12 +247,12 @@ def run(root, focus, first, end):
     with closing(sqlite3.connect((root/"paper-trading.db").resolve().as_uri()+"?mode=ro", uri=True)) as db:
         if focus == "1":
             data = momentum(db, first, end)
-        elif focus == "3":
-            data = examine_ridge(db, root)
+        elif focus in ("3", "3-FACTORS"):
+            data = examine_ridge(db, root, signals_only=focus == "3-FACTORS")
         elif focus == "A06":
             data = reversal(root)
         else:
-            data = quality(db, root)
+            data = quality(db, root, roe_only=focus == "QUALITY-ROE")
     save(root / f"existing-strategy-{focus}-study.json", data)
     return data
 
@@ -282,6 +292,8 @@ def summaries(root):
             summary["observed"] = result.get("observed")
         elif key == "3":
             summary["matchedSample"] = result.get("matchedSample")
+            ranking = get(root / "existing-strategy-3-FACTORS-study.json", {})
+            summary["rankEvidence"] = ranking.get("rankEvidence") or result.get("rankEvidence")
         elif key == "QUALITY" and result.get("attribution"):
             detail = result["attribution"]
             matched = result["arms"]["仅 ROE"]
@@ -290,13 +302,18 @@ def summaries(root):
                                                 unverifiedActions=[matched[side]["unresolvedActionDays"] for side in ("strategy", "control")],
                                                 **{k: v if k != "industries" else v[:6] for k, v in detail["groups"].items()
                                                    if k != "stocks"})
+            roe = get(root / "existing-strategy-QUALITY-ROE-study.json", {})
+            if roe:
+                summary["roeVariants"] = {**roe, "results": {mode: {label: {k: row[k] for k in (
+                    "net", "fees", "fills", "meanExposure", "unresolvedActionDays")} for label, row in rows.items()}
+                    for mode, rows in roe["results"].items()}}
         out.append(summary)
     return out
 
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("focus", choices=("1", "3", "A06", "QUALITY"))
+    parser.add_argument("focus", choices=("1", "3", "3-FACTORS", "A06", "QUALITY", "QUALITY-ROE"))
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--first", default="2026-11-25")
     parser.add_argument("--end", default="2026-12-03")

@@ -83,8 +83,11 @@ type ObservedReplay = {
   net: number; benchmark: number; fills: number; matchedFills: number; actualFills: number;
   equityFrames: number; scoreFrames: number; averageExposure: number;
   attribution: { exposure: number; selection: number; tradeToMark: number; fees: number; residual: number };
+  trading?: { openToMark?: number; openingSlippage?: number };
 };
 type QualityGroup = { key: string; roe: number; value: number; difference: number };
+type RankEvidence = { frames: number; days: number; rows: number; rankIC: number | null; topSpread: number | null };
+type ReplayMetrics = { net: number | null; fills: number; fees: number; averageExposure?: number; meanExposure?: number | null };
 type ExistingStudy = {
   key: string;
   title: string;
@@ -96,13 +99,22 @@ type ExistingStudy = {
   fills?: number;
   topContribution?: number;
   reconciliation?: number;
-  observed?: { points: number; actual: number; archivedScores: ObservedReplay; original: ObservedReplay; minimumHold: ObservedReplay } | null;
+  observed?: { points: number; actual: number; archivedScores: ObservedReplay; original: ObservedReplay; minimumHold: ObservedReplay;
+    inputAudit?: { scoreValues: number; matchedValues: number; topRankFrames: number; differentMarks: number;
+      markedPrices: number; capturedFrames: number; capturedScoreMatches: number };
+    comparisons?: Record<string, ReplayMetrics>; scoreEvidence?: RankEvidence;
+  } | null;
   matchedSample?: { rows: number; partialExitRows: number } | null;
   morningExits?: Record<string, { start: string; end: string; results: Record<string, {
     net: number; dd: number; fees: number; fills: number;
   }> }> | null;
   qualityAttribution?: { decisions: number; leverage: string; unallocated: number; unverifiedActions: number[];
     industries: QualityGroup[]; sizes: QualityGroup[]; roeHistory: QualityGroup[] };
+  rankEvidence?: { coverage: Record<string, { rows: number; blocked: number; partial: number }>;
+    rows: Record<string, Record<string, RankEvidence>>;
+    rankingMatches: Record<string, { days: number; full: number; topThree: number }> } | null;
+  roeVariants?: { coverage: { day: string; original: number; matched: number; matchedWeight: number }[];
+    results: Record<string, Record<string, ReplayMetrics & { unresolvedActionDays: number }>> };
 };
 type Report = {
   existingStudies?: ExistingStudy[];
@@ -127,12 +139,15 @@ const tint = (v: number) => (v > 0 ? 'positive' : v < 0 ? 'negative' : '');
 const cash = (v: number) => v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function MomentumObserved({ result }: { result: NonNullable<ExistingStudy['observed']> }) {
-  const { original, minimumHold, archivedScores } = result;
+  const { original, minimumHold, archivedScores, inputAudit, comparisons, scoreEvidence } = result;
   return <details>
     <summary>按实际决策时点复放</summary>
-    <p>{result.points} 个时点，原账本 {percent(result.actual)}。使用账本评分重放，逐笔匹配 {original.matchedFills}/{original.actualFills} 笔成交，
+    <p>{result.points} 个时点，原账本 {percent(result.actual)}。按原决策记录重放，逐笔匹配 {original.matchedFills}/{original.actualFills} 笔成交，
       {' '}逐点净值匹配 {original.equityFrames}/{result.points}。归档行情重算评分一致 {archivedScores.scoreFrames}/{result.points}，扣费 {percent(archivedScores.net)}。</p>
     <p>同期股票池等权 {percent(original.benchmark)}。金额列合计为相对等权池的收益差。</p>
+    {inputAudit && <p>归档个股评分一致 {inputAudit.matchedValues}/{inputAudit.scoreValues}，前列次序一致 {inputAudit.topRankFrames}/{result.points}。
+      {' '}已记录持仓估值有 {inputAudit.differentMarks}/{inputAudit.markedPrices} 项与归档价格不同。
+      {' '}精确输入重算 {inputAudit.capturedScoreMatches}/{inputAudit.capturedFrames || '—'} 个决策时点。</p>}
     <table><thead><tr>{['版本', '扣费收益', '平均仓位', '敞口差／元', '持仓选择／元', '成交至估值／元', '费用贡献／元', '对账差／元'].map(label =>
       <th key={label}>{label}</th>)}</tr></thead><tbody>
       {([['原规则', original], ['最短持有', minimumHold]] as const).map(([label, row]) => <tr key={label}>
@@ -141,6 +156,40 @@ function MomentumObserved({ result }: { result: NonNullable<ExistingStudy['obser
         <td>{cash(row.attribution.fees)}</td><td>{cash(row.attribution.residual)}</td>
       </tr>)}
     </tbody></table>
+    {original.trading && <p>原规则的成交至估值差包含开盘至估值变化 {cash(original.trading.openToMark ?? 0)} 元、滑点 {cash(original.trading.openingSlippage ?? 0)} 元。</p>}
+    {scoreEvidence && <p>原评分与最早次日可卖窗口的毛收益 Rank IC {scoreEvidence.rankIC?.toFixed(3) ?? '—'}，
+      {' '}{scoreEvidence.frames} 个截面、{scoreEvidence.days} 个信号日。</p>}
+    {comparisons && <ReplayComparison rows={Object.entries(comparisons)} />}
+  </details>;
+}
+
+function ReplayComparison({ rows }: { rows: [string, ReplayMetrics][] }) {
+  return <table><thead><tr>{['实验', '扣费收益', '平均仓位', '费用／元', '成交'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+    <tbody>{rows.map(([name, row]) => {
+      const exposure = row.averageExposure ?? row.meanExposure;
+      return <tr key={name}><th>{name}</th><td>{row.net == null ? '—' : percent(row.net)}</td>
+        <td>{exposure == null ? '—' : percent(exposure)}</td><td>{cash(row.fees)}</td><td>{row.fills}</td></tr>;
+    })}</tbody></table>;
+}
+
+function RidgeEvidence({ evidence }: { evidence: NonNullable<ExistingStudy['rankEvidence']> }) {
+  return <details><summary>留出段因子与模型排名</summary>
+    <p>{Object.entries(evidence.coverage).map(([name, row]) => `${name} ${row.rows} 条可买且可估值，${row.blocked} 条无法退出，${row.partial} 条部分退出`).join('。')}。</p>
+    <table><thead><tr>{['因子或模型', '样本', '有效日', 'Rank IC', '高低分组收益差', '前三顺序一致日'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+      <tbody>{Object.entries(evidence.rows).flatMap(([name, rows]) => Object.entries(rows).map(([label, row]) => {
+        const match = label === '可买且可估值' ? evidence.rankingMatches[name] : undefined;
+        return <tr key={`${name}-${label}`}><th>{name}</th><td>{label}</td><td>{row.days}</td><td>{row.rankIC?.toFixed(3) ?? '—'}</td>
+          <td>{row.topSpread == null ? '—' : percent(row.topSpread)}</td><td>{match ? `${match.topThree}/${match.days}` : '—'}</td></tr>;
+      }))}</tbody></table>
+  </details>;
+}
+
+function RoeVariants({ study }: { study: NonNullable<ExistingStudy['roeVariants']> }) {
+  return <details><summary>价值陷阱与 ROE 四组对照</summary>
+    <p>行业和市值配平后，各次调仓可比目标 {study.coverage.map(row => `${row.matched}/${row.original}`).join('、')} 只，其余预算保留现金。</p>
+    {Object.entries(study.results).map(([label, rows]) => <section key={label}><h4>{label}</h4>
+      <ReplayComparison rows={Object.entries(rows)} />
+    </section>)}
   </details>;
 }
 
@@ -298,6 +347,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
               {study.observed && <p>完整归档行情回放</p>}
               {study.matchedSample && <p>同一训练样本 {study.matchedSample.rows} 条。固定入场数量的标签中，
                 {' '}{study.matchedSample.partialExitRows} 条有剩余股份按退出窗口收盘价估值。</p>}
+              {study.rankEvidence && <RidgeEvidence evidence={study.rankEvidence} />}
               {study.arms.length ? <table>
                 <thead><tr>{['版本', '扣费收益', '策略对照', study.benchmarkLabel ?? '基准', '费用／元', '成交'].map(label =>
                   <th key={label}>{label}</th>)}</tr></thead>
@@ -310,6 +360,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
                 {' '}{cash(study.topContribution ?? 0)} 元，成交及期末估值与原净值对账差 {cash(study.reconciliation ?? 0)} 元。</p>}
               {study.morningExits && <ReversalExits phases={study.morningExits} />}
               {study.qualityAttribution && <QualityAttribution detail={study.qualityAttribution} />}
+              {study.roeVariants && <RoeVariants study={study.roeVariants} />}
             </details>)}
           </article>}
           <CrossSectionResearch campaigns={data?.crossResearch ?? []} onAccount={onPaperAccount} />

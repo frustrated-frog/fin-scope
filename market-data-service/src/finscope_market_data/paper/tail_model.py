@@ -23,7 +23,8 @@ HYPOTHESIS = "14:45 已收盘的多周期价格信息能否改善隔夜选股？
 DEFAULT_FEATURES = FEATURES[:4]
 
 
-def samples(code, bars, joined="", *, exit_label="09:45", net_budget=None, include_execution=False):
+def samples(code, bars, joined="", *, exit_label="09:45", net_budget=None, include_execution=False,
+            allow_blocked_exit=False):
     """Rows are keyed by the date when the label becomes observable, not just the entry date."""
     if include_execution and not net_budget:
         raise ValueError("独立买入定量需要正数本金")
@@ -54,15 +55,18 @@ def samples(code, bars, joined="", *, exit_label="09:45", net_budget=None, inclu
                 or "09:35" not in after):
             continue
         entry, exit_bar = before.get("14:55"), after.get(exit_label)
-        if not (has_capacity(entry, lot) and has_capacity(exit_bar, lot)):
+        exit_executable = has_capacity(exit_bar, lot)
+        if not has_capacity(entry, lot) or (not exit_executable and not (allow_blocked_exit and exit_bar)):
             continue
         target = exit_bar.open / entry.open - 1
-        if net_budget is not None:
+        if net_budget is not None and not allow_blocked_exit:
             target = simulated_net(entry, exit_bar, lot, net_budget)
         if target is not None:
             sample = dict(code=code, signalDate=str(day), exitDate=str(following), features=before["feature"], target=target)
             if include_execution:
                 sample["execution"] = target_at_exit(code, entry, exit_bar, net_budget)
+            if allow_blocked_exit:
+                sample["exitExecutable"] = exit_executable
             result.append(sample)
     return result
 
@@ -79,7 +83,8 @@ def target_at_exit(code, entry, exit_bar, budget):
     if buy["action"] != "成交":
         return None
     basis = money(budget - book["cash"])
-    sell = fill("SELL", exit_bar)
+    lot = 200 if code.startswith(("688", "689")) else 100
+    sell = fill("SELL", exit_bar) if has_capacity(exit_bar, lot) else {}
     remaining = buy["quantity"] - sell.get("quantity", 0)
     equity = book["cash"] + remaining * exit_bar.close
     return dict(target=(equity - budget) / basis, bought=buy["quantity"], unsold=remaining)

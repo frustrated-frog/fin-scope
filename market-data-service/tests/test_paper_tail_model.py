@@ -68,6 +68,18 @@ def test_independent_buy_label_keeps_entry_size_and_marks_unsold_shares():
     assert partial["target"] != full["target"]
 
 
+def test_rank_audit_includes_a_priced_but_blocked_exit():
+    code, bars = next(iter(panel().items()))
+    first = bars[0].observed_at.date().isoformat()
+    bars[48 + 2].volume = 100
+    strict = tail_model.samples(code, bars, net_budget=10000, include_execution=True)
+    assert first not in {r["signalDate"] for r in strict}
+    relaxed = tail_model.samples(code, bars, net_budget=10000, include_execution=True, allow_blocked_exit=True)
+    row = next(r for r in relaxed if r["signalDate"] == first)
+    assert not row["exitExecutable"]
+    assert row["execution"]["unsold"] == row["execution"]["bought"]
+
+
 def test_dated_snapshot_warms_daily_trends_without_exposing_pre_membership_bars(tmp_path):
     import gzip
     import hashlib

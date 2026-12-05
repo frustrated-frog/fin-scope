@@ -5,8 +5,8 @@ from datetime import datetime, timedelta
 import json
 from statistics import fmean
 
-from . import decision_inputs
-from .engine import advance, money, new_book, score
+from . import cross_targets, decision_inputs, return_targets, signal_diagnostics
+from .engine import INTERVAL, advance, money, new_book, score, unfilled_reason
 
 
 def frames(panel, points):
@@ -31,11 +31,12 @@ def fill_key(event):
     return tuple(event[k] for k in ("code", "side", "quantity", "price", "fee"))
 
 
-def replay(panel, points, rule, capital, *, recorded_scores=True, snapshots=None):
+def replay(panel, points, rule, capital, *, recorded_scores=True, snapshots=None, exit_policy=None):
     book = new_book(capital)
     attribution = Counter()
     rejected = Counter()
     matching = Counter()
+    trading = Counter()
     exposed = []
     previous = dict(equity=capital, benchmark=capital, holdings={})
     marked = {}
@@ -49,9 +50,9 @@ def replay(panel, points, rule, capital, *, recorded_scores=True, snapshots=None
             # The rule's score is independent of holdings. Both exit variants can use the same stored rankings.
             observed_scores = {code: observed["scores"].get(code) if code in histories else None for code in panel}
             current = advance(book, rule, histories, at, announced, capital, universe=list(panel),
-                              decide=lambda *_: (None, observed_scores))
+                              decide=lambda *_: (None, observed_scores), classic_exit=exit_policy)
         else:
-            current = advance(book, rule, histories, at, announced, capital, universe=universe)
+            current = advance(book, rule, histories, at, announced, capital, universe=universe, classic_exit=exit_policy)
         matching["missingQuotes"] += len(visible - histories.keys())
         matching["scoreFrames"] += current["scores"] == observed["scores"]
         matching["equityFrames"] += current["equity"] == observed["equity"]
@@ -69,6 +70,11 @@ def replay(panel, points, rule, capital, *, recorded_scores=True, snapshots=None
         exposure = invested / previous["benchmark"] * pool_change
         fills_to_mark = sum((1 if e["side"] == "BUY" else -1) * e["quantity"] * (updated[e["code"]] - e["price"])
                             for e in fills)
+        for event in fills:
+            shares = event["quantity"] * (1 if event["side"] == "BUY" else -1)
+            trading["grossTurnover"] += abs(shares) * event["price"]
+            trading["openToMark"] += shares * (updated[event["code"]] - event["executionOpen"])
+            trading["openingSlippage"] += shares * (event["executionOpen"] - event["price"])
         fees = sum(e["fee"] for e in fills)
         attribution.update(dict(exposure=exposure - pool_change, selection=carry - exposure,
                                 tradeToMark=fills_to_mark, fees=-fees,
@@ -78,7 +84,7 @@ def replay(panel, points, rule, capital, *, recorded_scores=True, snapshots=None
     return dict(net=book["equity"]/capital-1, benchmark=previous["benchmark"]/capital-1,
                 fees=book["fees"], fills=book["fills"], averageExposure=fmean(exposed),
                 attribution={key: round(value, 4) for key, value in attribution.items()},
-                rejected=dict(rejected), **matching)
+                rejected=dict(rejected), trading={k: money(v) for k, v in trading.items()}, **matching)
 
 
 def input_audit(panel, points, rule, snapshots):
@@ -122,7 +128,54 @@ def input_audit(panel, points, rule, snapshots):
     return dict(counts, byCode={code: dict(row) for code, row in securities.items()})
 
 
-def study(db, panel, rule, capital, first, end):
+def tradable_equal(panel, points, capital, snapshots):
+    """Buy the original pool once at equal target weights, sharing the real observation clock."""
+    book = new_book(capital)
+    weights = {code: 1/len(panel) for code in panel}
+    announced = None
+    attempted = False
+    exposure = []
+    for observed, (at, history, ready, _) in zip(points, frames(panel, points)):
+        if observed["at"] in snapshots:
+            history, ready, _ = snapshots[observed["at"]]
+        bars = {code: rows[-1] for code, rows in history.items() if not getattr(rows[-1], "estimated_volume", False)}
+        if announced is None:
+            announced = ready
+        elif not attempted and announced <= at-INTERVAL:
+            cross_targets.trade(book, weights, bars, at, quote=lambda bar: bar.open,
+                                capacity=lambda bar: (int(bar.volume*.05), "本根成交量不足一手"),
+                                reject=lambda order, bar, end: unfilled_reason(dict(order, available=announced.isoformat()), bar, end),
+                                bounds=lambda bar: (bar.low, bar.high))
+            attempted = True
+        for code in book["positions"].keys() & bars.keys():
+            book["positions"][code]["price"] = bars[code].close
+        value = sum(p["price"] * sum(q for _, q in p["lots"]) for p in book["positions"].values())
+        book["equity"] = money(book["cash"] + value)
+        exposure.append(value/book["equity"])
+    return dict(net=book["equity"]/capital-1, fills=book["fills"], holdings=len(book["positions"]),
+                fees=book["fees"], averageExposure=fmean(exposure))
+
+
+def score_evidence(panel, points, rule, snapshots):
+    times = sorted({bar.observed_at for rows in panel.values() for bar in rows})
+    index = {at: i for i, at in enumerate(times)}
+    code_index = {code: i for i, code in enumerate(panel)}
+    labels = dict(return_targets.trading_targets(panel, times, list(panel)))["intraday_first_sell"]
+    groups = {}
+    for point in points:
+        at = datetime.fromisoformat(point["at"])
+        if at not in index:
+            continue
+        scores = point["scores"]
+        if point["at"] in snapshots:
+            history, _, _ = snapshots[point["at"]]
+            scores = {code: score(rule, rows) for code, rows in history.items()}
+        groups[point["at"]] = [(code, value, float(labels[index[at], code_index[code]]))
+                               for code, value in scores.items() if value is not None and code in code_index]
+    return signal_diagnostics.compare(groups)
+
+
+def study(db, panel, rule, capital, first, end, *, replacement=None):
     account = db.execute("SELECT started FROM paper_account WHERE id=1").fetchone()
     if not account:
         return None
@@ -136,6 +189,16 @@ def study(db, panel, rule, capital, first, end):
     base = replay(panel, points, rule, capital, snapshots=snapshots)
     held = replay(panel, points, rule.model_copy(update={"minimumHoldSessions": 2}), capital, snapshots=snapshots)
     actual = points[-1]["equity"]/capital-1
+    compare = {"整手等权买入持有": tradable_equal(panel, points, capital, snapshots)}
+    for label, test_rule, cash in (("仅本金×10", rule, capital*10),
+                                  ("仅持仓数减半", rule.model_copy(update={"slots": max(1, rule.slots//2)}), capital),
+                                  ("仅降低入场阈值", rule.model_copy(update={"entry": (rule.entry+rule.exit)/2}), capital)):
+        arm = replay(panel, points, test_rule, cash, snapshots=snapshots)
+        compare[label] = {key: arm[key] for key in ("net", "fees", "fills", "averageExposure")}
+    if replacement is not None:
+        arm = replay(panel, points, rule, capital, snapshots=snapshots, exit_policy=replacement)
+        compare["仅更强候选才换仓"] = {key: arm[key] for key in ("net", "fees", "fills", "averageExposure")}
     return dict(start=points[0]["at"], end=points[-1]["at"], points=len(points), actual=actual,
                 fitGap=base["net"]-actual, archivedScores=archived, original=base, minimumHold=held,
-                inputAudit=input_audit(panel, points, rule, snapshots))
+                inputAudit=input_audit(panel, points, rule, snapshots), comparisons=compare,
+                scoreEvidence=score_evidence(panel, points, rule, snapshots))

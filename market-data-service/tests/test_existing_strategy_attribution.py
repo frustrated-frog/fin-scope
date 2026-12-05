@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from finscope_market_data.paper.quality_attribution import roe_history
+from finscope_market_data.paper.quality_roe_study import ARMS, targets
 from finscope_market_data.paper.reversal_exit_study import early_exit
 
 
@@ -28,3 +29,15 @@ def test_roe_persistence_ignores_prior_period_revisions_published_later():
     classify = roe_history(history)
     assert classify("600001", "2026-12-01") == "两期 ROE 均为正"
     assert classify("600001", "2026-12-02") == "当期 ROE 转正"
+
+
+def test_roe_matched_arms_share_sector_size_weight_and_leave_unmatched_cash():
+    market = {"A": {"industry": "甲", "cap": 10}, "B": {"industry": "乙", "cap": 20},
+              "C": {"industry": "甲", "cap": 10}, "D": {"industry": "甲", "cap": 20}}
+    orders = dict(zip(ARMS, (["A", "B", "C", "D"], ["C", "D"], ["D", "C", "A", "B"], ["C"])))
+    raw, matched = targets(market, orders)
+    assert raw[ARMS[0]].keys() == market.keys()
+    for label in ARMS:
+        assert list(matched[label]) == (["A"] if label == ARMS[0] else ["C"])
+        assert sum(matched[label].values()) < 1
+        assert sum(matched[label].values()) == raw[ARMS[0]]["A"]
