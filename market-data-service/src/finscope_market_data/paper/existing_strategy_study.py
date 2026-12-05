@@ -9,7 +9,7 @@ import sqlite3
 from statistics import fmean
 from types import SimpleNamespace
 
-from . import cross_daily_execution, cross_screen, momentum_observed, tail_model
+from . import cross_daily_execution, cross_screen, momentum_observed, quality_attribution, reversal_exit_study, tail_model
 from .alpha_daily import get, save
 from .alpha_trials import START, END, Panel
 from .cross_panel import CrossPanel
@@ -193,7 +193,8 @@ def reversal(root):
                 open=marks, closed=rows, earlyTiming=timing,
                 netReconcile=round(sum(x["pnl"] for x in rows+marks) - base["net"]*base["capital"], 2),
                 byCode=group("code"), byIndustry=group("industry"), byEntry=group("entry"), timing=base["timing"],
-                wins=sum(r["pnl"] > 0 for r in rows), losses=sum(r["pnl"] < 0 for r in rows))
+                wins=sum(r["pnl"] > 0 for r in rows), losses=sum(r["pnl"] < 0 for r in rows),
+                morningExits=reversal_exit_study.study(root, panel, tape, sessions, END))
 
 
 def quality_source(code, quality_score):
@@ -224,8 +225,10 @@ def quality(db, root):
         candidate = quality_source(program.code, score)
         with PythonStrategy(candidate, evidence["image"]) as runtime:
             phases[label] = cross_screen.sample(panel, days, program, runtime, capital, aligned=True)
-    executed = cross_daily_execution.evaluate(root, panel, phases, capital, target_aware=True)
+    tracker = quality_attribution.tracker(panel, days, capital)
+    executed = cross_daily_execution.evaluate(root, panel, phases, capital, target_aware=True, attribution={"仅 ROE": tracker})
     return dict(start=days[0], end=days[-1], unavailableDates=executed["unavailableDates"],
+                attribution=quality_attribution.contrast(tracker, phases["仅 ROE"]),
                 arms={label: {k: executed[label][k] for k in ("strategy", "control", "benchmark")}
                       for label in variants})
 
@@ -257,7 +260,8 @@ def summaries(root):
             top = sum(amount for _, amount in result["byCode"][:3])
             out.append(dict(key=key, title=title, start=result.get("start"), end=result.get("end"),
                             fills=result["fills"], net=result["net"],
-                            topContribution=top, reconciliation=result["netReconcile"], arms=[]))
+                            topContribution=top, reconciliation=result["netReconcile"], arms=[],
+                            morningExits=result.get("morningExits")))
             continue
         arms = []
         for label, arm in result["arms"].items():
@@ -273,7 +277,20 @@ def summaries(root):
                                  benchmark=result["poolBenchmark"]))
         first = result.get("start") or next(iter(result["arms"].values())).get("firstDay")
         last = result.get("end") or next(iter(result["arms"].values())).get("lastDay")
-        out.append(dict(key=key, title=title, start=first[:10], end=last[:10], benchmarkLabel=benchmarks[key], arms=arms))
+        summary = dict(key=key, title=title, start=first[:10], end=last[:10], benchmarkLabel=benchmarks[key], arms=arms)
+        if key == "1":
+            summary["observed"] = result.get("observed")
+        elif key == "3":
+            summary["matchedSample"] = result.get("matchedSample")
+        elif key == "QUALITY" and result.get("attribution"):
+            detail = result["attribution"]
+            matched = result["arms"]["仅 ROE"]
+            summary["qualityAttribution"] = dict(decisions=detail["decisions"], leverage=detail["leverageStatus"],
+                                                unallocated=detail["residual"],
+                                                unverifiedActions=[matched[side]["unresolvedActionDays"] for side in ("strategy", "control")],
+                                                **{k: v if k != "industries" else v[:6] for k, v in detail["groups"].items()
+                                                   if k != "stocks"})
+        out.append(summary)
     return out
 
 

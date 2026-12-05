@@ -7,12 +7,14 @@ from . import forward_attribution
 
 
 class Attribution:
-    def __init__(self, history, days, first, last, capital):
+    def __init__(self, history, days, first, last, capital, *, groupers=None):
         self.history = history
         self.previous = dict(zip(days[1:], days))
         self.first, self.last, self.capital = first, last, capital
         self.opening = [None, None]
-        self.groups = [{k: Counter() for k in ("stocks", "industries", "sizes")} for _ in range(2)]
+        self.groupers = groupers or {}
+        dimensions = ("stocks", "industries", "sizes", *self.groupers)
+        self.groups = [{k: Counter() for k in dimensions} for _ in range(2)]
         self.unallocated = [0., 0.]
         self.opening_equity = [None, None]
         self.closing_equity = [None, None]
@@ -48,6 +50,8 @@ class Attribution:
             label = "市值未知" if size is None or cut is None else ("小市值半组" if size <= cut else "大市值半组")
             for dim, key in (("stocks", code), ("industries", group), ("sizes", label)):
                 self.groups[i][dim][key] += point["net"]
+            for dimension, classify in self.groupers.items():
+                self.groups[i][dimension][classify(code, prior)] += point["net"]
         self.unallocated[i] += detail["receivableChange"] + detail["residual"]
 
     def reference(self, prior):

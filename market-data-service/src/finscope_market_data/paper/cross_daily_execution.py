@@ -110,7 +110,7 @@ def match_targets(book, weights, bars, end, retry):
                                reject=rejection, retry=retry)
 
 
-def evaluate(root, panel, phases, capital, *, target_aware=False):
+def evaluate(root, panel, phases, capital, *, target_aware=False, attribution=None):
     required = {}
     for sample in phases.values():
         for code, dates in needs(sample).items():
@@ -120,6 +120,6 @@ def evaluate(root, panel, phases, capital, *, target_aware=False):
     matcher = {"target_match": match_targets} if target_aware else {"opening_match": match_open}
     return {"method": "TDX_DAILY_OPEN_TARGET_V2" if target_aware else METHOD,
             "participation": PARTICIPATION, "unavailableDates": tape.errors, **{
-        phase: replay(panel, sample, tape, capital, **matcher)
+        phase: replay(panel, sample, tape, capital, attribution=(attribution or {}).get(phase), **matcher)
         for phase, sample in phases.items()
     }}

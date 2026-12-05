@@ -79,6 +79,12 @@ type PythonResearch = {
   forward?: { id: number; day: string; days: number; net: number; excess: number | null }[];
   pair: { capital: number; net: number | null; excess: number | null; improvement?: number | null; drawdown: number; fees: number; fills: number; closes: number }[];
 };
+type ObservedReplay = {
+  net: number; benchmark: number; fills: number; matchedFills: number; actualFills: number;
+  equityFrames: number; scoreFrames: number; averageExposure: number;
+  attribution: { exposure: number; selection: number; tradeToMark: number; fees: number; residual: number };
+};
+type QualityGroup = { key: string; roe: number; value: number; difference: number };
 type ExistingStudy = {
   key: string;
   title: string;
@@ -90,6 +96,13 @@ type ExistingStudy = {
   fills?: number;
   topContribution?: number;
   reconciliation?: number;
+  observed?: { points: number; actual: number; archivedScores: ObservedReplay; original: ObservedReplay; minimumHold: ObservedReplay } | null;
+  matchedSample?: { rows: number; partialExitRows: number } | null;
+  morningExits?: Record<string, { start: string; end: string; results: Record<string, {
+    net: number; dd: number; fees: number; fills: number;
+  }> }> | null;
+  qualityAttribution?: { decisions: number; leverage: string; unallocated: number; unverifiedActions: number[];
+    industries: QualityGroup[]; sizes: QualityGroup[]; roeHistory: QualityGroup[] };
 };
 type Report = {
   existingStudies?: ExistingStudy[];
@@ -112,6 +125,46 @@ const percent = (v: number) => (v > 0 ? '+' : '') + (100 * v).toFixed(2) + '%';
 const points = (v: number) => percent(v).slice(0, -1);
 const tint = (v: number) => (v > 0 ? 'positive' : v < 0 ? 'negative' : '');
 const cash = (v: number) => v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function MomentumObserved({ result }: { result: NonNullable<ExistingStudy['observed']> }) {
+  const { original, minimumHold, archivedScores } = result;
+  return <details>
+    <summary>按实际决策时点复放</summary>
+    <p>{result.points} 个时点，原账本 {percent(result.actual)}。使用账本评分重放，逐笔匹配 {original.matchedFills}/{original.actualFills} 笔成交，
+      {' '}逐点净值匹配 {original.equityFrames}/{result.points}。归档行情重算评分一致 {archivedScores.scoreFrames}/{result.points}，扣费 {percent(archivedScores.net)}。</p>
+    <p>同期股票池等权 {percent(original.benchmark)}。金额列合计为相对等权池的收益差。</p>
+    <table><thead><tr>{['版本', '扣费收益', '平均仓位', '敞口差／元', '持仓选择／元', '成交至估值／元', '费用贡献／元', '对账差／元'].map(label =>
+      <th key={label}>{label}</th>)}</tr></thead><tbody>
+      {([['原规则', original], ['最短持有', minimumHold]] as const).map(([label, row]) => <tr key={label}>
+        <th>{label}</th><td>{percent(row.net)}</td><td>{percent(row.averageExposure)}</td>
+        <td>{cash(row.attribution.exposure)}</td><td>{cash(row.attribution.selection)}</td><td>{cash(row.attribution.tradeToMark)}</td>
+        <td>{cash(row.attribution.fees)}</td><td>{cash(row.attribution.residual)}</td>
+      </tr>)}
+    </tbody></table>
+  </details>;
+}
+
+function ReversalExits({ phases }: { phases: NonNullable<ExistingStudy['morningExits']> }) {
+  return <details><summary>A06 买入日早盘修复与次日退出</summary>
+    <table><thead><tr>{['样本', '规则', '扣费收益', '最大回撤', '费用／元', '成交'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+      <tbody>{Object.entries(phases).flatMap(([phase, data]) => Object.entries(data.results).map(([label, row]) =>
+        <tr key={`${phase}-${label}`}><td>{phase} · {data.start} 至 {data.end}</td><th>{label}</th><td>{percent(row.net)}</td>
+          <td>{percent(row.dd)}</td><td>{cash(row.fees)}</td><td>{row.fills}</td></tr>))}</tbody>
+    </table></details>;
+}
+
+function QualityAttribution({ detail }: { detail: NonNullable<ExistingStudy['qualityAttribution']> }) {
+  const groups = { '行业（差异前六）': detail.industries, 市值: detail.sizes, '上年同期盈利持续性': detail.roeHistory };
+  return <details><summary>ROE 相对纯价值的收益归因</summary>
+    <p>{detail.decisions} 次历史调仓。ROE 与纯价值分别有 {detail.unverifiedActions.join('／')} 个持仓证券日的权益待核验，
+      {' '}两组未分摊贡献差 {points(detail.unallocated)} 个百分点。{detail.leverage}。</p>
+    <table><thead><tr>{['分组', '类别', 'ROE 贡献', '纯价值贡献', '差值／百分点'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+      <tbody>{Object.entries(groups).flatMap(([type, rows]) => rows.map(row => <tr key={`${type}-${row.key}`}>
+        <td>{type}</td><th>{row.key}</th><td>{percent(row.roe)}</td><td>{percent(row.value)}</td><td>{points(row.difference)}</td>
+      </tr>))}</tbody>
+    </table></details>;
+}
+
 const notes: Record<string, string> = {
   quality:
     '利润同比超过 10%，营收同比、ROE 为正，PE TTM 在 0 至 30 倍之间。按利润增速（上限 100%）除以市盈率排序。持满 20 个交易日或亏损达 8% 次日开盘退出，期内不因名次波动换股。只使用前一交易日收盘已披露的财报与估值。',
@@ -241,6 +294,10 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
                   ? `${data.momentumForward.day} · ${data.momentumForward.commonCloses} 个共同收盘 · 最短持有 ${percent(data.momentumForward.net)}／原规则 ${percent(data.momentumForward.control)}`
                   : '等待首个共同收盘'}
               </p>}
+              {study.observed && <MomentumObserved result={study.observed} />}
+              {study.observed && <p>完整归档行情回放</p>}
+              {study.matchedSample && <p>同一训练样本 {study.matchedSample.rows} 条。固定入场数量的标签中，
+                {' '}{study.matchedSample.partialExitRows} 条有剩余股份按退出窗口收盘价估值。</p>}
               {study.arms.length ? <table>
                 <thead><tr>{['版本', '扣费收益', '策略对照', study.benchmarkLabel ?? '基准', '费用／元', '成交'].map(label =>
                   <th key={label}>{label}</th>)}</tr></thead>
@@ -251,6 +308,8 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
                   <td>{cash(row.fees)}</td><td>{row.fills}</td></tr>)}</tbody>
               </table> : <p>成交 {study.fills} 笔，扣费 {percent(study.net ?? 0)}，前三只贡献股合计
                 {' '}{cash(study.topContribution ?? 0)} 元，成交及期末估值与原净值对账差 {cash(study.reconciliation ?? 0)} 元。</p>}
+              {study.morningExits && <ReversalExits phases={study.morningExits} />}
+              {study.qualityAttribution && <QualityAttribution detail={study.qualityAttribution} />}
             </details>)}
           </article>}
           <CrossSectionResearch campaigns={data?.crossResearch ?? []} onAccount={onPaperAccount} />
