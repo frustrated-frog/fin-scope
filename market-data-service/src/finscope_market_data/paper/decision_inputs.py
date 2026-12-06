@@ -12,13 +12,22 @@ CREATE TABLE IF NOT EXISTS paper_decision_input (
 """
 
 
-def encode(histories, universe, seen, ready):
+class QuoteWindow(list):
+    def __init__(self, rows, envelope):
+        super().__init__(rows)
+        self.source = {name: getattr(envelope, name, None) for name in ("source_code", "source_family", "quality_status")}
+        self.source.update({name: value.isoformat()
+                            for name in ("as_of", "retrieved_at") if (value := getattr(envelope, name, None)) is not None})
+
+
+def encode(histories, universe, seen, ready, *, sources=None):
     windows = {
         code: [[b.observed_at.isoformat(), b.open, b.high, b.low, b.close, b.volume,
                 bool(getattr(b, "estimated_volume", False))] for b in bars]
         for code, bars in histories.items()
     }
-    body = dict(version=1, universe=universe, seen=seen.isoformat(), ready=ready.isoformat(), windows=windows)
+    body = dict(version=1, universe=universe, seen=seen.isoformat(), ready=ready.isoformat(), windows=windows,
+                sources=sources or {})
     return compress(json.dumps(body, allow_nan=False, separators=(",", ":")).encode(), level=1)
 
 

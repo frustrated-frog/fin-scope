@@ -130,7 +130,8 @@ class PaperLab:
         async with self.limit:
             envelope = await self.router().fetch(DataCapability.MINUTE_BARS, symbol, frequency=5, limit=320)
         bars = [MinutePriceBar.model_validate(b) for b in envelope.data or []]
-        return sorted((b for b in bars if b.symbol == symbol and valid_bar(b)), key=lambda b: b.observed_at)
+        return decision_inputs.QuoteWindow(sorted((b for b in bars if b.symbol == symbol and valid_bar(b)),
+                                                  key=lambda b: b.observed_at), envelope)
 
     async def panel(self, codes):
         result = await asyncio.gather(*(self.bars(c) for c in codes))
@@ -694,7 +695,10 @@ class PaperLab:
             previous < start + i * INTERVAL < end
             for start in (morning, afternoon) for i in range(24)
         )
-        inputs = decision_inputs.encode(history, spec.codes, seen, ready) if isinstance(spec.rule, Rule) else None
+        inputs = None
+        if isinstance(spec.rule, Rule):
+            sources = {code: window.source for code, window in panel.items() if isinstance(window, decision_inputs.QuoteWindow)}
+            inputs = decision_inputs.encode(history, spec.codes, seen, ready, sources=sources)
         with self.db() as db:
             changed = db.execute("UPDATE paper_account SET book=?,revision=revision+1,status=? WHERE id=? AND revision=?",
                                  (dumps(book), "部分行情缺失，沿用最近估值" if book["stale"] else "已同步盘中行情", row["id"], row["revision"]))

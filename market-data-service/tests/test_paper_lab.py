@@ -69,7 +69,7 @@ async def test_replay_manual_deployment_and_paired_forward_evidence(tmp_path, mo
         add(START-timedelta(minutes=25-i*5),10+i*.1)
 
     async def fetch(*args, **kwargs):
-        return SimpleNamespace(data=samples)
+        return SimpleNamespace(data=samples, source_code="TEST_QUOTES", retrieved_at=now)
     monkeypatch.setattr(module, "stamp", lambda:now)
     lab = PaperLab(tmp_path/"paper.db", lambda:SimpleNamespace(fetch=fetch))
     base = Research(rule=RULE, capital=10000,pool="DISCOVERY",codes=["600000"],source="run 1",origin="test")
@@ -97,6 +97,10 @@ async def test_replay_manual_deployment_and_paired_forward_evidence(tmp_path, mo
     from finscope_market_data.paper.engine import score
     with lab.db() as db:
         captured = decision_inputs.read(db, version, detail["points"][0]["at"], detail["points"][-1]["at"])
+        from zlib import decompress
+        import json
+        payload = db.execute("SELECT payload FROM paper_decision_input WHERE id=? ORDER BY at DESC LIMIT 1", (version,)).fetchone()[0]
+        assert json.loads(decompress(payload))["sources"]["600000"]["source_code"] == "TEST_QUOTES"
     assert len(captured) == 4
     for point in detail["points"]:
         window, ready, universe = captured[point["at"]]

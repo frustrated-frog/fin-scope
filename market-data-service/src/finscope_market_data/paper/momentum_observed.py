@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import json
 from statistics import fmean
 
-from . import cross_targets, decision_inputs, return_targets, signal_diagnostics
+from . import cross_targets, decision_inputs, minute_archive_audit, return_targets, signal_diagnostics
 from .engine import INTERVAL, advance, money, new_book, score, unfilled_reason
 
 
@@ -175,7 +175,7 @@ def score_evidence(panel, points, rule, snapshots):
     return signal_diagnostics.compare(groups)
 
 
-def study(db, panel, rule, capital, first, end, *, replacement=None):
+def study(db, panel, rule, capital, first, end, *, replacement=None, archive_root=None):
     account = db.execute("SELECT started FROM paper_account WHERE id=1").fetchone()
     if not account:
         return None
@@ -201,4 +201,5 @@ def study(db, panel, rule, capital, first, end, *, replacement=None):
     return dict(start=points[0]["at"], end=points[-1]["at"], points=len(points), actual=actual,
                 fitGap=base["net"]-actual, archivedScores=archived, original=base, minimumHold=held,
                 inputAudit=input_audit(panel, points, rule, snapshots), comparisons=compare,
+                minuteArchives=minute_archive_audit.study(archive_root, panel, points) if archive_root else None,
                 scoreEvidence=score_evidence(panel, points, rule, snapshots))

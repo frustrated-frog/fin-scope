@@ -55,7 +55,7 @@ def exit_policy(mode, rule):
     return decide
 
 
-def momentum(db, first, end):
+def momentum(db, first, end, *, root=None):
     spec, _ = version(db, 1)
     rule = Rule.model_validate(spec["rule"])
     warm = str(date.fromisoformat(first) - timedelta(days=7))
@@ -81,7 +81,7 @@ def momentum(db, first, end):
     return dict(start=curve[0]["at"], end=curve[-1]["at"], stocks=len(panel), points=len(curve), coverage=coverage,
                 poolBenchmark=curve[-1]["benchmark"]/spec["capital"]-1, arms=arms,
                 observed=momentum_observed.study(db, panel, rule, spec["capital"], first, end,
-                                                replacement=exit_policy("择优换仓", rule)))
+                                                replacement=exit_policy("择优换仓", rule), archive_root=root))
 
 
 def examine_ridge(db, root, *, signals_only=False):
@@ -246,7 +246,7 @@ def quality(db, root, *, roe_only=False):
 def run(root, focus, first, end):
     with closing(sqlite3.connect((root/"paper-trading.db").resolve().as_uri()+"?mode=ro", uri=True)) as db:
         if focus == "1":
-            data = momentum(db, first, end)
+            data = momentum(db, first, end, root=root)
         elif focus in ("3", "3-FACTORS"):
             data = examine_ridge(db, root, signals_only=focus == "3-FACTORS")
         elif focus == "A06":
