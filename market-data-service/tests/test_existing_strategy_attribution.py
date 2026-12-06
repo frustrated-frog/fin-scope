@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from finscope_market_data.paper.quality_attribution import roe_history
-from finscope_market_data.paper.quality_roe_study import ARMS, targets
+from finscope_market_data.paper.quality_roe_study import ARMS, HoldingsAudit, targets
 from finscope_market_data.paper.reversal_exit_study import early_exit
 
 
@@ -41,3 +41,17 @@ def test_roe_matched_arms_share_sector_size_weight_and_leave_unmatched_cash():
         assert list(matched[label]) == (["A"] if label == ARMS[0] else ["C"])
         assert sum(matched[label].values()) < 1
         assert sum(matched[label].values()) == raw[ARMS[0]]["A"]
+
+
+def test_roe_holding_audit_records_actual_sector_and_cash_after_execution():
+    day = "2026-12-07"
+    audit = HoldingsAudit({day: {"A": ("甲", True), "B": ("乙", False)}})
+    close = {"equity": 1000, "stale": []}
+    for i, code, price in ((0, "A", 8), (1, "B", 6)):
+        audit.record(i, day, {"crossPlan": {"day": day}, "crossTargets": {code: .9},
+                              "positions": {code: {"price": price, "lots": [[day, 100]]}}}, close, [])
+    result = audit.summary()
+    assert result["stockExposure"] == .8
+    assert result["controlExposure"] == .6
+    assert round(result["targetDrift"], 6) == .1
+    assert round(result["peerDrift"], 6) == .8

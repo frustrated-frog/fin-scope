@@ -1,12 +1,14 @@
 """Replay frozen momentum rules on the original account's observed decision schedule."""
 from bisect import bisect_right
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
+from hashlib import sha256
 import json
-from statistics import fmean
+from math import isfinite
+from statistics import fmean, median
 
 from . import cross_targets, decision_inputs, minute_archive_audit, return_targets, signal_diagnostics
-from .engine import INTERVAL, advance, money, new_book, score, unfilled_reason
+from .engine import EntryAllocation, INTERVAL, advance, money, new_book, score, unfilled_reason
 
 
 def frames(panel, points):
@@ -31,13 +33,15 @@ def fill_key(event):
     return tuple(event[k] for k in ("code", "side", "quantity", "price", "fee"))
 
 
-def replay(panel, points, rule, capital, *, recorded_scores=True, snapshots=None, exit_policy=None):
+def replay(panel, points, rule, capital, *, recorded_scores=True, snapshots=None, exit_policy=None, allocation=None):
     book = new_book(capital)
     attribution = Counter()
     rejected = Counter()
     matching = Counter()
     trading = Counter()
     exposed = []
+    held_counts = []
+    concentrations = []
     previous = dict(equity=capital, benchmark=capital, holdings={})
     marked = {}
     for observed, (at, histories, announced, visible) in zip(points, frames(panel, points)):
@@ -50,9 +54,10 @@ def replay(panel, points, rule, capital, *, recorded_scores=True, snapshots=None
             # The rule's score is independent of holdings. Both exit variants can use the same stored rankings.
             observed_scores = {code: observed["scores"].get(code) if code in histories else None for code in panel}
             current = advance(book, rule, histories, at, announced, capital, universe=list(panel),
-                              decide=lambda *_: (None, observed_scores), classic_exit=exit_policy)
+                              decide=lambda *_: (None, observed_scores), classic_exit=exit_policy, entry_allocation=allocation)
         else:
-            current = advance(book, rule, histories, at, announced, capital, universe=universe, classic_exit=exit_policy)
+            current = advance(book, rule, histories, at, announced, capital, universe=universe,
+                              classic_exit=exit_policy, entry_allocation=allocation)
         matching["missingQuotes"] += len(visible - histories.keys())
         matching["scoreFrames"] += current["scores"] == observed["scores"]
         matching["equityFrames"] += current["equity"] == observed["equity"]
@@ -79,10 +84,16 @@ def replay(panel, points, rule, capital, *, recorded_scores=True, snapshots=None
         attribution.update(dict(exposure=exposure - pool_change, selection=carry - exposure,
                                 tradeToMark=fills_to_mark, fees=-fees,
                                 residual=current["equity"] - previous["equity"] - carry - fills_to_mark + fees))
-        exposed.append(sum(qty * updated[code] for code, qty in current["holdings"].items()) / current["equity"])
+        positions = [qty * updated[code] for code, qty in current["holdings"].items()]
+        invested_now = sum(positions)
+        exposed.append(invested_now / current["equity"])
+        held_counts.append(len(positions))
+        if invested_now:
+            concentrations.append(sum((value/invested_now)**2 for value in positions))
         previous, marked = current, updated
     return dict(net=book["equity"]/capital-1, benchmark=previous["benchmark"]/capital-1,
-                fees=book["fees"], fills=book["fills"], averageExposure=fmean(exposed),
+                fees=book["fees"], fills=book["fills"], averageExposure=fmean(exposed), holdingsMean=fmean(held_counts),
+                concentration=fmean(concentrations) if concentrations else None,
                 attribution={key: round(value, 4) for key, value in attribution.items()},
                 rejected=dict(rejected), trading={k: money(v) for k, v in trading.items()}, **matching)
 
@@ -172,7 +183,63 @@ def score_evidence(panel, points, rule, snapshots):
             scores = {code: score(rule, rows) for code, rows in history.items()}
         groups[point["at"]] = [(code, value, float(labels[index[at], code_index[code]]))
                                for code, value in scores.items() if value is not None and code in code_index]
-    return signal_diagnostics.compare(groups)
+    measured = {}
+    counts = Counter()
+    opportunities = defaultdict(list)
+    observed_times = [datetime.fromisoformat(point["at"]) for point in points]
+    for point in points:
+        for event in point["events"]:
+            if event["side"] != "BUY" or event["action"] not in ("成交", "未成交"):
+                continue
+            why = "买入成交" if event["action"] == "成交" else event["reason"]
+            counts[why] += 1
+            issued = datetime.fromisoformat(event["available"])
+            i = bisect_right(observed_times, issued)-1
+            code = event["code"]
+            if i < 0 or issued.date() != observed_times[i].date() or observed_times[i] not in index or code not in code_index:
+                continue
+            value = float(labels[index[observed_times[i]], code_index[code]])
+            if isfinite(value):
+                opportunities[why].append(value)
+    for why, count in counts.items():
+        rows = opportunities[why]
+        measured[why] = dict(count=count, labeled=len(rows), mean=fmean(rows) if rows else None)
+    return signal_diagnostics.compare(groups), measured
+
+
+def configuration_study(panel, points, rule, capital, snapshots):
+    ranked_limit = min(rule.slots*2, len(panel))
+    weight = 1 / rule.slots
+    half = max(1, rule.slots//2)
+
+    def run(control, funds=capital):
+        arm = replay(panel, points, rule, funds, snapshots=snapshots, allocation=control)
+        return {**{key: arm[key] for key in ("net", "fees", "fills", "averageExposure", "holdingsMean", "concentration", "rejected")},
+                "capital": funds, "rankLimit": control.candidate_limit,
+                "holdingLimit": control.holdings, "budgetWeight": control.budget_weight}
+
+    configs = {"原配置": EntryAllocation(rule.slots, rule.slots, weight),
+               "仅扩大候选范围": EntryAllocation(rule.slots, ranked_limit, weight),
+               "仅减少持仓上限": EntryAllocation(half, rule.slots, weight),
+               "仅提高单股预算": EntryAllocation(rule.slots, rule.slots, 1/half)}
+    results = {name: run(control) for name, control in configs.items()}
+    results["仅提高本金"] = run(configs["原配置"], capital*10)
+    reference = results["仅扩大候选范围"]
+    samples = []
+    budget_weights = [weight*scale for scale in (1., 1.1, 1.2, 1.3, 1.4)]
+    for budget_weight in budget_weights:
+        for seed in range(12):
+            def priority(at, code):
+                return sha256(f"{seed}:{at.date()}:{code}".encode()).hexdigest()
+
+            arm = run(EntryAllocation(rule.slots, ranked_limit, budget_weight, priority))
+            samples.append(dict(seed=seed, **arm))
+    close = [r for r in samples if abs(r["averageExposure"]-reference["averageExposure"]) <= .05
+             and abs(r["holdingsMean"]-reference["holdingsMean"]) <= .5]
+    nets = [r["net"] for r in close]
+    return dict(arms=results, ranked=reference, sampleCount=len(samples), matchedSamples=len(close),
+                sampleMedian=median(nets) if nets else None, low=min(nets) if nets else None, high=max(nets) if nets else None,
+                budgetWeights=budget_weights, samples=samples)
 
 
 def study(db, panel, rule, capital, first, end, *, replacement=None, archive_root=None):
@@ -198,8 +265,10 @@ def study(db, panel, rule, capital, first, end, *, replacement=None, archive_roo
     if replacement is not None:
         arm = replay(panel, points, rule, capital, snapshots=snapshots, exit_policy=replacement)
         compare["仅更强候选才换仓"] = {key: arm[key] for key in ("net", "fees", "fills", "averageExposure")}
+    evidence, missed = score_evidence(panel, points, rule, snapshots)
     return dict(start=points[0]["at"], end=points[-1]["at"], points=len(points), actual=actual,
                 fitGap=base["net"]-actual, archivedScores=archived, original=base, minimumHold=held,
                 inputAudit=input_audit(panel, points, rule, snapshots), comparisons=compare,
                 minuteArchives=minute_archive_audit.study(archive_root, panel, points) if archive_root else None,
-                scoreEvidence=score_evidence(panel, points, rule, snapshots))
+                scoreEvidence=evidence, missedEntry=missed,
+                allocations=configuration_study(panel, points, rule, capital, snapshots))

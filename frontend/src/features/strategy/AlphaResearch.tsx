@@ -88,6 +88,9 @@ type ObservedReplay = {
 type QualityGroup = { key: string; roe: number; value: number; difference: number };
 type RankEvidence = { frames: number; days: number; rows: number; rankIC: number | null; topSpread: number | null };
 type ReplayMetrics = { net: number | null; fills: number; fees: number; averageExposure?: number; meanExposure?: number | null };
+type EntryAllocation = ReplayMetrics & { rankLimit: number; holdingLimit: number; budgetWeight: number;
+  holdingsMean: number; concentration: number | null; capital: number };
+type HoldingAudit = { days: number; stockExposure: number; controlExposure: number; targetDrift: number; peerDrift: number };
 type ExistingStudy = {
   key: string;
   title: string;
@@ -103,6 +106,12 @@ type ExistingStudy = {
     inputAudit?: { scoreValues: number; matchedValues: number; topRankFrames: number; differentMarks: number;
       markedPrices: number; capturedFrames: number; capturedScoreMatches: number };
     comparisons?: Record<string, ReplayMetrics>; scoreEvidence?: RankEvidence;
+    minuteArchives?: { status: string; overlap?: number; differentVolume?: number; differentClose?: number;
+      medianRelativeVolumeDifference?: number; volumeNearHundredfold?: number;
+      offsets?: Record<string, { compared: number; samePrices: number; sameVolumes: number }> } | null;
+    allocations?: { arms: Record<string, EntryAllocation>; matchedSamples: number; sampleCount: number;
+      sampleMedian: number | null; low: number | null; high: number | null; budgetWeights: number[] };
+    missedEntry?: Record<string, { count: number; labeled: number; mean: number | null }>;
   } | null;
   matchedSample?: { rows: number; partialExitRows: number } | null;
   morningExits?: Record<string, { start: string; end: string; results: Record<string, {
@@ -112,9 +121,11 @@ type ExistingStudy = {
     industries: QualityGroup[]; sizes: QualityGroup[]; roeHistory: QualityGroup[] };
   rankEvidence?: { coverage: Record<string, { rows: number; blocked: number; partial: number }>;
     rows: Record<string, Record<string, RankEvidence>>;
-    rankingMatches: Record<string, { days: number; full: number; topThree: number }> } | null;
+    rankingMatches: Record<string, { days: number; full: number; topThree: number }>;
+    selected?: Record<string, { chosen: number; measured: number; gross: number | null; net: number | null;
+      positive: number | null; poolExcess: number | null }> } | null;
   roeVariants?: { coverage: { day: string; original: number; matched: number; matchedWeight: number }[];
-    results: Record<string, Record<string, ReplayMetrics & { unresolvedActionDays: number }>> };
+    results: Record<string, Record<string, ReplayMetrics & { unresolvedActionDays: number; holdingsAudit?: HoldingAudit }>> };
 };
 type Report = {
   existingStudies?: ExistingStudy[];
@@ -137,6 +148,7 @@ const percent = (v: number) => (v > 0 ? '+' : '') + (100 * v).toFixed(2) + '%';
 const points = (v: number) => percent(v).slice(0, -1);
 const tint = (v: number) => (v > 0 ? 'positive' : v < 0 ? 'negative' : '');
 const cash = (v: number) => v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const availablePercent = (v: number | null | undefined) => v == null ? '—' : percent(v);
 
 function MomentumObserved({ result }: { result: NonNullable<ExistingStudy['observed']> }) {
   const { original, minimumHold, archivedScores, inputAudit, comparisons, scoreEvidence } = result;
@@ -160,6 +172,36 @@ function MomentumObserved({ result }: { result: NonNullable<ExistingStudy['obser
     {scoreEvidence && <p>原评分与最早次日可卖窗口的毛收益 Rank IC {scoreEvidence.rankIC?.toFixed(3) ?? '—'}，
       {' '}{scoreEvidence.frames} 个截面、{scoreEvidence.days} 个信号日。</p>}
     {comparisons && <ReplayComparison rows={Object.entries(comparisons)} />}
+    {result.minuteArchives && <details><summary>两套分钟档案核验</summary>
+      {!result.minuteArchives.offsets ? <p>{result.minuteArchives.status}</p> : <>
+        <p>{result.minuteArchives.overlap} 条同期记录，收盘价不同 {result.minuteArchives.differentClose} 条，成交量不同
+          {' '}{result.minuteArchives.differentVolume} 条。成交量差中位数 {availablePercent(result.minuteArchives.medianRelativeVolumeDifference)}，
+          接近 100 倍或其倒数 {result.minuteArchives.volumeNearHundredfold} 条。</p>
+        <table><thead><tr><th>隔夜档案偏移／分</th><th>可比记录</th><th>开高低收全一致</th><th>成交量一致</th></tr></thead>
+          <tbody>{Object.entries(result.minuteArchives.offsets).sort(([a], [b]) => +a - +b).map(([offset, row]) => <tr key={offset}>
+            <th>{offset}</th><td>{row.compared}</td><td>{row.samePrices}</td><td>{row.sameVolumes}</td></tr>)}</tbody></table>
+      </>}
+    </details>}
+    {result.allocations && <AllocationBreakdown result={result.allocations} missed={result.missedEntry} />}
+  </details>;
+}
+
+function AllocationBreakdown({ result, missed }: {
+  result: NonNullable<NonNullable<ExistingStudy['observed']>['allocations']>;
+  missed?: NonNullable<ExistingStudy['observed']>['missedEntry'];
+}) {
+  return <details><summary>候选、持仓和资金拆分</summary>
+    <table><thead><tr>{['配置', '本金／元', '候选上限', '持仓上限', '单股预算', '平均持股', '平均仓位', '集中度 HHI', '扣费收益'].map(
+      label => <th key={label}>{label}</th>)}</tr></thead>
+      <tbody>{Object.entries(result.arms).map(([label, row]) => <tr key={label}><th>{label}</th><td>{cash(row.capital)}</td>
+        <td>{row.rankLimit}</td><td>{row.holdingLimit}</td><td>{percent(row.budgetWeight)}</td><td>{row.holdingsMean.toFixed(2)}</td>
+        <td>{availablePercent(row.averageExposure)}</td><td>{row.concentration?.toFixed(3) ?? '—'}</td><td>{availablePercent(row.net)}</td></tr>)}</tbody></table>
+    <p>同本金整手等额抽样采用 {result.budgetWeights.map(weight => percent(weight)).join('／')} 单股预算。平均仓位差不超过 5 个百分点、
+      平均持股差不超过 0.5 只的对照有 {result.matchedSamples}/{result.sampleCount} 组。
+      {result.sampleMedian != null && `扣费收益中位数 ${percent(result.sampleMedian)}，区间 ${availablePercent(result.low)} 至 ${availablePercent(result.high)}。`}</p>
+    {missed && <table><thead><tr><th>买入结果</th><th>记录</th><th>可观察收益</th><th>次日可卖窗口毛收益</th></tr></thead>
+      <tbody>{Object.entries(missed).map(([label, row]) => <tr key={label}><th>{label}</th><td>{row.count}</td><td>{row.labeled}</td>
+        <td>{availablePercent(row.mean)}</td></tr>)}</tbody></table>}
   </details>;
 }
 
@@ -181,6 +223,10 @@ function RidgeEvidence({ evidence }: { evidence: NonNullable<ExistingStudy['rank
         return <tr key={`${name}-${label}`}><th>{name}</th><td>{label}</td><td>{row.days}</td><td>{row.rankIC?.toFixed(3) ?? '—'}</td>
           <td>{row.topSpread == null ? '—' : percent(row.topSpread)}</td><td>{match ? `${match.topThree}/${match.days}` : '—'}</td></tr>;
       }))}</tbody></table>
+    {evidence.selected && <table><thead><tr>{['尾盘候选前三', '可核验／入选', '平均毛收益', '平均扣费收益', '扣费胜率', '较同日候选均值'].map(
+      label => <th key={label}>{label}</th>)}</tr></thead><tbody>{Object.entries(evidence.selected).map(([label, row]) =>
+      <tr key={label}><th>{label}</th><td>{row.measured}/{row.chosen}</td><td>{availablePercent(row.gross)}</td>
+        <td>{availablePercent(row.net)}</td><td>{availablePercent(row.positive)}</td><td>{availablePercent(row.poolExcess)}</td></tr>)}</tbody></table>}
   </details>;
 }
 
@@ -189,6 +235,11 @@ function RoeVariants({ study }: { study: NonNullable<ExistingStudy['roeVariants'
     <p>行业和市值配平后，各次调仓可比目标 {study.coverage.map(row => `${row.matched}/${row.original}`).join('、')} 只，其余预算保留现金。</p>
     {Object.entries(study.results).map(([label, rows]) => <section key={label}><h4>{label}</h4>
       <ReplayComparison rows={Object.entries(rows)} />
+      {Object.values(rows).some(row => row.holdingsAudit?.days) && <table><thead><tr>{['实际持仓', '共同收盘日', '平均股仓', '纯价值平均股仓',
+        '与目标权重偏差', '与纯价值权重偏差'].map(name => <th key={name}>{name}</th>)}</tr></thead>
+        <tbody>{Object.entries(rows).map(([name, row]) => row.holdingsAudit?.days ? <tr key={name}><th>{name}</th><td>{row.holdingsAudit.days}</td>
+          <td>{percent(row.holdingsAudit.stockExposure)}</td><td>{percent(row.holdingsAudit.controlExposure)}</td>
+          <td>{percent(row.holdingsAudit.targetDrift)}</td><td>{percent(row.holdingsAudit.peerDrift)}</td></tr> : null)}</tbody></table>}
     </section>)}
   </details>;
 }

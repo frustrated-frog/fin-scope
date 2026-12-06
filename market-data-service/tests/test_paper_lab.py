@@ -35,6 +35,19 @@ def test_signal_waits_for_observable_fill_and_sell_obeys_t_plus_one():
     assert book["cash"] == round(10000 + book["realized"],2)
 
 
+def test_native_entry_allocation_independently_changes_rank_holdings_and_budget():
+    from finscope_market_data.paper.engine import EntryAllocation
+
+    history = {code: bars([9, 9.5, 10])["600000"] for code in ("600001", "600002", "600003")}
+    ranking = {"600001": .1, "600002": .09, "600003": .08}
+    order = {"600001": "b", "600002": "a"}
+    point = advance(new_book(10000), RULE, history, START, START, 10000,
+                    decide=lambda *_: (None, ranking),
+                    entry_allocation=EntryAllocation(1, 2, .22, lambda _, code: order[code]))
+    [event] = point["events"]
+    assert (event["code"], event["rank"], event["budget"]) == ("600002", 2, 2200.)
+
+
 def test_deployment_is_idempotent_and_starts_in_cash(tmp_path):
     lab = PaperLab(tmp_path/"lab.db", lambda:None)
     spec = Research(rule=RULE,pool="WATCHLIST",source="snapshot",capital=10000,codes=["600000"],origin="test")

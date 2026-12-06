@@ -1,11 +1,45 @@
 """Out-of-sample rank checks of frozen Ridge factors before portfolio selection."""
 from collections import defaultdict
+from datetime import datetime
+from statistics import fmean
 
 from . import factor_proposal, signal_diagnostics, tail_model
+from .cross_targets import lot
+from .engine import MIN_COMMISSION
 
 
 PRICED = "可买且可估值"
 LIQUID = "退出可成交样本"
+
+
+def predict(model, values):
+    return model["intercept"] + sum(w*(values[feature]-mu)/scale
+        for feature, mu, scale, w in zip(model["features"], model["mean"], model["scale"], model["coefficients"]))
+
+
+def selected_returns(candidates, outcomes):
+    arms = {}
+    for label, days in candidates.items():
+        chosen = labeled = 0
+        gross = []
+        net = []
+        daily_excess = []
+        for day, rows in days.items():
+            top = sorted(rows, key=lambda row: (-row[1], row[0]))[:3]
+            chosen += len(top)
+            observed = [outcomes[code, day] for code, _ in top if (code, day) in outcomes]
+            if not observed:
+                continue
+            labeled += len(observed)
+            gross.extend(r["target"] for r in observed)
+            returns = [r["execution"]["target"] for r in observed]
+            net.extend(returns)
+            pool = [outcomes[code, day]["execution"]["target"] for code, _ in rows if (code, day) in outcomes]
+            daily_excess.append(fmean(returns) - fmean(pool))
+        arms[label] = dict(chosen=chosen, measured=labeled, days=len(daily_excess), gross=fmean(gross) if gross else None,
+                           net=fmean(net) if net else None, positive=fmean(r > 0 for r in net) if net else None,
+                           poolExcess=fmean(daily_excess) if daily_excess else None)
+    return arms
 
 
 def evidence(panel, joined, split, budget, fits, development):
@@ -14,6 +48,8 @@ def evidence(panel, joined, split, budget, fits, development):
     groups = {name: {PRICED: defaultdict(list), LIQUID: defaultdict(list)}
               for name in (*factors, *fits)}
     coverage = {profile: dict(rows=0, blocked=0, partial=0) for profile in ("开发窗口", "留出窗口")}
+    eligible = {name: defaultdict(list) for name in (*factors, "原毛收益")}
+    outcomes = {}
 
     def record(row, side):
         fill = row["execution"]
@@ -32,6 +68,20 @@ def evidence(panel, joined, split, budget, fits, development):
         if row["exitDate"] < split:
             record(row, "开发窗口")
     for code, bars in panel.items():
+        joined_at = datetime.fromisoformat(joined[code])
+        for bar in bars:
+            at = bar.observed_at
+            day = at.date().isoformat()
+            if day < split or at < joined_at or at.strftime("%H:%M") != "14:45" or not bar.actionsVerified:
+                continue
+            if bar.close*lot(code) + MIN_COMMISSION > budget:
+                continue
+            inputs = factor_proposal.factor_inputs(bar.multiTimeframe, bar.completedBars)
+            values = factor_proposal.factor_values(reference["formulas"], inputs)
+            if all(name in values for name in factors):
+                for name in factors:
+                    eligible[name][day].append((code, values[name]))
+                eligible["原毛收益"][day].append((code, predict(reference, values)))
         for row in tail_model.samples(code, bars, joined[code], net_budget=budget,
                                       include_execution=True, allow_blocked_exit=True):
             day = row["signalDate"]
@@ -40,10 +90,10 @@ def evidence(panel, joined, split, budget, fits, development):
             values = record(row, "留出窗口")
             if values is None:
                 continue
+            outcomes[code, day] = row
             scores = {name: values[name] for name in factors}
             for name, model in fits.items():
-                scores[name] = model["intercept"] + sum(w*(values[feature]-mu)/scale
-                    for feature, mu, scale, w in zip(model["features"], model["mean"], model["scale"], model["coefficients"]))
+                scores[name] = predict(model, values)
             for name, score in scores.items():
                 observed = (code, score, row["execution"]["target"])
                 groups[name][PRICED][day].append(observed)
@@ -55,7 +105,7 @@ def evidence(panel, joined, split, budget, fits, development):
         other = ranks(groups[name][PRICED])
         ranking_matches[name] = dict(days=len(reference_ranks), full=sum(r == other[d] for d, r in reference_ranks.items()),
                                      topThree=sum(r[:3] == other[d][:3] for d, r in reference_ranks.items()))
-    return dict(coverage=coverage, rankingMatches=ranking_matches,
+    return dict(coverage=coverage, rankingMatches=ranking_matches, selected=selected_returns(eligible, outcomes),
                 rows={name: {label: signal_diagnostics.compare(dates) for label, dates in rounds.items()}
                       for name, rounds in groups.items()})
 

@@ -305,7 +305,7 @@ def summaries(root):
             roe = get(root / "existing-strategy-QUALITY-ROE-study.json", {})
             if roe:
                 summary["roeVariants"] = {**roe, "results": {mode: {label: {k: row[k] for k in (
-                    "net", "fees", "fills", "meanExposure", "unresolvedActionDays")} for label, row in rows.items()}
+                    "net", "fees", "fills", "meanExposure", "unresolvedActionDays", "holdingsAudit") if k in row} for label, row in rows.items()}
                     for mode, rows in roe["results"].items()}}
         out.append(summary)
     return out

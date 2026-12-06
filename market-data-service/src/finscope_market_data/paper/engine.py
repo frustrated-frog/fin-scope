@@ -1,9 +1,10 @@
 """Deterministic five-minute rules shared by historical replay and forward accounts."""
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from math import isfinite
 from statistics import fmean, pstdev
-from typing import Literal
+from typing import Callable, Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -39,6 +40,16 @@ class Rule(BaseModel):
         if self.exit >= self.entry or not any(t.weight for t in self.terms):
             raise ValueError("卖出阈值须低于买入阈值，因子权重不能全为零")
         return self
+
+
+@dataclass(frozen=True)
+class EntryAllocation:
+    """Independent research controls for the native ranked-entry rule."""
+
+    holdings: int
+    candidate_limit: int
+    budget_weight: float
+    priority: Callable[[datetime, str], str] | None = None
 
 
 def score(rule, history):
@@ -209,7 +220,8 @@ def settle_fill(book, code, side, day, quantity, gross, fee):
     book["fees"] = money(book["fees"] + fee)
 
 
-def advance(book, rule, histories, end, available, capital, *, universe=None, decide=None, legacy=False, decision_clock=None, check_sellable=True, classic_exit=None):
+def advance(book, rule, histories, end, available, capital, *, universe=None, decide=None, legacy=False, decision_clock=None,
+            check_sellable=True, classic_exit=None, entry_allocation=None):
     """Only histories with a fresh closed bar may signal or fill."""
     universe = universe or list(histories)
     waiting = []
@@ -254,8 +266,18 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
     if decision_clock:
         available = decision_clock()
     pending_codes = {o["code"] for o in waiting}
-    free = 0 if targets is not None else rule.slots - len(values) - sum(o["side"] == "BUY" for o in waiting)
-    for rank, code in enumerate(ranking, 1):
+    ranked = list(enumerate(ranking, 1))
+    free = rank_limit = budget = 0
+    if targets is None:
+        holding_limit = entry_allocation.holdings if entry_allocation is not None else rule.slots
+        rank_limit = entry_allocation.candidate_limit if entry_allocation is not None else rule.slots
+        budget = equity * entry_allocation.budget_weight if entry_allocation is not None else equity / rule.slots
+        free = holding_limit - len(values) - sum(o["side"] == "BUY" for o in waiting)
+        if entry_allocation is not None and entry_allocation.priority is not None:
+            eligible = {code for rank, code in ranked if rank <= rank_limit and scores[code] >= rule.entry
+                        and code not in values and code not in pending_codes}
+            ranked.sort(key=lambda item: (0, entry_allocation.priority(end, item[1])) if item[1] in eligible else (1, item[0]))
+    for rank, code in ranked:
         if code in pending_codes:
             continue
         value = scores[code]
@@ -277,13 +299,13 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
             reason = classic_exit(code, value, scores, book, histories, end) if classic_exit else "得分降至退出阈值"
             if reason is None:
                 continue
-        elif code not in values and free > 0 and value >= rule.entry and rank <= rule.slots:
+        elif code not in values and free > 0 and value >= rule.entry and rank <= rank_limit:
             side, reason = "BUY", "排名进入目标范围并达到买入阈值"
             free -= 1
         else:
             continue
         order = dict(code=code, side=side, reason=reason, score=value, rank=rank,
-                     available=available.isoformat(), budget=money(abs(delta) if targets is not None else equity / rule.slots))
+                     available=available.isoformat(), budget=money(abs(delta) if targets is not None else budget))
         if code in explanations:
             order["signalReason"] = explanations[code]
         if targets is not None and side == "SELL" and targets[code] > 0:
