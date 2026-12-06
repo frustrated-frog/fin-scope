@@ -14,7 +14,7 @@ afterEach(()=>{vi.unstubAllGlobals();localStorage.clear();});
 test('aligns returns to a common observed day and preserves weekend gaps',()=>{
   const market=quote({'2026-11-20':100,'2026-11-23':110,'2026-11-24':121});
   const btc=quote({'2026-11-21':88,'2026-11-22':89,'2026-11-23':90,'2026-11-24':99});
-  const lines=chartLines([core[0],core[4]],{SPX:market,BTC:btc},7,true);
+  const lines=chartLines([core[0],core.find(asset=>asset.id==='BTC')!],{SPX:market,BTC:btc},7,true);
   expect(lines.map(l=>l.points[0])).toEqual([{day:'2026-11-23',value:0},{day:'2026-11-23',value:0}]);
   expect(lines[1].points[1].value).toBeCloseTo(10);
   expect(chartLines([core[0]],{SPX:market},7,false)[0].points.map(p=>p.day)).not.toContain('2026-11-22');
@@ -22,7 +22,7 @@ test('aligns returns to a common observed day and preserves weekend gaps',()=>{
 test.each([false,true])('connects actual Friday and Monday closes in a single path (compare=%s)',compare=>{
   const closes={'2026-11-20':100,'2026-11-23':110,'2026-11-24':105};
   const quotes={SPX:quote(closes),BTC:quote({...closes,'2026-11-21':101,'2026-11-22':103})};
-  const assets=compare?[core[0],core[4]]:[core[0]];
+  const assets=compare?[core[0],core.find(asset=>asset.id==='BTC')!]:[core[0]];
   const lines=chartLines(assets,quotes,7,compare);
   const {container}=render(<MarketChart lines={lines} percent={compare}/>);
   for (const line of lines) {
@@ -53,17 +53,19 @@ test('loads intraday points for the selected instrument and switches the chart w
   vi.stubGlobal('fetch',vi.fn(async url=>{
     const path=String(url);
     if (path.endsWith('/intraday')) {
-      return apiResponse({source:path.includes('/XAU/')?'黄金分时源':'指数分时源',window:'一分钟价格',
+      return apiResponse({source:path.includes('/HSI/')?'港股分时源':'美股分时源',window:'一分钟价格',
         points:{'2024-01-02T15:59:00Z':100,'2024-01-02T16:00:00Z':101}});
     }
     return apiResponse(path.includes('/companies/')?[]:quote({'2024-01-02':100}));
   }));
   const user=userEvent.setup();
-  render(<GlobalMarketsView/>);
+  render(<GlobalMarketsView initialMarket="HSI"/>);
+  expect(screen.getByRole('heading',{name:'恒生指数'})).toBeVisible();
   await user.click(screen.getByRole('button',{name:'分时'}));
-  expect(await screen.findByText(/指数分时源/)).toBeVisible();
-  await user.click(screen.getByRole('button',{name:/现货黄金 XAU/}));
-  expect(await screen.findByText(/黄金分时源/)).toBeVisible();
-  expect(screen.queryByText(/指数分时源/)).toBeNull();
+  expect(await screen.findByText(/港股分时源/)).toBeVisible();
+  expect(screen.getByRole('heading',{name:'港股指数'})).toBeVisible();
+  await user.click(screen.getByRole('button',{name:/标普 500/}));
+  expect(await screen.findByText(/美股分时源/)).toBeVisible();
+  expect(screen.queryByText(/港股分时源/)).toBeNull();
   expect(screen.getByRole('img',{name:/分时走势/})).toBeVisible();
 });

@@ -20,10 +20,10 @@ function Spark({values}:{values:number[]}) {
   const min=Math.min(...values), range=Math.max(...values)-min || 1;
   return <svg className="gm-spark" viewBox="0 0 68 25" aria-hidden="true"><polyline points={values.map((v,i)=>`${i*68/(values.length-1)},${23-(v-min)*21/range}`).join(' ')} fill="none" stroke="currentColor" strokeWidth="1.5"/></svg>;
 }
-export function GlobalMarketsView({refreshRevision=0}:{refreshRevision?:number}) {
+export function GlobalMarketsView({initialMarket='SPX',refreshRevision=0}:{initialMarket?:string;refreshRevision?:number}) {
   const [saved,setSaved]=useState(loadSaved);
   const assets=useMemo(()=>[...core,...saved],[saved]);
-  const [selected,setSelected]=useState('SPX');
+  const [selected,setSelected]=useState(initialMarket);
   const [mode,setMode]=useState<'day'|'compare'|'intraday'>('day');
   const compare=mode==='compare';
   const [basket,setBasket]=useState(['SPX','XAU','BTC']);
@@ -103,7 +103,7 @@ export function GlobalMarketsView({refreshRevision=0}:{refreshRevision?:number})
       {mode==='intraday' ? <IntradayChart key={asset.id} asset={asset} revision={revision+refreshRevision}/> : <>
       {lines.length ? <MarketChart key={asset.id+'-'+compare+'-'+days} lines={lines} percent={compare}/> :
         <p className="gm-nochart">{loading?'正在读取历史日线…':'当前区间暂无可用日线'}</p>}
-      <footer className="gm-foot">{compare?'从首个共同日期的收盘价起算。美股按纽约交易日、加密货币按 UTC 日线对齐。':asset.id==='XAU'?'日线取自伦敦金历史收盘序列，顶部涨跌使用报价源随行情提供的参考价。':asset.group==='加密货币'?'日线按 UTC 零点切分，顶部涨跌使用滚动 24 小时参考价。':'折线连接相邻交易日的收盘价。'}</footer></>}
+      <footer className="gm-foot">{compare?'从首个共同日期的收盘价起算。港股和美股按各自交易日、加密货币按 UTC 日线对齐。':asset.id==='XAU'?'日线取自伦敦金历史收盘序列，顶部涨跌使用报价源随行情提供的参考价。':asset.group==='加密货币'?'日线按 UTC 零点切分，顶部涨跌使用滚动 24 小时参考价。':'折线连接相邻交易日的收盘价。'}</footer></>}
     </article>
   </section>;
 }

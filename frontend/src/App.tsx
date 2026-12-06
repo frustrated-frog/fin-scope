@@ -60,6 +60,7 @@ export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [marketRefreshRevision, setMarketRefreshRevision] = useState(0);
+  const [globalMarketEntry, setGlobalMarketEntry] = useState<string>();
   const [hotspotRankings, setHotspotRankings] = useState<DashboardHotspotRanking[]>([]);
   const [briefs, setBriefs] = useState<Brief[]>([]);
   const [selectedBrief, setSelectedBrief] = useState<Brief | null>(null);
@@ -436,7 +437,12 @@ export default function App() {
       topicsCount={activeTopicCount}
       message={message}
       toasts={toasts}
-      onChangeView={setView}
+      onChangeView={(nextView) => {
+        if (nextView !== 'globalMarkets' || view !== 'globalMarkets') {
+          setGlobalMarketEntry(undefined);
+        }
+        setView(nextView);
+      }}
       onToggleTheme={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}
       onRefresh={refreshWorkspace}
     >
@@ -449,7 +455,10 @@ export default function App() {
           researchRuns={researchRuns}
           agentRuns={agentRuns}
           knowledgeOverview={knowledgeOverview}
-          onChangeView={setView}
+          onChangeView={(nextView, marketId) => {
+            setGlobalMarketEntry(marketId);
+            setView(nextView);
+          }}
           onOpenRadarEvent={(eventId) => {
             setDashboardRadarEventId(eventId);
             setView('news');
@@ -534,7 +543,7 @@ export default function App() {
       {view === 'watchlist' && <WatchlistView addToast={addToast} setMessage={setMessage}
         initialTarget={watchlistTarget} onTargetConsumed={() => setWatchlistTarget(undefined)}
         onOpenIndustryChain={(stockCode) => { setIndustryChainStockCode(stockCode); setView('industryChain'); }} />}
-      {view === 'globalMarkets' && <GlobalMarketsView refreshRevision={marketRefreshRevision} />}
+      {view === 'globalMarkets' && <GlobalMarketsView initialMarket={globalMarketEntry} refreshRevision={marketRefreshRevision} />}
       {view === 'marketPulse' && <MarketPulseView addToast={addToast} setMessage={setMessage}
         onOpenWatchlist={(code, reportId) => { setWatchlistTarget(code ? { code, reportId } : undefined); setView('watchlist'); }}
         onOpenEvent={(change) => {

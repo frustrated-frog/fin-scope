@@ -19,7 +19,7 @@ type DashboardViewProps = {
   agentRuns: AgentRun[];
   knowledgeOverview: KnowledgeOverview | null;
   marketRefreshRevision?: number;
-  onChangeView: (view: View) => void;
+  onChangeView: (view: View, marketId?: string) => void;
   onOpenRadarEvent: (eventId: string | number) => void;
 };
 

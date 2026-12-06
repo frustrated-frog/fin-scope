@@ -22,12 +22,17 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 @Component
 public class GlobalMarketSource {
     private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
     private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
+    private static final ZoneId HONG_KONG = ZoneId.of("Asia/Hong_Kong");
+    private static final Set<String> HONG_KONG_INDEXES = Set.of("HSI", "HSTECH", "HSCEI");
+    private static final DateTimeFormatter HONG_KONG_QUOTE_TIME = DateTimeFormatter.ofPattern("uuuu/MM/dd HH:mm:ss");
+    private static final DateTimeFormatter MINUTE_TIME = DateTimeFormatter.ofPattern("HHmm");
     private static final Map<String, String> INDEXES = Map.of("SPX", "^GSPC", "DJI", "^DJI", "IXIC", "^IXIC");
     private static final Map<String, String> SINA_HEADERS = Map.of("Referer", "https://finance.sina.com.cn/");
 
@@ -48,10 +53,17 @@ public class GlobalMarketSource {
 
     @Value("${finscope.global-market.tencent-minute-url}")
     private String tencentMinuteUrl;
+    @Value("${finscope.global-market.tencent-hk-url}")
+    private String tencentHongKongUrl;
+    @Value("${finscope.global-market.tencent-hk-minute-url}")
+    private String tencentHongKongMinuteUrl;
     @Value("${finscope.global-market.gold-minute-url}")
     private String goldMinuteUrl;
 
     public IntradaySeries intraday(String id) throws IOException {
+        if (HONG_KONG_INDEXES.contains(id)) {
+            return hongKongIntraday(id);
+        }
         if ("BTC".equals(id) || "ETH".equals(id)) {
             String base = coinbaseUrl + "/products/" + id + "-USD";
             JsonNode ticker = read("COINBASE", base + "/ticker", Map.of());
@@ -97,7 +109,7 @@ public class GlobalMarketSource {
         for (JsonNode row : data.at("/data/data")) {
             String[] fields = row.asText().trim().split("\\s+");
             if (fields.length >= 2 && fields[0].matches("[0-9]{4}")) {
-                LocalTime clock = LocalTime.parse(fields[0], DateTimeFormatter.ofPattern("HHmm"));
+                LocalTime clock = LocalTime.parse(fields[0], MINUTE_TIME);
                 if (!clock.isBefore(LocalTime.of(9, 30)) && !clock.isAfter(LocalTime.of(16, 0))) {
                     addPoint(points, day.atTime(clock).atZone(NEW_YORK).toInstant(), Double.parseDouble(fields[1]));
                 }
@@ -121,6 +133,9 @@ public class GlobalMarketSource {
     }
 
     public GlobalMarketSeries fetch(String id) throws IOException {
+        if (HONG_KONG_INDEXES.contains(id)) {
+            return hongKongIndex(id);
+        }
         if ("XAU".equals(id)) {
             return gold();
         }
@@ -143,6 +158,67 @@ public class GlobalMarketSource {
                 .path("data").path(key);
     }
 
+    private GlobalMarketSeries hongKongIndex(String id) throws IOException {
+        String key = "hk" + id;
+        JsonNode data = read("TENCENT_GLOBAL", tencentHongKongUrl + key + ",day,,,250,qfq", Map.of())
+                .path("data").path(key);
+        JsonNode quote = hongKongQuote(data, id, key);
+        LocalDateTime local = LocalDateTime.parse(quote.path(30).asText(), HONG_KONG_QUOTE_TIME);
+        LocalDate quoteDay = local.toLocalDate();
+        TreeMap<String, Double> history = new TreeMap<>();
+        for (JsonNode bar : data.path("day")) {
+            LocalDate day = LocalDate.parse(bar.path(0).asText());
+            if (positive(bar.path(2)) && (day.isBefore(quoteDay)
+                    || (day.equals(quoteDay) && local.getHour() >= 16))) {
+                history.put(day.toString(), bar.path(2).asDouble());
+            }
+        }
+        return series(id, "腾讯行情", marketStatus(data, "HK", "最近报价"), local.atZone(HONG_KONG).toInstant(),
+                quote.path(3).asDouble(), quote.path(4).asDouble(), history);
+    }
+
+    private IntradaySeries hongKongIntraday(String id) throws IOException {
+        String key = "hk" + id;
+        JsonNode data = read("TENCENT_GLOBAL", tencentHongKongMinuteUrl + key, Map.of()).path("data").path(key);
+        JsonNode quote = hongKongQuote(data, id, key);
+        LocalDateTime local = LocalDateTime.parse(quote.path(30).asText(), HONG_KONG_QUOTE_TIME);
+        LocalDate day = LocalDate.parse(data.at("/data/date").asText(), DateTimeFormatter.BASIC_ISO_DATE);
+        TreeMap<String, Double> points = new TreeMap<>();
+        if (!day.equals(local.toLocalDate())) {
+            throw new IOException("港股指数分时日期与报价不一致");
+        }
+        for (JsonNode row : data.at("/data/data")) {
+            String[] fields = row.asText().trim().split("\\s+");
+            if (fields.length >= 2 && fields[0].matches("[0-9]{4}")) {
+                LocalTime clock = LocalTime.parse(fields[0], MINUTE_TIME);
+                if (!clock.isAfter(local.toLocalTime())) {
+                    addPoint(points, day.atTime(clock).atZone(HONG_KONG).toInstant(), Double.parseDouble(fields[1]));
+                }
+            }
+        }
+        return intradayResult("腾讯行情", day + " 港股指数 · 一分钟价格", points);
+    }
+
+    private static JsonNode hongKongQuote(JsonNode data, String id, String key) throws IOException {
+        JsonNode quote = data.path("qt").path(key);
+        if (!id.equals(quote.path(2).asText()) || !positive(quote.path(3)) || !positive(quote.path(4))) {
+            throw new IOException("缺少对应的港股指数报价");
+        }
+        return quote;
+    }
+
+    private static String marketStatus(JsonNode data, String region, String fallback) {
+        for (String item : data.at("/qt/market/0").asText().split("\\|")) {
+            if (item.startsWith(region + "_")) {
+                String[] parts = item.split("_", 3);
+                if (parts.length == 3 && !parts[2].isBlank() && parts[2].length() <= 20) {
+                    return parts[2];
+                }
+            }
+        }
+        return fallback;
+    }
+
     private GlobalMarketSeries tencent(String id) throws IOException {
         boolean index = INDEXES.containsKey(id);
         String code = index ? Map.of("SPX", ".INX", "DJI", ".DJI", "IXIC", ".IXIC").get(id)
@@ -162,15 +238,7 @@ public class GlobalMarketSource {
             throw new IOException("缺少对应的美股报价");
         }
         LocalDateTime local = LocalDateTime.parse(quote.get(30).asText().replace(' ', 'T'));
-        String status = "常规盘报价";
-        for (String item : data.at("/qt/market/0").asText().split("\\|")) {
-            if (item.startsWith("US_")) {
-                String[] parts = item.split("_", 3);
-                if (parts.length == 3 && parts[2].length() <= 20) {
-                    status = parts[2];
-                }
-            }
-        }
+        String status = marketStatus(data, "US", "常规盘报价");
         boolean adjusted = data.has("qfqday");
         TreeMap<String, Double> history = new TreeMap<>();
         for (JsonNode bar : data.path(adjusted ? "qfqday" : "day")) {

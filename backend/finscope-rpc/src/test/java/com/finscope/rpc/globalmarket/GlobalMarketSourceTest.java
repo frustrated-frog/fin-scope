@@ -24,7 +24,8 @@ class GlobalMarketSourceTest {
     void setup() {
         ReflectionTestUtils.setField(source, "transport", http);
         ReflectionTestUtils.setField(source, "json", new ObjectMapper());
-        for (String key : new String[]{"tencentUrl", "chartUrl", "coinbaseUrl", "goldHistoryUrl", "goldQuoteUrl", "goldMinuteUrl", "tencentMinuteUrl"}) {
+        for (String key : new String[]{"tencentUrl", "chartUrl", "coinbaseUrl", "goldHistoryUrl", "goldQuoteUrl",
+                "goldMinuteUrl", "tencentMinuteUrl", "tencentHongKongUrl", "tencentHongKongMinuteUrl"}) {
             ReflectionTestUtils.setField(source, key, "https://fixture/" + key + "/");
         }
     }
@@ -80,6 +81,49 @@ class GlobalMarketSourceTest {
         assertEquals("独立日休市", series.marketStatus());
         assertEquals("2024-07-03T20:32:00Z", series.asOf());
         assertEquals(110d, series.closes().get("2024-07-03"));
+    }
+
+    @Test
+    void hongKongIndexUsesHongKongQuoteTimePriorCloseAndFinishedSessions() throws Exception {
+        String url = "https://fixture/tencentHongKongUrl/hkHSTECH,day,,,250,qfq";
+        String payload = hongKongPayload("HSTECH", "2024/07/03 12:01:21", "午间休市", """
+                "day":[["2024-06-28","99","100"],["2024-07-02","100","109"],["2024-07-03","109","110"]]
+                """);
+        response(url, payload);
+        GlobalMarketSeries series = source.fetch("HSTECH");
+        assertEquals("HSTECH", series.symbol());
+        assertEquals("2024-07-03T04:01:21Z", series.asOf());
+        assertEquals("午间休市", series.marketStatus());
+        assertEquals(110, series.price());
+        assertEquals(109, series.reference());
+        assertEquals(Map.of("2024-06-28", 100d, "2024-07-02", 109d), series.closes());
+
+        response(url, payload.replace("12:01:21", "16:08:34"));
+        assertEquals(110d, source.fetch("HSTECH").closes().get("2024-07-03"));
+        response(url, payload.replace("\"100\",\"\",\"HSTECH\"", "\"100\",\"\",\"HSI\""));
+        assertThrows(IOException.class, () -> source.fetch("HSTECH"));
+    }
+
+    @Test
+    void hongKongIntradayKeepsProviderClosingPointAndRejectsMismatchedDates() throws Exception {
+        String url = "https://fixture/tencentHongKongMinuteUrl/hkHSI";
+        String payload = hongKongPayload("HSI", "2024/07/03 18:31:13", "已休市", """
+                "data":{"date":"20240703","data":["0930 109 1","1559 108 2","1831 110 3","1832 111 4"]}
+                """);
+        response(url, payload);
+        assertEquals(Map.of("2024-07-03T01:30:00Z", 109d, "2024-07-03T07:59:00Z", 108d,
+                "2024-07-03T10:31:00Z", 110d), source.intraday("HSI").points());
+
+        response(url, payload.replace("20240703", "20240702"));
+        assertThrows(IOException.class, () -> source.intraday("HSI"));
+    }
+
+    private static String hongKongPayload(String id, String time, String status, String values) {
+        return """
+                {"data":{"hk%s":{"qt":{"hk%s":["100","","%s","110","109","","","","","","","","","","","",
+                "","","","","","","","","","","","","","","%s"],
+                "market":["2024-07-03 16:08:34|HK_close_%s|US_open_交易中"]},%s}}}
+                """.formatted(id, id, id, time, status, values);
     }
 
     @Test

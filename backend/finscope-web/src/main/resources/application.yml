@@ -52,6 +52,8 @@ finscope:
     tencent-minute-url: https://web.ifzq.gtimg.cn/appstock/app/usMinute/query?code=
     gold-minute-url: https://quotes.sina.cn/futures/api/json.php/GlobalFuturesService.getGlobalFuturesMinLine?symbol=XAU
     tencent-url: https://web.ifzq.gtimg.cn/appstock/app/usfqkline/get?param=
+    tencent-hk-url: https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=
+    tencent-hk-minute-url: https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=
     chart-url: https://query1.finance.yahoo.com/v8/finance/chart/
     coinbase-url: https://api.exchange.coinbase.com
     gold-history-url: https://quotes.sina.cn/futures/api/json.php/GlobalFuturesService.getGlobalFuturesDailyKLine?symbol=XAU

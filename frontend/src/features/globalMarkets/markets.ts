@@ -8,6 +8,9 @@ export const core: Instrument[] = [
   {id:'SPX',name:'标普 500',ticker:'S&P 500',group:'美股指数',color:'#42c8bb',unit:'点'},
   {id:'DJI',name:'道琼斯工业平均指数',ticker:'DJIA',group:'美股指数',color:'#7eabff',unit:'点'},
   {id:'IXIC',name:'纳斯达克综合指数',ticker:'NASDAQ COMP',group:'美股指数',color:'#ab93ef',unit:'点'},
+  {id:'HSI',name:'恒生指数',ticker:'HSI',group:'港股指数',color:'#71c9a2',unit:'点'},
+  {id:'HSTECH',name:'恒生科技指数',ticker:'HSTECH',group:'港股指数',color:'#e5a17c',unit:'点'},
+  {id:'HSCEI',name:'恒生中国企业指数',ticker:'HSCEI',group:'港股指数',color:'#8fbad5',unit:'点'},
   {id:'XAU',name:'现货黄金',ticker:'XAU / USD',group:'贵金属',color:'#e5b65e',unit:'美元 / 金衡盎司'},
   {id:'BTC',name:'比特币',ticker:'BTC / USD',group:'加密货币',color:'#e89461',unit:'美元'},
   {id:'ETH',name:'以太坊',ticker:'ETH / USD',group:'加密货币',color:'#8e9ee9',unit:'美元'}

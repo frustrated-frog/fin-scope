@@ -11,7 +11,11 @@ const mainland = [
   { id: '399006', name: '创业板指' }
 ];
 const usIndices = core.filter(asset => asset.group === '美股指数');
-const shortNames: Record<string, string> = { DJI: '道琼斯', IXIC: '纳斯达克综合' };
+const hkIndices = core.filter(asset => asset.group === '港股指数');
+const globalIndices = [...hkIndices, ...usIndices];
+const shortNames: Record<string, string> = {
+  DJI: '道琼斯', IXIC: '纳斯达克综合', HSTECH: '恒生科技', HSCEI: '恒生国企'
+};
 type Row = { name: string; value?: number; pct?: number; time?: string; status?: string };
 
 function MarketPanel({ region, title, rows, open }: {
@@ -34,14 +38,14 @@ function MarketPanel({ region, title, rows, open }: {
 
 export function DashboardIndexBoard({ indices, refreshRevision, onChangeView, reloadIndices }: {
   indices: ResourceState<MarketIndexQuote[]>; refreshRevision: number;
-  onChangeView: (view: View) => void; reloadIndices: () => Promise<unknown>;
+  onChangeView: (view: View, marketId?: string) => void; reloadIndices: () => Promise<unknown>;
 }) {
-  const [us, setUs] = useState<Record<string, Row>>({});
+  const [globalQuotes, setGlobalQuotes] = useState<Record<string, Row>>({});
   useEffect(() => {
     const controller = new AbortController();
     let timer: number;
     async function update(poll: boolean) {
-      const jobs: Promise<unknown>[] = usIndices.map(async asset => {
+      const jobs: Promise<unknown>[] = globalIndices.map(async asset => {
         const name = shortNames[asset.id] || asset.name;
         try {
           const quote = await api<Snapshot>('/api/global-markets/' + asset.id, { signal: controller.signal });
@@ -53,11 +57,11 @@ export function DashboardIndexBoard({ indices, refreshRevision, onChangeView, re
             pct: series.reference > 0 ? (series.price / series.reference - 1) * 100 : undefined,
             status: quote.fallback ? '缓存行情' : undefined };
           if (!controller.signal.aborted) {
-            setUs(previous => ({ ...previous, [asset.id]: row }));
+            setGlobalQuotes(previous => ({ ...previous, [asset.id]: row }));
           }
         } catch {
           if (!controller.signal.aborted) {
-            setUs(previous => ({ ...previous, [asset.id]: { ...previous[asset.id], name,
+            setGlobalQuotes(previous => ({ ...previous, [asset.id]: { ...previous[asset.id], name,
               status: previous[asset.id]?.value != null ? '缓存行情' : '暂不可用' } }));
           }
         }
@@ -85,10 +89,12 @@ export function DashboardIndexBoard({ indices, refreshRevision, onChangeView, re
     return { name, value: valid ? q.price : undefined, pct: valid && Number.isFinite(q.changePct) ? q.changePct : undefined,
       time: q?.asOf?.replace('T', ' ').slice(0, 16), status: valid ? (cached ? '缓存行情' : undefined) : (pending ? '读取中' : '暂不可用') };
   });
+  const globalRows = (assets: typeof globalIndices) => assets.map(asset => globalQuotes[asset.id] || {
+    name: shortNames[asset.id] || asset.name, status: '读取中'
+  });
   return <div className="index-board">
     <MarketPanel region="CN" title="A股指数" rows={cnRows} open={() => onChangeView('marketPulse')} />
-    <MarketPanel region="US" title="美股指数" rows={usIndices.map(asset => us[asset.id] || {
-      name: shortNames[asset.id] || asset.name, status: '读取中'
-    })} open={() => onChangeView('globalMarkets')} />
+    <MarketPanel region="HK" title="港股指数" rows={globalRows(hkIndices)} open={() => onChangeView('globalMarkets', 'HSI')} />
+    <MarketPanel region="US" title="美股指数" rows={globalRows(usIndices)} open={() => onChangeView('globalMarkets')} />
   </div>;
 }
