@@ -21,7 +21,7 @@ import static com.finscope.domain.marketdata.MarketDataCapability.GLOBAL_MARKET_
 class GlobalMarketServiceTest {
     @ParameterizedTest
     @ValueSource(strings = {"BTC", "HSI", "HSTECH", "HSCEI"})
-    void failedRefreshKeepsLastSuccessfulTimestampAndRejectsUnknownIds(String id) throws IOException {
+    void legacySnapshotRefreshesEvenWhenRecentAndSurvivesProviderFailure(String id) throws IOException {
         GlobalMarketService service = new GlobalMarketService();
         GlobalMarketSource source = mock(GlobalMarketSource.class);
         MarketDataSnapshotRepository repo = mock(MarketDataSnapshotRepository.class);
@@ -30,17 +30,19 @@ class GlobalMarketServiceTest {
         ReflectionTestUtils.setField(service, "snapshots", repo);
         ReflectionTestUtils.setField(service, "json", new ObjectMapper());
         LocalDateTime time = LocalDateTime.of(2024, 1, 3, 0, 0);
+        LocalDateTime retrievedAt = LocalDateTime.now(ZoneOffset.UTC);
         String data = """
                 {"symbol":"%s","source":"测试行情","asOf":"2024-01-03T00:00:00Z","price":100,
                 "reference":90,"closes":{"2024-01-02":95}}
                 """.formatted(id);
         when(repo.find(GLOBAL_MARKET_SERIES, id)).thenReturn(Optional.of(new MarketDataSnapshot(
-                GLOBAL_MARKET_SERIES, id, "测试行情", "测试行情", time, time, data, "hash", 1, time)));
+                GLOBAL_MARKET_SERIES, id, "测试行情", "测试行情", time, retrievedAt, data, "hash", 1, retrievedAt)));
         when(source.fetch(id)).thenThrow(new IOException("unavailable"));
         GlobalMarketService.Result result = service.market(id);
         assertTrue(result.fallback());
         assertEquals(id, result.series().symbol());
-        assertEquals(time.toInstant(ZoneOffset.UTC).toString(), result.retrievedAt());
+        assertEquals(retrievedAt.toInstant(ZoneOffset.UTC).toString(), result.retrievedAt());
+        assertTrue(result.series().candles().isEmpty());
         assertThrows(BusinessException.class, () -> service.market("US-../"));
         verify(repo, never()).upsert(any());
     }

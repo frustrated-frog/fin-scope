@@ -2,6 +2,7 @@ package com.finscope.rpc.globalmarket;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.finscope.domain.globalmarket.GlobalMarketCandle;
 import com.finscope.domain.globalmarket.GlobalMarketSeries;
 import com.finscope.domain.globalmarket.IntradaySeries;
 import java.time.LocalTime;
@@ -164,15 +165,7 @@ public class GlobalMarketSource {
                 .path("data").path(key);
         JsonNode quote = hongKongQuote(data, id, key);
         LocalDateTime local = LocalDateTime.parse(quote.path(30).asText(), HONG_KONG_QUOTE_TIME);
-        LocalDate quoteDay = local.toLocalDate();
-        TreeMap<String, Double> history = new TreeMap<>();
-        for (JsonNode bar : data.path("day")) {
-            LocalDate day = LocalDate.parse(bar.path(0).asText());
-            if (positive(bar.path(2)) && (day.isBefore(quoteDay)
-                    || (day.equals(quoteDay) && local.getHour() >= 16))) {
-                history.put(day.toString(), bar.path(2).asDouble());
-            }
-        }
+        DailyHistory history = tencentHistory(data.path("day"), local);
         return series(id, "腾讯行情", marketStatus(data, "HK", "最近报价"), local.atZone(HONG_KONG).toInstant(),
                 quote.path(3).asDouble(), quote.path(4).asDouble(), history);
     }
@@ -240,16 +233,21 @@ public class GlobalMarketSource {
         LocalDateTime local = LocalDateTime.parse(quote.get(30).asText().replace(' ', 'T'));
         String status = marketStatus(data, "US", "常规盘报价");
         boolean adjusted = data.has("qfqday");
-        TreeMap<String, Double> history = new TreeMap<>();
-        for (JsonNode bar : data.path(adjusted ? "qfqday" : "day")) {
-            LocalDate day = LocalDate.parse(bar.path(0).asText());
-            if (positive(bar.path(2)) && (day.isBefore(local.toLocalDate())
-                    || (day.equals(local.toLocalDate()) && local.getHour() >= 16))) {
-                history.put(day.toString(), bar.path(2).asDouble());
-            }
-        }
+        DailyHistory history = tencentHistory(data.path(adjusted ? "qfqday" : "day"), local);
         return series(code, adjusted ? "腾讯行情 · 前复权日线" : "腾讯行情", status, local.atZone(NEW_YORK).toInstant(),
                 quote.get(3).asDouble(), quote.path(4).asDouble(), history);
+    }
+
+    private static DailyHistory tencentHistory(JsonNode rows, LocalDateTime local) {
+        DailyHistory history = new DailyHistory();
+        LocalDate quoteDay = local.toLocalDate();
+        for (JsonNode bar : rows) {
+            LocalDate day = LocalDate.parse(bar.path(0).asText());
+            if (day.isBefore(quoteDay) || (day.equals(quoteDay) && local.getHour() >= 16)) {
+                history.add(day, bar.path(1), bar.path(3), bar.path(4), bar.path(2));
+            }
+        }
+        return history;
     }
 
     private GlobalMarketSeries usMarket(String id) throws IOException {
@@ -265,21 +263,22 @@ public class GlobalMarketSource {
         }
         Instant at = time(meta.path("regularMarketTime"));
         LocalDate quoteDay = at.atZone(NEW_YORK).toLocalDate();
-        JsonNode prices = result.at("/indicators/quote/0/close");
+        JsonNode prices = result.at("/indicators/quote/0");
         JsonNode stamps = result.path("timestamp");
-        TreeMap<String, Double> history = new TreeMap<>();
+        DailyHistory history = new DailyHistory();
         long sessionEnd = meta.at("/currentTradingPeriod/regular/end").asLong();
         for (int i = 0; i < stamps.size(); i++) {
             LocalDate day = time(stamps.path(i)).atZone(NEW_YORK).toLocalDate();
-            if (day.isAfter(quoteDay) || !positive(prices.path(i))) {
+            if (day.isAfter(quoteDay)) {
                 continue;
             }
             if (day.equals(quoteDay) && (sessionEnd <= 0 || at.getEpochSecond() < sessionEnd)) {
                 continue;
             }
-            history.put(day.toString(), prices.path(i).asDouble());
+            history.add(day, prices.path("open").path(i), prices.path("high").path(i),
+                    prices.path("low").path(i), prices.path("close").path(i));
         }
-        Map.Entry<String, Double> prior = history.lowerEntry(quoteDay.toString());
+        Map.Entry<String, Double> prior = history.closes.lowerEntry(quoteDay.toString());
         if (prior == null) {
             throw new IOException("缺少前一交易日收盘价");
         }
@@ -297,11 +296,11 @@ public class GlobalMarketSource {
             throw new IOException("缺少黄金报价时间");
         }
         LocalDateTime local = LocalDateTime.parse(fields[12] + "T" + fields[6]);
-        TreeMap<String, Double> history = new TreeMap<>();
+        DailyHistory history = new DailyHistory();
         for (JsonNode bar : read("SINA_XAU", goldHistoryUrl, SINA_HEADERS)) {
             LocalDate day = LocalDate.parse(bar.path("date").asText());
-            if (day.isBefore(local.toLocalDate()) && positive(bar.path("close"))) {
-                history.put(day.toString(), bar.path("close").asDouble());
+            if (day.isBefore(local.toLocalDate())) {
+                history.add(day, bar.path("open"), bar.path("high"), bar.path("low"), bar.path("close"));
             }
         }
         return series("XAU/USD", "新浪财经 · 伦敦金", "现货报价", local.atZone(BEIJING).toInstant(),
@@ -314,11 +313,11 @@ public class GlobalMarketSource {
         JsonNode ticker = read("COINBASE", base + "/ticker", Map.of());
         Instant at = Instant.parse(ticker.path("time").asText());
         JsonNode stats = read("COINBASE", base + "/stats", Map.of());
-        TreeMap<String, Double> history = new TreeMap<>();
+        DailyHistory history = new DailyHistory();
         for (JsonNode bar : read("COINBASE", base + "/candles?granularity=86400", Map.of())) {
             LocalDate day = time(bar.path(0)).atZone(ZoneOffset.UTC).toLocalDate();
-            if (day.isBefore(at.atZone(ZoneOffset.UTC).toLocalDate()) && positive(bar.path(4))) {
-                history.put(day.toString(), bar.get(4).asDouble());
+            if (day.isBefore(at.atZone(ZoneOffset.UTC).toLocalDate())) {
+                history.add(day, bar.path(3), bar.path(2), bar.path(1), bar.path(4));
             }
         }
         return series(product, "Coinbase Exchange", "全天交易", at, ticker.path("price").asDouble(), stats.path("open").asDouble(), history);
@@ -336,11 +335,32 @@ public class GlobalMarketSource {
     }
 
     private GlobalMarketSeries series(String symbol, String source, String status, Instant at, double price, double reference,
-                                      TreeMap<String, Double> history) throws IOException {
-        if (!Double.isFinite(price) || !Double.isFinite(reference) || price <= 0 || reference <= 0 || history.size() < 2
+                                      DailyHistory history) throws IOException {
+        if (!Double.isFinite(price) || !Double.isFinite(reference) || price <= 0 || reference <= 0 || history.closes.size() < 2
                 || at.isAfter(Instant.now().plusSeconds(300))) {
             throw new IOException("缺少可验证的报价或历史日线");
         }
-        return new GlobalMarketSeries(symbol, source, status, at.toString(), price, reference, history);
+        return new GlobalMarketSeries(symbol, source, status, at.toString(), price, reference, history.closes, history.candles);
+    }
+
+    private static final class DailyHistory {
+        private final TreeMap<String, Double> closes = new TreeMap<>();
+        private final TreeMap<String, GlobalMarketCandle> candles = new TreeMap<>();
+
+        private void add(LocalDate day, JsonNode open, JsonNode high, JsonNode low, JsonNode close) {
+            if (!positive(close)) {
+                return;
+            }
+            String date = day.toString();
+            double closePrice = close.asDouble();
+            closes.put(date, closePrice);
+            if (positive(open) && positive(high) && positive(low)
+                    && high.asDouble() >= Math.max(open.asDouble(), closePrice)
+                    && low.asDouble() <= Math.min(open.asDouble(), closePrice)) {
+                candles.put(date, new GlobalMarketCandle(open.asDouble(), high.asDouble(), low.asDouble(), closePrice));
+            } else {
+                candles.remove(date);
+            }
+        }
     }
 }

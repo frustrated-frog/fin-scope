@@ -1,6 +1,9 @@
 export type Instrument = { id: string; name: string; ticker: string; group: string; color: string; unit: string };
+type Candle = { open: number; high: number; low: number; close: number };
+export type CandlePoint = Candle & { day: string };
 export type Snapshot = {
-  series: { symbol: string; source: string; marketStatus?: string; asOf: string; price: number; reference: number; closes: Record<string,number> };
+  series: { symbol: string; source: string; marketStatus?: string; asOf: string; price: number; reference: number;
+    closes: Record<string,number>; candles?: Record<string,Candle> };
   fallback: boolean;
   retrievedAt: string;
 };
@@ -23,6 +26,20 @@ export function stock(ticker: string, name: string): Instrument {
 }
 
 export type PlotLine = {asset: Instrument; points: {day:string; value:number}[]};
+export function dailyCandles(snapshot: Snapshot | undefined, days: number): CandlePoint[] {
+  const series = snapshot?.series;
+  if (!series?.candles) {
+    return [];
+  }
+  const last = Math.max(...Object.keys(series.closes).map(Date.parse));
+  if (!Number.isFinite(last)) {
+    return [];
+  }
+  const from = new Date(last - (days - 1) * 86400000).toISOString().slice(0, 10);
+  return Object.entries(series.candles).filter(([day]) => day >= from).sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, candle]) => ({ day, ...candle }));
+}
+
 export function chartLines(assets: Instrument[], quotes: Record<string,Snapshot>, days: number, compare: boolean): PlotLine[] {
   const rows = assets.filter(a => quotes[a.id]).map(asset => ({
     asset, closes:quotes[asset.id].series.closes

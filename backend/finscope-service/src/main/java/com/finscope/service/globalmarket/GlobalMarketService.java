@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finscope.common.exception.BusinessException;
 import com.finscope.common.exception.ErrorCode;
 import com.finscope.dao.marketdata.MarketDataSnapshotRepository;
+import com.finscope.domain.globalmarket.GlobalMarketCandle;
 import com.finscope.domain.globalmarket.GlobalMarketSeries;
 import com.finscope.domain.globalmarket.IntradaySeries;
 import com.finscope.domain.marketdata.MarketDataCapability;
@@ -30,6 +31,7 @@ import java.util.regex.Pattern;
 @Service
 public class GlobalMarketService {
     private static final Logger LOG = LoggerFactory.getLogger(GlobalMarketService.class);
+    private static final int CANDLE_SNAPSHOT_VERSION = 2;
     private static final Set<String> CORE = Set.of("SPX", "DJI", "IXIC", "HSI", "HSTECH", "HSCEI", "XAU", "BTC", "ETH");
     private static final Pattern STOCK = Pattern.compile("US-[A-Z]{1,6}(?:-[A-Z])?");
     @Autowired
@@ -77,7 +79,8 @@ public class GlobalMarketService {
             } catch (JsonProcessingException error) {
                 LOG.warn("全球行情快照不可读 id={}", id, error);
             }
-            if (saved != null && previous.getRetrievedAt().isAfter(now.minusSeconds(90))) {
+            if (saved != null && previous.getSchemaVersion() == CANDLE_SNAPSHOT_VERSION
+                    && previous.getRetrievedAt().isAfter(now.minusSeconds(90))) {
                 return new Result(saved, false, previous.getRetrievedAt().toInstant(ZoneOffset.UTC).toString());
             }
         }
@@ -95,14 +98,18 @@ public class GlobalMarketService {
             throw new BusinessException(ErrorCode.MARKET_DATA_UNAVAILABLE, "暂未取得该标的行情，请稍后重试", error);
         }
         TreeMap<String, Double> history = new TreeMap<>();
+        TreeMap<String, GlobalMarketCandle> candles = new TreeMap<>();
         if (saved != null && saved.source().equals(fresh.source())) {
             history.putAll(saved.closes());
+            candles.putAll(saved.candles());
         }
         history.putAll(fresh.closes());
+        candles.putAll(fresh.candles());
         // Keep a rolling year on disk; upstream snapshots can contain decades of daily bars.
         history.headMap(now.toLocalDate().minusYears(1).minusDays(7).toString()).clear();
+        candles.entrySet().removeIf(entry -> !Double.valueOf(entry.getValue().close()).equals(history.get(entry.getKey())));
         GlobalMarketSeries series = new GlobalMarketSeries(fresh.symbol(), fresh.source(), fresh.marketStatus(), fresh.asOf(),
-                fresh.price(), fresh.reference(), history);
+                fresh.price(), fresh.reference(), history, candles);
         String payload;
         try {
             payload = json.writeValueAsString(series);
@@ -111,7 +118,7 @@ public class GlobalMarketService {
         }
         snapshots.upsert(new MarketDataSnapshot(MarketDataCapability.GLOBAL_MARKET_SERIES, id,
                 series.source(), series.source(), LocalDateTime.ofInstant(Instant.parse(series.asOf()), ZoneOffset.UTC),
-                now, payload, codec.sha256(payload), 1, now));
+                now, payload, codec.sha256(payload), CANDLE_SNAPSHOT_VERSION, now));
         return new Result(series, false, now.toInstant(ZoneOffset.UTC).toString());
     }
 }

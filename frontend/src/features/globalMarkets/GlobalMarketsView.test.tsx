@@ -49,6 +49,26 @@ test('changes instrument and range, compares markets, persists and removes a ver
   expect(localStorage.getItem('finscope.global-markets.watchlist.v1')).toBe('[]');
 });
 
+test('renders complete daily candles and reads OHLC with the keyboard',async()=>{
+  const data=quote({'2026-11-23':100,'2026-11-24':110,'2026-11-25':109});
+  data.series.candles={
+    '2026-11-23':{open:98,high:104,low:96,close:100},
+    '2026-11-25':{open:110,high:112,low:108,close:109}
+  };
+  vi.stubGlobal('fetch',vi.fn(async url=>apiResponse(String(url).includes('/companies/')?[]:data)));
+  render(<GlobalMarketsView initialMarket="HSI"/>);
+  const chart=await screen.findByRole('img',{name:/日 K 线/});
+  expect(chart.querySelectorAll('rect')).toHaveLength(2);
+  expect(chart.querySelector('g.gm-up rect')).toBeInTheDocument();
+  expect(chart.querySelector('g.gm-down rect')).toBeInTheDocument();
+  expect(screen.getByText('108.00')).toBeVisible();
+  fireEvent.keyDown(chart,{key:'ArrowLeft'});
+  expect(screen.getByText('2026-11-23')).toBeVisible();
+  expect(screen.getByText('96.00')).toBeVisible();
+  await userEvent.click(screen.getByRole('button',{name:'跨市场对比'}));
+  expect(screen.getByRole('img',{name:/历史日线/}).querySelectorAll('rect')).toHaveLength(0);
+});
+
 test('loads intraday points for the selected instrument and switches the chart with the instrument',async()=>{
   vi.stubGlobal('fetch',vi.fn(async url=>{
     const path=String(url);

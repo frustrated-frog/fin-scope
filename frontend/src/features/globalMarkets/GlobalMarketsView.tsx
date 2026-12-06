@@ -3,7 +3,7 @@ import { api } from '../../shared/api/client';
 import { IntradayChart } from './IntradayChart';
 import { MarketChart } from './MarketChart';
 import { StockPicker } from './StockPicker';
-import { chartLines, core, price, signed, stamp, stock, type Instrument, type Snapshot } from './markets';
+import { chartLines, core, dailyCandles, price, signed, stamp, stock, type Instrument, type Snapshot } from './markets';
 import './globalMarkets.css';
 
 const key='finscope.global-markets.watchlist.v1';
@@ -54,7 +54,8 @@ export function GlobalMarketsView({initialMarket='SPX',refreshRevision=0}:{initi
   const q=quotes[asset.id], series=q?.series;
   const pct=series ? (series.price/series.reference-1)*100 : undefined;
   const plotted=compare?assets.filter(a=>basket.includes(a.id)):[asset];
-  const lines=useMemo(()=>chartLines(compare?assets.filter(a=>basket.includes(a.id)):[asset],quotes,days,compare),[assets,basket,asset,quotes,days,compare]);
+  const lines=useMemo(()=>compare?chartLines(assets.filter(a=>basket.includes(a.id)),quotes,days,true):[],[assets,basket,quotes,days,compare]);
+  const candles=useMemo(()=>mode==='day'?dailyCandles(q,days):[],[q,days,mode]);
   function persist(next:Instrument[]) {
     try {localStorage.setItem(key,JSON.stringify(next));setSaveError('');}
     catch {setSaveError('浏览器无法保存自选，本次会话仍可使用。');}
@@ -94,16 +95,16 @@ export function GlobalMarketsView({initialMarket='SPX',refreshRevision=0}:{initi
         {asset.group==='美股自选' && <button className="gm-remove" onClick={()=>{persist(saved.filter(a=>a.id!==asset.id));setSelected('SPX');setBasket(b=>b.filter(id=>id!==asset.id));}}>移出自选</button>}
       </header>
       <div className="gm-chart-head"><div className="gm-modes" aria-label="图表模式"><button aria-pressed={mode==='intraday'} onClick={()=>setMode('intraday')}>分时</button>
-        <button aria-pressed={mode==='day'} onClick={()=>setMode('day')}>日线走势</button>
+        <button aria-pressed={mode==='day'} onClick={()=>setMode('day')}>日 K 线</button>
         <button aria-pressed={compare} onClick={()=>{if(!compare){setBasket([...new Set([asset.id,'SPX','XAU','BTC'])]);}setMode('compare');}}>跨市场对比</button></div>
         {mode!=='intraday' && <div className="gm-periods" aria-label="显示区间">{[7,30,90,180].map(d=><button aria-pressed={days===d} key={d} onClick={()=>setDays(d)}>{d} 天</button>)}</div>}</div>
       {compare && <div className="gm-basket">{assets.map((a,i)=><button key={a.id} aria-pressed={basket.includes(a.id)} disabled={basket.length===1 && basket[0]===a.id}
         onClick={()=>setBasket(b=>b.includes(a.id)?b.filter(id=>id!==a.id):[...b,a.id])}><i style={{background:a.color}}/>{a.group==='美股指数'?['标普','道指','纳指'][i]:a.name}</button>)}</div>}
       {compare && plotted.some(a=>!quotes[a.id]) && <p className="gm-note" role="status">等待行情 · {plotted.filter(a=>!quotes[a.id]).map(a=>a.name).join('、')}{plotted.some(a=>errors[a.id])?'（部分数据暂不可用）':''}</p>}
       {mode==='intraday' ? <IntradayChart key={asset.id} asset={asset} revision={revision+refreshRevision}/> : <>
-      {lines.length ? <MarketChart key={asset.id+'-'+compare+'-'+days} lines={lines} percent={compare}/> :
-        <p className="gm-nochart">{loading?'正在读取历史日线…':'当前区间暂无可用日线'}</p>}
-      <footer className="gm-foot">{compare?'从首个共同日期的收盘价起算。港股和美股按各自交易日、加密货币按 UTC 日线对齐。':asset.id==='XAU'?'日线取自伦敦金历史收盘序列，顶部涨跌使用报价源随行情提供的参考价。':asset.group==='加密货币'?'日线按 UTC 零点切分，顶部涨跌使用滚动 24 小时参考价。':'折线连接相邻交易日的收盘价。'}</footer></>}
+      {lines.length || candles.length ? <MarketChart key={asset.id+'-'+mode+'-'+days} lines={lines} candles={candles} percent={compare}/> :
+        <p className="gm-nochart">{loading?'正在读取历史日线…':compare?'当前区间暂无可用日线':'当前区间暂无完整开高低收数据'}</p>}
+      <footer className="gm-foot">{compare?'从首个共同日期的收盘价起算。港股和美股按各自交易日、加密货币按 UTC 日线对齐。':asset.id==='XAU'?'日 K 线取自伦敦金历史行情，顶部涨跌使用报价源随行情提供的参考价。':asset.group==='加密货币'?'日 K 线按 UTC 零点切分，顶部涨跌使用滚动 24 小时参考价。':'日 K 线显示已结束交易日。'}</footer></>}
     </article>
   </section>;
 }

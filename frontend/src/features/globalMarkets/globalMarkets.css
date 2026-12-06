@@ -67,6 +67,7 @@
 .gm-plot svg {width:100%;display:block;min-height:185px;cursor:crosshair;}
 .gm-plot text {font:12px ui-monospace,monospace;fill:var(--gm-quiet);}
 .gm-gridline {stroke:var(--gm-rule);stroke-dasharray:3 5;}
+.gm-candle-flat {color:var(--gm-quiet);}
 .gm-cursor {stroke:var(--gm-quiet);stroke-dasharray:2 4;opacity:.6;}
 .gm-readout {min-height:38px;gap:12px;flex-wrap:wrap;padding:7px 15px;background:color-mix(in srgb,var(--surface-2) 50%,transparent);border-radius:6px;font-size:12px;}
 .gm-readout span {display:inline-flex;align-items:center;gap:5px;}

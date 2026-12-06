@@ -1,6 +1,7 @@
 package com.finscope.rpc.globalmarket;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.finscope.domain.globalmarket.GlobalMarketCandle;
 import com.finscope.domain.globalmarket.GlobalMarketSeries;
 import com.finscope.rpc.quote.QuoteHttpTransport;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,12 +52,15 @@ class GlobalMarketSourceTest {
                 {"chart":{"result":[{"meta":{"symbol":"^GSPC","instrumentType":"INDEX","currency":"USD",
                 "exchangeTimezoneName":"America/New_York","regularMarketTime":1704294000,
                 "regularMarketPrice":115,"chartPreviousClose":10,"currentTradingPeriod":{"regular":{"end":1704315600}}},
-                "timestamp":[1703856600,1704202200,1704294000],"indicators":{"quote":[{"close":[100,110,115]}]}}]}}
+                "timestamp":[1703856600,1704202200,1704294000],
+                "indicators":{"quote":[{"open":[98,102,114],"high":[105,113,117],"low":[96,100,111],"close":[100,110,115]}]}}]}}
                 """;
         response("https://fixture/chartUrl/%5EGSPC?interval=1d&range=1y", chart);
         GlobalMarketSeries data = source.fetch("SPX");
         assertEquals(110, data.reference());
         assertEquals(2, data.closes().size());
+        assertEquals(new GlobalMarketCandle(102, 113, 100, 110), data.candles().get("2024-01-02"));
+        assertFalse(data.candles().containsKey("2024-01-03"));
         response("https://fixture/chartUrl/%5EGSPC?interval=1d&range=1y", chart.replace("INDEX", "ETF"));
         assertThrows(IOException.class, () -> source.fetch("SPX"));
     }
@@ -87,7 +91,8 @@ class GlobalMarketSourceTest {
     void hongKongIndexUsesHongKongQuoteTimePriorCloseAndFinishedSessions() throws Exception {
         String url = "https://fixture/tencentHongKongUrl/hkHSTECH,day,,,250,qfq";
         String payload = hongKongPayload("HSTECH", "2024/07/03 12:01:21", "午间休市", """
-                "day":[["2024-06-28","99","100"],["2024-07-02","100","109"],["2024-07-03","109","110"]]
+                "day":[["2024-06-28","99","100","99","98"],["2024-07-02","100","109","112","98"],
+                       ["2024-07-03","109","110","111","106"]]
                 """);
         response(url, payload);
         GlobalMarketSeries series = source.fetch("HSTECH");
@@ -97,9 +102,11 @@ class GlobalMarketSourceTest {
         assertEquals(110, series.price());
         assertEquals(109, series.reference());
         assertEquals(Map.of("2024-06-28", 100d, "2024-07-02", 109d), series.closes());
+        assertEquals(Map.of("2024-07-02", new GlobalMarketCandle(100, 112, 98, 109)), series.candles());
 
         response(url, payload.replace("12:01:21", "16:08:34"));
         assertEquals(110d, source.fetch("HSTECH").closes().get("2024-07-03"));
+        assertEquals(new GlobalMarketCandle(109, 111, 106, 110), source.fetch("HSTECH").candles().get("2024-07-03"));
         response(url, payload.replace("\"100\",\"\",\"HSTECH\"", "\"100\",\"\",\"HSI\""));
         assertThrows(IOException.class, () -> source.fetch("HSTECH"));
     }
@@ -131,19 +138,25 @@ class GlobalMarketSourceTest {
         String base = "https://fixture/coinbaseUrl//products/BTC-USD";
         response(base + "/ticker", "{\"time\":\"2024-01-03T01:00:00Z\",\"price\":\"90\"}");
         response(base + "/stats", "{\"open\":\"95\"}");
-        response(base + "/candles?granularity=86400", "[[1704240000,1,1,1,90],[1704153600,1,1,1,89],[1704067200,1,1,1,88]]");
+        response(base + "/candles?granularity=86400", "[[1704240000,87,94,88,90],[1704153600,86,93,90,89],[1704067200,84,90,87,88]]");
         GlobalMarketSeries data = source.fetch("BTC");
         assertEquals(95, data.reference());
         assertEquals(Map.of("2024-01-02", 89d, "2024-01-01", 88d), data.closes());
+        assertEquals(new GlobalMarketCandle(90, 93, 86, 89), data.candles().get("2024-01-02"));
+        assertFalse(data.candles().containsKey("2024-01-03"));
     }
 
     @Test
     void goldUsesSpotQuoteDateAndProviderPriorClose() throws Exception {
         response("https://fixture/goldQuoteUrl/", "var hq_str_hf_XAU=\"2010,0,0,0,0,0,13:00:00,2000,0,0,0,0,2024-01-03,伦敦金\";");
-        response("https://fixture/goldHistoryUrl/", "[{\"date\":\"2024-01-01\",\"close\":1998},{\"date\":\"2024-01-02\",\"close\":2000}]");
+        response("https://fixture/goldHistoryUrl/", """
+                [{"date":"2024-01-01","close":1998},
+                 {"date":"2024-01-02","open":"1999","high":"2005","low":"1997","close":"2000"}]
+                """);
         GlobalMarketSeries data = source.fetch("XAU");
         assertEquals("2024-01-03T05:00:00Z", data.asOf());
         assertEquals(2000, data.reference());
         assertEquals(2010, data.price());
+        assertEquals(Map.of("2024-01-02", new GlobalMarketCandle(1999, 2005, 1997, 2000)), data.candles());
     }
 }
