@@ -42,6 +42,20 @@ def predict(model, values):
         for feature, mu, scale, w in zip(model["features"], model["mean"], model["scale"], model["coefficients"]))
 
 
+def candidate_values(code, bars, joined, split, budget, model):
+    joined_at = datetime.fromisoformat(joined)
+    for bar in bars:
+        at = bar.observed_at
+        if at.date().isoformat() < split or at < joined_at or at.strftime("%H:%M") != "14:45" or not bar.actionsVerified:
+            continue
+        if bar.close * lot(code) + MIN_COMMISSION > budget:
+            continue
+        inputs = factor_proposal.factor_inputs(bar.multiTimeframe, bar.completedBars)
+        values = factor_proposal.factor_values(model["formulas"], inputs)
+        if all(name in values for name in model["features"]):
+            yield at, values
+
+
 def selected_returns(candidates, outcomes):
     arms = {}
     for label, days in candidates.items():
@@ -93,20 +107,11 @@ def evidence(panel, joined, split, budget, fits, development):
         if row["exitDate"] < split:
             record(row, "开发窗口")
     for code, bars in panel.items():
-        joined_at = datetime.fromisoformat(joined[code])
-        for bar in bars:
-            at = bar.observed_at
+        for at, values in candidate_values(code, bars, joined[code], split, budget, reference):
             day = at.date().isoformat()
-            if day < split or at < joined_at or at.strftime("%H:%M") != "14:45" or not bar.actionsVerified:
-                continue
-            if bar.close*lot(code) + MIN_COMMISSION > budget:
-                continue
-            inputs = factor_proposal.factor_inputs(bar.multiTimeframe, bar.completedBars)
-            values = factor_proposal.factor_values(reference["formulas"], inputs)
-            if all(name in values for name in factors):
-                for name in factors:
-                    eligible[name][day].append((code, values[name]))
-                eligible["原毛收益"][day].append((code, predict(reference, values)))
+            for name in factors:
+                eligible[name][day].append((code, values[name]))
+            eligible["原毛收益"][day].append((code, predict(reference, values)))
         for row in tail_model.samples(code, bars, joined[code], net_budget=budget,
                                       include_execution=True, allow_blocked_exit=True):
             day = row["signalDate"]

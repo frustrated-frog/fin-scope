@@ -932,7 +932,7 @@ class PaperLab:
                         capital_forward = capital_status(db)
                         live_audit = minute_review(db, query.date) if query.date else minute_review(db)
                     return {**snapshot(self.path.parent, query.date), "pythonResearch": daily_python.reports(self.jobs),
-                            "crossResearch": cross_reports(self.jobs), "existingStudies": summaries(self.path.parent),
+                            "crossResearch": cross_reports(self.jobs), "existingStudies": summaries(self.path.parent, query.date),
                             "momentumForward": validation, "capitalForward": capital_forward, "minuteAudit": live_audit}
                 if query.mode == "capitalPreview":
                     return managed_portfolio.capital_preview(self, query)

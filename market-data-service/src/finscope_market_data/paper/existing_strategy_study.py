@@ -10,7 +10,7 @@ from statistics import fmean
 from types import SimpleNamespace
 
 from . import cross_daily_execution, cross_screen, momentum_observed, quality_attribution, quality_roe_study
-from . import reversal_exit_study, ridge_signal_study, tail_model
+from . import reversal_exit_study, ridge_signal_study, signal_studies, tail_model
 from .alpha_daily import get, save
 from .alpha_trials import START, END, Panel
 from .cross_panel import CrossPanel
@@ -246,6 +246,12 @@ def quality(db, root, *, roe_only=False):
 
 def run(root, focus, first, end):
     with closing(sqlite3.connect((root/"paper-trading.db").resolve().as_uri()+"?mode=ro", uri=True)) as db:
+        if focus == "SIGNALS":
+            now = datetime.now(SHANGHAI)
+            cutoff = min(now, datetime.fromisoformat(end + "T23:59:59.999999").replace(tzinfo=SHANGHAI))
+            result = signal_studies.collect(PaperLab(root/"paper-trading.db", lambda: None).jobs, db, cutoff)
+            signal_studies.publish(root, result)
+            return result
         if focus == "1":
             data = momentum(db, first, end, root=root)
         elif focus in ("3", "3-FACTORS"):
@@ -258,7 +264,8 @@ def run(root, focus, first, end):
     return data
 
 
-def summaries(root):
+def summaries(root, day=None):
+    signals = signal_studies.latest(root, day)
     out = []
     names = {"1": "#1 五分钟动量", "3": "#3 Ridge 隔夜选股", "A06": "A06 原版成交归因",
              "QUALITY": "价值＋质量"}
@@ -266,6 +273,10 @@ def summaries(root):
     for key, title in names.items():
         result = get(root / f"existing-strategy-{key}-study.json")
         if not result:
+            field = {"1": "revisions", "3": "horizons"}.get(key)
+            if signals.get(field):
+                item = signals[field]
+                out.append(dict(key=key, title=title, start=item["start"][:10], end=item["end"][:10], arms=[], **{field: item}))
             continue
         if key == "A06":
             top = sum(amount for _, amount in result["byCode"][:3])
@@ -290,8 +301,10 @@ def summaries(root):
         last = result.get("end") or next(iter(result["arms"].values())).get("lastDay")
         summary = dict(key=key, title=title, start=first[:10], end=last[:10], benchmarkLabel=benchmarks[key], arms=arms)
         if key == "1":
+            summary["revisions"] = signals.get("revisions")
             summary["observed"] = result.get("observed")
         elif key == "3":
+            summary["horizons"] = signals.get("horizons")
             summary["matchedSample"] = result.get("matchedSample")
             ranking = get(root / "existing-strategy-3-FACTORS-study.json", {})
             summary["rankEvidence"] = ranking.get("rankEvidence") or result.get("rankEvidence")
@@ -314,9 +327,10 @@ def summaries(root):
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("focus", choices=("1", "3", "3-FACTORS", "A06", "QUALITY", "QUALITY-ROE"))
+    parser.add_argument("focus", choices=("1", "3", "3-FACTORS", "A06", "QUALITY", "QUALITY-ROE", "SIGNALS"))
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--first", default="2026-11-25")
-    parser.add_argument("--end", default="2026-12-03")
+    parser.add_argument("--end")
     args = parser.parse_args()
-    print(json.dumps(run(args.data_dir, args.focus, args.first, args.end), ensure_ascii=False, allow_nan=False))
+    end = args.end or (str(datetime.now(SHANGHAI).date()) if args.focus == "SIGNALS" else "2026-12-03")
+    print(json.dumps(run(args.data_dir, args.focus, args.first, end), ensure_ascii=False, allow_nan=False))

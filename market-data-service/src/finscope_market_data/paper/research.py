@@ -952,7 +952,7 @@ class ResearchJobs:
                 autonomousDesign="自主设计因子、入场时点、持有、仓位与退出；无机会可空仓。交易由程序实施。"
                                  "只读取开发段；将前向反馈用于提出假设，不作为历史因子。",
                 direction=request["direction"], researchSource=request["researchSource"],
-                researchFeedback=request["researchFeedback"],
+                researchFeedback=request["researchFeedback"], signalStudies=request.get("signalStudies"),
             )
         context = dict(
             factorLibrary=available,
