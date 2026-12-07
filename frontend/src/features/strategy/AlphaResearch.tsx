@@ -127,16 +127,27 @@ type ExistingStudy = {
   roeVariants?: { coverage: { day: string; original: number; matched: number; matchedWeight: number }[];
     results: Record<string, Record<string, ReplayMetrics & { unresolvedActionDays: number; holdingsAudit?: HoldingAudit }>> };
 };
+type MinuteSlot = { at: string; polls: number; lateBatches: number;
+  batch: { phase: string; latest: string | null; current: number | null; requested: number | null;
+    fetchAt: string | null; evaluateAt: string | null; completeAt: string | null;
+    account: { outcome: string } | null } | null;
+  decision: { reason: string | null; signals: number; fills: number; rejected: Record<string, number>; fees: number;
+    readyAt: string | null; late: boolean | null; equity: number; netChange: number | null; previousAt: string | null } | null };
+
 type Report = {
   existingStudies?: ExistingStudy[];
   momentumForward?: { id: number; started: string; commonCloses: number; day?: string; net?: number;
     control?: number; benchmark?: number };
   capitalForward?: { day: string | null; closes: number; arms: { id: number; capital: number; status: string;
-    net?: number; exposure?: number; fills?: number; belowLot?: number }[] } | null;
+    net?: number; exposure?: number; fills?: number; belowLot?: number }[];
+    session?: { day: string; at: string; common: number; sameInput: number; pricedIntervals: number;
+      arms: { id: number; averageExposure: number; attempts: number; fillRate: number | null; fees: number;
+        selectionPnl: number | null }[] } | null } | null;
   minuteAudit?: { day: string; snapshots: number; nextDay: string | null;
     quoteVersions: { bars: number; priceRevisions: number; volumeRevisions: number };
     missing: { at: string; laterAt: string | null; symbols: number }[];
     polls: { runs: number; complete: number; timedOut: number };
+    slots?: MinuteSlot[];
     missed: { code: string; attempts: number; budget: number; oneLot: number | null; shortfall: number | null;
       throughClose: number | null; nextExit: number | null }[];
     ridge: { fills: number; gross: number; entryFees: number; flatExitFees: number; flatPriceCost: number } | null;
@@ -159,6 +170,8 @@ const points = (v: number) => percent(v).slice(0, -1);
 const tint = (v: number) => (v > 0 ? 'positive' : v < 0 ? 'negative' : '');
 const cash = (v: number) => v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const availablePercent = (v: number | null | undefined) => v == null ? '—' : percent(v);
+const signedCash = (v: number | null) => v == null ? '—' : (v > 0 ? '+' : '') + cash(v);
+const clock = (timestamp: string | null) => timestamp?.slice(11, 19) ?? '—';
 
 function CapitalForward({ result, open }: { result: NonNullable<Report['capitalForward']>; open?: (id: number) => void }) {
   return <details><summary>同规则本金对照</summary>
@@ -167,6 +180,40 @@ function CapitalForward({ result, open }: { result: NonNullable<Report['capitalF
       <tbody>{result.arms.map(arm => <tr key={arm.id}><th><button onClick={() => open?.(arm.id)}>#{arm.id}</button></th>
         <td>{cash(arm.capital)}</td><td>{availablePercent(arm.net)}</td><td>{availablePercent(arm.exposure)}</td>
         <td>{arm.fills ?? '—'}</td><td>{arm.belowLot ?? '—'}</td></tr>)}</tbody></table>
+    {result.session && <>
+      <p>{result.session.day} 截至 {clock(result.session.at)}，共同决策 {result.session.common} 次，同行情窗口 {result.session.sameInput} 次。
+        {' '}持仓相对收益使用 {result.session.pricedIntervals} 段连续五分钟，以期初等额股仓对照池内等权，按收盘估值计算。</p>
+      <table><thead><tr>{['账户', '平均股仓', '撮合次数', '成交率', '费用／元', '同仓位持仓相对损益／元'].map(t => <th key={t}>{t}</th>)}</tr></thead>
+        <tbody>{result.session.arms.map(arm => <tr key={arm.id}><th>#{arm.id}</th><td>{percent(arm.averageExposure)}</td>
+          <td>{arm.attempts}</td><td>{availablePercent(arm.fillRate)}</td><td>{cash(arm.fees)}</td>
+          <td className={arm.selectionPnl == null ? '' : tint(arm.selectionPnl)}>{signedCash(arm.selectionPnl)}</td></tr>)}</tbody></table>
+    </>}
+  </details>;
+}
+
+const pollPhases: Record<string, string> = { SELECTING: '选择订阅', FETCHING: '请求行情', EVALUATING: '计算账户', COMPLETE: '轮询完成' };
+const accountOutcomes: Record<string, string> = { NO_FRESH_BAR: '没有可用当期行情', WAITING_FOR_QUOTES: '等待更多报价',
+  STRATEGY_ERROR: '策略运行失败', REVISION_CONFLICT: '账户状态已变更', COMMITTED: '决策已入账' };
+
+function MinuteTimeline({ slots }: { slots: MinuteSlot[] }) {
+  return <details><summary>逐五分钟对账 · {slots.filter(row => row.decision).length}/{slots.length} 个账本点位</summary>
+    <p>净值变动从上一笔实际估值算起，并含本段已扣费用。出现漏点时，该变动可跨多个五分钟。</p>
+    <table><thead><tr>{['应到', '共同轮询', '决策', '信号／成交／未成', '费用／元', '扣费净值变动／元'].map(t => <th key={t}>{t}</th>)}</tr></thead>
+      <tbody>{slots.map(({ at, polls, lateBatches, batch, decision }) => <tr key={at}>
+        <th>{at}</th>
+        <td title={batch ? `取行情 ${clock(batch.fetchAt)}，算账户 ${clock(batch.evaluateAt)}，轮询结束 ${clock(batch.completeAt)}` : undefined}>
+          {batch ? <>{pollPhases[batch.phase]} · {polls} 轮{lateBatches > 0 && `，整批迟到 ${lateBatches} 轮`}
+            {batch.current != null && `，当期 ${batch.current}/${batch.requested ?? '—'} 只`}
+            {batch.latest && `，最新 ${clock(batch.latest)}`}</> : '无当轮日志'}
+        </td>
+        <td>{decision ? <>{clock(decision.readyAt)}{decision.late && ' · 晚于下一根收线'}
+          {!decision.signals && ` · ${decision.reason || '无新信号'}`}</> : batch?.account ? accountOutcomes[batch.account.outcome] : '无账本点位'}</td>
+        <td title={decision && Object.entries(decision.rejected).map(([reason, count]) => `${reason} ${count} 笔`).join('，') || undefined}>
+          {decision ? `${decision.signals}／${decision.fills}／${Object.values(decision.rejected).reduce((total, count) => total + count, 0)}` : '—'}</td>
+        <td>{decision ? cash(decision.fees) : '—'}</td>
+        <td title={decision?.previousAt ? `上一估值 ${decision.previousAt.slice(0, 16).replace('T', ' ')}，当前净值 ¥${cash(decision.equity)}` : undefined}
+          className={decision?.netChange == null ? '' : tint(decision.netChange)}>{signedCash(decision?.netChange ?? null)}</td>
+      </tr>)}</tbody></table>
   </details>;
 }
 
@@ -175,6 +222,7 @@ function MinuteAudit({ result }: { result: NonNullable<Report['minuteAudit']> })
   return <details><summary>分钟执行核验 · {result.day}</summary>
     <p>{result.snapshots} 个决策快照，{q.bars} 条不同证券和时点组合。其中价格后来变动 {q.priceRevisions} 条，成交量变动 {q.volumeRevisions} 条。</p>
     {result.polls.runs > 0 && <p>共同轮询完成 {result.polls.complete}/{result.polls.runs} 次，报价批次截止时仍等待 {result.polls.timedOut} 次证券请求。</p>}
+    {result.slots && result.slots.length > 0 && <MinuteTimeline slots={result.slots} />}
     {result.missing.length > 0 && <table><thead><tr><th>漏点</th><th>首次后续观测</th><th>覆盖股票</th></tr></thead>
       <tbody>{result.missing.map(row => <tr key={row.at}><th>{row.at}</th><td>{row.laterAt?.slice(11, 19) ?? '—'}</td><td>{row.symbols}</td></tr>)}</tbody></table>}
     {result.missed.length > 0 && <table><thead><tr>{['不足一手股票', '委托次数', '首次预算／元', '含费一手／元', '预算差额／元', '至收盘毛收益', '次日扣费估测'].map(t =>

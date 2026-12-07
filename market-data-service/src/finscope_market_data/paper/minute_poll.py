@@ -1,11 +1,15 @@
 """Keep a compact record even when a shared minute poll produces no account point."""
 import asyncio
+from datetime import datetime, timedelta
+from enum import StrEnum
 
-from .engine import INTERVAL
+from ..overnight.engine import expected_times
+from .engine import INTERVAL, SHANGHAI
 
 
 POLL_INTERVAL_SECONDS = 25
 QUOTE_BUDGET_SECONDS = INTERVAL.total_seconds() - POLL_INTERVAL_SECONDS
+CLOSE_DELAY = timedelta(seconds=3)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS paper_minute_poll (
     started TEXT PRIMARY KEY, phase TEXT NOT NULL, updated TEXT NOT NULL,
@@ -13,7 +17,39 @@ CREATE TABLE IF NOT EXISTS paper_minute_poll (
 CREATE TABLE IF NOT EXISTS paper_minute_poll_gap (
     started TEXT NOT NULL, code TEXT NOT NULL, outcome TEXT NOT NULL, last_bar TEXT,
     PRIMARY KEY(started,code));
+CREATE TABLE IF NOT EXISTS paper_minute_poll_stage (
+    started TEXT NOT NULL, phase TEXT NOT NULL, at TEXT NOT NULL, current_quotes INTEGER,
+    PRIMARY KEY(started,phase));
+CREATE TABLE IF NOT EXISTS paper_minute_account_attempt (
+    started TEXT NOT NULL, id INTEGER NOT NULL, outcome TEXT NOT NULL, observed TEXT, finished TEXT NOT NULL,
+    PRIMARY KEY(started,id));
 """
+
+
+class AccountOutcome(StrEnum):
+    NO_FRESH_BAR = "NO_FRESH_BAR"
+    WAITING_FOR_QUOTES = "WAITING_FOR_QUOTES"
+    ALREADY_PROCESSED = "ALREADY_PROCESSED"
+    STRATEGY_ERROR = "STRATEGY_ERROR"
+    REVISION_CONFLICT = "REVISION_CONFLICT"
+    COMMITTED = "COMMITTED"
+
+
+def polling_hours(local):
+    clock = local.strftime("%H:%M")
+    return "09:35" <= clock <= "11:36" or "13:05" <= clock <= "15:06"
+
+
+def expected_bar(started):
+    local = started.astimezone(SHANGHAI)
+    if not polling_hours(local):
+        return None
+    cutoff = local - CLOSE_DELAY
+    times = expected_times(cutoff.strftime("%H:%M"))
+    if not times or (local.hour >= 13 and times[-1] < "13:05"):
+        return None
+    hour, minute = map(int, times[-1].split(":"))
+    return local.replace(hour=hour, minute=minute, second=0, microsecond=0)
 
 
 def start(db, stamp):
@@ -21,10 +57,18 @@ def start(db, stamp):
     db.execute("INSERT OR IGNORE INTO paper_minute_poll VALUES(?,'SELECTING',?,NULL,NULL,NULL,NULL)", (at, at))
 
 
-def stage(db, started, at, phase, *, requested=None, received=None, timed_out=None, latest=None):
+def stage(db, started, at, phase, *, requested=None, received=None, timed_out=None, latest=None, current_quotes=None):
     db.execute("""UPDATE paper_minute_poll SET phase=?,updated=?,requested=coalesce(?,requested),
         received=coalesce(?,received),timed_out=coalesce(?,timed_out),latest_bar=coalesce(?,latest_bar) WHERE started=?""",
                (phase, at.isoformat(), requested, received, timed_out, latest, started.isoformat()))
+    db.execute("INSERT OR IGNORE INTO paper_minute_poll_stage VALUES(?,?,?,?)",
+               (started.isoformat(), phase, at.isoformat(), current_quotes))
+
+
+def account_attempt(db, started, version, result, finished):
+    outcome, observed = result
+    db.execute("INSERT OR IGNORE INTO paper_minute_account_attempt VALUES(?,?,?,?,?)",
+               (started.isoformat(), version, outcome, observed.isoformat() if observed else None, finished.isoformat()))
 
 
 async def quote_batch(codes, fetch, *, timeout=QUOTE_BUDGET_SECONDS):
@@ -44,7 +88,7 @@ async def quote_batch(codes, fetch, *, timeout=QUOTE_BUDGET_SECONDS):
 
 
 def quote_gaps(db, started, codes, observed, pending, errors):
-    latest = max(observed.values(), default=None)
+    expected = expected_bar(started)
     rows = []
     for code in sorted(codes):
         at = observed.get(code)
@@ -54,7 +98,7 @@ def quote_gaps(db, started, codes, observed, pending, errors):
             reason = "FETCH_ERROR"
         elif at is None:
             reason = "NO_CLOSED_BAR"
-        elif at != latest:
+        elif expected is not None and at < expected:
             reason = "LATE_BAR"
         else:
             continue
@@ -67,3 +111,31 @@ def summary(db, day):
         WHERE started>=? AND started<?""", (day, day+"Z")).fetchall()
     return dict(runs=len(rows), complete=sum(r[0] == "COMPLETE" for r in rows),
                 timedOut=sum(r[3] or 0 for r in rows))
+
+
+def by_slot(db, day, version):
+    bounds = (day, day+"Z")
+    stages = {}
+    for started, phase, at, current in db.execute("SELECT * FROM paper_minute_poll_stage WHERE started>=? AND started<?", bounds):
+        stages.setdefault(started, {})[phase] = (at, current)
+    attempts = {row[0]: dict(outcome=row[1], observed=row[2], finished=row[3]) for row in db.execute("""
+        SELECT started,outcome,observed,finished FROM paper_minute_account_attempt WHERE started>=? AND started<? AND id=?
+        """, (*bounds, version))}
+    slots = {}
+    for row in db.execute("SELECT * FROM paper_minute_poll WHERE started>=? AND started<? ORDER BY started", bounds):
+        started = row["started"]
+        expected = expected_bar(datetime.fromisoformat(started))
+        if expected is None:
+            continue
+        clock = expected.strftime("%H:%M")
+        slot = slots.setdefault(clock, [])
+        stages_at = stages.get(started, {})
+        fetch_at, _ = stages_at.get("FETCHING", (None, None))
+        evaluate_at, current = stages_at.get("EVALUATING", (None, None))
+        complete_at, _ = stages_at.get("COMPLETE", (None, None))
+        latest = row["latest_bar"]
+        slot.append(dict(started=started, phase=row["phase"], latest=latest, requested=row["requested"], current=current,
+                         timedOut=row["timed_out"],
+                         batchLate=(datetime.fromisoformat(latest) < expected) if latest else None,
+                         fetchAt=fetch_at, evaluateAt=evaluate_at, completeAt=complete_at, account=attempts.get(started)))
+    return slots

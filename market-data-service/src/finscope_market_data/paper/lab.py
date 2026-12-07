@@ -446,8 +446,7 @@ class PaperLab:
 
     async def tick(self):
         now = stamp()
-        if now.weekday() >= 5 or not ("09:35" <= now.strftime("%H:%M") <= "11:36"
-                                      or "13:05" <= now.strftime("%H:%M") <= "15:06"):
+        if now.weekday() >= 5 or not minute_poll.polling_hours(now):
             return
         with self.db() as db:
             rows = db.execute("""SELECT a.*,v.spec FROM paper_account a JOIN paper_version v ON a.id=v.id
@@ -455,8 +454,11 @@ class PaperLab:
             minute_poll.start(db, now)
         timelines = {}
         codes = set()
+        native_accounts = set()
         for row in rows:
             spec = json.loads(row["spec"])
+            if spec["rule"].get("kind") != "python":
+                native_accounts.add(row["id"])
             recipe = spec["rule"].get("recipe")
             if recipe:
                 base = recipe["base"]
@@ -475,7 +477,7 @@ class PaperLab:
         with self.db() as db:
             minute_poll.stage(db, now, stamp(), "FETCHING", requested=len(codes))
         data, timed_out = await minute_poll.quote_batch(sorted(codes), self.bars)
-        cutoff = now-timedelta(seconds=3)
+        cutoff = now - minute_poll.CLOSE_DELAY
         observed = {}
         for code, bars in data.items():
             if isinstance(bars, list):
@@ -483,15 +485,21 @@ class PaperLab:
                 if at is not None:
                     observed[code] = at
         latest = max(observed.values(), default=None)
+        expected = minute_poll.expected_bar(now)
+        current_quotes = sum(at == expected for at in observed.values()) if expected is not None else None
         with self.db() as db:
             minute_poll.stage(db, now, stamp(), "EVALUATING", received=len(observed), timed_out=len(timed_out),
-                              latest=latest.astimezone(SHANGHAI).isoformat() if latest else None)
+                              latest=latest.astimezone(SHANGHAI).isoformat() if latest else None, current_quotes=current_quotes)
             minute_poll.quote_gaps(db, now, codes, observed, timed_out,
                                    {code for code, result in data.items() if isinstance(result, BaseException)})
         slots = asyncio.Semaphore(3)
         async def update(row):
             async with slots:
-                await self.update_account(row, data, now, timelines=timelines)
+                result = await self.update_account(row, data, now, timelines=timelines)
+                if (row["id"] in native_accounts and result is not None
+                        and result[0] != minute_poll.AccountOutcome.ALREADY_PROCESSED):
+                    with self.db() as db:
+                        minute_poll.account_attempt(db, now, row["id"], result, stamp())
         await asyncio.gather(managed_portfolio.update_accounts(self, portfolios, data, now, timelines, rules),
                              *(update(row) for row in rows))
         with self.db() as db:
@@ -564,7 +572,7 @@ class PaperLab:
         timeline = (timelines or {}).get(recipe.base, []) if recipe else []
         codes = classic_universe.polling_codes(timeline, book, now-INTERVAL, now) if recipe else spec.codes
         panel = {c: data[c] if isinstance(data.get(c), list) else [] for c in codes}
-        cutoff = now - timedelta(seconds=3)
+        cutoff = now - minute_poll.CLOSE_DELAY
         closed = {c: [b for b in bars if b.observed_at <= cutoff] for c, bars in panel.items()}
         end = max((bars[-1].observed_at for bars in closed.values() if bars), default=None)
         seen = stamp()
@@ -572,7 +580,7 @@ class PaperLab:
             with self.db() as db:
                 db.execute("UPDATE paper_account SET status=? WHERE id=? AND revision=?",
                            ("行情缺失或延迟，等待同步", row["id"], row["revision"]))
-            return
+            return minute_poll.AccountOutcome.NO_FRESH_BAR, end
         end = end.astimezone(SHANGHAI)
         if recipe:
             eligible = classic_universe.active_codes(classic_universe.as_of(timeline, end), book)
@@ -581,10 +589,10 @@ class PaperLab:
                 or book.get("controlRule", {}).get("sdkVersion", 1) >= 2)
         history = {c: bars[-(320 if multi else 49):] for c, bars in closed.items() if bars and bars[-1].observed_at == end}
         if len(history) < len(closed) and seen - end < timedelta(seconds=45):
-            return
+            return minute_poll.AccountOutcome.WAITING_FOR_QUOTES, end
         last = max(book["last"] or row["started"], book.get("resumedAt", ""))
         if end.isoformat() <= last:
-            return
+            return minute_poll.AccountOutcome.ALREADY_PROCESSED, end
         ready = seen
 
         def decision_clock():
@@ -702,7 +710,7 @@ class PaperLab:
             with self.db() as db:
                 db.execute("UPDATE paper_account SET status=? WHERE id=? AND revision=?",
                            ("策略运行失败，本时点未执行",row["id"],row["revision"]))
-            return
+            return minute_poll.AccountOutcome.STRATEGY_ERROR, end
         journal = investment_journal.record(book, point) if recipe and recipe.family in RESEARCH_FAMILIES else []
         if isinstance(spec.rule, PythonRule) and spec.rule.sdkVersion == 5:
             strategy_feedback.observe(book, point, history, end)
@@ -737,6 +745,8 @@ class PaperLab:
                     )
             except Exception:
                 log.exception("allocation observation failed for account %s at %s", row["id"], end)
+        outcome = minute_poll.AccountOutcome.COMMITTED if changed.rowcount == 1 else minute_poll.AccountOutcome.REVISION_CONFLICT
+        return outcome, end
 
     async def forward(self, book, rule, spec, history, end, seen, decision_clock=None):
         if isinstance(rule, PythonRule):
@@ -846,7 +856,7 @@ class PaperLab:
                     with self.db() as db:
                         validation = momentum_status(db)
                         capital_forward = capital_status(db)
-                        live_audit = minute_review(db)
+                        live_audit = minute_review(db, query.date) if query.date else minute_review(db)
                     return {**snapshot(self.path.parent, query.date), "pythonResearch": daily_python.reports(self.jobs),
                             "crossResearch": cross_reports(self.jobs), "existingStudies": summaries(self.path.parent),
                             "momentumForward": validation, "capitalForward": capital_forward, "minuteAudit": live_audit}

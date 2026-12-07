@@ -3,13 +3,15 @@ from argparse import ArgumentParser
 from datetime import datetime
 import json
 from pathlib import Path
+from statistics import fmean
 
-from . import cross_job
+from . import cross_job, decision_inputs
 from .alpha_daily import get
 from .cross_protocol import ClockedProgram
-from .engine import ENGINE, SHANGHAI, Rule
+from .engine import ENGINE, INTERVAL, SHANGHAI, Rule, money
 from .existing_strategy_study import quality_source, version
 from .lab import PaperLab
+from .minute_review import order_counts
 from .research import Program
 
 MOMENTUM_KEY = "existing-forward:momentum-hold-two:1"
@@ -60,7 +62,56 @@ def capital_status(db):
             arm.update(net=point["equity"]/capital-1, benchmark=point["benchmark"]/capital-1,
                        exposure=1-point["cash"]/point["equity"], fills=totals[0] or 0, belowLot=totals[1] or 0)
         arms.append(arm)
-    return dict(day=latest[:10] if latest else None, closes=len(closes), arms=arms)
+    session = capital_session(db, ids, json.loads(versions[0]["spec"])["codes"])
+    return dict(day=latest[:10] if latest else None, closes=len(closes), arms=arms, session=session)
+
+
+def capital_session(db, ids, pool):
+    day = db.execute("""SELECT substr(max(a.at),1,10) FROM paper_point a
+        JOIN paper_point b ON b.id=? AND b.at=a.at WHERE a.id=?""", (ids[1], ids[0])).fetchone()[0]
+    if day is None:
+        return None
+    paired = db.execute("""SELECT a.at,a.point,b.point,x.payload,y.payload FROM paper_point a
+        JOIN paper_point b ON b.id=? AND b.at=a.at
+        LEFT JOIN paper_decision_input x ON x.id=a.id AND x.at=a.at
+        LEFT JOIN paper_decision_input y ON y.id=b.id AND y.at=b.at
+        WHERE a.id=? AND a.at>=? AND a.at<? ORDER BY a.at""", (ids[1], ids[0], day, day+"Z")).fetchall()
+    points = [[], []]
+    selection = [0., 0.]
+    same_input = priced_intervals = 0
+    previous = None
+    for at, first, second, payload_a, payload_b in paired:
+        current = [json.loads(first), json.loads(second)]
+        for series, point in zip(points, current):
+            series.append(point)
+        marks = None
+        if payload_a and payload_b:
+            windows, _, universe = decision_inputs.decode(payload_a)
+            other, _, other_universe = decision_inputs.decode(payload_b)
+            if windows == other and universe == other_universe:
+                same_input += 1
+                if set(windows) == set(pool):
+                    marks = {code: rows[-1].close for code, rows in windows.items()}
+        end = datetime.fromisoformat(at)
+        if marks and previous and end-previous[0] == INTERVAL:
+            _, previous_marks, previous_points = previous
+            returns = {code: price / previous_marks[code] - 1 for code, price in marks.items()}
+            pool_return = fmean(returns.values())
+            positions = [point.get("positionValues") for point in previous_points]
+            if all(values is not None and values.keys() <= returns.keys() for values in positions):
+                for i, values in enumerate(positions):
+                    selection[i] += sum(value * (returns[code]-pool_return) for code, value in values.items())
+                priced_intervals += 1
+        previous = (end, marks, current) if marks else None
+    arms = []
+    for i, series in enumerate(points):
+        events = [event for point in series for event in point["events"]]
+        counts = order_counts(events)
+        attempts = counts["fills"] + sum(counts["rejected"].values())
+        exposure = fmean((point["equity"]-point["cash"]-point.get("receivable", 0.)) / point["equity"] for point in series)
+        arms.append(dict(id=ids[i], **counts, attempts=attempts, fillRate=counts["fills"]/attempts if attempts else None,
+                         averageExposure=exposure, selectionPnl=money(selection[i]) if priced_intervals else None))
+    return dict(day=day, at=paired[-1][0], common=len(paired), sameInput=same_input, pricedIntervals=priced_intervals, arms=arms)
 
 
 def register(lab, opened_at):

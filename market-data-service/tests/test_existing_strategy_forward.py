@@ -1,7 +1,8 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
+from types import SimpleNamespace
 
-from finscope_market_data.paper import existing_strategy_forward as forward
+from finscope_market_data.paper import decision_inputs, existing_strategy_forward as forward
 from finscope_market_data.paper.engine import Rule, SHANGHAI, minimum_hold_ready
 from finscope_market_data.paper.lab import PaperLab
 
@@ -74,3 +75,28 @@ def test_capital_comparison_is_independent_and_keeps_the_original_rule(tmp_path)
             assert spec["rule"] == original["rule"]
             book = json.loads(db.execute("SELECT book FROM paper_account WHERE id=?", (arm["id"],)).fetchone()[0])
             assert book["cash"] == arm["capital"] and not book["positions"]
+
+
+def test_capital_selection_uses_shared_prices_at_each_arms_own_exposure(tmp_path):
+    lab = PaperLab(tmp_path / "paper-trading.db", lambda: None)
+    start = datetime(2026, 12, 8, 9, 35, tzinfo=SHANGHAI)
+    pool = ["600001", "600002"]
+    with lab.db() as db:
+        for step in range(3):
+            at = start + timedelta(minutes=5*step)
+            for version, cash, holdings in [(40, 9000, {"600001": 1000}), (41, 90000, {"600002": 10000})]:
+                prices = (10., 10.) if step == 0 else (11., 10.)
+                if step == 2 and version == 41:
+                    prices = (11., 12.)
+                windows = {code: [SimpleNamespace(observed_at=at, open=price, high=price, low=price, close=price, volume=1000)]
+                           for code, price in zip(pool, prices)}
+                events = [{"action": "成交", "fee": 5}] if step == 0 else []
+                point = dict(at=at.isoformat(), equity=cash+sum(holdings.values()), cash=cash,
+                             events=events, positionValues=holdings)
+                db.execute("INSERT INTO paper_point VALUES(?,?,?)", (version, at.isoformat(), json.dumps(point)))
+                db.execute("INSERT INTO paper_decision_input VALUES(?,?,?)",
+                           (version, at.isoformat(), decision_inputs.encode(windows, pool, at, at)))
+        session = forward.capital_session(db, [40, 41], pool)
+    assert (session["common"], session["sameInput"], session["pricedIntervals"]) == (3, 2, 1)
+    assert [a["selectionPnl"] for a in session["arms"]] == [50., -500.]
+    assert [a["fees"] for a in session["arms"]] == [5., 5.]

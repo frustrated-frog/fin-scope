@@ -91,10 +91,33 @@ def test_poll_audit_distinguishes_timeout_error_and_late_bar(tmp_path):
 
     lab = PaperLab(tmp_path / "lab.db", lambda: None)
     with lab.db() as db:
-        quote_gaps(db, START, {"A", "B", "C", "D"}, {"A": START, "B": START-timedelta(minutes=5)}, {"C"}, {"D"})
+        quote_gaps(db, START+timedelta(seconds=3), {"A", "B", "C", "D"},
+                   {"A": START, "B": START-timedelta(minutes=5)}, {"C"}, {"D"})
         outcomes = dict(db.execute("SELECT code,outcome FROM paper_minute_poll_gap"))
     assert outcomes == {"B": "LATE_BAR", "C": "TIMEOUT", "D": "FETCH_ERROR"}
 
+
+def test_audit_exposes_a_whole_late_batch_even_without_account_points(tmp_path):
+    from finscope_market_data.paper import minute_poll, minute_review
+
+    now = START + timedelta(seconds=20)
+    stale = START - timedelta(minutes=5)
+    lab = PaperLab(tmp_path / "lab.db", lambda: None)
+    with lab.db() as db:
+        minute_poll.start(db, now)
+        minute_poll.stage(db, now, now, "FETCHING", requested=2)
+        minute_poll.stage(db, now, now, "EVALUATING", latest=stale.isoformat(), received=2, current_quotes=0)
+        minute_poll.quote_gaps(db, now, {"A", "B"}, {"A": stale, "B": stale}, set(), set())
+        minute_poll.account_attempt(db, now, 1, (minute_poll.AccountOutcome.NO_FRESH_BAR, stale), now)
+        minute_poll.stage(db, now, now, "COMPLETE")
+        audit = minute_review.review(db, as_of=now)
+        assert list(db.execute("SELECT count(*) FROM paper_minute_poll_gap WHERE outcome='LATE_BAR'"))[0][0] == 2
+    last = audit["slots"][-1]
+    assert last["at"] == "10:00" and last["lateBatches"] == 1
+    assert last["decision"] is None and last["batch"]["current"] == 0
+    assert last["batch"]["account"]["outcome"] == "NO_FRESH_BAR"
+    assert minute_poll.expected_bar(START.replace(hour=13, minute=5, second=2)) is None
+    assert minute_poll.expected_bar(START.replace(hour=13, minute=5, second=3)) == START.replace(hour=13, minute=5)
 
 
 @pytest.mark.asyncio
