@@ -4,6 +4,14 @@ from math import floor
 from .engine import SLIPPAGE, execute_priced, money
 
 
+def event_reason(event):
+    return event.get("reason") or {
+        "FILLED": "目标权重委托全部成交",
+        "PARTIAL": "目标权重委托部分成交",
+        "UNFILLED": "目标权重委托未成交",
+    }.get(event.get("fillStatus"), event["action"])
+
+
 def lot(code):
     return 200 if code.startswith(("688", "689")) else 100
 
@@ -91,6 +99,7 @@ def trade(book, weights, bars, day, *, quote, capacity, reject, retry=None, boun
         event.update(quantityRemaining=remaining, fillStatus=(
             "FILLED" if not remaining else "PARTIAL" if quantity else "UNFILLED"
         ))
+        event["reason"] = event_reason(event)
         trades.append(event)
     for code in openings.keys() & book["positions"].keys():
         book["positions"][code].update(price=openings[code], pricedAt=day.isoformat())

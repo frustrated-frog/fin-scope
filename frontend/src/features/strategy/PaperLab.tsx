@@ -107,8 +107,11 @@ interface Decision {
   quantity?: number;
   price?: number;
   fee?: number;
-  rank: number;
-  score: number;
+  rank?: number;
+  score?: number | null;
+  fillStatus?: 'FILLED' | 'PARTIAL' | 'UNFILLED';
+  quantityRequested?: number | null;
+  quantityRemaining?: number | null;
   reason: string;
   available: string;
   signalReason?: string;
@@ -363,14 +366,16 @@ function DecisionList({events, stockName}: {events: Decision[]; stockName: (code
   return (<div className="paper-decision-list">{events.map((e, i) => <div className="paper-decision" key={i} data-side={e.side}>
                 <div className="paper-decision-title">
                   <strong>{e.side === 'BUY' ? '买入' : '卖出'} {stockName(e.code)}</strong>
-                  <span data-blocked={e.action === '未成交'}>{e.action}</span>
+                  <span data-blocked={e.action === '未成交'}>{e.fillStatus === 'PARTIAL' ? '部分成交' : e.action}</span>
                   <time>信号 {e.available.slice(11, 19)}</time>
                 </div>
                 <p>{e.reason}</p>
                 {e.signalReason && e.signalReason !== e.reason && <p>{namedRationale(e.signalReason,stockName)}</p>}
                 <div className="paper-decision-values">
-                  <span>排名 <b>{e.rank}</b></span><span>得分 <b>{e.score.toFixed(4)}</b></span>
+                  {e.rank != null && <span>排名 <b>{e.rank}</b></span>}
+                  {e.score != null && <span>得分 <b>{e.score.toFixed(4)}</b></span>}
                   {e.quantity ? <span>{e.quantity} 股 × ¥{e.price?.toFixed(3)} · 费用 ¥{e.fee}</span> : null}
+                  {e.fillStatus === 'PARTIAL' && <span>委托 {e.quantityRequested} 股 · 剩余 {e.quantityRemaining} 股</span>}
                 </div>
               </div>)}</div>);
 }

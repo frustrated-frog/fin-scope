@@ -28,7 +28,7 @@ from .classic_recipe import ClassicRequest
 from .tail_experiment import RidgeRequest
 from .timeframes import ForwardFeatures
 from .datasets import ResearchDatasets
-from . import attribution, decision_inputs, forward_attribution, ledger_factor_risk, performance_ledger
+from . import attribution, cross_targets, decision_inputs, forward_attribution, ledger_factor_risk, performance_ledger
 from .actions import read_actions, verified_dates
 from .engine import ENGINE, INTERVAL, SHANGHAI, Rule, advance, money, new_book, valid_bar
 
@@ -298,7 +298,7 @@ class PaperLab:
         fills = 0
         for point in points:
             for event in point["events"]:
-                key = (event["code"], event["side"], event["action"], event["reason"])
+                key = (event["code"], event["side"], event["action"], cross_targets.event_reason(event))
                 group = events.setdefault(key, dict(code=key[0], side=key[1], action=key[2],
                                                     reason=key[3], count=0, shares=0))
                 group["count"] += 1
@@ -360,6 +360,10 @@ class PaperLab:
             points = [json.loads(r[0]) for r in db.execute(
                 "SELECT point FROM paper_point WHERE id=? AND at>=? AND at<? ORDER BY at LIMIT 256",
                 (version, selected, selected+"Z"))]
+            for point in points:
+                for event in point.get("events", []):
+                    if not event.get("reason"):
+                        event["reason"] = cross_targets.event_reason(event)
             recipe = getattr(spec.rule, "recipe", None)
             account = db.execute("SELECT book,started,lifecycle FROM paper_account WHERE id=?", (version,)).fetchone()
             book = json.loads(account["book"]) if account else None

@@ -154,6 +154,27 @@ def test_reviews_use_observed_day_and_retry_missing_closes(tmp_path, monkeypatch
     assert lab.pending_reviews() == [{"id":1,"day":day1.date().isoformat()}]
 
 
+def test_detail_displays_existing_full_and_partial_target_fills_without_rewriting_them(tmp_path):
+    from finscope_market_data.paper.lab import dumps
+
+    lab = PaperLab(tmp_path / "lab.db", lambda: None)
+    spec = Research(rule=RULE, pool="WATCHLIST", source="snapshot", capital=10000, codes=["600000"], origin="test")
+    day = START.date().isoformat()
+    with lab.db() as db:
+        db.execute("INSERT INTO paper_version VALUES(1,'target-fills',?,'{}',?)", (spec.model_dump_json(), START.isoformat()))
+        events = [dict(code="600000", side="BUY", action="成交", fillStatus=status, quantity=100,
+                       quantityRequested=100+remaining, quantityRemaining=remaining, fee=5, available=START.isoformat(), price=10)
+                  for status, remaining in (("FILLED", 0), ("PARTIAL", 100))]
+        point = dict(at=START.isoformat(), equity=9990, benchmark=10000, cash=7990, holdings={"600000": 200}, events=events)
+        db.execute("INSERT INTO paper_point VALUES(1,?,?)", (point["at"], dumps(point)))
+    result = lab.detail(1, day)
+    assert result["daySummary"]["fills"] == 2
+    assert result["daySummary"]["fees"] == 10
+    assert [e["reason"] for e in result["points"][0]["events"]] == ["目标权重委托全部成交", "目标权重委托部分成交"]
+    with lab.db() as db:
+        assert db.execute("SELECT point FROM paper_point WHERE id=1").fetchone()[0] == dumps(point)
+
+
 def test_weekly_health_tracks_whole_missing_days_pause_and_lunch(tmp_path):
     lab = PaperLab(tmp_path / "lab.db", lambda: None)
     now = START + timedelta(days=4, minutes=7)
