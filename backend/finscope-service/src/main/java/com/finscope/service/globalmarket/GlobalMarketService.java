@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
 @Service
 public class GlobalMarketService {
     private static final Logger LOG = LoggerFactory.getLogger(GlobalMarketService.class);
-    private static final int CANDLE_SNAPSHOT_VERSION = 2;
+    private static final int CANDLE_SNAPSHOT_VERSION = 3;
     private static final Set<String> CORE = Set.of("SPX", "DJI", "IXIC", "HSI", "HSTECH", "HSCEI", "XAU", "BTC", "ETH");
     private static final Pattern STOCK = Pattern.compile("US-[A-Z]{1,6}(?:-[A-Z])?");
     @Autowired

@@ -52,19 +52,25 @@ test('changes instrument and range, compares markets, persists and removes a ver
 test('renders complete daily candles and reads OHLC with the keyboard',async()=>{
   const data=quote({'2026-11-23':100,'2026-11-24':110,'2026-11-25':109});
   data.series.candles={
-    '2026-11-23':{open:98,high:104,low:96,close:100},
+    '2026-11-23':{open:98,high:104,low:96,close:100,turnover:7800000000,volume:992},
     '2026-11-25':{open:110,high:112,low:108,close:109}
   };
   vi.stubGlobal('fetch',vi.fn(async url=>apiResponse(String(url).includes('/companies/')?[]:data)));
   render(<GlobalMarketsView initialMarket="HSI"/>);
   const chart=await screen.findByRole('img',{name:/日 K 线/});
-  expect(chart.querySelectorAll('rect')).toHaveLength(2);
+  expect(chart.querySelectorAll('g rect')).toHaveLength(3);
   expect(chart.querySelector('g.gm-up rect')).toBeInTheDocument();
   expect(chart.querySelector('g.gm-down rect')).toBeInTheDocument();
+  const activityBar=chart.querySelector('rect.gm-activity-bar');
+  expect(activityBar).toHaveAttribute('x', chart.querySelector('g.gm-up rect')!.getAttribute('x'));
+  expect(chart.querySelectorAll('rect.gm-activity-bar')).toHaveLength(1);
+  expect(screen.getByText('成交额（港元）')).toBeVisible();
   expect(screen.getByText('108.00')).toBeVisible();
+  expect(screen.getByText('无数据')).toBeVisible();
   fireEvent.keyDown(chart,{key:'ArrowLeft'});
   expect(screen.getByText('2026-11-23')).toBeVisible();
   expect(screen.getByText('96.00')).toBeVisible();
+  expect(screen.getByText('7,800,000,000 港元')).toBeVisible();
   await userEvent.click(screen.getByRole('button',{name:'跨市场对比'}));
   expect(screen.getByRole('img',{name:/历史日线/}).querySelectorAll('rect')).toHaveLength(0);
 });

@@ -1,5 +1,5 @@
 export type Instrument = { id: string; name: string; ticker: string; group: string; color: string; unit: string };
-type Candle = { open: number; high: number; low: number; close: number };
+type Candle = { open: number; high: number; low: number; close: number; volume?: number | null; turnover?: number | null };
 export type CandlePoint = Candle & { day: string };
 export type Snapshot = {
   series: { symbol: string; source: string; marketStatus?: string; asOf: string; price: number; reference: number;

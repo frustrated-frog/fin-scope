@@ -56,6 +56,8 @@ export function GlobalMarketsView({initialMarket='SPX',refreshRevision=0}:{initi
   const plotted=compare?assets.filter(a=>basket.includes(a.id)):[asset];
   const lines=useMemo(()=>compare?chartLines(assets.filter(a=>basket.includes(a.id)),quotes,days,true):[],[assets,basket,quotes,days,compare]);
   const candles=useMemo(()=>mode==='day'?dailyCandles(q,days):[],[q,days,mode]);
+  const activity=asset.group==='港股指数'?{field:'turnover' as const,unit:'港元'}
+    : {field:'volume' as const,unit:asset.group==='加密货币'?asset.id:asset.id==='XAU'?'':'股'};
   function persist(next:Instrument[]) {
     try {localStorage.setItem(key,JSON.stringify(next));setSaveError('');}
     catch {setSaveError('浏览器无法保存自选，本次会话仍可使用。');}
@@ -102,7 +104,8 @@ export function GlobalMarketsView({initialMarket='SPX',refreshRevision=0}:{initi
         onClick={()=>setBasket(b=>b.includes(a.id)?b.filter(id=>id!==a.id):[...b,a.id])}><i style={{background:a.color}}/>{a.group==='美股指数'?['标普','道指','纳指'][i]:a.name}</button>)}</div>}
       {compare && plotted.some(a=>!quotes[a.id]) && <p className="gm-note" role="status">等待行情 · {plotted.filter(a=>!quotes[a.id]).map(a=>a.name).join('、')}{plotted.some(a=>errors[a.id])?'（部分数据暂不可用）':''}</p>}
       {mode==='intraday' ? <IntradayChart key={asset.id} asset={asset} revision={revision+refreshRevision}/> : <>
-      {lines.length || candles.length ? <MarketChart key={asset.id+'-'+mode+'-'+days} lines={lines} candles={candles} percent={compare}/> :
+      {lines.length || candles.length ? <MarketChart key={asset.id+'-'+mode+'-'+days} lines={lines} candles={candles}
+        percent={compare} activity={mode==='day'?activity:undefined}/> :
         <p className="gm-nochart">{loading?'正在读取历史日线…':compare?'当前区间暂无可用日线':'当前区间暂无完整开高低收数据'}</p>}
       <footer className="gm-foot">{compare?'从首个共同日期的收盘价起算。港股和美股按各自交易日、加密货币按 UTC 日线对齐。':asset.id==='XAU'?'日 K 线取自伦敦金历史行情，顶部涨跌使用报价源随行情提供的参考价。':asset.group==='加密货币'?'日 K 线按 UTC 零点切分，顶部涨跌使用滚动 24 小时参考价。':'日 K 线显示已结束交易日。'}</footer></>}
     </article>
