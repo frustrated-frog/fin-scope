@@ -204,7 +204,7 @@ def prepare(jobs, request, invoke):
                            idea="比较共同样本的扣费收益、同日候选超额及可退出数量。"))
     if signal_feedback.get("revisions"):
         studies.append(dict(id="local-quote-revision", kind="本地实验", title="分钟行情修订与实际可选股票",
-                           idea="相同原始撮合行情与初始本金，仅改变参与评分的报价版本。"))
+                           idea="按同一期初持仓与原行情撮合，研究更新评分行情的影响；另有现金起步对照。"))
     sources = (*SOURCE_LIBRARY, *studies, *discover_public(invoke, cutoff.date()))
     evidence = dict(
         sources=sources, marketClose=market_observations(jobs.lab.index_store, cutoff.date()),
@@ -219,7 +219,7 @@ def prepare(jobs, request, invoke):
 持股数、因子、仓位、入场、持有、退出均自行设计。研究历史收益和交易可行性，不承诺收益。
 signalStudies 中的 horizons 固定 14:45 候选前三，available 是各期限可测样本，common 是所有期限均可测的同一批。
 gross 按窗口价格，收盘期限按收盘价估值、最后五分钟开盘撮合；net 为单笔已投入资金扣费收益，未卖余股按退出窗口收盘估值。
-poolExcess 为同日同口径候选超额，按信号日等权。revisions 对比同本金空仓起步的评分回放，只允许当时行情撮合。
+poolExcess 为同日同口径候选超额，按信号日等权。revisions 对比同本金空仓起步的评分回放；accountReplay 在逐点对账成功时提供继承原账户持仓的结果。两者均按当时行情撮合。
 研究结果只用于形成假设；检验期与已有研究重叠时，应注明重复使用的区间，不能视为新样本。
 优先分析实际亏损、费用、错失机会或研究证据，提出能区分新旧想法的对照。不要重复近期方向。
 funding 选择虚拟本金（人民币元）并说明原因，考虑持股数、目标配置、整手、最低佣金和流动性。留空采用 100 万元，允许更高或更低。

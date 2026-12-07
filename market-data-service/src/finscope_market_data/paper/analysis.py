@@ -246,7 +246,7 @@ def factor_report(panel, observations, targets=None):
     return reports
 
 
-def evaluate(panel, code, image, capital, *, factors=True, targets=None, sdk_version=3):
+def evaluate(panel, code, image, capital, *, factors=True, targets=None, sdk_version=3, window_study=None):
     """Only callers holding a development dataset may expose this result to the agent."""
     book = new_book(capital)
     peak = capital
@@ -277,6 +277,11 @@ def evaluate(panel, code, image, capital, *, factors=True, targets=None, sdk_ver
                     reasons[event["reason"]] += 1
             if runtime.factor_values:
                 observations.append((end, runtime.factor_values))
+    diagnostics = factor_report(panel, observations, targets)
+    if window_study is not None:
+        if window_study.factor not in diagnostics:
+            raise ValueError("开发段未输出指定因子，可用名称：" + "、".join(diagnostics))
+        diagnostics[window_study.factor]["executableHorizons"] = window_study.evaluate(panel, observations, capital)
     return dict(
         netReturn=book["equity"] / capital - 1,
         benchmarkReturn=point["benchmark"] / capital - 1,
@@ -286,7 +291,7 @@ def evaluate(panel, code, image, capital, *, factors=True, targets=None, sdk_ver
         feeRate=book["fees"] / capital,
         tradedNotionalRate=gross / capital,
         unfilled=dict(reasons),
-        factors=factor_report(panel, observations, targets),
+        factors=diagnostics,
     )
 
 

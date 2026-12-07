@@ -99,11 +99,14 @@ type HorizonStudy = {
   start: string; end: string; selected: number; signalDays: number; budget: number;
   rows: { label: string; available: HorizonMetrics; common: HorizonMetrics }[];
 };
+type RevisionArm = { equity: number; net: number; fees: number; fills: number };
 type RevisionStudy = {
   start: string; knownAt: string; points: number; slots: number; capital: number; scorePairs: number;
   changedScores: number; recordedMatches: number; changedRanks: number; changedMembers: number;
   changedBuys: number; changedFills: number;
-  arms: Record<string, { equity: number; net: number; fees: number; fills: number }>;
+  arms: Record<string, RevisionArm>;
+  accountReplay?: { status: string; matched?: number; points?: number; initialCash?: number; initialEquity?: number;
+    initialHoldings?: number; changedBuys?: number; changedFills?: number; arms?: Record<string, RevisionArm> };
 };
 type ExistingStudy = {
   horizons?: HorizonStudy | null;
@@ -334,17 +337,26 @@ function HorizonComparison({ study }: { study: HorizonStudy }) {
   </details>;
 }
 
+function RevisionReturns({ arms }: { arms: Record<string, RevisionArm> }) {
+  return <table><thead><tr>{['评分行情', '期末权益／元', '区间扣费收益', '费用／元', '成交笔数'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+    <tbody>{Object.entries(arms).map(([name, r]) => <tr key={name}><th>{name}</th><td>{cash(r.equity)}</td>
+      <td className={tint(r.net)}>{percent(r.net)}</td><td>{cash(r.fees)}</td><td>{r.fills}</td></tr>)}</tbody></table>;
+}
+
 function QuoteRevisionComparison({ study }: { study: RevisionStudy }) {
+  const replay = study.accountReplay;
   return <details open><summary>行情修订改变了哪些买入决定？</summary>
     <p>{study.start.slice(0, 10)} · {study.points} 个决策时点 · 截至 {study.knownAt.slice(11, 19)}。
       原始评分有 {study.recordedMatches} 个时点与账户账本完全一致。</p>
-    <table><thead><tr>{['变动评分／可比评分', `前${study.slots}顺序变化`, `前${study.slots}成员变化`, '买入指令变化', '成交变化'].map(h => <th key={h}>{h}</th>)}</tr></thead>
-      <tbody><tr><td>{study.changedScores}／{study.scorePairs}</td>
-        {[study.changedRanks, study.changedMembers, study.changedBuys, study.changedFills].map((v, i) => <td key={i}>{v} 个时点</td>)}</tr></tbody></table>
-    <table><thead><tr>{['评分行情', '期末权益／元', '扣费收益', '费用／元', '成交笔数'].map(h => <th key={h}>{h}</th>)}</tr></thead>
-      <tbody>{Object.entries(study.arms).map(([name, r]) => <tr key={name}><th>{name}</th><td>{cash(r.equity)}</td>
-        <td className={tint(r.net)}>{percent(r.net)}</td><td>{cash(r.fees)}</td><td>{r.fills}</td></tr>)}</tbody></table>
-    <p>两组均从 ¥{cash(study.capital)} 现金起步，使用同一决策时钟、当时成交价和估值行情。修订组仅替换原评分窗口中同一时刻的报价。</p>
+    <table><thead><tr>{['变动评分／可比评分', `前${study.slots}顺序变化`, `前${study.slots}成员变化`].map(h => <th key={h}>{h}</th>)}</tr></thead>
+      <tbody><tr><td>{study.changedScores}／{study.scorePairs}</td><td>{study.changedRanks} 个时点</td>
+        <td>{study.changedMembers} 个时点</td></tr></tbody></table>
+    {replay && <><p><strong>继承账户持仓</strong> · {replay.status}{replay.points != null && `（${replay.matched}/${replay.points}）`}</p>
+      {replay.arms && <><p>期初权益 ¥{cash(replay.initialEquity!)}，可用现金 ¥{cash(replay.initialCash!)}，持有 {replay.initialHoldings} 只股票。
+        买入指令变化 {replay.changedBuys} 个时点，成交变化 {replay.changedFills} 个时点。</p><RevisionReturns arms={replay.arms} /></>}</>}
+    <details open={!replay?.arms}><summary>现金起步对照 · ¥{cash(study.capital)}</summary>
+      <p>买入指令变化 {study.changedBuys} 个时点，成交变化 {study.changedFills} 个时点。</p><RevisionReturns arms={study.arms} /></details>
+    <p>两组使用同一决策时钟、当时成交价和估值行情。修订组仅替换原评分窗口中同一时刻的报价。</p>
   </details>;
 }
 
@@ -521,7 +533,9 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
           {!!data?.existingStudies?.length && <article className="rw-panel" aria-label="既有策略复验">
             <header><strong>既有策略复验</strong><span>冻结原版本 · 历史回放</span></header>
             {data.existingStudies.map(study => <details key={study.key}>
-              <summary>{study.title}{study.start && ` · ${study.start} 至 ${study.end}`}</summary>
+              <summary>{study.title}{study.revisions ? ` · 最近决策 ${study.revisions.start.slice(0, 10)}`
+                : study.horizons ? ` · 检验段 ${study.horizons.start} 至 ${study.horizons.end}`
+                : study.start && ` · ${study.start} 至 ${study.end}`}</summary>
               {study.key === '1' && data.momentumForward && <p>
                 <button onClick={() => onPaperAccount?.(data.momentumForward!.id)}>独立模拟 #{data.momentumForward.id}</button>
                 {' · '}{data.momentumForward.commonCloses && data.momentumForward.net != null && data.momentumForward.control != null
@@ -532,7 +546,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
               {study.key === '1' && data.minuteAudit && <MinuteAudit result={data.minuteAudit} />}
               {study.revisions && <QuoteRevisionComparison study={study.revisions} />}
               {study.observed && <MomentumObserved result={study.observed} />}
-              {study.observed && <p>完整归档行情回放</p>}
+              {study.observed && <p>完整归档行情回放 · {study.start} 至 {study.end}</p>}
               {study.matchedSample && <p>同一训练样本 {study.matchedSample.rows} 条。固定入场数量的标签中，
                 {' '}{study.matchedSample.partialExitRows} 条有剩余股份按退出窗口收盘价估值。</p>}
               {study.horizons && <HorizonComparison study={study.horizons} />}

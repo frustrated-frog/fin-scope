@@ -76,3 +76,50 @@ def test_dated_publication_does_not_replace_later_results(tmp_path):
     assert signal_studies.latest(tmp_path) == study("08")
     assert signal_studies.latest(tmp_path, "2026-12-07") == study("07")
     assert signal_studies.latest(tmp_path, "2026-12-06") == {}
+
+
+def test_account_replay_requires_original_fills_positions_and_each_decision_to_reconcile(tmp_path):
+    from finscope_market_data.paper.engine import advance, new_book, settle_fill
+
+    lab = PaperLab(tmp_path/"paper.db", lambda: None)
+    rule = Rule(name="动量", hypothesis="比较", terms=[dict(feature="momentum", window=2, weight=1)],
+                slots=1, entry=.02, exit=-.02)
+    code = "600001"
+    previous = "2026-12-04T15:00:00+08:00"
+    quote = [bar("07", t, x) for t, x in (("09:35", 10), ("09:40", 9.9), ("09:45", 9.5))]
+    at = quote[-1].observed_at
+    ready = at + timedelta(seconds=3)
+    with lab.db() as db:
+        db.execute("INSERT INTO paper_version VALUES (1,'test',?,'{}','2026-12-01')",
+                   (json.dumps(dict(rule=rule.model_dump(), capital=3200)),))
+        trade = dict(code=code, side="BUY", action="成交", quantity=100, price=10, fee=5)
+        previous_point = dict(at=previous, events=[trade], equity=3195, cash=2195, holdings={code: 100}, positionValues={code: 1000})
+        db.execute("INSERT INTO paper_point VALUES(1,?,?)", (previous, json.dumps(previous_point)))
+        original = new_book(3200)
+        settle_fill(original, code, "BUY", previous[:10], 100, 1000, 5)
+        point = advance(original, rule, {code: quote}, at, ready, 3200)
+        db.execute("INSERT INTO paper_point VALUES(1,?,?)", (at.isoformat(), json.dumps(point)))
+        db.execute("INSERT INTO paper_decision_input VALUES(1,?,?)",
+                   (at.isoformat(), decision_inputs.encode({code: quote}, [code], at, ready)))
+        matched = quote_sensitivity.study(db, 1, rule, 3200, ready)["accountReplay"]
+        assert matched["matched"] == matched["points"] == 1
+        assert matched["initialHoldings"] == 1 and matched["initialCash"] == 2195
+        assert matched["arms"]["当时行情"]["net"] == pytest.approx(3145/3195-1)
+        db.execute("UPDATE paper_point SET point=json_set(point,'$.cash',1000) WHERE at=?", (at.isoformat(),))
+        rejected = quote_sensitivity.study(db, 1, rule, 3200, ready)["accountReplay"]
+        assert rejected["matched"] == 0 and "arms" not in rejected
+
+
+def test_development_factor_tool_uses_requested_clock_budget_and_exit_horizon():
+    code = "600001"
+    data = {code: [bar("04", "10:20", 10), bar("04", "10:30", 10),
+                   bar("07", "09:35", 12), bar("07", "15:00", 11)]}
+    config = signal_horizons.FactorWindowStudy(factor="压力反转", signal_clock="10:20", top=1, exit_days=[1])
+    at = data[code][0].observed_at
+    result = config.evaluate(data, [(at, {"压力反转": {code: 1.0}})], 3200)
+    assert result["budget"] == 3200 and result["selected"] == 1
+    assert result["rows"][0]["available"]["gross"] == pytest.approx(.2)
+    assert result["rows"][-1]["available"]["net"] < .1
+    assert result["rows"][-1]["common"]["measured"] == 0
+    with pytest.raises(ValueError, match="同一交易时段"):
+        signal_horizons.FactorWindowStudy(factor="压力反转", signal_clock="11:30")

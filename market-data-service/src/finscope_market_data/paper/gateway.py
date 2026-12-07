@@ -15,6 +15,7 @@ from .timeframes import Timeframes
 from .factor_library import bind
 from .analysis import coverage, evaluate
 from .return_targets import selected_targets
+from .signal_horizons import FactorWindowStudy
 
 
 def development_tools(config):
@@ -97,7 +98,7 @@ def development_tools(config):
         """Available factor evaluation target IDs and their signal, entry and exit definitions."""
         return selected_targets(None)
 
-    def run(code, targets=None):
+    def run(code, targets=None, window_study=None):
         nonlocal runs
         if runs >= 4 or len(code) > 32000:
             raise ValueError("每次编写最多四次试跑，源码最多 32000 字")
@@ -106,7 +107,8 @@ def development_tools(config):
         try:
             source, _ = bind(code, library)
             return evaluate(
-                panel, source, context["image"], context["capital"], targets=targets, sdk_version=context.get("sdkVersion", 3)
+                panel, source, context["image"], context["capital"], targets=targets, sdk_version=context.get("sdkVersion", 3),
+                window_study=window_study,
             )
         except (ValueError, TypeError, KeyError, ArithmeticError, OSError) as exc:
             audit("试跑失败 · " + str(exc).splitlines()[-1][:220])
@@ -118,13 +120,16 @@ def development_tools(config):
         return run(code)
 
     @tools.tool()
-    def evaluate_factor(code: str, targets: list[str] | None = None) -> dict:
-        """Evaluate factors(bars) for the requested list_return_targets IDs, or all targets when omitted."""
+    def evaluate_factor(code: str, targets: list[str] | None = None, window_study: FactorWindowStudy | None = None) -> dict:
+        """Evaluate factors(bars) on development data. Optional window_study selects a factor, signal_clock,
+        top count, per-stock capital_fraction and 1–20 session exit_days. Ranks higher factor values first.
+        executableHorizons compares invested net returns and same-day candidate excess on common and available samples.
+        Closing exits trade at the last five-minute open and mark unsold shares at the close."""
         selected_targets(targets)
         return run(
             code
             + "\ndef decide(ctx):\n    return {'weights':{},'scores':{},'state':{}}",
-            targets,
+            targets, window_study,
         )["factors"]
 
     @tools.tool()

@@ -40,8 +40,7 @@ def collect(jobs, db, cutoff):
             result = ridge(jobs, spec, json.loads(history), created, cutoff)
             key = "horizons"
         elif spec["rule"].get("terms"):
-            observed = quote_sensitivity.latest_inputs(db, version, cutoff)
-            result = quote_sensitivity.compare(Rule.model_validate(spec["rule"]), spec["capital"], observed)
+            result = quote_sensitivity.study(db, version, Rule.model_validate(spec["rule"]), spec["capital"], cutoff)
             key = "revisions"
         else:
             continue
