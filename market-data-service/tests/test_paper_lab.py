@@ -118,14 +118,14 @@ async def test_slow_quotes_and_python_do_not_block_ready_accounts_or_repeat_an_u
     monkeypatch.setattr(module, "stamp", lambda: now)
     with lab.db() as db:
         for version, kind, codes in [(1, "python", ["A"]), (2, "python", ["A"]),
-                                     (3, "native", ["A"]), (4, "native", ["B", "A"])]:
+                                     (3, "native", ["A"]), (4, "native", ["B", "A"]), (5, "python", ["A"])]:
             spec = json.dumps(dict(rule=dict(kind=kind), codes=codes))
             db.execute("INSERT INTO paper_version VALUES(?,?,?,'{}','now')", (version, str(version), spec))
             db.execute("INSERT INTO paper_account(id,started,book,status) VALUES(?,'now','{}','RUNNING')", (version,))
 
     slow_quote = asyncio.Event()
     slow_python = asyncio.Event()
-    active = {i: asyncio.Event() for i in range(1, 5)}
+    active = {i: asyncio.Event() for i in range(1, 6)}
     calls, requests = Counter(), Counter()
 
     async def fetch(code):
@@ -139,7 +139,7 @@ async def test_slow_quotes_and_python_do_not_block_ready_accounts_or_repeat_an_u
         assert set(data) == set(json.loads(row["spec"])["codes"])
         calls[version] += 1
         active[version].set()
-        if version in (1, 2):
+        if version in (1, 2, 5):
             await slow_python.wait()
         return minute_poll.AccountOutcome.COMMITTED, START
 
@@ -148,7 +148,7 @@ async def test_slow_quotes_and_python_do_not_block_ready_accounts_or_repeat_an_u
     async with asyncio.TaskGroup() as workers:
         poll = workers.create_task(lab._minute_poll(workers))
         try:
-            for i in (1, 2, 3):
+            for i in (1, 2, 3, 5):
                 await asyncio.wait_for(active[i].wait(), 2)
             assert not poll.done() and not active[4].is_set()
             assert requests == {"A": 1, "B": 1}
@@ -160,7 +160,7 @@ async def test_slow_quotes_and_python_do_not_block_ready_accounts_or_repeat_an_u
         finally:
             slow_python.set()
             slow_quote.set()
-    assert calls == {1: 1, 2: 1, 3: 2, 4: 2}
+    assert calls == {1: 1, 2: 1, 3: 2, 4: 2, 5: 1}
     with lab.db() as db:
         first, retry = minute_poll.by_slot(db, START.date().isoformat(), 1)["10:00"]
     assert first["account"]["outcome"] == "COMMITTED" and first["account"]["evaluating"]

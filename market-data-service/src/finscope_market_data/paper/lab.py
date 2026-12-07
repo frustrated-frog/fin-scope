@@ -91,7 +91,7 @@ class PaperLab:
         self.jobs = ResearchJobs(self, archive, history_provider)
         self.alpha = FrozenAlpha(self)
         self.limit = asyncio.Semaphore(4)
-        self.python_slots = asyncio.Semaphore(2)
+        self.python_slots = asyncio.Semaphore(3)
         self.rule_slots = asyncio.Semaphore(1)
         self.updating_accounts = set()
         self.updating_portfolios = set()
