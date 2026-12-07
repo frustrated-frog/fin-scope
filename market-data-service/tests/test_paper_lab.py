@@ -66,6 +66,36 @@ def test_invalid_thresholds():
         Rule.model_validate({**RULE.model_dump(),"exit":2})
 
 
+@pytest.mark.asyncio
+async def test_quote_batch_timeout_preserves_available_results_and_cancels_pending():
+    import asyncio
+    from finscope_market_data.paper.minute_poll import quote_batch
+
+    cancelled = asyncio.Event()
+
+    async def fetch(code):
+        if code == "fast":
+            return [1]
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    result, pending = await quote_batch(["fast", "slow"], fetch, timeout=.05)
+    assert result == {"fast": [1]}
+    assert pending == {"slow"} and cancelled.is_set()
+
+
+def test_poll_audit_distinguishes_timeout_error_and_late_bar(tmp_path):
+    from finscope_market_data.paper.minute_poll import quote_gaps
+
+    lab = PaperLab(tmp_path / "lab.db", lambda: None)
+    with lab.db() as db:
+        quote_gaps(db, START, {"A", "B", "C", "D"}, {"A": START, "B": START-timedelta(minutes=5)}, {"C"}, {"D"})
+        outcomes = dict(db.execute("SELECT code,outcome FROM paper_minute_poll_gap"))
+    assert outcomes == {"B": "LATE_BAR", "C": "TIMEOUT", "D": "FETCH_ERROR"}
+
+
 
 @pytest.mark.asyncio
 async def test_replay_manual_deployment_and_paired_forward_evidence(tmp_path, monkeypatch):

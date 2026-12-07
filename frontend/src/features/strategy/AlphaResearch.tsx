@@ -131,6 +131,16 @@ type Report = {
   existingStudies?: ExistingStudy[];
   momentumForward?: { id: number; started: string; commonCloses: number; day?: string; net?: number;
     control?: number; benchmark?: number };
+  capitalForward?: { day: string | null; closes: number; arms: { id: number; capital: number; status: string;
+    net?: number; exposure?: number; fills?: number; belowLot?: number }[] } | null;
+  minuteAudit?: { day: string; snapshots: number; nextDay: string | null;
+    quoteVersions: { bars: number; priceRevisions: number; volumeRevisions: number };
+    missing: { at: string; laterAt: string | null; symbols: number }[];
+    polls: { runs: number; complete: number; timedOut: number };
+    missed: { code: string; attempts: number; budget: number; oneLot: number | null; shortfall: number | null;
+      throughClose: number | null; nextExit: number | null }[];
+    ridge: { fills: number; gross: number; entryFees: number; flatExitFees: number; flatPriceCost: number } | null;
+  } | null;
   crossResearch?: CrossCampaign[];
   pythonResearch?: PythonResearch[];
   status: { date?: string; state?: string };
@@ -149,6 +159,31 @@ const points = (v: number) => percent(v).slice(0, -1);
 const tint = (v: number) => (v > 0 ? 'positive' : v < 0 ? 'negative' : '');
 const cash = (v: number) => v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const availablePercent = (v: number | null | undefined) => v == null ? '—' : percent(v);
+
+function CapitalForward({ result, open }: { result: NonNullable<Report['capitalForward']>; open?: (id: number) => void }) {
+  return <details><summary>同规则本金对照</summary>
+    <p>{result.closes ? `${result.day} · ${result.closes} 个共同收盘` : '等待首个共同收盘'}</p>
+    <table><thead><tr>{['账户', '本金／元', '扣费收益', '股票仓位', '成交', '不足一手'].map(t => <th key={t}>{t}</th>)}</tr></thead>
+      <tbody>{result.arms.map(arm => <tr key={arm.id}><th><button onClick={() => open?.(arm.id)}>#{arm.id}</button></th>
+        <td>{cash(arm.capital)}</td><td>{availablePercent(arm.net)}</td><td>{availablePercent(arm.exposure)}</td>
+        <td>{arm.fills ?? '—'}</td><td>{arm.belowLot ?? '—'}</td></tr>)}</tbody></table>
+  </details>;
+}
+
+function MinuteAudit({ result }: { result: NonNullable<Report['minuteAudit']> }) {
+  const q = result.quoteVersions;
+  return <details><summary>分钟执行核验 · {result.day}</summary>
+    <p>{result.snapshots} 个决策快照，{q.bars} 条不同证券和时点组合。其中价格后来变动 {q.priceRevisions} 条，成交量变动 {q.volumeRevisions} 条。</p>
+    {result.polls.runs > 0 && <p>共同轮询完成 {result.polls.complete}/{result.polls.runs} 次，报价批次截止时仍等待 {result.polls.timedOut} 次证券请求。</p>}
+    {result.missing.length > 0 && <table><thead><tr><th>漏点</th><th>首次后续观测</th><th>覆盖股票</th></tr></thead>
+      <tbody>{result.missing.map(row => <tr key={row.at}><th>{row.at}</th><td>{row.laterAt?.slice(11, 19) ?? '—'}</td><td>{row.symbols}</td></tr>)}</tbody></table>}
+    {result.missed.length > 0 && <table><thead><tr>{['不足一手股票', '委托次数', '首次预算／元', '含费一手／元', '预算差额／元', '至收盘毛收益', '次日扣费估测'].map(t =>
+      <th key={t}>{t}</th>)}</tr></thead><tbody>{result.missed.map(row => <tr key={row.code}>
+        <th>{row.code}</th><td>{row.attempts}</td><td>{cash(row.budget)}</td><td>{row.oneLot == null ? '—' : cash(row.oneLot)}</td>
+        <td>{row.shortfall == null ? '—' : cash(row.shortfall)}</td><td>{availablePercent(row.throughClose)}</td>
+        <td>{row.nextExit == null ? '待有效次日行情' : percent(row.nextExit)}</td></tr>)}</tbody></table>}
+  </details>;
+}
 
 function MomentumObserved({ result }: { result: NonNullable<ExistingStudy['observed']> }) {
   const { original, minimumHold, archivedScores, inputAudit, comparisons, scoreEvidence } = result;
@@ -394,11 +429,16 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
                   ? `${data.momentumForward.day} · ${data.momentumForward.commonCloses} 个共同收盘 · 最短持有 ${percent(data.momentumForward.net)}／原规则 ${percent(data.momentumForward.control)}`
                   : '等待首个共同收盘'}
               </p>}
+              {study.key === '1' && data.capitalForward && <CapitalForward result={data.capitalForward} open={onPaperAccount} />}
+              {study.key === '1' && data.minuteAudit && <MinuteAudit result={data.minuteAudit} />}
               {study.observed && <MomentumObserved result={study.observed} />}
               {study.observed && <p>完整归档行情回放</p>}
               {study.matchedSample && <p>同一训练样本 {study.matchedSample.rows} 条。固定入场数量的标签中，
                 {' '}{study.matchedSample.partialExitRows} 条有剩余股份按退出窗口收盘价估值。</p>}
               {study.rankEvidence && <RidgeEvidence evidence={study.rankEvidence} />}
+              {study.key === '3' && data.minuteAudit?.ridge && <p>{data.minuteAudit.day} 实际买入 {data.minuteAudit.ridge.fills} 笔，
+                {' '}成交额 ¥{cash(data.minuteAudit.ridge.gross)}，入场费用 ¥{cash(data.minuteAudit.ridge.entryFees)}。
+                {' '}按成交价平价退出，仅佣金及税费往返占 {percent(data.minuteAudit.ridge.flatPriceCost)}。</p>}
               {study.arms.length ? <table>
                 <thead><tr>{['版本', '扣费收益', '策略对照', study.benchmarkLabel ?? '基准', '费用／元', '成交'].map(label =>
                   <th key={label}>{label}</th>)}</tr></thead>

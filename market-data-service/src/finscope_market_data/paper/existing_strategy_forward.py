@@ -14,6 +14,53 @@ from .research import Program
 
 MOMENTUM_KEY = "existing-forward:momentum-hold-two:1"
 QUALITY_KEY = "existing-forward:quality-roe:25"
+CAPITAL_KEYS = {10000: "existing-forward:momentum-capital:1:10000", 100000: "existing-forward:momentum-capital:1:100000"}
+
+
+def register_capital(lab, opened_at):
+    """Synchronized accounts with the frozen #1 strategy and different cash balances."""
+    stamp = opened_at.astimezone(SHANGHAI).isoformat()
+    with lab.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        original, _ = version(db, 1)
+        versions = []
+        for capital, key in CAPITAL_KEYS.items():
+            existing = db.execute("SELECT id FROM paper_version WHERE fingerprint=?", (key,)).fetchone()
+            if existing:
+                versions.append(dict(id=existing["id"], capital=capital))
+                continue
+            spec = {**original, "capital": capital, "parent": None,
+                    "origin": f"#1 本金同日起步对照 · {capital:,} 元 · 原评分、入场及退出"}
+            history = dict(engine=ENGINE, curve=[], reference=1, forwardStudy="MOMENTUM_CAPITAL")
+            identifier = db.execute("INSERT INTO paper_version(fingerprint,spec,history,created) VALUES(?,?,?,?)",
+                                    (key, cross_job.encoded(spec), cross_job.encoded(history), stamp)).lastrowid
+            lab.open_account(db, identifier, lab.spec(db, identifier), started=stamp)
+            versions.append(dict(id=identifier, capital=capital))
+        return versions
+
+
+def capital_status(db):
+    versions = db.execute("""SELECT v.id,v.spec,a.started,a.status,a.lifecycle FROM paper_version v
+        JOIN paper_account a ON a.id=v.id WHERE v.fingerprint IN (?,?) ORDER BY v.id""", tuple(CAPITAL_KEYS.values())).fetchall()
+    if len(versions) != len(CAPITAL_KEYS):
+        return None
+    ids = [r["id"] for r in versions]
+    closes = db.execute("""SELECT at FROM paper_point WHERE id IN (?,?) AND substr(at,12,5)='15:00'
+        AND json_array_length(point,'$.stale')=0 GROUP BY at HAVING count(*)=2 ORDER BY at""", ids).fetchall()
+    latest = closes[-1][0] if closes else None
+    arms = []
+    for item in versions:
+        capital = json.loads(item["spec"])["capital"]
+        arm = dict(id=item["id"], capital=capital, started=item["started"], status=item["status"], lifecycle=item["lifecycle"])
+        if latest:
+            point = json.loads(db.execute("SELECT point FROM paper_point WHERE id=? AND at=?", (item["id"], latest)).fetchone()[0])
+            totals = db.execute("""SELECT sum(json_extract(e.value,'$.action')='成交'),
+                sum(json_extract(e.value,'$.reason')='可用资金不足一个交易单位') FROM paper_point p,
+                json_each(p.point,'$.events') e WHERE p.id=? AND p.at<=?""", (item["id"], latest)).fetchone()
+            arm.update(net=point["equity"]/capital-1, benchmark=point["benchmark"]/capital-1,
+                       exposure=1-point["cash"]/point["equity"], fills=totals[0] or 0, belowLot=totals[1] or 0)
+        arms.append(arm)
+    return dict(day=latest[:10] if latest else None, closes=len(closes), arms=arms)
 
 
 def register(lab, opened_at):
@@ -108,6 +155,8 @@ def momentum_status(db):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
+    parser.add_argument("--capital-only", action="store_true")
     args = parser.parse_args()
     lab = PaperLab(args.data_dir / "paper-trading.db", lambda: None)
-    print(cross_job.encoded(register(lab, datetime.now(SHANGHAI))))
+    run = register_capital if args.capital_only else register
+    print(cross_job.encoded(run(lab, datetime.now(SHANGHAI))))

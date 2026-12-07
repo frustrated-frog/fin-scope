@@ -28,7 +28,7 @@ from .classic_recipe import ClassicRequest
 from .tail_experiment import RidgeRequest
 from .timeframes import ForwardFeatures
 from .datasets import ResearchDatasets
-from . import attribution, cross_targets, decision_inputs, forward_attribution, ledger_factor_risk, performance_ledger
+from . import attribution, cross_targets, decision_inputs, forward_attribution, ledger_factor_risk, minute_poll, performance_ledger
 from .actions import read_actions, verified_dates
 from .engine import ENGINE, INTERVAL, SHANGHAI, Rule, advance, money, new_book, valid_bar
 
@@ -120,7 +120,7 @@ class PaperLab:
               CREATE INDEX IF NOT EXISTS paper_investment_stock ON paper_investment_event(version,code,at);
               CREATE TABLE IF NOT EXISTS paper_point (
                 id INTEGER NOT NULL, at TEXT NOT NULL, point TEXT NOT NULL, PRIMARY KEY(id,at));
-            """ + decision_inputs.SCHEMA)
+            """ + decision_inputs.SCHEMA + minute_poll.SCHEMA)
             if "lifecycle" not in {r["name"] for r in db.execute("PRAGMA table_info(paper_account)")}:
                 db.execute("ALTER TABLE paper_account ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'RUNNING'")
             yield db
@@ -452,6 +452,7 @@ class PaperLab:
         with self.db() as db:
             rows = db.execute("""SELECT a.*,v.spec FROM paper_account a JOIN paper_version v ON a.id=v.id
                 WHERE lifecycle='RUNNING' AND json_extract(v.spec,'$.rule.crossCadence') IS NULL""").fetchall()
+            minute_poll.start(db, now)
         timelines = {}
         codes = set()
         for row in rows:
@@ -471,14 +472,30 @@ class PaperLab:
         for _, _, _, _, state in portfolios:
             codes.update(state["book"]["positions"])
             codes.update(order["code"] for order in state["orders"])
-        codes = sorted(codes)
-        data = dict(zip(codes, await asyncio.gather(*(self.bars(c) for c in codes), return_exceptions=True)))
+        with self.db() as db:
+            minute_poll.stage(db, now, stamp(), "FETCHING", requested=len(codes))
+        data, timed_out = await minute_poll.quote_batch(sorted(codes), self.bars)
+        cutoff = now-timedelta(seconds=3)
+        observed = {}
+        for code, bars in data.items():
+            if isinstance(bars, list):
+                at = next((b.observed_at for b in reversed(bars) if b.observed_at <= cutoff), None)
+                if at is not None:
+                    observed[code] = at
+        latest = max(observed.values(), default=None)
+        with self.db() as db:
+            minute_poll.stage(db, now, stamp(), "EVALUATING", received=len(observed), timed_out=len(timed_out),
+                              latest=latest.astimezone(SHANGHAI).isoformat() if latest else None)
+            minute_poll.quote_gaps(db, now, codes, observed, timed_out,
+                                   {code for code, result in data.items() if isinstance(result, BaseException)})
         slots = asyncio.Semaphore(3)
         async def update(row):
             async with slots:
                 await self.update_account(row, data, now, timelines=timelines)
         await asyncio.gather(managed_portfolio.update_accounts(self, portfolios, data, now, timelines, rules),
                              *(update(row) for row in rows))
+        with self.db() as db:
+            minute_poll.stage(db, now, stamp(), "COMPLETE")
 
     async def action_events(self, code, start, end):
         start, end = str(start), str(end)
@@ -741,7 +758,7 @@ class PaperLab:
             except Exception:
                 log.exception("paper account update failed")
             try:
-                await asyncio.wait_for(stop.wait(), timeout=25)
+                await asyncio.wait_for(stop.wait(), timeout=minute_poll.POLL_INTERVAL_SECONDS)
             except TimeoutError:
                 pass
 
@@ -823,13 +840,16 @@ class PaperLab:
                 if query.mode == "alphaResearch":
                     from .alpha_daily import snapshot
                     from .cross_job import reports as cross_reports
-                    from .existing_strategy_forward import momentum_status
+                    from .existing_strategy_forward import capital_status, momentum_status
                     from .existing_strategy_study import summaries
+                    from .minute_review import review as minute_review
                     with self.db() as db:
                         validation = momentum_status(db)
+                        capital_forward = capital_status(db)
+                        live_audit = minute_review(db)
                     return {**snapshot(self.path.parent, query.date), "pythonResearch": daily_python.reports(self.jobs),
                             "crossResearch": cross_reports(self.jobs), "existingStudies": summaries(self.path.parent),
-                            "momentumForward": validation}
+                            "momentumForward": validation, "capitalForward": capital_forward, "minuteAudit": live_audit}
                 if query.mode == "capitalPreview":
                     return managed_portfolio.capital_preview(self, query)
                 return desk_replay.analyze(self, query)

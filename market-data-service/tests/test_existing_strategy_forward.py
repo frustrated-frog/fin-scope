@@ -50,3 +50,27 @@ def test_enrollment_is_atomic_idempotent_and_funds_same_timestamp(tmp_path, monk
         assert all(json.loads(r["book"])["equity"] == 1000000 for r in rows[1:])
         assert forward.momentum_status(db)["commonCloses"] == 0
         assert db.execute("SELECT count(*) FROM paper_point").fetchone()[0] == 0
+
+
+def test_capital_comparison_is_independent_and_keeps_the_original_rule(tmp_path):
+    lab = PaperLab(tmp_path / "paper-trading.db", lambda: None)
+    t = datetime(2026, 12, 7, 20, tzinfo=SHANGHAI)
+    rule = Rule(name="动量", hypothesis="原始动量检验", terms=[dict(feature="momentum", window=12, weight=1)],
+                entry=.8, exit=.1, slots=4)
+    original = dict(pool="WATCHLIST", source="原名单", origin="原策略", codes=["600001"], capital=10000., rule=rule.model_dump())
+    with lab.db() as db:
+        db.execute("INSERT INTO paper_version VALUES(1,'original',?,'{}',?)", (json.dumps(original), t.isoformat()))
+        lab.open_account(db, 1, lab.spec(db, 1), started=t.isoformat())
+        original_book = db.execute("SELECT book FROM paper_account WHERE id=1").fetchone()[0]
+    arms = forward.register_capital(lab, t)
+    assert arms == forward.register_capital(lab, t)
+    with lab.db() as db:
+        assert db.execute("SELECT book FROM paper_account WHERE id=1").fetchone()[0] == original_book
+        summary = forward.capital_status(db)
+        assert summary["closes"] == 0
+        assert [a["started"] for a in summary["arms"]] == [t.isoformat(), t.isoformat()]
+        for arm in arms:
+            spec, _ = forward.version(db, arm["id"])
+            assert spec["rule"] == original["rule"]
+            book = json.loads(db.execute("SELECT book FROM paper_account WHERE id=?", (arm["id"],)).fetchone()[0])
+            assert book["cash"] == arm["capital"] and not book["positions"]
