@@ -12,6 +12,31 @@ PRICED = "可买且可估值"
 LIQUID = "退出可成交样本"
 
 
+def after_costs(frozen_source):
+    """Apply an entry veto to the original gross-return model, using only its decision-time inputs."""
+    return frozen_source + '''
+
+original_decide = decide
+
+def decide(ctx):
+    decision = original_decide(ctx)
+    for code, weight in list(decision['weights'].items()):
+        if weight <= 0 or code in ctx['positionDetails']:
+            continue
+        price = ctx['bars'][code][-1]['close']
+        lot = 200 if code.startswith(('688', '689')) else 100
+        budget = min(ctx['cash'], ctx['equity'] * weight)
+        shares = int(budget / price) // lot * lot
+        while shares and price * shares + estimate_trade_cost('BUY', shares, price)['total'] > budget:
+            shares -= lot
+        fees = sum(estimate_trade_cost(side, shares, price)['total'] for side in ('BUY', 'SELL'))
+        if shares == 0 or decision['scores'][code] * price * shares <= fees:
+            del decision['weights'][code]
+            decision['reasons'].pop(code, None)
+    return decision
+'''
+
+
 def predict(model, values):
     return model["intercept"] + sum(w*(values[feature]-mu)/scale
         for feature, mu, scale, w in zip(model["features"], model["mean"], model["scale"], model["coefficients"]))

@@ -124,6 +124,7 @@ def examine_ridge(db, root, *, signals_only=False):
     if signals_only:
         return dict(start=split, end=history["lastDay"], rankEvidence=evidence)
     variants = {"原毛收益": (model, None, spec["rule"]["code"]),
+                "原预测覆盖往返成本": (model, None, ridge_signal_study.after_costs(spec["rule"]["code"])),
                 "同开盘扣费": (fits["同开盘扣费"], None, None),
                 "原评分延至十点": (model, "09:55", None),
                 "延至十点扣费": (fits["延至十点扣费"], "09:55", None),

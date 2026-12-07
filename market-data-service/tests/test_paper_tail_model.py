@@ -9,6 +9,29 @@ from finscope_market_data.paper import factor_proposal, tail_model
 from finscope_market_data.paper.engine import SHANGHAI
 
 
+def test_ridge_entry_filter_respects_board_lot_fees_and_keeps_exit():
+    from finscope_market_data.paper.ridge_signal_study import after_costs
+
+    # At ¥10, a ¥3,200 budget buys 300 main-board shares or 200 STAR shares.
+    # With identical 0.485% predictions and ¥5 minimum commission per side,
+    # only the larger order covers fees, tax and slippage.
+    def estimate(side, shares, price):
+        gross = shares * price
+        return {"total": 5 + gross * (.001 if side == "SELL" else .0005)}
+
+    namespace = dict(estimate_trade_cost=estimate)
+    source = "def decide(ctx):\n    return ctx['original']\n"
+    exec(after_costs(source), namespace)
+    codes = ["600001", "688001", "000001"]
+    scores = dict(zip(codes, [.00485, .00485, -.01]))
+    weights = dict(zip(codes, [.32, .32, 0.]))
+    decision = dict(scores=scores, weights=weights, reasons=dict.fromkeys(codes, "原规则"))
+    result = namespace["decide"](dict(equity=10000, cash=10000, bars={c: [{"close": 10}] for c in codes},
+                                      positionDetails={"000001": {"sellable": 100}}, original=decision))
+    assert result["weights"] == {"600001": .32, "000001": 0.}
+    assert set(result["reasons"]) == {"600001", "000001"} and result["scores"] == scores
+
+
 def panel():
     result = {}
     for stock in range(5):
