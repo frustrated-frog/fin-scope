@@ -91,7 +91,23 @@ type ReplayMetrics = { net: number | null; fills: number; fees: number; averageE
 type EntryAllocation = ReplayMetrics & { rankLimit: number; holdingLimit: number; budgetWeight: number;
   holdingsMean: number; concentration: number | null; capital: number };
 type HoldingAudit = { days: number; stockExposure: number; controlExposure: number; targetDrift: number; peerDrift: number };
+type HorizonMetrics = {
+  days: number; measured: number; withUnsold: number; icDays: number;
+  gross: number | null; net: number | null; session: number | null; poolExcess: number | null; rankIC: number | null;
+};
+type HorizonStudy = {
+  start: string; end: string; selected: number; signalDays: number; budget: number;
+  rows: { label: string; available: HorizonMetrics; common: HorizonMetrics }[];
+};
+type RevisionStudy = {
+  start: string; knownAt: string; points: number; slots: number; capital: number; scorePairs: number;
+  changedScores: number; recordedMatches: number; changedRanks: number; changedMembers: number;
+  changedBuys: number; changedFills: number;
+  arms: Record<string, { equity: number; net: number; fees: number; fills: number }>;
+};
 type ExistingStudy = {
+  horizons?: HorizonStudy | null;
+  revisions?: RevisionStudy | null;
   key: string;
   title: string;
   start?: string;
@@ -298,6 +314,40 @@ function ReplayComparison({ rows }: { rows: [string, ReplayMetrics][] }) {
     })}</tbody></table>;
 }
 
+function HorizonComparison({ study }: { study: HorizonStudy }) {
+  const [scope, selectScope] = useState<'common' | 'available'>('common');
+  return <details open><summary>同一批尾盘选股，收益在哪个时段兑现？</summary>
+    <div className="al-signal-controls"><span>{study.start} 至 {study.end} · {study.signalDays} 个信号日 · {study.selected} 次入选</span>
+      <label>比较样本 <select value={scope} onChange={e => selectScope(e.target.value === 'available' ? 'available' : 'common')}>
+        <option value="common">所有期限共同样本</option><option value="available">各期限可测样本</option>
+      </select></label></div>
+    <table><thead><tr>{['退出窗口', '入选可测／天数', '毛收益', '退出日盘中毛收益', '扣费收益', '较候选池／百分点', 'Rank IC／有效日', '有未卖余股'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{study.rows.map(row => {
+        const m = row[scope];
+        return <tr key={row.label}><th>{row.label}</th><td>{m.measured}／{m.days}</td><td>{availablePercent(m.gross)}</td>
+          <td>{availablePercent(m.session)}</td><td className={tint(m.net ?? 0)}>{availablePercent(m.net)}</td>
+          <td className={tint(m.poolExcess ?? 0)}>{m.poolExcess == null ? '—' : points(m.poolExcess)}</td>
+          <td>{m.rankIC?.toFixed(3) ?? '—'}／{m.icDays}</td><td>{m.withUnsold}</td></tr>;
+      })}</tbody></table>
+    <p>14:45 按当时得分选前三，每只预算 ¥{cash(study.budget)}，14:50 开盘模拟买入。扣费收益按单笔实际投入计算，先在日内等权，再跨日平均。
+      收盘毛收益按收盘价，收盘退出按最后五分钟开盘撮合，未卖余股按收盘估值。候选池采用同日、同期限、相同成本口径。</p>
+  </details>;
+}
+
+function QuoteRevisionComparison({ study }: { study: RevisionStudy }) {
+  return <details open><summary>行情修订改变了哪些买入决定？</summary>
+    <p>{study.start.slice(0, 10)} · {study.points} 个决策时点 · 截至 {study.knownAt.slice(11, 19)}。
+      原始评分有 {study.recordedMatches} 个时点与账户账本完全一致。</p>
+    <table><thead><tr>{['变动评分／可比评分', `前${study.slots}顺序变化`, `前${study.slots}成员变化`, '买入指令变化', '成交变化'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+      <tbody><tr><td>{study.changedScores}／{study.scorePairs}</td>
+        {[study.changedRanks, study.changedMembers, study.changedBuys, study.changedFills].map((v, i) => <td key={i}>{v} 个时点</td>)}</tr></tbody></table>
+    <table><thead><tr>{['评分行情', '期末权益／元', '扣费收益', '费用／元', '成交笔数'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{Object.entries(study.arms).map(([name, r]) => <tr key={name}><th>{name}</th><td>{cash(r.equity)}</td>
+        <td className={tint(r.net)}>{percent(r.net)}</td><td>{cash(r.fees)}</td><td>{r.fills}</td></tr>)}</tbody></table>
+    <p>两组均从 ¥{cash(study.capital)} 现金起步，使用同一决策时钟、当时成交价和估值行情。修订组仅替换原评分窗口中同一时刻的报价。</p>
+  </details>;
+}
+
 function RidgeEvidence({ evidence }: { evidence: NonNullable<ExistingStudy['rankEvidence']> }) {
   return <details><summary>留出段因子与模型排名</summary>
     <p>{Object.entries(evidence.coverage).map(([name, row]) => `${name} ${row.rows} 条可买且可估值，${row.blocked} 条无法退出，${row.partial} 条部分退出`).join('。')}。</p>
@@ -480,10 +530,12 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
               </p>}
               {study.key === '1' && data.capitalForward && <CapitalForward result={data.capitalForward} open={onPaperAccount} />}
               {study.key === '1' && data.minuteAudit && <MinuteAudit result={data.minuteAudit} />}
+              {study.revisions && <QuoteRevisionComparison study={study.revisions} />}
               {study.observed && <MomentumObserved result={study.observed} />}
               {study.observed && <p>完整归档行情回放</p>}
               {study.matchedSample && <p>同一训练样本 {study.matchedSample.rows} 条。固定入场数量的标签中，
                 {' '}{study.matchedSample.partialExitRows} 条有剩余股份按退出窗口收盘价估值。</p>}
+              {study.horizons && <HorizonComparison study={study.horizons} />}
               {study.rankEvidence && <RidgeEvidence evidence={study.rankEvidence} />}
               {study.key === '3' && data.minuteAudit?.ridge && <p>{data.minuteAudit.day} 实际买入 {data.minuteAudit.ridge.fills} 笔，
                 {' '}成交额 ¥{cash(data.minuteAudit.ridge.gross)}，入场费用 ¥{cash(data.minuteAudit.ridge.entryFees)}。
@@ -496,7 +548,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
                   <td>{row.control == null ? '—' : percent(row.control)}</td>
                   <td>{row.benchmark == null ? '—' : percent(row.benchmark)}</td>
                   <td>{cash(row.fees)}</td><td>{row.fills}</td></tr>)}</tbody>
-              </table> : <p>成交 {study.fills} 笔，扣费 {percent(study.net ?? 0)}，前三只贡献股合计
+              </table> : study.key === 'A06' && <p>成交 {study.fills} 笔，扣费 {percent(study.net ?? 0)}，前三只贡献股合计
                 {' '}{cash(study.topContribution ?? 0)} 元，成交及期末估值与原净值对账差 {cash(study.reconciliation ?? 0)} 元。</p>}
               {study.morningExits && <ReversalExits phases={study.morningExits} />}
               {study.qualityAttribution && <QualityAttribution detail={study.qualityAttribution} />}

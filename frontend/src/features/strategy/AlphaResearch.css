@@ -41,6 +41,14 @@
   background: #438fe032;
   border-color: #438fe0;
 }
+.al-signal-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  color: var(--text-muted);
+}
 .al-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
