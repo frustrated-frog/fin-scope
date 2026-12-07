@@ -97,6 +97,76 @@ def test_poll_audit_distinguishes_timeout_error_and_late_bar(tmp_path):
     assert outcomes == {"B": "LATE_BAR", "C": "TIMEOUT", "D": "FETCH_ERROR"}
 
 
+def test_quote_budget_ends_at_next_decision_even_after_slow_selection():
+    from finscope_market_data.paper.minute_poll import quote_budget
+
+    assert quote_budget(START, START + timedelta(seconds=1)) == 2
+    assert quote_budget(START + timedelta(seconds=3), START + timedelta(seconds=4)) == 275
+    assert quote_budget(START + timedelta(minutes=4), START + timedelta(minutes=4, seconds=55)) == 8
+    assert quote_budget(START, START + timedelta(seconds=5)) == 0
+
+
+@pytest.mark.asyncio
+async def test_slow_quotes_and_python_do_not_block_ready_accounts_or_repeat_an_update(tmp_path, monkeypatch):
+    import asyncio
+    import json
+    from collections import Counter
+    from finscope_market_data.paper import lab as module, minute_poll
+
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    now = START + timedelta(seconds=5)
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    with lab.db() as db:
+        for version, kind, codes in [(1, "python", ["A"]), (2, "python", ["A"]),
+                                     (3, "native", ["A"]), (4, "native", ["B", "A"])]:
+            spec = json.dumps(dict(rule=dict(kind=kind), codes=codes))
+            db.execute("INSERT INTO paper_version VALUES(?,?,?,'{}','now')", (version, str(version), spec))
+            db.execute("INSERT INTO paper_account(id,started,book,status) VALUES(?,'now','{}','RUNNING')", (version,))
+
+    slow_quote = asyncio.Event()
+    slow_python = asyncio.Event()
+    active = {i: asyncio.Event() for i in range(1, 5)}
+    calls, requests = Counter(), Counter()
+
+    async def fetch(code):
+        requests[code] += 1
+        if code == "B":
+            await slow_quote.wait()
+        return [SimpleNamespace(observed_at=START)]
+
+    async def evaluate(row, data, at, **_):
+        version = row["id"]
+        assert set(data) == set(json.loads(row["spec"])["codes"])
+        calls[version] += 1
+        active[version].set()
+        if version in (1, 2):
+            await slow_python.wait()
+        return minute_poll.AccountOutcome.COMMITTED, START
+
+    monkeypatch.setattr(lab, "bars", fetch)
+    monkeypatch.setattr(lab, "update_account", evaluate)
+    async with asyncio.TaskGroup() as workers:
+        poll = workers.create_task(lab._minute_poll(workers))
+        try:
+            for i in (1, 2, 3):
+                await asyncio.wait_for(active[i].wait(), 2)
+            assert not poll.done() and not active[4].is_set()
+            assert requests == {"A": 1, "B": 1}
+            slow_quote.set()
+            await asyncio.wait_for(poll, 2)
+            await asyncio.wait_for(active[4].wait(), 2)
+            now += timedelta(seconds=25)
+            await asyncio.wait_for(lab._minute_poll(workers), 2)
+        finally:
+            slow_python.set()
+            slow_quote.set()
+    assert calls == {1: 1, 2: 1, 3: 2, 4: 2}
+    with lab.db() as db:
+        first, retry = minute_poll.by_slot(db, START.date().isoformat(), 1)["10:00"]
+    assert first["account"]["outcome"] == "COMMITTED" and first["account"]["evaluating"]
+    assert retry["account"]["outcome"] == "IN_PROGRESS" and retry["phase"] == "COMPLETE"
+
+
 def test_audit_exposes_a_whole_late_batch_even_without_account_points(tmp_path):
     from finscope_market_data.paper import minute_poll, minute_review
 

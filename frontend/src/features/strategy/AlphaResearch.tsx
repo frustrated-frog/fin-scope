@@ -130,7 +130,7 @@ type ExistingStudy = {
 type MinuteSlot = { at: string; polls: number; lateBatches: number;
   batch: { phase: string; latest: string | null; current: number | null; requested: number | null;
     fetchAt: string | null; evaluateAt: string | null; completeAt: string | null;
-    account: { outcome: string } | null } | null;
+    account: { outcome: string; quotesReady?: string | null; evaluating?: string | null; finished: string } | null } | null;
   decision: { reason: string | null; signals: number; fills: number; rejected: Record<string, number>; fees: number;
     readyAt: string | null; late: boolean | null; equity: number; netChange: number | null; previousAt: string | null } | null };
 
@@ -191,8 +191,9 @@ function CapitalForward({ result, open }: { result: NonNullable<Report['capitalF
   </details>;
 }
 
-const pollPhases: Record<string, string> = { SELECTING: '选择订阅', FETCHING: '请求行情', EVALUATING: '计算账户', COMPLETE: '轮询完成' };
+const pollPhases: Record<string, string> = { SELECTING: '选择订阅', FETCHING: '请求行情', EVALUATING: '行情已汇总', COMPLETE: '轮询完成', FAILED: '轮询异常' };
 const accountOutcomes: Record<string, string> = { NO_FRESH_BAR: '没有可用当期行情', WAITING_FOR_QUOTES: '等待更多报价',
+  IN_PROGRESS: '上一轮账户计算中', ALREADY_PROCESSED: '该时点已处理', WAITING_FOR_ACTIONS: '等待核验公司行为',
   STRATEGY_ERROR: '策略运行失败', REVISION_CONFLICT: '账户状态已变更', COMMITTED: '决策已入账' };
 
 function MinuteTimeline({ slots }: { slots: MinuteSlot[] }) {
@@ -201,12 +202,12 @@ function MinuteTimeline({ slots }: { slots: MinuteSlot[] }) {
     <table><thead><tr>{['应到', '共同轮询', '决策', '信号／成交／未成', '费用／元', '扣费净值变动／元'].map(t => <th key={t}>{t}</th>)}</tr></thead>
       <tbody>{slots.map(({ at, polls, lateBatches, batch, decision }) => <tr key={at}>
         <th>{at}</th>
-        <td title={batch ? `取行情 ${clock(batch.fetchAt)}，算账户 ${clock(batch.evaluateAt)}，轮询结束 ${clock(batch.completeAt)}` : undefined}>
+        <td title={batch ? `开始请求 ${clock(batch.fetchAt)}，全批行情汇总 ${clock(batch.evaluateAt)}，轮询结束 ${clock(batch.completeAt)}` : undefined}>
           {batch ? <>{pollPhases[batch.phase]} · {polls} 轮{lateBatches > 0 && `，整批迟到 ${lateBatches} 轮`}
             {batch.current != null && `，当期 ${batch.current}/${batch.requested ?? '—'} 只`}
             {batch.latest && `，最新 ${clock(batch.latest)}`}</> : '无当轮日志'}
         </td>
-        <td>{decision ? <>{clock(decision.readyAt)}{decision.late && ' · 晚于下一根收线'}
+        <td title={batch?.account?.evaluating ? `本账户报价等待结束 ${clock(batch.account.quotesReady ?? null)}，开始计算 ${clock(batch.account.evaluating)}，完成 ${clock(batch.account.finished)}` : undefined}>{decision ? <>{clock(decision.readyAt)}{decision.late && ' · 晚于下一根收线'}
           {!decision.signals && ` · ${decision.reason || '无新信号'}`}</> : batch?.account ? accountOutcomes[batch.account.outcome] : '无账本点位'}</td>
         <td title={decision && Object.entries(decision.rejected).map(([reason, count]) => `${reason} ${count} 笔`).join('，') || undefined}>
           {decision ? `${decision.signals}／${decision.fills}／${Object.values(decision.rejected).reduce((total, count) => total + count, 0)}` : '—'}</td>

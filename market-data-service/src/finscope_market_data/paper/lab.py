@@ -91,6 +91,10 @@ class PaperLab:
         self.jobs = ResearchJobs(self, archive, history_provider)
         self.alpha = FrozenAlpha(self)
         self.limit = asyncio.Semaphore(4)
+        self.python_slots = asyncio.Semaphore(2)
+        self.rule_slots = asyncio.Semaphore(1)
+        self.updating_accounts = set()
+        self.updating_portfolios = set()
         self.action_queries = {}
         self.action_day = None
         self.features = ForwardFeatures(self)
@@ -445,6 +449,10 @@ class PaperLab:
             return json.loads(db.execute("SELECT review FROM paper_review WHERE id=? AND at=?", (version,review.at)).fetchone()[0])
 
     async def tick(self):
+        async with asyncio.TaskGroup() as workers:
+            await self._minute_poll(workers)
+
+    async def _minute_poll(self, workers):
         now = stamp()
         if now.weekday() >= 5 or not minute_poll.polling_hours(now):
             return
@@ -453,7 +461,7 @@ class PaperLab:
                 WHERE lifecycle='RUNNING' AND json_extract(v.spec,'$.rule.crossCadence') IS NULL""").fetchall()
             minute_poll.start(db, now)
         timelines = {}
-        codes = set()
+        required = {}
         native_accounts = set()
         for row in rows:
             spec = json.loads(row["spec"])
@@ -465,10 +473,11 @@ class PaperLab:
                 if base not in timelines:
                     timelines[base] = await asyncio.to_thread(classic_universe.schedule, self, base, now, now-timedelta(days=1))
                 book = json.loads(row["book"])
-                codes.update(classic_universe.polling_codes(timelines[base], book, now-INTERVAL, now))
+                required[row["id"]] = set(classic_universe.polling_codes(timelines[base], book, now-INTERVAL, now))
             else:
-                codes.update(spec["codes"])
-        portfolios = managed_portfolio.running(self)
+                required[row["id"]] = set(spec["codes"])
+        codes = set().union(*required.values())
+        portfolios = [row for row in managed_portfolio.running(self) if row[0] not in self.updating_portfolios]
         rules, members = await portfolio_signals.subscriptions(self, portfolios, timelines, now)
         codes.update(members)
         for _, _, _, _, state in portfolios:
@@ -476,34 +485,94 @@ class PaperLab:
             codes.update(order["code"] for order in state["orders"])
         with self.db() as db:
             minute_poll.stage(db, now, stamp(), "FETCHING", requested=len(codes))
-        data, timed_out = await minute_poll.quote_batch(sorted(codes), self.bars)
         cutoff = now - minute_poll.CLOSE_DELAY
+        expected = minute_poll.expected_bar(now)
         observed = {}
-        for code, bars in data.items():
-            if isinstance(bars, list):
-                at = next((b.observed_at for b in reversed(bars) if b.observed_at <= cutoff), None)
+        current = set()
+        waiting = {row["id"]: row for row in rows}
+        updates = []
+
+        def dispatch(data, *, final=False):
+            for version, row in list(waiting.items()):
+                needed = required[version]
+                if not final and not needed.issubset(current):
+                    continue
+                del waiting[version]
+                if version in self.updating_accounts:
+                    with self.db() as db:
+                        minute_poll.account_attempt(db, now, version, (minute_poll.AccountOutcome.IN_PROGRESS, None), stamp())
+                    continue
+                self.updating_accounts.add(version)
+                quotes = {code: data[code] for code in needed if code in data}
+                slots = self.rule_slots if version in native_accounts else self.python_slots
+                updates.append(workers.create_task(self._minute_account(row, quotes, now, timelines, slots, stamp())))
+
+        def received(data, arrived):
+            for code in arrived:
+                bars = data[code]
+                if not isinstance(bars, list):
+                    continue
+                at = next((bar.observed_at for bar in reversed(bars) if bar.observed_at <= cutoff), None)
                 if at is not None:
                     observed[code] = at
+                    if at == expected:
+                        current.add(code)
+            dispatch(data)
+
+        budget = minute_poll.quote_budget(now, stamp())
+        data, timed_out = await minute_poll.quote_batch(sorted(codes), self.bars, timeout=budget, on_progress=received)
+        dispatch(data, final=True)
         latest = max(observed.values(), default=None)
-        expected = minute_poll.expected_bar(now)
-        current_quotes = sum(at == expected for at in observed.values()) if expected is not None else None
         with self.db() as db:
             minute_poll.stage(db, now, stamp(), "EVALUATING", received=len(observed), timed_out=len(timed_out),
-                              latest=latest.astimezone(SHANGHAI).isoformat() if latest else None, current_quotes=current_quotes)
+                              latest=latest.astimezone(SHANGHAI).isoformat() if latest else None,
+                              current_quotes=len(current) if expected is not None else None)
             minute_poll.quote_gaps(db, now, codes, observed, timed_out,
                                    {code for code, result in data.items() if isinstance(result, BaseException)})
-        slots = asyncio.Semaphore(3)
-        async def update(row):
+        if portfolios:
+            self.updating_portfolios.update(row[0] for row in portfolios)
+            updates.append(workers.create_task(self._minute_portfolios(portfolios, data, now, timelines, rules)))
+        workers.create_task(self._complete_minute_poll(now, updates))
+
+    async def _minute_portfolios(self, portfolios, data, now, timelines, rules):
+        try:
+            await managed_portfolio.update_accounts(self, portfolios, data, now, timelines, rules)
+        except Exception:
+            log.exception("managed portfolio poll failed at %s", now)
+            return False
+        finally:
+            self.updating_portfolios.difference_update(row[0] for row in portfolios)
+        return True
+
+    async def _complete_minute_poll(self, now, updates):
+        completed = await asyncio.gather(*updates)
+        try:
+            with self.db() as db:
+                minute_poll.stage(db, now, stamp(), "COMPLETE" if all(completed) else "FAILED")
+        except Exception:
+            log.exception("could not record completion of minute poll %s", now)
+
+    async def _minute_account(self, row, data, now, timelines, slots, quotes_ready):
+        version = row["id"]
+        try:
             async with slots:
-                result = await self.update_account(row, data, now, timelines=timelines)
-                if (row["id"] in native_accounts and result is not None
-                        and result[0] != minute_poll.AccountOutcome.ALREADY_PROCESSED):
-                    with self.db() as db:
-                        minute_poll.account_attempt(db, now, row["id"], result, stamp())
-        await asyncio.gather(managed_portfolio.update_accounts(self, portfolios, data, now, timelines, rules),
-                             *(update(row) for row in rows))
-        with self.db() as db:
-            minute_poll.stage(db, now, stamp(), "COMPLETE")
+                evaluating = stamp()
+                try:
+                    result = await self.update_account(row, data, now, timelines=timelines)
+                except Exception:
+                    log.exception("minute strategy %s failed in poll %s", version, now)
+                    result = minute_poll.AccountOutcome.STRATEGY_ERROR, None
+                finished = stamp()
+                with self.db() as db:
+                    minute_poll.account_attempt(db, now, version, result, finished)
+                    db.execute("INSERT OR IGNORE INTO paper_minute_account_timing VALUES(?,?,?,?)",
+                               (now.isoformat(), version, quotes_ready.isoformat(), evaluating.isoformat()))
+        except Exception:
+            log.exception("could not record minute attempt for account %s at %s", version, now)
+            return False
+        finally:
+            self.updating_accounts.discard(version)
+        return True
 
     async def action_events(self, code, start, end):
         start, end = str(start), str(end)
@@ -624,7 +693,7 @@ class PaperLab:
                 with self.db() as db:
                     db.execute("UPDATE paper_account SET status=? WHERE id=? AND revision=?",
                                ("等待核验公司行为",row["id"],row["revision"]))
-                return
+                return minute_poll.AccountOutcome.WAITING_FOR_ACTIONS, end
         try:
             if recipe:
                 entry = classic_universe.as_of(timeline, end)
@@ -762,15 +831,20 @@ class PaperLab:
         return advance(book, rule, history, end, seen, spec.capital, universe=spec.codes, decision_clock=decision_clock)
 
     async def run(self, stop):
-        while not stop.is_set():
-            try:
-                await self.tick()
-            except Exception:
-                log.exception("paper account update failed")
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=minute_poll.POLL_INTERVAL_SECONDS)
-            except TimeoutError:
-                pass
+        async with asyncio.TaskGroup() as workers:
+            while not stop.is_set():
+                started = stamp()
+                try:
+                    await self._minute_poll(workers)
+                except Exception:
+                    log.exception("paper account update failed")
+                delay = minute_poll.POLL_INTERVAL_SECONDS
+                if minute_poll.polling_hours(started):
+                    delay = min(delay, max(0., (minute_poll.next_close(started) - stamp()).total_seconds()))
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=delay)
+                except TimeoutError:
+                    pass
 
     def routes(self):
         router = APIRouter(prefix="/v1/paper")

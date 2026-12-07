@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS paper_minute_poll_stage (
 CREATE TABLE IF NOT EXISTS paper_minute_account_attempt (
     started TEXT NOT NULL, id INTEGER NOT NULL, outcome TEXT NOT NULL, observed TEXT, finished TEXT NOT NULL,
     PRIMARY KEY(started,id));
+CREATE TABLE IF NOT EXISTS paper_minute_account_timing (
+    started TEXT NOT NULL, id INTEGER NOT NULL, quotes_ready TEXT NOT NULL, evaluating TEXT NOT NULL,
+    PRIMARY KEY(started,id));
 """
 
 
@@ -30,6 +33,8 @@ class AccountOutcome(StrEnum):
     NO_FRESH_BAR = "NO_FRESH_BAR"
     WAITING_FOR_QUOTES = "WAITING_FOR_QUOTES"
     ALREADY_PROCESSED = "ALREADY_PROCESSED"
+    IN_PROGRESS = "IN_PROGRESS"
+    WAITING_FOR_ACTIONS = "WAITING_FOR_ACTIONS"
     STRATEGY_ERROR = "STRATEGY_ERROR"
     REVISION_CONFLICT = "REVISION_CONFLICT"
     COMMITTED = "COMMITTED"
@@ -71,20 +76,43 @@ def account_attempt(db, started, version, result, finished):
                (started.isoformat(), version, outcome, observed.isoformat() if observed else None, finished.isoformat()))
 
 
-async def quote_batch(codes, fetch, *, timeout=QUOTE_BUDGET_SECONDS):
-    if not codes:
-        return {}, set()
+def next_close(at):
+    cutoff = at - CLOSE_DELAY
+    base = cutoff.replace(minute=cutoff.minute // 5 * 5, second=0, microsecond=0)
+    return base + INTERVAL + CLOSE_DELAY
+
+
+def quote_budget(started, fetching):
+    remaining = (next_close(started) - fetching).total_seconds()
+    return min(QUOTE_BUDGET_SECONDS, max(0., remaining))
+
+
+async def quote_batch(codes, fetch, *, timeout=QUOTE_BUDGET_SECONDS, on_progress=None):
+    if timeout <= 0:
+        return {}, set(codes)
     tasks = {asyncio.create_task(fetch(code)): code for code in codes}
     pending = set(tasks)
+    values = {}
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
     try:
-        done, pending = await asyncio.wait(tasks, timeout=timeout)
-        ordered = sorted(done, key=tasks.__getitem__)
-        values = await asyncio.gather(*ordered, return_exceptions=True)
-        return dict(zip((tasks[task] for task in ordered), values)), {tasks[task] for task in pending}
+        while pending:
+            done, pending = await asyncio.wait(pending, timeout=max(0., deadline - loop.time()),
+                                               return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                break
+            for task in done:
+                try:
+                    values[tasks[task]] = task.result()
+                except Exception as error:
+                    values[tasks[task]] = error
+            if on_progress:
+                on_progress(values, {tasks[task] for task in done})
+        return values, {tasks[task] for task in pending}
     finally:
         for task in pending:
             task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def quote_gaps(db, started, codes, observed, pending, errors):
@@ -118,8 +146,10 @@ def by_slot(db, day, version):
     stages = {}
     for started, phase, at, current in db.execute("SELECT * FROM paper_minute_poll_stage WHERE started>=? AND started<?", bounds):
         stages.setdefault(started, {})[phase] = (at, current)
-    attempts = {row[0]: dict(outcome=row[1], observed=row[2], finished=row[3]) for row in db.execute("""
-        SELECT started,outcome,observed,finished FROM paper_minute_account_attempt WHERE started>=? AND started<? AND id=?
+    attempts = {row[0]: dict(outcome=row[1], observed=row[2], finished=row[3], quotesReady=row[4], evaluating=row[5]) for row in db.execute("""
+        SELECT a.started,a.outcome,a.observed,a.finished,t.quotes_ready,t.evaluating
+        FROM paper_minute_account_attempt a LEFT JOIN paper_minute_account_timing t USING(started,id)
+        WHERE a.started>=? AND a.started<? AND a.id=?
         """, (*bounds, version))}
     slots = {}
     for row in db.execute("SELECT * FROM paper_minute_poll WHERE started>=? AND started<? ORDER BY started", bounds):
