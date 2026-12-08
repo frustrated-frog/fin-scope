@@ -95,7 +95,18 @@ type HorizonMetrics = {
   days: number; measured: number; withUnsold: number; icDays: number;
   gross: number | null; net: number | null; session: number | null; poolExcess: number | null; rankIC: number | null;
 };
+type PortfolioArm = {
+  capital: number; count: number; hold: number; method: string; pooled: boolean; net: number; drawdown: number;
+  fees: number; turnover: number; realized: number; unrealized: number; fills: number; cash: number; receivable: number;
+  meanExposure: number | null; positions: number; blocked: Record<string, number>;
+  curve: { day: string; equity: number; exposure: number; stale: number }[];
+};
+type PortfolioStudy = {
+  terms: { counts: number[]; capitals: number[]; hold_days: number[]; signal_clock: string; exit_clock: string; exposure: number };
+  rankings: Record<string, [string, number][]>; arms: PortfolioArm[];
+};
 type HorizonStudy = {
+  portfolios?: PortfolioStudy;
   start: string; end: string; selected: number; signalDays: number; budget: number;
   rows: { label: string; available: HorizonMetrics; common: HorizonMetrics }[];
 };
@@ -337,6 +348,50 @@ function HorizonComparison({ study }: { study: HorizonStudy }) {
   </details>;
 }
 
+const portfolioMethods: Record<string, string> = { EQUAL: '等权', SCORE: '评分权重', INVERSE_VOL: '逆波动率' };
+
+function PortfolioComparison({ study }: { study: PortfolioStudy }) {
+  const { terms } = study;
+  const [capital, setCapital] = useState(terms.capitals[0]);
+  const [count, setCount] = useState(terms.counts[terms.counts.length - 1]);
+  const [hold, setHold] = useState(terms.hold_days[0]);
+  const [pooled, setPooled] = useState(false);
+  const [selectedDay, setDay] = useState(Number.MAX_SAFE_INTEGER);
+  const arms = study.arms.filter(r => r.capital === capital && r.count === count && r.hold === hold && r.pooled === pooled);
+  const labels = arms[0]?.curve.map(d => d.day) ?? [];
+  const cursor = Math.min(selectedDay, labels.length - 1);
+  const colors = ['#65c4e6', '#d4a362', '#ab98e0'];
+  return <details open><summary>同一批选股 · 连续账户配置对照</summary>
+    <div className="al-signal-controls">
+      <label>本金 <select value={capital} onChange={e => setCapital(Number(e.target.value))}>
+        {terms.capitals.map(x => <option key={x} value={x}>{x.toLocaleString()} 元</option>)}</select></label>
+      <label>每日入选 <select value={count} onChange={e => setCount(Number(e.target.value))}>
+        {terms.counts.map(x => <option key={x} value={x}>{x} 只</option>)}</select></label>
+      <label>持有 <select value={hold} onChange={e => setHold(Number(e.target.value))}>
+        {terms.hold_days.map(x => <option key={x} value={x}>{x} 个交易日</option>)}</select></label>
+      <label>整手分配 <select value={Number(pooled)} onChange={e => setPooled(e.target.value === '1')}>
+        <option value="0">单股向下取整</option><option value="1">统一分配剩余预算</option></select></label>
+    </div>
+    <TerminalSeries title="连续账户累计扣费收益" labels={labels} baseline={0} selected={cursor} onPick={setDay}
+      format={percent} lines={arms.map((r, i) => ({ name: portfolioMethods[r.method], color: colors[i],
+        values: r.curve.map(d => d.equity / capital - 1) }))} />
+    <p>{labels[cursor]} 入选股票及原始评分　{(study.rankings[labels[cursor]] ?? []).slice(0, count)
+      .map(([code, score]) => code + ' ' + score.toPrecision(3)).join('　') || '无当日信号'}</p>
+    <table><thead><tr>{['配置方法', '扣费收益', '最大回撤', '日均仓位', '双边成交额／本金', '费用／元', '成交', '期末持股'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{arms.map(r => <tr key={r.method}><th>{portfolioMethods[r.method]}</th><td className={tint(r.net)}>{percent(r.net)}</td>
+        <td>{percent(-r.drawdown)}</td><td>{availablePercent(r.meanExposure)}</td><td>{r.turnover.toFixed(2)} 倍</td>
+        <td>{cash(r.fees)}</td><td>{r.fills} 笔</td><td>{r.positions} 只</td></tr>)}</tbody></table>
+    <details><summary>期末现金、盈亏与未成交原因</summary><table><thead><tr>{['配置', '可用现金／元', '已实现含应收红利／元',
+      '持仓浮盈亏／元', '沿用估值的持仓日数', '受限情况／次数'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{arms.map(r => <tr key={r.method}><th>{portfolioMethods[r.method]}</th><td>{cash(r.cash)}</td><td>{cash(r.realized)}</td>
+        <td>{cash(r.unrealized)}</td><td>{r.curve.reduce((sum, d) => sum + d.stale, 0)}</td>
+        <td>{Object.entries(r.blocked).map(([why, n]) => why + ' ×' + n).join('，') || '无'}</td></tr>)}</tbody></table></details>
+    <p>历史回放 · {Object.keys(study.rankings).length} 个信号日。{terms.signal_clock} 冻结选股，十分钟后结束的五分钟线按开盘价撮合；
+      到期按 {terms.exit_clock} 结束的五分钟线退出。每日新批次预算取权益的 {(terms.exposure * 100).toFixed(0)}% 除以持有天数，并受可用现金限制。
+      逆波动率使用决策前最近 12 个五分钟收益。未卖出股份跨日保留，期末按账面价格估值。</p>
+  </details>;
+}
+
 function RevisionReturns({ arms }: { arms: Record<string, RevisionArm> }) {
   return <table><thead><tr>{['评分行情', '期末权益／元', '区间扣费收益', '费用／元', '成交笔数'].map(h => <th key={h}>{h}</th>)}</tr></thead>
     <tbody>{Object.entries(arms).map(([name, r]) => <tr key={name}><th>{name}</th><td>{cash(r.equity)}</td>
@@ -549,6 +604,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
               {study.observed && <p>完整归档行情回放 · {study.start} 至 {study.end}</p>}
               {study.matchedSample && <p>同一训练样本 {study.matchedSample.rows} 条。固定入场数量的标签中，
                 {' '}{study.matchedSample.partialExitRows} 条有剩余股份按退出窗口收盘价估值。</p>}
+              {study.horizons?.portfolios && <PortfolioComparison study={study.horizons.portfolios} />}
               {study.horizons && <HorizonComparison study={study.horizons} />}
               {study.rankEvidence && <RidgeEvidence evidence={study.rankEvidence} />}
               {study.key === '3' && data.minuteAudit?.ridge && <p>{data.minuteAudit.day} 实际买入 {data.minuteAudit.ridge.fills} 笔，

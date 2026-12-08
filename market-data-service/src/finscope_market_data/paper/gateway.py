@@ -70,7 +70,7 @@ def development_tools(config):
         audit("检索研究记录")
         return [
             m
-            for m in context["memory"]
+            for m in [*(context["mechanismStudies"] if isinstance(context.get("mechanismStudies"), list) else []), *context["memory"]]
             if query.casefold() in json.dumps(m, ensure_ascii=False).casefold()
         ][:12]
 

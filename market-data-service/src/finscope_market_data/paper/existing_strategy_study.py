@@ -260,23 +260,27 @@ def run(root, focus, first, end):
             data = reversal(root)
         else:
             data = quality(db, root, roe_only=focus == "QUALITY-ROE")
+    data["knownAt"] = datetime.now(SHANGHAI).isoformat()
     save(root / f"existing-strategy-{focus}-study.json", data)
     return data
 
 
 def summaries(root, day=None):
-    signals = signal_studies.latest(root, day)
+    signals = {str(r["version"]): r for r in signal_studies.records(signal_studies.latest(root, day))}
     out = []
     names = {"1": "#1 五分钟动量", "3": "#3 Ridge 隔夜选股", "A06": "A06 原版成交归因",
              "QUALITY": "价值＋质量"}
     benchmarks = {"1": "原股票池等权", "3": "原交易池基准", "QUALITY": "沪深300"}
+    for key, record in signals.items():
+        if key not in names:
+            names[key] = f"#{key} {record['title']}"
     for key, title in names.items():
         result = get(root / f"existing-strategy-{key}-study.json")
+        study = signals.get(key)
         if not result:
-            field = {"1": "revisions", "3": "horizons"}.get(key)
-            if signals.get(field):
-                item = signals[field]
-                out.append(dict(key=key, title=title, start=item["start"][:10], end=item["end"][:10], arms=[], **{field: item}))
+            if study:
+                item = study["result"]
+                out.append(dict(key=key, title=title, start=item["start"][:10], end=item["end"][:10], arms=[], **{study["kind"]: item}))
             continue
         if key == "A06":
             top = sum(amount for _, amount in result["byCode"][:3])
@@ -301,10 +305,10 @@ def summaries(root, day=None):
         last = result.get("end") or next(iter(result["arms"].values())).get("lastDay")
         summary = dict(key=key, title=title, start=first[:10], end=last[:10], benchmarkLabel=benchmarks[key], arms=arms)
         if key == "1":
-            summary["revisions"] = signals.get("revisions")
+            summary["revisions"] = study["result"] if study else None
             summary["observed"] = result.get("observed")
         elif key == "3":
-            summary["horizons"] = signals.get("horizons")
+            summary["horizons"] = study["result"] if study else None
             summary["matchedSample"] = result.get("matchedSample")
             ranking = get(root / "existing-strategy-3-FACTORS-study.json", {})
             summary["rankEvidence"] = ranking.get("rankEvidence") or result.get("rankEvidence")

@@ -59,8 +59,8 @@ def test_quote_revisions_can_change_buys_but_never_reprice_the_execution(tmp_pat
             db.execute("INSERT INTO paper_point VALUES(1,?,?)", (stamp, json.dumps(dict(scores={code: 0}))))
             db.execute("INSERT INTO paper_decision_input VALUES(1,?,?)",
                        (stamp, decision_inputs.encode({code: window}, [code], end, ready)))
-        early = signal_studies.collect(lab.jobs, db, bars[3].observed_at)["revisions"]
-        late = signal_studies.collect(lab.jobs, db, ready)["revisions"]
+        early = signal_studies.collect(lab.jobs, db, bars[3].observed_at)["records"][0]["result"]
+        late = signal_studies.collect(lab.jobs, db, ready)["records"][0]["result"]
         assert quote_sensitivity.latest_inputs(db, 1, bars[0].observed_at) == []
     assert early["points"] == 1 and early["changedScores"] == 0
     assert late["points"] == 3 and late["changedBuys"] > 0 and late["changedFills"] > 0
@@ -123,3 +123,50 @@ def test_development_factor_tool_uses_requested_clock_budget_and_exit_horizon():
     assert result["rows"][-1]["common"]["measured"] == 0
     with pytest.raises(ValueError, match="同一交易时段"):
         signal_horizons.FactorWindowStudy(factor="压力反转", signal_clock="11:30")
+
+
+def test_continuous_accounts_keep_frozen_ranking_cash_and_maturing_lots():
+    from finscope_market_data.paper.signal_portfolios import PortfolioStudy, compare
+
+    expensive, cheap = "600001", "600002"
+    panel = {}
+    for code, price in ((expensive, 24), (cheap, 10)):
+        panel[code] = [bar(d, t, price) for d in ("04", "07", "08", "09")
+                       for t in ("09:35", "14:45", "14:55", "15:00")]
+    dates = [panel[cheap][i].observed_at.date() for i in (0, 4, 8)]
+    scores = {day: {expensive: 2, cheap: 1} for day in dates}
+    # Dec 8 open must leave Friday's mature lot in the book and retry on Dec 9.
+    panel[expensive][8].estimated_volume = True
+    terms = PortfolioStudy(factor="test", counts=[1], capitals=[2000, 11000], hold_days=[2])
+    report = compare(panel, scores, terms)
+    assert all(r == [(expensive, 2)] for r in report["rankings"].values())
+    small, large = [r for r in report["arms"] if r["method"] == "EQUAL" and not r["pooled"]]
+    assert small["fills"] == 0 and small["blocked"]["可分配预算不足一手"] == 3
+    assert large["blocked"]["缺少可核验的五分钟行情"] == 1
+    assert large["curve"][1]["cash"] < large["curve"][0]["cash"]
+    assert large["curve"][2]["cash"] == large["curve"][1]["cash"]
+    assert large["positions"] == 0 and large["cash"] == large["equity"]
+    assert large["equity"] - large["capital"] == pytest.approx(large["realized"] + large["unrealized"])
+
+
+def test_mechanism_studies_find_nonstandard_id_and_respect_publication_time(tmp_path):
+    from finscope_market_data.paper.alpha_daily import save
+
+    lab = PaperLab(tmp_path/"paper.db", lambda: None)
+    rule = Rule(name="动量资产", hypothesis="验证", terms=[dict(feature="momentum", window=2, weight=1)],
+                slots=1, entry=.02, exit=-.02)
+    b = bar("07", "09:35", 10)
+    at = b.observed_at
+    with lab.db() as db:
+        db.execute("INSERT INTO paper_version VALUES(52,'test',?,'{}','2026-12-01')",
+                   (json.dumps(dict(rule=rule.model_dump(), capital=2000)),))
+        db.execute("INSERT INTO paper_point VALUES(52,?,?)", (at.isoformat(), json.dumps(dict(scores={}))))
+        db.execute("INSERT INTO paper_decision_input VALUES(52,?,?)",
+                   (at.isoformat(), decision_inputs.encode({"600001": [b]}, ["600001"], at, at)))
+        study = signal_studies.collect(lab.jobs, db, at)
+    assert [r["version"] for r in study["records"]] == [52]
+    save(tmp_path/"existing-strategy-A06-study.json", dict(start="2026-11-01", end="2026-12-01", net=.02,
+                                                           knownAt=(at+timedelta(seconds=1)).isoformat()))
+    assert len(signal_studies.research_notes(tmp_path, study)) == 1
+    study["asOf"] = (at+timedelta(seconds=2)).isoformat()
+    assert signal_studies.research_notes(tmp_path, study)[1]["metrics"]["net"] == .02

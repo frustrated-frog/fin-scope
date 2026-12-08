@@ -958,6 +958,7 @@ class ResearchJobs:
             factorLibrary=available,
             developmentFile=str(path),
             memory=self.memory(through),
+            mechanismStudies=request.get("signalStudies", []),
             image=image,
             capital=request["capital"],
             sdkVersion=request.get("researchSdk", 3),

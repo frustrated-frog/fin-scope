@@ -48,7 +48,7 @@ def candidate_values(code, bars, joined, split, budget, model):
         at = bar.observed_at
         if at.date().isoformat() < split or at < joined_at or at.strftime("%H:%M") != "14:45" or not bar.actionsVerified:
             continue
-        if bar.close * lot(code) + MIN_COMMISSION > budget:
+        if budget is not None and bar.close * lot(code) + MIN_COMMISSION > budget:
             continue
         inputs = factor_proposal.factor_inputs(bar.multiTimeframe, bar.completedBars)
         values = factor_proposal.factor_values(model["formulas"], inputs)
