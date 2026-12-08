@@ -170,6 +170,10 @@ type MinuteSlot = { at: string; polls: number; lateBatches: number;
     readyAt: string | null; late: boolean | null; equity: number; netChange: number | null; previousAt: string | null } | null };
 
 type Report = {
+  ridgeForward?: { id: number; started: string; firstSession: string; capital: number; latest: string | null;
+    commonCloses: number; commonAt: string | null; spread: number | null; arms: {
+      method: string; equity: number; cash: number; positions: number; fills: number; fees: number;
+    }[] } | null;
   existingStudies?: ExistingStudy[];
   momentumForward?: { id: number; started: string; commonCloses: number; day?: string; net?: number;
     control?: number; benchmark?: number };
@@ -354,6 +358,19 @@ function HorizonComparison({ study }: { study: HorizonStudy }) {
 }
 
 const portfolioMethods: Record<string, string> = { EQUAL: '等权', SCORE: '评分权重', INVERSE_VOL: '逆波动率', RISK_BUDGET: '风险平价', MIN_VARIANCE: '最小方差' };
+
+function RidgeForward({ result, open }: { result: NonNullable<Report['ridgeForward']>; open?: (id: number) => void }) {
+  return <details open><summary>前向模拟 · 评分权重与等权</summary>
+    <p><button onClick={() => open?.(result.id)}>模拟账户 #{result.id} ↗</button>　各 {cash(result.capital)} 元 ·
+      {' '}{result.firstSession} 起 · 每日同选前三只 · 三个交易日后开盘退出 · 整手分配剩余预算</p>
+    <table><thead><tr>{['配置方法', '权益／元', '现金／元', '持仓／只', '累计成交／笔', '累计税费／元'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{result.arms.map(r => <tr key={r.method}><th>{portfolioMethods[r.method]}</th><td>{cash(r.equity)}</td>
+        <td>{cash(r.cash)}</td><td>{r.positions}</td><td>{r.fills}</td><td>{cash(r.fees)}</td></tr>)}</tbody></table>
+    <p>{result.latest ? '最近估值 ' + result.latest.slice(0, 16).replace('T', ' ') : '已登记，等待首个交易时点'} ·
+      {' '}{result.spread == null ? '等待首个行情完整的共同收盘' :
+        result.commonAt?.slice(0, 10) + ' · ' + result.commonCloses + ' 个共同收盘 · 扣费收益差 ' + points(result.spread) + ' 个百分点'}</p>
+  </details>;
+}
 
 function PortfolioComparison({ study }: { study: PortfolioStudy }) {
   const { terms } = study;
@@ -604,7 +621,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
       {view === 'daily' && (
         <>
           {!!data?.existingStudies?.length && <article className="rw-panel" aria-label="既有策略复验">
-            <header><strong>既有策略复验</strong><span>冻结原版本 · 历史回放</span></header>
+            <header><strong>既有策略复验</strong><span>历史回放与前向模拟</span></header>
             {data.existingStudies.map(study => <details key={study.key}>
               <summary>{study.title}{study.revisions ? ` · 最近决策 ${study.revisions.start.slice(0, 10)}`
                 : study.horizons ? ` · 检验段 ${study.horizons.start} 至 ${study.horizons.end}`
@@ -622,6 +639,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
               {study.observed && <p>完整归档行情回放 · {study.start} 至 {study.end}</p>}
               {study.matchedSample && <p>同一训练样本 {study.matchedSample.rows} 条。固定入场数量的标签中，
                 {' '}{study.matchedSample.partialExitRows} 条有剩余股份按退出窗口收盘价估值。</p>}
+              {study.key === '3' && data.ridgeForward && <RidgeForward result={data.ridgeForward} open={onPaperAccount} />}
               {study.horizons?.portfolios && <PortfolioComparison study={study.horizons.portfolios} />}
               {study.horizons && <HorizonComparison study={study.horizons} />}
               {study.rankEvidence && <RidgeEvidence evidence={study.rankEvidence} />}

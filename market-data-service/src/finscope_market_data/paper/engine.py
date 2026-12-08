@@ -220,6 +220,26 @@ def settle_fill(book, code, side, day, quantity, gross, fee):
     book["fees"] = money(book["fees"] + fee)
 
 
+def mark_portfolio(book, histories, end, universe):
+    marks = book.setdefault("marks", {})
+    for code, bars in histories.items():
+        price = bars[-1].close
+        book["anchors"].setdefault(code, price)
+        marks[code] = price
+        if code in book["positions"]:
+            book["positions"][code].update(price=price, pricedAt=end.isoformat())
+    values = {code: pos["price"] * sum(q for _, q in pos["lots"]) for code,pos in book["positions"].items()}
+    equity = money(book["cash"] + book.get("dividendReceivable", 0) + sum(values.values()))
+    # Each original member keeps its benchmark weight during outages.
+    reference = book.get("classicBenchmark") or universe
+    benchmark = fmean(marks.get(c, book["anchors"].get(c, 1)) / book["anchors"].get(c, 1) for c in reference) if reference else 1.
+    distributions = book.get("benchmarkDistributions")
+    if distributions:
+        benchmark = fmean((marks.get(c,1)*distributions.get(c,{}).get("shares",1) + distributions.get(c,{}).get("cash",0)) / book["anchors"].get(c,1) for c in reference) if reference else 1.
+    book["stale"] = [code for code in universe if code not in histories]
+    return values, equity, benchmark
+
+
 def advance(book, rule, histories, end, available, capital, *, universe=None, decide=None, legacy=False, decision_clock=None,
             check_sellable=True, classic_exit=None, entry_allocation=None):
     """Only histories with a fresh closed bar may signal or fill."""
@@ -240,22 +260,7 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
         else:
             events.append(execute(book, order, histories[order["code"]][-1], end))
     book["pending"] = waiting
-    marks = book.setdefault("marks", {})
-    for code, bars in histories.items():
-        price = bars[-1].close
-        book["anchors"].setdefault(code, price)
-        marks[code] = price
-        if code in book["positions"]:
-            book["positions"][code].update(price=price, pricedAt=end.isoformat())
-    values = {code: pos["price"] * sum(q for _, q in pos["lots"]) for code,pos in book["positions"].items()}
-    equity = money(book["cash"] + book.get("dividendReceivable", 0) + sum(values.values()))
-    # Each original member keeps its benchmark weight during outages.
-    reference = book.get("classicBenchmark") or universe
-    benchmark = fmean(marks.get(c, book["anchors"].get(c, 1)) / book["anchors"].get(c, 1) for c in reference) if reference else 1.
-    distributions = book.get("benchmarkDistributions")
-    if distributions:
-        benchmark = fmean((marks.get(c,1)*distributions.get(c,{}).get("shares",1) + distributions.get(c,{}).get("cash",0)) / book["anchors"].get(c,1) for c in reference) if reference else 1.
-    book["stale"] = [code for code in universe if code not in histories]
+    values, equity, benchmark = mark_portfolio(book, histories, end, universe)
     if decide is None:
         targets = None
         scores = {c: score(rule, histories[c]) if c in histories else None for c in universe}

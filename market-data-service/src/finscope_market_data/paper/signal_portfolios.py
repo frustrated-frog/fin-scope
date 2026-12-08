@@ -113,7 +113,9 @@ def funding_weights(ranked, histories, method):
     if not ranked:
         return {}, {}
     if method in ("EQUAL", "SCORE"):
-        return classic_components.portfolio(ranked, {}, ranked, dict(allocation=method, maxWeight=1., exposure=1.)), {}
+        weights = classic_components.portfolio(ranked, {}, ranked, dict(allocation=method, maxWeight=1., exposure=1.))
+        # Score percentiles are computed in ascending order; every book executes in the original ranking.
+        return {code: weights[code] for code in ranked}, {}
     vols = {c: pstdev(histories[c].values()) for c in ranked if c in histories}
     picked = [c for c in ranked if vols.get(c, 0.) > 1e-12]
     skipped = {"决策前波动样本不足或为零": len(ranked) - len(picked)}
@@ -158,7 +160,7 @@ def match(book, orders, side, quotes, at, blocked, consumed, *, events=None, pla
         bar = quotes.get(code)
         opened = (at - INTERVAL).isoformat()
         order = dict(side=side, code=code, maxShares=qty, planAt=plan_at or opened, available=available or opened)
-        if order["available"] > opened:
+        if available and datetime.fromisoformat(available) > at - INTERVAL:
             event = dict(order, action="未成交", reason="决定完成时已过预定开盘")
         elif bar is None or not getattr(bar, "actionsVerified", False) or getattr(bar, "estimated_volume", False):
             event = dict(order, action="未成交", reason="缺少可核验的五分钟行情")

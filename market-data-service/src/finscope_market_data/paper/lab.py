@@ -213,8 +213,12 @@ class PaperLab:
         book = new_book(spec.capital)
         if isinstance(spec.rule, PythonRule) and spec.rule.studyMode:
             book["allocationStudy"] = spec.rule.studyMode
+        if getattr(spec.rule, "allocationPair", None):
+            history = json.loads(db.execute("SELECT history FROM paper_version WHERE id=?", (version,)).fetchone()[0])
+            book["ridgeAllocation"] = history["ridgeAllocation"]
+            book["control"] = new_book(spec.capital)
         baseline = self.spec(db, spec.parent).rule.model_dump() if spec.parent else None
-        if spec.pool == "COHORT" and not baseline:
+        if spec.pool == "COHORT" and not baseline and "control" not in book:
             row = db.execute("SELECT json_extract(history,'$.baselineRule') FROM paper_version WHERE id=?", (version,)).fetchone()
             baseline = json.loads(row[0]) if row and row[0] else None
         if baseline:
@@ -651,6 +655,8 @@ class PaperLab:
                            ("行情缺失或延迟，等待同步", row["id"], row["revision"]))
             return minute_poll.AccountOutcome.NO_FRESH_BAR, end
         end = end.astimezone(SHANGHAI)
+        if book.get("ridgeAllocation", {}).get("firstSession", "") > end.date().isoformat():
+            return minute_poll.AccountOutcome.NO_FRESH_BAR, end
         if recipe:
             eligible = classic_universe.active_codes(classic_universe.as_of(timeline, end), book)
             closed = {c: closed[c] for c in eligible if c in closed}
@@ -695,7 +701,10 @@ class PaperLab:
                                ("等待核验公司行为",row["id"],row["revision"]))
                 return minute_poll.AccountOutcome.WAITING_FOR_ACTIONS, end
         try:
-            if recipe:
+            if getattr(spec.rule, "allocationPair", None):
+                from .ridge_pair import advance_pair
+                point = advance_pair(book, history, end, decision_clock, spec.codes, spec.capital)
+            elif recipe:
                 entry = classic_universe.as_of(timeline, end)
                 execution = recipe if spec.rule.executionVersion == 2 else None
                 def run_classic(ledger, rule_only=False):
@@ -924,16 +933,17 @@ class PaperLab:
                 if query.mode == "alphaResearch":
                     from .alpha_daily import snapshot
                     from .cross_job import reports as cross_reports
-                    from .existing_strategy_forward import capital_status, momentum_status
+                    from .existing_strategy_forward import capital_status, momentum_status, ridge_pair_status
                     from .existing_strategy_study import summaries
                     from .minute_review import review as minute_review
                     with self.db() as db:
                         validation = momentum_status(db)
                         capital_forward = capital_status(db)
+                        ridge_forward = ridge_pair_status(db, query.date)
                         live_audit = minute_review(db, query.date) if query.date else minute_review(db)
                     return {**snapshot(self.path.parent, query.date), "pythonResearch": daily_python.reports(self.jobs),
                             "crossResearch": cross_reports(self.jobs), "existingStudies": summaries(self.path.parent, query.date),
-                            "momentumForward": validation, "capitalForward": capital_forward, "minuteAudit": live_audit}
+                            "ridgeForward": ridge_forward, "momentumForward": validation, "capitalForward": capital_forward, "minuteAudit": live_audit}
                 if query.mode == "capitalPreview":
                     return managed_portfolio.capital_preview(self, query)
                 return desk_replay.analyze(self, query)

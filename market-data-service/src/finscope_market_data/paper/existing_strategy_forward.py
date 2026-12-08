@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 from statistics import fmean
 
-from . import cross_job, decision_inputs
+from ..forecast.trading_calendar import next_session
+from . import cross_job, decision_inputs, ridge_pair, signal_studies
 from .alpha_daily import get
 from .cross_protocol import ClockedProgram
 from .engine import ENGINE, INTERVAL, SHANGHAI, Rule, money
@@ -17,6 +18,82 @@ from .research import Program
 MOMENTUM_KEY = "existing-forward:momentum-hold-two:1"
 QUALITY_KEY = "existing-forward:quality-roe:25"
 CAPITAL_KEYS = {10000: "existing-forward:momentum-capital:1:10000", 100000: "existing-forward:momentum-capital:1:100000"}
+
+
+RIDGE_PAIR_KEY = "existing-forward:ridge-allocation-pair:3:v1"
+
+
+def register_ridge_pair(lab, opened_at):
+    stamp = opened_at.astimezone(SHANGHAI)
+    with lab.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute("SELECT id FROM paper_version WHERE fingerprint=?", (RIDGE_PAIR_KEY,)).fetchone()
+        if existing:
+            return existing[0]
+        original, source = version(db, 3)
+        archive = signal_studies.latest(lab.path.parent, stamp.date().isoformat())
+        report = next((r["result"] for r in signal_studies.records(archive)
+                       if r["version"] == 3 and r["kind"] == "horizons"), {})
+        if (not report or datetime.fromisoformat(archive["asOf"]) > stamp
+                or report["end"] > stamp.date().isoformat() or source.get("validationMode") != "RIDGE"
+                or report["snapshot"] != original["rule"]["snapshot"]
+                or report["snapshot"] != source["researchSnapshots"][0]):
+            raise ValueError("缺少冻结模型对应的已归档配对回测")
+        terms = ridge_pair.TERMS
+        capital = terms.capitals[0]
+        tested = report["portfolios"]["terms"]
+        if any(tested[k] != getattr(terms, k) for k in ("signal_clock", "exit_clock", "exposure")):
+            raise ValueError("历史与前向的入场、退出或预算规则不一致")
+        pair = next((p for p in report["portfolios"].get("pairs", []) if p["capital"] == capital
+                     and p["count"] == terms.counts[0] and p["hold"] == terms.hold_days[0] and p["pooled"]), None)
+        first = next_session(stamp.date())
+        if pair is None or first is None:
+            raise ValueError("缺少同条件回测或下一交易日历")
+        codes = set(original["codes"])
+        joined = {m["code"]: m["joined"] for m in source["members"] if m["code"] in codes}
+        if codes != joined.keys():
+            raise ValueError("原模型缺少股票入池时间")
+        model = {k: source["model"][k] for k in ("formulas", "features", "mean", "scale", "coefficients", "intercept")}
+        rule = {**original["rule"], "allocationPair": ridge_pair.POLICY, "factorDiagnostics": False, "exDateAccounting": True,
+                "name": "Ridge 尾盘前三 · 评分权重与等权（三日）",
+                "hypothesis": "同一批尾盘信号持有三个交易日，评分权重能否提高相对等权的扣费收益？"}
+        spec = {**original, "rule": rule, "capital": capital, "parent": None,
+                "origin": "#3 冻结排名 · 评分与等权独立记账 · 剩余预算按整手分配"}
+        history = dict(engine=ENGINE, curve=[], reference=3, forwardStudy=ridge_pair.POLICY,
+                       ridgeAllocation=dict(firstSession=first.isoformat(), joined=joined, model=model),
+                       historicalEvidence=dict(start=report["start"], end=report["end"], snapshot=report["snapshot"],
+                                               published=archive["asOf"], terms=terms.model_dump(), pair=pair))
+        identifier = db.execute("INSERT INTO paper_version(fingerprint,spec,history,created) VALUES(?,?,?,?)",
+                                (RIDGE_PAIR_KEY, cross_job.encoded(spec), cross_job.encoded(history), stamp.isoformat())).lastrowid
+        lab.open_account(db, identifier, lab.spec(db, identifier), started=stamp.isoformat())
+        return identifier
+
+
+def ridge_pair_status(db, day=None):
+    until = (day or "9999-12-30") + "Z"
+    row = db.execute("""SELECT v.id,a.started,json_extract(v.spec,'$.capital') capital,
+        json_extract(v.history,'$.ridgeAllocation.firstSession') first_session
+        FROM paper_version v JOIN paper_account a ON a.id=v.id WHERE fingerprint=? AND a.started<?""",
+                     (RIDGE_PAIR_KEY, until)).fetchone()
+    if not row:
+        return None
+    args = (row["id"], until)
+    observation = db.execute("SELECT point FROM paper_point WHERE id=? AND at<? ORDER BY at DESC LIMIT 1", args).fetchone()
+    closes = db.execute("""SELECT count(*), max(at) FROM paper_point WHERE id=? AND at<? AND substr(at,12,5)='15:00'
+        AND json_array_length(point,'$.stale')=0 AND json_array_length(point,'$.controlLedger.stale')=0""", args).fetchone()
+    spread = None
+    if closes[1]:
+        point = json.loads(db.execute("SELECT point FROM paper_point WHERE id=? AND at=?", (row["id"], closes[1])).fetchone()[0])
+        spread = money(point["equity"] - point["control"]) / row["capital"]
+    latest = json.loads(observation[0]) if observation else {}
+    arms = []
+    for method, tick, equity in (("SCORE", latest, latest.get("equity")),
+                                 ("EQUAL", latest.get("controlLedger", {}), latest.get("control"))):
+        arms.append(dict(method=method, equity=equity if equity is not None else row["capital"],
+                         cash=tick.get("cash", row["capital"]), positions=len(tick.get("holdings", {})),
+                         fills=tick.get("fills", 0), fees=tick.get("fees", 0)))
+    return dict(id=row["id"], started=row["started"], firstSession=row["first_session"], capital=row["capital"],
+                latest=latest.get("at"), commonCloses=closes[0], commonAt=closes[1], spread=spread, arms=arms)
 
 
 def register_capital(lab, opened_at):
@@ -206,8 +283,10 @@ def momentum_status(db):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
-    parser.add_argument("--capital-only", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--ridge-pair", action="store_true")
+    group.add_argument("--capital-only", action="store_true")
     args = parser.parse_args()
     lab = PaperLab(args.data_dir / "paper-trading.db", lambda: None)
-    run = register_capital if args.capital_only else register
+    run = register_ridge_pair if args.ridge_pair else register_capital if args.capital_only else register
     print(cross_job.encoded(run(lab, datetime.now(SHANGHAI))))

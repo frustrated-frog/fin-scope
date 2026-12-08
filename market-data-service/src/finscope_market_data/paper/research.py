@@ -54,6 +54,7 @@ class PythonRule(Program):
     executionVersion: Literal[1, 2] = 1
     studyMode: Literal["ORIGINAL", "LOTS_GATE", "LOTS"] | None = None
     studySource: int | None = None
+    allocationPair: Literal["RIDGE_SCORE_EQUAL_V1"] | None = None
     crossCadence: Literal["DAILY", "WEEKLY", "MONTHLY"] | None = None
     crossCapitalAware: bool = False
     crossSignalSet: Literal["ALPHA_V1", "ALPHA_V2"] | None = None
