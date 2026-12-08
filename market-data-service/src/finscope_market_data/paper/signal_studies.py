@@ -109,7 +109,7 @@ def research_notes(root, study):
         if not path.is_file():
             continue
         data = get(path)
-        # Legacy files have no publication clock. File modification is a conservative lower limit on reuse.
+        # Older archives have no publication clock; only reuse them after their last modification.
         known = datetime.fromisoformat(data["knownAt"]) if data.get("knownAt") else datetime.fromtimestamp(path.stat().st_mtime, SHANGHAI)
         if known > cutoff or data["end"] > cutoff.date().isoformat():
             continue

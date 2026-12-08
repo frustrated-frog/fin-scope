@@ -125,7 +125,7 @@ def development_tools(config):
                         portfolio_study: PortfolioStudy | None = None) -> dict:
         """Evaluate development factor scores against return targets. Reuse identical code to change research
         settings without another sandbox run. window_study compares independent executable signal returns.
-        portfolio_study compares continuous EQUAL, SCORE and INVERSE_VOL accounts with two lot allocations.
+        portfolio_study compares continuous accounts with two lot allocations. Optional methods: EQUAL, SCORE, INVERSE_VOL, RISK_BUDGET, MIN_VARIANCE.
         Specify factor, signal_clock, capitals, counts, hold_days, exit_clock (bar end) and exposure."""
         requested = selected_targets(targets)
         if code not in factor_samples:

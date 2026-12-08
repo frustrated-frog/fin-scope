@@ -348,7 +348,7 @@ function HorizonComparison({ study }: { study: HorizonStudy }) {
   </details>;
 }
 
-const portfolioMethods: Record<string, string> = { EQUAL: '等权', SCORE: '评分权重', INVERSE_VOL: '逆波动率' };
+const portfolioMethods: Record<string, string> = { EQUAL: '等权', SCORE: '评分权重', INVERSE_VOL: '逆波动率', RISK_BUDGET: '风险平价', MIN_VARIANCE: '最小方差' };
 
 function PortfolioComparison({ study }: { study: PortfolioStudy }) {
   const { terms } = study;
@@ -358,9 +358,10 @@ function PortfolioComparison({ study }: { study: PortfolioStudy }) {
   const [pooled, setPooled] = useState(false);
   const [selectedDay, setDay] = useState(Number.MAX_SAFE_INTEGER);
   const arms = study.arms.filter(r => r.capital === capital && r.count === count && r.hold === hold && r.pooled === pooled);
+  const equal = arms.find(r => r.method === 'EQUAL');
   const labels = arms[0]?.curve.map(d => d.day) ?? [];
   const cursor = Math.min(selectedDay, labels.length - 1);
-  const colors = ['#65c4e6', '#d4a362', '#ab98e0'];
+  const colors = ['#65c4e6', '#d4a362', '#ab98e0', '#66b795', '#df8893'];
   return <details open><summary>同一批选股 · 连续账户配置对照</summary>
     <div className="al-signal-controls">
       <label>本金 <select value={capital} onChange={e => setCapital(Number(e.target.value))}>
@@ -377,8 +378,9 @@ function PortfolioComparison({ study }: { study: PortfolioStudy }) {
         values: r.curve.map(d => d.equity / capital - 1) }))} />
     <p>{labels[cursor]} 入选股票及原始评分　{(study.rankings[labels[cursor]] ?? []).slice(0, count)
       .map(([code, score]) => code + ' ' + score.toPrecision(3)).join('　') || '无当日信号'}</p>
-    <table><thead><tr>{['配置方法', '扣费收益', '最大回撤', '日均仓位', '双边成交额／本金', '费用／元', '成交', '期末持股'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+    <table><thead><tr>{['配置方法', '扣费收益', '较等权／百分点', '最大回撤', '日均仓位', '双边成交额／本金', '费用／元', '成交', '期末持股'].map(h => <th key={h}>{h}</th>)}</tr></thead>
       <tbody>{arms.map(r => <tr key={r.method}><th>{portfolioMethods[r.method]}</th><td className={tint(r.net)}>{percent(r.net)}</td>
+        <td className={tint(equal ? r.net - equal.net : 0)}>{equal ? points(r.net - equal.net) : '—'}</td>
         <td>{percent(-r.drawdown)}</td><td>{availablePercent(r.meanExposure)}</td><td>{r.turnover.toFixed(2)} 倍</td>
         <td>{cash(r.fees)}</td><td>{r.fills} 笔</td><td>{r.positions} 只</td></tr>)}</tbody></table>
     <details><summary>期末现金、盈亏与未成交原因</summary><table><thead><tr>{['配置', '可用现金／元', '已实现含应收红利／元',
@@ -388,7 +390,7 @@ function PortfolioComparison({ study }: { study: PortfolioStudy }) {
         <td>{Object.entries(r.blocked).map(([why, n]) => why + ' ×' + n).join('，') || '无'}</td></tr>)}</tbody></table></details>
     <p>历史回放 · {Object.keys(study.rankings).length} 个信号日。{terms.signal_clock} 冻结选股，十分钟后结束的五分钟线按开盘价撮合；
       到期按 {terms.exit_clock} 结束的五分钟线退出。每日新批次预算取权益的 {(terms.exposure * 100).toFixed(0)}% 除以持有天数，并受可用现金限制。
-      逆波动率使用决策前最近 12 个五分钟收益。未卖出股份跨日保留，期末按账面价格估值。</p>
+      风险配置使用决策前最近 12 个五分钟收益，风险平价与最小方差使用同期收缩协方差。未卖出股份跨日保留，期末按账面价格估值。</p>
   </details>;
 }
 

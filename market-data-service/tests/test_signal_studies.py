@@ -211,3 +211,28 @@ async def test_factor_gateway_reuses_job_scores_and_labels_but_charges_new_sourc
     other_job = gateway.development_tools(config)
     await other_job.call_tool("evaluate_factor", arguments)
     assert len(calls) == 3 and len(labels) == 2
+
+
+def test_covariance_allocations_use_only_synchronized_returns_and_reserve_missing_weights():
+    from finscope_market_data.paper.signal_portfolios import funding_weights
+    ranked = {"A": 2., "B": 1., "C": 0.}
+    a = {t: (t % 5 - 2)*.001 for t in range(12)}
+    b = {t: (t % 3 - 1)*.02 for t in range(12)}
+    for method in ("RISK_BUDGET", "MIN_VARIANCE"):
+        weights, skipped = funding_weights(ranked, {"A": a, "B": b}, method)
+        assert sum(weights.values()) == pytest.approx(2/3)
+        assert weights["A"] > weights.get("B", 0)
+        assert "C" not in weights and sum(skipped.values()) == 1
+        mismatch, reasons = funding_weights(ranked, {"A": a, "B": {k+1: v for k, v in b.items()}}, method)
+        assert not mismatch and reasons["缺少同步风险样本"] == 2
+
+
+def test_partial_final_session_cannot_change_daily_account_result():
+    from finscope_market_data.paper.signal_portfolios import PortfolioStudy, compare
+    code = "600001"
+    rows = [bar("04", clock, 10) for clock in ("14:45", "14:55", "15:00")]
+    scores = {rows[0].observed_at.date(): {code: 1}}
+    terms = PortfolioStudy(factor="x", capitals=[10000], counts=[1], hold_days=[1], methods=["EQUAL"])
+    original = compare({code: rows}, scores, terms)
+    rows.append(bar("07", "09:35", 15))
+    assert original == compare({code: rows}, scores, terms)

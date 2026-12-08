@@ -1,19 +1,24 @@
 """Continuous paper books driven by a shared, decision-time cross-sectional ranking."""
 from collections import Counter, defaultdict, deque
-from datetime import datetime, time, timedelta
+from datetime import datetime, time
 from math import isfinite
 from statistics import fmean, pstdev
+from typing import Literal
+
+import numpy as np
 
 from pydantic import BaseModel, Field, model_validator
 
 from ..forecast.trading_calendar import next_session
 from ..overnight.engine import expected_times
+from ..portfolio_allocation import AllocationUnavailable, risk_allocation
+from ..portfolio_covariance import estimate_matrix
 from . import classic_components
 from .actions import apply_entitlements
 from .cross_targets import allocations, lot
 from .engine import INTERVAL, SHANGHAI, execute, money, new_book
 
-METHODS = ("EQUAL", "SCORE", "INVERSE_VOL")
+Allocation = Literal["EQUAL", "SCORE", "INVERSE_VOL", "RISK_BUDGET", "MIN_VARIANCE"]
 
 
 class PortfolioStudy(BaseModel):
@@ -23,6 +28,7 @@ class PortfolioStudy(BaseModel):
     counts: list[int] = Field(default_factory=lambda: [1, 3], min_length=1, max_length=4)
     hold_days: list[int] = Field(default_factory=lambda: [1, 3], min_length=1, max_length=4)
     exit_clock: str = "09:35"  # bar END; orders fill at its open
+    methods: list[Allocation] = Field(default_factory=lambda: ["EQUAL", "SCORE", "INVERSE_VOL", "RISK_BUDGET", "MIN_VARIANCE"], min_length=1, max_length=5)
     exposure: float = Field(default=.96, gt=0, le=1, allow_inf_nan=False)
 
     @property
@@ -34,6 +40,8 @@ class PortfolioStudy(BaseModel):
         clocks = expected_times("15:00")
         if self.signal_clock not in clocks or self.entry_clock not in clocks or self.exit_clock not in clocks:
             raise ValueError("请选择有效的五分钟信号、入场和退出窗口")
+        if len(set(self.methods)) != len(self.methods):
+            raise ValueError("配置方法不能重复")
         for items, lower, upper in ((self.capitals, 1, 1e10), (self.counts, 1, 48), (self.hold_days, 1, 20)):
             if len(set(items)) != len(items) or any(not lower <= x <= upper for x in items):
                 raise ValueError("本金、每日入选数及持有期限须在范围内且不重复")
@@ -68,7 +76,7 @@ def market_frames(panel, candidates, config):
                 history.clear()
             elif previous and previous.observed_at.date() == at.date():
                 if slots[clock] == slots[previous.observed_at.strftime("%H:%M")] + 1:
-                    history.append(bar.close / previous.close - 1)
+                    history.append((at, bar.close / previous.close - 1))
                 else:
                     history.clear()
             elif previous and (next_session(previous.observed_at.date()) != at.date()
@@ -77,11 +85,12 @@ def market_frames(panel, candidates, config):
             previous = bar if valid else None
             if at.date() < first:
                 continue
-            last = max(last, at) if last else at
+            if clock == "15:00":
+                last = max(last, at) if last else at
             if clock in times or getattr(bar, "actions", ()):
                 quotes[at][code] = bar
             if clock == config.signal_clock and valid and len(history) == history.maxlen:
-                risks[at.date()][code] = pstdev(history)
+                risks[at.date()][code] = dict(history)
     if last is None:
         return []
     day = first
@@ -91,7 +100,7 @@ def market_frames(panel, candidates, config):
             if at <= last:
                 quotes.setdefault(at, {})
         day = next_session(day)
-    return [(at, quotes[at], risks.get(at.date(), {})) for at in sorted(quotes)]
+    return [(at, quotes[at], risks.get(at.date(), {})) for at in sorted(quotes) if at <= last]
 
 
 def value(book, marks):
@@ -99,25 +108,48 @@ def value(book, marks):
     return money(book["cash"] + book.get("dividendReceivable", 0.) + held), held
 
 
-def entry_plan(book, ranked, quotes, risks, config, capital_days, method, pooled, marks, blocked):
-    picked = list(ranked)
-    if method == "INVERSE_VOL":
-        picked = [code for code in picked if risks.get(code, 0.) > 0]
-        blocked["决策前波动样本不足或为零"] += len(ranked) - len(picked)
+def funding_weights(ranked, histories, method):
+    """Freeze method-specific targets once per signal, independently of capital and lot rounding."""
+    if not ranked:
+        return {}, {}
+    if method in ("EQUAL", "SCORE"):
+        return classic_components.portfolio(ranked, {}, ranked, dict(allocation=method, maxWeight=1., exposure=1.)), {}
+    vols = {c: pstdev(histories[c].values()) for c in ranked if c in histories}
+    picked = [c for c in ranked if vols.get(c, 0.) > 1e-12]
+    skipped = {"决策前波动样本不足或为零": len(ranked) - len(picked)}
     if not picked:
+        return {}, skipped
+    total = len(picked)/len(ranked)
+    if method == "INVERSE_VOL" or len(picked) == 1:
+        data = {c: {"volatility": vols[c]} for c in picked}
+        weights = classic_components.portfolio(picked, data, ranked, dict(allocation="INVERSE_VOL", maxWeight=1., exposure=total))
+    else:
+        dates = sorted(set.intersection(*(set(histories[c]) for c in picked)))
+        if len(dates) < 12:
+            return {}, {**skipped, "缺少同步风险样本": len(picked)}
+        returns = np.array([[histories[c][t] for c in picked] for t in dates])
+        covariance, _ = estimate_matrix(returns, "LEDOIT_WOLF")
+        try:
+            solved = risk_allocation(covariance, method, total)
+        except AllocationUnavailable:
+            return {}, {**skipped, "组合风险优化未收敛": len(picked)}
+        weights = {c: w for c, w in zip(picked, solved) if w > 1e-8}
+    return weights, skipped
+
+
+def entry_plan(book, weights, quotes, config, capital_days, pooled, marks, blocked):
+    if not weights:
         return {}
     # Each day's new cohort gets at most its share of equity. Prior cohorts keep their lots.
     equity, _ = value(book, marks)
-    budget = min(book["cash"], equity * config.exposure / capital_days) * len(picked) / len(ranked)
-    weights = classic_components.portfolio(picked, {c: {"volatility": risks.get(c, 0.)} for c in picked},
-                                           ranked, dict(allocation=method, maxWeight=1., exposure=1.))
-    prices = {c: quotes[c].close for c in picked}
+    budget = min(book["cash"], equity * config.exposure / capital_days)
+    prices = {c: quotes[c].close for c in weights}
     if pooled:
         _, shares = allocations(new_book(budget), weights, prices)
     else:
         shares = {c: int(budget*w / prices[c]) // lot(c) * lot(c) for c, w in weights.items()}
     blocked["可分配预算不足一手"] += sum(q == 0 for q in shares.values())
-    return {c: shares[c] for c in picked if shares[c]}
+    return {c: shares[c] for c in weights if shares[c]}
 
 
 def match(book, orders, side, quotes, at, blocked, consumed):
@@ -140,7 +172,7 @@ def match(book, orders, side, quotes, at, blocked, consumed):
     return gross
 
 
-def replay(frames, rankings, config, capital, count, holding, method, pooled):
+def replay(frames, plans, config, capital, count, holding, method, pooled):
     book = new_book(capital)
     marks, pending = {}, {}
     curve = []
@@ -149,7 +181,7 @@ def replay(frames, rankings, config, capital, count, holding, method, pooled):
     peak = capital
     # FIFO lots are sold at the first scheduled exit window on/after maturity; retry unsold lots daily.
     due = {}
-    for at, quotes, risks in frames:
+    for at, quotes, _ in frames:
         day = at.date()
         clock = at.strftime("%H:%M")
         consumed = Counter()
@@ -166,8 +198,9 @@ def replay(frames, rankings, config, capital, count, holding, method, pooled):
         for c, bar in quotes.items():
             marks[c] = bar.close
         if clock == config.signal_clock:
-            ranked = dict(rankings.get(day, [])[:count])
-            pending = entry_plan(book, ranked, quotes, risks, config, holding, method, pooled, marks, blocked)
+            weights, skipped = plans.get((day, count, method), ({}, {}))
+            blocked.update(skipped)
+            pending = entry_plan(book, weights, quotes, config, holding, pooled, marks, blocked)
             maturity = day
             for _ in range(holding):
                 maturity = next_session(maturity)
@@ -192,15 +225,19 @@ def replay(frames, rankings, config, capital, count, holding, method, pooled):
 
 def compare(panel, candidates, config):
     frames = market_frames(panel, candidates, config)
-    rankings = {}
-    for at, quotes, _ in frames:
+    rankings, plans = {}, {}
+    for at, quotes, risks in frames:
         if at.strftime("%H:%M") == config.signal_clock:
             scores = candidates.get(at.date(), {})
             ranked = [(c, s) for c, s in scores.items() if c in quotes and quotes[c].actionsVerified and isfinite(s)]
             if ranked:
                 rankings[at.date()] = sorted(ranked, key=lambda pair: (-pair[1], pair[0]))
-    arms = [replay(frames, rankings, config, capital, count, holding, method, pooled)
+                for count in config.counts:
+                    selected = dict(rankings[at.date()][:count])
+                    for method in config.methods:
+                        plans[at.date(), count, method] = funding_weights(selected, risks, method)
+    arms = [replay(frames, plans, config, capital, count, holding, method, pooled)
             for capital in config.capitals for count in config.counts for holding in config.hold_days
-            for method in METHODS for pooled in (False, True)] if rankings else []
+            for method in config.methods for pooled in (False, True)] if rankings else []
     return dict(terms=config.model_dump(), rankings={d.isoformat(): rows[:max(config.counts)] for d, rows in rankings.items()},
                 arms=arms)
