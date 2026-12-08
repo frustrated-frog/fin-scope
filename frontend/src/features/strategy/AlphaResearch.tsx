@@ -101,7 +101,12 @@ type PortfolioArm = {
   meanExposure: number | null; positions: number; blocked: Record<string, number>;
   curve: { day: string; equity: number; exposure: number; stale: number }[];
 };
+type AllocationPair = {
+  capital: number; count: number; hold: number; pooled: boolean; net: number; netYuan: number;
+  gross: number; feeSaving: number; stocks: [string, number][]; rounding: number;
+};
 type PortfolioStudy = {
+  pairs?: AllocationPair[];
   terms: { counts: number[]; capitals: number[]; hold_days: number[]; signal_clock: string; exit_clock: string; exposure: number };
   rankings: Record<string, [string, number][]>; arms: PortfolioArm[];
 };
@@ -358,6 +363,8 @@ function PortfolioComparison({ study }: { study: PortfolioStudy }) {
   const [pooled, setPooled] = useState(false);
   const [selectedDay, setDay] = useState(Number.MAX_SAFE_INTEGER);
   const arms = study.arms.filter(r => r.capital === capital && r.count === count && r.hold === hold && r.pooled === pooled);
+  const pairs = (study.pairs ?? []).filter(r => r.count === count);
+  const current = pairs.find(r => r.capital === capital && r.hold === hold && r.pooled === pooled);
   const equal = arms.find(r => r.method === 'EQUAL');
   const labels = arms[0]?.curve.map(d => d.day) ?? [];
   const cursor = Math.min(selectedDay, labels.length - 1);
@@ -383,6 +390,15 @@ function PortfolioComparison({ study }: { study: PortfolioStudy }) {
         <td className={tint(equal ? r.net - equal.net : 0)}>{equal ? points(r.net - equal.net) : '—'}</td>
         <td>{percent(-r.drawdown)}</td><td>{availablePercent(r.meanExposure)}</td><td>{r.turnover.toFixed(2)} 倍</td>
         <td>{cash(r.fees)}</td><td>{r.fills} 笔</td><td>{r.positions} 只</td></tr>)}</tbody></table>
+    {current && <details open><summary>评分权重比等权多赚在哪里？</summary>
+      <table><thead><tr>{['本金／元', '持有期', '整手分配', '持仓及成交价差／元', '节省税费／元', '扣费差额／元', '收益差／百分点'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+        <tbody>{pairs.map(r => <tr key={[r.capital, r.hold, r.pooled].join('-')} aria-selected={r === current}>
+          <th>{cash(r.capital)}</th><td>{r.hold} 日</td><td>{r.pooled ? '剩余预算再分配' : '单股取整'}</td>
+          <td>{cash(r.gross)}</td><td>{cash(r.feeSaving)}</td><td>{cash(r.netYuan)}</td><td className={tint(r.net)}>{points(r.net)}</td></tr>)}</tbody></table>
+      <p>所选条件下各股的税费前差额（元，含期末估值）　{current.stocks.map(([code, pnl]) =>
+        code + ' ' + (pnl > 0 ? '+' : '') + cash(pnl)).join('　') || '各股均为零'}
+        {current.rounding !== 0 && '　分位舍入差 ' + cash(current.rounding)}</p>
+    </details>}
     <details><summary>期末现金、盈亏与未成交原因</summary><table><thead><tr>{['配置', '可用现金／元', '已实现含应收红利／元',
       '持仓浮盈亏／元', '沿用估值的持仓日数', '受限情况／次数'].map(h => <th key={h}>{h}</th>)}</tr></thead>
       <tbody>{arms.map(r => <tr key={r.method}><th>{portfolioMethods[r.method]}</th><td>{cash(r.cash)}</td><td>{cash(r.realized)}</td>

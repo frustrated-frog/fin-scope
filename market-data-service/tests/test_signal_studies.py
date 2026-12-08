@@ -140,6 +140,13 @@ def test_continuous_accounts_keep_frozen_ranking_cash_and_maturing_lots():
     terms = PortfolioStudy(factor="test", counts=[1], capitals=[2000, 11000], hold_days=[2])
     report = compare(panel, scores, terms)
     assert all(r == [(expensive, 2)] for r in report["rankings"].values())
+    assert len(report["pairs"]) == 4
+    assert all(p["net"] == p["feeSaving"] == p["gross"] == 0 and not p["stocks"] for p in report["pairs"])
+    paired = compare(panel, scores, terms.model_copy(update=dict(counts=[2], methods=["SCORE", "EQUAL"])))
+    assert any(p["stocks"] for p in paired["pairs"])
+    for pair in paired["pairs"]:
+        assert sum(v for _, v in pair["stocks"]) + pair["rounding"] == pytest.approx(pair["gross"])
+        assert pair["gross"] + pair["feeSaving"] == pytest.approx(pair["netYuan"])
     small, large = [r for r in report["arms"] if r["method"] == "EQUAL" and not r["pooled"]]
     assert small["fills"] == 0 and small["blocked"]["可分配预算不足一手"] == 3
     assert large["blocked"]["缺少可核验的五分钟行情"] == 1

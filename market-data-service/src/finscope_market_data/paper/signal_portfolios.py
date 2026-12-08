@@ -152,17 +152,20 @@ def entry_plan(book, weights, quotes, config, capital_days, pooled, marks, block
     return {c: shares[c] for c in weights if shares[c]}
 
 
-def match(book, orders, side, quotes, at, blocked, consumed):
+def match(book, orders, side, quotes, at, blocked, consumed, *, events=None, plan_at=None, available=None):
     gross = 0.
     for code, qty in orders.items():
         bar = quotes.get(code)
-        if bar is None or not getattr(bar, "actionsVerified", False) or getattr(bar, "estimated_volume", False):
-            blocked["缺少可核验的五分钟行情"] += 1
-            continue
-        # Quantity was frozen before this bar opened. Holdings/volume also constrain partial fills.
-        available = (at - INTERVAL).isoformat()
-        order = dict(side=side, code=code, maxShares=qty, planAt=available, available=available)
-        event = execute(book, order, bar, at, liquidity_left=max(0, int(.05 * bar.volume) - consumed[code]))
+        opened = (at - INTERVAL).isoformat()
+        order = dict(side=side, code=code, maxShares=qty, planAt=plan_at or opened, available=available or opened)
+        if order["available"] > opened:
+            event = dict(order, action="未成交", reason="决定完成时已过预定开盘")
+        elif bar is None or not getattr(bar, "actionsVerified", False) or getattr(bar, "estimated_volume", False):
+            event = dict(order, action="未成交", reason="缺少可核验的五分钟行情")
+        else:
+            event = execute(book, order, bar, at, liquidity_left=max(0, int(.05 * bar.volume) - consumed[code]))
+        if events is not None:
+            events.append(event)
         filled = event.get("quantity", 0)
         consumed[code] += filled
         if filled:
@@ -177,6 +180,7 @@ def replay(frames, plans, config, capital, count, holding, method, pooled):
     marks, pending = {}, {}
     curve = []
     blocked = Counter()
+    flows = Counter()
     gross = drawdown = 0.
     peak = capital
     # FIFO lots are sold at the first scheduled exit window on/after maturity; retry unsold lots daily.
@@ -185,16 +189,23 @@ def replay(frames, plans, config, capital, count, holding, method, pooled):
         day = at.date()
         clock = at.strftime("%H:%M")
         consumed = Counter()
+        events = []
         for code, bar in quotes.items():
+            previous = book.get("dividendReceivable", 0.)
             apply_entitlements(book, code, getattr(bar, "actions", ()))
+            flows[code] += book.get("dividendReceivable", 0.) - previous
             book["anchors"].setdefault(code, bar.open)
         if clock == config.exit_clock:
             sells = {code: sum(q for bought, q in pos["lots"] if bought in due and due[bought] <= day)
                      for code, pos in book["positions"].items()}
-            gross += match(book, {c: q for c, q in sells.items() if q}, "SELL", quotes, at, blocked, consumed)
+            gross += match(book, {c: q for c, q in sells.items() if q}, "SELL", quotes, at, blocked, consumed, events=events)
         if clock == config.entry_clock:
-            gross += match(book, pending, "BUY", quotes, at, blocked, consumed)
+            gross += match(book, pending, "BUY", quotes, at, blocked, consumed, events=events)
             pending = {}
+        for event in events:
+            if event["action"] == "成交":
+                direction = 1 if event["side"] == "SELL" else -1
+                flows[event["code"]] += direction * money(event["quantity"] * event["price"])
         for c, bar in quotes.items():
             marks[c] = bar.close
         if clock == config.signal_clock:
@@ -216,11 +227,36 @@ def replay(frames, plans, config, capital, count, holding, method, pooled):
             curve.append(dict(day=day.isoformat(), equity=nav, cash=book["cash"], exposure=held/nav,
                               positions=len(book["positions"]), stale=stale))
     nav, held = value(book, marks)
-    return dict(capital=capital, count=count, hold=holding, method=method, pooled=pooled, equity=nav,
+    for code, position in book["positions"].items():
+        flows[code] += sum(q for _, q in position["lots"]) * marks[code]
+    return dict(grossPnlByCode={c: money(v) for c, v in flows.items() if v}, capital=capital, count=count, hold=holding, method=method, pooled=pooled, equity=nav,
                 net=nav/capital-1, realized=book["realized"], unrealized=money(held-sum(p["cost"] for p in book["positions"].values())),
                 receivable=book.get("dividendReceivable", 0.), cash=book["cash"], fees=book["fees"], fills=book["fills"],
                 turnover=gross/capital, drawdown=drawdown, meanExposure=fmean(d["exposure"] for d in curve) if curve else None,
                 blocked={k: v for k, v in blocked.items() if v}, positions=len(book["positions"]), curve=curve)
+
+
+def allocation_pairs(arms):
+    """Isolate weighting by matching every other portfolio setting."""
+    groups = defaultdict(dict)
+    for arm in arms:
+        if arm["method"] in ("EQUAL", "SCORE"):
+            groups[arm["capital"], arm["count"], arm["hold"], arm["pooled"]][arm["method"]] = arm
+    pairs = []
+    for (capital, count, hold, pooled), group in groups.items():
+        if len(group) != 2:
+            continue
+        score, equal = group["SCORE"], group["EQUAL"]
+        net = money(score["equity"] - equal["equity"])
+        fee_saving = money(equal["fees"] - score["fees"])
+        gross = money(net - fee_saving)
+        a, b = score["grossPnlByCode"], equal["grossPnlByCode"]
+        stocks = {code: money(a.get(code, 0) - b.get(code, 0)) for code in sorted(a.keys() | b.keys())}
+        pairs.append(dict(capital=capital, count=count, hold=hold, pooled=pooled,
+                          net=net / capital, netYuan=net, feeSaving=fee_saving, gross=gross,
+                          stocks=sorted(((c, v) for c, v in stocks.items() if v), key=lambda x: -abs(x[1])),
+                          rounding=money(gross - sum(stocks.values()))))
+    return pairs
 
 
 def compare(panel, candidates, config):
@@ -240,4 +276,4 @@ def compare(panel, candidates, config):
             for capital in config.capitals for count in config.counts for holding in config.hold_days
             for method in config.methods for pooled in (False, True)] if rankings else []
     return dict(terms=config.model_dump(), rankings={d.isoformat(): rows[:max(config.counts)] for d, rows in rankings.items()},
-                arms=arms)
+                arms=arms, pairs=allocation_pairs(arms))

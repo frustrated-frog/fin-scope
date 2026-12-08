@@ -95,6 +95,8 @@ def research_notes(root, study):
             note.update(idea="尾盘排名、持有期限、整手配置与资金占用",
                         horizons=[dict(label=r["label"], **r["common"]) for r in item["rows"]])
             portfolio = item.get("portfolios", {})
+            note["allocationPairs"] = [{k: v for k, v in pair.items() if k != "stocks"}
+                                       for pair in portfolio.get("pairs", [])]
             note["portfolios"] = [{k: r[k] for k in ("capital", "count", "hold", "method", "pooled", "net", "fees",
                                                      "fills", "drawdown", "turnover")}
                                   for r in portfolio.get("arms", [])]
