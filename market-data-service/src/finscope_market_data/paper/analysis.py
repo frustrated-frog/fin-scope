@@ -1,6 +1,5 @@
 """Point-in-time development replay and independent cross-sectional factor diagnostics."""
 
-from itertools import chain
 from collections import Counter, defaultdict, deque
 from datetime import datetime, timedelta
 from time import monotonic
@@ -96,8 +95,9 @@ def finite_mean(x):
     return float(sample.mean()) if len(sample) else None
 
 
-def factor_report(panel, observations, targets=None):
+def factor_report(panel, observations, targets=None, *, label_cache=None):
     requested = selected_targets(targets)
+    labels = {} if label_cache is None else label_cache
     if not observations:
         return {}
     codes = list(panel)
@@ -143,7 +143,7 @@ def factor_report(panel, observations, targets=None):
     def fixed_horizons():
         # Horizon means exact trading slots, never the next available quote after a gap.
         for label, slots in FIXED_SLOTS.items():
-            if label not in requested:
+            if label not in requested or label in labels:
                 continue
             targets = np.full_like(prices, np.nan)
             for i, t in enumerate(times):
@@ -171,14 +171,11 @@ def factor_report(panel, observations, targets=None):
                     )
             yield label, targets
 
-    trade = (
-        trading_targets(panel, times, codes)
-        if requested.keys() & TRADE_TARGETS.keys()
-        else ()
-    )
-    for label, targets in chain(fixed_horizons(), trade):
-        if label not in requested:
-            continue
+    labels.update(fixed_horizons())
+    if (requested.keys() & TRADE_TARGETS.keys()) - labels.keys():
+        labels.update(trading_targets(panel, times, codes))
+    for label in requested:
+        targets = labels[label]
         for name, x in matrices.items():
             mask = np.isfinite(x) & np.isfinite(targets)
             rx, ry = (
@@ -246,7 +243,7 @@ def factor_report(panel, observations, targets=None):
     return reports
 
 
-def evaluate(panel, code, image, capital, *, factors=True, targets=None, sdk_version=3, window_study=None):
+def development_replay(panel, code, image, capital, *, factors=True, sdk_version=3):
     """Only callers holding a development dataset may expose this result to the agent."""
     book = new_book(capital)
     peak = capital
@@ -277,11 +274,6 @@ def evaluate(panel, code, image, capital, *, factors=True, targets=None, sdk_ver
                     reasons[event["reason"]] += 1
             if runtime.factor_values:
                 observations.append((end, runtime.factor_values))
-    diagnostics = factor_report(panel, observations, targets)
-    if window_study is not None:
-        if window_study.factor not in diagnostics:
-            raise ValueError("开发段未输出指定因子，可用名称：" + "、".join(diagnostics))
-        diagnostics[window_study.factor]["executableHorizons"] = window_study.evaluate(panel, observations, capital)
     return dict(
         netReturn=book["equity"] / capital - 1,
         benchmarkReturn=point["benchmark"] / capital - 1,
@@ -291,8 +283,17 @@ def evaluate(panel, code, image, capital, *, factors=True, targets=None, sdk_ver
         feeRate=book["fees"] / capital,
         tradedNotionalRate=gross / capital,
         unfilled=dict(reasons),
-        factors=diagnostics,
-    )
+    ), observations
+
+
+def evaluate(panel, code, image, capital, *, factors=True, targets=None, sdk_version=3, window_study=None):
+    metrics, observations = development_replay(panel, code, image, capital, factors=factors, sdk_version=sdk_version)
+    diagnostics = factor_report(panel, observations, targets)
+    if window_study is not None:
+        if window_study.factor not in diagnostics:
+            raise ValueError("开发段未输出指定因子，可用名称：" + "、".join(diagnostics))
+        diagnostics[window_study.factor]["executableHorizons"] = window_study.evaluate(panel, observations, capital)
+    return dict(**metrics, factors=diagnostics)
 
 
 def observe_close(evidence, point):

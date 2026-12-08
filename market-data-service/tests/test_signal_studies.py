@@ -170,3 +170,44 @@ def test_mechanism_studies_find_nonstandard_id_and_respect_publication_time(tmp_
     assert len(signal_studies.research_notes(tmp_path, study)) == 1
     study["asOf"] = (at+timedelta(seconds=2)).isoformat()
     assert signal_studies.research_notes(tmp_path, study)[1]["metrics"]["net"] == .02
+
+
+@pytest.mark.asyncio
+async def test_factor_gateway_reuses_job_scores_and_labels_but_charges_new_source(tmp_path, monkeypatch):
+    import gzip
+    from finscope_market_data.paper import analysis, gateway
+
+    code = "600001"
+    rows = [bar(d, t, 10) for d in ("04", "07") for t in ("09:35", "14:45", "14:55", "15:00")]
+    panel = {code: [{**{k: v for k, v in vars(b).items() if k != "observed_at"},
+                     "at": b.observed_at.isoformat(), "estimated_volume": False} for b in rows]}
+    data = tmp_path/"dev.gz"
+    with gzip.open(data, "wt") as stream:
+        json.dump(panel, stream)
+    config = tmp_path/"research.json"
+    config.write_text(json.dumps(dict(developmentFile=str(data), memory=[], image="fixture", capital=10000)))
+    calls, labels = [], []
+    original = analysis.trading_targets
+
+    def counted(*args):
+        labels.append(1)
+        return original(*args)
+
+    def replay(dataset, source, *args, **kwargs):
+        calls.append(source)
+        return {}, [(b.observed_at, {"x": {code: 1}}) for b in dataset[code]]
+
+    monkeypatch.setattr(analysis, "trading_targets", counted)
+    monkeypatch.setattr(gateway, "development_replay", replay)
+    api = gateway.development_tools(config)
+    arguments = dict(code="def factors(bars): return {}", targets=["tail_next_open"])
+    await api.call_tool("evaluate_factor", arguments)
+    options = dict(factor="x", counts=[1], hold_days=[1], capitals=[10000])
+    reply = await api.call_tool("evaluate_factor", dict(**arguments, portfolio_study=options))
+    assert "portfolios" in str(reply) and "EQUAL" in str(reply)
+    await api.call_tool("evaluate_factor", dict(code=arguments["code"], targets=["tail_next_close"]))
+    await api.call_tool("evaluate_factor", dict(code=arguments["code"]+"\n# v2", targets=["tail_next_open"]))
+    assert len(calls) == 2 and len(labels) == 1
+    other_job = gateway.development_tools(config)
+    await other_job.call_tool("evaluate_factor", arguments)
+    assert len(calls) == 3 and len(labels) == 2

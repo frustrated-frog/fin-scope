@@ -13,9 +13,10 @@ from . import classic_components, tail_model
 from .classic_recipe import Recipe, program
 from .timeframes import Timeframes
 from .factor_library import bind
-from .analysis import coverage, evaluate
+from .analysis import coverage, development_replay, factor_report
 from .return_targets import selected_targets
 from .signal_horizons import FactorWindowStudy
+from .signal_portfolios import PortfolioStudy
 
 
 def development_tools(config):
@@ -31,6 +32,8 @@ def development_tools(config):
     }
     tools = FastMCP("FinScope 量化研究")
     runs = 0
+    factor_samples = {}
+    return_labels = {}
 
     def audit(message):
         with config.with_name("tools.jsonl").open("a") as stream:
@@ -98,7 +101,7 @@ def development_tools(config):
         """Available factor evaluation target IDs and their signal, entry and exit definitions."""
         return selected_targets(None)
 
-    def run(code, targets=None, window_study=None):
+    def run(code):
         nonlocal runs
         if runs >= 4 or len(code) > 32000:
             raise ValueError("每次编写最多四次试跑，源码最多 32000 字")
@@ -106,10 +109,7 @@ def development_tools(config):
         audit(f"第 {runs} 次全开发段试跑")
         try:
             source, _ = bind(code, library)
-            return evaluate(
-                panel, source, context["image"], context["capital"], targets=targets, sdk_version=context.get("sdkVersion", 3),
-                window_study=window_study,
-            )
+            return development_replay(panel, source, context["image"], context["capital"], sdk_version=context.get("sdkVersion", 3))
         except (ValueError, TypeError, KeyError, ArithmeticError, OSError) as exc:
             audit("试跑失败 · " + str(exc).splitlines()[-1][:220])
             raise
@@ -117,20 +117,44 @@ def development_tools(config):
     @tools.tool()
     def run_development_backtest(code: str) -> dict:
         """Run decide(ctx) and factors(bars) over the ENTIRE development interval, including execution costs."""
-        return run(code)
+        metrics, observations = run(code)
+        return dict(**metrics, factors=factor_report(panel, observations, label_cache=return_labels))
 
     @tools.tool()
-    def evaluate_factor(code: str, targets: list[str] | None = None, window_study: FactorWindowStudy | None = None) -> dict:
-        """Evaluate factors(bars) on development data. Optional window_study selects a factor, signal_clock,
-        top count, per-stock capital_fraction and 1–20 session exit_days. Ranks higher factor values first.
-        executableHorizons compares invested net returns and same-day candidate excess on common and available samples.
-        Closing exits trade at the last five-minute open and mark unsold shares at the close."""
-        selected_targets(targets)
-        return run(
-            code
-            + "\ndef decide(ctx):\n    return {'weights':{},'scores':{},'state':{}}",
-            targets, window_study,
-        )["factors"]
+    def evaluate_factor(code: str, targets: list[str] | None = None, window_study: FactorWindowStudy | None = None,
+                        portfolio_study: PortfolioStudy | None = None) -> dict:
+        """Evaluate development factor scores against return targets. Reuse identical code to change research
+        settings without another sandbox run. window_study compares independent executable signal returns.
+        portfolio_study compares continuous EQUAL, SCORE and INVERSE_VOL accounts with two lot allocations.
+        Specify factor, signal_clock, capitals, counts, hold_days, exit_clock (bar end) and exposure."""
+        requested = selected_targets(targets)
+        if code not in factor_samples:
+            _, observations = run(code + "\ndef decide(ctx):\n    return {'weights':{},'scores':{},'state':{}}")
+            factor_samples[code] = observations, {}, set()
+        else:
+            audit("复用同一开发段因子评分")
+        observations, reports, measured = factor_samples[code]
+        missing = [label for label in requested if label not in measured]
+        if missing:
+            extra = factor_report(panel, observations, missing, label_cache=return_labels)
+            for name, report in extra.items():
+                if name in reports:
+                    reports[name]["horizons"].update(report["horizons"])
+                else:
+                    reports[name] = report
+            measured.update(missing)
+        output = {name: {**report, "horizons": {k: report["horizons"][k] for k in requested}}
+                  for name, report in reports.items()}
+        for study in (window_study, portfolio_study):
+            if study is not None and study.factor not in output:
+                raise ValueError("开发段未输出指定因子，可用名称：" + "、".join(output))
+        if window_study is not None:
+            output[window_study.factor]["executableHorizons"] = window_study.evaluate(panel, observations, context["capital"])
+        if portfolio_study is not None:
+            result = portfolio_study.evaluate(panel, observations)
+            output[portfolio_study.factor]["portfolios"] = dict(terms=result["terms"], signalDays=len(result["rankings"]),
+                arms=[{k: v for k, v in arm.items() if k != "curve"} for arm in result["arms"]])
+        return output
 
     @tools.tool()
     def classic_strategy_source(family: str, window: int = 6, allocation: str = "EQUAL",
