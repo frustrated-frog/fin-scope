@@ -211,3 +211,20 @@ test('switches to quant reranking without changing the forecast and opens the or
   await userEvent.click(screen.getByRole('button', { name: '原预测排序' }));
   expect(screen.queryByRole('table')).not.toBeInTheDocument();
 });
+
+test('changes the rank with the exit horizon and identifies historic pool-only nominations', async () => {
+  const stock = (code: string) => ({ code, name: code, expected: .01 });
+  const open = { family: 'JOINT', base: [stock('甲'), stock('乙')], expanded: [] };
+  const close = { ...open, base: [stock('乙'), stock('甲')] };
+  const study = { base: ['甲', '乙'], expanded: ['甲', '新股'], origin: 'REPLAY', poolDay: '2026-09-18',
+    extra: [{ instrumentName: '补入股', instrumentCode: '新股', quoteAt: '2026-09-21T14:20:00', momentum: .2, volatility: .02 }],
+    targets: { OPEN: open, '10:00': open, '14:30': close, CLOSE: close } };
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse({ ...state, jobs: state.jobs.map(j => ({ ...j, sourceStudy: study })) })));
+  render(<OvernightAutomationPanel mode="TAIL_ENTRY" records={[]} renderReport={() => null} />);
+  expect(await screen.findByRole('button', { name: /1\s*甲/ })).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '收盘' }));
+  expect(screen.getByRole('button', { name: /1\s*乙/ })).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: /原扫描＋量化池/ }));
+  expect(screen.getByText('补入股')).toBeVisible();
+  expect(screen.getByText(/当时没有冻结分时预测/)).toBeVisible();
+});

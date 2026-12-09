@@ -2,11 +2,25 @@ import type { OvernightJointPrediction, OvernightJointState } from './overnightJ
 import type { OvernightCloseDirection, OvernightDirectionOutcome } from './overnightDirectionTypes';
 
 export type OvernightMode = 'TAIL_ENTRY' | 'AFTER_CLOSE_HOLDING';
+export type ExitHorizon = 'OPEN' | '10:00' | '14:30' | 'CLOSE';
+export type EstimateFamily = 'DAILY_MINUTE' | 'JOINT' | 'LOCAL';
+export type HorizonEstimates = Partial<Record<ExitHorizon, Partial<Record<EstimateFamily, number>>>>;
+export interface DailyInputs {
+  status: string; day?: string; source?: string; origin?: 'REPLAY'; values?: FactorValues;
+}
+interface RankedName { code: string; name?: string; expected: number; reportId?: string }
+export interface SourceStudy {
+  base: string[]; expanded: string[]; poolDay?: string; origin: 'FORWARD' | 'REPLAY' | 'LATE';
+  extra: Array<{ instrumentCode: string; instrumentName: string; momentum: number; volatility: number; quoteAt: string }>;
+  targets: Record<ExitHorizon, { family?: EstimateFamily; base: RankedName[]; expanded: RankedName[];
+    settled?: { base: number; quant: number; changed: boolean } }>;
+}
 export interface OvernightTarget {
   target: 'OPEN' | '10:00' | '14:30' | 'CLOSE'; status: string; sampleCount: number;
   upProbability?: number; expectedNetReturn?: number; lowerNetReturn?: number | null; upperNetReturn?: number | null;
   probabilitySource?: 'CALIBRATED_MODEL' | 'HISTORICAL_BASELINE' | 'JOINT_MODEL'; selectionReason?: string;
   joint?: OvernightJointPrediction;
+  factorForecast?: { status: string; sampleCount: number; minimumDays: number; expectedNetReturn?: number; contributions?: FactorValues };
   modelUpProbability?: number; modelExpectedNetReturn?: number;
   validationCount?: number; brierScore?: number; baselineBrier?: number; directionAccuracy?: number;
   trainingThrough?: string; costBasisReturn?: number;
@@ -26,7 +40,7 @@ export interface OvernightReport {
   referencePrice?: number; costBps: number; costBasis?: number; quantity?: number;
   evidenceKind: 'FORWARD' | 'RETROSPECTIVE'; inputFingerprint: string; modelVersion: string;
   targets: OvernightTarget[]; warnings: string[];
-  jointResearch?: { protocol?: string; status: string; reason: string; symbolCount?: number; trainedAt?: string };
+  jointResearch?: { dailyInputs?: DailyInputs; protocol?: string; status: string; reason: string; symbolCount?: number; trainedAt?: string };
   closeDirection?: OvernightCloseDirection;
   outcome?: { status: string; warnings?: string[]; closeDirection?: OvernightDirectionOutcome;
     targets: Array<{ target: string; actualNetReturn: number; brierScore?: number }> };
@@ -47,6 +61,7 @@ export interface OvernightQuantFactors {
     probability: number | null; score: number | null; factorScore: number | null; factors: OvernightStockFactors | null }>;
 }
 export interface OvernightQuantEvaluation {
+  sourceHistory?: Array<{ cutoff: string; target: ExitHorizon; windows: number; paired: number; base: number | null; expanded: number | null }>;
   start: string; end: string; groups: Array<{ origin: 'REPLAY' | 'FORWARD'; cutoff: string; target: string;
     windows: number; paired: number; changed: number; base: number | null; quant: number | null; delta: number | null }>;
 }
@@ -57,11 +72,13 @@ export interface OvernightAutomationJob {
   instrumentCode?: string; instrumentName?: string; snapshotAt?: string; scope?: string;
   observedCount?: number; freshCount?: number; displayLimit?: number; evaluationLimit?: number;
   candidates?: Array<{ instrumentCode: string; instrumentName: string; changePct?: number; volumeRatio?: number; selectionLane?: string }>;
+  sourceStudy?: SourceStudy;
+  extraResults?: OvernightAutomationJob['results'];
   quantFactors?: OvernightQuantFactors;
   ranking?: { status: string; target: string; opportunityStatus: string; evaluatedCount: number;
     candidates: Array<OvernightJointPrediction & { instrumentCode: string; reportId: string }> };
   results?: Array<{ instrumentCode: string; status: string; reportId?: string; reason?: string;
-    evidenceKind?: string; warnings?: string[]; direction?: OvernightCloseDirection }>;
+    projections?: HorizonEstimates; dailyInputs?: DailyInputs; evidenceKind?: string; warnings?: string[]; direction?: OvernightCloseDirection }>;
 }
 export interface OvernightAutomationState {
   enabled: boolean; candidateLimit: number; serverTime: string; calendarAvailable: boolean; tradingDay: boolean;

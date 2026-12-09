@@ -4,6 +4,7 @@ import type { OvernightAutomationState, OvernightMode, OvernightReport } from '.
 import { OvernightHistoryStatus } from './OvernightHistoryStatus';
 import { OvernightJointPanel, OvernightJointRanking } from './OvernightJointPanel';
 import './OvernightAutomationPanel.css';
+import { DailyReading, HorizonRanking, HorizonReadings, estimatedReturn } from './OvernightHorizons';
 import { HoldingFactorContext, OvernightFactorRanking, OvernightFactorPerformance } from './OvernightQuantFactors';
 import { OvernightSheet } from './OvernightSheet';
 import { OvernightPerformance } from './OvernightPerformance';
@@ -65,7 +66,7 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
   const [tool, setTool] = useState<'runtime' | 'research'>();
   const [selected, setSelected] = useState<string>();
   const [chosenWindow, setChosenWindow] = useState('');
-  const [factorView, setFactorView] = useState(false);
+  const [rankingView, setRankingView] = useState<'horizon' | 'direction' | 'factor'>('horizon');
   const [expanded, setExpanded] = useState(false);
   const { state, error } = useAutomationState(`${automationUrl}?summary=true`);
   const details = useAutomationState(tool || view === 'performance' ? automationUrl : undefined);
@@ -92,7 +93,9 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
     }).sort((a, b) => b.score - a.score || a.result.instrumentCode.localeCompare(b.result.instrumentCode));
   const displayLimit = research.find(job => job.cutoff === activeWindow)?.displayLimit ?? state?.candidateLimit ?? 6;
   const factorJob = mode === 'TAIL_ENTRY' ? research.find(job => job.cutoff === activeWindow && job.quantFactors?.rows) : undefined;
-  const showFactors = factorView && !!factorJob;
+  const sourceJob = mode === 'TAIL_ENTRY' ? research.find(job => job.cutoff === activeWindow && job.sourceStudy) : undefined;
+  const showHorizons = rankingView === 'horizon' && !!sourceJob;
+  const showFactors = rankingView === 'factor' && !!factorJob;
   const visibleResults = mode === 'TAIL_ENTRY' && !expanded ? results.slice(0, displayLimit) : results;
   useEffect(() => { setExpanded(false); }, [mode, activeWindow, latestDay]);
   const problem = latest.find(job => ['FAILED', 'MISSED', 'INTERRUPTED', 'SKIPPED', 'NO_PREDICTION'].includes(job.status));
@@ -102,7 +105,8 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
   const headline = error ? '自动状态暂不可用' : !state ? '正在读取自动状态' : !state.enabled ? '自动研究已暂停'
     : !healthy ? '等待自动任务恢复' : '自动研究已开启';
 
-  const selectedResult = results.find(({ job, result }) => `${job.key}-${result.instrumentCode}` === selected);
+  const extra = (sourceJob?.extraResults ?? []).map(result => ({ job: sourceJob!, result }));
+  const selectedResult = [...results, ...extra].find(({ job, result }) => `${job.key}-${result.instrumentCode}` === selected);
   const dataThrough = results.map(({ result }) => records.find(item => item.id === result.reportId)?.dataThrough)
     .filter((value): value is string => !!value).sort().slice(-1)[0];
 
@@ -139,12 +143,14 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
       {!!pool?.candidates?.length && <small>{pool.candidates.map(item => item.instrumentName || item.instrumentCode).join(' · ')}</small>}
     </div>}
     {research.some(job => job.key.includes('|RECOVERY|')) && <p className="overnight-auto-notice">含人工事后补跑：候选采集晚于原决策窗口，仅供复盘，不是当时已生成的预测。</p>}
-    {factorJob && <div className="overnight-window-filter" role="group" aria-label="候选排序">
-      <button type="button" aria-pressed={!showFactors} onClick={() => setFactorView(false)}>原预测排序</button>
-      <button type="button" aria-pressed={showFactors} onClick={() => setFactorView(true)}>量化因子对照</button>
-      <span>研究池覆盖 {factorJob.quantFactors?.matchedCount} / {factorJob.candidates?.length ?? 0} 只</span>
+    {(factorJob || sourceJob) && <div className="overnight-window-filter" role="group" aria-label="候选排序">
+      {sourceJob && <button type="button" aria-pressed={showHorizons} onClick={() => setRankingView('horizon')}>分时收益排序</button>}
+      <button type="button" title="按次日收盘上涨概率排序" aria-pressed={!showFactors && !showHorizons} onClick={() => setRankingView('direction')}>原预测排序</button>
+      {factorJob && <button type="button" aria-pressed={showFactors} onClick={() => setRankingView('factor')}>量化因子对照</button>}
+      {showFactors && <span>研究池覆盖 {factorJob?.quantFactors?.matchedCount} / {factorJob?.candidates?.length ?? 0} 只</span>}
     </div>}
-    {showFactors && factorJob?.quantFactors ? <OvernightFactorRanking data={factorJob.quantFactors}
+    {showHorizons && sourceJob ? <HorizonRanking key={sourceJob.key} job={sourceJob}
+      onSelect={code => setSelected(`${sourceJob.key}-${code}`)} /> : showFactors && factorJob?.quantFactors ? <OvernightFactorRanking data={factorJob.quantFactors}
       onSelect={code => setSelected(`${factorJob.key}-${code}`)} /> : <>
     {mode === 'TAIL_ENTRY' && results.length > 0 && <p className="overnight-auto-detail-note">已研究 {results.length} 只，按次日上涨概率排列；历史比例和证据不足项列后。排序不代表已验证有效。</p>}
     <div className="overnight-candidate-list">{visibleResults.map(({ job, result, direction }) => {
@@ -155,11 +161,11 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
       return <button type="button" className="overnight-candidate" key={`${job.key}-${result.instrumentCode}`}
         onClick={() => setSelected(`${job.key}-${result.instrumentCode}`)}>
         <span className="overnight-candidate-name"><b>{candidate?.instrumentName ?? job.instrumentName ?? result.instrumentCode}</b><small>{result.instrumentCode} · {job.cutoff}{job.key.includes('|RECOVERY|') ? ' · 事后补跑' : ''}</small></span>
-        <span><small>明日判断</small><strong>{probability == null ? '证据不足' : probability >= .55 ? '偏涨' : probability <= .45 ? '偏跌' : '不明确'}</strong><small>{prior ? '尚未发现模型优势' : direction?.validated ? '已通过前瞻验证' : probability == null ? states[result.status] ?? '等待有效预测' : '预测仍在验证'}</small></span>
+        <span><small>次日收盘判断</small><strong>{probability == null ? '证据不足' : probability >= .55 ? '偏涨' : probability <= .45 ? '偏跌' : '不明确'}</strong><small>{prior ? '尚未发现模型优势' : direction?.validated ? '已通过前瞻验证' : probability == null ? states[result.status] ?? '等待有效预测' : '预测仍在验证'}</small></span>
         <span><small>上涨概率</small><strong>{probability == null ? '—' : `${(probability * 100).toFixed(1)}%`}</strong><small>{currentTarget ? `相对 ${job.cutoff} 参考价` : direction ? '旧版口径 · 查看详情' : '等待涨跌预测'}</small></span>
         <span className="overnight-candidate-state"><b>查看依据 ↗</b>
-          {mode === 'AFTER_CLOSE_HOLDING' && job.quantFactors && <small>{!job.quantFactors.poolDay ? '缺少研究池快照'
-            : job.quantFactors.stocks?.[result.instrumentCode] ? '研究池已覆盖' : '研究池未覆盖'}</small>}</span>
+          {mode === 'AFTER_CLOSE_HOLDING' && result.projections && <small>10:00 扣费估计 {estimatedReturn(result.projections['10:00'])}</small>}
+          {mode === 'AFTER_CLOSE_HOLDING' && result.dailyInputs && <small>{result.dailyInputs.day ? `${result.dailyInputs.origin === 'REPLAY' ? '因子回放' : '日线因子'} ${result.dailyInputs.day}` : '个股日线不足'}</small>}</span>
       </button>;
     })}</div>
     {mode === 'TAIL_ENTRY' && results.length > displayLimit && <div className="overnight-window-filter">
@@ -168,14 +174,17 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
       </button></div>}
       </>}
     </>}
-    {selectedResult && <OvernightSheet title={`${selectedResult.job.candidates?.find(item => item.instrumentCode === selectedResult.result.instrumentCode)?.instrumentName ?? selectedResult.job.instrumentName ?? selectedResult.result.instrumentCode} · ${selectedResult.job.cutoff}`} onClose={() => setSelected(undefined)}>
+    {selectedResult && <OvernightSheet title={`${selectedResult.job.candidates?.find(item => item.instrumentCode === selectedResult.result.instrumentCode)?.instrumentName ?? selectedResult.job.sourceStudy?.extra.find(item => item.instrumentCode === selectedResult.result.instrumentCode)?.instrumentName ?? selectedResult.job.instrumentName ?? selectedResult.result.instrumentCode} · ${selectedResult.job.cutoff}`} onClose={() => setSelected(undefined)}>
       <p>数据窗口 {selectedResult.job.signalDate} {selectedResult.job.cutoff} · 入选观察不等于看涨。</p>
       {selectedResult.job.quantFactors && mode === 'AFTER_CLOSE_HOLDING' && <HoldingFactorContext context={selectedResult.job.quantFactors}
         stock={selectedResult.job.quantFactors.stocks?.[selectedResult.result.instrumentCode]} />}
+      {selectedResult.result.dailyInputs?.origin === 'REPLAY' && <DailyReading data={selectedResult.result.dailyInputs} />}
       {selectedResult.result.reason && <p>{selectedResult.result.reason}</p>}
       {(() => {
         const report = records.find(item => item.id === selectedResult.result.reportId);
-        return report ? renderReport(report) : <p>{selectedResult.result.warnings?.join('；') || '完整档案尚未出现在最近 50 份记录中；请稍后刷新或查看历史复盘。'}</p>;
+        return report ? renderReport(report) : <><HorizonReadings estimates={selectedResult.result.projections}
+          daily={selectedResult.result.dailyInputs?.origin === 'REPLAY' ? undefined : selectedResult.result.dailyInputs} />
+          <p>{selectedResult.result.warnings?.join('；') || '此处显示窗口留存的摘要，完整档案超出最近记录范围。'}</p></>;
       })()}
     </OvernightSheet>}
     {tool && <OvernightSheet title={tool === 'runtime' ? '运行状态' : '模型研究'} onClose={() => setTool(undefined)}>

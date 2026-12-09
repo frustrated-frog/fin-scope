@@ -28,7 +28,12 @@ export function HoldingFactorContext({ context, stock }: { context: OvernightQua
 }
 
 export function OvernightFactorPerformance({ study }: { study: OvernightQuantEvaluation }) {
-  return <section className="overnight-factor-panel" aria-label="量化因子选股对照"><header><b>量化因子改善了前三名的收益吗？</b>
+  return <>{study.sourceHistory && <section className="overnight-factor-panel"><header><b>量化池补选后的实际收益</b><span>{study.start} — {study.end}</span></header>
+    {study.sourceHistory.length ? <table><thead><tr><th>尾盘 → 次日退出</th><th>完整配对 / 冻结窗口</th><th>原扫描前三</th><th>扩展前三</th></tr></thead>
+      <tbody>{study.sourceHistory.map(g => <tr key={g.cutoff + g.target}><th>{g.cutoff} → {g.target === 'OPEN' ? '开盘' : g.target === 'CLOSE' ? '收盘' : g.target}</th>
+        <td>{g.paired} / {g.windows}</td><td>{signed(g.base, '%')}</td><td>{signed(g.expanded, '%')}</td></tr>)}</tbody></table>
+      : <p>等待首个按新名单冻结的尾盘窗口。两组按同一时点、相同费用和前三等权计算。</p>}</section>}
+    <section className="overnight-factor-panel" aria-label="量化因子选股对照"><header><b>量化因子改善了前三名的收益吗？</b>
     <span>{study.start} — {study.end}</span></header>
     <p>两组使用同批候选，在决策后 5 分钟按开盘价代理入场，前三名等权，扣除原预测档案的往返成本。表中收益为完整配对窗口的平均值。只有两组入选股票均有可核验价格才计入当列期限。</p>
     {study.groups.length > 0 && <table><thead><tr><th>来源</th><th>决策 → 次日退出</th><th>配对 / 可排序窗口</th><th>更换前三成员</th><th>原预测扣费</th><th>因子排序扣费</th><th>差额 / 百分点</th></tr></thead>
@@ -36,5 +41,5 @@ export function OvernightFactorPerformance({ study }: { study: OvernightQuantEva
         <td>{g.cutoff} → {g.target === 'CLOSE' ? '收盘' : g.target}</td><td>{g.paired} / {g.windows}</td><td>{g.changed} 个窗口</td>
         <td>{signed(g.base, '%')}</td><td>{signed(g.quant, '%')}</td><td data-change={Math.sign(g.delta ?? 0)}>{signed(g.delta, '')}</td></tr>)}</tbody></table>}
     {!study.groups.some(g => g.origin === 'FORWARD' && g.paired > 0) && <p>当时冻结的新排序尚无完整配对收益。</p>}
-  </section>;
+  </section></>;
 }

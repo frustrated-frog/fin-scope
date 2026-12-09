@@ -1,3 +1,4 @@
+import { HorizonReadings } from './OvernightHorizons';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../../shared/api/client';
 import { HoldingAnalysisDrawer, type HoldingAnalysis } from './HoldingAnalysisDrawer';
@@ -162,6 +163,7 @@ export function ResearchResult({ report }: { report: OvernightReport }) {
   const referencePrice = report.closeDirection?.referencePrice ?? report.referencePrice;
   return <article><header className="overnight-result-head"><div><span>{modeLabels[report.mode]} · {report.instrumentCode}</span><h4>{resultStatus}</h4></div><b className="overnight-badge">{report.evidenceKind === 'FORWARD' ? '当时生成' : '历史回顾'}</b></header>
     <dl className="overnight-evidence"><div><dt>数据截止</dt><dd>{report.dataThrough.replace('T', ' ')}</dd></div><div><dt>预测对应日期</dt><dd>{report.targetDate ?? '日历未覆盖'}</dd></div><div><dt>截止时点参考价</dt><dd>{referencePrice != null ? `¥${referencePrice.toFixed(2)}` : '暂无完整行情'}</dd></div></dl>
+    <HorizonReadings report={report} />
     <OvernightDirectionPanel report={report} />
     {!report.closeDirection && <p className="overnight-note">这份记录没有可用的次日涨跌预测。</p>}
     {(report.outcome?.warnings ?? []).map(warning => <p role="alert" className="overnight-error" key={warning}>{warning}</p>)}
