@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+from finscope_market_data.discovery.daily_matrix import local
 from contextlib import closing, contextmanager
 import json
 import sqlite3
@@ -239,7 +241,7 @@ class SnapshotStore:
             ).fetchall()
         return [DailyBar.model_validate_json(row[0]) for row in reversed(rows)]
 
-    def research_prices(self, symbols: set[str], first: str, last: str) -> dict:
+    def research_prices(self, symbols: set[str], first: str, last: str, *, as_of=None) -> dict:
         """Read a bounded date range for the requested universe in one SQLite snapshot."""
         prices = {}
         keys = sorted(symbols)
@@ -254,7 +256,12 @@ class SnapshotStore:
                 )
                 for key, raw in rows:
                     history = {}
-                    for bar in json.loads(raw)["data"]:
+                    envelope = json.loads(raw)
+                    if as_of is not None:
+                        received = envelope.get("retrieved_at")
+                        if not received or local(datetime.fromisoformat(received)) > local(as_of):
+                            continue
+                    for bar in envelope["data"]:
                         day = bar["trade_date"]
                         if not first <= day <= last:
                             continue

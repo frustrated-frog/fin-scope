@@ -88,7 +88,7 @@ def build_samples(grouped, request, through):
     return result
 
 
-def predict(request, bars, now):
+def predict(request, bars, now, *, daily_inputs=None):
     cutoff = datetime.fromisoformat(f'{request.signal_date}T{request.cutoff}:00')
     usable = [bar for bar in bars if bar.ended_at <= cutoff]
     fingerprint = hashlib.sha256(json.dumps([b.model_dump(mode='json', exclude={'volume'}) for b in usable], sort_keys=True).encode()).hexdigest()
@@ -113,11 +113,17 @@ def predict(request, bars, now):
     if current is None:
         return {**base, 'warnings': base['warnings'] + ['决策时点前的完整 5 分钟行情不足；禁止用收盘日线替代。']}
     samples = build_samples(grouped, request, cutoff)
+    daily = {}
+    if daily_inputs:
+        from finscope_market_data.overnight.horizon_forecasts import daily_forecasts
+        daily = daily_forecasts(request, *daily_inputs, samples, current)
     for target, values in samples.items():
         result = forecast_target(values, current, cutoff.isoformat())
         if result['status'] == 'WATCH':
             result['costBasisReturn'] = (base['referencePrice'] * (1 + result['expectedNetReturn'])
                                          / request.cost_basis - 1) if request.cost_basis else None
+        if target in daily:
+            result['factorForecast'] = daily[target]
         base['targets'].append({'target': target, **result})
     base['status'] = 'WATCH' if any(s['status'] == 'WATCH' for s in base['targets']) else 'INSUFFICIENT_DATA'
     return base

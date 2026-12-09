@@ -13,7 +13,7 @@ FIELDS = (*TECHNICAL, *FUNDAMENTALS)
 
 
 class HistoricalFeatures:
-    def __init__(self, keys, dates, prices, history):
+    def __init__(self, keys, dates, prices, history, *, price_basis="QFQ"):
         self.history = history
         self.dates = {day: i for i, day in enumerate(dates)}
         self.keys = pd.Index(sorted(keys))
@@ -24,7 +24,7 @@ class HistoricalFeatures:
         for i, day in enumerate(dates):
             for j, key in enumerate(self.keys):
                 bar = prices.get(key, {}).get(day)
-                if bar and bar[2] == "QFQ" and bar[1] and bar[1] > 0 and np.isfinite(bar[1]) and bar[3] and bar[3] > 0:
+                if bar and bar[2] == price_basis and bar[1] and bar[1] > 0 and np.isfinite(bar[1]) and bar[3] and bar[3] > 0:
                     self.close[i, j] = bar[1]
                     if len(bar) > 4 and bar[4] and np.isfinite(bar[4]) and bar[4] > 0:
                         self.amount[i, j] = bar[4]

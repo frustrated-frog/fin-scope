@@ -27,6 +27,7 @@ from finscope_market_data.overnight.scanner import OvernightCandidateScanner
 from finscope_market_data.overnight.validation import summarize as summarize_overnight
 from finscope_market_data.overnight.provider import OvernightMinuteProvider
 from finscope_market_data.overnight.store import OvernightStore
+from finscope_market_data.overnight.daily_inputs import OvernightDailyInputs
 from finscope_market_data.overnight.service import OvernightService
 from finscope_market_data.overnight.history_backfill import OvernightHistoryBackfill
 from finscope_market_data.overnight.index_history import OvernightIndexHistory
@@ -161,7 +162,9 @@ def create_app(
     tencent_market = TencentMarketSnapshotService(config.data_dir / "official-stock-directory.json",
                                                  universe_loader=tdx_packages.active_symbols)
     joint_store = JointSnapshotStore(config.data_dir / "quant" / "next-session-joint.json")
-    overnight = OvernightService(OvernightStore(config.data_dir / "overnight-research.db"), OvernightMinuteProvider())
+    daily_store = SnapshotStore(config.data_dir / "market-data-snapshots.db")
+    overnight = OvernightService(OvernightStore(config.data_dir / "overnight-research.db"), OvernightMinuteProvider(),
+        daily_inputs=OvernightDailyInputs(daily_store, [config.data_dir / "tdx-daily-packages", config.data_dir / "paper-cross-daily-packages"]))
 
     capture = OvernightCapture(overnight)
     automation = OvernightAutomation(overnight, OvernightCandidateScanner(fallback=tencent_market),
@@ -169,7 +172,7 @@ def create_app(
     overnight.joint = OvernightJointResearch(overnight.store, automation.store)
     joint_worker = OvernightJointWorker(automation, overnight.joint)
     history_backfill = OvernightHistoryBackfill(automation, BaostockMinuteHistoryProvider(),
-        SnapshotStore(config.data_dir / "market-data-snapshots.db"))
+        daily_store)
 
     paper = PaperLab(config.data_dir / "paper-trading.db", lambda: application.state.router, overnight.store,
                      history_backfill.provider, overnight.provider, name_lookup=tencent_market.cached_names,

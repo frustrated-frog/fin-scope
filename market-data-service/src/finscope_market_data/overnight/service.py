@@ -17,11 +17,12 @@ def needs_settlement(report):
 
 
 class OvernightService:
-    def __init__(self, store, provider, clock=None, joint=None):
+    def __init__(self, store, provider, clock=None, joint=None, daily_inputs=None):
         self.store = store
         self.provider = provider
         self.clock = clock or (lambda: datetime.now(ZoneInfo('Asia/Shanghai')).replace(tzinfo=None))
         self.joint = joint
+        self.daily_inputs = daily_inputs
 
     def generate(self, request, freeze_all=False, settle_cached=True, cohort='CUSTOM'):
         now = self.clock()
@@ -41,7 +42,16 @@ class OvernightService:
                 acquisition = {'status': 'UNAVAILABLE', 'code': getattr(error, 'error_type', type(error).__name__)}
                 warnings.append(f"分钟源不可用：{acquisition['code']}；仅使用已有分钟缓存")
         bars = self.store.bars(request.instrument_code, min(cutoff, now))
-        report = predict(request, bars, now)
+        daily = None
+        if self.daily_inputs and now >= cutoff:
+            # After close the ledger job may know a completed daily bar published after 15:00.
+            as_of = now if request.mode == 'AFTER_CLOSE_HOLDING' and now.date() == request.signal_date else cutoff
+            try:
+                daily = self.daily_inputs.load(request, as_of)
+            except Exception:
+                logger.exception('Daily inputs unavailable for %s', request.instrument_code)
+                daily = ({'status': 'DAILY_SOURCE_UNAVAILABLE', 'day': None}, None)
+        report = predict(request, bars, now, daily_inputs=daily)
         if self.joint is not None:
             joint_report = deepcopy(report)
             joint_report['jointResearch'] = {'cohort': cohort}
@@ -53,6 +63,9 @@ class OvernightService:
                 warnings.append(f'联合模型暂不可用：{type(error).__name__}；保留本地判断')
                 report['jointResearch'] = {**joint_report.get('jointResearch', {}),
                     'status': 'FAILED', 'reason': '联合推断失败，等待后台恢复'}
+        if daily:
+            report.setdefault('jointResearch', {})['dailyInputs'] = {**daily[0], 'asOf': as_of.isoformat(),
+                'protocol': 'overnight-minute-daily-ridge-v1'}
         completed = self.clock()
         report['generatedAt'] = completed.isoformat()
         if request.mode == 'TAIL_ENTRY' and completed >= cutoff + timedelta(minutes=5):
