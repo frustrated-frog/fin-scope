@@ -23,8 +23,7 @@ export function OvernightFactorRanking({ data, onSelect }: { data: OvernightQuan
 }
 
 export function HoldingFactorContext({ context, stock }: { context: OvernightQuantFactors; stock?: OvernightStockFactors }) {
-  return <p className="overnight-auto-detail-note">量化研究池 · {originNames[context.origin]} · {context.poolDay ?? '缺少已发布快照'}　
-    {stock ? `20 日动量 ${pct(stock.values.relative_momentum_20)}　20 日日波动 ${pct(stock.values.volatility_20)}　成交额比 ${ratio(stock.values.amount_ratio_20)}`
+  return <p className="overnight-auto-detail-note">量化研究池 · {originNames[context.origin]} · {context.poolDay ?? '缺少已发布快照'} · {stock ? `20 日动量 ${pct(stock.values.relative_momentum_20)}　20 日日波动 ${pct(stock.values.volatility_20)}　成交额比 ${ratio(stock.values.amount_ratio_20)}`
       : context.poolDay ? '本期研究池未覆盖这只持仓' : '等待因子数据'}</p>;
 }
 
