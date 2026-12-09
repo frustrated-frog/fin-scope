@@ -369,7 +369,6 @@
 
 .agent-message.is-agent > .agent-message-markdown {
   border-left: 2px solid var(--agent-cyan);
-  box-shadow: -8px 0 24px color-mix(in srgb, var(--agent-cyan) 5%, transparent);
 }
 
 .agent-message.is-error > .agent-message-markdown {
