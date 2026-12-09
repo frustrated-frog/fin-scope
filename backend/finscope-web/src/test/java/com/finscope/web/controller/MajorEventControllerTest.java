@@ -4,6 +4,7 @@ import com.finscope.domain.majorevent.MajorEvent;
 import com.finscope.domain.news.NewsReportInterpretationView;
 import com.finscope.service.majorevent.MajorEventInterpretationService;
 import com.finscope.service.majorevent.MajorEventService;
+import com.finscope.service.news.NewsSearchService;
 import com.finscope.web.config.FinScopeProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class MajorEventControllerTest {
     @Autowired private MockMvc mvc;
     @MockBean private MajorEventService service;
+    @MockBean private NewsSearchService search;
     @MockBean private MajorEventInterpretationService interpretations;
 
     @Test

@@ -2,6 +2,7 @@ package com.finscope.web.controller;
 
 import com.finscope.domain.news.*;
 import com.finscope.service.news.NewsReportInterpretationService;
+import com.finscope.service.news.NewsSearchService;
 import com.finscope.service.news.NewsWindowService;
 import com.finscope.web.config.FinScopeProperties;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
+import java.time.LocalDate;
 import java.util.List;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -21,7 +23,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class NewsWindowControllerTest {
     @Autowired private MockMvc mvc;
     @MockBean private NewsWindowService news;
+    @MockBean private NewsSearchService search;
     @MockBean private NewsReportInterpretationService interpretations;
+
+    @Test
+    void searchesTheAgentArchiveWithoutCallingTheLiveWindow() throws Exception {
+        when(search.searchReports(any())).thenReturn(NewsSearchPage.builder().items(List.of()).total(0).build());
+        mvc.perform(get("/api/news/window/search").param("from", "2026-09-14").param("to", "2026-09-20")
+                        .param("terms", "房地产,楼市").param("source", "财联社").param("page", "1").param("asOfSequence", "0"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
+        verify(search).searchReports(argThat(query -> LocalDate.parse("2026-09-14").equals(query.getFrom())
+                && "房地产,楼市".equals(query.getTerms()) && "财联社".equals(query.getSource())
+                && query.getPage() == 1 && query.getAsOfSequence() == 0));
+        verifyNoInteractions(news, interpretations);
+    }
 
     @Test
     void readsAndSubmitsOnlyTheSelectedReportVersion() throws Exception {

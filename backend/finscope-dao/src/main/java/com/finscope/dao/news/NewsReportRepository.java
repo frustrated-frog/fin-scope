@@ -137,12 +137,16 @@ public class NewsReportRepository {
     }
 
     public List<NewsReport> related(String id) {
+        return related(id, 100);
+    }
+
+    public List<NewsReport> related(String id, int limit) {
         return jdbc.query(SELECT + "WHERE n.id<>? AND n.id IN (SELECT s.origin_key FROM investment_reaction_source s "
                 + "WHERE s.origin_type='NEWS_ITEM' AND s.event_key IN (SELECT event_key FROM investment_reaction_source "
                 + "WHERE origin_type='NEWS_ITEM' AND origin_key=?)) OR (n.id<>? AND a.event_key IN "
                 + "(SELECT own.event_key FROM news_ai_report own JOIN news_report original ON original.id=own.report_id "
                 + "AND original.content_version=own.content_version WHERE own.report_id=?)) "
-                + "ORDER BY n.published_at,n.arrival_sequence LIMIT 100", row(), id, id, id, id);
+                + "ORDER BY n.published_at,n.arrival_sequence LIMIT ?", row(), id, id, id, id, limit);
     }
 
     public long latestSequence() {
@@ -154,6 +158,31 @@ public class NewsReportRepository {
         String where = where(query, since, until, args);
         String expression = query.isGroupEvents() ? "COUNT(DISTINCT " + GROUP_KEY + ")" : "COUNT(*)";
         return jdbc.queryForObject("SELECT " + expression + FROM + where, Long.class, args.toArray());
+    }
+
+    /** Filter before grouping and page over event representatives without returning full articles. */
+    public NewsSearchPage search(NewsWindowQuery query, LocalDateTime since, LocalDateTime until, List<String> terms) {
+        List<Object> args = new ArrayList<>();
+        String where = where(query, since, until, args, true);
+        if (!terms.isEmpty()) {
+            where += " AND (" + String.join(" OR ", Collections.nCopies(terms.size(),
+                    "instr(lower(n.title || ' ' || COALESCE(n.content,'')),lower(?))>0")) + ")";
+            args.addAll(terms);
+        }
+        long total = jdbc.queryForObject("SELECT COUNT(DISTINCT " + GROUP_KEY + ")" + FROM + where,
+                Long.class, args.toArray());
+        args.add(query.getSize());
+        args.add((long) query.getPage() * query.getSize());
+        List<NewsSearchHit> items = jdbc.query(ranked(where)
+                + "SELECT id,title,SUBSTR(content,1,500) excerpt,source_name,url,published_at,content_version,merged_report_count "
+                + "FROM ranked WHERE event_rank=1 ORDER BY COALESCE(published_at,first_seen_at) DESC,arrival_sequence DESC,id DESC LIMIT ? OFFSET ?",
+                (rs, index) -> NewsSearchHit.builder().id(rs.getString("id")).newsReportId(rs.getString("id"))
+                        .title(rs.getString("title")).excerpt(rs.getString("excerpt"))
+                        .sourceName(rs.getString("source_name")).url(rs.getString("url"))
+                        .publishedAt(date(rs.getString("published_at")))
+                        .version(rs.getInt("content_version")).mergedReportCount(rs.getInt("merged_report_count"))
+                        .build(), args.toArray());
+        return NewsSearchPage.builder().items(items).total(total).build();
     }
 
     public NewsWindowPage query(NewsWindowQuery query, LocalDateTime since, LocalDateTime until) {
@@ -210,7 +239,11 @@ public class NewsReportRepository {
     }
 
     public List<NewsReportVersion> versions(String id) {
-        return jdbc.query("SELECT * FROM news_report_version WHERE report_id=? ORDER BY version DESC LIMIT 100", versionRow(), id);
+        return versions(id, 100);
+    }
+
+    public List<NewsReportVersion> versions(String id, int limit) {
+        return jdbc.query("SELECT * FROM news_report_version WHERE report_id=? ORDER BY version DESC LIMIT ?", versionRow(), id, limit);
     }
 
     public Optional<Integer> archivedVersion(String id, String title, String content, LocalDateTime archivedAt) {
