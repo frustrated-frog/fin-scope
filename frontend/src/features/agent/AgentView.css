@@ -39,10 +39,11 @@
   position: relative;
   isolation: isolate;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
-  padding: 22px clamp(16px, 2.6vw, 36px) 28px;
   background:
     linear-gradient(180deg, rgba(234, 243, 250, .08), rgba(214, 229, 241, .2)),
     transparent;
@@ -52,12 +53,6 @@
   background:
     radial-gradient(circle at 50% 42%, rgba(21, 75, 116, .08), transparent 46%),
     linear-gradient(180deg, rgba(2, 8, 17, .06), rgba(2, 8, 17, .26));
-}
-
-.agent-workspace > .agent-conversation {
-  z-index: 2;
-  width: min(1260px, 100%);
-  margin: 0 auto;
 }
 
 .agent-space-field {
@@ -209,21 +204,9 @@
   position: relative;
   z-index: 2;
   display: grid;
-  width: min(540px, calc(100% - 32px));
+  width: min(540px, calc(100% - 48px));
   justify-items: start;
   gap: 13px;
-  border: 1px solid rgba(97, 158, 198, .24);
-  border-radius: 20px;
-  background: rgba(241, 247, 252, .76);
-  padding: 36px;
-  box-shadow: 0 26px 80px rgba(18, 40, 64, .17), inset 0 1px 0 rgba(255, 255, 255, .42);
-  backdrop-filter: blur(24px);
-}
-
-.app-shell[data-theme="dark"] .agent-setup-state {
-  border-color: rgba(125, 193, 235, .18);
-  background: rgba(8, 20, 35, .76);
-  box-shadow: 0 28px 90px rgba(0, 4, 14, .46), inset 0 1px 0 rgba(198, 233, 255, .06);
 }
 
 .agent-setup-code {
@@ -296,7 +279,6 @@
 @media (max-width: 980px) {
   .agent-workspace {
     min-height: 700px;
-    padding: 14px;
   }
 
   .agent-space-orbit--near {
@@ -307,17 +289,6 @@
 @media (max-width: 640px) {
   .agent-workspace {
     min-height: 640px;
-    padding: 8px;
-  }
-
-  .agent-workspace > .agent-conversation {
-    border-radius: 16px;
-  }
-
-  .agent-setup-state {
-    width: calc(100% - 16px);
-    border-radius: 16px;
-    padding: 25px;
   }
 
   .agent-space-horizon {
@@ -330,12 +301,5 @@
   .agent-space-field::after,
   .agent-space-orbit::after {
     animation: none;
-  }
-}
-
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .agent-setup-state {
-    background: var(--surface);
-    backdrop-filter: none;
   }
 }
