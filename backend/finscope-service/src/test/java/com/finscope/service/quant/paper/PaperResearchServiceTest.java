@@ -33,6 +33,7 @@ class PaperResearchServiceTest {
     @Mock private PythonPaperClient paper;
     @Mock private PaperStockNameRepository stockNames;
     @Mock private LunaResponsesClient llm;
+    @Mock private LunaResponsesClient researchModel;
     @Spy private ObjectMapper json = new ObjectMapper();
     @InjectMocks private PaperResearchService service;
 
@@ -167,8 +168,8 @@ class PaperResearchServiceTest {
         WatchlistItem stock = new WatchlistItem();
         stock.setCode("600001");
         when(watchlist.findByTypes(List.of("STOCK"))).thenReturn(List.of(stock, stock));
-        when(llm.isConfigured()).thenReturn(true);
-        when(llm.completeText(anyString(), anyString(), org.mockito.ArgumentMatchers.eq(2400))).thenReturn("{\"name\":\"动量\"}");
+        when(researchModel.isConfigured()).thenReturn(true);
+        when(researchModel.completeText(anyString(), anyString(), eq(2400))).thenReturn("{\"name\":\"动量\"}");
         service.generate(new PaperResearchInput("研究动量", PaperUniverse.WATCHLIST, BigDecimal.TEN, null, null, true));
         ArgumentCaptor<JsonNode> payload = ArgumentCaptor.forClass(JsonNode.class);
         verify(paper).research(payload.capture(), eq(true));
