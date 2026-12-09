@@ -10,6 +10,8 @@ from datetime import datetime, timedelta
 from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.overnight.automation_models import AutomationContext
 from finscope_market_data.overnight.automation_store import AutomationStore
+from finscope_market_data.overnight.quant_factors import factor_context, rank_window, visible_window
+from finscope_market_data.overnight.quant_factor_evaluation import evaluate_windows
 from finscope_market_data.overnight.models import OvernightRequest
 from finscope_market_data.overnight.history_backfill import DESIRED_DAYS
 
@@ -20,12 +22,16 @@ POLL_SECONDS = 20
 
 
 class OvernightAutomation:
-    def __init__(self, service, scanner):
+    def __init__(self, service, scanner, factor_directory=None):
         self.service = service
         self.scanner = scanner
         self.store = AutomationStore(service.store)
         self.clock = service.clock
         self._tick_lock = Lock()
+        self.factor_directory = factor_directory
+        self._evaluation_lock = Lock()
+        self._evaluation = None
+        self._evaluated_at = 0.
 
     def sync_context(self, context: AutomationContext):
         value = {**context.model_dump(mode='json', by_alias=True), 'receivedAt': self.clock().isoformat()}
@@ -70,11 +76,22 @@ class OvernightAutomation:
             'positionCount': len(context['positions']), 'holdingStatus': holding_status,
             'heartbeat': self.store.get('heartbeat'),
             'jobs': [{k: v for k, v in job.items() if k not in ('token', 'observations')} for job in jobs]}
+        if summary and self.factor_directory is not None:
+            for job in state['jobs']:
+                comparison = visible_window(self.factor_directory, job)
+                if comparison is not None:
+                    job['quantFactors'] = comparison
         if not summary:
             state['joint'] = self.service.joint.status(now) if getattr(self.service, 'joint', None) is not None else None
             state['history'] = {'archive': self.service.store.archive_summary(), 'desiredDays': DESIRED_DAYS,
                                 'coverage': self.service.store.coverage(now),
                                 'jobs': [{k: v for k, v in job.items() if k != 'token'} for job in self.store.jobs(history=True)]}
+            if self.factor_directory is not None:
+                with self._evaluation_lock:
+                    if self._evaluation is None or monotonic() - self._evaluated_at >= 60:
+                        self._evaluation = evaluate_windows(self.factor_directory, self.service.store, now)
+                        self._evaluated_at = monotonic()
+                    state['history']['quantFactorComparison'] = self._evaluation
         return state
 
     def tick(self, queued_at=None):
@@ -173,7 +190,14 @@ class OvernightAutomation:
         with ThreadPoolExecutor(max_workers=3) as pool:
             results = list(pool.map(self._generate, requests))
         summary = prediction_summary(results)
-        self.store.finish(job, self.clock(), **summary, candidates=scan['candidates'], results=results,
+        if self.factor_directory is not None:
+            factors = factor_context(self.factor_directory, cutoff_at, [r.instrument_code for r in requests])
+            comparison = rank_window(factors, scan['candidates'], results, 'FORWARD')
+            summary['quantFactors'] = comparison
+        finished = self.clock()
+        if 'quantFactors' in summary and finished >= cutoff_at + timedelta(minutes=5):
+            summary['quantFactors']['origin'] = 'LATE'
+        self.store.finish(job, finished, **summary, candidates=scan['candidates'], results=results,
                           snapshotAt=scan['snapshotAt'], ranking=rank_candidates(results),
                           displayLimit=context['candidateLimit'])
 
@@ -192,7 +216,7 @@ class OvernightAutomation:
                 'joint': primary, 'directionAvailable': direction.get('upProbability') is not None,
                 'direction': {key: direction[key] for key in (
                     'protocol', 'target', 'status', 'reason', 'selectedModel', 'upProbability',
-                    'validated', 'referenceAt', 'referencePrice') if key in direction},
+                    'assessmentStatus', 'validated', 'referenceAt', 'referencePrice') if key in direction},
                 'acquisition': report.get('acquisition')}
         except Exception as error:
             return {'instrumentCode': request.instrument_code, 'status': 'FAILED',
@@ -222,7 +246,13 @@ class OvernightAutomation:
                     cost_basis=position['averageCost'], quantity=position['quantity'],
                     position_opened_on=position.get('openedOn'))
                 result = self._generate(request)
-                self.store.finish(job, self.clock(), **prediction_summary([result]), results=[result])
+                summary = prediction_summary([result])
+                if self.factor_directory is not None:
+                    started = datetime.fromisoformat(job['startedAt'])
+                    summary['quantFactors'] = factor_context(self.factor_directory, started,
+                                                            [request.instrument_code], after_close=True)
+                    summary['quantFactors']['origin'] = 'FORWARD'
+                self.store.finish(job, self.clock(), **summary, results=[result])
             except ValueError:
                 self.store.finish(job, self.clock(), status='SKIPPED', reason='持仓代码、成本或建仓日期不满足研究条件')
             processed += 1

@@ -380,3 +380,20 @@ def test_prewarm_is_once_per_minute_without_generating_a_prediction(flow):
     auto.tick()
     assert len(warmed) == 2 and not calls
     assert all(job['phase'] != 'PREWARM' for job in auto.store.jobs())
+
+
+def test_freezes_factor_comparison_with_the_job_even_if_pool_is_published_later(flow, tmp_path):
+    import json
+
+    auto, now, _, _ = flow
+    auto.factor_directory = tmp_path
+    auto.tick()
+    now[0] = now[0].replace(minute=30)
+    auto.tick()
+    job = auto.store.job('2026-09-21|TAIL|14:30')
+    assert job['quantFactors']['origin'] == 'FORWARD'
+    assert job['quantFactors']['poolDay'] is None
+    (tmp_path / '2026-09-18.json').write_text(json.dumps({
+        'as_of_date': '2026-09-18', 'retrieved_at': '2026-09-18T16:00', 'candidates': []}))
+    published = next(row for row in auto.status(summary=True)['jobs'] if row['key'] == job['key'])
+    assert published['quantFactors'] == job['quantFactors']
