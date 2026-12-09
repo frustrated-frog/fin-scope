@@ -64,8 +64,9 @@ export function QuantHome({ research, catalog, dailyCount, dailyStrategies, onBu
   const [selected, select] = useState<number>();
   const [baseChoice, selectBase] = useState<number>();
   const [revision, retry] = useState(0);
-  const version = catalog.rows.find(v => v.id === selected) ?? featured(catalog.rows);
-  const baseVersion = catalog.rows.find(v => v.id === (baseChoice ?? version?.comparisonId) && v.id !== version?.id);
+  const backtests = catalog.rows.filter(v => v.hasBacktest !== false);
+  const version = backtests.find(v => v.id === selected) ?? featured(backtests);
+  const baseVersion = backtests.find(v => v.id === (baseChoice ?? version?.comparisonId) && v.id !== version?.id);
   const accounts = catalog.rows.filter(v => lifecycleLabel(v) === '模拟中');
   const [record, setRecord] = useState<{ key: string; pair?: DeskPair; error?: string }>();
   const id = version?.id, baseId = baseVersion?.id;
@@ -90,7 +91,7 @@ export function QuantHome({ research, catalog, dailyCount, dailyStrategies, onBu
   const current = result?.pair?.current, base = result?.pair?.base;
   const diff = base && current && Math.abs(current.opening - base.opening) < .005 ? current.net - base.net : null;
   const saved = diff !== null && base?.fees != null && current?.fees != null ? base.fees - current.fees : null;
-  const counts = [['策略版本', catalog.rows.length + dailyStrategies], ['历史实验', catalog.rows.length + dailyCount], ['运行账户', accounts.length]];
+  const counts = [['策略版本', catalog.rows.length + dailyStrategies], ['历史实验', backtests.length + dailyCount], ['运行账户', accounts.length]];
   const actions: [string, () => void][] = [['构建策略', onBuild], ['研究因子', onFactors],
     ['AI 写策略', onAI], ['量化学习', onLearning], ['实验档案', onLab]];
   if (version) {
@@ -104,9 +105,9 @@ export function QuantHome({ research, catalog, dailyCount, dailyStrategies, onBu
         <header className="qd-panel-head"><h4>历史回测</h4><span className="qd-range">{current ? current.start + ' — ' + current.end : '收盘账本'}</span></header>
         <div className="qd-focus-title"><h4>{version?.spec.rule.name ?? '实验表现'}</h4>{version && <button onClick={() => onVersion(version.id)}>回测详情 ↗</button>}</div>
         {version && <div className="qd-selectors"><label>主实验<select aria-label="切换回测实验" value={version.id} onChange={e => { select(Number(e.target.value)); selectBase(undefined); }}>
-          {catalog.rows.map(v => <option key={v.id} value={v.id}>{versionLabel(v)}</option>)}</select></label>
+          {backtests.map(v => <option key={v.id} value={v.id}>{versionLabel(v)}</option>)}</select></label>
           <label>对照<select aria-label="切换对照实验" value={baseId ?? 0} onChange={e => selectBase(Number(e.target.value))}><option value={0}>仅看主实验</option>
-            {catalog.rows.filter(v => v.id !== id).map(v => <option key={v.id} value={v.id}>{versionLabel(v)}</option>)}</select></label></div>}
+            {backtests.filter(v => v.id !== id).map(v => <option key={v.id} value={v.id}>{versionLabel(v)}</option>)}</select></label></div>}
         <Figures ledger={current}/>
         {current && version ? <ExperimentReturnChart key={key} points={ledgerCurve(current)} capital={current.opening}
           name={'#' + id + ' ' + (frequency(version) || '主实验')} benchmarkLabel="沪深300"

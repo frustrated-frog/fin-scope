@@ -235,11 +235,13 @@ class PaperLab:
     def catalog(self):
         with self.db() as db:
             rows = db.execute("""SELECT v.id,v.spec,v.created,json_extract(v.history,'$.comparison.version') AS comparison_id,
+                json_array_length(v.history,'$.curve') AS historical_points,
                 json_extract(v.history,'$.model.features') AS model_features,
                 json_extract(v.history,'$.model.formulas') AS model_formulas,
                 json_extract(v.history,'$.model.coefficients') AS model_weights,a.started,a.status,a.lifecycle,a.book FROM paper_version v
                 LEFT JOIN paper_account a ON v.id=a.id ORDER BY v.id DESC LIMIT 200""").fetchall()
         return [dict(id=r["id"], spec=json.loads(r["spec"]), comparisonId=r["comparison_id"],
+                     hasBacktest=bool(r["historical_points"]),
                      modelFeatures=json.loads(r["model_features"] or "[]"), modelFormulas=json.loads(r["model_formulas"] or "{}"),
                      modelWeights=json.loads(r["model_weights"] or "[]"), created=r["created"], started=r["started"],
                      status=r["status"], lifecycle=r["lifecycle"], book=json.loads(r["book"]) if r["book"] else None) for r in rows]

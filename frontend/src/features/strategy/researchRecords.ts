@@ -22,7 +22,7 @@ export interface ResultSeries {
 }
 
 async function readResult(record: ResearchRecord, signal: AbortSignal): Promise<ResultSeries | null> {
-  if (record.alpha) {
+  if (record.alpha || record.paper?.hasBacktest === false) {
     return null;
   }
   if (record.paper) {

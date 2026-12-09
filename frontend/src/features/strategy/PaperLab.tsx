@@ -82,6 +82,7 @@ interface Book {
   last?: string;
 }
 export interface PaperVersion {
+  hasBacktest?: boolean;
   modelFeatures?:string[];
   modelFormulas?:Record<string,{formula:string;reason:string}>;
   modelWeights?:number[];
@@ -169,7 +170,7 @@ interface Detail {
   days: string[];
   day: string;
   forwardEvidence?: { sessions: number; fills: number; status: string; reasons: string[]; maxDrawdown: number; feeRate: number; relativeReturn: number } | null;
-  history: ClassicRecord & { model?: TailModel; factorAuthor?: string; members?: {code: string; joined: string}[];
+  history: ClassicRecord & { historyRecovery?: string; historyBenchmark?: string; model?: TailModel; factorAuthor?: string; members?: {code: string; joined: string}[];
     researchCoverage?: Record<string, {days: number; bars: number; completeDays: number; measuredVolumeBars: number}>; unverifiedSymbols?: number; incompleteActionTerms?: number; researchPoolSize?: number; controlFees?: number; controlFills?: number; developmentTrials?: Trial[]; validationMode?: string; engine?: string; symbolCoverage?: Record<string,SymbolCoverage>; curve: Tick[]; fills: number; fees: number; firstDay?: string; lastDay?: string;
     days?: number; validationStart?: string; developmentReturn?: number; validationReturn?: number;
     validationBenchmark?: number; controlReturn?: number; estimatedVolumeBars?: number; coverage?: Record<string, number> };
@@ -203,12 +204,14 @@ export function PaperTrace({
   capital,
   onDay,
   selected,
+  benchmarkLabel = '股票池等权基准',
   controlLabel = '原因子对照',
 }: {
   points: Tick[];
   capital: number;
   onDay?: (v: string) => void;
   selected?: string;
+  benchmarkLabel?: string;
   controlLabel?: string;
 }) {
   const fillId = useId();
@@ -239,13 +242,13 @@ export function PaperTrace({
     <div className="quant-chart">
       <div className="paper-chart-key">
         <span>策略净值</span>
-        <span>股票池等权基准</span>
+        <span>{benchmarkLabel}</span>
         {points[0].control !== undefined && <span>{controlLabel}</span>}
       </div>
       <svg
         viewBox="0 0 600 146"
         role="img"
-        aria-label="策略与股票池等权基准净值"
+        aria-label={'策略与' + benchmarkLabel + '净值'}
       >
         <defs><linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
           <stop stopColor="#65c9df" stopOpacity=".23"/><stop offset="1" stopColor="#65c9df" stopOpacity=".01"/>
@@ -833,7 +836,8 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                   </p>
                 )}
               </section>
-              {!accountsOnly && detail && (
+              {!accountsOnly && detail && !detail.history.curve.length && <p>此版本尚无账户历史回测。</p>}
+              {!accountsOnly && detail && detail.history.curve.length > 0 && (
                 <section className="quant-readout">
                   <header>
                     <h4>历史回测</h4>
@@ -842,14 +846,15 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                       {currency(detail.history.fees)}
                     </small>
                   </header>
+                  {detail.history.historyRecovery && <p>{detail.history.historyRecovery} · {detail.history.days} 个收盘日</p>}
                   <nav className="qh-tabs" aria-label="回测分析维度">
                     {['总览', '因子表现', '风险暴露', '收益归因', ...(detail.history.comparison ? ['同数据对照'] : []), ...(classic ? ['组合与交易'] : []), ...(canReplay ? ['参数实验','滚动验证'] : []), '研究依据'].map(view=>
                       <button key={view} aria-pressed={view===analysisView} onClick={()=>setAnalysisView(view)}>{view}</button>)}
                   </nav>
                   {(analysisView === '总览' || analysisView === '收益归因') && <PerformanceLedger key={active.id}
                     version={active.id} source="HISTORY" stockNames={detail.stockNames} trades={detail.history.trades}/>}
-                  {analysisView==='总览' && <details><summary>原实验完整回测 · 冻结股票池基准</summary><BacktestOverview history={detail.history} capital={spec.capital}>
-                  <PaperTrace points={detail.history.curve} capital={spec.capital} controlLabel={detail.history.model ? '因子等权对照' : undefined} />
+                  {analysisView==='总览' && <details><summary>原实验完整回测 · {detail.history.historyBenchmark ?? '冻结股票池基准'}</summary><BacktestOverview history={detail.history} capital={spec.capital}>
+                  <PaperTrace points={detail.history.curve} capital={spec.capital} benchmarkLabel={detail.history.historyBenchmark} controlLabel={detail.history.model ? '因子等权对照' : undefined} />
                   </BacktestOverview></details>}
                   {analysisView==='滚动验证' && classic && <WalkForward key={active.id} version={active.id} recipe={classic}/>}
                   {analysisView==='参数实验' && classic && <ParameterGrid key={active.id} version={active.id} recipe={classic}
@@ -874,7 +879,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                   {analysisView==='组合与交易' && classic && <ClassicEvidence history={detail.history} recipe={classic} name={stockName}/>}
                   {analysisView==='研究依据' && <>
                   {detail.history.performance && <PerformanceReport value={detail.history.performance} costs={detail.history.costs}/>}
-                  {!classic && spec.rule.kind === 'python' && <div className="paper-validation">
+                  {!classic && spec.rule.kind === 'python' && !detail.history.historyRecovery && <div className="paper-validation">
                     <div><small>{detail.history.model ? '训练期内回放收益' : '开发段收益'}</small><b>{pct(detail.history.developmentReturn ?? 0)}</b></div>
                     <div><small>留出段收益</small><b>{pct(detail.history.validationReturn ?? 0)}</b></div>
                     <div><small>留出段等权基准</small><b>{pct(detail.history.validationBenchmark ?? 0)}</b></div>

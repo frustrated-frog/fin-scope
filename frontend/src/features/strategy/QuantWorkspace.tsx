@@ -485,6 +485,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
         status: statusText[daily.status], created: daily.createdAt, daily, spec: strategy && parseSpec(strategy) };
     }),
   ].sort((a, b) => (Date.parse(b.created ?? '') || 0) - (Date.parse(a.created ?? '') || 0));
+  const backtests = archive.filter(record => record.paper?.hasBacktest !== false);
   function openRecord(record: ResearchRecord) {
     setDeskRecord(record.key);
     if (record.daily) {
@@ -552,14 +553,14 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       onAccount={showAccount} onVersion={showPaperVersion} onFactors={browseFactors} onLab={()=>setPane('experiments')}
       onCompare={(base,question)=>openPaper({hypothesis:question??''},base)} onReading={onReading}/>}
     {(pane === 'catalog' || pane === 'experiments' || pane === 'paper') && <ResearchHeader section={inLibrary ? 'catalog' : pane === 'paper' ? 'paper' : 'experiments'}
-      count={paperCatalog.loading || paperCatalog.error ? undefined : inLibrary ? paperCatalog.rows.length + alphaCatalog.versions.length : pane === 'paper' ? running : archive.length}>
+      count={paperCatalog.loading || paperCatalog.error ? undefined : inLibrary ? paperCatalog.rows.length + alphaCatalog.versions.length : pane === 'paper' ? running : backtests.length}>
       {pane==='experiments' && gridBases.length>0 && <button className="quant-action secondary" onClick={()=>showPaperVersion(gridBases[0].id,'参数实验')}>批量参数实验</button>}
       {pane === 'experiments' && <button className="quant-action research-create" onClick={() => openPaper({hypothesis: ''})}><span aria-hidden="true">＋</span>新建实验</button>}
       {inLibrary && librarySwitch}
     </ResearchHeader>}
 
     {(pane === 'experiments' || pane === 'catalog') && <RecordWorkbench key={pane} mode={pane}
-      records={pane === 'catalog' ? [...alphaCatalog.versions.map((alpha,i)=>({id:i+1,key:'alpha-'+alpha.id,name:alpha.title,status:alpha.status,alpha})),...archive.filter(r => r.paper)] : archive} selected={deskRecord} select={setDeskRecord}
+      records={pane === 'catalog' ? [...alphaCatalog.versions.map((alpha,i)=>({id:i+1,key:'alpha-'+alpha.id,name:alpha.title,status:alpha.status,alpha})),...archive.filter(r => r.paper)] : backtests} selected={deskRecord} select={setDeskRecord}
       loading={paperCatalog.loading} error={paperCatalog.error} retry={paperCatalog.refresh}
       onOpen={openRecord} onAccount={showAccount} onFactors={inspectVersionFactors}/>}
     {pane === 'experiments' && <details className="rw-disclosure"><summary>股票池与研究路径</summary>

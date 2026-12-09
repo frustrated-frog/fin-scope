@@ -49,7 +49,7 @@ function RuleDetail({ record, result, onOpen, onAccount, onFactors }: Pick<Props
         <ExperimentReturnChart points={withRebasedBenchmark(perf.curve)} capital={perf.curve[0].equity} name="历史收盘" benchmarkLabel={perf.benchmark}/>
         <div><span>最大回撤 <b>{pct(perf.drawdown == null ? null : -perf.drawdown)}</b></span>
           <span>累计费用 <b>{amount(perf.fees)} 元</b></span></div></div>}
-      <div className="rw-actions"><button onClick={() => onOpen(record)}>回测详情 ↗</button>
+      <div className="rw-actions">{v.hasBacktest !== false && <button onClick={() => onOpen(record)}>回测详情 ↗</button>}
         {v.started && <button onClick={() => onAccount(v.id)}>模拟账户 #{v.id} ↗</button>}</div>
     </div></section>;
 }

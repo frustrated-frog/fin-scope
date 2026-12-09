@@ -22,7 +22,8 @@ export function ResearchMap({versions, onExperiment, onAccount}: {
     <ol>
       <li><small>股票池</small><strong>{spec.source}</strong><span>冻结名单 · {spec.codes.length} 只</span></li>
       <li><small>策略版本 #{current.id}</small><strong>{spec.rule.name}</strong><span>{recipe ? classicExperimentType(recipe) : '五分钟决策'}</span></li>
-      <li><small>历史实验</small><button onClick={() => onExperiment(current.id)}>查看回测分析 ↗</button><span>收益、回撤与成交</span></li>
+      <li><small>历史实验</small>{current.hasBacktest === false ? <strong>暂无账户回测</strong> :
+        <><button onClick={() => onExperiment(current.id)}>查看回测分析 ↗</button><span>收益、回撤与成交</span></>}</li>
       <li><small>模拟账户</small>{current.started ? <button onClick={() => onAccount(current.id)}>查看模拟组合 ↗</button> : <strong>尚未启动模拟</strong>}
         <span>{current.started ? lifecycleLabel(current) : '可从回测详情启动'}</span></li>
     </ol>

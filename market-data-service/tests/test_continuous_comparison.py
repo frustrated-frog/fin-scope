@@ -19,11 +19,14 @@ def test_enroll_paired_books_only_once_without_touching_source(tmp_path):
     encoded = json.dumps(spec)
     with lab.db() as db:
         db.execute("INSERT INTO paper_version VALUES(17,'source',?,?,?)",
-                   (encoded, json.dumps({"classicSnapshots": ["1"*64]}), "2026-11-30"))
+                   (encoded, json.dumps({"classicSnapshots": ["1"*64], "curve": [{"at": "2026-11-27T15:00:00+08:00", "equity": 10000}]}), "2026-11-30"))
         lab.open_account(db, 17, lab.spec(db, 17))
         original = db.execute("SELECT book FROM paper_account WHERE id=17").fetchone()[0]
     study.enroll(lab)
     study.enroll(lab)
+    catalog = lab.catalog()
+    assert [row["id"] for row in catalog if row["hasBacktest"]] == [17]
+    assert all(row["started"] for row in catalog)
     with lab.db() as db:
         assert db.execute("SELECT count(*) FROM paper_account").fetchone()[0] == 7
         assert db.execute("SELECT spec FROM paper_version WHERE id=17").fetchone()[0] == encoded
