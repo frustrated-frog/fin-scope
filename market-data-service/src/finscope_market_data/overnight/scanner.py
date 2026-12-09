@@ -10,8 +10,20 @@ from finscope_market_data.providers.http import ProviderHttpClient
 from finscope_market_data.providers.base import ProviderError
 
 
+from finscope_market_data.models import StockSymbol
+from finscope_market_data.overnight.source_comparison import compose, nominations
+
+
+def quote_rows(records):
+    return [{'f12': row['code'][2:], 'f14': row['name'], 'f2': row['trade'],
+             'f3': row['change_pct'], 'f6': row['amount'], 'f15': row['high'],
+             'f16': row['low'], 'f17': row['open'], 'f124': row['observed_at'].timestamp()}
+            for row in records]
+
+
 class OvernightCandidateScanner:
-    def __init__(self, fallback=None, clock=None):
+    def __init__(self, fallback=None, clock=None, factor_directory=None):
+        self.factor_directory = factor_directory
         self.fallback = fallback
         self.clock = clock or (lambda: datetime.now(ZoneInfo('Asia/Shanghai')).replace(tzinfo=None))
 
@@ -36,9 +48,11 @@ class OvernightCandidateScanner:
             await http.aclose()
 
     def scan(self, now, limit):
+        nominated = nominations(self.factor_directory, now)
+        verification = None
         try:
             rows = asyncio.run(self._quotes())
-            return self.select(rows, self.clock(), limit)
+            result = self.select(rows, self.clock(), limit)
         except (ProviderError, ValueError, OSError) as primary_error:
             if self.fallback is None:
                 raise
@@ -46,17 +60,26 @@ class OvernightCandidateScanner:
             # Price strength and independent exploration remain usable; never
             # pretend the missing volume-ratio condition has passed.
             frame = self.fallback.fetch(now.date())
-            rows = [{'f12': row['code'][2:], 'f14': row['name'], 'f2': row['trade'],
-                     'f3': row['change_pct'], 'f6': row['amount'], 'f15': row['high'],
-                     'f16': row['low'], 'f17': row['open'], 'f124': row['observed_at'].timestamp()}
-                    for row in frame.to_dict('records')]
+            rows = quote_rows(frame.to_dict('records'))
+            verification = [row for row in rows if row['f12'] in nominated]
             rows = sorted(rows, key=lambda row: -row['f6'])[:200] + sorted(rows, key=lambda row: -row['f3'])[:200]
             result = self.select(rows, self.clock(), limit, allow_missing_ratio=True)
             result.update(sourceCode='TENCENT_LIVE',
                 scope='腾讯有效报价中成交额与涨幅各前 200 条；量比缺失，按价格强度与分散研究选取',
                 warnings=[f'东方财富扫描失败（{type(primary_error).__name__}），已切换腾讯；未补造量比',
                           *frame.attrs.get('warnings', [])])
-            return result
+        if self.factor_directory:
+            verified = list(result['observations'])
+            try:
+                if nominated and verification is None and hasattr(self.fallback, 'fetch_batch'):
+                    symbols = [StockSymbol(market='SH' if c.startswith('6') else 'SZ', code=c) for c in nominated]
+                    verification = quote_rows(self.fallback.fetch_batch(symbols, now.date()))
+                if verification:
+                    verified.extend(self.select(verification, self.clock(), limit, allow_missing_ratio=True)['observations'])
+            except Exception as error:
+                result.setdefault('warnings', []).append(f'量化池独立报价未取得：{type(error).__name__}，仅使用本轮已核验行情')
+            result['sourceCohorts'] = compose(result, nominated, verified)
+        return result
 
     @staticmethod
     def select(rows, now, limit, allow_missing_ratio=False):
@@ -130,6 +153,7 @@ class OvernightCandidateScanner:
         selected.extend({**row, 'selectionLane': 'BROAD_RESEARCH'} for row in remainder[:limit - len(selected)])
         selected_codes = {row['instrumentCode'] for row in selected}
         for code, row in observations.items():
+            row['broadEligible'] = code in broad
             row['selected'] = code in selected_codes
             row['ruleRejectionReasons'] = list(row['rejectionReasons'])
             if row['selected']:

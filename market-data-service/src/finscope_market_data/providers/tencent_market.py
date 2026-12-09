@@ -104,6 +104,46 @@ class TencentMarketSnapshotService:
             raise ValueError('empty A share directory')
         return symbols
 
+    def _batch(self, client, values, business_date, now):
+        with self._pace_lock:
+            wait = 0.15-(time.monotonic()-self._last_started)
+            if wait > 0:
+                time.sleep(wait)
+            self._last_started = time.monotonic()
+        response = client.get('https://qt.gtimg.cn/q='+','.join(symbol.prefixed_code for symbol in values))
+        response.raise_for_status()
+        raw = response.content.decode('gb18030')
+        lines = {match.group(1):match.group(0) for match in re.finditer(r'v_([a-z]{2}\d{6})="[^"\n]*";',raw)}
+        result = []
+        for symbol in values:
+            line = lines.get(symbol.prefixed_code)
+            if not line:
+                continue
+            try:
+                quote = TencentQuoteProvider.parse(line,symbol)
+            except ProviderError:
+                continue
+            observed = quote.observed_at.astimezone(ZoneInfo('Asia/Shanghai'))
+            if observed.date() != business_date:
+                continue
+            intraday = business_date == now.date() and (daytime(9,30) <= now.time().replace(tzinfo=None) <= daytime(11,30)
+                or daytime(13,0) <= now.time().replace(tzinfo=None) <= daytime(15,0))
+            if intraday and not -60 <= (now-observed).total_seconds() <= 180:
+                continue
+            if quote.change_pct is None or quote.amount is None:
+                continue
+            result.append({'code':symbol.prefixed_code,'trade':quote.price,
+                           'change_pct':quote.change_pct,'amount':quote.amount,
+                           'name':quote.name,'open':quote.open,'high':quote.high,'low':quote.low,
+                           'observed_at':quote.observed_at})
+        return result
+
+    def fetch_batch(self, symbols, business_date):
+        if len(symbols) > 80:
+            raise ValueError('single Tencent quote batch supports up to 80 symbols')
+        with self._client() as client:
+            return self._batch(client, symbols, business_date, self.now())
+
     def fetch(self,business_date:date):
         with self._fetch_lock:
             now = self.now()
@@ -118,41 +158,8 @@ class TencentMarketSnapshotService:
                     universe_warning = '官方盘后证券列表暂缺，使用巨潮登记目录；上市状态覆盖待补充'
                 batches = [symbols[index:index+80] for index in range(0,len(symbols),80)]
                 rows,errors = [],[]
-                def batch(values):
-                    with self._pace_lock:
-                        wait = 0.15-(time.monotonic()-self._last_started)
-                        if wait > 0:
-                            time.sleep(wait)
-                        self._last_started = time.monotonic()
-                    response = client.get('https://qt.gtimg.cn/q='+','.join(symbol.prefixed_code for symbol in values))
-                    response.raise_for_status()
-                    raw = response.content.decode('gb18030')
-                    lines = {match.group(1):match.group(0) for match in re.finditer(r'v_([a-z]{2}\d{6})="[^"\n]*";',raw)}
-                    result = []
-                    for symbol in values:
-                        line = lines.get(symbol.prefixed_code)
-                        if not line:
-                            continue
-                        try:
-                            quote = TencentQuoteProvider.parse(line,symbol)
-                        except ProviderError:
-                            continue
-                        observed = quote.observed_at.astimezone(ZoneInfo('Asia/Shanghai'))
-                        if observed.date() != business_date:
-                            continue
-                        intraday = business_date == now.date() and (daytime(9,30) <= now.time().replace(tzinfo=None) <= daytime(11,30)
-                            or daytime(13,0) <= now.time().replace(tzinfo=None) <= daytime(15,0))
-                        if intraday and not -60 <= (now-observed).total_seconds() <= 180:
-                            continue
-                        if quote.change_pct is None or quote.amount is None:
-                            continue
-                        result.append({'code':symbol.prefixed_code,'trade':quote.price,
-                                       'change_pct':quote.change_pct,'amount':quote.amount,
-                                       'name':quote.name,'open':quote.open,'high':quote.high,'low':quote.low,
-                                       'observed_at':quote.observed_at})
-                    return result
                 with ThreadPoolExecutor(max_workers=4,thread_name_prefix='tencent-market') as pool:
-                    futures = [pool.submit(batch,values) for values in batches]
+                    futures = [pool.submit(self._batch,client,values,business_date,now) for values in batches]
                     try:
                         for future in as_completed(futures, timeout=35):
                             try:

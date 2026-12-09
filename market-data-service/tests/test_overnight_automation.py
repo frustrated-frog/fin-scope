@@ -397,3 +397,43 @@ def test_freezes_factor_comparison_with_the_job_even_if_pool_is_published_later(
         'as_of_date': '2026-09-18', 'retrieved_at': '2026-09-18T16:00', 'candidates': []}))
     published = next(row for row in auto.status(summary=True)['jobs'] if row['key'] == job['key'])
     assert published['quantFactors'] == job['quantFactors']
+
+
+def test_equal_budget_pool_expansion_runs_new_symbol_and_compares_target_specific_ranks(flow, tmp_path):
+    from finscope_market_data.overnight.source_comparison import compose
+
+    auto, now, calls, _ = flow
+    auto.factor_directory = tmp_path
+    baseline = [{'instrumentCode': f'60000{i}.SH', 'instrumentName': str(i)} for i in range(1, 5)]
+    extra = {'instrumentCode': '600009.SH', 'instrumentName': '池外扫描遗漏股', 'quoteAt': '2026-09-21T14:20',
+             'broadEligible': True}
+    scan = {'candidates': baseline}
+    scan['sourceCohorts'] = compose(scan, {'600009': {'poolDay': '2026-09-18'}}, [extra])
+    auto.scanner.scan = lambda *_: scan
+    def generate(req, **kwargs):
+        calls.append((req.instrument_code, req.cost_bps, kwargs['cohort']))
+        v = int(req.instrument_code[5]) / 100
+        return {'id': req.instrument_code, 'status': 'WATCH', 'evidenceKind': 'FORWARD', 'warnings': [],
+                'targets': [{'target': t, 'joint': {'status': 'AVAILABLE', 'expectedNetReturn': r}}
+                            for t, r in [('OPEN', v), ('CLOSE', -v)]]}
+    auto.service.generate = generate
+    auto.tick()
+    now[0] = now[0].replace(minute=30)
+    auto.tick()
+    job = next(j for j in auto.status(summary=True)['jobs'] if j['phase'] == 'PREDICT')
+    study = job['sourceStudy']
+    assert len(study['base']) == len(study['expanded']) == 4
+    assert len(calls) == 5 and calls[-1] == ('600009.SH', calls[0][1], 'QUANT_POOL')
+    assert study['targets']['OPEN']['expanded'][0]['code'] == '600009.SH'
+    assert study['targets']['CLOSE']['expanded'][0]['code'] == '600001.SH'
+    assert study['targets']['OPEN']['settled'] is None
+    assert len(job['results']) == 4
+
+
+def test_legacy_replay_never_fills_missing_prediction_or_outcome():
+    from finscope_market_data.overnight.source_comparison import comparison
+    cohorts = {'base': ['A'], 'expanded': ['B'], 'extra': [{'instrumentCode': 'B'}]}
+    study = comparison(cohorts, [{'instrumentCode': 'A'}], [{'instrumentCode': 'A', 'evidenceKind': 'FORWARD',
+        'projections': {'CLOSE': {'JOINT': -.012}}}], 'REPLAY', None)
+    assert study['targets']['CLOSE']['base'][0]['expected'] == -.012
+    assert not study['targets']['CLOSE']['expanded'] and study['targets']['CLOSE']['settled'] is None

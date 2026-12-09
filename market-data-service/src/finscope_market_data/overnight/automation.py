@@ -3,6 +3,7 @@ import hashlib
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from threading import Lock
 from time import monotonic
 from datetime import datetime, timedelta
@@ -12,6 +13,8 @@ from finscope_market_data.overnight.automation_models import AutomationContext
 from finscope_market_data.overnight.automation_store import AutomationStore
 from finscope_market_data.overnight.quant_factors import factor_context, rank_window, visible_window
 from finscope_market_data.overnight.quant_factor_evaluation import evaluate_windows
+from finscope_market_data.overnight.horizon_forecasts import projections
+from finscope_market_data.overnight.source_comparison import comparison, compose, enrich_archived, nominations, on_time, source_history
 from finscope_market_data.overnight.models import OvernightRequest
 from finscope_market_data.overnight.history_backfill import DESIRED_DAYS
 
@@ -81,6 +84,7 @@ class OvernightAutomation:
                 comparison = visible_window(self.factor_directory, job)
                 if comparison is not None:
                     job['quantFactors'] = comparison
+                self._source_view(job, jobs)
         if not summary:
             state['joint'] = self.service.joint.status(now) if getattr(self.service, 'joint', None) is not None else None
             state['history'] = {'archive': self.service.store.archive_summary(), 'desiredDays': DESIRED_DAYS,
@@ -90,9 +94,44 @@ class OvernightAutomation:
                 with self._evaluation_lock:
                     if self._evaluation is None or monotonic() - self._evaluated_at >= 60:
                         self._evaluation = evaluate_windows(self.factor_directory, self.service.store, now)
+                        self._evaluation['sourceHistory'] = source_history(self.service.store, now)
                         self._evaluated_at = monotonic()
                     state['history']['quantFactorComparison'] = self._evaluation
         return state
+
+    @lru_cache(maxsize=128)
+    def _archived_daily(self, code, mode, decision):
+        request = OvernightRequest.model_construct(instrument_code=code, mode=mode, signal_date=decision.date())
+        values, _ = self.service.daily_inputs.load(request, decision)
+        return {**values, 'origin': 'REPLAY'}
+
+    def _source_view(self, job, jobs):
+        if job.get('phase') != 'PREDICT' or not job.get('results'):
+            return
+        decision = datetime.fromisoformat(f"{job['signalDate']}T{job['cutoff']}")
+        holding = job['mode'] == 'AFTER_CLOSE_HOLDING'
+        if not holding and not on_time(job, decision):
+            return
+        results = job['results']
+        with self.service.store.connect() as db:
+            enrich_archived(db, results)
+            if not holding:
+                cohorts = job.get('sourceCohorts')
+                origin = 'FORWARD' if cohorts is not None else 'REPLAY'
+                if cohorts is None:
+                    scan = next((j for j in jobs if j['key'] == f"{job['signalDate']}|SCAN|{job['cutoff']}"), {})
+                    cohorts = compose(job, nominations(self.factor_directory, decision), scan.get('observations', []))
+                job['sourceStudy'] = comparison(cohorts, job.get('candidates', []),
+                    results + job.get('extraResults', []), origin, db)
+        if holding:
+            decision = datetime.fromisoformat(job['startedAt'])
+        if getattr(self.service, 'daily_inputs', None):
+            for row in results:
+                if row.get('reportId') and not row.get('dailyInputs'):
+                    try:
+                        row['dailyInputs'] = self._archived_daily(row['instrumentCode'], job['mode'], decision)
+                    except Exception:
+                        logger.exception('Could not reconstruct daily inputs for %s', row['instrumentCode'])
 
     def tick(self, queued_at=None):
         if not self._tick_lock.acquire(blocking=False):
@@ -174,7 +213,7 @@ class OvernightAutomation:
                 warm_key = f'{day}|PREWARM|{cutoff}|{now:%H:%M}'
                 warm = self.store.claim(warm_key, now, {**metadata, 'phase': 'PREWARM'})
                 if warm:
-                    results = self.service.prewarm([row['instrumentCode'] for row in scan['candidates']])
+                    results = self.service.prewarm([row['instrumentCode'] for row in scan['candidates'] + scan.get('sourceCohorts', {}).get('extra', [])])
                     self.store.finish(warm, self.clock(), status='COMPLETED', results=results)
             return
         job = self.store.claim(key, now, metadata)
@@ -187,13 +226,19 @@ class OvernightAutomation:
             return
         requests = [OvernightRequest(instrument_code=row['instrumentCode'], signal_date=day,
             mode='TAIL_ENTRY', cutoff=cutoff, cost_bps=context['tailCostBps']) for row in scan['candidates']]
+        extra = (scan.get('sourceCohorts') or {}).get('extra', [])
         with ThreadPoolExecutor(max_workers=3) as pool:
             results = list(pool.map(self._generate, requests))
+            extra_results = list(pool.map(lambda row: self._generate(OvernightRequest(
+                instrument_code=row['instrumentCode'], signal_date=day, mode='TAIL_ENTRY', cutoff=cutoff,
+                cost_bps=context['tailCostBps']), cohort='QUANT_POOL'), extra))
         summary = prediction_summary(results)
         if self.factor_directory is not None:
             factors = factor_context(self.factor_directory, cutoff_at, [r.instrument_code for r in requests])
             comparison = rank_window(factors, scan['candidates'], results, 'FORWARD')
             summary['quantFactors'] = comparison
+        if 'sourceCohorts' in scan:
+            summary.update(sourceCohorts=scan['sourceCohorts'], extraResults=extra_results)
         finished = self.clock()
         if 'quantFactors' in summary and finished >= cutoff_at + timedelta(minutes=5):
             summary['quantFactors']['origin'] = 'LATE'
@@ -201,14 +246,14 @@ class OvernightAutomation:
                           snapshotAt=scan['snapshotAt'], ranking=rank_candidates(results),
                           displayLimit=context['candidateLimit'])
 
-    def _generate(self, request):
+    def _generate(self, request, cohort='AUTOMATIC'):
         cutoff = datetime.fromisoformat(f'{request.signal_date}T{request.cutoff}')
         if request.mode == 'TAIL_ENTRY' and self.clock() >= cutoff + timedelta(minutes=5):
             return {'instrumentCode': request.instrument_code, 'status': 'MISSED', 'reason': '队列等待超过尾盘窗口'}
         try:
             # The independent settlement loop rotates old outcomes; do not rescan
             # every archive for every stock in the time-critical acquisition batch.
-            report = self.service.generate(request, freeze_all=True, settle_cached=False, cohort='AUTOMATIC')
+            report = self.service.generate(request, freeze_all=True, settle_cached=False, cohort=cohort)
             primary = next((target.get('joint') for target in report.get('targets', []) if target['target'] == '10:00'), None)
             direction = report.get('closeDirection') or {}
             return {'instrumentCode': request.instrument_code, 'status': report['status'],
@@ -217,6 +262,7 @@ class OvernightAutomation:
                 'direction': {key: direction[key] for key in (
                     'protocol', 'target', 'status', 'reason', 'selectedModel', 'upProbability',
                     'assessmentStatus', 'validated', 'referenceAt', 'referencePrice') if key in direction},
+                'projections': projections(report), 'dailyInputs': (report.get('jointResearch') or {}).get('dailyInputs'),
                 'acquisition': report.get('acquisition')}
         except Exception as error:
             return {'instrumentCode': request.instrument_code, 'status': 'FAILED',

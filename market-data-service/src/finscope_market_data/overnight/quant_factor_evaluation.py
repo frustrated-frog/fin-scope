@@ -37,7 +37,7 @@ def evaluate_windows(directory, store, through):
     return {'version': VERSION, 'start': str(start), 'end': str(through.date()), 'groups': metrics}
 
 
-def paired_returns(db, rows):
+def paired_returns(db, rows, *, targets=('10:00', 'CLOSE')):
     base = {r['reportId'] for r in rows if r['baseRank'] in (1, 2, 3)}
     quant = {r['reportId'] for r in rows if r['quantRank'] in (1, 2, 3)}
     ids = sorted((base | quant) - {None})
@@ -53,7 +53,7 @@ def paired_returns(db, rows):
     returns = {key: {t['target']: number(t.get('actualNetReturn')) for t in json.loads(raw)['targets']}
                for key, _, raw in outcomes if raw}
     measured = {}
-    for target in ('10:00', 'CLOSE'):
+    for target in targets:
         if all(returns.get(key, {}).get(target) is not None for key in ids):
             measured[target] = {'base': fmean(returns[k][target] for k in base),
                                 'quant': fmean(returns[k][target] for k in quant), 'changed': base != quant}
