@@ -62,9 +62,6 @@ export function AgentConversation({ endpoint, context }: AgentConversationProps)
   const abortRef = useRef<AbortController | null>(null);
   const questionRef = useRef<HTMLTextAreaElement>(null);
   const conversationRef = useRef<HTMLDivElement>(null);
-  const { label = 'Agent', hint } = context.navigation ?? {};
-  const contextLabel = hint ? `${label} · ${hint}` : label;
-
   useEffect(() => () => { abortRef.current?.abort(); }, []);
 
   // 离开页面只停止轮询; 服务端继续持有请求, 再进入时从历史恢复并接着查看进度。
@@ -242,16 +239,22 @@ export function AgentConversation({ endpoint, context }: AgentConversationProps)
 
   return (
     <section
-      className="agent-conversation agent-conversation--workspace"
+      className="agent-conversation"
       aria-label="FinScope Agent 对话"
     >
       <header className="agent-conversation-status">
-        <div className="agent-context-identity">
-          <span className={`agent-status-dot is-${connectionState}`} aria-hidden="true" />
-          <span className="agent-context-copy">
-            <small>EVIDENCE NAVIGATOR</small>
-            <strong>{contextLabel}</strong>
-          </span>
+        <div className="agent-session-controls">
+          <label>历史对话 <select aria-label="历史对话" disabled={busy || restoring} value={sessionId ?? ''}
+            onChange={(event) => { const id = event.target.value || null; selectAgentSession(endpoint, id); setSessionId(id); }}>
+            <option value="">新对话</option>
+            {sessionId && !sessions.some((item) => item.session_id === sessionId) && <option value={sessionId}>当前对话</option>}
+            {sessions.map((item) => <option key={item.session_id} value={item.session_id}>{item.title}</option>)}
+          </select></label>
+          <button type="button" disabled={busy || restoring} onClick={() => {
+            selectAgentSession(endpoint, null); setSessionId(null); setMessages([]); setActiveClarificationId(null); setDraft('');
+          }}>新建对话</button>
+          {!busy && <button type="button" disabled={restoring} onClick={() => setHistoryRevision((value) => value + 1)}>重新连接</button>}
+          {busy && <button type="button" onClick={() => void stopRequest()}>停止运行</button>}
         </div>
         <div className="agent-status-cluster">
           <span className="agent-readonly-badge">
@@ -265,21 +268,9 @@ export function AgentConversation({ endpoint, context }: AgentConversationProps)
         </div>
       </header>
 
-      <div className="agent-session-controls">
-        <label>历史对话 <select aria-label="历史对话" disabled={busy || restoring} value={sessionId ?? ''}
-          onChange={(event) => { const id = event.target.value || null; selectAgentSession(endpoint, id); setSessionId(id); }}>
-          <option value="">新对话</option>
-          {sessionId && !sessions.some((item) => item.session_id === sessionId) && <option value={sessionId}>当前对话</option>}
-          {sessions.map((item) => <option key={item.session_id} value={item.session_id}>{item.title}</option>)}
-        </select></label>
-        <button type="button" disabled={busy || restoring} onClick={() => {
-          selectAgentSession(endpoint, null); setSessionId(null); setMessages([]); setActiveClarificationId(null); setDraft('');
-        }}>新建对话</button>
-        {!busy && <button type="button" disabled={restoring} onClick={() => setHistoryRevision((value) => value + 1)}>重新连接</button>}
-        {busy && <button type="button" onClick={() => void stopRequest()}>停止运行</button>}
-      </div>
-      {restoring && <p role="status">正在恢复对话…</p>}
-      {before && <button type="button" disabled={restoring || busy} onClick={() => void loadEarlier()}>加载更早的消息</button>}
+      {restoring && <p className="agent-history-control" role="status">正在恢复对话…</p>}
+      {before && <button className="agent-history-control" type="button" disabled={restoring || busy}
+        onClick={() => void loadEarlier()}>加载更早的消息</button>}
       <div
         className="agent-conversation-log"
         ref={conversationRef}
@@ -299,7 +290,6 @@ export function AgentConversation({ endpoint, context }: AgentConversationProps)
                 <i className="agent-evidence-node agent-evidence-node--three" />
               </div>
               <div className="agent-empty-copy">
-                <span>FIN//SCOPE EVIDENCE ORBIT</span>
                 <h3>从问题出发，沿证据抵达结论。</h3>
                 <p>按需检索 FinScope 中的研究材料，串联事实、变化与判断，并在回答中保留证据边界。</p>
                 <div className="agent-evidence-scope" aria-label="可检索范围">
