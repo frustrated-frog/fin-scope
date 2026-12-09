@@ -1,4 +1,4 @@
-import type { OvernightQuantEvaluation, OvernightQuantFactors, OvernightStockFactors } from './overnightTypes';
+import type { DailyInputs, OvernightAutomationJob, OvernightQuantEvaluation, OvernightQuantFactors, OvernightStockFactors } from './overnightTypes';
 
 const originNames = { FORWARD: '当时冻结', REPLAY: '历史回放', LATE: '窗口结束后完成' };
 const pct = (value?: number | null) => value == null ? '—' : `${(100 * value).toFixed(1)}%`;
@@ -6,19 +6,47 @@ const signed = (value: number | null, unit: string) => value == null ? '—'
   : `${value > 0 ? '+' : ''}${(value * 100).toFixed(unit ? 2 : 3)}${unit}`;
 const ratio = (value?: number | null) => value == null ? '—' : `${value.toFixed(2)}×`;
 
-export function OvernightFactorRanking({ data, onSelect }: { data: OvernightQuantFactors; onSelect: (code: string) => void }) {
+const factorFields = ['relative_momentum_20', 'volatility_20', 'amount_ratio_20'] as const;
+
+function factorReadings(row: NonNullable<OvernightQuantFactors['rows']>[number], daily: DailyInputs | undefined, day: string | null) {
+  const pool = row.factors?.values;
+  const hasDaily = daily?.status === 'AVAILABLE' && !!daily.day && (!day || daily.day === day);
+  const individual = hasDaily ? daily.values : undefined;
+  const value = (field: typeof factorFields[number]) => pool?.[field] ?? individual?.[field];
+  const supplemented = factorFields.some(field => pool?.[field] == null && individual?.[field] != null);
+  const complete = factorFields.every(field => value(field) != null);
+  let source = '研究池快照';
+  if (supplemented) {
+    source = daily?.origin === 'REPLAY' ? '个股日线回放' : '个股日线';
+    if (pool && factorFields.some(field => pool[field] != null)) {
+      source = `研究池＋${source}`;
+    }
+  } else if (!pool) {
+    source = daily?.status === 'MISSING_DAILY_INPUT' ? '完整日线不足'
+      : daily?.status === 'DAILY_SOURCE_UNAVAILABLE' ? '日线来源暂不可用'
+      : daily?.day && day && daily.day !== day ? '日线日期与窗口不符' : '本窗口缺少因子读数';
+  }
+  const weighted = row.factorScore != null;
+  return { row, complete, source, basisDay: day ?? daily?.day, weighted,
+    momentum: value('relative_momentum_20'), volatility: value('volatility_20'), amountRatio: value('amount_ratio_20') };
+}
+
+export function OvernightFactorRanking({ data, results, onSelect }: {
+  data: OvernightQuantFactors; results: OvernightAutomationJob['results']; onSelect: (code: string) => void;
+}) {
+  const individual = new Map(results?.map(r => [r.instrumentCode, r.dailyInputs]));
+  const rows = (data.rows ?? []).map(row => factorReadings(row, individual.get(row.code), data.poolDay ?? data.expectedPoolDay));
   return <section className="overnight-factor-panel" aria-label="量化因子排序">
     <header><b>{originNames[data.origin]}</b><span>{data.poolDay ? `研究池 ${data.poolDay} · ${data.poolSize} 只 · 发布于 ${data.availableAt?.slice(0, 16).replace('T', ' ')}`
       : '决策前缺少上一交易日研究池'}</span></header>
-    <p>候选 {data.rows?.length ?? 0} 只，研究池覆盖 {data.matchedCount} 只，{data.scoredCount} 只参与因子加权。
-      排序分中，原预测概率的候选内百分位占 70%，研究池内动量、低波动和成交额比的平均百分位占 30%。缺因子沿用原分，缺模型概率留空。</p>
+    <p>三项因子齐全 {rows.filter(r => r.complete).length} / {rows.length} 只，参与加权 {rows.filter(r => r.weighted).length} 只。
+      参与加权的股票按原预测概率排名占 70%、研究池因子排名占 30% 计分。其余有预测的股票沿用原分，个股日线用于补充展示。</p>
     <table><thead><tr><th>股票</th><th>原名次 → 新名次</th><th>上涨概率</th><th>排序分 / 100</th><th>20 日动量</th><th>20 日日波动</th><th>成交额比</th></tr></thead>
-      <tbody>{data.rows?.map(row => <tr key={row.code}><th scope="row"><button type="button" onClick={() => onSelect(row.code)}>{row.name}</button>
-        <small>{row.code} · {row.factors ? row.factorScore != null ? '已加权' : '因子或预测不全' : '未覆盖'}</small></th>
+      <tbody>{rows.map(({ row, source, basisDay, weighted, momentum, volatility, amountRatio }) => <tr key={row.code}><th scope="row"><button type="button" onClick={() => onSelect(row.code)}>{row.name}</button>
+        <small title={basisDay ? `因子日期 ${basisDay}` : undefined}>{row.code} · {source} · {weighted ? '已加权' : row.baseRank != null ? '沿用原分' : '缺少可排名预测'}</small></th>
         <td>{row.baseRank != null ? `${row.baseRank} → ${row.quantRank}` : '—'}</td><td>{pct(row.probability)}</td>
         <td>{row.score == null ? '—' : (row.score * 100).toFixed(1)}</td>
-        <td>{pct(row.factors?.values.relative_momentum_20)}</td><td>{pct(row.factors?.values.volatility_20)}</td>
-        <td>{ratio(row.factors?.values.amount_ratio_20)}</td></tr>)}</tbody></table>
+        <td>{pct(momentum)}</td><td>{pct(volatility)}</td><td>{ratio(amountRatio)}</td></tr>)}</tbody></table>
   </section>;
 }
 

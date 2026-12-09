@@ -147,10 +147,9 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
       {sourceJob && <button type="button" aria-pressed={showHorizons} onClick={() => setRankingView('horizon')}>分时收益排序</button>}
       <button type="button" title="按次日收盘上涨概率排序" aria-pressed={!showFactors && !showHorizons} onClick={() => setRankingView('direction')}>原预测排序</button>
       {factorJob && <button type="button" aria-pressed={showFactors} onClick={() => setRankingView('factor')}>量化因子对照</button>}
-      {showFactors && <span>研究池覆盖 {factorJob?.quantFactors?.matchedCount} / {factorJob?.candidates?.length ?? 0} 只</span>}
     </div>}
     {showHorizons && sourceJob ? <HorizonRanking key={sourceJob.key} job={sourceJob}
-      onSelect={code => setSelected(`${sourceJob.key}-${code}`)} /> : showFactors && factorJob?.quantFactors ? <OvernightFactorRanking data={factorJob.quantFactors}
+      onSelect={code => setSelected(`${sourceJob.key}-${code}`)} /> : showFactors && factorJob?.quantFactors ? <OvernightFactorRanking data={factorJob.quantFactors} results={factorJob.results}
       onSelect={code => setSelected(`${factorJob.key}-${code}`)} /> : <>
     {mode === 'TAIL_ENTRY' && results.length > 0 && <p className="overnight-auto-detail-note">已研究 {results.length} 只，按次日上涨概率排列；历史比例和证据不足项列后。排序不代表已验证有效。</p>}
     <div className="overnight-candidate-list">{visibleResults.map(({ job, result, direction }) => {

@@ -195,6 +195,8 @@ test('switches to quant reranking without changing the forecast and opens the or
   vi.stubGlobal('fetch', vi.fn(async () => apiResponse({ ...state, jobs: [{ ...state.jobs[0],
     candidates: rows.map(r => ({ instrumentCode: r.code, instrumentName: r.name })),
     results: rows.map(r => ({ instrumentCode: r.code, status: 'WATCH', evidenceKind: 'FORWARD',
+      dailyInputs: { status: 'AVAILABLE', origin: 'REPLAY', day: '2026-09-18',
+        values: { relative_momentum_20: -.1497, volatility_20: .0528, amount_ratio_20: .5482 } },
       direction: { target: 'NEXT_SESSION_CLOSE_VS_DECISION_PRICE', selectedModel: 'TREE', upProbability: r.probability } })),
     quantFactors: { origin: 'REPLAY', poolSize: 80, poolDay: '2026-09-18', availableAt: '2026-09-18T15:48',
       matchedCount: 1, scoredCount: 1, rows: [...rows].reverse() } }] })));
@@ -204,7 +206,11 @@ test('switches to quant reranking without changing the forecast and opens the or
   expect(table.rows[1]).toHaveTextContent('股票乙');
   expect(table.rows[1]).toHaveTextContent('2 → 1');
   expect(table.rows[1]).toHaveTextContent('61.0%');
-  expect(table.rows[1]).toHaveTextContent('未覆盖');
+  expect(screen.getByText(/三项因子齐全 2 \/ 2 只，参与加权 1 只/)).toBeVisible();
+  expect(table.rows[1]).toHaveTextContent('个股日线回放 · 沿用原分');
+  expect(Array.from(table.rows[1].cells).slice(-3).map(cell => cell.textContent)).toEqual(['-15.0%', '5.3%', '0.55×']);
+  expect(table.rows[2]).toHaveTextContent('研究池快照 · 已加权');
+  expect(Array.from(table.rows[2].cells).slice(-3).map(cell => cell.textContent)).toEqual(['-10.0%', '8.0%', '0.70×']);
   await userEvent.click(screen.getByRole('button', { name: '股票乙' }));
   expect(screen.getByRole('dialog', { name: /股票乙/ })).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '关闭详情' }));
@@ -227,4 +233,24 @@ test('changes the rank with the exit horizon and identifies historic pool-only n
   await userEvent.click(screen.getByRole('button', { name: /原扫描＋量化池/ }));
   expect(screen.getByText('补入股')).toBeVisible();
   expect(screen.getByText(/当时没有冻结分时预测/)).toBeVisible();
+});
+
+test('supplements only missing pool fields from the same day and explains unavailable readings', async () => {
+  const codes = ['600001.SH', '600002.SH', '600003.SH'];
+  const values = { relative_momentum_20: 0, volatility_20: .02, amount_ratio_20: 1 };
+  const quantFactors = { origin: 'FORWARD', poolDay: '2026-09-18', rows: codes.map((code, i) => ({
+    code, name: code, baseRank: null, quantRank: null, score: null, probability: null, factorScore: null,
+    factors: i === 0 ? { values: { ...values, relative_momentum_20: .05, volatility_20: null } } : null,
+  })) };
+  const results = codes.map((code, i) => ({ instrumentCode: code, status: 'WATCH', dailyInputs: i === 2
+    ? { status: 'MISSING_DAILY_INPUT' } : { status: 'AVAILABLE', day: i === 0 ? '2026-09-18' : '2026-09-21', values } }));
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse({ ...state, jobs: [{ ...state.jobs[0], results, quantFactors }] })));
+  render(<OvernightAutomationPanel mode="TAIL_ENTRY" records={[]} renderReport={() => null} />);
+  await userEvent.click(await screen.findByRole('button', { name: '量化因子对照' }));
+  const table = screen.getByRole<HTMLTableElement>('table');
+  expect(table.rows[1]).toHaveTextContent('研究池＋个股日线');
+  expect(Array.from(table.rows[1].cells).slice(-3).map(cell => cell.textContent)).toEqual(['5.0%', '2.0%', '1.00×']);
+  expect(table.rows[2]).toHaveTextContent('日线日期与窗口不符');
+  expect(table.rows[3]).toHaveTextContent('完整日线不足');
+  expect(screen.getByText(/三项因子齐全 1 \/ 3 只，参与加权 0 只/)).toBeVisible();
 });
