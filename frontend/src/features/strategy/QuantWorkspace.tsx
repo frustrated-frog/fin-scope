@@ -339,7 +339,8 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
   const primary = inLibrary ? 'catalog' : inLab ? 'experiments' : pane;
   const section = sections.find(item => item.pane === primary || item.children.some(([id]) => id === pane));
   const gridBases=paperCatalog.rows.filter(v=>v.spec.rule.kind==='python' && v.spec.rule.recipe && v.spec.rule.executionVersion===2);
-  const fallbackVersion = initialAnalysis === '收益归因' ? paperCatalog.rows.find(v=>v.comparisonId) ?? paperCatalog.rows[0] : gridBases[0];
+  const historyVersions = paperCatalog.rows.filter(v => v.hasBacktest !== false);
+  const fallbackVersion = initialAnalysis === '收益归因' ? historyVersions.find(v=>v.comparisonId) ?? historyVersions[0] : gridBases.find(v => v.hasBacktest !== false);
   const researchId = paperId ?? (!paperSeed && !comparison ? fallbackVersion?.id : undefined);
   const accounts = paperCatalog.rows.filter(v => v.started && (v.lifecycle !== 'ARCHIVED' || v.id === paperId));
   const requestedDaily = pane === 'paper' && deskRecord?.startsWith('daily-');
@@ -588,8 +589,8 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     {pane === 'intraday' && !paperSeed && !comparison && <nav className="att-nav" aria-label="策略研究终端">
       <button onClick={()=>setPane('experiments')}>← 实验室</button><label>研究版本 <select aria-label="研究版本" value={researchId??''}
         onChange={e=>showPaperVersion(Number(e.target.value),initialAnalysis)}>
-        {!paperCatalog.rows.some(v=>v.id===researchId) && <option value={researchId??''} disabled>选择实验</option>}
-        {paperCatalog.rows.map(v=><option key={v.id} value={v.id}>#{v.id} · {v.spec.rule.name}</option>)}</select></label></nav>}
+        {!historyVersions.some(v=>v.id===researchId) && <option value={researchId??''} disabled>选择实验</option>}
+        {historyVersions.map(v=><option key={v.id} value={v.id}>#{v.id} · {v.spec.rule.name}</option>)}</select></label></nav>}
     {pane === 'paper' && <div className="desk-study"><div className="ds-controls"><button type="button" onClick={()=>{
       const url = new URL(window.location.href);
       url.searchParams.set('pfView','manage');
