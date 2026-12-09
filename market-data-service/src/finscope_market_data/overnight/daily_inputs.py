@@ -77,8 +77,10 @@ def make_frame(key, day, basis, prices):
         return None
     feature = HistoricalFeatures([key], sorted(prices), {key: prices}, None, price_basis=basis)
 
-    @lru_cache(maxsize=240)
+    @lru_cache(maxsize=None)
     def vector(day_key):
+        if day_key not in feature.dates:
+            return None
         values = feature.technical(day_key, [key]).iloc[0][list(FIELDS)].to_numpy(dtype=float)
         return values if np.isfinite(values).all() else None
 

@@ -8,8 +8,6 @@ from zoneinfo import ZoneInfo
 
 from finscope_market_data.providers.http import ProviderHttpClient
 from finscope_market_data.providers.base import ProviderError
-
-
 from finscope_market_data.models import StockSymbol
 from finscope_market_data.overnight.source_comparison import compose, nominations
 

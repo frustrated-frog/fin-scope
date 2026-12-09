@@ -1,6 +1,7 @@
 """Two equal-size lists share one frozen forecast per security and exit."""
 from datetime import datetime, timedelta
 import json
+import logging
 
 from finscope_market_data.discovery.daily_matrix import slices
 from finscope_market_data.forecast.trading_calendar import previous_session
@@ -10,9 +11,16 @@ from finscope_market_data.overnight.quant_factor_evaluation import paired_return
 from finscope_market_data.paper.classic_components import percentiles
 
 
+logger = logging.getLogger(__name__)
+
+
 def nominations(directory, decision):
     previous = previous_session(decision.date())
-    sample = next(slices(directory, str(previous), str(previous), decision), None) if directory and previous else None
+    try:
+        sample = next(slices(directory, str(previous), str(previous), decision), None) if directory and previous else None
+    except (OSError, ValueError, KeyError, TypeError):
+        logger.exception('Could not read the published candidate universe')
+        return {}
     if not sample:
         return {}
     members = {r['code']: r['values'] for r in sample['rows'] if r['code'].startswith(('60', '00', '30'))
@@ -95,10 +103,10 @@ def enrich_archived(db, results):
             row['projections'] = data[row['reportId']]
 
 
-def on_time(job, decision):
+def on_time(job, decision, timestamp='finishedAt'):
     return (job.get('key') == f"{job['signalDate']}|TAIL|{job['cutoff']}" and job.get('snapshotAt')
-            and job.get('finishedAt') and datetime.fromisoformat(job['snapshotAt']) < decision
-            and decision <= datetime.fromisoformat(job['finishedAt']) < decision + timedelta(minutes=5))
+            and job.get(timestamp) and datetime.fromisoformat(job['snapshotAt']) < decision
+            and decision <= datetime.fromisoformat(job[timestamp]) < decision + timedelta(minutes=5))
 
 
 def source_history(store, now):

@@ -50,3 +50,15 @@ def test_load_daily_bar_pairs_returns_target_and_previous_trading_bar(tmp_path) 
     assert pairs[0][0].trade_date == "2026-08-20"
     assert pairs[0][1].trade_date == "2026-08-21"
     assert sum(pair[1].amount or 0 for pair in pairs) == 400.0
+
+
+def test_as_of_research_excludes_later_revisions_even_when_bar_date_is_earlier(tmp_path):
+    store = SnapshotStore(tmp_path / 'snapshots.db')
+    symbol = StockSymbol(market='SH', code='600001')
+    store.save(DataEnvelope[list[DailyBar]](capability=DataCapability.DAILY_BARS, symbol=symbol,
+        quality_status=QualityStatus.FRESH_FALLBACK, source_code='TEST', source_family='TEST',
+        retrieved_at=datetime.fromisoformat('2026-12-09T07:00:00+00:00'),
+        data=[_bar(symbol, '2026-12-08', 10, 100)]))
+    keys = {symbol.cache_key}
+    assert not store.research_prices(keys, '2026-12-01', '2026-12-08', as_of=datetime(2026, 12, 9, 14, 45))
+    assert store.research_prices(keys, '2026-12-01', '2026-12-08', as_of=datetime(2026, 12, 9, 15, 10))

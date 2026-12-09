@@ -110,7 +110,7 @@ class OvernightAutomation:
             return
         decision = datetime.fromisoformat(f"{job['signalDate']}T{job['cutoff']}")
         holding = job['mode'] == 'AFTER_CLOSE_HOLDING'
-        if not holding and not on_time(job, decision):
+        if not holding and not on_time(job, decision, 'baseCompletedAt' if job.get('baseCompletedAt') else 'finishedAt'):
             return
         results = job['results']
         with self.service.store.connect() as db:
@@ -118,6 +118,8 @@ class OvernightAutomation:
             if not holding:
                 cohorts = job.get('sourceCohorts')
                 origin = 'FORWARD' if cohorts is not None else 'REPLAY'
+                if cohorts is not None and not on_time(job, decision):
+                    origin = 'LATE'
                 if cohorts is None:
                     scan = next((j for j in jobs if j['key'] == f"{job['signalDate']}|SCAN|{job['cutoff']}"), {})
                     cohorts = compose(job, nominations(self.factor_directory, decision), scan.get('observations', []))
@@ -229,18 +231,20 @@ class OvernightAutomation:
         extra = (scan.get('sourceCohorts') or {}).get('extra', [])
         with ThreadPoolExecutor(max_workers=3) as pool:
             results = list(pool.map(self._generate, requests))
+            summary = prediction_summary(results)
+            if self.factor_directory is not None:
+                factors = factor_context(self.factor_directory, cutoff_at, [r.instrument_code for r in requests])
+                comparison = rank_window(factors, scan['candidates'], results, 'FORWARD')
+                summary['quantFactors'] = comparison
+            base_completed = self.clock()
+            summary['baseCompletedAt'] = base_completed.isoformat()
             extra_results = list(pool.map(lambda row: self._generate(OvernightRequest(
                 instrument_code=row['instrumentCode'], signal_date=day, mode='TAIL_ENTRY', cutoff=cutoff,
                 cost_bps=context['tailCostBps']), cohort='QUANT_POOL'), extra))
-        summary = prediction_summary(results)
-        if self.factor_directory is not None:
-            factors = factor_context(self.factor_directory, cutoff_at, [r.instrument_code for r in requests])
-            comparison = rank_window(factors, scan['candidates'], results, 'FORWARD')
-            summary['quantFactors'] = comparison
         if 'sourceCohorts' in scan:
             summary.update(sourceCohorts=scan['sourceCohorts'], extraResults=extra_results)
         finished = self.clock()
-        if 'quantFactors' in summary and finished >= cutoff_at + timedelta(minutes=5):
+        if 'quantFactors' in summary and base_completed >= cutoff_at + timedelta(minutes=5):
             summary['quantFactors']['origin'] = 'LATE'
         self.store.finish(job, finished, **summary, candidates=scan['candidates'], results=results,
                           snapshotAt=scan['snapshotAt'], ranking=rank_candidates(results),
