@@ -76,7 +76,7 @@ class FinScopeApiIntegrationTest {
     @Value("${finscope.data-root}")
     private String dataRoot;
 
-    @MockBean
+    @MockBean(name = "llmChatClient")
     private LlmChatClient llmChatClient;
 
     private HttpServer server;

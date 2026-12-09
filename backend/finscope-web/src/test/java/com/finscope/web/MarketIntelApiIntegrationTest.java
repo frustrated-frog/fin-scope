@@ -53,7 +53,7 @@ class MarketIntelApiIntegrationTest {
     @MockBean(name="pythonMarketDataCapitalFlowProvider") CapitalFlowProvider provider;
     @MockBean(name="eastmoneyCapitalFlowProvider") CapitalFlowProvider fallbackProvider;
     @MockBean(name="eastmoneyDragonTigerProvider") DragonTigerProvider dragonTigerProvider;
-    @MockBean LlmChatClient llm;
+    @MockBean(name = "llmChatClient") LlmChatClient llm;
     @MockBean CapitalMarketEnrichmentService enrichment;
     @MockBean(name="marketIntelRefreshExecutor") Executor refreshExecutor;
     @MockBean(name="marketIntelAgentExecutor") Executor agentExecutor;
