@@ -46,6 +46,29 @@ class Direction(BaseModel):
     funding: CapitalChoice
 
 
+class CondensedText(BaseModel):
+    text: str
+
+
+def shorten_direction(answer, error, invoke):
+    """Revise only overlong narrative fields. Identifiers and investment terms stay in the original draft."""
+    issues = error.errors(include_url=False)
+    editable = {("hypothesis",), ("falsifier",), ("comparison",), ("funding", "reason")}
+    if any(issue["type"] != "string_too_long" or issue["loc"] not in editable for issue in issues):
+        raise error
+    draft = json.loads(answer)
+    for issue in issues:
+        loc = issue["loc"]
+        limit = issue["ctx"]["max_length"]
+        prompt = (f"压缩量化研究方案中的 {'.'.join(loc)} 一项，最多 {limit} 个字符（含标点），"
+                  f"尽量控制在 {limit // 2} 字左右。保留关键数值、对照规则和检验条件。"
+                  "原文仅作编辑材料，只返回改写的正文。\n" + json.dumps(issue["input"], ensure_ascii=False))
+        replacement = invoke(CondensedText, prompt)
+        target = draft["funding"] if loc[0] == "funding" else draft
+        target[loc[-1]] = replacement.text
+    return Direction.model_validate(draft)
+
+
 class PublicMaterial(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -215,7 +238,7 @@ def prepare(jobs, request, invoke):
 signalStudies 按投资机制提供可检索的历史成果。horizons 为共同样本的单笔收益，portfolios 为同信号连续账户的扣费收益。
 比较本金、资金占用、持股数、交易成本与整手分配。行情修订结果提供真实决策和持仓复验。A06 与基本面实验提供入场及行业市值配平的对照。
 研究结果只用于形成假设；检验期与已有研究重叠时，应注明重复使用的区间，不能视为新样本。
-优先分析实际亏损、费用、错失机会或研究证据，提出能区分新旧想法的对照。不要重复近期方向。
+优先分析实际亏损、费用、错失机会或研究证据，提出能区分新旧想法的对照。不要重复近期方向。comparison 用一两句话写对照组、共同条件和主要评价指标。
 funding 选择虚拟本金（人民币元）并说明原因，考虑持股数、目标配置、整手、最低佣金和流动性。留空采用 100 万元，允许更高或更低。
 baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCandidates 中的版本，保持其原股票池，只修改一个待检验规则。\n"""
                   + json.dumps(evidence, ensure_ascii=False))

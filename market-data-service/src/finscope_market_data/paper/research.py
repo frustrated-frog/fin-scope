@@ -20,7 +20,7 @@ import uuid
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 
 from . import classic_study, daily_python, factor_library, forward_attribution, strategy_context, tail_experiment
@@ -142,8 +142,11 @@ def invoke(output_type, message, context=None, *, model=RESEARCH_MODEL, public_s
         schema = output_type.model_json_schema()
         schema["additionalProperties"] = False
         for field in schema["properties"].values():
-            field.pop("minLength", None)
-            field.pop("maxLength", None)
+            bounds = {key: field.pop(key) for key in ("minLength", "maxLength") if key in field}
+            if bounds:
+                # Keep the provider-compatible schema and expose the local validation limits to the author.
+                limits = ", ".join(f"{key}={value}" for key, value in bounds.items())
+                field["description"] = f"{field.get('description', '')} 字符数要求（含标点）：{limits}。".strip()
         (path / "schema.json").write_text(json.dumps(schema))
         env = {
             k: v
@@ -227,7 +230,13 @@ def invoke(output_type, message, context=None, *, model=RESEARCH_MODEL, public_s
             context["toolLog"] = audit.read_text().splitlines()[:32]
         if result.returncode or not (path / "answer").exists():
             raise RuntimeError("Codex CLI 未完成代码生成，请检查登录和连接")
-        return output_type.model_validate_json((path / "answer").read_text())
+        answer = (path / "answer").read_text()
+        try:
+            return output_type.model_validate_json(answer)
+        except ValidationError as exc:
+            if output_type is not daily_python.Direction:
+                raise
+            return daily_python.shorten_direction(answer, exc, invoke)
 
 
 def simulate(

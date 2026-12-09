@@ -156,3 +156,44 @@ def test_direction_freezes_model_selected_capital_before_research(tmp_path, monk
                    strategyCapital=True, capital=1_000_000)
     draft = daily_python.prepare(lab.jobs, request, invoke)
     assert draft["capital"] == draft["funding"]["amount"] == 1_350_000
+
+
+@pytest.mark.parametrize("case,expected_calls", [
+    ("boundary", 1), ("repair", 2), ("mixed_errors", 1), ("invalid_rewrite", 2),
+])
+def test_direction_text_limits_through_codex_transport(monkeypatch, case, expected_calls):
+    from pydantic import ValidationError
+    from finscope_market_data.paper import research
+
+    plan = dict(mechanism="行为偏差", sourceId="qlib", pool="COHORT", baseVersion=0,
+                hypothesis="同一股票池检验反转延续性", falsifier="费用后不优于等权组合则否定",
+                comparison="同" * (400 if case == "boundary" else 401),
+                funding={"capital": 123000, "reason": "整手所需本金"})
+    if case == "mixed_errors":
+        plan["pool"] = "INVALID"
+    calls = []
+
+    def run(args, *, cwd, input, **kwargs):
+        schema = json.loads((cwd / "schema.json").read_text())
+        calls.append(schema["title"])
+        if schema["title"] == "Direction":
+            field = schema["properties"]["comparison"]
+            assert "maxLength=400" in field["description"] and "minLength=8" in field["description"]
+            assert "maxLength" not in field
+            reply = plan
+        else:
+            assert schema["title"] == "CondensedText" and "400" in input and plan["comparison"] in input
+            assert plan["hypothesis"] not in input
+            reply = {"text": "短" if case == "invalid_rewrite" else "同池同本金比较扣费收益"}
+        (cwd / "answer").write_text(json.dumps(reply, ensure_ascii=False))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(research.shutil, "which", lambda _: "/test/codex")
+    monkeypatch.setattr(research.subprocess, "run", run)
+    if case in ("mixed_errors", "invalid_rewrite"):
+        with pytest.raises(ValidationError):
+            research.invoke(daily_python.Direction, "研究")
+    else:
+        result = research.invoke(daily_python.Direction, "研究").model_dump()
+        assert result == {**plan, "comparison": plan["comparison"] if case == "boundary" else "同池同本金比较扣费收益"}
+    assert len(calls) == expected_calls
