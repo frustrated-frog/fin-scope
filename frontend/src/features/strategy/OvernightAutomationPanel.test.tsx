@@ -184,3 +184,30 @@ test('an available full archive takes precedence over the compact job snapshot',
   expect(await screen.findByText('57.0%')).toBeVisible();
   expect(screen.queryByText('99.0%')).not.toBeInTheDocument();
 });
+
+test('switches to quant reranking without changing the forecast and opens the original stock report', async () => {
+  const codes = ['600001.SH', '600002.SH'];
+  const factors = { values: { relative_momentum_20: -.1, volatility_20: .08, amount_ratio_20: .7 },
+    percentiles: { relative_momentum_20: .15, volatility_20: .15, amount_ratio_20: .15 } };
+  const rows = codes.map((code, i) => ({ code, name: ['股票甲', '股票乙'][i],
+    probability: .61, baseRank: i + 1, quantRank: 2 - i, score: [.57, .75][i],
+    factorScore: i === 0 ? .15 : null, factors: i === 0 ? factors : null }));
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse({ ...state, jobs: [{ ...state.jobs[0],
+    candidates: rows.map(r => ({ instrumentCode: r.code, instrumentName: r.name })),
+    results: rows.map(r => ({ instrumentCode: r.code, status: 'WATCH', evidenceKind: 'FORWARD',
+      direction: { target: 'NEXT_SESSION_CLOSE_VS_DECISION_PRICE', selectedModel: 'TREE', upProbability: r.probability } })),
+    quantFactors: { origin: 'REPLAY', poolSize: 80, poolDay: '2026-09-18', availableAt: '2026-09-18T15:48',
+      matchedCount: 1, scoredCount: 1, rows: [...rows].reverse() } }] })));
+  render(<OvernightAutomationPanel mode="TAIL_ENTRY" records={[]} renderReport={() => null} />);
+  await userEvent.click(await screen.findByRole('button', { name: '量化因子对照' }));
+  const table = screen.getByRole<HTMLTableElement>('table');
+  expect(table.rows[1]).toHaveTextContent('股票乙');
+  expect(table.rows[1]).toHaveTextContent('2 → 1');
+  expect(table.rows[1]).toHaveTextContent('61.0%');
+  expect(table.rows[1]).toHaveTextContent('未覆盖');
+  await userEvent.click(screen.getByRole('button', { name: '股票乙' }));
+  expect(screen.getByRole('dialog', { name: /股票乙/ })).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '关闭详情' }));
+  await userEvent.click(screen.getByRole('button', { name: '原预测排序' }));
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+});

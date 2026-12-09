@@ -35,12 +35,29 @@ export interface OvernightPosition {
   instrumentCode: string; instrumentName: string; averageCost: number; quantity: number; openedOn?: string;
 }
 
+type FactorValues = Record<'relative_momentum_20' | 'volatility_20' | 'amount_ratio_20', number | null>;
+export interface OvernightStockFactors {
+  industry?: string | null; values: FactorValues; percentiles: FactorValues;
+}
+export interface OvernightQuantFactors {
+  version: string; origin: 'FORWARD' | 'REPLAY' | 'LATE'; poolDay: string | null; poolSize: number;
+  expectedPoolDay: string | null; availableAt: string | null; matchedCount?: number; eligibleCount?: number; scoredCount?: number;
+  stocks?: Record<string, OvernightStockFactors>;
+  rows?: Array<{ code: string; name: string; baseRank: number | null; quantRank: number | null;
+    probability: number | null; score: number | null; factorScore: number | null; factors: OvernightStockFactors | null }>;
+}
+export interface OvernightQuantEvaluation {
+  start: string; end: string; groups: Array<{ origin: 'REPLAY' | 'FORWARD'; cutoff: string; target: string;
+    windows: number; paired: number; changed: number; base: number | null; quant: number | null; delta: number | null }>;
+}
+
 export interface OvernightAutomationJob {
   key: string; signalDate: string; cutoff: string; mode: OvernightMode; phase: 'DISCOVER' | 'PREDICT';
   status: string; reason?: string; startedAt: string; finishedAt?: string; attempts: number;
   instrumentCode?: string; instrumentName?: string; snapshotAt?: string; scope?: string;
   observedCount?: number; freshCount?: number; displayLimit?: number; evaluationLimit?: number;
   candidates?: Array<{ instrumentCode: string; instrumentName: string; changePct?: number; volumeRatio?: number; selectionLane?: string }>;
+  quantFactors?: OvernightQuantFactors;
   ranking?: { status: string; target: string; opportunityStatus: string; evaluatedCount: number;
     candidates: Array<OvernightJointPrediction & { instrumentCode: string; reportId: string }> };
   results?: Array<{ instrumentCode: string; status: string; reportId?: string; reason?: string;
@@ -53,6 +70,7 @@ export interface OvernightAutomationState {
   jobs: OvernightAutomationJob[];
   joint?: OvernightJointState;
   history?: {
+    quantFactorComparison?: OvernightQuantEvaluation;
     archive?: { recordCount: number; firstGeneratedAt?: string; lastGeneratedAt?: string; signalDays: number; directionCount: number };
     desiredDays: number;
     coverage: Array<{ instrumentCode: string; firstDate: string; lastDate: string; completeDays: number; barCount: number }>;
