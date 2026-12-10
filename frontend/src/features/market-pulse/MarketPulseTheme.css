@@ -1,0 +1,628 @@
+/* ============================================================================
+   FinScope Market Pulse — High-Tech Observatory Design System
+   Floating deep-obsidian frosted glass over the global starry sky:
+   Unified materiality across all 6 sub-tabs (今日速读 / 市场全景 / 今日雷达 /
+   转折与情景 / 市场宽度 / 历史演变) with sharp data legibility.
+   ============================================================================ */
+
+.app-shell[data-theme] .market-pulse-page {
+  --mpt-panel: linear-gradient(158deg, rgba(20, 34, 49, 0.84) 0%, rgba(14, 24, 36, 0.88) 60%, rgba(11, 19, 30, 0.91) 100%);
+  --mpt-panel-hero:
+    radial-gradient(ellipse 68% 92% at 6% 0%, rgba(67, 143, 224, 0.16), transparent 58%),
+    radial-gradient(ellipse 52% 80% at 94% 12%, rgba(92, 212, 230, 0.11), transparent 56%),
+    linear-gradient(158deg, rgba(21, 36, 52, 0.87) 0%, rgba(12, 21, 32, 0.92) 100%);
+  --mpt-head-grad: linear-gradient(95deg, rgba(67, 143, 224, 0.11) 0%, rgba(92, 212, 230, 0.04) 50%, transparent 100%);
+  --mpt-inset: rgba(10, 18, 28, 0.66);
+  --mpt-canvas: linear-gradient(180deg, rgba(9, 17, 26, 0.88) 0%, rgba(12, 22, 33, 0.80) 100%);
+  --mpt-control: rgba(11, 20, 30, 0.86);
+  --mpt-line: rgba(130, 174, 212, 0.20);
+  --mpt-line-soft: rgba(130, 174, 212, 0.13);
+  --mpt-line-strong: rgba(130, 174, 212, 0.34);
+  --mpt-accent: #438fe0;
+  --mpt-cyan: #5cd4e6;
+  --mpt-violet: #9a92f6;
+  --mpt-ink: #ebf3fa;
+  --mpt-ink-soft: #bfd0df;
+  --mpt-muted: #90a7bc;
+  --mpt-up: #f3827e;
+  --mpt-down: #3fd0a3;
+  --mpt-warn: #f0bc68;
+  --mpt-blur: blur(14px) saturate(124%);
+  --mpt-shadow: 0 14px 36px rgba(3, 9, 18, 0.36), inset 0 1px 0 rgba(186, 226, 255, 0.11);
+  --mpt-shadow-sm: 0 6px 20px rgba(3, 9, 18, 0.24), inset 0 1px 0 rgba(186, 226, 255, 0.09);
+  --mpt-radius: 14px;
+  --mpt-radius-sm: 9px;
+  --mpt-mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
+
+  /* Harmonize child component tokens */
+  --mp-glass-panel: var(--mpt-panel);
+  --mp-glass-inset: var(--mpt-inset);
+  --mp-glass-control: var(--mpt-control);
+  --mp-glass-line: var(--mpt-line);
+  --mp-glass-shadow: var(--mpt-shadow);
+  --mp-blue: var(--mpt-cyan);
+  --mp-red: var(--mpt-up);
+  --mp-green: var(--mpt-down);
+  --mp-amber: var(--mpt-warn);
+  --mpa-panel: var(--mpt-panel);
+  --mpa-inset: var(--mpt-inset);
+  --mpa-line: var(--mpt-line);
+  --mpa-blue: var(--mpt-cyan);
+  --mpa-up: var(--mpt-up);
+  --mpa-down: var(--mpt-down);
+  --mbw-panel: var(--mpt-panel);
+  --mbw-inset: var(--mpt-inset);
+  --mbw-line: var(--mpt-line);
+  --mbw-accent: var(--mpt-cyan);
+  --mbw-up: var(--mpt-up);
+  --mbw-down: var(--mpt-down);
+  --mpr-panel: var(--mpt-panel);
+  --mpr-raised: var(--mpt-inset);
+  --mpr-line: var(--mpt-line);
+
+  color-scheme: dark;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.app-shell[data-theme="light"] .market-pulse-page {
+  --mpt-panel: linear-gradient(158deg, rgba(255, 255, 255, 0.88) 0%, rgba(246, 250, 254, 0.92) 100%);
+  --mpt-panel-hero:
+    radial-gradient(ellipse 68% 92% at 6% 0%, rgba(41, 124, 180, 0.10), transparent 58%),
+    linear-gradient(158deg, rgba(255, 255, 255, 0.92) 0%, rgba(244, 249, 253, 0.95) 100%);
+  --mpt-head-grad: linear-gradient(95deg, rgba(41, 124, 180, 0.07) 0%, transparent 60%);
+  --mpt-inset: rgba(235, 242, 249, 0.72);
+  --mpt-canvas: linear-gradient(180deg, rgba(245, 249, 253, 0.92) 0%, rgba(255, 255, 255, 0.88) 100%);
+  --mpt-control: rgba(255, 255, 255, 0.92);
+  --mpt-line: rgba(89, 118, 152, 0.22);
+  --mpt-line-soft: rgba(89, 118, 152, 0.14);
+  --mpt-line-strong: rgba(89, 118, 152, 0.36);
+  --mpt-accent: #226ec0;
+  --mpt-cyan: #15829c;
+  --mpt-ink: #16283c;
+  --mpt-ink-soft: #324a62;
+  --mpt-muted: #5a7087;
+  --mpt-up: #c13d39;
+  --mpt-down: #18825d;
+  --mpt-warn: #9f6716;
+  --mpt-shadow: 0 10px 28px rgba(24, 46, 72, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --mpt-shadow-sm: 0 4px 14px rgba(24, 46, 72, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  color-scheme: light;
+}
+
+/* Keep starry sky visible around panels on panorama / breadth / radar views */
+.app-shell[data-theme] .market-pulse-page:is(.is-panorama, .is-breadth, .is-radar) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  padding: 6px 2px 28px;
+}
+
+/* ============================================================================
+   1. Floating Glass Tab Dock
+   ============================================================================ */
+
+.app-shell[data-theme] main.workspace .market-pulse-page .market-pulse-tabs {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid var(--mpt-line);
+  border-radius: 13px;
+  background: var(--mpt-panel);
+  backdrop-filter: var(--mpt-blur);
+  -webkit-backdrop-filter: var(--mpt-blur);
+  box-shadow: var(--mpt-shadow-sm);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .market-pulse-tabs button {
+  position: relative;
+  min-height: 36px;
+  padding: 6px 16px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--mpt-muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  transition: color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .market-pulse-tabs button:hover {
+  color: var(--mpt-ink);
+  background: rgba(67, 143, 224, 0.09);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .market-pulse-tabs button[aria-selected="true"] {
+  color: var(--mpt-ink);
+  border-color: rgba(92, 212, 230, 0.36);
+  background: linear-gradient(135deg, rgba(67, 143, 224, 0.24), rgba(92, 212, 230, 0.13));
+  box-shadow: 0 3px 14px rgba(67, 143, 224, 0.22), inset 0 1px 0 rgba(196, 236, 255, 0.22);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .market-pulse-tabs button[aria-selected="true"]::after {
+  content: '';
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--mpt-accent), var(--mpt-cyan));
+  box-shadow: 0 0 8px rgba(92, 212, 230, 0.65);
+}
+
+/* ============================================================================
+   2. Unified Deep-Sea Frosted Glass Panels Across All 6 Views
+   ============================================================================ */
+
+.app-shell[data-theme] main.workspace .market-pulse-page :is(
+  .mpa-panel,
+  .mbw-panel,
+  .mpr-overview,
+  .market-pulse-hero,
+  .market-pulse-tape,
+  .market-pulse-history,
+  .market-pulse-review,
+  .mp-research-section,
+  .mp-personal-main,
+  .mp-personal-opportunities,
+  .market-transition-cockpit,
+  .market-pulse-loading,
+  .market-pulse-empty,
+  .mdr-status
+) {
+  border: 1px solid var(--mpt-line);
+  border-radius: var(--mpt-radius);
+  background: var(--mpt-panel);
+  backdrop-filter: var(--mpt-blur);
+  -webkit-backdrop-filter: var(--mpt-blur);
+  box-shadow: var(--mpt-shadow);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page :is(.market-pulse-hero, .mpr-overview) {
+  background: var(--mpt-panel-hero);
+}
+
+/* ============================================================================
+   3. Unified Precision Controls, Selects, Labels & Action Buttons
+   Neutralizes global styles.css pollution (dark #4e5d58 label, green focus,
+   jump transform, inconsistent select padding/chevrons).
+   ============================================================================ */
+
+.app-shell[data-theme] main.workspace .market-pulse-page label {
+  color: var(--mpt-muted);
+  font-size: 12px;
+  font-weight: 560;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page :is(
+  .mdr-header label,
+  .mpa-select,
+  .mbw-date-controls label,
+  .mbw-comparison label,
+  .market-pulse-controls label
+) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  color: var(--mpt-muted);
+  font-size: 12px;
+  font-weight: 560;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mbw-date-controls {
+  align-items: center;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"])) {
+  height: 34px;
+  min-height: 34px;
+  width: auto;
+  max-width: 100%;
+  padding: 5px 11px;
+  border: 1px solid var(--mpt-line-strong);
+  border-radius: 8px;
+  background: var(--mpt-control);
+  color: var(--mpt-ink);
+  font-size: 12.5px;
+  font-weight: 520;
+  line-height: 1.3;
+  box-shadow: inset 0 1px 2px rgba(3, 9, 18, 0.28);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 5px 30px 5px 12px;
+  font-family: var(--mpt-mono);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2390a7bc' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+  cursor: pointer;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"])):hover {
+  border-color: rgba(92, 212, 230, 0.55);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"])):focus,
+.app-shell[data-theme] main.workspace .market-pulse-page :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"])):focus-visible {
+  outline: none;
+  transform: none;
+  border-color: var(--mpt-accent);
+  box-shadow: 0 0 0 2px rgba(67, 143, 224, 0.30);
+}
+
+/* Primary action / refresh buttons unified across all 6 tabs */
+.app-shell[data-theme] main.workspace .market-pulse-page :is(
+  .mdr-header-actions > button,
+  .mpa-refresh,
+  .mbw-date-controls button,
+  .market-pulse-controls button,
+  .market-pulse-history-actions button,
+  .mdr-status button,
+  .market-pulse-empty button
+) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 14px;
+  border: 1px solid rgba(92, 212, 230, 0.42);
+  border-radius: 8px;
+  background: linear-gradient(135deg, rgba(45, 116, 199, 0.88), rgba(55, 169, 200, 0.82));
+  color: #f4fbff;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  box-shadow: 0 4px 14px rgba(67, 143, 224, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition: filter 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page :is(
+  .mdr-header-actions > button,
+  .mpa-refresh,
+  .mbw-date-controls button,
+  .market-pulse-controls button,
+  .market-pulse-history-actions button,
+  .mdr-status button,
+  .market-pulse-empty button
+):hover:not(:disabled) {
+  filter: brightness(1.09);
+  box-shadow: 0 6px 18px rgba(67, 143, 224, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.30);
+  transform: translateY(-1px);
+}
+
+/* ============================================================================
+   4. Flagship Upgrade: 今日速读 (MarketDailyReading)
+   ============================================================================ */
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-workspace {
+  --mdr-ink: var(--mpt-ink);
+  --mdr-muted: var(--mpt-muted);
+  --mdr-line: var(--mpt-line);
+  --mdr-panel: var(--mpt-panel);
+  --mdr-accent: var(--mpt-cyan);
+  gap: 18px;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-header {
+  padding: 14px 18px;
+  border: 1px solid var(--mpt-line);
+  border-radius: var(--mpt-radius);
+  background: var(--mpt-panel);
+  backdrop-filter: var(--mpt-blur);
+  -webkit-backdrop-filter: var(--mpt-blur);
+  box-shadow: var(--mpt-shadow-sm);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 700 10.5px/1.4 var(--mpt-mono);
+  letter-spacing: 0.14em;
+  color: var(--mpt-cyan);
+  text-transform: uppercase;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-header h2 {
+  margin: 4px 0 3px;
+  font-size: clamp(20px, 2vw, 26px);
+  font-weight: 680;
+  letter-spacing: -0.025em;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-thesis {
+  position: relative;
+  overflow: hidden;
+  padding: clamp(22px, 2.4vw, 32px);
+  border: 1px solid rgba(92, 212, 230, 0.28);
+  border-radius: 16px;
+  background: var(--mpt-panel-hero);
+  backdrop-filter: var(--mpt-blur);
+  -webkit-backdrop-filter: var(--mpt-blur);
+  box-shadow: 0 18px 44px rgba(3, 9, 18, 0.42), inset 0 1px 0 rgba(196, 236, 255, 0.16);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-thesis-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border: 1px solid rgba(92, 212, 230, 0.40);
+  border-radius: 999px;
+  background: rgba(92, 212, 230, 0.12);
+  color: var(--mpt-cyan);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-thesis h3 {
+  font-size: clamp(21px, 2.2vw, 30px);
+  font-weight: 660;
+  line-height: 1.42;
+  letter-spacing: -0.02em;
+  color: var(--mpt-ink);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-thesis > p {
+  color: var(--mpt-ink-soft);
+  font-size: 14.5px;
+  line-height: 1.85;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 22px 0 20px;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-metrics > div {
+  padding: 13px 15px;
+  border: 1px solid var(--mpt-line-soft);
+  border-left: 2px solid rgba(92, 212, 230, 0.55);
+  border-radius: 10px;
+  background: var(--mpt-inset);
+  gap: 6px;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-metrics > div:hover {
+  border-color: rgba(92, 212, 230, 0.45);
+  background: rgba(16, 30, 44, 0.78);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-metrics strong {
+  font: 660 clamp(18px, 1.85vw, 24px)/1.25 var(--mpt-mono);
+  color: var(--mpt-ink);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-metrics strong[data-sign="1"] {
+  color: var(--mpt-up);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-metrics strong[data-sign="-1"] {
+  color: var(--mpt-down);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-thesis footer {
+  border-top: 1px solid var(--mpt-line-soft);
+  padding-top: 16px;
+  gap: 10px;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-thesis footer button {
+  padding: 6px 13px;
+  border: 1px solid rgba(92, 212, 230, 0.34);
+  border-radius: 8px;
+  background: rgba(92, 212, 230, 0.09);
+  color: var(--mpt-cyan);
+  font-size: 12px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-thesis footer button:hover {
+  border-color: var(--mpt-cyan);
+  background: rgba(92, 212, 230, 0.18);
+  color: var(--mpt-ink);
+}
+
+/* Give all narrative sections proper glass cards instead of raw floating text */
+.app-shell[data-theme] main.workspace .market-pulse-page :is(
+  .mdr-change,
+  .mdr-two-column > .mdr-section,
+  .mdr-sectors,
+  .mdr-conditions
+) {
+  padding: 20px 22px;
+  border: 1px solid var(--mpt-line);
+  border-radius: var(--mpt-radius);
+  background: var(--mpt-panel);
+  backdrop-filter: var(--mpt-blur);
+  -webkit-backdrop-filter: var(--mpt-blur);
+  box-shadow: var(--mpt-shadow);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-change {
+  border-left: 3px solid var(--mpt-cyan);
+  background: var(--mpt-head-grad), var(--mpt-panel);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-two-column {
+  gap: 16px;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-section > header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--mpt-line-soft);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-signal.mdr-support {
+  background: var(--mpt-down);
+  box-shadow: 0 0 10px rgba(63, 208, 163, 0.65);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-signal.mdr-caution {
+  background: var(--mpt-warn);
+  box-shadow: 0 0 10px rgba(240, 188, 104, 0.65);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-point {
+  padding: 15px 0;
+  border-bottom: 1px solid var(--mpt-line-soft);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-point:last-child,
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-sectors > article:last-child {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-sector-title > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid rgba(92, 212, 230, 0.32);
+  background: rgba(92, 212, 230, 0.10);
+  color: var(--mpt-cyan);
+  font: 650 11px/1 var(--mpt-mono);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-facts summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--mpt-line-soft);
+  border-radius: 999px;
+  background: var(--mpt-inset);
+  color: var(--mpt-cyan);
+  font-size: 11.5px;
+  transition: border-color 0.15s ease;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-facts summary:hover {
+  border-color: rgba(92, 212, 230, 0.45);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mdr-rule-reference {
+  padding: 12px 16px;
+  border: 1px solid var(--mpt-line-soft);
+  border-radius: 10px;
+  background: var(--mpt-panel);
+  backdrop-filter: var(--mpt-blur);
+  -webkit-backdrop-filter: var(--mpt-blur);
+}
+
+/* ============================================================================
+   5. Panorama, Breadth, Transition & History Polish
+   ============================================================================ */
+
+.app-shell[data-theme] main.workspace .market-pulse-page :is(.mpa-masthead, .mbw-masthead) {
+  padding: 14px 18px;
+  border: 1px solid var(--mpt-line);
+  border-radius: var(--mpt-radius);
+  background: var(--mpt-panel);
+  backdrop-filter: var(--mpt-blur);
+  -webkit-backdrop-filter: var(--mpt-blur);
+  box-shadow: var(--mpt-shadow-sm);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page :is(.mpa-controls, .mbw-comparison) {
+  padding: 10px 16px;
+  border: 1px solid var(--mpt-line);
+  border-radius: 11px;
+  background: var(--mpt-panel);
+  backdrop-filter: var(--mpt-blur);
+  -webkit-backdrop-filter: var(--mpt-blur);
+  box-shadow: var(--mpt-shadow-sm);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mpa-segment,
+.app-shell[data-theme] main.workspace .market-pulse-page .mbw-segment {
+  background: var(--mpt-inset);
+  border: 1px solid var(--mpt-line-soft);
+  border-radius: 8px;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mpa-segment button[aria-pressed="true"],
+.app-shell[data-theme] main.workspace .market-pulse-page .mbw-segment button[aria-pressed="true"] {
+  background: linear-gradient(135deg, rgba(67, 143, 224, 0.85), rgba(92, 212, 230, 0.78));
+  color: #07131e;
+  font-weight: 700;
+  box-shadow: 0 2px 10px rgba(67, 143, 224, 0.30);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mpa-tile {
+  border-radius: 8px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  transition: transform 0.15s ease, filter 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mpa-tile:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(3, 9, 18, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .mpa-chart-wrap,
+.app-shell[data-theme] main.workspace .market-pulse-page .market-pulse-internals-chart,
+.app-shell[data-theme] main.workspace .market-pulse-page .market-transition-chart {
+  border-radius: var(--mpt-radius-sm);
+  background: var(--mpt-canvas);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .market-pulse-confidence-dial .dial-value {
+  filter: drop-shadow(0 0 6px rgba(92, 212, 230, 0.55));
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .market-pulse-history-row {
+  border-radius: 10px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .market-pulse-history-row:hover {
+  background: rgba(67, 143, 224, 0.09);
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .market-pulse-history-open {
+  padding: 6px 12px;
+  border: 1px solid rgba(92, 212, 230, 0.36);
+  border-radius: 7px;
+  background: rgba(92, 212, 230, 0.08);
+  color: var(--mpt-cyan);
+  font-size: 12px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.app-shell[data-theme] main.workspace .market-pulse-page .market-pulse-history-open:hover:not(:disabled) {
+  border-color: var(--mpt-cyan);
+  background: rgba(92, 212, 230, 0.18);
+  color: var(--mpt-ink);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .app-shell[data-theme] .market-pulse-page {
+    --mpt-panel: #14212b;
+    --mpt-panel-hero: #14212b;
+    --mpt-blur: none;
+  }
+}

@@ -23,11 +23,11 @@ export function MarketDailyReading({ workspace, dates, onLoad, onOpenPanorama, o
     return <article key={`${item.title}-${index}`} className="mdr-point"><h4>{item.title}</h4><p>{item.detail}</p>{evidence(item.factIds)}</article>;
   }
   const breadth = workspace.breadth;
-  const metrics = [
-    ['上涨家数占比', breadth?.advanceRatio == null ? '—' : `${(breadth.advanceRatio * 100).toFixed(1)}%`],
-    ['涨跌中位数', breadth?.medianChangePct == null ? '—' : `${breadth.medianChangePct > 0 ? '+' : ''}${breadth.medianChangePct.toFixed(2)}%`],
-    ['全市场成交额', breadth?.totalAmount == null ? '—' : `${(breadth.totalAmount / 1e12).toFixed(2)} 万亿`],
-    [`MA20 上方占比${breadth?.trendBreadth?.ma20ValidCount != null ? `（${breadth.trendBreadth.ma20ValidCount}只样本）` : ''}`, breadth?.trendBreadth?.ma20Ratio == null ? '—' : `${(breadth.trendBreadth.ma20Ratio * 100).toFixed(1)}%`],
+  const metrics: Array<[string, string, number?]> = [
+    ['上涨家数占比', breadth?.advanceRatio == null ? '—' : `${(breadth.advanceRatio * 100).toFixed(1)}%`, breadth?.advanceRatio == null ? 0 : breadth.advanceRatio >= 0.5 ? 1 : -1],
+    ['涨跌中位数', breadth?.medianChangePct == null ? '—' : `${breadth.medianChangePct > 0 ? '+' : ''}${breadth.medianChangePct.toFixed(2)}%`, breadth?.medianChangePct == null ? 0 : Math.sign(breadth.medianChangePct)],
+    ['全市场成交额', breadth?.totalAmount == null ? '—' : `${(breadth.totalAmount / 1e12).toFixed(2)} 万亿`, 0],
+    [`MA20 上方占比${breadth?.trendBreadth?.ma20ValidCount != null ? `（${breadth.trendBreadth.ma20ValidCount}只样本）` : ''}`, breadth?.trendBreadth?.ma20Ratio == null ? '—' : `${(breadth.trendBreadth.ma20Ratio * 100).toFixed(1)}%`, 0],
   ];
   return <div className="mdr-workspace" aria-label="每日市场速读">
     <header className="mdr-header"><div><span className="mdr-eyebrow">DAILY MARKET READING</span><h2>今天的市场，先看这里</h2><p>先理解整体变化，再展开行业与数据。</p></div>
@@ -38,7 +38,7 @@ export function MarketDailyReading({ workspace, dates, onLoad, onOpenPanorama, o
       <div className="mdr-thesis-meta"><span>{report ? report.stateLabel : '规则速读'}</span><small>{date} · {report ? 'AI 综合研判' : '基于已保存市场快照'}</small></div>
       <h3>{report?.headline ?? workspace.dailyReview?.headline ?? workspace.regime?.explanation ?? '等待当日市场快照'}</h3>
       <p>{report?.summary ?? workspace.dailyReview?.breadthConclusion ?? '可先展开全景与市场宽度，核对当天的事实。'}</p>
-      <div className="mdr-metrics">{metrics.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
+      <div className="mdr-metrics">{metrics.map(([label, value, sign]) => <div key={label}><span>{label}</span><strong data-sign={sign || undefined}>{value}</strong></div>)}</div>
       <footer><span>{report ? `数据截至 ${reading?.asOf?.replace('T', ' ').slice(0, 16) ?? date}` : reading?.status === 'DISABLED' ? '规则速读 · 可继续核对原始数据' : '规则结论会在研判完成后更新为 AI 速读'}</span>
         <button type="button" onClick={onOpenPanorama}>核对市场全景 <span aria-hidden="true">↗</span></button>
         <button type="button" onClick={onOpenBreadth}>查看市场宽度 <span aria-hidden="true">↗</span></button></footer>
