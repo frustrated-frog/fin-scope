@@ -94,15 +94,15 @@ export function ExperimentReturnChart({points,capital,name,base,controlLabel,ben
       <i/>{line.label}<b>{line.values[index]!=null ? fmt(line.values[index]!) : '—'}</b></span>)}</div>
     <svg ref={svg} viewBox={'0 0 '+width+' 238'} aria-label="各时点策略与基准累计收益率" role="img"
       onPointerMove={inspectPointer} onPointerDown={inspectPointer} onPointerLeave={()=>inspect(undefined)}>
-      <defs><linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1"><stop stopColor={colors[0]} stopOpacity=".17"/><stop offset="1" stopColor={colors[0]} stopOpacity=".01"/></linearGradient></defs>
-      {plot.ticks.map(t=><g key={t}><line x1={left} x2={right} y1={plot.y(t)} y2={plot.y(t)} stroke={t===0?'#68818d':'#304355'} strokeDasharray={t===0?undefined:'2 4'}/>
+      <defs><linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1"><stop stopColor={colors[0]} stopOpacity=".24"/><stop offset=".65" stopColor={colors[0]} stopOpacity=".06"/><stop offset="1" stopColor={colors[0]} stopOpacity="0"/></linearGradient></defs>
+      {plot.ticks.map(t=><g key={t}><line x1={left} x2={right} y1={plot.y(t)} y2={plot.y(t)} stroke={t===0?'#4c6b82':'#223342'} strokeWidth={t===0?1.2:1} strokeDasharray={t===0?undefined:'2 4'}/>
         <text x={left-5} y={plot.y(t)+4} textAnchor="end">{Number(t.toFixed(4))}%</text></g>)}
       {lines[0].values.every(v=>v!=null) && <path d={plot.paths[0]+' L'+plot.x(last)+' '+bottom+' H'+left+' Z'} fill={'url(#'+gradient+')'}/>}
-      {lines.map((line,i)=><path key={i} d={plot.paths[i]} stroke={line.color} strokeWidth={i===0?2:1.6} strokeDasharray={line.dashed?'5 4':undefined} fill="none"/>)}
-      {plot.ends.map(({lineIndex,v,at})=><g key={lineIndex}><path d={'M'+plot.x(last)+' '+plot.y(v)+' l5 0 L'+(right+9)+' '+at} fill="none" stroke={lines[lineIndex].color}/>
-        <text x={right+11} y={at+4} style={{fill:lines[lineIndex].color}}>{fmt(v)}</text></g>)}
-      {cursor!=null && <g><line x1={plot.x(index)} x2={plot.x(index)} y1={top} y2={bottom} stroke="#b0c6d4" strokeDasharray="3 4"/>
-        {lines.map((l,i)=>l.values[index]!=null && <circle key={i} cx={plot.x(index)} cy={plot.y(l.values[index]!)} r="3.5" fill={l.color}/>)}</g>}
+      {lines.map((line,i)=><path key={i} d={plot.paths[i]} stroke={line.color} strokeWidth={i===0?2.2:1.6} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={line.dashed?'5 4':undefined} fill="none"/>)}
+      {plot.ends.map(({lineIndex,v,at})=><g key={lineIndex}><path d={'M'+plot.x(last)+' '+plot.y(v)+' l5 0 L'+(right+9)+' '+at} fill="none" stroke={lines[lineIndex].color} strokeOpacity=".75"/>
+        <text x={right+11} y={at+4} style={{fill:lines[lineIndex].color,fontWeight:lineIndex===0?650:500}}>{fmt(v)}</text></g>)}
+      {cursor!=null && <g><line x1={plot.x(index)} x2={plot.x(index)} y1={top} y2={bottom} stroke="#58d1e3" strokeOpacity=".65" strokeDasharray="3 4"/>
+        {lines.map((l,i)=>l.values[index]!=null && <circle key={i} cx={plot.x(index)} cy={plot.y(l.values[index]!)} r={i===0?4:3.2} fill={l.color} stroke="#0d151d" strokeWidth="1.4"/>)}</g>}
       {[...new Set([0,Math.round(last/2),last])].map(i=><text key={i} x={plot.x(i)} y="230" textAnchor="middle">{points[i].at.slice(5,10)}</text>)}
     </svg>
     <input className="return-cursor" aria-label="查看历史时点收益" type="range" min="0" max={last} value={index}
