@@ -1117,6 +1117,462 @@
   color: var(--hud-ink);
 }
 
+/* ============================================================================
+   5. Channel 02: 市场全景 (MarketPanorama HUD Upgrade)
+   ============================================================================ */
+
+.mp-hud-station .mpa-workspace {
+  gap: 14px;
+}
+
+.mp-hud-station .mpa-masthead,
+.mp-hud-station .mpa-panel,
+.mp-hud-station .mbw-masthead,
+.mp-hud-station .mbw-panel,
+.mp-hud-station .mpr-overview,
+.mp-hud-station .market-transition-cockpit,
+.mp-hud-station .market-pulse-hero,
+.mp-hud-station .market-pulse-tape,
+.mp-hud-station .market-pulse-history {
+  position: relative;
+}
+
+.mp-hud-station :is(
+  .mpa-masthead,
+  .mbw-masthead,
+  .mpr-overview,
+  .market-transition-cockpit,
+  .market-pulse-hero
+)::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    linear-gradient(to right, var(--hud-reticle) 10px, transparent 10px) 0 0 / 100% 1px no-repeat,
+    linear-gradient(to bottom, var(--hud-reticle) 10px, transparent 10px) 0 0 / 1px 100% no-repeat,
+    linear-gradient(to left, var(--hud-reticle) 10px, transparent 10px) 100% 0 / 100% 1px no-repeat,
+    linear-gradient(to bottom, var(--hud-reticle) 10px, transparent 10px) 100% 0 / 1px 100% no-repeat,
+    linear-gradient(to right, var(--hud-reticle) 10px, transparent 10px) 0 100% / 100% 1px no-repeat,
+    linear-gradient(to top, var(--hud-reticle) 10px, transparent 10px) 0 100% / 1px 100% no-repeat,
+    linear-gradient(to left, var(--hud-reticle) 10px, transparent 10px) 100% 100% / 100% 1px no-repeat,
+    linear-gradient(to top, var(--hud-reticle) 10px, transparent 10px) 100% 100% / 1px 100% no-repeat;
+}
+
+.mp-hud-station .mpa-context-strip {
+  padding: 10px 14px;
+  border: 1px solid var(--hud-line);
+  border-left: 3px solid var(--hud-cyan);
+  border-radius: var(--hud-radius);
+  background: linear-gradient(95deg, rgba(56, 217, 245, 0.08), transparent 45%), var(--hud-panel);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+}
+
+.mp-hud-station .mpa-context-strip .mpa-context-date {
+  padding: 3px 8px;
+  border: 1px solid rgba(56, 217, 245, 0.42);
+  border-radius: 3px;
+  background: rgba(56, 217, 245, 0.12);
+  color: var(--hud-cyan);
+  font: 700 11px/1.2 var(--hud-mono);
+}
+
+.mp-hud-station .mpa-context-strip > span:not(.mpa-context-date) {
+  padding: 3px 10px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 3px;
+  background: var(--hud-inset);
+  font-size: 11.5px;
+}
+
+.mp-hud-station .mpa-context-strip b {
+  color: var(--hud-cyan);
+  font-family: var(--hud-mono);
+}
+
+/* 宽基指数风格对照 -> HUD Instrument Cards */
+.mp-hud-station .mpa-style-strip {
+  display: grid;
+  grid-template-columns: 120px repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  padding: 0;
+  overflow-x: auto;
+}
+
+.mp-hud-station .mpa-style-strip > div {
+  padding: 10px 12px;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  background: var(--hud-panel);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+  box-shadow: var(--hud-shadow);
+  transition: border-color 0.15s ease, transform 0.14s ease;
+}
+
+.mp-hud-station .mpa-style-strip > div:not(:first-child):hover {
+  border-color: var(--hud-line-strong);
+  transform: translateY(-1px);
+}
+
+.mp-hud-station .mpa-style-strip > div:first-child {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 10px 12px;
+  border-left: 2px solid var(--hud-cyan);
+  background: var(--hud-inset);
+}
+
+.mp-hud-station .mpa-style-strip strong[data-sign="1"],
+.mp-hud-station .mpa-style-strip small[data-sign="1"],
+.mp-hud-station [data-sign="1"] {
+  color: var(--hud-up);
+}
+
+.mp-hud-station .mpa-style-strip strong[data-sign="-1"],
+.mp-hud-station .mpa-style-strip small[data-sign="-1"],
+.mp-hud-station [data-sign="-1"] {
+  color: var(--hud-down);
+}
+
+.mp-hud-station .mpa-section-head {
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--hud-line-soft);
+  background: linear-gradient(95deg, rgba(56, 217, 245, 0.08), transparent 55%);
+}
+
+.mp-hud-station .mpa-sector-inspector {
+  background: var(--hud-inset);
+  border-left: 1px solid var(--hud-line);
+}
+
+.mp-hud-station .mpa-primary {
+  border: 1px solid rgba(56, 217, 245, 0.50);
+  border-radius: 4px;
+  background: rgba(56, 217, 245, 0.10);
+  color: var(--hud-cyan);
+  font-weight: 650;
+  transition: all 0.15s ease;
+}
+
+.mp-hud-station .mpa-primary:hover {
+  background: rgba(56, 217, 245, 0.22);
+  color: var(--hud-ink);
+  box-shadow: 0 0 14px rgba(56, 217, 245, 0.25);
+}
+
+.mp-hud-station .mpa-timeline {
+  padding: 10px 14px;
+  border: 1px solid var(--hud-line-strong);
+  border-radius: var(--hud-radius);
+  background: rgba(8, 16, 26, 0.92);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 12px 32px rgba(2, 7, 15, 0.55), 0 0 0 1px rgba(56, 217, 245, 0.12);
+}
+
+/* ============================================================================
+   6. Channel 03: 今日雷达 (RadarOverview, DailyReview & PersonalMarket)
+   ============================================================================ */
+
+.mp-hud-station .mpr-overview {
+  padding: 18px 20px;
+}
+
+.mp-hud-station .mpr-participation svg .mpr-shape {
+  stroke: var(--hud-cyan);
+  stroke-width: 1.8;
+  filter: drop-shadow(0 0 8px rgba(56, 217, 245, 0.45));
+}
+
+.mp-hud-station .mpr-participation svg .mpr-point {
+  fill: var(--hud-cyan);
+  stroke: #07121c;
+  stroke-width: 1.6;
+  filter: drop-shadow(0 0 5px rgba(56, 217, 245, 0.7));
+}
+
+.mp-hud-station .mpr-dimensions > div {
+  padding: 9px 12px;
+  border: 1px solid var(--hud-line-soft);
+  border-top: 2px solid rgba(56, 217, 245, 0.42);
+  border-radius: 4px;
+  background: var(--hud-inset);
+}
+
+.mp-hud-station .mpr-confidence > div i {
+  background: linear-gradient(90deg, var(--hud-blue), var(--hud-cyan));
+  box-shadow: 0 0 10px rgba(56, 217, 245, 0.55);
+}
+
+.mp-hud-station .mpr-overview-bottom {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hud-line-soft);
+}
+
+.mp-hud-station .mpr-key-metrics > div {
+  padding: 8px 12px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 4px;
+  background: var(--hud-inset);
+}
+
+/* Daily Review Columns & Action Cards */
+.mp-hud-station .market-pulse-review-columns > .market-pulse-review-list,
+.mp-hud-station .market-pulse-review-actions > .market-pulse-review-list {
+  padding: 14px 16px;
+  border: 1px solid var(--hud-line-soft);
+  border-top: 2px solid rgba(56, 217, 245, 0.45);
+  border-radius: 4px;
+  background: var(--hud-inset);
+}
+
+.mp-hud-station .market-pulse-review-list.is-risk {
+  border-top-color: var(--hud-up);
+  background: linear-gradient(180deg, rgba(255, 115, 115, 0.08), rgba(6, 13, 21, 0.74));
+}
+
+.mp-hud-station .market-pulse-review-list.is-watch {
+  border-top-color: var(--hud-down);
+  background: linear-gradient(180deg, rgba(46, 230, 166, 0.08), rgba(6, 13, 21, 0.74));
+}
+
+/* ============================================================================
+   7. Channel 04: 转折与情景 (MarketTransitionPanel Tactical Cockpit)
+   ============================================================================ */
+
+.mp-hud-station .market-transition-cockpit {
+  padding: 18px 20px;
+}
+
+.mp-hud-station .market-transition-strength i b {
+  background: linear-gradient(90deg, var(--hud-blue), var(--hud-cyan));
+  box-shadow: 0 0 12px rgba(56, 217, 245, 0.55);
+}
+
+.mp-hud-station .market-transition-gauges {
+  gap: 10px;
+  background: transparent;
+}
+
+.mp-hud-station .market-transition-gauges > article {
+  padding: 14px 15px;
+  border: 1px solid var(--hud-line);
+  border-top: 2px solid rgba(56, 217, 245, 0.45);
+  border-radius: 4px;
+  background: var(--hud-inset);
+  transition: border-color 0.15s ease, transform 0.14s ease;
+}
+
+.mp-hud-station .market-transition-gauges > article:hover {
+  border-color: var(--hud-line-strong);
+  transform: translateY(-1px);
+}
+
+.mp-hud-station .market-transition-gauges > article i b {
+  background: linear-gradient(90deg, var(--hud-blue), var(--hud-cyan));
+  box-shadow: 0 0 8px rgba(56, 217, 245, 0.45);
+}
+
+.mp-hud-station .market-transition-chart .trajectory-path {
+  filter: drop-shadow(0 0 6px rgba(56, 217, 245, 0.55));
+}
+
+.mp-hud-station .market-transition-chart .trajectory-pulse {
+  stroke: var(--hud-cyan);
+  fill: rgba(56, 217, 245, 0.16);
+}
+
+.mp-hud-station .market-transition-scenarios article {
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 4px;
+  background: var(--hud-inset);
+  transition: border-color 0.15s ease;
+}
+
+.mp-hud-station .market-transition-scenarios article[data-emphasis="PRIMARY"] {
+  border-color: rgba(56, 217, 245, 0.52);
+  background: linear-gradient(95deg, rgba(56, 217, 245, 0.10), rgba(6, 13, 21, 0.78) 55%);
+  box-shadow: 0 0 20px rgba(56, 217, 245, 0.12);
+}
+
+.mp-hud-station .market-transition-scenarios article[data-emphasis="PRIMARY"] .scenario-rank span {
+  color: var(--hud-cyan);
+}
+
+.mp-hud-station .market-transition-handoff {
+  padding: 16px 18px;
+  border: 1px solid rgba(56, 217, 245, 0.30);
+  border-left: 3px solid var(--hud-cyan);
+  border-radius: 4px;
+  background: linear-gradient(95deg, rgba(56, 217, 245, 0.08), var(--hud-inset) 52%);
+}
+
+/* ============================================================================
+   8. Channel 05: 市场宽度 (BreadthWorkspace Telemetry Upgrade)
+   ============================================================================ */
+
+.mp-hud-station .mbw-workspace {
+  gap: 14px;
+}
+
+.mp-hud-station .mbw-scope {
+  padding: 8px 14px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 4px;
+  background: var(--hud-inset);
+  font-family: var(--hud-mono);
+}
+
+.mp-hud-station .mbw-panel > header {
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--hud-line-soft);
+  background: linear-gradient(95deg, rgba(56, 217, 245, 0.08), transparent 55%);
+  margin-bottom: 10px;
+}
+
+.mp-hud-station .mbw-share-track > b {
+  background: linear-gradient(90deg, var(--hud-blue), var(--hud-cyan));
+  box-shadow: 0 0 8px rgba(56, 217, 245, 0.42);
+}
+
+.mp-hud-station .mbw-histogram button[aria-pressed="true"] {
+  border-color: rgba(56, 217, 245, 0.55);
+  background: rgba(56, 217, 245, 0.10);
+  box-shadow: inset 0 0 0 1px rgba(56, 217, 245, 0.20);
+}
+
+/* Breadth Momentum 3×2 HUD Bento Tiles */
+.mp-hud-station .mbw-momentum dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 6px 18px 18px;
+}
+
+@media (max-width: 980px) {
+  .mp-hud-station .mbw-momentum dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.mp-hud-station .mbw-momentum dl > div {
+  padding: 12px 14px;
+  border: 1px solid var(--hud-line-soft);
+  border-left: 2px solid rgba(56, 217, 245, 0.45);
+  border-radius: 4px;
+  background: var(--hud-inset);
+  display: grid;
+  gap: 5px;
+}
+
+.mp-hud-station .mbw-momentum dt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--hud-muted);
+}
+
+.mp-hud-station .mbw-momentum dt em {
+  font: 700 9.5px/1 var(--hud-mono);
+  font-style: normal;
+  letter-spacing: 0.1em;
+  color: var(--hud-cyan);
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: rgba(56, 217, 245, 0.10);
+}
+
+.mp-hud-station .mbw-momentum dd {
+  font: 700 20px/1.2 var(--hud-mono);
+  color: var(--hud-ink);
+}
+
+/* ============================================================================
+   9. Channel 06: 历史演变 (5D Rhythm Tape, 60D Internals & 20D History)
+   ============================================================================ */
+
+.mp-hud-station .market-pulse-tape {
+  padding: 16px 18px;
+}
+
+.mp-hud-station .market-pulse-tape-node {
+  padding: 12px 14px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 4px;
+  background: var(--hud-inset);
+  transition: border-color 0.15s ease, transform 0.14s ease;
+}
+
+.mp-hud-station .market-pulse-tape-node:hover {
+  border-color: var(--hud-line-strong);
+  transform: translateY(-2px);
+}
+
+.mp-hud-station .market-pulse-tape-node.up {
+  border-top: 2px solid var(--hud-up);
+}
+
+.mp-hud-station .market-pulse-tape-node.down {
+  border-top: 2px solid var(--hud-down);
+}
+
+.mp-hud-station .market-pulse-internals-chart {
+  padding: 12px 14px 8px;
+  border: 1px solid var(--hud-line-soft);
+}
+
+.mp-hud-station .market-pulse-internals-chart svg path {
+  filter: drop-shadow(0 0 3px rgba(56, 217, 245, 0.35));
+}
+
+.mp-hud-station .market-pulse-internals-selected {
+  gap: 8px;
+}
+
+.mp-hud-station .market-pulse-internals-selected > * {
+  padding: 8px 10px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 4px;
+  background: var(--hud-inset);
+}
+
+.mp-hud-station .market-pulse-history-head {
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 4px;
+  background: rgba(8, 16, 26, 0.85);
+  font: 650 11px/1.3 var(--hud-mono);
+  letter-spacing: 0.04em;
+}
+
+.mp-hud-station .market-pulse-history-row {
+  border: 1px solid transparent;
+  border-bottom: 1px solid var(--hud-line-soft);
+  border-radius: 4px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.mp-hud-station .market-pulse-history-row:hover {
+  border-color: rgba(56, 217, 245, 0.32);
+  background: rgba(56, 217, 245, 0.06);
+}
+
+.mp-hud-station .market-pulse-history-breadth i b {
+  background: linear-gradient(90deg, var(--hud-blue), var(--hud-cyan));
+  box-shadow: 0 0 6px rgba(56, 217, 245, 0.45);
+}
+
+/* Custom Range Sliders across all channels (Timeline, 60D Internals, Trajectory) */
+.mp-hud-station input[type="range"] {
+  accent-color: var(--hud-cyan);
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .app-shell[data-theme] .market-pulse-page.mp-hud-station {
     --hud-panel: #0e1926;
