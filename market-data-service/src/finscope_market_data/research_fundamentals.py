@@ -9,13 +9,15 @@ import sqlite3
 
 from .discovery.daily_matrix import ZONE
 from .research_archive import DB_NAME
+from .research_statements import QUALITY_FIELDS
 
 FUNDAMENTALS = (("cap", "总市值", "元"), ("pe", "市盈率 TTM", "倍"), ("pb", "市净率 MRQ", "倍"),
-                ("roe", "加权 ROE", "%"), ("revenue", "营收同比", "%"))
+                ("roe", "加权 ROE", "%"), ("revenue", "营收同比", "%"), *QUALITY_FIELDS)
 
 
 class FinancialHistory:
     def __init__(self, root, first, end):
+        self.root, self.end = root, end
         self.valuations = {}
         self.filings = defaultdict(list)
         self.versions = []

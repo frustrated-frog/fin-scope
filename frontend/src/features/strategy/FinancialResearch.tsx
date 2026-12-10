@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import { KPIs, Panel, Table } from './DeskStudy';
 import { TerminalSeries } from './TerminalSeries';
-import { FinancialCrossSection, type CrossSection } from './FinancialCrossSection';
+import { FinancialCrossSection, qualityFields, type CrossSection } from './FinancialCrossSection';
 import { HorizonComparison, ResearchExplanation, type HorizonStudy } from './FinancialStudyDetails';
 import { FactorDiagnostics } from './FactorDiagnostics';
 import './FinancialResearch.css';
 
 const features = {
+  ...qualityFields,
   avg_amount_20: '20 日均成交额',
   pe: '市盈率 TTM',
   pb: '市净率 MRQ',

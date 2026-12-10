@@ -28,7 +28,8 @@ class PanelQuery(BaseModel):
     market: Literal["ALL", "SH", "SZ"] = "ALL"
     benchmark: Literal["SH:000300", "SH:000001", "SZ:399006"] = "SH:000300"
     feature: Literal["return_1", "momentum_5", "relative_momentum_20", "momentum_60",
-                     "volatility_20", "drawdown_60", "amount_ratio_20", "avg_amount_20", "cap", "pe", "pb", "roe", "revenue"] = "relative_momentum_20"
+                     "volatility_20", "drawdown_60", "amount_ratio_20", "avg_amount_20", "cap", "pe", "pb", "roe", "revenue",
+                     "cash_conversion_ttm", "accruals_to_assets", "asset_growth_yoy", "cash_roa_ttm", "profitable_quarters"] = "relative_momentum_20"
     window: Literal[5, 10, 20] = 10
     event: Literal["LIMIT_UP", "BROKEN_LIMIT", "EARNINGS"] = "LIMIT_UP"
     radius: Literal[1, 3, 5] = 3

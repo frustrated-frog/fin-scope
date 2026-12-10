@@ -6,12 +6,14 @@ from datetime import date, timedelta
 import numpy as np
 
 from .. import factor_library
+from ..research_statements import QUALITY_FIELDS
 from ..research_panel import stock_key
 from .cross_panel import CrossPanel, available
 
 FIT_DAYS = 40
 SCORE_DAYS = 20
 FIELDS = {
+    **{key: label for key, label, _ in QUALITY_FIELDS},
     "residual_momentum": "40 日拟合后 20 日标准化残差动量（市场、同行、规模、价值）",
     "relative_momentum_20": "20 日原始动量",
     "earnings_acceleration": "已披露净利润同比较前一财季的变化",

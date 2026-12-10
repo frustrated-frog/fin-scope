@@ -2,6 +2,13 @@ import { useMemo, useState } from 'react';
 import { KPIs, Panel } from './DeskStudy';
 
 const fundamental = new Set(['cap', 'pe', 'pb', 'roe', 'revenue']);
+export const qualityFields = {
+  cash_conversion_ttm: '经营现金流 / 净利润',
+  accruals_to_assets: '应计利润 / 平均资产',
+  asset_growth_yoy: '总资产同比',
+  cash_roa_ttm: '经营现金流 / 平均资产',
+  profitable_quarters: '近四季盈利季数',
+};
 type Metric = string;
 interface Stock {
   code: string;
@@ -31,14 +38,17 @@ function display(key: SortKey, n: number | null) {
   if (key === 'cap' || key === 'avg_amount_20') {
     return (n / 1e8).toLocaleString('zh-CN', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
   }
-  if (!['pe', 'pb', 'amount_ratio_20'].includes(key)) {
+  if (key === 'profitable_quarters') {
+    return n + ' 季';
+  }
+  if (!['pe', 'pb', 'amount_ratio_20', 'cash_conversion_ttm'].includes(key)) {
     return (100 * n).toFixed(2) + '%';
   }
   return n.toFixed(2);
 }
 export function FinancialCrossSection({ data }: { data: CrossSection }) {
   const [search, setSearch] = useState('');
-  const [technical, showTechnical] = useState(false);
+  const [group, showGroup] = useState('估值与财报');
   const [key, sort] = useState<SortKey>('cap');
   const [desc, descending] = useState(true);
   const [page, turn] = useState(0);
@@ -56,7 +66,7 @@ export function FinancialCrossSection({ data }: { data: CrossSection }) {
         return (desc ? right - left : left - right) || a.code.localeCompare(b.code);
       });
   }, [data, search, key, desc]);
-  const activeFields = data.fields.filter((f) => technical !== fundamental.has(f.key));
+  const activeFields = data.fields.filter((f) => group === (f.key in qualityFields ? '财务质量' : fundamental.has(f.key) ? '估值与财报' : '量价与流动性'));
   const columns = activeFields.map((f) => ({
     key: f.key,
     label: ['cap', 'avg_amount_20'].includes(f.key) ? f.label + '（亿元）' : f.label,
@@ -68,16 +78,17 @@ export function FinancialCrossSection({ data }: { data: CrossSection }) {
       <nav className="fr-switch" aria-label="截面字段">
         {(
           [
-            ['估值与财报', false],
-            ['量价与流动性', true],
+            ['估值与财报', 'cap'],
+            ['财务质量', 'cash_conversion_ttm'],
+            ['量价与流动性', 'relative_momentum_20'],
           ] as const
-        ).map(([label, tech]) => (
+        ).map(([label, field]) => (
           <button
-            key={String(label)}
-            aria-pressed={technical === tech}
+            key={label}
+            aria-pressed={group === label}
             onClick={() => {
-              showTechnical(tech);
-              sort(tech ? 'relative_momentum_20' : 'cap');
+              showGroup(label);
+              sort(field);
               descending(true);
               turn(0);
             }}
@@ -86,6 +97,7 @@ export function FinancialCrossSection({ data }: { data: CrossSection }) {
           </button>
         ))}
       </nav>
+      {group === '财务质量' && <p className="ds-note">流量取已披露的连续四季，平均资产取期初与期末均值。金融业及行业未知的现金流指标留空，现金利润比仅采用净利润超过平均资产万分之一的样本。</p>}
       <KPIs
         items={activeFields.map((f) => [
           f.label + '覆盖',

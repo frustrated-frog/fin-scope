@@ -6,6 +6,7 @@ import pandas as pd
 
 from .discovery.daily_matrix import FEATURES
 from .forecast.trading_calendar import consecutive_observed_sessions
+from .research_statements import StatementHistory
 from .research_fundamentals import FUNDAMENTALS, daily_facts
 
 TECHNICAL = (*FEATURES, ("avg_amount_20", "20 日均成交额", "元"))
@@ -17,6 +18,8 @@ class HistoricalFeatures:
         self.history = history
         self.dates = {day: i for i, day in enumerate(dates)}
         self.keys = pd.Index(sorted(keys))
+        self.statements = (StatementHistory(history.root, [k[3:] for k in self.keys], history.end + "T23:59:59.999999")
+                           if history is not None else None)
         self.close = np.full((len(dates), len(keys)), np.nan)
         self.amount = np.full_like(self.close, np.nan)
         self.streak = np.zeros_like(self.close, dtype=np.int16)
@@ -66,7 +69,8 @@ class HistoricalFeatures:
     def frame(self, members, day, cutoff):
         frame = self.technical(day, list(members))
         records = list(daily_facts(self.history, members, day, cutoff))
-        facts = pd.DataFrame([r[2] for r in records], index=frame.index,
+        facts = pd.DataFrame([{**values, **self.statements.quality(key[3:], cutoff, industry)}
+                              for key, industry, values, _ in records], index=frame.index,
                              columns=[k for k, _, _ in FUNDAMENTALS], dtype=float)
         frame = frame.join(facts)
         frame["industry"] = [r[1] for r in records]

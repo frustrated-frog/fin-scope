@@ -1,3 +1,4 @@
+import { qualityFields } from './FinancialCrossSection';
 type Sample = {
   start: string;
   end: string;
@@ -117,6 +118,7 @@ type SignalPhase = {
 };
 
 const signalLabels: Record<string, string> = {
+  ...qualityFields,
   residual_momentum: '回归残差动量',
   relative_momentum_20: '原始20日动量',
   earnings_acceleration: '利润同比增速变化',
