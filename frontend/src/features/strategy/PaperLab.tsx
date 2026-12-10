@@ -790,13 +790,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                     report={detail.executionQuality} observations={detail.points.length} name={stockName} lesson={detail.review?.executionLesson}/>}
                 {accountsOnly && detail?.alphaResearch && <InvestmentSignals key={'signals-'+active.id} study={detail.alphaResearch} entries={detail.investmentJournal ?? []}
                   outcomes={detail.signalOutcomes} point={detail.points[detail.points.length-1]} name={stockName}/>}
-                  <section>
-                    <div className="paper-portfolio-heading">
-                      <h5>最新持仓配置与累计绩效</h5>
-                      {book.last && <time dateTime={book.last}>{book.last.slice(0, 16).replace('T', ' ')}</time>}
-                    </div>
-                    <PortfolioOverview book={book} capital={spec.capital} daily={detail.daily} performance={detail.forwardPerformance} name={stockName}/>
-                  </section>
+                  <PortfolioOverview book={book} capital={spec.capital} daily={detail.daily} performance={detail.forwardPerformance} name={stockName}/>
                 </>}
                 {accountsOnly && !!detail?.continuousComparison?.length && <ContinuousAllocationComparison groups={detail.continuousComparison} onAccount={onAccount} />}
                 {accountsOnly && detail?.allocationObservation && <AllocationObservation rows={detail.allocationObservation} name={stockName} />}

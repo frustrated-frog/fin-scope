@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { apiResponse } from '../../test/apiEnvelope';
@@ -63,8 +63,10 @@ test('account holdings, replay and a saved review display names for an existing 
   const { container } = render(<PaperLab accountsOnly catalog={catalog} onExperiment={vi.fn()} onAccount={vi.fn()}
     onBrowse={vi.fn()} onCompare={vi.fn()} />);
   const event = await screen.findByText('成交 · 超声电子');
-  expect(screen.getByRole('heading', { name: /最新持仓配置与累计绩效/ })).toBeVisible();
-  expect(screen.getByRole('heading', { name: '当前投资组合' })).toBeVisible();
+  const portfolio = within(screen.getByRole('region', { name: '最新持仓配置与累计绩效' }));
+  expect(portfolio.getByRole('heading', { name: '最新持仓配置与累计绩效' })).toBeVisible();
+  expect(portfolio.getByRole('heading', { name: '当前投资组合' })).toBeVisible();
+  expect(portfolio.getByRole('list', { name: '持仓权重' })).toBeVisible();
   expect(await screen.findByText(/目前有 1 个有效收盘日/)).toBeVisible();
   expect(screen.queryByText('模拟净值的风险暴露')).not.toBeInTheDocument();
   await userEvent.click(event);

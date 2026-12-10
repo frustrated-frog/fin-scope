@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import type { ClassicRecord } from './ClassicStrategies';
 import type { PaperVersion } from './PaperLab';
 import type { Performance } from './ExecutionReport';
@@ -66,6 +66,7 @@ export function BacktestOverview({history, capital, children}: {
 export function PortfolioOverview({book, performance, daily, capital, name}: {
   book: NonNullable<PaperVersion['book']>; performance?: Performance; daily: Observation[]; capital: number; name:(code:string)=>string;
 }) {
+  const titleId = useId();
   if (!(book.equity > 0)) {
     return null;
   }
@@ -91,16 +92,20 @@ export function PortfolioOverview({book, performance, daily, capital, name}: {
     {label:'账户日收益年化波动率',value:performance?.dailyVol != null ? performance.dailyVol*Math.sqrt(252) : null},
     {label:'相对历史日末高点回撤',value:1-book.equity/peak}
   ];
-  return <section className="qa-portfolio" aria-label="当前投资组合与风险监控">
+  return <section className="qa-portfolio" aria-labelledby={titleId}>
+    <div className="qa-portfolio-heading">
+      <h5 id={titleId}>最新持仓配置与累计绩效</h5>
+      {book.last && <time dateTime={book.last}>{book.last.slice(0, 16).replace('T', ' ')}</time>}
+    </div>
     <div className="qa-portfolio-summary">
       <div className="qa-allocation">
-        <h5>当前投资组合</h5>
+        <h6>当前投资组合</h6>
         <div className="qa-ring" style={{background:'conic-gradient('+stops.join(',')+')'}}>
           <div><b>{(100*exposure).toFixed(1)}%</b><small>股票仓位</small></div>
         </div>
       </div>
       <div>
-        <h5>风险监控</h5>
+        <h6>风险监控</h6>
         {risk.map(r => <div className="qa-risk" key={r.label}>
           <span>{r.label}</span><b>{r.value != null ? pct(r.value) : '样本不足'}</b>
           <meter min="0" max="1" value={r.value ?? 0}/>
