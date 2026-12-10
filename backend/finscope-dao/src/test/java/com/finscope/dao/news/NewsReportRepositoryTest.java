@@ -158,6 +158,38 @@ class NewsReportRepositoryTest {
     }
 
     @Test
+    void agentSearchMatchesAliasesAcrossDaysAndPagesEventGroupsAtTheSameWatermark() {
+        var older = report("older", "首开股份获批发债");
+        older.setPublishedAt(now.minusDays(5));
+        older.setContent("长".repeat(600));
+        var latest = report("latest", "楼市成交变化");
+        var syndicated = report("duplicate", "楼市成交变化转载");
+        syndicated.setSourceName("第二信源");
+        var outOfRange = report("out", "楼市政策");
+        outOfRange.setPublishedAt(now.minusDays(8));
+        repository.ingest(List.of(older, latest, syndicated, outOfRange, report("other", "无关报道")));
+        link("latest", "event", "NEW_EVENT");
+        link("duplicate", "event", "DUPLICATE");
+        NewsWindowQuery query = query();
+        query.setSize(1);
+        List<String> terms = List.of("房地产", "楼市", "首开股份");
+        var first = repository.search(query, now.minusDays(6), now, terms);
+        assertEquals(2, first.getTotal());
+        assertEquals("latest", first.getItems().getFirst().getId());
+        assertEquals(2, first.getItems().getFirst().getMergedReportCount());
+        repository.ingest(List.of(report("new", "首开股份新进展")));
+        query.setPage(1);
+        var second = repository.search(query, now.minusDays(6), now, terms);
+        assertEquals(2, second.getTotal());
+        assertEquals("older", second.getItems().getFirst().getNewsReportId());
+        assertEquals(500, second.getItems().getFirst().getExcerpt().length());
+        query.setPage(0);
+        query.setSource("第二信源");
+        assertEquals("duplicate", repository.search(query, now.minusDays(6), now, terms).getItems().getFirst().getId());
+        assertEquals(0, repository.search(query, now.minusDays(6), now, List.of("%")).getTotal());
+    }
+
+    @Test
     void retentionKeepsInvestmentAndJournalEvidenceAndCleansOrphans() {
         repository.ingest(List.of(report("1", "观察"), report("2", "普通"), report("3", "大事记")));
         jdbc.update("INSERT INTO investment_reaction_source VALUES('NEWS_ITEM','1','EVENT:1')");

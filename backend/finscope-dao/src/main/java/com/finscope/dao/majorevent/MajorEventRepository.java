@@ -2,6 +2,8 @@ package com.finscope.dao.majorevent;
 
 import com.finscope.common.util.TimeUtil;
 import com.finscope.domain.majorevent.MajorEvent;
+import com.finscope.domain.news.NewsSearchHit;
+import com.finscope.domain.news.NewsSearchPage;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -13,6 +15,7 @@ import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
@@ -86,6 +89,36 @@ public class MajorEventRepository {
         List<MajorEvent> matches = jdbc.query("SELECT * FROM major_event WHERE title=? AND created_at<=? "
                 + "ORDER BY id DESC LIMIT 2", mapper, title, TimeUtil.text(cutoff));
         return matches.size() == 1 ? Optional.of(matches.get(0)) : Optional.empty();
+    }
+
+    public long latestId() {
+        return jdbc.queryForObject("SELECT COALESCE(MAX(id),0) FROM major_event", Long.class);
+    }
+
+    public NewsSearchPage search(LocalDate from, LocalDate to, List<String> terms, String source,
+                                 long asOfId, int page, int size) {
+        StringBuilder where = new StringBuilder(" FROM major_event WHERE occurred_date>=? AND occurred_date<=? AND id<=?");
+        List<Object> args = new ArrayList<>(List.of(TimeUtil.text(from), TimeUtil.text(to), asOfId));
+        if (!source.isEmpty()) {
+            where.append(" AND source_name=?");
+            args.add(source);
+        }
+        if (!terms.isEmpty()) {
+            where.append(" AND (").append(String.join(" OR ", Collections.nCopies(terms.size(),
+                    "instr(lower(title || ' ' || COALESCE(summary,'')),lower(?))>0"))).append(")");
+            args.addAll(terms);
+        }
+        long total = jdbc.queryForObject("SELECT COUNT(*)" + where, Long.class, args.toArray());
+        args.add(size);
+        args.add((long) page * size);
+        List<NewsSearchHit> items = jdbc.query("SELECT id,title,SUBSTR(summary,1,500) excerpt,source_name,source_url,"
+                        + "occurred_date,CASE WHEN origin_type='NEWS_ITEM' THEN origin_key END news_report_id" + where
+                        + " ORDER BY occurred_date DESC,id DESC LIMIT ? OFFSET ?",
+                (rs, index) -> NewsSearchHit.builder().id(rs.getString("id")).newsReportId(rs.getString("news_report_id"))
+                        .title(rs.getString("title")).excerpt(rs.getString("excerpt")).sourceName(rs.getString("source_name"))
+                        .url(rs.getString("source_url")).occurredDate(TimeUtil.localDate(rs, "occurred_date")).build(),
+                args.toArray());
+        return NewsSearchPage.builder().total(total).items(items).build();
     }
 
     public Optional<MajorEvent> findById(Long id) {

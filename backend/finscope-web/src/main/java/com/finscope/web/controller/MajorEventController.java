@@ -3,14 +3,18 @@ package com.finscope.web.controller;
 import com.finscope.common.api.ApiResponse;
 import com.finscope.domain.majorevent.MajorEvent;
 import com.finscope.domain.news.NewsReportInterpretationView;
+import com.finscope.domain.news.NewsSearchPage;
 import com.finscope.service.majorevent.MajorEventInterpretationService;
 import com.finscope.service.majorevent.MajorEventService;
+import com.finscope.service.news.NewsSearchService;
 import com.finscope.web.request.CreateMajorEventRequest;
+import com.finscope.web.request.NewsSearchRequest;
 import com.finscope.web.request.UpdateMajorEventRequest;
 import com.finscope.web.response.ApiResponses;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,6 +33,8 @@ import java.util.List;
 public class MajorEventController {
     @Resource
     private MajorEventService service;
+    @Resource
+    private NewsSearchService search;
 
     @Resource
     private MajorEventInterpretationService interpretations;
@@ -58,6 +64,11 @@ public class MajorEventController {
                                                @RequestParam(required = false) LocalDate from,
                                                @RequestParam(required = false) LocalDate to) {
         return ApiResponses.success(service.list(originType, category, from, to));
+    }
+
+    @GetMapping("/search")
+    public ApiResponse<NewsSearchPage> search(@ModelAttribute NewsSearchRequest request) {
+        return ApiResponses.success(search.searchMajorEvents(request.toQuery()));
     }
 
     /**

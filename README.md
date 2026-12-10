@@ -319,6 +319,13 @@ VITE_WEAVRIA_AGENT_URL=http://127.0.0.1:8765 npm run dev
 不接受模型提供 URL、HTTP 方法或 SQL，并显式关闭刷新开关；不会修改 FinScope 数据或执行交易。
 可提交的示例配置见 `frontend/.env.example`。
 
+新闻问答使用 `GET /api/news/window/search` 检索已入库且仍保留的报道，必要时使用
+`GET /api/major-events/search` 补查大事记。两个接口都支持上海时间的起止日期（含首尾）、
+逗号分隔的主题别名、精确来源和分页，默认查询最近七个自然日，`lookbackDays=1` 查询今天。翻页沿用首屏返回的
+`from`、`to` 和 `asOfSequence`。`GET /api/news/window/evidence?id=...` 提供有界的正文、
+同事件报道链接和历史版本摘录。这三个接口仅读取本地记录，普通新闻的保留期仍为七天，
+已引用的新闻和大事记可提供更久的历史线索。
+
 ### 不使用 Docker 运行行情服务
 
 ```bash
