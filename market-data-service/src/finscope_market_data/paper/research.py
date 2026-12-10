@@ -225,6 +225,9 @@ def invoke(output_type, message, context=None, *, model=RESEARCH_MODEL, public_s
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+        selection = path / "selection-preview.json"
+        if context and selection.is_file():
+            context["selectionPreview"] = json.loads(selection.read_text())
         audit = path / "tools.jsonl"
         if context and audit.is_file():
             context["toolLog"] = audit.read_text().splitlines()[:32]
@@ -616,12 +619,18 @@ class ResearchJobs:
                     version=r["version"],
                     created=r["created"],
                     log=json.loads(r["log"]),
+                    selectionPreview=json.loads(r["request"]).get("selectionPreview"),
                     hypothesis=json.loads(r["request"])["origin"],
                     dailyResearch=bool(json.loads(r["request"]).get("dailyPython")),
                     researchDate=json.loads(r["request"]).get("researchDate"),
                 )
                 for r in db.execute("SELECT * FROM paper_job ORDER BY id DESC LIMIT 60")
             ]
+
+    def save_selection_preview(self, job, preview, source):
+        with self.lab.db() as db:
+            db.execute("UPDATE paper_job SET request=json_set(request,'$.selectionPreview',json(?)) WHERE id=?",
+                       (json.dumps(dict(**preview, source=source), ensure_ascii=False, allow_nan=False), job))
 
     def update(self, job, state, message):
         with self.lab.db() as db:
@@ -1024,9 +1033,12 @@ class ResearchJobs:
             prompt["priorDevelopment"] = [self.trial_view(t) for t in trials]
             for attempt in range(3):
                 try:
-                    program = await asyncio.to_thread(
-                        author, prompt, previous, diagnostic, context
-                    )
+                    try:
+                        program = await asyncio.to_thread(author, prompt, previous, diagnostic, context)
+                    finally:
+                        compact = context.pop("selectionPreview", None)
+                        if compact is not None:
+                            self.save_selection_preview(job, compact, f"候选 {ordinal} 开发试算")
                     for line in context.pop("toolLog", []):
                         self.update(job, "CODING", line[:300])
                     previous = program.code

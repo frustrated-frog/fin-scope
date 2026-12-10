@@ -30,3 +30,28 @@ def test_filter_pair_and_budget_use_only_selected_clock_and_independent_seats():
     assert pair["low"] == "000001" and pair["highShares"] == 200 and large["daysWithPairs"] == 1
     with pytest.raises(ValidationError):
         SelectionPreview(filters=[dict(field="roe", minimum=1, maximum=0)])
+
+
+@pytest.mark.asyncio
+async def test_gateway_preview_persists_full_interval_summary_when_requesting_one_page(tmp_path):
+    import gzip
+    import json
+    from finscope_market_data.paper.gateway import development_tools
+    from finscope_market_data.paper.lab import PaperLab
+
+    dataset = tmp_path / "dev.gz"
+    rows = [dict(at=f"2026-10-{day}T14:45:00+08:00", close=10., amount=500., researchFacts={"filing":{"roe":roe}})
+            for day, roe in [(12,0.),(13,.1)]]
+    with gzip.open(dataset, "wt") as stream:
+        json.dump({"600001":rows}, stream)
+    config = tmp_path / "research.json"
+    config.write_text(json.dumps(dict(capital=20000, developmentFile=str(dataset))))
+    await development_tools(config).call_tool("preview_selection", dict(
+        spec=dict(filters=[dict(field="roe", minimum=0, include_minimum=False)]), limit=1))
+    compact = json.loads(config.with_name("selection-preview.json").read_text())
+    assert compact["sessions"] == 2 and compact["last"] == "2026-10-13"
+    assert compact["stages"][1] == dict(label="ROE>0%", days=1)
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    job = lab.jobs.submit(dict(origin="选股试算"))["jobId"]
+    lab.jobs.save_selection_preview(job, compact, "候选 1 开发试算")
+    assert lab.jobs.list()[0]["selectionPreview"] == {**compact, "source":"候选 1 开发试算"}

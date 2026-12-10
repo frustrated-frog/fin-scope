@@ -15,7 +15,7 @@ from .timeframes import Timeframes
 from .factor_library import bind
 from .analysis import coverage, development_replay, factor_report
 from .return_targets import selected_targets
-from .selection_preview import SelectionPreview, preview
+from .selection_preview import SelectionPreview, preview, summary
 from .signal_horizons import FactorWindowStudy
 from .signal_portfolios import PortfolioStudy
 
@@ -53,12 +53,14 @@ def development_tools(config):
         seat (decision close plus buy costs, not a fill). Greedy disjoint pairs prefer gaps in listed order.
         Fractions for returns/ROE. Relative gap uses larger/smaller - 1. No orders or backtests."""
         result = preview(panel, spec, context["capital"])
+        compact = summary(spec, result)
+        config.with_name("selection-preview.json").write_text(json.dumps(compact, ensure_ascii=False))
         days = result.pop("days")
         offset = max(0, offset)
         page = days[offset:offset + min(10, max(1, limit))]
         audit(f"选股试算 · {result['sessions']} 日 · 有候选 {result['daysWithCandidates']} 日"
               + (f" · 可配对 {result['daysWithPairs']} 日" if spec.pair else ""))
-        return dict(**result, days=page, nextOffset=offset + len(page) if offset + len(page) < len(days) else None)
+        return dict(**result, stages=compact["stages"], days=page, nextOffset=offset + len(page) if offset + len(page) < len(days) else None)
 
     @tools.tool()
     def query_bars(

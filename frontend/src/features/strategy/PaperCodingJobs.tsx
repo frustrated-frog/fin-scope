@@ -10,6 +10,10 @@ interface Job {
   version?: number;
   hypothesis: string;
   log: string[];
+  selectionPreview?: {
+    source: string; first: string | null; last: string | null; sessions: number; clock: string;
+    seatBudget: number; stages: { label: string; days: number }[];
+  } | null;
 }
 
 const endpoint = '/api/quant/paper/versions/jobs';
@@ -65,6 +69,12 @@ export function PaperCodingJobs({ onOpen }: { onOpen: (id: number) => void }) {
       <details>
         <summary><span className="paper-job-state" data-state={job.state}>{stages[job.state] ?? job.state}</span>
           <strong>{job.hypothesis}</strong><time>{job.created.slice(5, 16).replace('T', ' ')}</time></summary>
+        {job.selectionPreview && <section className="paper-selection-preview" aria-label="选股试算">
+          <header><strong>选股试算</strong><span>{job.selectionPreview.source} · 每日 {job.selectionPreview.clock}</span></header>
+          <p>{job.selectionPreview.first ?? '—'} 至 {job.selectionPreview.last ?? '—'} · {job.selectionPreview.sessions} 个开发交易日 · 每席预算 {job.selectionPreview.seatBudget.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 元</p>
+          <ul aria-label="各步仍有候选或配对的天数">{job.selectionPreview.stages.map((s, i) =>
+            <li key={i}><span>{s.label}</span><strong>{s.days} 天</strong></li>)}</ul>
+        </section>}
         {job.state === 'CONCLUDED' && (evidence[job.id] ?
           evidence[job.id].length > 0 ? <PaperResearchEvidence trials={evidence[job.id]}/> : <p>本次评议决定继续观察原账户。</p>
           : <button className="quant-record-link" onClick={async () => {

@@ -19,6 +19,7 @@ class RangeFilter(BaseModel):
     field: Metric
     minimum: float | None = None
     maximum: float | None = None
+    include_minimum: bool = True
 
     @model_validator(mode="after")
     def ordered(self):
@@ -128,7 +129,8 @@ def preview(panel, spec, capital):
         before = len(rows)
         for f in spec.filters:
             valid = {c: v for c, v in rows.items() if v.get(f.field) is not None}
-            rows = {c: v for c, v in valid.items() if (f.minimum is None or v[f.field] >= f.minimum)
+            rows = {c: v for c, v in valid.items() if
+                    (f.minimum is None or v[f.field] > f.minimum or f.include_minimum and v[f.field] == f.minimum)
                     and (f.maximum is None or v[f.field] <= f.maximum)}
             counts.append(dict(field=f.field, missing=before - len(valid), remaining=len(rows)))
             before = len(rows)
@@ -139,3 +141,36 @@ def preview(panel, spec, capital):
     return dict(clock=spec.clock, seatBudget=budget, sessions=len(days),
                 daysWithCandidates=sum(bool(d["eligible"]) for d in days),
                 daysWithPairs=sum(bool(d["pairing"]["pairs"]) for d in days) if spec.pair else None, days=days)
+
+_METRIC_LABELS = dict(close="收盘价", amount="成交额", cap="总市值", pb="市净率", pe="市盈率",
+                      roe="ROE", netProfit="单季净利润", operatingCashFlow="单季经营现金流",
+                      assetsStart="期初总资产", assetsEnd="期末总资产", cashConversion="单季现金利润比",
+                      return20="20 日涨幅", concentration20="20 日涨幅集中度")
+
+
+def summary(spec, result):
+    """Days passing each condition across the entire development interval, before pagination."""
+    days = result["days"]
+    stages = [dict(label="有当时报价", days=sum(d["quoted"] > 0 for d in days))]
+    for i, f in enumerate(spec.filters):
+        percent = f.field in ("return20", "concentration20", "roe")
+        bounds = "、".join(label + (f"{100*v:g}%" if percent else f"{v:g}")
+                          for label, v in (("≥" if f.include_minimum else ">", f.minimum), ("≤", f.maximum))
+                          if v is not None)
+        stages.append(dict(label=_METRIC_LABELS[f.field] + (bounds or "有值"),
+                           days=sum(d["filters"][i]["remaining"] > 0 for d in days)))
+    pair = spec.pair
+    if pair:
+        labels = [f"{_METRIC_LABELS[pair.rank_by]} 高低各 1/{pair.tails}"]
+        if pair.same_industry:
+            labels.append("同行业")
+        labels.extend(_METRIC_LABELS[g.field] + (f"比值 ≤ {1 + g.maximum:g}" if g.relative
+                      else f"差 ≤ {100*g.maximum:g} 个百分点" if g.field in ("return20", "concentration20", "roe")
+                      else f"绝对差 ≤ {g.maximum:g}") for g in pair.gaps)
+        labels.append("两边都能买入整手")
+        for i, label in enumerate(labels):
+            stages.append(dict(label=label, days=sum(d["pairing"]["stages"][i]["edges"] > 0 for d in days)))
+    else:
+        stages.append(dict(label="可买入整手", days=sum(d["affordable"] > 0 for d in days)))
+    return dict(first=days[0]["day"] if days else None, last=days[-1]["day"] if days else None,
+                clock=spec.clock, sessions=len(days), seatBudget=result["seatBudget"], stages=stages)
