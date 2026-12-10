@@ -282,6 +282,94 @@
 .paper-execution-health strong { color:var(--research-accent); }
 .paper-lab .paper-execution-health details { margin:0; }
 
+.paper-account-detail {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.paper-account > .paper-account-detail { margin-top: 8px; }
+.paper-lab .paper-account-detail :is(.arp, .quant-readout, .quant-chart, .att-card, .plan-stages) {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+.paper-account-detail > * { min-width: 0; margin-block: 0; }
+.quant-workspace[data-research] .paper-lab .paper-account-detail :is(h4, .arp-head h5, .plan-stages h5) {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.paper-account-detail :is(h5, h6) { font-size: 13px; line-height: 1.35; }
+.paper-account-detail small { font-size: 11px; }
+.quant-workspace[data-research] .paper-lab .paper-account-detail p {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.paper-account-detail > p { color: var(--muted); }
+.quant-workspace[data-research] .paper-lab .paper-account-detail details > p { padding: 6px 8px; }
+.quant-workspace[data-research] .paper-lab .paper-account-detail details > summary {
+  min-height: 30px;
+  padding: 5px 34px 5px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.quant-workspace[data-research] .paper-lab .paper-account-detail details > summary::before {
+  right: 8px;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+}
+.quant-workspace[data-research] .paper-lab .paper-account-detail details > summary::after { right: 14px; width: 5px; height: 5px; }
+.paper-lab .paper-account-detail :is(header select, .arp-controls select, .quant-action) {
+  padding: 4px 7px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.paper-account-detail :is(.arp-head, .arp-controls, .paper-execution-health, .paper-chart-key) {
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.paper-account-detail .arp-tabs { gap: 12px; margin: 7px 0 5px; }
+.paper-account-detail .arp-tabs button { padding: 5px 0; font-size: 12px; }
+.paper-account-detail :is(.arp-concentration, .arp-summary) { margin-block: 8px; gap: 4px 8px; }
+.paper-account-detail :is(.arp-concentration b, .arp-summary strong, .wf-kpis strong, .paper-cash-ledger dd) {
+  font-size: 16px;
+  line-height: 1.25;
+}
+.paper-account-detail .arp-concentration strong { font-size: 13px; }
+.paper-account-detail :is(.arp-industries, .arp-drawdown, .arp-decomposition, .arp-balances) { margin-top: 8px; }
+.paper-account-detail :is(.arp-pair, .arp-shocks > div, .arp > footer) { padding-block: 5px; font-size: 12px; }
+.paper-account-detail .arp-industry-list > div { padding: 4px 6px; font-size: 12px; }
+.paper-account-detail .arp > footer { margin-top: 7px; font-size: 11px; }
+.paper-lab .paper-account-detail :is(.arp-table, .paper-position-table, .att-card table) { font-size: 12px; }
+.paper-lab .paper-account-detail :is(.arp-table, .paper-position-table, .att-card table) :is(th, td) { padding: 5px 6px; }
+.paper-lab .paper-account-detail :is(.arp-table, .paper-position-table, .att-card table) thead th { font-size: 11px; }
+.paper-account-detail .quant-chart svg { max-height: 210px; margin-top: 6px; }
+.paper-account-detail .paper-trace-pending { gap: 8px; padding: 9px 12px; }
+.paper-account-detail .paper-trace-pending strong { font-size: 13px; }
+.paper-account-detail :is(.paper-cash-ledger, .wf-kpis, .plan-stages dl, .execution-metrics) { margin-block: 7px; }
+.paper-account-detail :is(.paper-cash-ledger > div, .wf-kpis > div) { padding: 7px 9px; }
+.paper-account-detail .paper-cash-ledger > div + div::before { inset-block: 7px; }
+.paper-account-detail :is(.paper-cash-ledger dt, .wf-kpis span, .execution-metrics dt) { margin-bottom: 2px; font-size: 11px; }
+.paper-account-detail .execution-report { padding-top: 0; }
+.paper-account-detail .execution-metrics { gap: 6px 10px; }
+.paper-account-detail .paper-review > header > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.paper-account-detail .paper-glass .paper-events { margin-top: 8px; padding-inline-start: 10px; }
+.paper-account-detail .paper-glass .paper-events details { margin-top: 4px; }
+.paper-account-detail .paper-glass .paper-events details::before { top: 12px; left: -13px; width: 5px; height: 5px; }
+.paper-account-detail :is(.paper-decision-title strong, .paper-glass .paper-events summary > span, .paper-scores b) { font-size: 12px; }
+.paper-account-detail :is(.paper-decision-values, .paper-point-reason, .paper-point-book, .paper-scores li) { font-size: 12px; line-height: 1.5; }
+.paper-account-detail :is(.paper-replay-body, .paper-decision) { padding: 6px 8px; }
+.paper-account-detail .paper-factor-board { margin-top: 7px; }
+.paper-account-detail .paper-factor-board h5 { margin: 7px 0 3px; font-size: 13px; }
+.paper-account-detail .paper-scores li { padding-block: 4px; }
+
 .paper-model-study dl {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));

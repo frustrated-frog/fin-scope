@@ -797,42 +797,44 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                 {accountsOnly && detail && <PerformanceLedger key={'forward-ledger-' + active.id}
                   version={active.id} source="FORWARD" stockNames={detail.stockNames}
                   latestClose={detail.daily?.filter(p => p.at.slice(11,16) === '15:00').slice(-1)[0]?.at}/>}
-                {accountsOnly && book && <AccountPortfolioRisk key={active.id} version={active.id}
-                  day={day || detail?.day || book.last?.slice(0,10) || ''} days={detail?.days ?? []}
-                  tick={detail?.daySummary?.at} onDay={setDay} name={stockName}/>}
-                {accountsOnly && detail?.daySummary?.attribution && <ForwardPnl value={detail.daySummary.attribution} name={stockName}/>}
-                {accountsOnly && <details><summary>策略假设</summary><p>{spec.rule.hypothesis}</p></details>}
                 {!accountsOnly && <p>初始本金 ¥{currency(spec.capital)} · 五分钟撮合 · {classic ? '快照末期股票池 ' : ''}{spec.codes.length} 只</p>}
-                {accountsOnly && detail?.executionHealth && <div className="paper-execution-health">
-                  <strong>{detail.executionHealth.date} 执行</strong><span>{detail.executionHealth.executed} / {detail.executionHealth.due} 个到期时点已运行</span>
-                  {detail.executionHealth.days.some(day => day.missed > 0) && <details><summary>查看近七天漏跑时点</summary>
-                    {detail.executionHealth.days.filter(day => day.missed > 0).map(day =>
-                      <p key={day.date}>{day.date} · {day.missed} 次 · {day.missingTimes.join(' · ')}</p>)}</details>}
-                </div>}
-                {accountsOnly && active.started && (
-                  <>
-                    <PaperTrace
-                      points={detail?.daily ?? []}
-                      capital={spec.capital}
-                      controlLabel={detail?.history.model ? '因子等权对照' : undefined}
-                      selected={detail?.day}
-                      onDay={setDay}
-                    />
+                {accountsOnly && <div className="paper-account-detail">
+                  {book && <AccountPortfolioRisk key={active.id} version={active.id}
+                    day={day || detail?.day || book.last?.slice(0,10) || ''} days={detail?.days ?? []}
+                    tick={detail?.daySummary?.at} onDay={setDay} name={stockName}/>}
+                  {detail?.daySummary?.attribution && <ForwardPnl value={detail.daySummary.attribution} name={stockName}/>}
+                  <details><summary>策略假设</summary><p>{spec.rule.hypothesis}</p></details>
+                  {detail?.executionHealth && <div className="paper-execution-health">
+                    <strong>{detail.executionHealth.date} 执行</strong><span>{detail.executionHealth.executed} / {detail.executionHealth.due} 个到期时点已运行</span>
+                    {detail.executionHealth.days.some(day => day.missed > 0) && <details><summary>查看近七天漏跑时点</summary>
+                      {detail.executionHealth.days.filter(day => day.missed > 0).map(day =>
+                        <p key={day.date}>{day.date} · {day.missed} 次 · {day.missingTimes.join(' · ')}</p>)}</details>}
+                  </div>}
+                  {active.started && (
+                    <>
+                      <PaperTrace
+                        points={detail?.daily ?? []}
+                        capital={spec.capital}
+                        controlLabel={detail?.history.model ? '因子等权对照' : undefined}
+                        selected={detail?.day}
+                        onDay={setDay}
+                      />
+                      <p>
+                        启动于 {active.started.slice(0, 16).replace('T', ' ')} ·
+                        最近行情{' '}
+                        {book?.last?.slice(0, 16).replace('T', ' ') ?? '等待中'}
+                      </p>
+                    </>
+                  )}
+                  {control && (
                     <p>
-                      启动于 {active.started.slice(0, 16).replace('T', ' ')} ·
-                      最近行情{' '}
-                      {book?.last?.slice(0, 16).replace('T', ' ') ?? '等待中'}
+                      {spec.parent ? '同期原因子账户 #' + spec.parent : '同期因子等权账户'} · 净值 ¥
+                      {currency(control.equity)} · 扣费后收益差{' '}
+                      {pct((equity - control.equity) / spec.capital)} ·
+                      两个账户同时启动
                     </p>
-                  </>
-                )}
-                {accountsOnly && control && (
-                  <p>
-                    {spec.parent ? '同期原因子账户 #' + spec.parent : '同期因子等权账户'} · 净值 ¥
-                    {currency(control.equity)} · 扣费后收益差{' '}
-                    {pct((equity - control.equity) / spec.capital)} ·
-                    两个账户同时启动
-                  </p>
-                )}
+                  )}
+                </div>}
               </section>
               {!accountsOnly && detail && !detail.history.curve.length && <p>此版本尚无账户历史回测。</p>}
               {!accountsOnly && detail && detail.history.curve.length > 0 && (
@@ -977,54 +979,56 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                   <p>{spec.codes.map(stockName).join(' · ')}</p>
                 </details>
               </section>}
-              {accountsOnly && detail?.forwardEvidence && <section className="quant-readout paper-glass"><header><h4>前向研究观察</h4><small>{detail.forwardEvidence.status}</small></header>
-                <p>已观察 {detail.forwardEvidence.sessions} 个交易日 · {detail.forwardEvidence.fills} 笔成交 · 最大回撤 {pct(detail.forwardEvidence.maxDrawdown)} · 费用占本金 {pct(detail.forwardEvidence.feeRate)} · 相对基准 {pct(detail.forwardEvidence.relativeReturn)}</p>
-                {detail.forwardEvidence.reasons.length > 0 && <p>{detail.forwardEvidence.reasons.join(' · ')}</p>}</section>}
-              {accountsOnly && book && <><Holdings book={book} capital={spec.capital} stockName={stockName}/>
-                {book.rebalancePlan && <PlanReport visual plan={book.rebalancePlan} name={stockName}/>}
-                {detail?.forwardPerformance && <PerformanceReport value={detail.forwardPerformance} costs={book.executionCosts}/>}</>}
-              {accountsOnly && control && <details className="quant-readout paper-glass"><summary>
-                {detail?.history.model ? '因子等权对照' : '原策略对照'}持仓 · {control.fills} 笔成交
-              </summary><Holdings book={control} capital={spec.capital} stockName={stockName}/></details>}
-              {accountsOnly && detail && (
-                <section className="quant-readout">
-                  <header>
-                    <div><h4>AI 收益复盘</h4>
-                      {detail.days.length > 0 && <select aria-label="复盘交易日" value={detail.day} onChange={e => setDay(e.target.value)}>
-                        {detail.day && !detail.days.includes(detail.day) && <option>{detail.day}</option>}
-                        {detail.days.map(date => <option key={date}>{date}</option>)}
-                      </select>}
-                    </div>
-                    <button className="quant-action"
-                      onClick={review}
-                      disabled={busy || !detail.points.length}
-                    >
-                      {busy ? '正在复盘…' : '复盘所选交易日'}
-                    </button>
-                  </header>
-                  <p>
-                    {detail.daySummary && <>截至 {detail.daySummary.at.slice(11, 16)} · 当日盈亏 ¥{currency(detail.daySummary.pnl)}
-                      {' · '}{detail.daySummary.fills} 笔成交 · 费用 ¥{currency(detail.daySummary.fees)}。</>}
-                    {' '}有行情记录的交易日，系统从 15:10 起自动生成复盘。
-                  </p>
-                  {detail.review && (
-                    <>
-                      <small>
-                        {detail.review.at.slice(0, 16).replace('T', ' ')} ·{' '}
-                        {detail.review.model}
-                      </small>
-                      {detail.review.executionLesson && <a href="#paper-execution-quality">查看收盘执行案例与逐笔凭据</a>}
-                      <p style={{ whiteSpace: 'pre-wrap' }}>
-                        {detail.review.text.replace(/(?<![\w.])(?:SH|SZ)?(\d{6})(?:\.(?:SH|SZ))?(?![\w]|\.\d)/gi,
-                          (match, code: string) => spec.codes.includes(code) ? stockName(code) : match)}
-                      </p>
-                    </>
-                  )}
-                </section>
-              )}
-              {accountsOnly && detail && (
-                <Decisions detail={detail} selectDay={setDay} stockName={stockName} />
-              )}
+              {accountsOnly && <div className="paper-account-detail">
+                {detail?.forwardEvidence && <section className="quant-readout paper-glass"><header><h4>前向研究观察</h4><small>{detail.forwardEvidence.status}</small></header>
+                  <p>已观察 {detail.forwardEvidence.sessions} 个交易日 · {detail.forwardEvidence.fills} 笔成交 · 最大回撤 {pct(detail.forwardEvidence.maxDrawdown)} · 费用占本金 {pct(detail.forwardEvidence.feeRate)} · 相对基准 {pct(detail.forwardEvidence.relativeReturn)}</p>
+                  {detail.forwardEvidence.reasons.length > 0 && <p>{detail.forwardEvidence.reasons.join(' · ')}</p>}</section>}
+                {book && <><Holdings book={book} capital={spec.capital} stockName={stockName}/>
+                  {book.rebalancePlan && <PlanReport visual plan={book.rebalancePlan} name={stockName}/>}
+                  {detail?.forwardPerformance && <PerformanceReport value={detail.forwardPerformance} costs={book.executionCosts}/>}</>}
+                {control && <details className="quant-readout paper-glass"><summary>
+                  {detail?.history.model ? '因子等权对照' : '原策略对照'}持仓 · {control.fills} 笔成交
+                </summary><Holdings book={control} capital={spec.capital} stockName={stockName}/></details>}
+                {detail && (
+                  <section className="quant-readout paper-review">
+                    <header>
+                      <div><h4>AI 收益复盘</h4>
+                        {detail.days.length > 0 && <select aria-label="复盘交易日" value={detail.day} onChange={e => setDay(e.target.value)}>
+                          {detail.day && !detail.days.includes(detail.day) && <option>{detail.day}</option>}
+                          {detail.days.map(date => <option key={date}>{date}</option>)}
+                        </select>}
+                      </div>
+                      <button className="quant-action"
+                        onClick={review}
+                        disabled={busy || !detail.points.length}
+                      >
+                        {busy ? '正在复盘…' : '复盘所选交易日'}
+                      </button>
+                    </header>
+                    <p>
+                      {detail.daySummary && <>截至 {detail.daySummary.at.slice(11, 16)} · 当日盈亏 ¥{currency(detail.daySummary.pnl)}
+                        {' · '}{detail.daySummary.fills} 笔成交 · 费用 ¥{currency(detail.daySummary.fees)}。</>}
+                      {' '}有行情记录的交易日，系统从 15:10 起自动生成复盘。
+                    </p>
+                    {detail.review && (
+                      <>
+                        <small>
+                          {detail.review.at.slice(0, 16).replace('T', ' ')} ·{' '}
+                          {detail.review.model}
+                        </small>
+                        {detail.review.executionLesson && <a href="#paper-execution-quality">查看收盘执行案例与逐笔凭据</a>}
+                        <p style={{ whiteSpace: 'pre-wrap' }}>
+                          {detail.review.text.replace(/(?<![\w.])(?:SH|SZ)?(\d{6})(?:\.(?:SH|SZ))?(?![\w]|\.\d)/gi,
+                            (match, code: string) => spec.codes.includes(code) ? stockName(code) : match)}
+                        </p>
+                      </>
+                    )}
+                  </section>
+                )}
+                {detail && (
+                  <Decisions detail={detail} selectDay={setDay} stockName={stockName} />
+                )}
+              </div>}
             </>
           )}
         </div>
