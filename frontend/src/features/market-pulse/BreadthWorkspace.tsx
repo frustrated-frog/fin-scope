@@ -23,16 +23,16 @@ const momentumLabels: Record<string, string> = {
 function BreadthMomentum({ breadth }: { breadth?: MarketBreadth }) {
   const momentum = breadth?.breadthMomentum;
   const metrics = [
-    { name: 'McClellan Oscillator', value: numberText(momentum?.mcclellanOscillator), detail: '样本净上涨家数 EMA19 − EMA39' },
-    { name: '10 日参与率 EMA', value: shareText(momentum?.breadthThrustRatio), detail: '日K样本平滑后的上涨参与程度' },
-    { name: 'TRIN', value: numberText(breadth?.volumePressure?.trin, 2), detail: '上涨/下跌家数比 ÷ 成交额比' },
-    { name: 'A-D Line', value: numberText(breadth?.advanceDeclineLine, 0), detail: '近60个观测日的样本净上涨累计' },
-    { name: '样本净上涨家数', value: numberText(breadth?.netAdvances, 0), detail: '日K样本上涨家数 − 下跌家数' },
-    { name: '净上涨成交额', value: amount(breadth?.volumePressure?.netAdvancingAmount), detail: '上涨成交额 − 下跌成交额' },
+    { name: 'McClellan Oscillator', code: 'MCC', value: numberText(momentum?.mcclellanOscillator), sign: momentum?.mcclellanOscillator == null ? 0 : Math.sign(momentum.mcclellanOscillator), detail: '样本净上涨家数 EMA19 − EMA39' },
+    { name: '10 日参与率 EMA', code: 'EMA10', value: shareText(momentum?.breadthThrustRatio), sign: momentum?.breadthThrustRatio == null ? 0 : momentum.breadthThrustRatio >= 0.5 ? 1 : -1, detail: '日K样本平滑后的上涨参与程度' },
+    { name: 'TRIN', code: 'ARMS', value: numberText(breadth?.volumePressure?.trin, 2), sign: 0, detail: '上涨/下跌家数比 ÷ 成交额比' },
+    { name: 'A-D Line', code: 'ADL', value: numberText(breadth?.advanceDeclineLine, 0), sign: breadth?.advanceDeclineLine == null ? 0 : Math.sign(breadth.advanceDeclineLine), detail: '近60个观测日的样本净上涨累计' },
+    { name: '样本净上涨家数', code: 'NET', value: numberText(breadth?.netAdvances, 0), sign: breadth?.netAdvances == null ? 0 : Math.sign(breadth.netAdvances), detail: '日K样本上涨家数 − 下跌家数' },
+    { name: '净上涨成交额', code: 'FLOW', value: amount(breadth?.volumePressure?.netAdvancingAmount), sign: breadth?.volumePressure?.netAdvancingAmount == null ? 0 : Math.sign(breadth.volumePressure.netAdvancingAmount), detail: '上涨成交额 − 下跌成交额' },
   ];
   return <section className="mbw-panel mbw-momentum" aria-label="宽度动量与累计指标">
     <header><div><span>持续性观察</span><h3>宽度动量</h3></div><span className="mbw-status">{momentumLabels[momentum?.status ?? 'UNAVAILABLE'] ?? '暂不可用'}</span></header>
-    <dl>{metrics.map(metric => <div key={metric.name}><dt>{metric.name}</dt><dd>{metric.value}</dd><small>{metric.detail}</small></div>)}</dl>
+    <dl>{metrics.map(metric => <div key={metric.name}><dt><span>{metric.name}</span><em aria-hidden="true">{metric.code}</em></dt><dd data-sign={metric.sign || undefined}>{metric.value}</dd><small>{metric.detail}</small></div>)}</dl>
     <footer>动量与累计指标按所选日展示。净上涨成交额是涨跌股票成交额之差，不代表资金净流入。</footer>
   </section>;
 }

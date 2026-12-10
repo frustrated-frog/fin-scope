@@ -15,6 +15,7 @@ import { RadarOverview } from './RadarOverview';
 import { BreadthWorkspace } from './BreadthWorkspace';
 import './RadarWorkspace.css';
 import './MarketPulseMaterials.css';
+import './MarketPulseTheme.css';
 
 const stageLabels: Record<string, string> = {
   RISK_ON: '放量进攻',
@@ -390,18 +391,41 @@ export function MarketPulseView({ addToast, setMessage, onOpenStockDiscovery, on
     );
   }
 
+  const confidence = Math.max(0, Math.min(100, regime?.confidenceScore ?? 0));
+  const currentStage = stageLabels[regime?.marketStage ?? ''] ?? '待校准';
+
   return (
-    <section className={`market-pulse-page${view === 'panorama' || view === 'reading' ? ' is-panorama' : view === 'review' ? ' is-radar' : view === 'breadth' ? ' is-breadth' : ''}`}
+    <section className={`market-pulse-page mp-hud-station${view === 'panorama' || view === 'reading' ? ' is-panorama' : view === 'review' ? ' is-radar' : view === 'breadth' ? ' is-breadth' : ''}`}
       onKeyDownCapture={event => { event.currentTarget.dataset.interaction = 'keyboard'; }}
       onPointerDownCapture={event => { event.currentTarget.dataset.interaction = 'pointer'; }}>
-      <nav className="market-pulse-tabs" role="tablist" aria-label="市场机会视图">
-        <button type="button" role="tab" aria-selected={view === 'reading'} onClick={() => setView('reading')}>今日速读</button>
-        <button type="button" role="tab" aria-selected={view === 'panorama'} onClick={() => setView('panorama')}>市场全景</button>
-        <button type="button" role="tab" aria-selected={view === 'review'} onClick={() => setView('review')}>今日雷达</button>
-        <button type="button" role="tab" aria-selected={view === 'transition'} onClick={() => setView('transition')}>转折与情景</button>
-        <button type="button" role="tab" aria-selected={view === 'breadth'} onClick={() => setView('breadth')}>市场宽度</button>
-        <button type="button" role="tab" aria-selected={view === 'history'} onClick={() => setView('history')}>历史演变</button>
-      </nav>
+      <header className="mp-intel-rail" aria-label="市场情报指挥栏">
+        <div className="mp-intel-brand">
+          <div className="mp-intel-id">
+            <span className="mp-intel-beacon" aria-hidden="true" />
+            <span className="mp-intel-code">SYS // MP-INTEL</span>
+            <time className="mp-intel-date">{workspace.businessDate ?? 'LATEST'}</time>
+          </div>
+          <div className="mp-intel-status-row">
+            <strong className="mp-intel-stage">{currentStage}</strong>
+            <span className="mp-intel-conf" title={`判断置信度 ${confidence}/100`}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle className="mp-conf-track" cx="12" cy="12" r="9" />
+                <circle className="mp-conf-arc" cx="12" cy="12" r="9" pathLength="100" strokeDasharray={`${confidence} 100`} />
+              </svg>
+              <b>{confidence}</b>
+            </span>
+            <span className={`mp-intel-quality quality-${workspace.qualityStatus.toLowerCase()}`}>{workspace.qualityStatus}</span>
+          </div>
+        </div>
+        <nav className="market-pulse-tabs" role="tablist" aria-label="市场机会视图">
+          <button type="button" role="tab" data-ch="01" aria-selected={view === 'reading'} onClick={() => setView('reading')}>今日速读</button>
+          <button type="button" role="tab" data-ch="02" aria-selected={view === 'panorama'} onClick={() => setView('panorama')}>市场全景</button>
+          <button type="button" role="tab" data-ch="03" aria-selected={view === 'review'} onClick={() => setView('review')}>今日雷达</button>
+          <button type="button" role="tab" data-ch="04" aria-selected={view === 'transition'} onClick={() => setView('transition')}>转折与情景</button>
+          <button type="button" role="tab" data-ch="05" aria-selected={view === 'breadth'} onClick={() => setView('breadth')}>市场宽度</button>
+          <button type="button" role="tab" data-ch="06" aria-selected={view === 'history'} onClick={() => setView('history')}>历史演变</button>
+        </nav>
+      </header>
       {view === 'review' && <RadarOverview workspace={workspace} stage={stageLabels[regime?.marketStage ?? ''] ?? '等待判断'}
         dimensions={[{ name: '趋势', value: label(regime?.trendState) }, { name: '流动性', value: label(regime?.liquidityState) }, { name: '风险偏好', value: label(regime?.riskAppetiteState) }, { name: '轮动速度', value: label(regime?.rotationState) }]}
         dates={dates} refreshing={refreshing} onLoad={date => void load(date)} onRefresh={() => void refresh()} />}
