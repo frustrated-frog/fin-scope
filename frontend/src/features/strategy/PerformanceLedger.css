@@ -101,3 +101,26 @@
 .perf-ledger .pl-chart .pl-grid-x {stroke-dasharray:2 5;opacity:.55}
 .perf-ledger .pl-chart .pl-account-area {fill:#4ea7be12;stroke:none}
 .perf-ledger .pl-chart .pl-marker {opacity:.6}
+
+.paper-lab .paper-account .perf-ledger { font-size: 12px; line-height: 1.5; }
+.paper-lab .paper-account .perf-ledger .pl-title {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding-bottom: 5px;
+}
+.paper-lab .paper-account .perf-ledger .pl-title h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.paper-account .perf-ledger .pl-title > span { font-size: 11px; }
+.paper-account .perf-ledger .pl-detail-head h5 { font-size: 13px; }
+.paper-lab .paper-account .perf-ledger .pl-overview strong {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.paper-account .perf-ledger :is(.pl-range label, select, table, .pl-detail p, .pl-detail-list dd, .pl-contributions button, .pl-lesson) {
+  font-size: 12px;
+}
