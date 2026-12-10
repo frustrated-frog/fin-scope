@@ -9,6 +9,7 @@ from ..research_panel import stock_key
 from ..risk_factors import BENCHMARK
 from . import alpha_forward_prices, cross_targets, forward_attribution, research_rights
 from .alpha_daily import get
+from .cross_universe import DatedSelection, UniverseScreen
 from .cross_panel import CrossPanel, period
 from .cross_signals import ClockedPanel, ResearchPanel
 from .engine import COMMISSION_RATE, MIN_COMMISSION, SHANGHAI, SLIPPAGE, advance, money, unfilled_reason, valid_bar
@@ -206,7 +207,7 @@ def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *
     options = {"capital": capital} if capital_aware else {}
     if control:
         options["control"] = True
-    weights = program.decide_cross_section(rows, day, **options)
+    weights = program.decide_cross_section(rows, day, **options) if rows else {}
     published = clock()
     if published >= datetime.combine(target, time(9, 30), SHANGHAI):
         return False
@@ -313,7 +314,13 @@ def evening(paper, rows, stamp, *, refreshed=None):
             forward_attribution.record_marks(book, point)
         rule = spec["rule"]
         market = markets.get(rule.get("crossSignalSet"), {})
-        if due and market:
+        selection_missing = False
+        has_market = bool(market)
+        if due and has_market and rule.get("crossUniverse"):
+            selection = DatedSelection(root, UniverseScreen.model_validate(rule["crossUniverse"]), rule["crossUniverseMode"])
+            market = selection.apply(market, as_of)
+            selection_missing = bool(selection.sessions[as_of]["candidates"] and not market)
+        if due and has_market and not selection_missing:
             # Start the benchmark at the preceding close even before the first marked portfolio day.
             if benchmark:
                 book.setdefault("crossIndexBase", benchmark)
@@ -325,7 +332,9 @@ def evening(paper, rows, stamp, *, refreshed=None):
             if planned:
                 book["crossPeriod"] = repr(period(as_of, rule["crossCadence"]))
                 book.pop("crossRetry", None)
-        status = "等待当日公开估值及日线" if due and not market else "日频计划已检查，等待下一交易日"
+        status = "等待当日公开估值及日线" if due and not has_market else "日频计划已检查，等待下一交易日"
+        if selection_missing:
+            status = "初筛名单缺少完整五分钟行情，等待补齐"
         write(paper, row, book, status, point)
 
 

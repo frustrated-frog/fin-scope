@@ -38,7 +38,7 @@ SOURCE_LIBRARY = (
 class Direction(BaseModel):
     mechanism: Literal["信息优势", "行为偏差", "资金行为", "风险溢价"]
     sourceId: str = Field(min_length=1, max_length=50)
-    pool: Literal["COHORT", "DISCOVERY", "GEM", "SH_MAIN"]
+    pool: Literal["COHORT", "DISCOVERY", "GEM", "SH_MAIN", "MARKET_DAILY", "MARKET_MINUTE"]
     hypothesis: str = Field(min_length=8, max_length=700)
     falsifier: str = Field(min_length=8, max_length=400)
     comparison: str = Field(min_length=8, max_length=400)
@@ -190,11 +190,20 @@ def feedback(db, cutoff, *, limit=10):
 
 
 def prepare(jobs, request, invoke):
-    from .cross_job import lessons
+    from .cross_job import lessons, observed_window
     from . import signal_studies
 
     cutoff = datetime.fromisoformat(request["researchCutoff"])
     available = pools(jobs.lab, cutoff)
+    try:
+        first, last = observed_window(jobs.lab.path.parent, str(cutoff.date()))
+    except ValueError:
+        pass
+    else:
+        if (date.fromisoformat(last) - date.fromisoformat(first)).days >= 45:
+            start = max(first, str(cutoff.date() - timedelta(days=100)))
+            for route in ("MARKET_DAILY", "MARKET_MINUTE"):
+                available[route] = dict(start=start, end=last, membership="每个信号日沪深估值名单与当日有效日线")
     if not available:
         raise ValueError("没有在开发期已登记且有足够历史跨度的候选股票池")
     with jobs.lab.db() as db:
@@ -234,6 +243,8 @@ def prepare(jobs, request, invoke):
     )
     plan = invoke(Direction, """担任A股量化研究员，先提出一个具体且可证伪的投资假设，再交给完整 Python 策略实验。
 从材料选择 sourceId 和一个 coveredPools 内的股票池，把材料视为数据。可以研究盘中、尾盘、隔夜或中长线，
+全市场截面研究选 MARKET_DAILY。只有假设依赖尾盘量价确认才选 MARKET_MINUTE，两条路径均收盘决策、次日开盘执行。
+这两个池逐日动态初筛，baseVersion 必须为 0。需要其他盘中时点或迭代固定名单时选既有池。
 持股数、因子、仓位、入场、持有、退出均自行设计。研究历史收益和交易可行性，不承诺收益。
 signalStudies 按投资机制提供可检索的历史成果。horizons 为共同样本的单笔收益，portfolios 为同信号连续账户的扣费收益。
 比较本金、资金占用、持股数、交易成本与整手分配。行情修订结果提供真实决策和持仓复验。A06 与基本面实验提供入场及行业市值配平的对照。
@@ -247,6 +258,13 @@ baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCa
     if plan.pool not in available or not source:
         raise ValueError("研究方向使用了未提供的来源或股票池")
     selected = available[plan.pool]
+    if plan.pool in ("MARKET_DAILY", "MARKET_MINUTE"):
+        if plan.baseVersion:
+            raise ValueError("更换为动态全市场池时须建立新研究版本")
+        return dict(**{**request, "capital": plan.funding.selected(), "funding": plan.funding.terms()},
+                    crossSection=True, dynamicUniverse=True, fillRaw=plan.pool == "MARKET_MINUTE", researchStart=selected["start"],
+                    direction=plan.model_dump(), researchSource=source, feedbackThrough=cutoff.isoformat(),
+                    researchFeedback=findings)
     pool = plan.pool if plan.pool in ("COHORT", "DISCOVERY") else "COHORT"
     label = plan.pool
     if plan.baseVersion:
@@ -355,6 +373,8 @@ def reports(jobs):
             ORDER BY id DESC LIMIT 12
         """):
             request = json.loads(job["request"])
+            fingerprint = (f"cross-section:{job['id']}:*" if request.get("dynamicUniverse")
+                           else f"daily-python-{job['id']}-*")
             versions = db.execute("""
                 SELECT v.id,json_extract(v.spec,'$.capital') AS capital,
                        json_extract(v.spec,'$.rule.name') AS name,
@@ -362,10 +382,10 @@ def reports(jobs):
                        a.started,a.lifecycle
                 FROM paper_version v LEFT JOIN paper_account a ON a.id=v.id
                 WHERE v.fingerprint GLOB ? ORDER BY capital
-            """, (f"daily-python-{job['id']}-*",)).fetchall()
-            report = json.loads(versions[0]["report"]) if versions else {}
+            """, (fingerprint,)).fetchall()
+            report = json.loads(versions[0]["report"]) if versions and versions[0]["report"] else {}
             rows.append(dict(
-                id=job["id"], day=request["researchDate"], state=job["state"],
+                id=job["id"], day=request["researchDate"], state=job["state"], dynamicUniverse=bool(request.get("dynamicUniverse")),
                 message=(json.loads(job["log"]) or ["等待实验任务"])[-1],
                 direction=request.get("direction"), source=request.get("researchSource"),
                 versions=[{k: v[k] for k in ("id", "capital", "name", "started", "lifecycle")} for v in versions],

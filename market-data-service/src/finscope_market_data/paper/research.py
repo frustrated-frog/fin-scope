@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field, ValidationError
 from . import classic_study, daily_python, factor_library, forward_attribution, strategy_context, tail_experiment
 from .classic_recipe import ClassicRequest, Recipe
 from .capital_policy import Policy
+from .cross_universe import Mode, UniverseScreen
 from .actions import annotate
 from .analysis import coverage, evaluate, frames, observe_close
 from .engine import ENGINE, LEGACY_ENGINE, SHANGHAI, advance, new_book
@@ -58,6 +59,8 @@ class PythonRule(Program):
     crossCadence: Literal["DAILY", "WEEKLY", "MONTHLY"] | None = None
     crossCapitalAware: bool = False
     crossSignalSet: Literal["ALPHA_V1", "ALPHA_V2"] | None = None
+    crossUniverse: UniverseScreen | None = None
+    crossUniverseMode: Mode | None = None
     crossControl: bool = False
     crossTargetExecution: bool = False
     exDateAccounting: bool = False
@@ -1122,6 +1125,10 @@ class ResearchJobs:
             request = await asyncio.to_thread(daily_python.prepare, self, request, invoke)
             with self.lab.db() as db:
                 db.execute("UPDATE paper_job SET request=? WHERE id=?", (json.dumps(request, ensure_ascii=False), job))
+            if request.get("dynamicUniverse"):
+                from . import cross_job
+                await asyncio.to_thread(cross_job.run, self, job, request, invoke, Program)
+                return
         self.update(job, "DATA", "读取冻结股票池，准备行情快照")
         forward = request.get("forwardEvidence")
         if forward and not request.get("forwardDecision"):
@@ -1290,7 +1297,7 @@ class ResearchJobs:
             **({"recipe": request["recipe"], "executionVersion": request.get("executionVersion", 1)} if request.get("recipe") else {}),
             **({"crossCadence": request["crossCadence"]} if request.get("crossCadence") else {}),
             **({"crossCapitalAware": True} if request.get("strategyCapital") and request.get("crossCadence") else {}),
-            **({k: request[k] for k in ("crossSignalSet", "crossControl", "crossTargetExecution") if k in request}),
+            **({k: request[k] for k in ("crossSignalSet", "crossControl", "crossTargetExecution", "crossUniverse", "crossUniverseMode") if k in request}),
             exDateAccounting=True,
             factorDiagnostics=not bool(request.get("recipe")),
             **program.model_dump(),

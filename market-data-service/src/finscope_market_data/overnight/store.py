@@ -86,11 +86,15 @@ class OvernightStore:
     def research_bars(self, code, through, *, since=None):
         """Completed archived days may repair research inputs, never frozen forecasts."""
         with self.connect() as db:
-            bounds = (code, since.isoformat() if since else '', through.isoformat())
-            live = db.execute('SELECT payload FROM overnight_minute WHERE code=? AND ended_at BETWEEN ? AND ? ORDER BY ended_at',
-                              bounds).fetchall()
-            history = db.execute('SELECT payload FROM overnight_historical_minute WHERE code=? AND ended_at BETWEEN ? AND ? ORDER BY ended_at',
-                                 bounds).fetchall()
+            return self.read_research_bars(db, code, since.isoformat() if since else '', through.isoformat())
+
+    @staticmethod
+    def read_research_bars(db, code, first, last):
+        bounds = (code, first, last)
+        live = db.execute('SELECT payload FROM overnight_minute WHERE code=? AND ended_at BETWEEN ? AND ? ORDER BY ended_at',
+                          bounds).fetchall()
+        history = db.execute('SELECT payload FROM overnight_historical_minute WHERE code=? AND ended_at BETWEEN ? AND ? ORDER BY ended_at',
+                             bounds).fetchall()
         from collections import defaultdict
         days, archived = defaultdict(list), defaultdict(list)
         for row in live:

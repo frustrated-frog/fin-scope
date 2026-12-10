@@ -5,13 +5,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..research_statements import QUALITY_FIELDS, quality_factors
 from ..overnight.engine import expected_times
 from .allocation_options import quote_cost
 from .cross_targets import lot
 from .investment_budget import target_shares
 
 Metric = Literal["close", "amount", "cap", "pb", "pe", "roe", "netProfit", "operatingCashFlow",
-                 "assetsStart", "assetsEnd", "cashConversion", "return20", "concentration20"]
+                 "assetsStart", "assetsEnd", "cashConversion", "return20", "concentration20", "cash_conversion_ttm",
+                 "accruals_to_assets", "cash_roa_ttm", "asset_growth_yoy", "profitable_quarters"]
 
 
 class RangeFilter(BaseModel):
@@ -55,7 +57,8 @@ class SelectionPreview(BaseModel):
 def fields(bar):
     facts = getattr(bar, "researchFacts", {}) or {}
     quarter = next(iter(facts.get("quarters") or []), {})
-    values = {**(facts.get("valuation") or {}), **(facts.get("filing") or {}), **quarter,
+    quality = facts.get("quality") or quality_factors(facts.get("quarters") or [], facts.get("industry"))
+    values = {**quality, **(facts.get("valuation") or {}), **(facts.get("filing") or {}), **quarter,
               "industry": facts.get("industry"), "close": bar.close, "amount": bar.amount}
     profit, cash = quarter.get("netProfit"), quarter.get("operatingCashFlow")
     if profit is not None and profit > 0 and cash is not None:
@@ -145,6 +148,7 @@ def preview(panel, spec, capital):
 _METRIC_LABELS = dict(close="收盘价", amount="成交额", cap="总市值", pb="市净率", pe="市盈率",
                       roe="ROE", netProfit="单季净利润", operatingCashFlow="单季经营现金流",
                       assetsStart="期初总资产", assetsEnd="期末总资产", cashConversion="单季现金利润比",
+                      **{k: label for k, label, _ in QUALITY_FIELDS},
                       return20="20 日涨幅", concentration20="20 日涨幅集中度")
 
 
@@ -153,7 +157,7 @@ def summary(spec, result):
     days = result["days"]
     stages = [dict(label="有当时报价", days=sum(d["quoted"] > 0 for d in days))]
     for i, f in enumerate(spec.filters):
-        percent = f.field in ("return20", "concentration20", "roe")
+        percent = f.field in ("return20", "concentration20", "roe", "accruals_to_assets", "cash_roa_ttm", "asset_growth_yoy")
         bounds = "、".join(label + (f"{100*v:g}%" if percent else f"{v:g}")
                           for label, v in (("≥" if f.include_minimum else ">", f.minimum), ("≤", f.maximum))
                           if v is not None)
@@ -165,7 +169,7 @@ def summary(spec, result):
         if pair.same_industry:
             labels.append("同行业")
         labels.extend(_METRIC_LABELS[g.field] + (f"比值 ≤ {1 + g.maximum:g}" if g.relative
-                      else f"差 ≤ {100*g.maximum:g} 个百分点" if g.field in ("return20", "concentration20", "roe")
+                      else f"差 ≤ {100*g.maximum:g} 个百分点" if g.field in ("return20", "concentration20", "roe", "accruals_to_assets", "cash_roa_ttm", "asset_growth_yoy")
                       else f"绝对差 ≤ {g.maximum:g}") for g in pair.gaps)
         labels.append("两边都能买入整手")
         for i, label in enumerate(labels):

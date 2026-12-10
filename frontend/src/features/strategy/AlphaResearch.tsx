@@ -67,6 +67,7 @@ type Account = {
   stocks: { code: string; net: number; min: number; held: boolean; rejected?: string[] }[];
 };
 type PythonResearch = {
+  dynamicUniverse?: boolean;
   id: number;
   day: string;
   state: string;
@@ -533,12 +534,19 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
   const [data, set] = useState<Report>();
   const [error, fail] = useState('');
   const [tick, refresh] = useState(0);
+  const [studyHash, setStudyHash] = useState(() => window.location.hash);
+  useEffect(() => {
+    const syncStudy = () => setStudyHash(window.location.hash);
+    window.addEventListener('hashchange', syncStudy);
+    return () => window.removeEventListener('hashchange', syncStudy);
+  }, []);
   useEffect(() => {
     const ctrl = new AbortController();
     fail('');
+    const linkedJob = /^#cross-research-(\d+)$/.exec(studyHash);
     api<Report>('/api/quant/paper/versions/desk-studies', {
       method: 'POST',
-      body: JSON.stringify({ mode: 'alphaResearch', version: 1, date: day || undefined }),
+      body: JSON.stringify({ mode: 'alphaResearch', version: 1, date: day || undefined, researchJob: linkedJob ? Number(linkedJob[1]) : undefined }),
       signal: ctrl.signal,
     })
       .then((v) => {
@@ -552,7 +560,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
         }
       });
     return () => ctrl.abort();
-  }, [day, tick]);
+  }, [day, tick, studyHash]);
   const { daily } = data ?? {};
   const baseline = (updated ? data?.revised : null) ?? data?.baseline;
   const forward = sample === '前向模拟';
@@ -672,6 +680,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
                 {!!research.direction.baseVersion && <> · 从 #{research.direction.baseVersion} 独立迭代</>}</p>}
               {research.source?.url && <a href={research.source.url} target="_blank" rel="noreferrer">{research.source.title}</a>}
               {research.funding && <p>研究本金 {cash(research.funding.amount)} 元 · {research.funding.reason}</p>}
+              {research.dynamicUniverse && <a href={'#cross-research-' + research.id}>查看逐日股票池和回测对照</a>}
               {research.enrollment && <p>{research.enrollment}。</p>}
               {!!research.forward?.length && <div aria-label="共同收盘的前向结果">
                 {research.forward.map(row => <p key={row.id}>前向 #{row.id} · 截至 {row.day} · {row.days} 个共同收盘日 ·

@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { DatedStockSelection, type Selection } from './DatedStockSelection';
 import { qualityFields } from './FinancialCrossSection';
 type Sample = {
   start: string;
@@ -15,6 +17,7 @@ type Sample = {
 
 type DailyStudy = {
   family: string;
+  selection?: Selection;
   name: string;
   hypothesis: string;
   originalMethod: string;
@@ -237,24 +240,42 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
   campaigns: CrossCampaign[];
   onAccount?: (id: number) => void;
 }) {
+  useEffect(() => {
+    function openLinkedStudy() {
+      const match = /^#cross-research-(\d+)$/.exec(window.location.hash);
+      if (!match) {
+        return;
+      }
+      const section = document.getElementById('cross-research-' + match[1]);
+      const details = section?.querySelector('details');
+      if (details) {
+        details.open = true;
+        section?.scrollIntoView({ block: 'start' });
+      }
+    }
+    openLinkedStudy();
+    window.addEventListener('hashchange', openLinkedStudy);
+    return () => window.removeEventListener('hashchange', openLinkedStudy);
+  }, [campaigns]);
   if (!campaigns.length) return null;
   return <article className="rw-panel" aria-label="沪深日频策略研究">
     <header><strong>沪深日频策略研究</strong><span>每日证券名单 · 论文方法与本地对照</span></header>
-    {campaigns.map(batch => <section key={batch.id}>
+    {campaigns.map(batch => <section key={batch.id} id={'cross-research-' + batch.id}>
       <p>{batch.day} · 研究 #{batch.id}{batch.sourceJob && ` · 沿用研究 #${batch.sourceJob} 源码`}{batch.parentDiscovery && ` · 复验研究 #${batch.parentDiscovery}`}{batch.referenceJob && ` · 参考研究 #${batch.referenceJob}`} · {batch.message}</p>
       {batch.discovery && <SignalEvidence data={batch.discovery} />}
       {batch.studies.map(study => <details key={study.family}>
-        <summary>{study.name} · {study.versions.length ? '前向研究' : '探索中'}</summary>
+        <summary>{study.name} · {study.versions.length ? '前向研究' : study.selection && study.holdout ? '历史回测' : '探索中'}</summary>
         <p>{study.hypothesis}。证伪条件 {study.falsifier}</p>
         <p>{study.originalMethod} {study.source && <a href={study.source} target="_blank" rel="noreferrer">原始论文</a>}</p>
         <p>{study.adaptation}。对照 {study.controlDescription}</p>
         {study.funding && <p>虚拟研究本金 {study.funding.amount.toLocaleString('zh-CN')} 元 · {study.funding.reason}</p>}
+        {study.selection && <DatedStockSelection selection={study.selection} />}
         {study.error && <p>{study.error}</p>}
         {study.notice && <p>{study.notice}</p>}
         {study.review && <p>留出评议 · {study.review}</p>}
         {study.supplementalReview && <p>补充评议 · {study.supplementalReview}</p>}
         {study.holdout && <>
-          <p>{study.labelClock ? '信号筛查在次日开盘调整可分割仓位，计入比例成本。'
+          <p>{study.labelClock || study.selection ? '信号筛查在次日开盘调整可分割仓位，计入比例成本。'
             : '历史信号筛查采用滞后一日收盘、可分割仓位及比例成本。'}</p>
           <table>
             <thead><tr>{['区间', '日期', '最大截面', '估算扣费收益', '去掉因子后', '沪深 300', '最大回撤', '日波动率（策略／对照）', '沿用旧价次数'].map(label =>

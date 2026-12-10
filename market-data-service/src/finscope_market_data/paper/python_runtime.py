@@ -39,6 +39,8 @@ filing {period,effective,roe,profit,revenue}, newsCoverageDays and events [{kind
 filing.profit and filing.revenue are growth rates, NOT amounts. quarters (newest first, up to four
 adjacent fiscal quarters) contains period, standalone-quarter operatingCashFlow and netProfit (consolidated CNY),
 assetsStart and assetsEnd (quarter-boundary stocks, CNY). Missing periods/fields have null amounts.
+New snapshots also provide quality with cash_conversion_ttm (x), accruals_to_assets, asset_growth_yoy,
+cash_roa_ttm (decimal ratios), profitable_quarters (0–4). Cash-flow ratios exclude financial or unknown industries.
 For cash conversion compare cash flow and net profit over identical complete periods; check denominator.
 Older frozen snapshots may omit quarters. Use only these dates as observed. Missing or null facts mean unknown, not zero.
 The latest bar can carry dailyWindow of completed daily candles. Both fields are available in factors(bars).

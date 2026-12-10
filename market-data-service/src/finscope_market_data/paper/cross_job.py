@@ -9,15 +9,16 @@ from types import SimpleNamespace
 
 from ..providers.base import ProviderError
 from ..research_archive import DB_NAME
-from ..research_panel import valid_bar
+from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 from .engine import SHANGHAI
 from . import cross_alpha_evidence, cross_daily_execution, cross_execution, cross_live, cross_screen, daily_python
 from .cross_panel import CrossPanel
 from .cross_protocol import (
-    BRIEFS, ClockedProgram, CrossBatch, CrossProgram, author_aligned, author_batch, author_discovery,
+    BRIEFS, ClockedProgram, CrossBatch, CrossProgram, DynamicProgram, author_dynamic, author_aligned, author_batch, author_discovery,
     choose_funding, review_batch,
 )
+from .cross_universe import DatedSelection
 from .cross_signals import ClockedPanel, ResearchPanel
 from .python_runtime import PythonStrategy, image_id
 from .research_capital import DEFAULT_CAPITAL, capital_title
@@ -131,6 +132,8 @@ def observed_window(root, cutoff):
     path = root / DB_NAME
     if path.is_file():
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='valuation'").fetchone():
+                raise ValueError("等待有日期的全市场估值档案")
             first, end = db.execute("SELECT min(day),max(day) FROM valuation WHERE day<=?", (cutoff,)).fetchone()
         if first:
             return first, end
@@ -144,13 +147,25 @@ def run(jobs, job, request, invoke, program_type):
         if not request.get("holdoutStart") and not prepare_followup(jobs, job, request):
             return
     day = request["researchDate"]
-    daily = request.get("dailyApprox")
+    dynamic = request.get("dynamicUniverse")
+    mode = request["direction"]["pool"] if dynamic else None
+    daily = request.get("dailyApprox") or mode == "MARKET_DAILY"
     discovery = request.get("alphaDiscovery")
     with jobs.lab.db() as db:
         saved = db.execute("SELECT result FROM paper_walk_result WHERE job=?", (job,)).fetchone()
     result = json.loads(saved[0]) if saved else dict(asOf=day, studies={})
     panel = None
-    if discovery:
+    if dynamic:
+        root = jobs.lab.path.parent
+        panel = CrossPanel(root, jobs.lab.index_store, request["researchStart"], day)
+        if len(panel.days) < 22:
+            raise ValueError("动态股票池需要至少 12 个开发和 10 个检验交易日")
+        if not request.get("programs"):
+            jobs.update(job, "CODING", "Astra 正在冻结全市场初筛条件、候选数量和组合规则")
+            candidate = author_dynamic(invoke, request, panel.days[0], min(80, max(10, len(panel.days) // 5)))
+            persist_programs(jobs, job, request, [candidate])
+        programs = [DynamicProgram.model_validate(request["programs"][0])]
+    elif discovery:
         jobs.update(job, "DATA", "读取用于收益机制研究的有日期行情和财报")
         first, _ = observed_window(jobs.lab.path.parent, day)
         panel_type = ClockedPanel if daily else ResearchPanel
@@ -216,7 +231,12 @@ def run(jobs, job, request, invoke, program_type):
     result["image"] = pinned_image
     funding = result.get("funding", {})
     tape = None
-    if request.get("strategyCapital") and panel:
+    if dynamic:
+        funding[programs[0].family] = request["funding"]
+        result["funding"] = funding
+        if not daily:
+            tape = cross_execution.ArchivedTape(root, panel.days[0], panel.days[-1])
+    elif request.get("strategyCapital") and panel:
         if not panel.days:
             raise ValueError("缺少研究区间的指数收盘和交易日")
         tape = cross_execution.ArchivedTape(jobs.lab.path.parent, panel.days[0], panel.days[-1])
@@ -231,16 +251,28 @@ def run(jobs, job, request, invoke, program_type):
             continue
         jobs.update(job, "DEVELOPMENT", "运行日频开发段与时间留出检验 · " + candidate.name)
         row = {k: v for k, v in candidate.model_dump(mode="json").items() if k != "code"}
-        if not discovery:
+        if dynamic:
+            row["source"] = request.get("researchSource", {}).get("url")
+        elif not discovery:
             row["source"] = BRIEFS[candidate.family][0]
         terms = funding.get(candidate.family)
         if terms:
             row["funding"] = terms
         try:
             with PythonStrategy(candidate.code, pinned_image) as runtime:
-                options = {"aligned": True} if daily else {}
+                options = {"aligned": True} if daily or dynamic else {}
+                if dynamic:
+                    selection = DatedSelection(root, candidate.screen, mode)
+                    options["selection"] = selection
                 amounts = (terms["amount"],) if terms else ()
                 development, holdout = cross_screen.evaluate(panel, candidate, runtime, *amounts, **options)
+            if dynamic:
+                for phase in (development, holdout):
+                    for stamp, (weights, control) in phase["decisions"].items():
+                        selection.sessions[stamp].update(weights=weights, control=control)
+                names = {code: panel.members[stamp][stock_key(code)]["name"]
+                         for stamp, session in selection.sessions.items() for code in session["candidates"]}
+                row["selection"] = dict(mode=mode, rule=candidate.screen.model_dump(), sessions=selection.sessions, names=names)
             if daily and terms:
                 jobs.update(job, "VALIDATING", "按官方日线开盘、整手及费用回放 · " + candidate.name)
                 row["dailyExecution"] = cross_daily_execution.evaluate(
@@ -271,13 +303,15 @@ def run(jobs, job, request, invoke, program_type):
                 row["execution"]["dataErrors"] = {c: tape.errors[c] for c in required.keys() & tape.errors.keys()}
         except (ValueError, OSError, BrokenPipeError) as exc:
             jobs.update(job, "DEBUG", f"{candidate.name} · {str(exc)[:300]}")
+            if dynamic:
+                raise
             row["error"] = str(exc)[:400]
         with jobs.lab.db() as db:
             row["versions"] = []
             result["studies"][candidate.family] = row
             save(db, job, result)
     jobs.update(job, "ASSESS", "Astra 正在评议冻结策略的留出证据")
-    review_options = {"iterate": True} if daily else {}
+    review_options = {"iterate": True} if daily and not dynamic else {}
     choices = review_batch(invoke, result["studies"], evidence=result.get("discovery"), **review_options)
     with jobs.lab.db() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -291,7 +325,12 @@ def run(jobs, job, request, invoke, program_type):
             executable = row.get("execution", {}).get("holdout", {}).get("strategy", {}).get("fills")
             valid_observation = (review.observe and row["holdout"]["distinctDecisions"]
                                  and row["holdout"]["sessionsWithTargets"] and (not row.get("funding") or executable))
-            if daily:
+            if dynamic:
+                executable = row.get("dailyExecution" if daily else "execution", {}).get("holdout", {})
+                if (not request.get("researchOnly") and review.observe and row["holdout"]["distinctDecisions"]
+                        and all(executable.get(arm, {}).get("fills") for arm in ("strategy", "control"))):
+                    row["versions"] = publish(jobs, db, job, candidate, pinned_image, row, program_type, paired=True)
+            elif daily:
                 expected = row.get("dailyExecution", {}).get("holdout", {})
                 if (review.observe and row["holdout"]["distinctDecisions"]
                         and all(expected.get(arm, {}).get("fills") for arm in ("strategy", "control"))):
@@ -546,7 +585,11 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
         request = dict(pool="COHORT", source="沪深每日估值证券名单", codes=[], capital=capital,
                        origin="Astra · 日频策略研究", autoStart=False, crossCadence=candidate.cadence,
                        strategyCapital=bool(terms))
-        if paired:
+        if isinstance(candidate, DynamicProgram):
+            mode = evidence["selection"]["mode"]
+            request.update(crossUniverse=candidate.screen.model_dump(), crossUniverseMode=mode,
+                           crossControl=control, crossTargetExecution=mode == "MARKET_DAILY")
+        elif paired:
             request.update(crossSignalSet="ALPHA_V2" if isinstance(candidate, ClockedProgram) else "ALPHA_V1",
                            crossControl=control, crossTargetExecution=isinstance(candidate, ClockedProgram))
         metadata = {k: v for k, v in evidence.items() if k != "versions"}
@@ -568,7 +611,7 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
     return ids
 
 
-def reports(jobs):
+def reports(jobs, selected_job=None):
     from .a06_regime import FILE
     from .alpha_daily import get
 
@@ -577,7 +620,12 @@ def reports(jobs):
         jobs.schema(db)
         campaigns = db.execute("""SELECT j.id,j.state,j.request,j.log,w.result FROM paper_job j
             LEFT JOIN paper_walk_result w ON j.id=w.job
-            WHERE json_extract(j.request,'$.crossSection')=1 ORDER BY j.id DESC LIMIT 5""").fetchall()
+            WHERE j.id IN (SELECT id FROM paper_job WHERE json_extract(request,'$.crossSection')=1
+                           ORDER BY id DESC LIMIT 5)
+               OR (json_extract(j.request,'$.dynamicUniverse')=1 AND j.id IN
+                   (SELECT id FROM paper_job WHERE json_extract(request,'$.dailyPython')=1 ORDER BY id DESC LIMIT 12))
+               OR (j.id=? AND json_extract(j.request,'$.crossSection')=1)
+            ORDER BY j.id DESC""", (selected_job,)).fetchall()
         rows = []
         for campaign in campaigns:
             data = json.loads(campaign["result"] or "{}")

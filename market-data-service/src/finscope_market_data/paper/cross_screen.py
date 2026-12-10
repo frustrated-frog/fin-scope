@@ -60,15 +60,15 @@ class Screen:
             self.legs.pop(code, None)
 
 
-def evaluate(panel, program, runtime, capital=None, *, aligned=False):
+def evaluate(panel, program, runtime, capital=None, *, aligned=False, selection=None):
     days = [d for d in panel.days if d >= str(program.start)]
     if len(days) < program.holdoutDays + 12:
         raise ValueError("档案日频样本无法覆盖所选开发段与留出段")
     split = len(days) - program.holdoutDays
-    return [sample(panel, part, program, runtime, capital, aligned=aligned) for part in (days[:split], days[split:])]
+    return [sample(panel, part, program, runtime, capital, aligned=aligned, selection=selection) for part in (days[:split], days[split:])]
 
 
-def sample(panel, days, program, runtime, capital=None, *, aligned=False):
+def sample(panel, days, program, runtime, capital=None, *, aligned=False, selection=None):
     arms = Screen(), Screen()
     prior = None
     curve, sizes = [], []
@@ -81,15 +81,22 @@ def sample(panel, days, program, runtime, capital=None, *, aligned=False):
         else:
             curve.append([day, *(arm.mark(panel.close, day) for arm in arms)])
         key = period(day, program.cadence)
-        if key == prior:
+        if key == prior and selection is None:
             continue
         rows = panel.rows(day)
         if not rows:
             continue
+        if selection is not None:
+            rows = selection.apply(rows, day)
+            if key == prior:
+                continue
+            if not rows and selection.sessions[day]["candidates"]:
+                # No confirmable minute observations. Keep the last portfolio target.
+                continue
         prior = key
         sizes.append(len(rows))
         for control, arm in enumerate(arms):
-            arm.pending = runtime.decide_cross_section(rows, day, control=bool(control),
+            arm.pending = {} if not rows else runtime.decide_cross_section(rows, day, control=bool(control),
                                                        **({"capital": capital} if capital is not None else {}))
         if capital is not None:
             decisions[day] = [arm.pending for arm in arms]

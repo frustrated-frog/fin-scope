@@ -197,3 +197,20 @@ def test_direction_text_limits_through_codex_transport(monkeypatch, case, expect
         result = research.invoke(daily_python.Direction, "研究").model_dump()
         assert result == {**plan, "comparison": plan["comparison"] if case == "boundary" else "同池同本金比较扣费收益"}
     assert len(calls) == expected_calls
+
+
+def test_full_market_direction_works_without_static_pool(tmp_path, monkeypatch):
+    from finscope_market_data.paper import cross_job
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    monkeypatch.setattr(daily_python, "pools", lambda *_: {})
+    monkeypatch.setattr(daily_python, "discover_public", lambda *_: [])
+    monkeypatch.setattr(cross_job, "observed_window", lambda *_: ("2026-03-02", "2026-12-09"))
+    def invoke(schema, _):
+        return schema(mechanism="资金行为", sourceId="qlib", pool="MARKET_MINUTE",
+                      hypothesis="全市场日频初筛后检验尾盘成交集中度",
+                      falsifier="扣费后持续落后同池对照", comparison="同一名单仅去掉分钟排序",
+                      baseVersion=0, funding=dict(capital=200000, reason="整手预算"))
+    request = dict(researchDate="2026-12-09", researchCutoff="2026-12-09T15:00:00+08:00")
+    result = daily_python.prepare(lab.jobs, request, invoke)
+    assert result["dynamicUniverse"] and result["crossSection"] and result["fillRaw"]
+    assert result["capital"] == 200000 and "codes" not in result

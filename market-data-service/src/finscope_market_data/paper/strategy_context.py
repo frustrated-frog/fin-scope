@@ -7,7 +7,7 @@ import sqlite3
 
 from ..forecast.trading_calendar import previous_session
 from ..research_fundamentals import FinancialHistory
-from ..research_statements import StatementHistory
+from ..research_statements import StatementHistory, quality_factors
 from .releases.events_v1 import NewsArchive
 
 
@@ -47,11 +47,12 @@ def for_sessions(root, codes, days):
         for code in codes:
             row = observations.get(code)
             filing = history.report(code, cutoff)
+            quarters = statements.quarters(code, cutoff)
             per_code[code] = dict(
                 knownThrough=prior, industry=industries.get(code),
                 valuation=dict(day=valuation, cap=row[1], pe=row[2], pb=row[3]) if row else None,
                 filing={k: filing[k] for k in ("period", "effective", "roe", "profit", "revenue")} if filing else None,
-                quarters=statements.quarters(code, cutoff),
+                quarters=quarters, quality=quality_factors(quarters, industries.get(code)),
                 newsCoverageDays=len(feeds) if archive else None,
                 events=[{k: event[k] for k in ("kind", "at", "published")} for event in events.get(code, [])[-8:]],
             )

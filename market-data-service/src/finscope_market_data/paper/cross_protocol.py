@@ -4,6 +4,7 @@ import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from .cross_universe import UniverseScreen
 from .research_capital import CapitalChoice
 from .cross_signals import FIELDS, MARKET_FIELDS
 
@@ -65,6 +66,26 @@ class CrossProgram(BaseModel):
     start: date
     holdoutDays: int = Field(ge=10, le=80)
     code: str = Field(min_length=4, max_length=12000)
+
+
+class DynamicProgram(CrossProgram):
+    screen: UniverseScreen
+
+
+def author_dynamic(invoke, request, start, holdout):
+    minute = request["direction"]["pool"] == "MARKET_MINUTE"
+    instruction = ("分钟精筛只向 decide 提供名单内有完整当日 48 根五分钟线的股票。minute_return_30 为收盘前"
+                   "30 分钟收益，minute_amount_share_30 为这段成交额占全天比例，minute_close_location 为收盘价"
+                   "在全日高低区间的位置，平盘为 null。minute_closes 和 minute_amounts 各含当日按时间升序的 48 个收盘价或成交额，允许自行定义分钟信号。策略和对照使用相同可用样本，检验分钟条件的增益。"
+                   if minute else "直接用初筛后的日线截面，策略和对照共用同一名单，无分钟输入。")
+    material = dict(direction=request["direction"], source=request["researchSource"], capital=request["capital"],
+                    start=start, holdoutDays=holdout)
+    candidate = invoke(DynamicProgram, CONTRACT + """
+先用 screen 指定逐日沪深初筛规则、排序字段、方向和符合机制的候选数量，再实现 decide(ctx)。
+初筛过滤按闭区间，边界为 null 表示不限，要求所选字段有值。rankBy 相同时按证券代码排序。
+初筛数量和最终持股数可以不同。每个决策日收盘冻结目标，下一交易日开盘执行。研究起点及留出长度已固定。
+""" + instruction + json.dumps(material, ensure_ascii=False))
+    return candidate.model_copy(update=dict(start=date.fromisoformat(start), holdoutDays=holdout))
 
 
 class CrossBatch(BaseModel):
@@ -141,7 +162,11 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
          **({"labelClock": row["labelClock"],
              "dailyExecution": {k: v for k, v in row.get("dailyExecution", {}).get("holdout", {}).items()
                                 if k not in ("curve", "orders", "controlOrders", "indexCurve")}} if iterate else {}),
-         "execution": {k: v for k, v in (row.get("execution", {}).get("holdout") or {}).items()
+         **({"executionMethod": ("未复权日线开盘近似" if row["selection"]["mode"] == "MARKET_DAILY"
+                                 else "次日首根未复权五分钟撮合")} if "selection" in row else {}),
+         "execution": {k: v for k, v in (row.get("execution", {}).get("holdout")
+                                         or (row.get("dailyExecution", {}).get("holdout") if "selection" in row else {})
+                                         or {}).items()
                        if k not in ("curve", "orders", "controlOrders", "indexCurve")}}
         for row in studies.values() if "holdout" in row
     ]
