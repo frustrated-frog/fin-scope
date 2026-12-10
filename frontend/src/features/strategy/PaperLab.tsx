@@ -791,7 +791,10 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                 {accountsOnly && detail?.alphaResearch && <InvestmentSignals key={'signals-'+active.id} study={detail.alphaResearch} entries={detail.investmentJournal ?? []}
                   outcomes={detail.signalOutcomes} point={detail.points[detail.points.length-1]} name={stockName}/>}
                   <section>
-                    <h4>最新持仓配置与累计绩效　{book.last?.slice(0,16).replace('T',' ')}</h4>
+                    <div className="paper-portfolio-heading">
+                      <h5>最新持仓配置与累计绩效</h5>
+                      {book.last && <time dateTime={book.last}>{book.last.slice(0, 16).replace('T', ' ')}</time>}
+                    </div>
                     <PortfolioOverview book={book} capital={spec.capital} daily={detail.daily} performance={detail.forwardPerformance} name={stockName}/>
                   </section>
                 </>}

@@ -213,6 +213,23 @@
   font: .82rem/1.65 ui-monospace, monospace;
   tab-size: 4;
 }
+.paper-portfolio-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 10px;
+}
+.paper-account .paper-portfolio-heading h5 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.paper-portfolio-heading time {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .paper-validation, .paper-account-actions { display: flex; gap: .75rem 1.5rem; flex-wrap: wrap; margin-block: .8rem; }
 .paper-account-actions { gap: 8px; }
 .paper-account-actions button {
