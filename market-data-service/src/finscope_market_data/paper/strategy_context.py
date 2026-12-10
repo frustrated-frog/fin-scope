@@ -7,6 +7,7 @@ import sqlite3
 
 from ..forecast.trading_calendar import previous_session
 from ..research_fundamentals import FinancialHistory
+from ..research_statements import StatementHistory
 from .releases.events_v1 import NewsArchive
 
 
@@ -17,6 +18,7 @@ def for_sessions(root, codes, days):
         return {}
     root = Path(root)
     history = FinancialHistory(root, valid[0], valid[-1])
+    statements = StatementHistory(root, codes, valid[-1] + "T23:59:59.999999")
     valuation_days = sorted(history.valuations)
     news_days = str(date.fromisoformat(valid[0]) - timedelta(days=6))
     path = root / "alpha-news-source.json"
@@ -49,6 +51,7 @@ def for_sessions(root, codes, days):
                 knownThrough=prior, industry=industries.get(code),
                 valuation=dict(day=valuation, cap=row[1], pe=row[2], pb=row[3]) if row else None,
                 filing={k: filing[k] for k in ("period", "effective", "roe", "profit", "revenue")} if filing else None,
+                quarters=statements.quarters(code, cutoff),
                 newsCoverageDays=len(feeds) if archive else None,
                 events=[{k: event[k] for k in ("kind", "at", "published")} for event in events.get(code, [])[-8:]],
             )

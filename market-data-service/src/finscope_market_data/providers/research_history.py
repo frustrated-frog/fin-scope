@@ -5,6 +5,11 @@ import math
 from .base import ProviderError
 
 URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
+STATEMENTS = {
+    "operatingCashFlow": ("RPT_F10_FINANCE_GCASHFLOW", "NETCASH_OPERATE"),
+    "netProfit": ("RPT_F10_FINANCE_GINCOME", "NETPROFIT"),
+    "totalAssets": ("RPT_F10_FINANCE_GBALANCE", "TOTAL_ASSETS"),
+}
 COLUMNS = {
     "valuation": "SECUCODE,SECURITY_NAME_ABBR,TRADE_DATE,TOTAL_MARKET_CAP,PE_TTM,PB_MRQ",
     "filing": "SECUCODE,SECURITY_NAME_ABBR,REPORTDATE,NOTICE_DATE,UPDATE_DATE,WEIGHTAVG_ROE,YSTZ,SJLTZ",
@@ -20,12 +25,19 @@ def numeric(value, scale=1):
 
 async def partition(http, kind, day):
     valuation = kind == "valuation"
-    field = "TRADE_DATE" if valuation else "REPORTDATE"
+    statement = STATEMENTS.get(kind)
+    field = "TRADE_DATE" if valuation else "REPORT_DATE" if statement else "REPORTDATE"
     filters = f"({field}='{day}')"
     if not valuation:
         filters += '(SECURITY_TYPE_CODE="058001001")'
-    params = dict(reportName="RPT_VALUEANALYSIS_DET" if valuation else "RPT_LICO_FN_CPD",
-                  filter=filters, columns=COLUMNS[kind], sortColumns="SECUCODE", sortTypes="1",
+    if statement:
+        report, metric = statement
+        columns = f"SECUCODE,REPORT_DATE,NOTICE_DATE,UPDATE_DATE,{metric}"
+        filters += '(CURRENCY="CNY")'
+    else:
+        report = "RPT_VALUEANALYSIS_DET" if valuation else "RPT_LICO_FN_CPD"
+        columns = COLUMNS[kind]
+    params = dict(reportName=report, filter=filters, columns=columns, sortColumns="SECUCODE", sortTypes="1",
                   pageSize=500, source="WEB", client="WEB")
     page, expected, pages = 1, None, 1
     seen, rows = set(), []
@@ -53,7 +65,9 @@ async def partition(http, kind, day):
             elif item.get("NOTICE_DATE") and item.get("UPDATE_DATE"):
                 announced = date.fromisoformat(item["NOTICE_DATE"][:10])
                 revision = max(announced, date.fromisoformat(item["UPDATE_DATE"][:10]))
-                if announced >= day:
+                if statement and announced >= day:
+                    rows.append((code, str(announced), str(revision), numeric(item[metric])))
+                elif announced >= day:
                     rows.append((code, item["SECURITY_NAME_ABBR"], str(announced), str(revision),
                                  numeric(item["WEIGHTAVG_ROE"], 100), numeric(item["YSTZ"], 100),
                                  numeric(item["SJLTZ"], 100)))

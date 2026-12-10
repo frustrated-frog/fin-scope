@@ -10,7 +10,7 @@ import sqlite3
 from .discovery.daily_matrix import ZONE
 from .forecast.trading_calendar import previous_session
 from .providers.http import ProviderHttpClient
-from .providers.research_history import partition
+from .providers.research_history import STATEMENTS, partition
 
 DB_NAME = "financial-research.db"
 LOG = logging.getLogger(__name__)
@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS valuation(day TEXT, code TEXT, name TEXT, cap REAL, p
 CREATE TABLE IF NOT EXISTS filing(period TEXT, code TEXT, name TEXT, announced TEXT, revision TEXT,
  effective TEXT, roe REAL, revenue REAL, profit REAL, PRIMARY KEY(period,code,effective));
 CREATE INDEX IF NOT EXISTS filing_effective ON filing(effective);
+CREATE TABLE IF NOT EXISTS statement_value(kind TEXT, period TEXT, code TEXT, effective TEXT,
+ announced TEXT NOT NULL, revision TEXT NOT NULL, amount REAL, PRIMARY KEY(kind,period,code,effective));
+CREATE INDEX IF NOT EXISTS statement_code_period ON statement_value(code,period);
 """
 
 
@@ -34,6 +37,20 @@ def save(path, kind, day, rows, fetched):
             return
         if kind == "valuation":
             db.executemany("INSERT INTO valuation VALUES(?,?,?,?,?,?)", ((day, *r) for r in rows))
+        elif kind in STATEMENTS:
+            previous = {code: (notice, revision, amount, effective) for code, notice, revision, amount, effective
+                        in db.execute("""SELECT code,announced,revision,amount,effective FROM statement_value
+                            WHERE kind=? AND period=? ORDER BY effective""", (kind, day))}
+            updates = []
+            for code, notice, revision, amount in rows:
+                prior = previous.get(code)
+                if prior and (prior[:3] == (notice, revision, amount) or prior[1] > revision):
+                    continue
+                effective = revision + "T23:59:59"
+                if prior and (revision == prior[1] or effective <= prior[3]):
+                    effective = max(fetched, effective)
+                updates.append((kind, day, code, effective, notice, revision, amount))
+            db.executemany("INSERT INTO statement_value VALUES(?,?,?,?,?,?,?)", updates)
         else:
             previous = {r[0]: r[1:] for r in db.execute("""SELECT code,name,announced,revision,roe,revenue,profit,effective
                 FROM filing WHERE period=? AND effective=(SELECT max(b.effective) FROM filing b
@@ -71,6 +88,9 @@ async def sync(root, start, end, *, filings_only=False):
         sessions.append(day)
         day = previous_session(day)
     work = [("filing", d) for d in quarter_ends(end, start if filings_only else None)] + [("valuation", d) for d in sessions]
+    # Four single quarters also need the preceding cumulative quarter and opening asset balance.
+    statement_start = start if filings_only else end - timedelta(days=2 * 366)
+    work.extend((kind, d) for d in quarter_ends(end, statement_start) for kind in STATEMENTS)
     http = ProviderHttpClient(timeout_seconds=15, minimum_interval_seconds=.12)
     failures = []
     try:

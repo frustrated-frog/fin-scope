@@ -36,7 +36,11 @@ With short windows return the named factor mapped to {}. No portfolio inputs to 
 DAILY_SDK = """For complete daily research jobs only, each latest bar may have researchFacts:
 knownThrough (previous completed trading day), industry, valuation {day,cap,pe,pb},
 filing {period,effective,roe,profit,revenue}, newsCoverageDays and events [{kind,at,published}].
-Use only these dates as observed. Missing or null facts mean unknown, not zero.
+filing.profit and filing.revenue are growth rates, NOT amounts. quarters (newest first, up to four
+adjacent fiscal quarters) contains period, standalone-quarter operatingCashFlow and netProfit (consolidated CNY),
+assetsStart and assetsEnd (quarter-boundary stocks, CNY). Missing periods/fields have null amounts.
+For cash conversion compare cash flow and net profit over identical complete periods; check denominator.
+Older frozen snapshots may omit quarters. Use only these dates as observed. Missing or null facts mean unknown, not zero.
 The latest bar can carry dailyWindow of completed daily candles. Both fields are available in factors(bars).
 News observations cover prior sessions, not today's intraday news.
 Keep state compact (maximum 64 KiB). Prefer the supplied dailyWindow over storing duplicate history;
