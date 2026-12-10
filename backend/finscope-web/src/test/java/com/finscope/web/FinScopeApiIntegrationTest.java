@@ -510,51 +510,6 @@ class FinScopeApiIntegrationTest {
     }
 
     @Test
-    void learningTaskLifecycleCommandsAreValidated() throws Exception {
-        seedResearchArtifacts();
-
-        mvc.perform(post("/api/knowledge/topics")
-                        .contentType("application/json")
-                        .content("{\"name\":\"宏观政策\",\"description\":\"用于学习任务集成测试\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.id").value(1));
-
-        mvc.perform(post("/api/knowledge/tasks/1/accept")
-                        .contentType("application/json")
-                        .content("{\"topicId\":1,\"expectedRevision\":0}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.id").value(1))
-                .andExpect(jsonPath("$.data.topicId").value(1))
-                .andExpect(jsonPath("$.data.status").value("TODO"))
-                .andExpect(jsonPath("$.data.revision").value(1));
-
-        mvc.perform(post("/api/knowledge/tasks/1/start")
-                        .contentType("application/json")
-                        .content("{\"expectedRevision\":1}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("IN_PROGRESS"))
-                .andExpect(jsonPath("$.data.revision").value(2));
-
-        mvc.perform(post("/api/knowledge/tasks/1/start")
-                        .contentType("application/json")
-                        .content("{\"expectedRevision\":1}"))
-                .andExpect(status().isConflict());
-
-        mvc.perform(post("/api/knowledge/tasks/999/start")
-                        .contentType("application/json")
-                        .content("{\"expectedRevision\":0}"))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").value("FS-2001"))
-                .andExpect(jsonPath("$.message", containsString("学习任务不存在")));
-
-        mvc.perform(post("/api/knowledge/tasks/1/accept")
-                        .contentType("application/json")
-                        .content("{\"expectedRevision\":2}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("FS-1002"));
-    }
-
-    @Test
     void studioEndpointsAreNoLongerAvailable() throws Exception {
         for (String path : new String[]{"/api/content-ideas", "/api/content-ideas/paged", "/api/content-ideas/1"}) {
             mvc.perform(get(path)).andExpect(status().isNotFound());

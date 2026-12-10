@@ -67,7 +67,7 @@ describe('api business errors', () => {
       timestamp: '2026-07-16T10:00:00Z'
     }), { status: 409, headers: { 'Content-Type': 'application/json' } }));
 
-    await expect(api('/api/knowledge/tasks/7/complete')).rejects.toMatchObject({
+    await expect(api('/api/strategy/playbooks/FUND_DCA/status')).rejects.toMatchObject({
       name: 'ApiError',
       status: 409,
       code: 'FS-2004',

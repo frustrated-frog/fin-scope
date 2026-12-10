@@ -3,7 +3,7 @@ package com.finscope.dao.research;
 import com.finscope.common.exception.BusinessException;
 import com.finscope.common.exception.BizErrorCode;
 import com.finscope.common.util.TimeUtil;
-import com.finscope.domain.knowledge.KnowledgeEnums;
+import com.finscope.common.enums.research.LearningTaskStatus;
 import com.finscope.domain.research.LearningTask;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -15,7 +15,6 @@ import javax.annotation.Resource;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -63,7 +62,7 @@ public class LearningTaskRepository {
         if (task == null || task.getEventId() == null || isBlank(task.getTaskKey())) {
             throw new BusinessException(BizErrorCode.AGENT_SUGGESTION_KEYS_REQUIRED);
         }
-        task.setStatus(KnowledgeEnums.LearningStatus.SUGGESTED.name());
+        task.setStatus(LearningTaskStatus.SUGGESTED.name());
         task.setOrigin("AGENT");
         task.setPriority(50);
         prepareForInsert(task);
@@ -72,31 +71,6 @@ public class LearningTaskRepository {
 
     public List<LearningTask> findAll() {
         return jdbcTemplate.query("SELECT * FROM learning_task ORDER BY updated_at DESC, id DESC", mapper);
-    }
-
-    public List<LearningTask> findPage(String status, Long topicId, String query,
-                                       int page, int pageSize) {
-        if (page < 0 || pageSize < 1 || pageSize > 200) {
-            throw new BusinessException(BizErrorCode.PAGE_REQUEST_INVALID_LEARNING_TASK);
-        }
-        StringBuilder sql = new StringBuilder("SELECT * FROM learning_task WHERE 1=1");
-        List<Object> arguments = new ArrayList<>();
-        if (status != null && !status.isEmpty()) {
-            sql.append(" AND status=?");
-            arguments.add(status);
-        }
-        if (topicId != null) {
-            sql.append(" AND topic_id=?");
-            arguments.add(topicId);
-        }
-        if (query != null && !query.trim().isEmpty()) {
-            sql.append(" AND lower(question) LIKE lower(?) ESCAPE '\\'");
-            arguments.add("%" + escapeLike(query.trim()) + "%");
-        }
-        sql.append(" ORDER BY priority DESC, updated_at DESC, id DESC LIMIT ? OFFSET ?");
-        arguments.add(pageSize);
-        arguments.add(page * pageSize);
-        return jdbcTemplate.query(sql.toString(), mapper, arguments.toArray());
     }
 
     public List<LearningTask> findByEventId(Long eventId) {
@@ -119,17 +93,6 @@ public class LearningTaskRepository {
         return count == null ? 0 : count;
     }
 
-    public boolean transition(Long id, String expectedStatus, String targetStatus, Long topicId,
-                              LocalDateTime acceptedAt, String dismissedReason,
-                              String completionMode, long expectedRevision) {
-        int updated = jdbcTemplate.update("UPDATE learning_task SET status=?, topic_id=?, accepted_at=?, " +
-                        "dismissed_reason=?, completion_mode=?, revision=revision+1, updated_at=? " +
-                        "WHERE id=? AND status=? AND revision=?",
-                targetStatus, topicId, TimeUtil.text(acceptedAt), dismissedReason, completionMode,
-                TimeUtil.text(LocalDateTime.now()), id, expectedStatus, expectedRevision);
-        return updated == 1;
-    }
-
     public int moveByEventId(Long sourceEventId, Long targetEventId) {
         return jdbcTemplate.update("UPDATE learning_task SET event_id=?, revision=revision+1, updated_at=? WHERE event_id=?",
                 targetEventId, TimeUtil.text(LocalDateTime.now()), sourceEventId);
@@ -138,12 +101,6 @@ public class LearningTaskRepository {
     private static Long nullableLong(java.sql.ResultSet resultSet, String column) throws java.sql.SQLException {
         long value = resultSet.getLong(column);
         return resultSet.wasNull() ? null : value;
-    }
-
-    private static String escapeLike(String value) {
-        return value.replace("\\", "\\\\")
-                .replace("%", "\\%")
-                .replace("_", "\\_");
     }
 
     private void prepareForInsert(LearningTask task) {

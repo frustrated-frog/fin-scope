@@ -11,7 +11,7 @@
 
 /* Explicit surfaces avoid accidentally changing charts, inputs, menus and dialog masks. */
 .app-shell[data-theme] main.workspace :is(
-  article, .panel, .list-item, .insight-field-item, .recognition-update, .discovery-run-note,
+  article, .panel, .list-item, .insight-field-item, .discovery-run-note,
   .market-intel-metrics, .market-intel-ledger, .market-intel-rule, .market-intel-evaluation,
   .global-company-command, .financials-archive,
   .discovery-head, .discovery-funnel, .discovery-provenance, .discovery-market-context,
@@ -28,8 +28,6 @@
   .research-detail-panel, .research-run-row, .research-task-card,
   .research-report-hero, .research-agent-decision-card, .research-command-hero,
   .event-card, .event-card-signal, .event-output-card, .thesis-card, .evidence-source-row,
-  .knowledge-action-card, .knowledge-now-panel, .knowledge-topic-card,
-  .learning-task-card, .verification-index-item, .recognition-agent-hero,
   .dashboard-pulse, .dashboard-sector-board, .dashboard-stock-table,
   .attribution-path-panel, .attribution-intel-panel, .attribution-track-card,
   .attribution-narrative-hero, .attribution-force-card,
@@ -64,15 +62,15 @@
 
 /* Remove opaque page backplates that would otherwise hide the sky behind the cards. */
 .app-shell[data-theme] main.workspace :is(
-  .knowledge-workbench, .evidence-workbench, .ic-workbench, .ic-main, .daily-research-grid,
+  .evidence-workbench, .ic-workbench, .ic-main,
   .global-company-workspace, .strategy-mode-shell, .dashboard-index-strip
 ) {
   background: transparent;
 }
 
 .app-shell[data-theme] main.workspace :is(
-  .knowledge-header, .daily-research-header, .evidence-workbench-head,
-  .knowledge-nav-item, .market-intel-metric-grid > div, .market-intel-evaluation-stats > div,
+  .evidence-workbench-head,
+  .market-intel-metric-grid > div, .market-intel-evaluation-stats > div,
   .market-pulse-momentum-card dl > div
 ):not(:where([role="dialog"] *, .glass-workspace *)) {
   background: var(--workspace-glass-inset);

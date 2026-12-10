@@ -131,14 +131,6 @@ public class TopicRepository {
         return findById(topic.getId()).orElse(topic);
     }
 
-    public boolean updateKnowledgeState(Long id, String lifecycleStatus,
-                                        String masteryStatus, long expectedRevision) {
-        int updated = jdbcTemplate.update("UPDATE topic SET lifecycle_status=?, mastery_status=?, " +
-                        "revision=revision+1, updated_at=? WHERE id=? AND revision=?",
-                lifecycleStatus, masteryStatus, TimeUtil.text(LocalDateTime.now()), id, expectedRevision);
-        return updated == 1;
-    }
-
     public List<Topic> findAll() {
         return jdbcTemplate.query(selectTopicSql() + " ORDER BY t.updated_at DESC", mapper);
     }

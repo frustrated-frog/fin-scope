@@ -29,7 +29,7 @@ Sources、Intake、Article 三个工作台已于 2026-11-06 移除，其信源�
 ### 知识与内容沉淀
 
 - 从文章、简报和研究结果生成主题、术语、学习问题与待办任务。
-- 在 Knowledge 中管理知识主题、复习计划、证据和学习草稿。
+- Facts & Knowledge 工作台及其专用 API 已移除。简报和研究继续使用共享的主题、证据和学习任务。
 - 将长期内容投影为 `vault/` 下的 Markdown，包括每日简报、主题笔记和研究报告。
 - Studio 内容输出功能已移除，不再生成内容选题、大纲或维护发布状态；简报保留事件、证据和学习任务。
 
@@ -314,7 +314,7 @@ VITE_WEAVRIA_AGENT_URL=http://127.0.0.1:8765 npm run dev
 `../../weavria` 位置，可在 `Weavria Sidecar` 配置中设置 `WEAVRIA_PROJECT_DIR`。
 
 页面只向 Weavria 传递当前页面、业务日期、质量状态或导航标签等上下文。回答所需事实由 Weavria
-适配器通过 FinScope 现有 HTTP API 重新获取：市场快照使用专用只读工具，其余采集、研究、知识、
+适配器通过 FinScope 现有 HTTP API 重新获取：市场快照使用专用只读工具，其余采集、研究、
 新闻、自选、财务、产业链、策略、持仓和量化数据使用固定路由白名单。所有工具均声明为只读，
 不接受模型提供 URL、HTTP 方法或 SQL，并显式关闭刷新开关；不会修改 FinScope 数据或执行交易。
 可提交的示例配置见 `frontend/.env.example`。

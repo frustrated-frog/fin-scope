@@ -6,7 +6,7 @@ import com.finscope.common.util.StringUtils;
 import com.finscope.dao.agent.AgentRunRepository;
 import com.finscope.dao.research.LearningTaskRepository;
 import com.finscope.domain.article.Article;
-import com.finscope.domain.knowledge.KnowledgeEnums;
+import com.finscope.common.enums.research.LearningTaskStatus;
 import com.finscope.domain.research.EvidenceItem;
 import com.finscope.domain.research.EventCluster;
 import com.finscope.domain.research.LearningTask;
@@ -254,7 +254,7 @@ public class LearningTaskService {
         task.setQuestion(question);
         task.setConcepts(concepts);
         task.setDifficulty(difficulty);
-        task.setStatus(KnowledgeEnums.LearningStatus.SUGGESTED.name());
+        task.setStatus(LearningTaskStatus.SUGGESTED.name());
         task.setOrigin("AGENT");
         task.setPriority(50);
         task.setTaskKey(taskKey(question));

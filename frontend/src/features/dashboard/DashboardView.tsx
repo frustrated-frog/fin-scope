@@ -10,14 +10,12 @@ import {
   ResearchRun,
   View
 } from '../../shared/types';
-import { KnowledgeOverview } from '../knowledge/knowledgeTypes';
 
 type DashboardViewProps = {
   dashboard: Dashboard | null;
   hotspotRankings: DashboardHotspotRanking[];
   researchRuns: ResearchRun[];
   agentRuns: AgentRun[];
-  knowledgeOverview: KnowledgeOverview | null;
   marketRefreshRevision?: number;
   onChangeView: (view: View, marketId?: string) => void;
   onOpenRadarEvent: (eventId: string | number) => void;
@@ -49,35 +47,16 @@ function DashboardContent({
   hotspotRankings,
   researchRuns,
   agentRuns,
-  knowledgeOverview,
   marketRefreshRevision = 0,
   onChangeView,
   onOpenRadarEvent
 }: DashboardViewProps) {
   const market = useWatchlistDashboardData('/api/sector-market/movements');
-  const dueReviewCount = knowledgeOverview?.dueReviewCount ?? 0;
   const activeRuns = researchRuns.filter((run) => ACTIVE_RUN_STATUSES.has(run.status));
   const activeAgentCount = agentRuns.filter((run) => ACTIVE_AGENT_STATUSES.has(run.status)).length;
   const normalizedHotspotRankings = normalizeHotspotRankings(hotspotRankings);
-  const pulseItems = [
-    {
-      label: '到期复习',
-      value: dueReviewCount,
-      detail: dueReviewCount ? '已有知识结论需要复核' : '没有到期的知识复习'
-    },
-    {
-      label: '运行中',
-      value: activeRuns.length + activeAgentCount,
-      detail: activeRuns.length || activeAgentCount ? '研究或 Agent 正在处理资料' : '没有正在运行的自动化任务'
-    }
-  ];
-  const priorityPulseItem = pulseItems.find((item) => item.value > 0);
-  const pulseStatus = priorityPulseItem
-    ? `${priorityPulseItem.label} ${priorityPulseItem.value} 项待处理`
-    : '研究队列已就绪';
-  const pulseFocus = priorityPulseItem
-    ? priorityPulseItem.detail
-    : '暂时没有待处理研究队列';
+
+  const activeCount = activeRuns.length + activeAgentCount;
 
   return (
     <section className="content-grid dashboard-command">
@@ -90,10 +69,10 @@ function DashboardContent({
           <p>从新信息到可验证结论，先处理会改变判断的队列。</p>
           <div className="dashboard-pulse-focus">
             <span>当前焦点</span>
-            <strong>{pulseFocus}</strong>
+            <strong>{activeCount ? '研究或 Agent 正在处理资料' : '暂时没有待处理研究队列'}</strong>
             <span className="dashboard-pulse-status" role="status">
               <i aria-hidden="true"></i>
-              {pulseStatus}
+              {activeCount ? `运行中 ${activeCount} 项待处理` : '研究队列已就绪'}
             </span>
           </div>
         </div>

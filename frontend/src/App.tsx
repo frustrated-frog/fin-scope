@@ -14,8 +14,6 @@ import { MarketIntelView } from './features/market-intel/MarketIntelView';
 import { MarketPulseView } from './features/market-pulse/MarketPulseView';
 import { MajorEventView } from './features/major-events/MajorEventView';
 import { NewsView } from './features/news/NewsView';
-import { KnowledgeView } from './features/knowledge/KnowledgeView';
-import type { KnowledgeOverview } from './features/knowledge/knowledgeTypes';
 import { ResearchView } from './features/research/ResearchView';
 import { SettingsView } from './features/settings/SettingsView';
 import { WatchlistView } from './features/watchlist/WatchlistView';
@@ -55,7 +53,7 @@ export default function App() {
     ['marketIntel', 'financials', 'globalMarkets', 'strategy'].includes(new URLSearchParams(window.location.search).get('agentView') ?? '')
       ? new URLSearchParams(window.location.search).get('agentView') as View :
     new URLSearchParams(window.location.search).has('reactionEvent') || new URLSearchParams(window.location.search).has('reactionSample')
-      ? 'investmentObservation' : new URLSearchParams(window.location.search).has('section') ? 'knowledge' : 'dashboard'
+      ? 'investmentObservation' : 'dashboard'
   ));
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
@@ -67,8 +65,6 @@ export default function App() {
   const [selectedBriefContext, setSelectedBriefContext] = useState<BriefResearchContext | null>(null);
   const [events, setEvents] = useState<EventCluster[]>([]);
   const [evidenceItems, setEvidenceItems] = useState<EvidenceItem[]>([]);
-  const [activeTopicCount, setActiveTopicCount] = useState(0);
-  const [knowledgeOverview, setKnowledgeOverview] = useState<KnowledgeOverview | null>(null);
   const [researchRuns, setResearchRuns] = useState<ResearchRun[]>([]);
   const [researchTheses, setResearchTheses] = useState<ResearchThesis[]>([]);
   const [researchRunDetail, setResearchRunDetail] = useState<ResearchRunDetail | null>(null);
@@ -113,10 +109,6 @@ export default function App() {
       api<Brief[]>('/api/briefs').then(setBriefs),
       api<EventCluster[]>('/api/events').then(setEvents),
       api<EvidenceItem[]>('/api/evidence').then(setEvidenceItems),
-      api<KnowledgeOverview>('/api/knowledge/overview').then((overview) => {
-        setKnowledgeOverview(overview);
-        setActiveTopicCount(overview.activeTopicCount ?? 0);
-      }),
       api<ResearchRun[]>('/api/research/runs').then(setResearchRuns),
       api<ResearchThesis[]>('/api/research/theses').then((theses) => {
         if (Array.isArray(theses)) {
@@ -224,8 +216,6 @@ export default function App() {
         return 'Investment Observation · 投资观察';
       case 'evidence':
         return 'Evidence Ledger';
-      case 'knowledge':
-        return '投资认识工作台';
       case 'agents':
         return 'Agent Runs';
       case 'settings':
@@ -434,7 +424,6 @@ export default function App() {
       view={view}
       currentTitle={currentTitle}
       theme={theme}
-      topicsCount={activeTopicCount}
       message={message}
       toasts={toasts}
       onChangeView={(nextView) => {
@@ -454,7 +443,6 @@ export default function App() {
           marketRefreshRevision={marketRefreshRevision}
           researchRuns={researchRuns}
           agentRuns={agentRuns}
-          knowledgeOverview={knowledgeOverview}
           onChangeView={(nextView, marketId) => {
             setGlobalMarketEntry(marketId);
             setView(nextView);
@@ -535,9 +523,6 @@ export default function App() {
         />
       )}
       {view === 'evidence' && <EvidenceView evidenceItems={evidenceItems} events={events} onOpenNews={() => setView('news')} />}
-      {view === 'knowledge' && (
-        <KnowledgeView addToast={addToast} setMessage={setMessage} />
-      )}
       {view === 'agents' && <AgentRunsView agentRuns={agentRuns} />}
       {view === 'settings' && <SettingsView setMessage={setMessage} />}
       {view === 'watchlist' && <WatchlistView addToast={addToast} setMessage={setMessage}
@@ -565,7 +550,7 @@ export default function App() {
       {view === 'marketIntel' && <MarketIntelView addToast={addToast} setMessage={setMessage} onOpenQuantResearch={(intent) => { setQuantResearchIntent(intent); setView('strategy'); }} />}
       {view === 'financials' && <FinancialsView addToast={addToast} setMessage={setMessage} />}
       {view === 'strategy' && <StrategyView addToast={addToast} setMessage={setMessage} entryIntent={quantResearchIntent}
-        onReading={() => setView('knowledge')} marketContext={stockDiscoveryMarketContext} onEntryIntentConsumed={() => setQuantResearchIntent(undefined)} />}
+        marketContext={stockDiscoveryMarketContext} onEntryIntentConsumed={() => setQuantResearchIntent(undefined)} />}
       {view === 'majorEvents' && <MajorEventView addToast={addToast} />}
     </AppShell>
   );

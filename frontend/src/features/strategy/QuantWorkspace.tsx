@@ -64,13 +64,12 @@ function parseSpec(value: QuantStrategyVersion): QuantStrategySpec | null {
   try { return JSON.parse(value.specJson) as QuantStrategySpec; } catch { return null; }
 }
 
-export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryIntentConsumed, marketContext, onReading }: {
+export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryIntentConsumed, marketContext }: {
   addToast: Toast;
   setMessage: (message: string) => void;
   entryIntent?: QuantResearchEntryIntent;
   onEntryIntentConsumed?: () => void;
   marketContext?: StockDiscoveryMarketContext;
-  onReading?: () => void;
 }) {
   const [pane, setPane] = useState<Pane>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -552,7 +551,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       onAI={() => openPaper({hypothesis:''})} onAccount={showAccount} onVersion={showPaperVersion} onLab={() => setPane('experiments')}/>}
     {pane === 'learning' && <LearningWorkbench versions={paperCatalog.rows} loading={paperCatalog.loading} error={paperCatalog.error}
       onAccount={showAccount} onVersion={showPaperVersion} onFactors={browseFactors} onLab={()=>setPane('experiments')}
-      onCompare={(base,question)=>openPaper({hypothesis:question??''},base)} onReading={onReading}/>}
+      onCompare={(base,question)=>openPaper({hypothesis:question??''},base)}/>}
     {(pane === 'catalog' || pane === 'experiments' || pane === 'paper') && <ResearchHeader section={inLibrary ? 'catalog' : pane === 'paper' ? 'paper' : 'experiments'}
       count={paperCatalog.loading || paperCatalog.error ? undefined : inLibrary ? paperCatalog.rows.length + alphaCatalog.versions.length : pane === 'paper' ? running : backtests.length}>
       {pane==='experiments' && gridBases.length>0 && <button className="quant-action secondary" onClick={()=>showPaperVersion(gridBases[0].id,'参数实验')}>批量参数实验</button>}

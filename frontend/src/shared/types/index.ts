@@ -9,7 +9,6 @@ export type View =
   | 'news'
   | 'investmentObservation'
   | 'evidence'
-  | 'knowledge'
   | 'agents'
   | 'settings'
   | 'watchlist'

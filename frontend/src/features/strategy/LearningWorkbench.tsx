@@ -20,7 +20,6 @@ interface Props {
   onCompare: (version: PaperVersion, question?: string) => void;
   onFactors: () => void;
   onLab: () => void;
-  onReading?: () => void;
 }
 
 const timing: Record<Period, string> = {
@@ -39,7 +38,6 @@ export function LearningWorkbench({
   onCompare,
   onFactors,
   onLab,
-  onReading,
 }: Props) {
   const today = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',
@@ -157,7 +155,6 @@ export function LearningWorkbench({
                 {period === 'quarterly' && (
                   <>
                     <button onClick={() => onVersion(version.id)}>打开完整回测 →</button>
-                    {onReading && <button onClick={onReading}>打开研究知识库 →</button>}
                   </>
                 )}
                 {period !== 'monthly' && <button onClick={() => onCompare(version)}>设计同数据对照 →</button>}

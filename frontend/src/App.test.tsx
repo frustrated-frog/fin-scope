@@ -104,60 +104,6 @@ const responses: Record<string, unknown> = {
       }
     }
   },
-  '/api/knowledge/overview': {
-    actions: [],
-    activeTopics: [],
-    recentEntries: [],
-    acceptedTaskCount: 0,
-    suggestedTaskCount: 0,
-    dueReviewCount: 0,
-    activeTopicCount: 1
-  },
-  '/api/knowledge/topics?page=0&size=100&lifecycle=ACTIVE': {
-    items: [{
-      id: 41,
-      name: '实际利率下行有利于黄金定价',
-      description: '持续检验降息预期、实际利率与黄金资金流。',
-      lifecycleStatus: 'ACTIVE',
-      masteryStatus: 'REVIEWING',
-      revision: 2,
-      articleCount: 0
-    }],
-    totalCount: 1,
-    page: 0,
-    pageSize: 100,
-    totalPages: 1
-  },
-  '/api/knowledge/investment-recognitions': [{
-    id: 81,
-    status: 'ACCEPTED',
-    topicId: 41,
-    revision: 1
-  }],
-  '/api/knowledge/topics/41': {
-    topic: {
-      id: 41,
-      name: '实际利率下行有利于黄金定价',
-      description: '持续检验降息预期、实际利率与黄金资金流。',
-      lifecycleStatus: 'ACTIVE',
-      masteryStatus: 'REVIEWING',
-      revision: 2,
-      articleCount: 0
-    },
-    events: [{ id: 1, canonicalTitle: '美联储降息预期升温，黄金ETF出现增量资金' }],
-    evidence: [{
-      id: 1,
-      eventId: 1,
-      sourceTier: 'MEDIA',
-      evidenceType: 'FACT',
-      claim: '黄金ETF单周流入12亿美元。',
-      confidence: 75,
-      articleTitle: '黄金ETF单周流入12亿美元',
-      articleUrl: 'https://example.com/gold-etf'
-    }],
-    tasks: [],
-    entries: []
-  },
   '/api/briefs': [
     { id: 1, briefDate: '2026-06-25', title: '每日金融、投资、创业学习简报 - 2026-06-25', markdownPath: 'data/vault/daily-briefs/2026-06-25.md' }
   ],
@@ -582,34 +528,6 @@ test('dashboard uses a responsive research command layout', () => {
   expect(styles).toMatch(/@media \(max-width: 760px\)[\s\S]*\.dashboard-pulse[\s\S]*grid-template-columns:\s*1fr/s);
 });
 
-test('opens the unified knowledge workbench without globally loading learning tasks', async () => {
-  render(<App />);
-
-  await userEvent.click(screen.getByRole('button', { name: 'Facts & Knowledge' }));
-
-  expect(await screen.findByRole('heading', { name: '今天哪些变化，值得修正我的判断？' })).toBeInTheDocument();
-  expect(fetch).toHaveBeenCalledWith('/api/knowledge/overview', expect.any(Object));
-  expect(fetch).not.toHaveBeenCalledWith('/api/topics', expect.anything());
-  expect(fetch).not.toHaveBeenCalledWith('/api/learning-tasks', expect.anything());
-});
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 test('opens a magazine-style brief reader from the briefs list', async () => {
   render(<App />);
 
@@ -624,16 +542,6 @@ test('opens a magazine-style brief reader from the briefs list', async () => {
   expect(screen.getByRole('button', { name: '返回简报列表' })).toBeInTheDocument();
 });
 
-test('keeps briefs independent from investment recognition', async () => {
-  render(<App />);
-
-  await userEvent.click(screen.getByRole('button', { name: 'Briefs' }));
-  await userEvent.click(await screen.findByRole('button', { name: '查看简报' }));
-
-  expect(screen.queryByRole('button', { name: '沉淀主题' })).not.toBeInTheDocument();
-  expect(await screen.findByRole('button', { name: '返回简报列表' })).toBeInTheDocument();
-});
-
 test('brief reader places the outline overview above the document body', async () => {
   render(<App />);
 
@@ -646,19 +554,6 @@ test('brief reader places the outline overview above the document body', async (
   expect(overview).toHaveClass('brief-reader-overview');
   expect(document).toHaveClass('brief-reader-document');
   expect(overview.compareDocumentPosition(document) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-});
-
-test('facts and knowledge verifies a proposition only when it affects a recognition', async () => {
-  render(<App />);
-
-  await userEvent.click(screen.getByRole('button', { name: 'Facts & Knowledge' }));
-  await userEvent.click(await screen.findByRole('button', { name: '核验队列' }));
-
-  expect(await screen.findByRole('heading', { name: '黄金ETF单周流入12亿美元。' })).toBeInTheDocument();
-  expect(screen.getAllByText('实际利率下行有利于黄金定价').length).toBeGreaterThan(0);
-  expect(screen.getByText('需要找到公告、监管或公司一手材料')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Events' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Evidence' })).not.toBeInTheDocument();
 });
 
 test('agent runs table shows node start time', () => {

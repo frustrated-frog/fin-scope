@@ -24,7 +24,6 @@ const navGroups: Array<{
     label: '知识与判断',
     items: [
       { id: 'agent', label: 'Agent', hint: '全域问答', code: 'AI' },
-      { id: 'knowledge', label: 'Facts & Knowledge', hint: '事实与知识', code: 'KN' },
       { id: 'majorEvents', label: 'Timeline', hint: '大事记', code: 'TL' }
     ]
   },
@@ -53,7 +52,6 @@ export function AppShell({
   view,
   currentTitle,
   theme,
-  topicsCount,
   message,
   toasts,
   onChangeView,
@@ -64,7 +62,6 @@ export function AppShell({
   view: View;
   currentTitle: string;
   theme: 'light' | 'dark';
-  topicsCount: number;
   message: string;
   toasts: ToastItem[];
   onChangeView: (view: View) => void;
@@ -148,12 +145,6 @@ export function AppShell({
             <h2>{currentTitle}</h2>
           </div>
           <div className="topbar-actions">
-            <div className="topbar-readouts" role="group" aria-label="数据概览">
-              <div className="topbar-readout" aria-label={view === 'knowledge' ? `认识档案 ${topicsCount}` : `主题数量 ${topicsCount}`}>
-                <span>{view === 'knowledge' ? 'Files' : 'Topics'}</span>
-                <strong>{topicsCount}</strong>
-              </div>
-            </div>
             <div className="topbar-controls" role="group" aria-label="界面控制">
               <button
                 className="ghost-button topbar-control theme-toggle"

@@ -6,13 +6,12 @@ import { expect, test, vi } from 'vitest';
 
 import { AppShell } from './AppShell';
 
-test('groups the workspace and exposes the knowledge workbench', () => {
+test('groups the workspace and marks the current page', () => {
   render(
     <AppShell
-      view="knowledge"
-      currentTitle="投资认识工作台"
+      view="majorEvents"
+      currentTitle="Timeline"
       theme="light"
-      topicsCount={3}
       message="准备就绪"
       toasts={[]}
       onChangeView={vi.fn()}
@@ -29,7 +28,7 @@ test('groups the workspace and exposes the knowledge workbench', () => {
   expect(screen.getByText('研究流')).toBeInTheDocument();
   expect(screen.getByText('知识与判断')).toBeInTheDocument();
   expect(screen.getByText('系统')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Facts & Knowledge' })).toHaveAttribute('aria-current', 'page');
+  expect(screen.getByRole('button', { name: 'Timeline' })).toHaveAttribute('aria-current', 'page');
   expect(screen.getByRole('button', { name: 'News Wire' })).not.toHaveAttribute('aria-current');
   expect(screen.queryByRole('button', { name: 'Studio' })).not.toBeInTheDocument();
   expect(screen.queryByText('内容输出')).not.toBeInTheDocument();
@@ -43,8 +42,6 @@ test('groups the workspace and exposes the knowledge workbench', () => {
   expect(screen.queryByRole('button', { name: '研究雷达' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Topics' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Learning' })).not.toBeInTheDocument();
-  expect(screen.getByLabelText('认识档案 3')).toHaveTextContent('Files');
-  expect(screen.queryByLabelText('主题数量 3')).not.toBeInTheDocument();
   expect(document.querySelector('main.workspace')).not.toHaveClass('workspace--flush-content');
 });
 
@@ -55,7 +52,6 @@ test('exposes the full Agent workspace under knowledge and judgment', () => {
       view="agent"
       currentTitle="Agent · 全域问答"
       theme="dark"
-      topicsCount={4}
       message="准备就绪"
       toasts={[]}
       onChangeView={onChangeView}
@@ -83,7 +79,6 @@ test('removes the topbar gap for full-canvas workspaces', () => {
       view="industryChain"
       currentTitle="Industry Graph · 产业链图谱"
       theme="dark"
-      topicsCount={4}
       message="已打开产业链图谱"
       toasts={[]}
       onChangeView={vi.fn()}
@@ -101,7 +96,6 @@ test('removes the topbar gap for full-canvas workspaces', () => {
       view="agent"
       currentTitle="Agent · 全域问答"
       theme="dark"
-      topicsCount={4}
       message="已打开 Agent"
       toasts={[]}
       onChangeView={vi.fn()}
@@ -128,7 +122,7 @@ test('removes the topbar gap for full-canvas workspaces', () => {
 
 test('restores the compact sidebar and keeps navigation and expansion available', () => {
   const onChangeView = vi.fn();
-  const shell = <AppShell view="knowledge" currentTitle="投资认识工作台" theme="dark" topicsCount={0}
+  const shell = <AppShell view="majorEvents" currentTitle="Timeline" theme="dark"
     message="" toasts={[]} onChangeView={onChangeView} onToggleTheme={vi.fn()} onRefresh={vi.fn()}>
     <div />
   </AppShell>;
@@ -143,7 +137,7 @@ test('restores the compact sidebar and keeps navigation and expansion available'
   const expand = screen.getByRole('button', { name: '展开侧栏' });
   const nav = screen.getByRole('navigation', { name: 'Workspace' });
   expect(nav.id).toEqual(expand.getAttribute('aria-controls'));
-  expect(within(nav).getByRole('button', { name: 'Facts & Knowledge' })).toHaveAttribute('aria-current', 'page');
+  expect(within(nav).getByRole('button', { name: 'Timeline' })).toHaveAttribute('aria-current', 'page');
   fireEvent.click(within(nav).getByRole('button', { name: 'Watchlist' }));
   expect(onChangeView).toHaveBeenCalledWith('watchlist');
   fireEvent.click(expand);

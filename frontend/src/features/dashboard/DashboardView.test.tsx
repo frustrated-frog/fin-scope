@@ -89,7 +89,6 @@ function renderDashboard(onOpenRadarEvent = vi.fn()) {
       hotspotRankings={hotspotRankings}
       researchRuns={[]}
       agentRuns={[]}
-      knowledgeOverview={null}
       onChangeView={vi.fn()}
       onOpenRadarEvent={onOpenRadarEvent}
     />

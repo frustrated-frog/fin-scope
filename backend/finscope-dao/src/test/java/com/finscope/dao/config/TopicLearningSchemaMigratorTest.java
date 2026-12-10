@@ -1,48 +1,40 @@
-package com.finscope.dao.knowledge;
+package com.finscope.dao.config;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.sqlite.SQLiteDataSource;
-import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
-class KnowledgeSchemaMigratorTest {
+class TopicLearningSchemaMigratorTest {
     @TempDir
     Path tempDir;
 
     private JdbcTemplate jdbc;
-    private KnowledgeSchemaMigrator migrator;
+    private TopicLearningSchemaMigrator migrator;
 
     @BeforeEach
     void setUp() {
         SQLiteDataSource dataSource = new SQLiteDataSource();
         dataSource.setUrl("jdbc:sqlite:" + tempDir.resolve("legacy.db") + "?foreign_keys=on");
         jdbc = new JdbcTemplate(dataSource);
-        migrator = new KnowledgeSchemaMigrator(
-                jdbc,
-                new DataSourceTransactionManager(dataSource)
-        );
+        migrator = new TopicLearningSchemaMigrator();
+        ReflectionTestUtils.setField(migrator, "jdbcTemplate", jdbc);
+        ReflectionTestUtils.setField(migrator, "transactionManager", new DataSourceTransactionManager(dataSource));
         createLegacySchema();
         insertLegacyData();
     }
 
     @Test
-    void migratesLegacyKnowledgeDataExactlyOnce() {
+    void migratesLegacyTopicsAndLearningTasksExactlyOnce() {
         migrator.migrate();
         migrator.migrate();
-
-        assertEquals(1, tableCount("knowledge_entry"));
-        assertEquals(1, tableCount("knowledge_entry_evidence"));
-        assertEquals(1, tableCount("topic_review_state"));
-        assertEquals(1, tableCount("topic_event"));
-        assertEquals(1, tableCount("knowledge_projection_job"));
 
         assertEquals("ACTIVE", value("SELECT lifecycle_status FROM topic WHERE id=1"));
         assertEquals("BUILDING", value("SELECT mastery_status FROM topic WHERE id=1"));
@@ -56,18 +48,6 @@ class KnowledgeSchemaMigratorTest {
         assertEquals(1, count("SELECT COUNT(*) FROM schema_migration WHERE version=1"));
     }
 
-    @Test
-    void enforcesOneFinalAnswerPerLearningTask() {
-        migrator.migrate();
-        String insert = "INSERT INTO knowledge_entry(" +
-                "topic_id,learning_task_id,entry_type,entry_status,content_markdown," +
-                "confidence,created_at,updated_at) VALUES(1,1,'ANSWER','FINAL','content','MEDIUM',?,?)";
-        jdbc.update(insert, "2026-07-13T10:00:00", "2026-07-13T10:00:00");
-
-        assertThrows(DataAccessException.class,
-                () -> jdbc.update(insert, "2026-07-13T10:01:00", "2026-07-13T10:01:00"));
-    }
-
     private void createLegacySchema() {
         jdbc.execute("CREATE TABLE topic (" +
                 "id INTEGER PRIMARY KEY AUTOINCREMENT," +
@@ -75,7 +55,6 @@ class KnowledgeSchemaMigratorTest {
                 "markdown_path TEXT,terms TEXT,learning_questions TEXT," +
                 "created_at TEXT NOT NULL,updated_at TEXT NOT NULL)");
         jdbc.execute("CREATE TABLE event_cluster (id INTEGER PRIMARY KEY AUTOINCREMENT)");
-        jdbc.execute("CREATE TABLE evidence_item (id INTEGER PRIMARY KEY AUTOINCREMENT)");
         jdbc.execute("CREATE TABLE learning_task (" +
                 "id INTEGER PRIMARY KEY AUTOINCREMENT,event_id INTEGER,theme_code TEXT NOT NULL," +
                 "question TEXT NOT NULL,concepts TEXT,difficulty TEXT NOT NULL,status TEXT NOT NULL," +
@@ -104,10 +83,6 @@ class KnowledgeSchemaMigratorTest {
                         ") VALUES(?,?,?,?,?,?,?,?)",
                 id, 1L, "AI", "Question " + id, "MEDIUM", status,
                 "2026-07-13T09:00:00", "2026-07-13T09:00:00");
-    }
-
-    private int tableCount(String tableName) {
-        return count("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='" + tableName + "'");
     }
 
     private int count(String sql) {
