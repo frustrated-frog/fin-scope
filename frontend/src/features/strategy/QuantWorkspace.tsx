@@ -503,16 +503,18 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     </nav>;
 
   return <section className="quant-workspace" data-research={inLibrary || inLab || pane === 'paper' ? primary : undefined}>
-    <nav className="quant-desk-nav" aria-label="量化工作台页面">
-      {sections.map(item => <button key={item.pane} type="button"
-        aria-current={section === item ? 'page' : undefined} onClick={() => openSection(item.pane)}>
-        {item.label}{item.pane === 'paper' && running > 0 && <small aria-label={running + ' 个运行中'}>{running}</small>}
-      </button>)}
-    </nav>
-    {section && section.children.length > 0 && <nav className="quant-desk-subnav" aria-label={section.label}>
-      {section.children.map(([id, label]) => <button key={id} type="button" aria-pressed={id === pane}
-        onClick={() => setPane(id)}>{label}</button>)}
-    </nav>}
+    <div className="quant-nav-dock">
+      <nav className="quant-desk-nav" aria-label="量化工作台页面">
+        {sections.map(item => <button key={item.pane} type="button"
+          aria-current={section === item ? 'page' : undefined} onClick={() => openSection(item.pane)}>
+          {item.label}{item.pane === 'paper' && running > 0 && <small aria-label={running + ' 个运行中'}>{running}</small>}
+        </button>)}
+      </nav>
+      {section && section.children.length > 0 && <nav className="quant-desk-subnav" aria-label={section.label}>
+        {section.children.map(([id, label]) => <button key={id} type="button" aria-pressed={id === pane}
+          onClick={() => setPane(id)}>{label}</button>)}
+      </nav>}
+    </div>
 
     {pane==='alphaResearch' && <AlphaResearch onAccounts={showAlphaAccount} onPaperAccount={id => { paperCatalog.refresh(); showAccount(id); }} onExperiment={showPaperVersion}/>}
     {pane==='signals' && librarySwitch}
@@ -555,6 +557,12 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       onCompare={(base,question)=>openPaper({hypothesis:question??''},base)} onReading={onReading}/>}
     {(pane === 'catalog' || pane === 'experiments' || pane === 'paper') && <ResearchHeader section={inLibrary ? 'catalog' : pane === 'paper' ? 'paper' : 'experiments'}
       count={paperCatalog.loading || paperCatalog.error ? undefined : inLibrary ? paperCatalog.rows.length + alphaCatalog.versions.length : pane === 'paper' ? running : backtests.length}>
+      {pane === 'paper' && <button type="button" className="quant-action secondary" onClick={() => {
+        const url = new URL(window.location.href);
+        url.searchParams.set('pfView', 'manage');
+        window.history.replaceState(window.history.state, '', url);
+        setPane('portfolioPlan');
+      }}>管理组合模拟账户 ↗</button>}
       {pane==='experiments' && gridBases.length>0 && <button className="quant-action secondary" onClick={()=>showPaperVersion(gridBases[0].id,'参数实验')}>批量参数实验</button>}
       {pane === 'experiments' && <button className="quant-action research-create" onClick={() => openPaper({hypothesis: ''})}><span aria-hidden="true">＋</span>新建实验</button>}
       {inLibrary && librarySwitch}
@@ -591,12 +599,6 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
         onChange={e=>showPaperVersion(Number(e.target.value),initialAnalysis)}>
         {!historyVersions.some(v=>v.id===researchId) && <option value={researchId??''} disabled>选择实验</option>}
         {historyVersions.map(v=><option key={v.id} value={v.id}>#{v.id} · {v.spec.rule.name}</option>)}</select></label></nav>}
-    {pane === 'paper' && <div className="desk-study"><div className="ds-controls"><button type="button" onClick={()=>{
-      const url = new URL(window.location.href);
-      url.searchParams.set('pfView','manage');
-      window.history.replaceState(window.history.state,'',url);
-      setPane('portfolioPlan');
-    }}>管理组合模拟账户 ↗</button></div></div>}
     {(pane==='paper' || pane==='catalog') && alphaCatalog.error && <div className="rw-context" role="alert">研究策略与账户读取失败 · {alphaCatalog.error}
       <button onClick={alphaCatalog.refresh}>重读研究账户</button></div>}
     {pane === 'paper' && <ExecutionWorkbench research={alphaCatalog.accounts} alphaId={alphaId} selectAlpha={showAlphaAccount} accounts={accounts} selected={alphaId ? undefined : activeAccount?.id}

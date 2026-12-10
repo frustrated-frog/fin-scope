@@ -1,0 +1,1103 @@
+/* ============================================================================
+   FinScope Strategy & Quant Terminal Design System
+   Precision dark-mode institutional workstation aesthetic:
+   Base #0D151D | Panel #14212B | Border #2D3E4B | Accent #438FE0 + #58D1E3
+   ============================================================================ */
+
+.strategy-mode-shell {
+  --st-bg: #0d151d;
+  --st-panel: #14212b;
+  --st-panel-2: #192836;
+  --st-panel-3: #1f3142;
+  --st-panel-grad: linear-gradient(160deg, rgba(25, 41, 54, 0.96) 0%, rgba(17, 29, 39, 0.98) 65%, rgba(14, 24, 33, 0.99) 100%);
+  --st-head-grad: linear-gradient(95deg, rgba(67, 143, 224, 0.11) 0%, rgba(88, 209, 227, 0.04) 48%, rgba(20, 33, 43, 0.25) 100%);
+  --st-line: #2d3e4b;
+  --st-line-soft: rgba(45, 62, 75, 0.62);
+  --st-line-strong: #3b5366;
+  --st-line-glow: rgba(67, 143, 224, 0.42);
+  --st-accent: #438fe0;
+  --st-accent-soft: rgba(67, 143, 224, 0.16);
+  --st-cyan: #58d1e3;
+  --st-cyan-soft: rgba(88, 209, 227, 0.14);
+  --st-indigo: #928ef6;
+  --st-ink: #e8f1f8;
+  --st-ink-soft: #b8cad8;
+  --st-muted: #8ea5b8;
+  --st-up: #f3827e;
+  --st-up-bg: rgba(243, 130, 126, 0.14);
+  --st-down: #3fd0a3;
+  --st-down-bg: rgba(63, 208, 163, 0.14);
+  --st-warn: #f0bc68;
+  --st-warn-bg: rgba(240, 188, 104, 0.14);
+  --st-shadow: 0 10px 28px rgba(4, 10, 16, 0.34), inset 0 1px 0 rgba(168, 214, 255, 0.07);
+  --st-shadow-sm: 0 4px 14px rgba(4, 10, 16, 0.24), inset 0 1px 0 rgba(168, 214, 255, 0.06);
+  --st-radius: 10px;
+  --st-radius-sm: 7px;
+  --st-radius-xs: 5px;
+  --st-gap: 10px;
+  --st-mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
+
+  /* Align legacy variables inside Strategy scope */
+  --base: var(--st-bg);
+  --surface: var(--st-panel);
+  --surface-2: var(--st-panel-2);
+  --surface-3: var(--st-panel-3);
+  --line: var(--st-line);
+  --line-strong: var(--st-line-strong);
+  --ink: var(--st-ink);
+  --muted: var(--st-muted);
+  --accent: var(--st-accent);
+  --quant-cyan: var(--st-cyan);
+  --quant-blue: var(--st-accent);
+  --quant-coral: var(--st-up);
+  --quant-gold: var(--st-warn);
+
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  color: var(--st-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Light theme graceful fallback */
+[data-theme="light"] .strategy-mode-shell {
+  --st-bg: #eef3f7;
+  --st-panel: #ffffff;
+  --st-panel-2: #f3f7fa;
+  --st-panel-3: #e7eff5;
+  --st-panel-grad: linear-gradient(160deg, #ffffff 0%, #f8fbfd 100%);
+  --st-head-grad: linear-gradient(95deg, rgba(67, 143, 224, 0.08) 0%, rgba(88, 209, 227, 0.03) 55%, transparent 100%);
+  --st-line: #cfdbe5;
+  --st-line-soft: rgba(207, 219, 229, 0.72);
+  --st-line-strong: #b4c7d6;
+  --st-line-glow: rgba(67, 143, 224, 0.36);
+  --st-accent: #2570c4;
+  --st-accent-soft: rgba(37, 112, 196, 0.11);
+  --st-cyan: #0b8ba3;
+  --st-cyan-soft: rgba(11, 139, 163, 0.11);
+  --st-ink: #132230;
+  --st-ink-soft: #31475a;
+  --st-muted: #5a7185;
+  --st-up: #c83e3b;
+  --st-down: #14855e;
+  --st-warn: #a76c14;
+  --st-shadow: 0 6px 20px rgba(18, 38, 56, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --st-shadow-sm: 0 2px 8px rgba(18, 38, 56, 0.05);
+}
+
+/* Hide redundant outer workspace topbar across all 3 Strategy modes for zero layout jump */
+.workspace:has(.strategy-mode-shell) > .topbar {
+  display: none;
+}
+
+/* Dark workspace backdrop refinement when Strategy is active */
+.app-shell[data-theme="dark"][data-view="strategy"] .workspace {
+  background:
+    radial-gradient(ellipse 75% 42% at 14% -8%, rgba(67, 143, 224, 0.11), transparent 62%),
+    radial-gradient(ellipse 55% 36% at 88% 4%, rgba(88, 209, 227, 0.07), transparent 58%),
+    linear-gradient(180deg, #0d151d 0%, #0b121a 100%);
+}
+
+/* ============================================================================
+   1. Top Command Header & Mode Switch
+   ============================================================================ */
+
+.strategy-command-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-radius);
+  background: var(--st-panel-grad);
+  box-shadow: var(--st-shadow-sm);
+}
+
+.strategy-mode-shell .strategy-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid var(--st-line-soft);
+  border-radius: 8px;
+  background: rgba(9, 16, 23, 0.62);
+}
+
+[data-theme="light"] .strategy-mode-shell .strategy-mode-switch {
+  background: var(--st-panel-2);
+}
+
+.strategy-mode-shell .strategy-mode-switch button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--st-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.strategy-mode-shell .strategy-mode-switch button span {
+  font: 650 9.5px/1 var(--st-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(142, 165, 184, 0.12);
+  color: var(--st-muted);
+  opacity: 0.9;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.strategy-mode-shell .strategy-mode-switch button:hover {
+  color: var(--st-ink);
+  background: rgba(67, 143, 224, 0.08);
+}
+
+.strategy-mode-shell .strategy-mode-switch button.active {
+  color: var(--st-ink);
+  border-color: rgba(67, 143, 224, 0.42);
+  background: linear-gradient(135deg, rgba(67, 143, 224, 0.22), rgba(88, 209, 227, 0.12));
+  box-shadow: 0 2px 10px rgba(67, 143, 224, 0.18), inset 0 1px 0 rgba(180, 224, 255, 0.18);
+}
+
+.strategy-mode-shell .strategy-mode-switch button.active span {
+  background: rgba(88, 209, 227, 0.18);
+  color: var(--st-cyan);
+}
+
+.strategy-command-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--st-muted);
+  font-family: var(--st-mono);
+  letter-spacing: 0.04em;
+}
+
+.strategy-command-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(88, 209, 227, 0.25);
+  background: rgba(88, 209, 227, 0.08);
+  color: var(--st-cyan);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.strategy-command-badge i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--st-down);
+  box-shadow: 0 0 8px var(--st-down);
+}
+
+/* ============================================================================
+   2. Integrated Quant Terminal Nav Dock (Primary + Sub-navigation)
+   ============================================================================ */
+
+.strategy-mode-shell .quant-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--st-gap);
+  min-width: 0;
+}
+
+.quant-nav-dock {
+  display: grid;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-radius);
+  background: var(--st-panel-grad);
+  box-shadow: var(--st-shadow-sm);
+  overflow: hidden;
+}
+
+.quant-nav-dock .quant-desk-nav {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 8px;
+  border-bottom: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.quant-nav-dock .quant-desk-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.quant-nav-dock .quant-desk-nav button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--st-muted);
+  letter-spacing: 0.015em;
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+.quant-nav-dock .quant-desk-nav button:first-child {
+  padding-left: 12px;
+}
+
+.quant-nav-dock .quant-desk-nav button:hover {
+  color: var(--st-ink);
+  background: rgba(67, 143, 224, 0.06);
+}
+
+.quant-nav-dock .quant-desk-nav button[aria-current="page"] {
+  color: var(--st-ink);
+  background: linear-gradient(180deg, rgba(67, 143, 224, 0.11), rgba(67, 143, 224, 0.02));
+}
+
+.quant-nav-dock .quant-desk-nav button::after {
+  content: '';
+  position: absolute;
+  inset: auto 10px 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: linear-gradient(90deg, var(--st-accent), var(--st-cyan));
+  box-shadow: 0 0 10px rgba(88, 209, 227, 0.55);
+  transform: scaleX(0);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.quant-nav-dock .quant-desk-nav button[aria-current="page"]::after {
+  transform: scaleX(1);
+}
+
+.quant-nav-dock .quant-desk-nav small {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  margin-left: 2px;
+  border-radius: 999px;
+  border: 1px solid rgba(63, 208, 163, 0.38);
+  background: rgba(63, 208, 163, 0.14);
+  color: var(--st-down);
+  font: 650 10.5px/1 var(--st-mono);
+}
+
+.quant-nav-dock .quant-desk-subnav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--st-line-soft);
+  background: rgba(10, 18, 26, 0.52);
+}
+
+[data-theme="light"] .quant-nav-dock .quant-desk-subnav {
+  background: var(--st-panel-2);
+}
+
+.quant-nav-dock .quant-desk-subnav button {
+  padding: 4px 11px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--st-muted);
+  transition: all 0.15s ease;
+}
+
+.quant-nav-dock .quant-desk-subnav button:hover {
+  color: var(--st-ink);
+  background: rgba(67, 143, 224, 0.1);
+}
+
+.quant-nav-dock .quant-desk-subnav button[aria-pressed="true"] {
+  color: var(--st-ink);
+  border-color: rgba(67, 143, 224, 0.42);
+  background: linear-gradient(135deg, rgba(67, 143, 224, 0.2), rgba(88, 209, 227, 0.1));
+  box-shadow: inset 0 1px 0 rgba(180, 224, 255, 0.14);
+}
+
+/* ============================================================================
+   3. Unified Research Header (Slim Terminal Action Bar)
+   ============================================================================ */
+
+.strategy-mode-shell .quant-workspace[data-research] .research-mast,
+.strategy-mode-shell .research-mast {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border: 1px solid var(--st-line);
+  border-inline-start: 3px solid var(--st-accent);
+  border-radius: var(--st-radius);
+  background: var(--st-head-grad), var(--st-panel);
+  box-shadow: var(--st-shadow-sm);
+}
+
+.strategy-mode-shell .quant-workspace[data-research="experiments"] .research-mast {
+  border-inline-start-color: var(--st-indigo);
+}
+
+.strategy-mode-shell .quant-workspace[data-research="paper"] .research-mast {
+  border-inline-start-color: var(--st-cyan);
+}
+
+.strategy-mode-shell .research-mast h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--st-ink);
+  letter-spacing: 0.02em;
+}
+
+.strategy-mode-shell .research-counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--st-line-soft);
+  background: rgba(13, 21, 29, 0.55);
+  color: var(--st-muted);
+  font-size: 11px;
+}
+
+.strategy-mode-shell .research-counter b {
+  color: var(--st-cyan);
+  font: 650 13px/1.2 var(--st-mono);
+}
+
+.strategy-mode-shell .research-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+/* ============================================================================
+   4. Unified Surface Panels & Headers (All Sub-views)
+   ============================================================================ */
+
+.strategy-mode-shell :is(
+  .qd-panel,
+  .rw-panel,
+  .qt-pane,
+  .perf-ledger,
+  .quant-panel,
+  .quant-readout,
+  .paper-library,
+  .paper-lab .paper-glass,
+  .rw-context,
+  .rw-disclosure,
+  .desk-study > section,
+  .strategy-playbook,
+  .stock-learning-card-hero,
+  .stock-learning-library-card
+) {
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-radius);
+  background: var(--st-panel-grad);
+  box-shadow: var(--st-shadow);
+  color: var(--st-ink);
+}
+
+.strategy-mode-shell :is(.qd-panel-head, .rw-panel > header, .qt-pane > header) {
+  min-height: 36px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--st-line-soft);
+  background: var(--st-head-grad);
+}
+
+.strategy-mode-shell :is(.qd-panel-head h4, .rw-panel h4, .qt-pane h5, .quant-panel-title h4, .quant-readout h4) {
+  font-size: 13.5px;
+  font-weight: 630;
+  color: var(--st-ink);
+  letter-spacing: 0.02em;
+}
+
+.strategy-mode-shell .qt-pane {
+  padding: 0;
+  overflow: hidden;
+}
+
+.strategy-mode-shell .qt-pane > :not(header) {
+  padding-inline: 12px;
+}
+
+.strategy-mode-shell .qt-pane > :last-child {
+  padding-bottom: 10px;
+}
+
+.strategy-mode-shell .qt-pane > header {
+  margin-bottom: 8px;
+}
+
+/* ============================================================================
+   5. Unified Controls, Buttons, Inputs, Selects & Segmented Switches
+   ============================================================================ */
+
+.strategy-mode-shell :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea) {
+  border: 1px solid var(--st-line-strong);
+  border-radius: var(--st-radius-xs);
+  background: var(--st-bg);
+  color: var(--st-ink);
+  font-size: 12px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.strategy-mode-shell :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea):hover {
+  border-color: rgba(67, 143, 224, 0.55);
+}
+
+.strategy-mode-shell :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea):focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+  box-shadow: 0 0 0 2px rgba(67, 143, 224, 0.28);
+}
+
+.strategy-mode-shell .quant-action,
+.strategy-mode-shell .ds-controls button,
+.strategy-mode-shell .strategy-card-use,
+.strategy-mode-shell .stock-learning-card-hero button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid rgba(67, 143, 224, 0.52);
+  border-radius: var(--st-radius-sm);
+  background: linear-gradient(135deg, #2d74c7 0%, #438fe0 55%, #37a9c8 100%);
+  color: #f4faff;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  box-shadow: 0 3px 12px rgba(67, 143, 224, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.15s ease, box-shadow 0.15s ease;
+}
+
+.strategy-mode-shell .quant-action:hover,
+.strategy-mode-shell .ds-controls button:hover,
+.strategy-mode-shell .strategy-card-use:hover,
+.strategy-mode-shell .stock-learning-card-hero button:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 5px 16px rgba(67, 143, 224, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.strategy-mode-shell .quant-action.secondary,
+.strategy-mode-shell .ds-controls button,
+.strategy-mode-shell .rw-panel > footer button,
+.strategy-mode-shell .rw-context button,
+.strategy-mode-shell .rw-actions button,
+.strategy-mode-shell .qt-controls button,
+.strategy-mode-shell .qt-range-action,
+.strategy-mode-shell .strategy-card-detail,
+.strategy-mode-shell .strategy-card-state {
+  border: 1px solid var(--st-line-strong);
+  background: linear-gradient(180deg, var(--st-panel-2), var(--st-panel));
+  color: var(--st-ink-soft);
+  box-shadow: inset 0 1px 0 rgba(180, 224, 255, 0.07);
+}
+
+.strategy-mode-shell .quant-action.secondary:hover,
+.strategy-mode-shell .ds-controls button:hover,
+.strategy-mode-shell .rw-panel > footer button:hover,
+.strategy-mode-shell .rw-context button:hover,
+.strategy-mode-shell .rw-actions button:hover,
+.strategy-mode-shell .qt-controls button:hover,
+.strategy-mode-shell .qt-range-action:hover,
+.strategy-mode-shell .strategy-card-detail:hover,
+.strategy-mode-shell .strategy-card-state:hover {
+  border-color: var(--st-accent);
+  color: var(--st-ink);
+  background: rgba(67, 143, 224, 0.16);
+}
+
+/* Segmented switches (rw-switch, qt-toggle, quant-catalog-filters, strategy-tabs) */
+.strategy-mode-shell :is(.rw-switch, .qt-toggle, .quant-catalog-filters, .strategy-tabs) {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--st-line-soft);
+  border-radius: 7px;
+  background: rgba(9, 16, 23, 0.56);
+}
+
+[data-theme="light"] .strategy-mode-shell :is(.rw-switch, .qt-toggle, .quant-catalog-filters, .strategy-tabs) {
+  background: var(--st-panel-2);
+}
+
+.strategy-mode-shell :is(.rw-switch, .qt-toggle, .quant-catalog-filters, .strategy-tabs) button {
+  padding: 4px 11px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--st-muted);
+  font-size: 11.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.strategy-mode-shell :is(.rw-switch, .qt-toggle, .quant-catalog-filters, .strategy-tabs) button:hover {
+  color: var(--st-ink);
+}
+
+.strategy-mode-shell :is(.rw-switch, .qt-toggle, .quant-catalog-filters, .strategy-tabs) button:is([aria-pressed="true"], [aria-selected="true"], .active) {
+  color: var(--st-ink);
+  border-color: rgba(67, 143, 224, 0.42);
+  background: linear-gradient(135deg, rgba(67, 143, 224, 0.22), rgba(88, 209, 227, 0.12));
+  box-shadow: inset 0 1px 0 rgba(180, 224, 255, 0.15);
+}
+
+/* ============================================================================
+   6. Precision Overview (QuantHome & DeskMonitors)
+   ============================================================================ */
+
+.strategy-mode-shell .quant-desk {
+  --qd-ice: var(--st-cyan);
+  --qd-muted: var(--st-muted);
+  --qd-line: var(--st-line);
+  --qd-soft-line: var(--st-line-soft);
+  --qd-ink: var(--st-ink);
+  --qd-up: var(--st-up);
+  --qd-down: var(--st-down);
+}
+
+.strategy-mode-shell .qd-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-radius);
+  background: var(--st-head-grad), var(--st-panel);
+  box-shadow: var(--st-shadow-sm);
+}
+
+.strategy-mode-shell .qd-heading h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 660;
+  letter-spacing: 0.02em;
+  color: var(--st-ink);
+}
+
+.strategy-mode-shell .qd-heading h3::before {
+  content: '';
+  width: 4px;
+  height: 16px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--st-cyan), var(--st-accent));
+  box-shadow: 0 0 10px rgba(88, 209, 227, 0.55);
+}
+
+.strategy-mode-shell .qd-heading > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.strategy-mode-shell .qd-heading span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--st-line-soft);
+  background: rgba(13, 21, 29, 0.55);
+  color: var(--st-muted);
+  font-size: 11px;
+}
+
+.strategy-mode-shell .qd-heading b {
+  color: var(--st-cyan);
+  font: 660 15px/1.1 var(--st-mono);
+}
+
+.strategy-mode-shell .qd-layout {
+  gap: var(--st-gap);
+}
+
+.strategy-mode-shell .qd-analysis,
+.strategy-mode-shell .qd-sidebar {
+  gap: var(--st-gap);
+}
+
+.strategy-mode-shell .qd-focus-title {
+  padding: 12px 14px 6px;
+}
+
+.strategy-mode-shell .qd-focus-title h4 {
+  font-size: clamp(18px, 1.5vw, 22px);
+  font-weight: 660;
+  letter-spacing: -0.01em;
+}
+
+.strategy-mode-shell .qd-focus-title button {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(88, 209, 227, 0.32);
+  background: rgba(88, 209, 227, 0.08);
+  color: var(--st-cyan);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.strategy-mode-shell .qd-focus-title button:hover {
+  border-color: var(--st-cyan);
+  background: rgba(88, 209, 227, 0.16);
+}
+
+.strategy-mode-shell .qd-selectors {
+  padding: 4px 14px 10px;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+}
+
+.strategy-mode-shell .qd-selectors label {
+  flex: 1 1 220px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.strategy-mode-shell .qd-selectors select {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: 4px 8px;
+  height: 28px;
+}
+
+/* Crisp separation between scrollable account list and pinned latest execution footer */
+.strategy-mode-shell .qd-account-list {
+  max-height: 296px;
+  padding-bottom: 4px;
+}
+
+.strategy-mode-shell .qd-monitor .qd-event {
+  border-top: 1px solid var(--st-line);
+  background: linear-gradient(180deg, rgba(11, 20, 29, 0.78), rgba(14, 24, 34, 0.92));
+  padding: 10px 14px 12px;
+}
+
+.strategy-mode-shell .qd-monitor .qd-event:hover {
+  background: rgba(67, 143, 224, 0.12);
+}
+
+/* KPI Strip Refinement */
+.strategy-mode-shell .qd-figures {
+  margin: 0 14px;
+  padding: 10px 0;
+  border-block: 1px solid var(--st-line-soft);
+  background: linear-gradient(90deg, rgba(67, 143, 224, 0.04), transparent 55%);
+}
+
+.strategy-mode-shell .qd-figures dt {
+  font-size: 11px;
+  color: var(--st-muted);
+  letter-spacing: 0.02em;
+}
+
+.strategy-mode-shell .qd-figures dd {
+  margin-top: 4px;
+  font: 660 clamp(16px, 1.5vw, 23px)/1.2 var(--st-mono);
+}
+
+.strategy-mode-shell .qd-finding {
+  border-top: 1px solid var(--st-line-soft);
+  background: linear-gradient(90deg, rgba(67, 143, 224, 0.12), rgba(88, 209, 227, 0.03) 55%, transparent);
+}
+
+.strategy-mode-shell .qd-finding strong {
+  font: 680 18px/1.2 var(--st-mono);
+}
+
+/* Quick Tool Tiles */
+.strategy-mode-shell .qd-quick > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 10px;
+}
+
+.strategy-mode-shell .qd-quick button {
+  padding: 8px 11px;
+  border: 1px solid var(--st-line-soft);
+  border-radius: 7px;
+  background: rgba(13, 21, 29, 0.48);
+  color: var(--st-ink-soft);
+  font-size: 12px;
+  font-weight: 560;
+  transition: all 0.15s ease;
+}
+
+.strategy-mode-shell .qd-quick button:hover {
+  border-color: rgba(67, 143, 224, 0.5);
+  background: rgba(67, 143, 224, 0.14);
+  color: var(--st-ink);
+  transform: translateY(-1px);
+}
+
+/* Live Pulse Indicator */
+@keyframes st-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .strategy-mode-shell .qd-status i,
+  .strategy-mode-shell .rw-state[data-running="true"]::before,
+  .strategy-mode-shell .strategy-command-badge i {
+    animation: st-pulse 2.2s ease-in-out infinite;
+  }
+}
+
+/* ============================================================================
+   7. Data Tables, RecordWorkbench & ExecutionWorkbench
+   ============================================================================ */
+
+.strategy-mode-shell :is(.qd-table, .rw-panel, .perf-ledger, .quant-table-wrap) table {
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.strategy-mode-shell :is(.qd-table, .rw-panel, .perf-ledger, .quant-table-wrap) thead th {
+  background: rgba(13, 21, 29, 0.72);
+  color: var(--st-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.025em;
+  border-bottom: 1px solid var(--st-line);
+}
+
+.strategy-mode-shell :is(.qd-table, .rw-panel, .perf-ledger, .quant-table-wrap) tbody :is(th, td) {
+  border-bottom: 1px solid var(--st-line-soft);
+}
+
+.strategy-mode-shell :is(.qd-table, .rw-panel, .perf-ledger, .quant-table-wrap) tbody tr {
+  transition: background-color 0.13s ease;
+}
+
+.strategy-mode-shell :is(.qd-table, .rw-panel, .perf-ledger, .quant-table-wrap) tbody tr:hover {
+  background: rgba(67, 143, 224, 0.09);
+}
+
+.strategy-mode-shell .rw-records tr[data-pick="main"],
+.strategy-mode-shell .perf-ledger tr[data-selected="true"] {
+  background: linear-gradient(90deg, rgba(67, 143, 224, 0.2), rgba(88, 209, 227, 0.06));
+  box-shadow: inset 3px 0 0 var(--st-cyan);
+}
+
+.strategy-mode-shell .rw-records tr[data-pick="base"] {
+  background: rgba(146, 142, 246, 0.14);
+  box-shadow: inset 3px 0 0 var(--st-indigo);
+}
+
+.strategy-mode-shell .rw-desk {
+  gap: var(--st-gap);
+}
+
+.strategy-mode-shell .rw-panel > footer {
+  border-top: 1px solid var(--st-line);
+  background: rgba(11, 20, 29, 0.68);
+}
+
+.strategy-mode-shell .rw-exposure i {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(45, 62, 75, 0.85);
+}
+
+.strategy-mode-shell .rw-exposure b {
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--st-accent), var(--st-cyan));
+}
+
+.strategy-mode-shell .rw-tape button {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--st-line-soft);
+  transition: background-color 0.14s ease;
+}
+
+.strategy-mode-shell .rw-tape button:hover {
+  background: rgba(67, 143, 224, 0.11);
+}
+
+/* ============================================================================
+   8. Charts & PerformanceLedger Polish
+   ============================================================================ */
+
+.strategy-mode-shell .return-plot,
+.strategy-mode-shell .perf-ledger .pl-chart {
+  padding: 10px 12px 6px;
+  border: 1px solid var(--st-line-soft);
+  border-radius: var(--st-radius-sm);
+  background:
+    linear-gradient(180deg, rgba(10, 18, 26, 0.72) 0%, rgba(13, 22, 31, 0.42) 100%);
+}
+
+.strategy-mode-shell .perf-ledger {
+  --pl-edge: var(--st-line-soft);
+  --pl-teal: var(--st-cyan);
+  --pl-gold: var(--st-indigo);
+  --pl-soft: var(--st-muted);
+  --pl-ink: var(--st-ink);
+  margin-block: 4px;
+  padding: 14px 16px;
+}
+
+.strategy-mode-shell .perf-ledger .pl-title {
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--st-line-soft);
+}
+
+.strategy-mode-shell .perf-ledger .pl-overview > div {
+  padding-left: 11px;
+  border-left: 2px solid var(--st-line);
+}
+
+.strategy-mode-shell .perf-ledger .pl-overview > div:first-child {
+  border-left-color: var(--st-cyan);
+}
+
+.strategy-mode-shell .pl-inspector {
+  border: 1px solid var(--st-line-soft);
+  border-radius: var(--st-radius-sm);
+  background: rgba(13, 21, 29, 0.45);
+}
+
+/* Unified sign colors (A-share Red Up / Green Down) */
+.strategy-mode-shell [data-sign="1"],
+.strategy-mode-shell [data-direction="1"] {
+  color: var(--st-up) !important;
+}
+
+.strategy-mode-shell [data-sign="-1"],
+.strategy-mode-shell [data-direction="-1"] {
+  color: var(--st-down) !important;
+}
+
+/* ============================================================================
+   9. PaperLab, Sub-tabs & Disclosure Polish
+   ============================================================================ */
+
+.strategy-mode-shell .qh-tabs {
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--st-line-soft);
+  border-radius: 8px;
+  background: rgba(9, 16, 23, 0.52);
+  margin: 8px 0;
+}
+
+.strategy-mode-shell .qh-tabs button {
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--st-muted);
+  font-size: 12px;
+  font-weight: 560;
+}
+
+.strategy-mode-shell .qh-tabs button[aria-pressed="true"] {
+  color: var(--st-ink);
+  border-color: rgba(67, 143, 224, 0.42);
+  background: linear-gradient(135deg, rgba(67, 143, 224, 0.2), rgba(88, 209, 227, 0.1));
+}
+
+.strategy-mode-shell .rw-disclosure > summary {
+  color: var(--st-ink-soft);
+  font-weight: 600;
+}
+
+.strategy-mode-shell .paper-lab .paper-glass {
+  --cash: var(--st-cyan);
+  --signal: var(--st-indigo);
+  --gain: var(--st-up);
+  --loss: var(--st-down);
+  --pending: var(--st-warn);
+  --hairline: var(--st-line);
+  padding: 14px 16px;
+}
+
+/* ============================================================================
+   10. DeskStudy, AlphaLab, Portfolio & Toolbar Harmonization
+   ============================================================================ */
+
+.strategy-mode-shell .desk-study {
+  --ds-line: var(--st-line);
+  --ds-accent: var(--st-cyan);
+  gap: var(--st-gap);
+}
+
+.strategy-mode-shell .ds-heading {
+  padding: 10px 14px;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-radius);
+  background: var(--st-head-grad), var(--st-panel);
+  box-shadow: var(--st-shadow-sm);
+}
+
+.strategy-mode-shell .ds-heading h3 {
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.strategy-mode-shell .ds-kpis,
+.strategy-mode-shell .alpha-lab article,
+.strategy-mode-shell .ds-panel {
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-radius);
+  background: var(--st-panel-grad);
+  box-shadow: var(--st-shadow);
+  overflow: hidden;
+}
+
+.strategy-mode-shell .ds-panel > header,
+.strategy-mode-shell .alpha-lab article > header,
+.strategy-mode-shell .alpha-lab nav {
+  min-height: 36px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--st-line-soft);
+  background: var(--st-head-grad);
+}
+
+.strategy-mode-shell .ds-kpis div,
+.strategy-mode-shell .al-kpi > div {
+  border-color: var(--st-line-soft);
+}
+
+.strategy-mode-shell .ds-kpis dd,
+.strategy-mode-shell .al-kpi b {
+  font-family: var(--st-mono);
+}
+
+.strategy-mode-shell .quant-catalog-toolbar,
+.strategy-mode-shell .att-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 12px;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-radius);
+  background: var(--st-panel-grad);
+  box-shadow: var(--st-shadow-sm);
+}
+
+.strategy-mode-shell .att-nav button,
+.strategy-mode-shell .quant-catalog-toolbar .quant-record-link {
+  color: var(--st-cyan);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.strategy-mode-shell .att-nav label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--st-muted);
+}
+
+/* ============================================================================
+   11. Compound (Long-Term Strategy) & Stock Learning Cards Harmonization
+   ============================================================================ */
+
+.strategy-mode-shell .strategy-workspace {
+  display: grid;
+  gap: 12px;
+}
+
+.strategy-mode-shell .strategy-card-grid {
+  gap: 12px;
+}
+
+.strategy-mode-shell .strategy-playbook {
+  padding: 16px;
+  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.strategy-mode-shell .strategy-playbook:hover {
+  border-color: rgba(67, 143, 224, 0.52);
+  transform: translateY(-1px);
+  box-shadow: 0 12px 30px rgba(4, 10, 16, 0.42), 0 0 0 1px rgba(67, 143, 224, 0.16);
+}
+
+.strategy-mode-shell .stock-learning-card-hero {
+  padding: 18px 20px;
+  background:
+    radial-gradient(ellipse 65% 95% at 0% 0%, rgba(67, 143, 224, 0.15), transparent 60%),
+    var(--st-panel-grad);
+}
+
+.strategy-mode-shell .stock-learning-library-card {
+  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.strategy-mode-shell .stock-learning-library-card:hover {
+  border-color: rgba(88, 209, 227, 0.48);
+  transform: translateY(-1px);
+}
+
+/* Custom thin scrollbars inside Strategy */
+.strategy-mode-shell * {
+  scrollbar-width: thin;
+  scrollbar-color: #344a5c transparent;
+}
+
+.strategy-mode-shell ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.strategy-mode-shell ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.strategy-mode-shell ::-webkit-scrollbar-thumb {
+  background: #344a5c;
+  border-radius: 999px;
+}
+
+.strategy-mode-shell ::-webkit-scrollbar-thumb:hover {
+  background: #47657d;
+}
