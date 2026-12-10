@@ -4,7 +4,7 @@ import type { RuleDecision, DecisionTracking } from './AllocationReview';
 import { InvestmentSignals, type JournalEntry, type SignalOutcome, type SignalStudy, type InvestmentPoint } from './InvestmentSignals';
 import { ExecutionQuality, type QualityReport, type ExecutionLesson } from './ExecutionQuality';
 import { ExecutionSession } from './ExecutionSession';
-import { ForwardPerformanceLedger, PerformanceLedger } from './PerformanceLedger';
+import { PerformanceLedger } from './PerformanceLedger';
 import { LedgerFactorRisk } from './FactorRiskPanel';
 import { AccountPortfolioRisk } from './AccountPortfolioRisk';
 import { BacktestOverview, PortfolioOverview } from './QuantAnalytics';
@@ -790,15 +790,16 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                     report={detail.executionQuality} observations={detail.points.length} name={stockName} lesson={detail.review?.executionLesson}/>}
                 {accountsOnly && detail?.alphaResearch && <InvestmentSignals key={'signals-'+active.id} study={detail.alphaResearch} entries={detail.investmentJournal ?? []}
                   outcomes={detail.signalOutcomes} point={detail.points[detail.points.length-1]} name={stockName}/>}
-                  <details><summary>最新持仓配置与累计绩效　{book.last?.slice(0,16).replace('T',' ')}</summary>
+                  <section>
+                    <h4>最新持仓配置与累计绩效　{book.last?.slice(0,16).replace('T',' ')}</h4>
                     <PortfolioOverview book={book} capital={spec.capital} daily={detail.daily} performance={detail.forwardPerformance} name={stockName}/>
-                  </details>
+                  </section>
                 </>}
                 {accountsOnly && !!detail?.continuousComparison?.length && <ContinuousAllocationComparison groups={detail.continuousComparison} onAccount={onAccount} />}
                 {accountsOnly && detail?.allocationObservation && <AllocationObservation rows={detail.allocationObservation} name={stockName} />}
-                {accountsOnly && detail && <ForwardPerformanceLedger version={active.id} stockNames={detail.stockNames}
+                {accountsOnly && detail && <PerformanceLedger key={'forward-ledger-' + active.id}
+                  version={active.id} source="FORWARD" stockNames={detail.stockNames}
                   latestClose={detail.daily?.filter(p => p.at.slice(11,16) === '15:00').slice(-1)[0]?.at}/>}
-                {accountsOnly && detail && <ForwardFactorDisclosure version={active.id} day={detail.day}/>}
                 {accountsOnly && book && <AccountPortfolioRisk key={active.id} version={active.id}
                   day={day || detail?.day || book.last?.slice(0,10) || ''} days={detail?.days ?? []}
                   tick={detail?.daySummary?.at} onDay={setDay} name={stockName}/>}
@@ -1033,12 +1034,4 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
       </div>}
     </section>
   );
-}
-
-function ForwardFactorDisclosure({ version, day }: { version: number; day?: string }) {
-  const [opened, setOpened] = useState(false);
-  return <details onToggle={e => setOpened(e.currentTarget.open)}>
-    <summary>模拟净值的风险暴露</summary>
-    {opened && <LedgerFactorRisk version={version} source="FORWARD" day={day} />}
-  </details>;
 }

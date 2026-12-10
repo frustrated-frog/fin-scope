@@ -243,11 +243,3 @@ export function PerformanceLedger({ version, source, latestClose, stockNames, tr
       <p>目前有 {current.data?.dates.length ?? 0} 个有效收盘日，至少需要两个才能核对区间收益。</p>}
   </section>;
 }
-
-export function ForwardPerformanceLedger(props: LedgerProps) {
-  const [open, setOpen] = useState(false);
-  return <details onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>查看模拟区间绩效与逐日核对</summary>
-    {open && <PerformanceLedger key={props.version} {...props} source="FORWARD"/>}
-  </details>;
-}

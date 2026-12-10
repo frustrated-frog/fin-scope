@@ -57,11 +57,16 @@ test('account holdings, replay and a saved review display names for an existing 
     daily: [], days: [at.slice(0, 10)], day: at.slice(0, 10), review: { at, model: 'test', text: '持有000823.SZ。' },
     points: [{ at, equity: 20000, reason: '已检查', holdings: { [code]: 100 }, scores: { [code]: .02 },
       events: [{ action: '成交', side: 'BUY', code, score: .02, rank: 1, reason: '达到阈值', available: at }] }] };
-  vi.stubGlobal('fetch', vi.fn(async () => apiResponse(detail)));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => apiResponse(url.includes('/performance-ledger?')
+    ? { state: 'INSUFFICIENT_CLOSES', dates: [at.slice(0, 10)] } : detail)));
   const catalog = { rows: [{ id: 1, spec, book, started: at }], error: '', loading: false, refresh: vi.fn() };
   const { container } = render(<PaperLab accountsOnly catalog={catalog} onExperiment={vi.fn()} onAccount={vi.fn()}
     onBrowse={vi.fn()} onCompare={vi.fn()} />);
   const event = await screen.findByText('成交 · 超声电子');
+  expect(screen.getByRole('heading', { name: /最新持仓配置与累计绩效/ })).toBeVisible();
+  expect(screen.getByRole('heading', { name: '当前投资组合' })).toBeVisible();
+  expect(await screen.findByText(/目前有 1 个有效收盘日/)).toBeVisible();
+  expect(screen.queryByText('模拟净值的风险暴露')).not.toBeInTheDocument();
   await userEvent.click(event);
   expect(container.querySelector('.paper-decision-title')).toHaveTextContent('买入 超声电子');
   expect(screen.getByRole('region', { name: '信号与执行流水' })).toHaveTextContent('买入 超声电子');

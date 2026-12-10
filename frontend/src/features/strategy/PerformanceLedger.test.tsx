@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { apiResponse } from '../../test/apiEnvelope';
-import { ForwardPerformanceLedger, PerformanceLedger } from './PerformanceLedger';
+import { PerformanceLedger } from './PerformanceLedger';
 
 const dates = ['2026-11-23', '2026-11-24', '2026-11-25'];
 const report = {
@@ -37,12 +37,10 @@ test('opens the largest gap, drills to a missing attribution, and requests a reb
   ]);
 });
 
-test('simulated performance reads its own ledger only when expanded', async () => {
+test('simulated performance reads its own ledger on mount', async () => {
   const fetch = vi.fn(async (_: string) => apiResponse({ state: 'INSUFFICIENT_CLOSES', dates: dates.slice(0, 1) }));
   vi.stubGlobal('fetch', fetch);
-  render(<ForwardPerformanceLedger version={1}/>);
-  expect(fetch).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByText('查看模拟区间绩效与逐日核对'));
+  render(<PerformanceLedger version={1} source="FORWARD"/>);
   expect(await screen.findByText(/目前有 1 个有效收盘日/)).toBeVisible();
   expect(fetch.mock.calls[0][0]).toBe('/api/quant/paper/versions/1/performance-ledger?source=FORWARD');
 });
