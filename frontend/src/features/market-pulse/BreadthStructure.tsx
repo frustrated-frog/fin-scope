@@ -12,12 +12,26 @@ export function BreadthTrend({ breadth, previous }: Props) {
   return <section className="mbw-panel" aria-label="多周期趋势参与">
     <header><div><span>短期 → 长期</span><h3>趋势宽度</h3></div><span className="mbw-unit">站上均线的比例</span></header>
     <div className="mbw-diagnosis"><strong>{available.length ? `${available.length} 个有效周期中，${majority} 个参与过半` : '等待趋势样本'}</strong><span>MA20 − MA250 <b>{deltaText(difference(rows[0].ratio, rows[3].ratio))}</b></span></div>
-    <div className="mbw-trend-rows">{rows.map((row, i) => <div key={row.window}>
-      <div><strong>MA{row.window}</strong><span>{numberText(row.count, 0)} 只样本</span><b>{shareText(row.ratio)}</b></div>
-      <div className="mbw-share-track"><i className="mbw-midpoint" />{validRatio(row.ratio) && <b style={{ width: `${row.ratio * 100}%` }} />}{validRatio(priors[i].ratio) && <i className="mbw-prior-tick" style={{ left: `${priors[i].ratio! * 100}%` }} title={`对照 ${shareText(priors[i].ratio)}`} />}</div>
-      {previous && <small>较对照 {deltaText(difference(row.ratio, priors[i].ratio))}</small>}
-    </div>)}</div>
-    <footer>虚线为50%{previous ? '，竖线为对照日' : ''}。各周期按自身有效样本计算。</footer>
+    <div className="mbw-trend-columns">
+      {rows.map((row, i) => {
+        const pctHeight = validRatio(row.ratio) ? Math.max(0, Math.min(100, row.ratio * 100)) : 0;
+        const priorHeight = validRatio(priors[i].ratio) ? Math.max(0, Math.min(100, priors[i].ratio! * 100)) : null;
+        return (
+          <div className="mbw-liquid-col" key={row.window}>
+            <b data-sign={validRatio(row.ratio) ? (row.ratio >= 0.5 ? 1 : -1) : undefined}>{shareText(row.ratio)}</b>
+            <div className="mbw-liquid-tank">
+              <i className="mbw-liquid-mid" aria-hidden="true" />
+              {validRatio(row.ratio) && <span className="mbw-liquid-fill" style={{ height: `${pctHeight}%` }} />}
+              {priorHeight != null && <i className="mbw-liquid-prior" style={{ bottom: `${priorHeight}%` }} title={`对照 ${shareText(priors[i].ratio)}`} />}
+            </div>
+            <strong>MA{row.window}</strong>
+            <span>{numberText(row.count, 0)} 只样本</span>
+            {previous && <small>较对照 {deltaText(difference(row.ratio, priors[i].ratio))}</small>}
+          </div>
+        );
+      })}
+    </div>
+    <footer>虚线为50%{previous ? '，横线为对照日' : ''}。各周期按自身有效样本计算。</footer>
   </section>;
 }
 

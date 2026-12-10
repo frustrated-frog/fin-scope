@@ -118,9 +118,21 @@ export function MarketTransitionPanel({ decision, onOpenStockDiscovery }: Props)
           <p>{decision.transition.summary}</p>
         </div>
         <div className="market-transition-strength" aria-label={`转折强度 ${decision.transition.strength} 分`}>
-          <div><span>转折强度</span><strong>{decision.transition.strength}</strong><small>/ 100</small></div>
-          <i><b style={{ width: `${decision.transition.strength}%` }} /></i>
-          <em>{decision.transition.code.replace(/_/g, ' ')}</em>
+          <div className="mt-strength-ring" aria-hidden="true">
+            <svg viewBox="0 0 96 96">
+              <circle className="mt-ring-track" cx="48" cy="48" r="39" />
+              <circle className="mt-ring-arc" cx="48" cy="48" r="39" pathLength="100" strokeDasharray={`${Math.max(0, Math.min(100, decision.transition.strength))} 100`} />
+            </svg>
+            <div className="mt-ring-center">
+              <strong>{decision.transition.strength}</strong>
+              <small>/ 100</small>
+            </div>
+          </div>
+          <div className="mt-strength-meta">
+            <span>转折强度</span>
+            <i><b style={{ width: `${decision.transition.strength}%` }} /></i>
+            <em>{decision.transition.code.replace(/_/g, ' ')}</em>
+          </div>
         </div>
         <ul className="market-transition-drivers">
           {decision.transition.drivers.map(item => <li key={item}>{item}</li>)}
@@ -143,7 +155,16 @@ export function MarketTransitionPanel({ decision, onOpenStockDiscovery }: Props)
           <div>{decision.scenarios.map((scenario, index) => <article key={scenario.code} data-testid="market-scenario" data-emphasis={scenario.emphasis}>
             <div className="scenario-rank"><span>0{index + 1}</span><i /></div>
             <div className="scenario-body">
-              <header><div>{scenario.emphasis === 'PRIMARY' && <em>当前主路径</em>}<h4>{scenario.title}</h4></div><strong>{scenario.matchScore}<small>/100</small></strong></header>
+              <header>
+                <div>{scenario.emphasis === 'PRIMARY' && <em>当前主路径</em>}<h4>{scenario.title}</h4></div>
+                <div className="mt-scenario-score">
+                  <svg viewBox="0 0 40 40" aria-hidden="true">
+                    <circle className="mt-ring-track" cx="20" cy="20" r="16" />
+                    <circle className="mt-ring-arc" cx="20" cy="20" r="16" pathLength="100" strokeDasharray={`${Math.max(0, Math.min(100, scenario.matchScore))} 100`} />
+                  </svg>
+                  <strong>{scenario.matchScore}<small>/100</small></strong>
+                </div>
+              </header>
               <ul>{scenario.triggers.map(item => <li key={item}>{item}</li>)}</ul>
               <p><span>研究姿态</span>{scenario.posture}</p>
             </div>

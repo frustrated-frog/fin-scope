@@ -106,10 +106,9 @@ function MarketTape({ regimes }: { regimes: MarketRegime[] }) {
           const direction = dailyReturn != null && dailyReturn < 0 ? 'down' : 'up';
           return (
             <article key={dateText(item.businessDate)} className={`market-pulse-tape-node ${direction}`}>
-              <time>{dateText(item.businessDate).slice(5)}</time>
-              <span aria-hidden="true" />
+              <div className="mp-tape-top"><time>{dateText(item.businessDate).slice(5)}</time><small data-sign={dailyReturn == null ? undefined : Math.sign(dailyReturn) || undefined}>{percent(dailyReturn)}</small></div>
+              <span className="mp-tape-dot" aria-hidden="true" />
               <strong>{stageLabels[item.marketStage ?? ''] ?? '待判断'}</strong>
-              <small>{percent(dailyReturn)}</small>
             </article>
           );
         }) : <p className="market-pulse-inline-empty">积累每日快照后，这里会显示行情节奏。</p>}

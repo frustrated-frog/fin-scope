@@ -13,31 +13,31 @@
 }
 
 .app-shell[data-theme] .market-pulse-page.mp-hud-station {
-  --hud-bg: rgba(8, 15, 24, 0.86);
-  --hud-panel: linear-gradient(162deg, rgba(14, 25, 38, 0.86) 0%, rgba(10, 19, 30, 0.90) 62%, rgba(7, 14, 23, 0.93) 100%);
+  --hud-bg: rgba(12, 22, 36, 0.74);
+  --hud-panel: linear-gradient(155deg, rgba(20, 34, 54, 0.68) 0%, rgba(14, 24, 39, 0.75) 58%, rgba(11, 19, 32, 0.82) 100%);
   --hud-hero:
-    radial-gradient(ellipse 65% 95% at 0% 0%, rgba(56, 217, 245, 0.14), transparent 56%),
-    radial-gradient(ellipse 55% 85% at 100% 100%, rgba(59, 130, 246, 0.13), transparent 58%),
-    linear-gradient(160deg, rgba(15, 28, 42, 0.90) 0%, rgba(9, 17, 27, 0.94) 100%);
-  --hud-inset: rgba(6, 13, 21, 0.72);
-  --hud-canvas: linear-gradient(180deg, rgba(6, 12, 20, 0.92) 0%, rgba(9, 18, 28, 0.86) 100%);
-  --hud-control: rgba(8, 16, 26, 0.92);
-  --hud-line: rgba(88, 188, 218, 0.20);
-  --hud-line-soft: rgba(88, 188, 218, 0.12);
-  --hud-line-strong: rgba(56, 217, 245, 0.42);
-  --hud-reticle: rgba(56, 217, 245, 0.62);
-  --hud-cyan: #38d9f5;
-  --hud-blue: #3b82f6;
-  --hud-violet: #9d95ff;
-  --hud-ink: #edf5fc;
-  --hud-ink-soft: #bcd0e0;
-  --hud-muted: #7f9bb3;
-  --hud-up: #ff7373;
-  --hud-down: #2ee6a6;
-  --hud-warn: #f5bc51;
-  --hud-blur: blur(14px) saturate(125%);
-  --hud-shadow: 0 14px 36px rgba(2, 7, 15, 0.46), inset 0 1px 0 rgba(130, 224, 255, 0.10);
-  --hud-radius: 5px;
+    radial-gradient(ellipse 68% 95% at 0% 0%, rgba(94, 231, 255, 0.13), transparent 56%),
+    radial-gradient(ellipse 58% 85% at 100% 100%, rgba(79, 139, 255, 0.14), transparent 58%),
+    linear-gradient(155deg, rgba(22, 38, 60, 0.74) 0%, rgba(13, 23, 38, 0.84) 100%);
+  --hud-inset: rgba(9, 17, 29, 0.54);
+  --hud-canvas: linear-gradient(180deg, rgba(8, 16, 28, 0.80) 0%, rgba(12, 23, 38, 0.70) 100%);
+  --hud-control: rgba(12, 22, 36, 0.82);
+  --hud-line: rgba(190, 218, 245, 0.13);
+  --hud-line-soft: rgba(190, 218, 245, 0.08);
+  --hud-line-strong: rgba(94, 231, 255, 0.36);
+  --hud-reticle: rgba(94, 231, 255, 0.44);
+  --hud-cyan: #5ee7ff;
+  --hud-blue: #4f8bff;
+  --hud-violet: #a79bff;
+  --hud-ink: #f1f7fd;
+  --hud-ink-soft: #c5d6e6;
+  --hud-muted: #8ea7be;
+  --hud-up: #ff7a7a;
+  --hud-down: #34d9a0;
+  --hud-warn: #f7c15e;
+  --hud-blur: blur(18px) saturate(135%);
+  --hud-shadow: 0 16px 40px rgba(4, 10, 22, 0.32), inset 0 1px 0 rgba(224, 242, 255, 0.13);
+  --hud-radius: 10px;
   --hud-mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
 
   /* Harmonize child component tokens */
@@ -1571,6 +1571,294 @@
 /* Custom Range Sliders across all channels (Timeline, 60D Internals, Trajectory) */
 .mp-hud-station input[type="range"] {
   accent-color: var(--hud-cyan);
+}
+
+/* ============================================================================
+   10. New Visual Components: Radial Gauges, Tug-of-War, Liquid Columns & Rings
+   ============================================================================ */
+
+/* Channel 05: Bull vs Bear Tug-of-War Balance Bar */
+.mp-hud-station .mbw-tug-bar {
+  display: flex;
+  height: 9px;
+  margin: 0 22px 14px;
+  border-radius: 999px;
+  overflow: hidden;
+  gap: 2px;
+  background: var(--hud-inset);
+}
+
+.mp-hud-station .mbw-tug-bar .is-up {
+  background: linear-gradient(90deg, rgba(255, 122, 122, 0.72), var(--hud-up));
+  box-shadow: 0 0 10px rgba(255, 122, 122, 0.35);
+}
+
+.mp-hud-station .mbw-tug-bar .is-flat {
+  background: rgba(190, 218, 245, 0.32);
+}
+
+.mp-hud-station .mbw-tug-bar .is-down {
+  background: linear-gradient(90deg, var(--hud-down), rgba(52, 217, 160, 0.72));
+  box-shadow: 0 0 10px rgba(52, 217, 160, 0.35);
+}
+
+/* Channel 05: Dual Radial Donut Comparison (Count % vs Turnover %) */
+.mp-hud-station .mbw-ring-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 0 22px 16px;
+}
+
+.mp-hud-station .mbw-ring-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 8px;
+  background: var(--hud-inset);
+}
+
+.mp-hud-station .mbw-ring-svg {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.mp-hud-station .mbw-ring-svg svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.mp-hud-station .mbw-ring-track {
+  fill: none;
+  stroke: rgba(190, 218, 245, 0.14);
+  stroke-width: 5.5;
+}
+
+.mp-hud-station .mbw-ring-fill {
+  fill: none;
+  stroke: var(--hud-cyan);
+  stroke-width: 5.5;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 5px rgba(94, 231, 255, 0.55));
+}
+
+.mp-hud-station .mbw-ring-card.is-violet .mbw-ring-fill {
+  stroke: var(--hud-violet);
+  filter: drop-shadow(0 0 5px rgba(167, 155, 255, 0.55));
+}
+
+.mp-hud-station .mbw-ring-svg b {
+  position: absolute;
+  font: 700 12px/1 var(--hud-mono);
+  color: var(--hud-ink);
+}
+
+.mp-hud-station .mbw-ring-body {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mp-hud-station .mbw-ring-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mp-hud-station .mbw-ring-card span {
+  font-size: 11px;
+  color: var(--hud-muted);
+}
+
+.mp-hud-station .mbw-ring-card strong {
+  font: 700 17px/1.2 var(--hud-mono);
+  color: var(--hud-ink);
+}
+
+/* Channel 05: 4 Vertical Liquid-Level Gauge Columns (MA20/60/120/250) */
+.mp-hud-station .mbw-trend-columns {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 6px 22px 20px;
+}
+
+.mp-hud-station .mbw-liquid-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 12px 8px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 8px;
+  background: var(--hud-inset);
+}
+
+.mp-hud-station .mbw-liquid-col > b {
+  font: 700 15px/1.1 var(--hud-mono);
+  color: var(--hud-ink);
+}
+
+.mp-hud-station .mbw-liquid-tank {
+  position: relative;
+  width: 34px;
+  height: 112px;
+  border-radius: 6px;
+  border: 1px solid var(--hud-line);
+  background: rgba(6, 13, 24, 0.72);
+  overflow: hidden;
+}
+
+.mp-hud-station .mbw-liquid-mid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 50%;
+  border-top: 1px dashed rgba(241, 247, 253, 0.42);
+  z-index: 2;
+}
+
+.mp-hud-station .mbw-liquid-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(180deg, var(--hud-cyan) 0%, var(--hud-blue) 100%);
+  box-shadow: 0 0 14px rgba(94, 231, 255, 0.40);
+  border-radius: 4px 4px 0 0;
+}
+
+.mp-hud-station .mbw-liquid-prior {
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  height: 2px;
+  background: var(--hud-warn);
+  box-shadow: 0 0 6px var(--hud-warn);
+  z-index: 3;
+}
+
+.mp-hud-station .mbw-liquid-col > strong {
+  font: 700 12.5px/1.2 var(--hud-mono);
+  color: var(--hud-cyan);
+}
+
+.mp-hud-station .mbw-liquid-col > span,
+.mp-hud-station .mbw-liquid-col > small {
+  font-size: 10.5px;
+  color: var(--hud-muted);
+  text-align: center;
+}
+
+/* Channel 04: Radial Transition Strength Gauge & Scenario Match Rings */
+.mp-hud-station .market-transition-strength {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.mp-hud-station .mt-strength-ring {
+  position: relative;
+  width: 82px;
+  height: 82px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.mp-hud-station .mt-strength-ring svg,
+.mp-hud-station .mt-scenario-score svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.mp-hud-station .mt-ring-track {
+  fill: none;
+  stroke: rgba(190, 218, 245, 0.14);
+  stroke-width: 6;
+}
+
+.mp-hud-station .mt-ring-arc {
+  fill: none;
+  stroke: var(--hud-cyan);
+  stroke-width: 6;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 6px rgba(94, 231, 255, 0.55));
+}
+
+.mp-hud-station .mt-ring-center {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  line-height: 1;
+}
+
+.mp-hud-station .mt-ring-center strong {
+  font: 700 22px/1 var(--hud-mono);
+  color: var(--hud-ink);
+}
+
+.mp-hud-station .mt-ring-center small {
+  margin-top: 3px;
+  font: 500 10px/1 var(--hud-mono);
+  color: var(--hud-muted);
+}
+
+.mp-hud-station .mt-strength-meta {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mp-hud-station .mt-scenario-score {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mp-hud-station .mt-scenario-score svg {
+  width: 34px;
+  height: 34px;
+}
+
+.mp-hud-station .mt-scenario-score strong {
+  font: 700 16px/1 var(--hud-mono);
+  color: var(--hud-ink);
+}
+
+/* Channel 06: Connected 5D Rhythm Tape */
+.mp-hud-station .mp-tape-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.mp-hud-station .mp-tape-top small {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(190, 218, 245, 0.08);
+  font: 650 11px/1.2 var(--hud-mono);
+}
+
+.mp-hud-station .mp-tape-top small[data-sign="1"] {
+  background: rgba(255, 122, 122, 0.14);
+}
+
+.mp-hud-station .mp-tape-top small[data-sign="-1"] {
+  background: rgba(52, 217, 160, 0.14);
 }
 
 @media (prefers-reduced-transparency: reduce) {
