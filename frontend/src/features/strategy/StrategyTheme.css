@@ -59,10 +59,12 @@
   min-width: 0;
   color: var(--st-ink);
   font-variant-numeric: tabular-nums;
+  color-scheme: dark;
 }
 
 /* Light theme graceful fallback */
 [data-theme="light"] .strategy-mode-shell {
+  color-scheme: light;
   --st-bg: #eef3f7;
   --st-panel: #ffffff;
   --st-panel-2: #f3f7fa;
@@ -413,6 +415,10 @@
   .rw-context,
   .rw-disclosure,
   .desk-study > section,
+  .ot-heading,
+  .arp,
+  .factor-directory,
+  .factor-detail,
   .strategy-playbook,
   .stock-learning-card-hero,
   .stock-learning-library-card
@@ -456,26 +462,234 @@
 }
 
 /* ============================================================================
-   5. Unified Controls, Buttons, Inputs, Selects & Segmented Switches
+   5. Unified Controls, Labels, Buttons, Inputs, Selects & Segmented Switches
+   Neutralize global styles.css form pollution (grid labels, #4e5d58 text,
+   10px input padding, green focus ring & jump transform).
    ============================================================================ */
 
+.strategy-mode-shell label {
+  color: var(--st-muted);
+  font-size: 11.5px;
+  font-weight: 560;
+  letter-spacing: 0.015em;
+}
+
+/* Horizontal filter & control bars across all Strategy sub-views */
+.strategy-mode-shell :is(
+  .ot-controls,
+  .al-signal-controls,
+  .arp-controls,
+  .cs-controls,
+  .pf-controls,
+  .pf-tools,
+  .fr-controls,
+  .fr-table-tools,
+  .ds-controls,
+  .qt-controls,
+  .rw-tools,
+  .pl-range,
+  .overnight-review-filters,
+  .overnight-capture-controls,
+  .sb-position-controls,
+  .learn-filters
+) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.strategy-mode-shell :is(.ot-controls, .al-signal-controls, .rw-tools, .fr-table-tools) {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--st-line-soft);
+  background: rgba(11, 20, 29, 0.44);
+}
+
+.strategy-mode-shell :is(
+  .ot-controls,
+  .al-signal-controls,
+  .arp-controls,
+  .cs-controls,
+  .pf-controls,
+  .pf-tools,
+  .fr-controls,
+  .fr-table-tools,
+  .ds-controls,
+  .qt-controls,
+  .rw-tools,
+  .pl-range,
+  .qd-selectors,
+  .overnight-review-filters,
+  .overnight-capture-controls,
+  .sb-position-controls,
+  .att-nav,
+  .learn-filters,
+  .factor-horizon-chart
+) label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--st-muted);
+  font-size: 11.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.strategy-mode-shell :is(.ot-controls, .al-signal-controls, .ds-controls, .pf-controls, .rw-tools) > span {
+  color: var(--st-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.strategy-mode-shell :is(.ot-controls, .al-signal-controls) > span:last-child {
+  margin-left: auto;
+}
+
+/* Precision compact form inputs & selects */
 .strategy-mode-shell :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea) {
   border: 1px solid var(--st-line-strong);
-  border-radius: var(--st-radius-xs);
-  background: var(--st-bg);
+  border-radius: 6px;
+  background: #0c1620;
   color: var(--st-ink);
+  font-family: inherit;
   font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  box-shadow: inset 0 1px 2px rgba(4, 10, 16, 0.35);
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
-.strategy-mode-shell :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea):hover {
-  border-color: rgba(67, 143, 224, 0.55);
+[data-theme="light"] .strategy-mode-shell :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea) {
+  background: var(--st-panel);
+  box-shadow: none;
 }
 
+.strategy-mode-shell :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"])) {
+  height: 29px;
+  min-height: 29px;
+  padding: 3px 10px;
+}
+
+.strategy-mode-shell select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 3px 28px 3px 10px;
+  font-family: var(--st-mono);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%238ea5b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px 12px;
+  cursor: pointer;
+}
+
+.strategy-mode-shell :is(
+  .ot-controls,
+  .al-signal-controls,
+  .arp-controls,
+  .cs-controls,
+  .pf-controls,
+  .pf-tools,
+  .fr-controls,
+  .fr-table-tools,
+  .ds-controls,
+  .qt-controls,
+  .rw-tools,
+  .pl-range,
+  .overnight-review-filters,
+  .overnight-capture-controls,
+  .sb-position-controls,
+  .att-nav,
+  .learn-filters,
+  .factor-horizon-chart
+) :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"])) {
+  width: auto;
+  max-width: 100%;
+}
+
+.strategy-mode-shell input:is([type="checkbox"], [type="radio"]) {
+  width: auto;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--st-accent);
+  box-shadow: none;
+}
+
+.strategy-mode-shell textarea {
+  padding: 9px 11px;
+  line-height: 1.55;
+}
+
+.strategy-mode-shell :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea):hover {
+  border-color: rgba(67, 143, 224, 0.58);
+  background-color: #101d2a;
+}
+
+[data-theme="light"] .strategy-mode-shell :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea):hover {
+  background-color: var(--st-panel-2);
+}
+
+.strategy-mode-shell :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea):focus,
 .strategy-mode-shell :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea):focus-visible {
   outline: none;
+  transform: none;
   border-color: var(--st-accent);
+  background-color: #101e2b;
   box-shadow: 0 0 0 2px rgba(67, 143, 224, 0.28);
+}
+
+[data-theme="light"] .strategy-mode-shell :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea):focus,
+[data-theme="light"] .strategy-mode-shell :is(select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea):focus-visible {
+  background-color: #ffffff;
+}
+
+/* Inline table action buttons (e.g., AccountRanking 暂停 / 停止 / 恢复) */
+.strategy-mode-shell .ot-terminal td button,
+.strategy-mode-shell .rw-panel td button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 9px;
+  border: 1px solid var(--st-line-strong);
+  border-radius: 5px;
+  background: rgba(25, 40, 54, 0.72);
+  color: var(--st-cyan);
+  font-size: 11.5px;
+  font-weight: 560;
+  line-height: 1.3;
+  transition: all 0.14s ease;
+}
+
+.strategy-mode-shell .ot-terminal td button + button,
+.strategy-mode-shell .rw-panel td button + button {
+  margin-left: 6px;
+}
+
+.strategy-mode-shell .ot-terminal td button:hover,
+.strategy-mode-shell .rw-panel td button:hover {
+  border-color: var(--st-accent);
+  background: rgba(67, 143, 224, 0.18);
+  color: var(--st-ink);
+}
+
+.strategy-mode-shell .ot-stages button {
+  border-radius: var(--st-radius-sm);
+  border: 1px solid var(--st-line);
+  background: var(--st-panel-grad);
+  box-shadow: var(--st-shadow-sm);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.strategy-mode-shell .ot-stages button:hover {
+  border-color: rgba(67, 143, 224, 0.5);
+}
+
+.strategy-mode-shell .ot-stages button[aria-pressed="true"] {
+  border-color: rgba(67, 143, 224, 0.55);
+  background: linear-gradient(135deg, rgba(67, 143, 224, 0.2), rgba(88, 209, 227, 0.1));
 }
 
 .strategy-mode-shell .quant-action,
