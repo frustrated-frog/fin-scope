@@ -91,10 +91,26 @@ export function PortfolioOverview({book, performance, daily, capital, name}: {
     {label:'账户日收益年化波动率',value:performance?.dailyVol != null ? performance.dailyVol*Math.sqrt(252) : null},
     {label:'相对历史日末高点回撤',value:1-book.equity/peak}
   ];
-  return <div className="qa-pair qa-portfolio"><section><h5>当前投资组合</h5>
-    <div className="qa-allocation"><div className="qa-ring" style={{background:'conic-gradient('+stops.join(',')+')'}}>
-      <div><b>{(100*exposure).toFixed(1)}%</b><small>股票仓位</small></div></div>
-      <ul>{slices.map((s,i) => <li key={i}><i style={{background:s.color}}/>{s.label}<b>{pct(s.value)}</b></li>)}</ul></div></section>
-    <section><h5>风险监控</h5>{risk.map(r => <div className="qa-risk" key={r.label}><span>{r.label}</span>
-      <b>{r.value != null ? pct(r.value) : '样本不足'}</b><meter min="0" max="1" value={r.value ?? 0}/></div>)}</section></div>;
+  return <section className="qa-portfolio" aria-label="当前投资组合与风险监控">
+    <div className="qa-portfolio-summary">
+      <div className="qa-allocation">
+        <h5>当前投资组合</h5>
+        <div className="qa-ring" style={{background:'conic-gradient('+stops.join(',')+')'}}>
+          <div><b>{(100*exposure).toFixed(1)}%</b><small>股票仓位</small></div>
+        </div>
+      </div>
+      <div>
+        <h5>风险监控</h5>
+        {risk.map(r => <div className="qa-risk" key={r.label}>
+          <span>{r.label}</span><b>{r.value != null ? pct(r.value) : '样本不足'}</b>
+          <meter min="0" max="1" value={r.value ?? 0}/>
+        </div>)}
+      </div>
+    </div>
+    <ul className="qa-holdings" aria-label="持仓权重">
+      {slices.map((slice, index) => <li key={index}>
+        <i style={{background:slice.color}}/><span>{slice.label}</span><b>{pct(slice.value)}</b>
+      </li>)}
+    </ul>
+  </section>;
 }
