@@ -280,7 +280,7 @@
   fill: var(--surface);
   text-anchor: middle;
   dominant-baseline: middle;
-  font: 600 8px var(--replay-mono);
+  font: 600 11px var(--replay-mono);
   pointer-events: none;
 }
 

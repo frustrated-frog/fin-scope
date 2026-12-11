@@ -85,7 +85,7 @@
 .mbw-histogram button { display: grid; grid-template-rows: 22px 132px 30px; align-items: end; justify-items: center; gap: 9px; min-width: 0; padding: 8px 2px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--mbw-ink); transition: background 160ms ease, border-color 160ms ease; }
 .mbw-histogram button[aria-pressed="true"] { border-color: var(--mbw-line); background: var(--mbw-inset); }
 .mbw-histogram strong { font: 500 11px SFMono-Regular, Menlo, monospace; }
-.mbw-histogram small { font-size: 9px; line-height: 1.5; color: var(--mbw-muted); align-self: center; }
+.mbw-histogram small { font-size: 11px; line-height: 1.5; color: var(--mbw-muted); align-self: center; }
 .mbw-histogram-bar { width: 100%; display: flex; gap: 3px; align-items: end; justify-content: center; height: 100%; border-bottom: 1px solid var(--mbw-line); background: repeating-linear-gradient(to top, transparent, transparent calc(33.33% - 1px), var(--mbw-line) 33.33%); }
 .mbw-histogram-bar > :is(i,b) { display: block; width: 32%; max-width: 21px; border-radius: 3px 3px 0 0; background: currentColor; color: var(--mbw-prior); }
 .mbw-histogram-bar > i { opacity: .4; }
@@ -147,7 +147,7 @@
   .market-pulse-page.is-breadth { padding: 14px 10px 20px; border-radius: 14px; }
   .mbw-workspace, .mbw-pair { gap: 14px; }
   .mbw-masthead { flex-direction: column; align-items: stretch; gap: 14px; }
-  .mbw-eyebrow { font-size: 9px; letter-spacing: .06em; }
+  .mbw-eyebrow { font-size: 11px; letter-spacing: .06em; }
   .mbw-masthead h2 { font-size: 27px; }
   .mbw-masthead p { font-size: 11px; }
   .mbw-date-controls { justify-content: space-between; }
@@ -173,8 +173,8 @@
   .mbw-distribution-summary strong { font-size: 16px; }
   .mbw-histogram { padding: 0 9px 10px; gap: 1px; }
   .mbw-histogram button { grid-template-rows: 20px 114px 35px; padding: 6px 1px; }
-  .mbw-histogram strong { font-size: 9px; }
-  .mbw-histogram small { font-size: 8px; overflow-wrap: anywhere; }
+  .mbw-histogram strong { font-size: 11px; }
+  .mbw-histogram small { font-size: 11px; overflow-wrap: anywhere; }
   .mbw-bucket-detail { margin: 0 14px 16px; padding: 10px; }
   .mbw-trend-rows { padding: 0 14px 18px; }
   .mbw-extreme-legend { margin: 0 14px; }

@@ -35,7 +35,7 @@
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
 }
 .paper-axis { justify-content: space-between; font: 10px ui-monospace,monospace; }
-.paper-axis-label { fill: var(--muted); font: 9px ui-monospace,monospace; }
+.paper-axis-label { fill: var(--muted); font: 11px ui-monospace,monospace; }
 .paper-cursor { stroke: var(--muted); stroke-dasharray: 2 4; }
 .paper-control { fill: none; stroke: var(--quant-gold); stroke-width: 2; }
 .paper-chart-key { font-size: 11px; }

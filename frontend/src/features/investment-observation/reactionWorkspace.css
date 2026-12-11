@@ -398,7 +398,7 @@
 .reaction-browser-event-type[data-tone='operating'] { color: var(--rw-operating); background: color-mix(in srgb, var(--rw-operating) 9%, transparent); }
 .reaction-browser-event-type[data-tone='repurchase'] { color: var(--rw-accent); background: color-mix(in srgb, var(--rw-accent) 9%, transparent); }
 .reaction-browser-meta time { font-variant-numeric: tabular-nums; }
-.reaction-browser-followed { color: var(--rw-accent); font-size: 9px; }
+.reaction-browser-followed { color: var(--rw-accent); font-size: 11px; }
 .reaction-browser-reports {
   padding-left: 7px;
   border-left: 1px solid var(--rw-line);
@@ -460,7 +460,7 @@
 .reaction-browser-progress-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .reaction-browser-state { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 450; }
 .reaction-browser-session { color: var(--rw-muted); font: 10px/16px var(--rw-numeric); white-space: nowrap; }
-.reaction-browser-session small { font-size: 9px; opacity: .65; }
+.reaction-browser-session small { font-size: 11px; opacity: .65; }
 .reaction-browser-track { display: flex; gap: 5px; height: 4px; }
 .reaction-browser-track > i {
   flex: 1;
@@ -692,13 +692,13 @@
   .reaction-browser-header h3 { font-size: 25px; }
   .reaction-browser-header p { font-size: 11px; }
   .reaction-browser-mark { width: 42px; height: 42px; flex-basis: 42px; border-radius: 13px; }
-  .reaction-browser-status small { font-size: 9px; }
+  .reaction-browser-status small { font-size: 11px; }
   .reaction-browser-tools > button,
   .reaction-browser-tools summary { padding-inline: 10px; font-size: 10px; }
   .reaction-browser-navigation { overflow-x: auto; padding-bottom: 14px; }
   .reaction-browser-tabs { gap: 2px; padding: 3px; }
   .reaction-browser .reaction-browser-tabs button { gap: 5px; padding-inline: 8px; font-size: 11px; }
-  .reaction-browser-count { font-size: 9px; min-width: 18px; padding-inline: 4px; }
+  .reaction-browser-count { font-size: 11px; min-width: 18px; padding-inline: 4px; }
   .reaction-browser-filters { gap: 7px; padding-block: 14px; }
   .reaction-browser .reaction-browser-filters select,
   .reaction-browser .reaction-browser-filter-toggle { font-size: 10px; padding-inline: 9px; min-height: 38px; }

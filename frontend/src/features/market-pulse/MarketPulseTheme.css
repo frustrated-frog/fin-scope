@@ -32,8 +32,8 @@
   --hud-ink: #f1f7fd;
   --hud-ink-soft: #c5d6e6;
   --hud-muted: #8ea7be;
-  --hud-up: #ff7a7a;
-  --hud-down: #34d9a0;
+  --hud-up: var(--color-up, #f3827e);
+  --hud-down: var(--color-down, #3fd0a3);
   --hud-warn: #f7c15e;
   --hud-blur: blur(18px) saturate(135%);
   --hud-shadow: 0 16px 40px rgba(4, 10, 22, 0.32), inset 0 1px 0 rgba(224, 242, 255, 0.13);
@@ -98,8 +98,8 @@
   --hud-ink: #102030;
   --hud-ink-soft: #2e455c;
   --hud-muted: #566e85;
-  --hud-up: #c83935;
-  --hud-down: #12805a;
+  --hud-up: var(--color-up, #c83e3b);
+  --hud-down: var(--color-down, #14855e);
   --hud-warn: #a36810;
   --hud-shadow: 0 10px 26px rgba(18, 40, 66, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
   color-scheme: light;
@@ -511,7 +511,7 @@
 }
 
 .mdr-metric-tile > header small {
-  font: 650 9.5px/1 var(--hud-mono);
+  font: 650 11px/1 var(--hud-mono);
   letter-spacing: 0.12em;
   color: var(--hud-cyan);
   opacity: 0.78;
@@ -2204,7 +2204,7 @@
 }
 
 .mp-hud-station .mbw-momentum dt em {
-  font: 700 9.5px/1 var(--hud-mono);
+  font: 700 11px/1 var(--hud-mono);
   font-style: normal;
   letter-spacing: 0.1em;
   color: var(--hud-cyan);

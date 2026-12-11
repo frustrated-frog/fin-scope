@@ -57,9 +57,9 @@ test('lets the responsive layout own canvas and lane widths while keeping layer 
   expect(laneLabelRule).toContain('translateX(-50%)');
   expect(styles).toMatch(/\.ic-layer-title strong\s*{[^}]*font-size:\s*14px/s);
   expect(styles).toMatch(/\.ic-layer-options button strong\s*{[^}]*font-size:\s*12px/s);
-  expect(styles).toMatch(/\.ic-layer-options button small\s*{[^}]*font-size:\s*9px/s);
+  expect(styles).toMatch(/\.ic-layer-options button small\s*{[^}]*font-size:\s*11px/s);
   expect(styles).toMatch(/\.ic-layer-guide p span\s*{[^}]*font-size:\s*10px/s);
-  expect(styles).toMatch(/\.ic-layer-legend > span\s*{[^}]*font:\s*500 9px\/1\.2/s);
+  expect(styles).toMatch(/\.ic-layer-legend > span\s*{[^}]*font:\s*500 11px\/1\.2/s);
 });
 
 test('presents search and graph actions as one polished desktop control family', () => {

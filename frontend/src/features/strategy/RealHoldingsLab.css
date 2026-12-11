@@ -111,7 +111,7 @@
   overflow: hidden;
 }
 .holdings-panel-head { align-items: center; border-bottom: 1px solid var(--holding-line); display: flex; justify-content: space-between; padding: 19px 21px; }
-.holdings-panel-head span { display: block; font-size: 9px; margin-bottom: 5px; }
+.holdings-panel-head span { display: block; font-size: 11px; margin-bottom: 5px; }
 .holdings-panel-head h4 { font-size: 17px; margin: 0; }
 .holdings-panel-head > small { color: #6f817c; font-size: 10px; }
 
@@ -170,10 +170,10 @@
 .holding-link.primary { color: var(--holding-cyan); }
 .holding-ledger-actions { align-items: flex-start; display: flex; flex-direction: column; }
 
-.holding-analysis-overlay { align-items: stretch; backdrop-filter: blur(11px); background: rgba(3, 9, 13, .72); display: flex; inset: 0; justify-content: flex-end; position: fixed; z-index: 1200; }
+.holding-analysis-overlay { align-items: stretch; backdrop-filter: blur(11px); background: rgba(3, 9, 13, .72); display: flex; inset: 0; justify-content: flex-end; position: fixed; z-index: var(--z-drawer, 200); }
 .holding-analysis-drawer { background: linear-gradient(155deg, #101e25 0%, #0b151b 60%, #0c171c 100%); border-left: 1px solid rgba(84, 215, 238, .19); box-shadow: -28px 0 70px rgba(0, 0, 0, .32); color: var(--holding-ink); height: 100%; overflow-y: auto; width: min(1080px, 92vw); }
 .holding-analysis-header { align-items: center; background: rgba(9, 18, 23, .88); border-bottom: 1px solid var(--holding-line); display: flex; justify-content: space-between; padding: 25px 30px; position: sticky; top: 0; z-index: 3; }
-.holding-analysis-header span, .holding-section-title span { color: var(--holding-cyan); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; font-weight: 700; letter-spacing: .15em; }
+.holding-analysis-header span, .holding-section-title span { color: var(--holding-cyan); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; letter-spacing: .15em; }
 .holding-analysis-header h3 { font-size: 25px; letter-spacing: -.035em; margin: 5px 0 3px; }
 .holding-analysis-header p { color: #70817d; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; margin: 0; }
 .holding-analysis-header-result { align-items: center; display: flex; gap: 22px; }
@@ -187,7 +187,7 @@
 .holding-path-card, .holding-analysis-summary, .holding-forecast-card, .holding-analysis-notes { background: rgba(16, 29, 35, .78); border: 1px solid var(--holding-line); border-radius: 18px; }
 .holding-section-title { align-items: center; border-bottom: 1px solid var(--holding-line); display: flex; justify-content: space-between; padding: 17px 20px; }
 .holding-section-title h4 { font-size: 16px; margin: 4px 0 0; }
-.holding-section-title small { color: #6f817c; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; }
+.holding-section-title small { color: #6f817c; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
 .holding-path-chart { display: block; height: clamp(260px, 34vw, 380px); overflow: visible; padding: 10px 12px 0; width: calc(100% - 24px); }
 .holding-path-chart text { fill: #6c7f7a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
 .holding-chart-grid { stroke: rgba(148, 181, 171, .11); stroke-width: 1; }
@@ -208,9 +208,9 @@
 .holding-position-facts { background: rgba(4, 12, 17, .25); display: grid; grid-template-columns: repeat(3, 1fr); }
 .holding-position-facts > div { border-right: 1px solid var(--holding-line); display: grid; gap: 6px; padding: 18px 20px; }
 .holding-position-facts > div:last-child { border-right: 0; }
-.holding-position-facts small, .holding-risk-grid small, .holding-forecast-grid small { color: #6f817c; font-size: 9px; }
+.holding-position-facts small, .holding-risk-grid small, .holding-forecast-grid small { color: #6f817c; font-size: 11px; }
 .holding-position-facts b { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 18px; }
-.holding-position-facts span, .holding-risk-grid span { color: #63746f; font-size: 9px; }
+.holding-position-facts span, .holding-risk-grid span { color: #63746f; font-size: 11px; }
 .holding-risk-grid { display: grid; grid-template-columns: repeat(3, 1fr); }
 .holding-risk-grid article { border-right: 1px solid var(--holding-line); border-top: 1px solid var(--holding-line); display: grid; gap: 6px; min-height: 78px; padding: 15px 20px; }
 .holding-risk-grid article:nth-child(3n) { border-right: 0; }
@@ -223,8 +223,8 @@
 .holding-forecast-grid > div:last-child { border-right: 0; }
 .holding-forecast-grid b { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 16px; }
 .holding-forecast-grid .probability strong { color: var(--holding-cyan); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 25px; }
-.holding-forecast-grid .probability span { color: #8da09a; font-size: 9px; }
-.holding-forecast-card footer { align-items: center; border-top: 1px solid var(--holding-line); color: #758783; display: flex; font-size: 9px; justify-content: space-between; padding: 11px 20px; }
+.holding-forecast-grid .probability span { color: #8da09a; font-size: 11px; }
+.holding-forecast-card footer { align-items: center; border-top: 1px solid var(--holding-line); color: #758783; display: flex; font-size: 11px; justify-content: space-between; padding: 11px 20px; }
 .holding-forecast-card footer code { color: #60746e; }
 .holding-forecast-empty { color: #788a85; padding: 25px 20px; }
 .holding-analysis-notes { padding: 15px 20px; }
@@ -241,16 +241,16 @@
 .diagnosis-card > header > b { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 20px; }
 .diagnosis-card dl { display: grid; gap: 8px; grid-template-columns: repeat(4, 1fr); margin: 22px 0; }
 .diagnosis-card dl div { border-left: 1px solid var(--holding-line); display: grid; gap: 4px; padding-left: 10px; }
-.diagnosis-card dt { color: #667773; font-size: 9px; }
+.diagnosis-card dt { color: #667773; font-size: 11px; }
 .diagnosis-card dd { font-size: 12px; margin: 0; }
 .diagnosis-decision { background: rgba(84, 215, 238, .045); border-radius: 12px; padding: 14px; }
-.diagnosis-decision span { color: #657773; display: block; font-size: 9px; }
+.diagnosis-decision span { color: #657773; display: block; font-size: 11px; }
 .diagnosis-decision b { color: var(--holding-green); display: block; font-size: 13px; margin: 5px 0; }
 .diagnosis-decision p { color: #8a9a96; font-size: 11px; line-height: 1.55; margin: 0; }
 
 .holdings-shadow-list { display: grid; gap: 13px; }
 .holdings-shadow-intro { align-items: flex-end; display: flex; justify-content: space-between; padding: 6px 4px; }
-.holdings-shadow-intro span { font-size: 9px; margin: 0; }
+.holdings-shadow-intro span { font-size: 11px; margin: 0; }
 .holdings-shadow-intro h4 { font-size: 20px; margin: 4px 0 0; }
 .holdings-shadow-intro p { color: #788985; font-size: 11px; margin: 0; }
 .shadow-decision { padding: 21px; position: relative; }
@@ -258,15 +258,15 @@
 .shadow-decision[data-action='ALLOW_ADD']::before { background: var(--holding-green); }
 .shadow-decision[data-action='EXIT_TRIGGERED']::before, .shadow-decision[data-action='REDUCE_CONCENTRATION']::before { background: var(--holding-red); }
 .shadow-decision > header { align-items: center; display: flex; justify-content: space-between; }
-.shadow-decision > header span, .shadow-decision > header small { color: #71817d; display: block; font-size: 9px; }
+.shadow-decision > header span, .shadow-decision > header small { color: #71817d; display: block; font-size: 11px; }
 .shadow-decision > header h4 { font-size: 20px; margin: 4px 0; }
 .shadow-decision > header > div:last-child { display: grid; justify-items: end; }
-.shadow-decision > header em { color: #667773; font-size: 9px; font-style: normal; }
+.shadow-decision > header em { color: #667773; font-size: 11px; font-style: normal; }
 .shadow-decision > header b { color: var(--holding-green); font-size: 16px; margin-top: 5px; }
 .shadow-numbers { background: rgba(4, 12, 17, .32); border-radius: 12px; display: grid; grid-template-columns: repeat(4, 1fr); margin: 17px 0; padding: 13px; }
 .shadow-numbers div { border-right: 1px solid var(--holding-line); display: grid; gap: 5px; padding: 0 15px; }
 .shadow-numbers div:last-child { border-right: 0; }
-.shadow-numbers small { color: #687974; font-size: 9px; }
+.shadow-numbers small { color: #687974; font-size: 11px; }
 .shadow-numbers strong { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
 .shadow-explanation { color: #b0bdb9; font-size: 12px; line-height: 1.6; }
 .shadow-evidence { display: grid; gap: 11px; grid-template-columns: 1fr 1fr; }
@@ -275,13 +275,13 @@
 .shadow-evidence b { color: #96aaa4; display: block; font-size: 10px; }
 .shadow-evidence ul { color: #82948f; font-size: 10px; line-height: 1.7; margin: 7px 0 0; padding-left: 16px; }
 .shadow-evidence span { color: #647671; display: block; font-size: 10px; margin-top: 7px; }
-.shadow-decision > footer { border-top: 1px solid var(--holding-line); color: #687a75; display: flex; font-size: 9px; justify-content: space-between; margin-top: 15px; padding-top: 12px; }
+.shadow-decision > footer { border-top: 1px solid var(--holding-line); color: #687a75; display: flex; font-size: 11px; justify-content: space-between; margin-top: 15px; padding-top: 12px; }
 .shadow-decision > footer code { color: #657a74; }
 
 .validation-ledger { min-height: 400px; }
 .validation-list article { align-items: center; border-bottom: 1px solid var(--holding-line); display: grid; gap: 15px; grid-template-columns: minmax(170px, 1.4fr) 1fr repeat(3, .7fr); padding: 16px 21px; }
 .validation-list article > div { display: grid; gap: 4px; }
-.validation-list span, .validation-list small { color: #697a76; font-size: 9px; }
+.validation-list span, .validation-list small { color: #697a76; font-size: 11px; }
 .validation-list b { font-size: 12px; }
 .validation-status { align-items: center; color: #d0a869; display: flex !important; font-size: 10px; grid-template-columns: auto 1fr; }
 .validation-status i { animation: holding-pulse 1.8s ease-in-out infinite; background: #d0a869; border-radius: 50%; height: 6px; width: 6px; }
@@ -296,7 +296,7 @@
 
 .holding-transaction-form { background: #111d23; border: 1px solid rgba(82, 224, 174, .17); border-radius: 20px; color: var(--holding-ink); max-height: min(760px, 90vh); max-width: 620px; overflow-y: auto; padding: 0; width: min(620px, calc(100vw - 30px)); }
 .holding-transaction-form > header { align-items: flex-start; border-bottom: 1px solid var(--holding-line); display: flex; justify-content: space-between; padding: 22px 24px; }
-.holding-transaction-form header p { color: var(--holding-cyan); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; letter-spacing: .15em; margin: 0 0 5px; }
+.holding-transaction-form header p { color: var(--holding-cyan); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; letter-spacing: .15em; margin: 0 0 5px; }
 .holding-transaction-form header h4 { font-size: 21px; margin: 0 0 5px; }
 .holding-transaction-form header span { color: #748580; font-size: 10px; }
 .holding-transaction-form header button { background: rgba(255,255,255,.04); border: 0; border-radius: 50%; color: #8b9a96; font-size: 20px; height: 32px; width: 32px; }
@@ -309,7 +309,7 @@
 .holding-form-grid.fees { grid-template-columns: repeat(4, 1fr); margin-top: 10px; }
 .holding-transaction-form details { border: 1px solid var(--holding-line); border-radius: 10px; padding: 12px; }
 .holding-transaction-form summary { color: #8b9c97; cursor: pointer; font-size: 11px; }
-.holding-form-boundary { background: rgba(208, 168, 105, .07); border-radius: 8px; color: #a9926c; font-size: 9px; margin: 15px 24px 0; padding: 10px; }
+.holding-form-boundary { background: rgba(208, 168, 105, .07); border-radius: 8px; color: #a9926c; font-size: 11px; margin: 15px 24px 0; padding: 10px; }
 .holding-transaction-form > footer { border-top: 1px solid var(--holding-line); display: flex; gap: 9px; justify-content: flex-end; margin-top: 20px; padding: 16px 24px; }
 .holding-transaction-form > footer .ghost-button { background: transparent; border: 1px solid var(--holding-line); border-radius: 10px; color: #90a09c; padding: 10px 17px; }
 

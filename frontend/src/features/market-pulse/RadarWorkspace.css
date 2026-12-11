@@ -65,7 +65,7 @@
 .mpr-point { fill: var(--mpr-accent); stroke: var(--mpr-panel); stroke-width: 2; }
 .mpr-axis-label { fill: var(--mpr-muted); font-size: 12px; font-family: inherit; }
 .mpr-axis-value { fill: var(--mpr-ink); font: 13px ui-monospace, SFMono-Regular, monospace; }
-.mpr-scale-label { fill: var(--mpr-muted); font: 8px ui-monospace, SFMono-Regular, monospace; opacity: .7; }
+.mpr-scale-label { fill: var(--mpr-muted); font: 11px ui-monospace, SFMono-Regular, monospace; opacity: .7; }
 .mpr-scan { stroke: var(--mpr-accent); stroke-width: 1; opacity: .2; transform-origin: 180px 130px; fill: var(--mpr-accent); }
 .mpr-participation figcaption { display: flex; justify-content: center; align-items: center; gap: 7px; color: var(--mpr-ink); font-size: 11px; margin-top: 7px; }
 .mpr-participation figcaption span { color: var(--mpr-muted); margin-left: 5px; font-size: 10px; }
