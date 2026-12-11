@@ -457,19 +457,22 @@ test('opens the full Agent workspace from the primary navigation', async () => {
   expect(document.querySelector('main.workspace')).toHaveClass('workspace--agent');
 });
 
-test('dashboard keeps the research pulse and replaces operational sections with market summaries', async () => {
+test('dashboard ends at the news rankings without loading market overview data', async () => {
   render(<App />);
 
   expect(await screen.findByRole('heading', { name: '今天的研究脉冲' })).toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: '市场概况' })).toBeInTheDocument();
-  expect(screen.queryByRole('heading', { name: '优先处理' })).not.toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: '板块动向' })).toBeInTheDocument();
-  expect(screen.queryByRole('heading', { name: '工作区概览' })).not.toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: '自选股速览' })).toBeInTheDocument();
-  expect(screen.queryByRole('heading', { name: '运行账本' })).not.toBeInTheDocument();
+  const news = screen.getByRole('region', { name: '今日热点' });
+  expect(news.parentElement?.lastElementChild).toBe(news);
+
+  await userEvent.click(screen.getByRole('button', { name: '刷新' }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/market-indices?refresh=true', expect.anything()));
+  const requestedOverview = vi.mocked(fetch).mock.calls.some(([path]) =>
+    /^\/api\/(watchlist|sector-market\/|market-pulse\/latest)/.test(String(path))
+  );
+  expect(requestedOverview).toBe(false);
 });
 
-test('dashboard opens the market pulse workspace from its market summary', async () => {
+test('dashboard opens the market pulse workspace from the A-share index board', async () => {
   const originalFetch = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation(async (input, init) => {
     if (String(input) === '/api/market-pulse/latest') {
@@ -482,7 +485,7 @@ test('dashboard opens the market pulse workspace from its market summary', async
   });
   render(<App />);
 
-  await userEvent.click(await screen.findByRole('button', { name: '查看市场状态' }));
+  await userEvent.click(await screen.findByRole('button', { name: '查看A股指数行情' }));
 
   expect(screen.getByRole('heading', { name: 'Market Pulse · 市场机会' })).toBeInTheDocument();
 });

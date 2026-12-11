@@ -9,6 +9,7 @@ import {
   SectorMarketOverview,
   WatchlistItem
 } from '../../shared/types';
+import { useMarketIndices } from './useMarketIndices';
 import { preserveValidQuotes } from './watchlistFormatters';
 import { aggregateMarketDataQuality, AggregatedMarketDataQuality } from './marketDataQuality';
 
@@ -30,10 +31,10 @@ function fingerprint(investments: WatchlistItem[], indices: MarketIndexQuote[], 
   ]);
 }
 
-export function useWatchlistDashboardData(overviewPath = '/api/sector-market/overview') {
+export function useWatchlistDashboardData() {
   const [sectorCategory, setSectorCategory] = useState<SectorCategory>('INDUSTRY');
   const [investments, setInvestments] = useState<ResourceState<WatchlistItem[]>>({ data: [], phase: 'idle' });
-  const [indices, setIndices] = useState<ResourceState<MarketIndexQuote[]>>({ data: [], phase: 'idle' });
+  const { indices, indicesRef, loadIndices } = useMarketIndices();
   const [sectorOverview, setSectorOverview] = useState<ResourceState<SectorMarketOverview>>({
     data: emptyOverview('INDUSTRY'), phase: 'idle'
   });
@@ -42,14 +43,11 @@ export function useWatchlistDashboardData(overviewPath = '/api/sector-market/ove
   const [refreshStatus, setRefreshStatus] = useState<string>();
   const [refreshQuality, setRefreshQuality] = useState<AggregatedMarketDataQuality>();
   const investmentsRef = useRef(investments);
-  const indicesRef = useRef(indices);
   const followsRef = useRef(followedSectors);
   const refreshSequence = useRef(0);
-  const indexSequence = useRef(0);
   const overviewSequence = useRef(0);
 
   useEffect(() => { investmentsRef.current = investments; }, [investments]);
-  useEffect(() => { indicesRef.current = indices; }, [indices]);
   useEffect(() => { followsRef.current = followedSectors; }, [followedSectors]);
 
   const loadInvestments = useCallback(async (force = false): Promise<LoadResult> => {
@@ -70,30 +68,6 @@ export function useWatchlistDashboardData(overviewPath = '/api/sector-market/ove
     }
   }, []);
 
-  const loadIndices = useCallback(async (force = false): Promise<LoadResult> => {
-    const sequence = ++indexSequence.current;
-    setIndices((current) => ({ ...current, phase: current.data.length ? 'refreshing' : 'loading', error: undefined }));
-    try {
-      const values = await api<MarketIndexQuote[]>(`/api/market-indices${force ? '?refresh=true' : ''}`);
-      if (sequence !== indexSequence.current) {
-        return { failed: false, degradedCount: 0 };
-      }
-      const merged = preserveValidQuotes(values, indicesRef.current.data, (item) => item.code);
-      const next = { data: merged.items, phase: 'ready' as const, updatedAt: new Date().toISOString() };
-      indicesRef.current = next;
-      setIndices(next);
-      return { failed: false, degradedCount: merged.degradedCount };
-    } catch (error) {
-      if (sequence !== indexSequence.current) {
-        return { failed: false, degradedCount: 0 };
-      }
-      const next = { ...indicesRef.current, phase: 'error' as const, error: messageOf(error, '市场指数加载失败') };
-      indicesRef.current = next;
-      setIndices(next);
-      return { failed: true, degradedCount: 0 };
-    }
-  }, []);
-
   const loadSectorOverview = useCallback(async (category: SectorCategory, force = false): Promise<LoadResult> => {
     const sequence = ++overviewSequence.current;
     setSectorOverview((current) => ({
@@ -106,7 +80,7 @@ export function useWatchlistDashboardData(overviewPath = '/api/sector-market/ove
     try {
       const suffix = force ? '&refresh=true' : '';
       const value = await api<SectorMarketOverview>(
-        `${overviewPath}?category=${category}&limit=5${suffix}`
+        `/api/sector-market/overview?category=${category}&limit=5${suffix}`
       );
       if (!value || !Array.isArray(value.leaders) || !Array.isArray(value.laggards)) {
         throw new Error('板块排行响应格式不正确');
@@ -135,7 +109,7 @@ export function useWatchlistDashboardData(overviewPath = '/api/sector-market/ove
       });
       return { failed: true, degradedCount: 0 };
     }
-  }, [overviewPath]);
+  }, []);
 
   const loadFollowedSectors = useCallback(async (force = false): Promise<LoadResult> => {
     setFollowedSectors((current) => ({ ...current, phase: current.data.length ? 'refreshing' : 'loading', error: undefined }));
@@ -186,7 +160,7 @@ export function useWatchlistDashboardData(overviewPath = '/api/sector-market/ove
       degradedCount: failedCount
     } : undefined);
     setRefreshing(false);
-  }, [loadFollowedSectors, loadIndices, loadInvestments, loadSectorOverview, refreshing, sectorCategory]);
+  }, [indicesRef, loadFollowedSectors, loadIndices, loadInvestments, loadSectorOverview, refreshing, sectorCategory]);
 
   const marketDataQuality = useMemo(() => aggregateMarketDataQuality([
     ...investments.data,

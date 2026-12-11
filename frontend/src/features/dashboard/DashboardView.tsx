@@ -1,6 +1,7 @@
+import { useEffect, useRef } from 'react';
+
 import { DashboardIndexBoard } from './DashboardIndexBoard';
-import { useWatchlistDashboardData } from '../watchlist/useWatchlistDashboardData';
-import { DashboardMarketOverview } from './DashboardMarketOverview';
+import { useMarketIndices } from '../watchlist/useMarketIndices';
 import { FlowField } from '../../shared/visuals/fluid/FlowField';
 import {
   AgentRun,
@@ -51,7 +52,13 @@ function DashboardContent({
   onChangeView,
   onOpenRadarEvent
 }: DashboardViewProps) {
-  const market = useWatchlistDashboardData('/api/sector-market/movements');
+  const { indices, loadIndices } = useMarketIndices();
+  const previousRevision = useRef(marketRefreshRevision);
+  useEffect(() => {
+    const force = previousRevision.current !== marketRefreshRevision;
+    previousRevision.current = marketRefreshRevision;
+    void loadIndices(force);
+  }, [loadIndices, marketRefreshRevision]);
   const activeRuns = researchRuns.filter((run) => ACTIVE_RUN_STATUSES.has(run.status));
   const activeAgentCount = agentRuns.filter((run) => ACTIVE_AGENT_STATUSES.has(run.status)).length;
   const normalizedHotspotRankings = normalizeHotspotRankings(hotspotRankings);
@@ -76,7 +83,7 @@ function DashboardContent({
             </span>
           </div>
         </div>
-        <DashboardIndexBoard indices={market.indices} reloadIndices={market.loadIndices} refreshRevision={marketRefreshRevision} onChangeView={onChangeView} />
+        <DashboardIndexBoard indices={indices} reloadIndices={loadIndices} refreshRevision={marketRefreshRevision} onChangeView={onChangeView} />
       </section>
 
       <section className="dashboard-hotspots" aria-labelledby="dashboard-hotspots-heading">
@@ -93,9 +100,6 @@ function DashboardContent({
           ))}
         </FlowField>
       </section>
-
-      <DashboardMarketOverview market={market} refreshRevision={marketRefreshRevision} onChangeView={onChangeView} />
-
     </section>
   );
 }
