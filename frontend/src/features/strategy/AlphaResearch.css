@@ -1,13 +1,13 @@
 .alpha-lab {
   font-variant-numeric: tabular-nums;
-  color: var(--text);
+  color: var(--st-ink, var(--ink));
 }
 .alpha-lab article {
   min-width: 0;
   overflow: hidden;
   border-radius: 7px;
   border: 1px solid var(--ds-line);
-  background: var(--panel, #14212b);
+  background: var(--st-panel, var(--surface, #14212b));
 }
 .alpha-lab article > header,
 .alpha-lab nav {
@@ -47,7 +47,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 6px 8px;
-  color: var(--text-muted);
+  color: var(--st-muted, var(--muted));
 }
 .al-grid {
   display: grid;

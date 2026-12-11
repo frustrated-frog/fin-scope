@@ -1,4 +1,4 @@
-.alpha-workbench {display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:10px;margin-block:12px;color:var(--text);font-variant-numeric:tabular-nums}
+.alpha-workbench {display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:10px;margin-block:12px;color:var(--st-ink,var(--ink));font-variant-numeric:tabular-nums}
 .alpha-panel {min-width:0;align-self:stretch;padding:12px 14px;border:1px solid color-mix(in srgb,var(--muted,#9bb2c1) 30%,transparent);border-radius:7px;background:linear-gradient(122deg,#33819813,transparent 68%)}
 .alpha-panel > header {display:flex;align-items:center;gap:10px;padding-bottom:9px;border-bottom:1px solid #64899c40}
 .alpha-panel > header > div {flex:1}

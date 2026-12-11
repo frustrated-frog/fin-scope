@@ -96,8 +96,12 @@
 .holdings-metric small { color: #758581; font-size: 11px; }
 .holdings-metric[data-tone='primary'] { border-color: rgba(84, 215, 238, .3); }
 .holdings-metric[data-tone='primary'] strong { color: var(--holding-cyan); }
-.holdings-metric[data-tone='positive'] strong, .up { color: var(--holding-green) !important; }
-.holdings-metric[data-tone='negative'] strong, .down { color: var(--holding-red) !important; }
+.holdings-metric[data-tone='positive'] strong,
+.holdings-lab .up,
+.holding-analysis-drawer .up { color: var(--st-up, var(--color-up, #f3827e)); }
+.holdings-metric[data-tone='negative'] strong,
+.holdings-lab .down,
+.holding-analysis-drawer .down { color: var(--st-down, var(--color-down, #3fd0a3)); }
 
 .holdings-overview-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 2.3fr) minmax(260px, .7fr); }
 .holdings-panel {
@@ -189,15 +193,15 @@
 .holding-chart-grid { stroke: rgba(148, 181, 171, .11); stroke-width: 1; }
 .holding-chart-zero { stroke: rgba(210, 225, 220, .28); stroke-dasharray: 5 6; stroke-width: 1; }
 .holding-chart-line { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 3; vector-effect: non-scaling-stroke; }
-.holding-chart-line.positive { filter: drop-shadow(0 5px 9px rgba(82, 224, 174, .2)); stroke: var(--holding-green); }
-.holding-chart-line.negative { filter: drop-shadow(0 5px 9px rgba(255, 120, 120, .2)); stroke: var(--holding-red); }
+.holding-chart-line.positive { filter: drop-shadow(0 5px 9px rgba(243, 130, 126, .22)); stroke: var(--st-up, var(--color-up, #f3827e)); }
+.holding-chart-line.negative { filter: drop-shadow(0 5px 9px rgba(63, 208, 163, .22)); stroke: var(--st-down, var(--color-down, #3fd0a3)); }
 .holding-chart-entry { fill: #0e1d22; stroke: #d0a869; stroke-width: 3; }
-.holding-chart-last { fill: var(--holding-green); stroke: #d9fff1; stroke-width: 2; }
-.holding-path-caption { align-items: center; border-top: 1px solid var(--holding-line); color: #778985; display: flex; font-size: 9px; gap: 18px; padding: 12px 20px; }
+.holding-chart-last { fill: var(--st-up, var(--color-up, #f3827e)); stroke: #ffe8e6; stroke-width: 2; }
+.holding-path-caption { align-items: center; border-top: 1px solid var(--holding-line); color: #778985; display: flex; font-size: 11px; gap: 18px; padding: 12px 20px; }
 .holding-path-caption span { align-items: center; display: flex; gap: 6px; }
 .holding-path-caption i { border-radius: 99px; display: inline-block; height: 2px; width: 18px; }
 .holding-path-caption i.cost { background: #889690; }
-.holding-path-caption i.path { background: var(--holding-green); }
+.holding-path-caption i.path { background: var(--st-up, var(--color-up, #f3827e)); }
 .holding-path-caption em { font-style: normal; margin-left: auto; }
 .holding-path-unavailable { color: #72837e; display: grid; min-height: 220px; place-items: center; }
 .holding-analysis-summary { overflow: hidden; }
@@ -211,8 +215,8 @@
 .holding-risk-grid article { border-right: 1px solid var(--holding-line); border-top: 1px solid var(--holding-line); display: grid; gap: 6px; min-height: 78px; padding: 15px 20px; }
 .holding-risk-grid article:nth-child(3n) { border-right: 0; }
 .holding-risk-grid b { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; }
-.holding-risk-grid article[data-tone='positive'] b { color: var(--holding-green); }
-.holding-risk-grid article[data-tone='negative'] b { color: var(--holding-red); }
+.holding-risk-grid article[data-tone='positive'] b { color: var(--st-up, var(--color-up, #f3827e)); }
+.holding-risk-grid article[data-tone='negative'] b { color: var(--st-down, var(--color-down, #3fd0a3)); }
 .holding-forecast-grid { display: grid; grid-template-columns: 1.25fr repeat(3, 1fr); padding: 18px 20px; }
 .holding-forecast-grid > div { border-right: 1px solid var(--holding-line); display: grid; gap: 6px; padding: 0 20px; }
 .holding-forecast-grid > div:first-child { padding-left: 0; }

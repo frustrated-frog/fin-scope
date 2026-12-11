@@ -60,7 +60,7 @@
 }
 .pf-order-numbers b {
   display: block;
-  color: var(--text);
+  color: var(--st-ink, var(--ink));
   font-size: 15px;
   font-variant-numeric: tabular-nums;
 }
