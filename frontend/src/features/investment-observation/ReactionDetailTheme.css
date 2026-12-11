@@ -1,0 +1,682 @@
+/* ============================================================================
+   FinScope Investment Observation — Event Intelligence Dossier (Sidepanel)
+   Spacious midnight-sapphire frosted glass drawer with glowing telemetry,
+   3-stage reaction timeline, luminous chart, and structured comparable cards.
+   ============================================================================ */
+
+dialog.reaction-sidepanel {
+  --rd-bg: #0c1624;
+  --rd-surface: linear-gradient(158deg, rgba(18, 31, 49, 0.94) 0%, rgba(12, 22, 36, 0.97) 65%, rgba(9, 17, 29, 0.98) 100%);
+  --rd-card: linear-gradient(155deg, rgba(21, 36, 56, 0.72) 0%, rgba(13, 24, 39, 0.80) 100%);
+  --rd-hero:
+    radial-gradient(ellipse 68% 95% at 0% 0%, rgba(94, 231, 255, 0.12), transparent 56%),
+    radial-gradient(ellipse 55% 85% at 100% 100%, rgba(79, 139, 255, 0.12), transparent 58%),
+    linear-gradient(158deg, rgba(22, 38, 60, 0.80) 0%, rgba(13, 23, 38, 0.88) 100%);
+  --rd-inset: rgba(8, 16, 28, 0.62);
+  --rd-line: rgba(190, 218, 245, 0.14);
+  --rd-line-soft: rgba(190, 218, 245, 0.08);
+  --rd-line-strong: rgba(94, 231, 255, 0.36);
+  --rd-cyan: #5ee7ff;
+  --rd-blue: #4f8bff;
+  --rd-violet: #a79bff;
+  --rd-ink: #f1f7fd;
+  --rd-ink-soft: #c5d6e6;
+  --rd-muted: #8ea7be;
+  --rd-up: #ff7a7a;
+  --rd-down: #34d9a0;
+  --rd-warn: #f7c15e;
+  --rd-shadow: 0 18px 48px rgba(2, 8, 18, 0.56), inset 0 1px 0 rgba(224, 242, 255, 0.12);
+  --rd-mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
+
+  /* Align legacy variables inside drawer */
+  --reaction-ink: var(--rd-ink);
+  --reaction-muted: var(--rd-muted);
+  --reaction-line: var(--rd-line);
+  --reaction-teal: var(--rd-cyan);
+  --reaction-band: rgba(94, 231, 255, 0.055);
+
+  width: min(940px, 94vw);
+  max-width: 940px;
+  height: 100vh;
+  max-height: 100vh;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--rd-line-strong);
+  background: var(--rd-surface);
+  color: var(--rd-ink);
+  box-shadow: -24px 0 64px rgba(2, 7, 16, 0.65);
+  color-scheme: dark;
+  font-variant-numeric: tabular-nums;
+}
+
+dialog.reaction-sidepanel::backdrop {
+  background: rgba(4, 10, 20, 0.66);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+[data-theme='light'] dialog.reaction-sidepanel {
+  --rd-bg: #f4f8fc;
+  --rd-surface: linear-gradient(158deg, #ffffff 0%, #f5f9fd 100%);
+  --rd-card: linear-gradient(155deg, rgba(255, 255, 255, 0.94) 0%, rgba(244, 249, 253, 0.96) 100%);
+  --rd-hero:
+    radial-gradient(ellipse 68% 95% at 0% 0%, rgba(21, 130, 156, 0.08), transparent 56%),
+    linear-gradient(158deg, #ffffff 0%, #f3f8fc 100%);
+  --rd-inset: rgba(235, 242, 250, 0.72);
+  --rd-line: rgba(89, 118, 152, 0.22);
+  --rd-line-soft: rgba(89, 118, 152, 0.13);
+  --rd-line-strong: rgba(21, 130, 156, 0.42);
+  --rd-cyan: #12809b;
+  --rd-blue: #226ec0;
+  --rd-violet: #6c5ce7;
+  --rd-ink: #122436;
+  --rd-ink-soft: #314961;
+  --rd-muted: #5a7188;
+  --rd-up: #c83935;
+  --rd-down: #14825c;
+  --rd-warn: #a36810;
+  --rd-shadow: 0 12px 32px rgba(18, 40, 66, 0.08);
+  color-scheme: light;
+}
+
+/* ============================================================================
+   1. Sticky Identity Bar & 3-Channel Segmented Dock
+   ============================================================================ */
+
+dialog.reaction-sidepanel .reaction-sidepanel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 22px;
+  border-bottom: 1px solid var(--rd-line);
+  background: linear-gradient(95deg, rgba(94, 231, 255, 0.08), rgba(79, 139, 255, 0.04) 45%, transparent);
+}
+
+.rd-bar-identity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rd-bar-kicker {
+  padding: 2px 7px;
+  border: 1px solid rgba(94, 231, 255, 0.36);
+  border-radius: 4px;
+  background: rgba(94, 231, 255, 0.10);
+  color: var(--rd-cyan);
+  font: 700 10px/1.2 var(--rd-mono);
+  letter-spacing: 0.12em;
+}
+
+dialog.reaction-sidepanel .reaction-sidepanel-bar strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--rd-ink);
+}
+
+.rd-bar-stock {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px;
+  border: 1px solid var(--rd-line);
+  border-radius: 999px;
+  background: var(--rd-inset);
+  font-size: 12px;
+}
+
+.rd-bar-stock b {
+  color: var(--rd-ink);
+  font-weight: 650;
+}
+
+.rd-bar-stock code {
+  font: 600 11px/1 var(--rd-mono);
+  color: var(--rd-cyan);
+}
+
+.rd-bar-stock em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--rd-muted);
+  padding-left: 6px;
+  border-left: 1px solid var(--rd-line);
+}
+
+.rd-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.rd-bar-actions a,
+.rd-bar-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 11px;
+  border: 1px solid var(--rd-line);
+  border-radius: 6px;
+  background: var(--rd-inset);
+  color: var(--rd-ink-soft);
+  font-size: 12px;
+  font-weight: 580;
+  text-decoration: none;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.rd-bar-actions a:hover,
+.rd-bar-actions button:hover {
+  border-color: var(--rd-line-strong);
+  color: var(--rd-ink);
+  background: rgba(94, 231, 255, 0.12);
+}
+
+/* Segmented 3-Channel Tabs */
+dialog.reaction-sidepanel .reaction-sidepanel-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 22px;
+  border-bottom: 1px solid var(--rd-line-soft);
+  background: rgba(8, 15, 26, 0.56);
+}
+
+dialog.reaction-sidepanel .reaction-sidepanel-tabs > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--rd-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+dialog.reaction-sidepanel .reaction-sidepanel-tabs > button::before {
+  content: attr(data-ch);
+  font: 700 10px/1 var(--rd-mono);
+  opacity: 0.68;
+}
+
+dialog.reaction-sidepanel .reaction-sidepanel-tabs > button:hover {
+  color: var(--rd-ink);
+  background: rgba(94, 231, 255, 0.07);
+}
+
+dialog.reaction-sidepanel .reaction-sidepanel-tabs > button[aria-pressed='true'] {
+  color: var(--rd-ink);
+  border-color: rgba(94, 231, 255, 0.42);
+  background: linear-gradient(135deg, rgba(79, 139, 255, 0.24), rgba(94, 231, 255, 0.14));
+  box-shadow: 0 2px 12px rgba(79, 139, 255, 0.20);
+}
+
+dialog.reaction-sidepanel .reaction-sidepanel-tabs > button[aria-pressed='true']::before {
+  color: var(--rd-cyan);
+  opacity: 1;
+}
+
+dialog.reaction-sidepanel .reaction-sidepanel-content {
+  padding: 18px 22px 26px;
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+
+/* ============================================================================
+   2. Event Hero Dossier Card
+   ============================================================================ */
+
+dialog.reaction-sidepanel .reaction-detail {
+  display: grid;
+  gap: 16px;
+}
+
+dialog.reaction-sidepanel .rd-hero-card {
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid var(--rd-line);
+  border-top: 2px solid var(--rd-cyan);
+  border-radius: 10px;
+  background: var(--rd-hero);
+  box-shadow: var(--rd-shadow);
+}
+
+dialog.reaction-sidepanel .reaction-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+dialog.reaction-sidepanel .rd-hero-eyebrow {
+  display: inline-block;
+  margin-bottom: 6px;
+  font: 700 11px/1.2 var(--rd-mono);
+  letter-spacing: 0.08em;
+  color: var(--rd-cyan);
+}
+
+dialog.reaction-sidepanel .reaction-detail-head h4 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--rd-ink);
+}
+
+dialog.reaction-sidepanel .reaction-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+dialog.reaction-sidepanel .reaction-actions button {
+  padding: 6px 12px;
+  border: 1px solid var(--rd-line);
+  border-radius: 6px;
+  background: var(--rd-inset);
+  color: var(--rd-ink-soft);
+  font-size: 12px;
+  font-weight: 580;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+dialog.reaction-sidepanel .reaction-actions button:hover:not(:disabled) {
+  border-color: var(--rd-line-strong);
+  color: var(--rd-ink);
+  background: rgba(94, 231, 255, 0.12);
+}
+
+dialog.reaction-sidepanel .reaction-actions button[aria-pressed='true'] {
+  border-color: rgba(94, 231, 255, 0.50);
+  background: rgba(94, 231, 255, 0.16);
+  color: var(--rd-cyan);
+}
+
+dialog.reaction-sidepanel .rd-hero-summary {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--rd-ink-soft);
+}
+
+dialog.reaction-sidepanel .reaction-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 680px) {
+  dialog.reaction-sidepanel .reaction-facts {
+    grid-template-columns: 1fr;
+  }
+}
+
+dialog.reaction-sidepanel .reaction-facts > div {
+  padding: 9px 12px;
+  border: 1px solid var(--rd-line-soft);
+  border-radius: 7px;
+  background: var(--rd-inset);
+  display: grid;
+  gap: 4px;
+}
+
+dialog.reaction-sidepanel .reaction-facts span {
+  font-size: 11px;
+  color: var(--rd-muted);
+}
+
+dialog.reaction-sidepanel .reaction-facts strong {
+  font: 600 12.5px/1.2 var(--rd-mono);
+  color: var(--rd-ink);
+}
+
+.rd-hero-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rd-line-soft);
+}
+
+.rd-hero-foot p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--rd-muted);
+}
+
+.rd-source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid rgba(94, 231, 255, 0.36);
+  border-radius: 6px;
+  background: rgba(94, 231, 255, 0.08);
+  color: var(--rd-cyan);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.rd-source-link:hover {
+  background: rgba(94, 231, 255, 0.18);
+  color: var(--rd-ink);
+}
+
+/* ============================================================================
+   3. Three-Stage Reaction Profile (01 事前 -> 02 首日 -> 03 后续)
+   ============================================================================ */
+
+dialog.reaction-sidepanel .reaction-profile {
+  padding: 18px 20px;
+  border: 1px solid var(--rd-line);
+  border-radius: 10px;
+  background: var(--rd-card);
+  box-shadow: var(--rd-shadow);
+}
+
+dialog.reaction-sidepanel .reaction-profile-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--rd-line-soft);
+}
+
+dialog.reaction-sidepanel .reaction-profile-eyebrow {
+  font: 700 10px/1.3 var(--rd-mono);
+  letter-spacing: 0.14em;
+  color: var(--rd-cyan);
+}
+
+dialog.reaction-sidepanel .reaction-profile-header h5 {
+  margin: 4px 0 4px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--rd-ink);
+}
+
+dialog.reaction-sidepanel .reaction-profile-header p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--rd-muted);
+}
+
+dialog.reaction-sidepanel .reaction-phases {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 780px) {
+  dialog.reaction-sidepanel .reaction-phases {
+    grid-template-columns: 1fr;
+  }
+}
+
+dialog.reaction-sidepanel .reaction-phase {
+  padding: 14px 15px;
+  border: 1px solid var(--rd-line-soft);
+  border-top: 2px solid rgba(94, 231, 255, 0.42);
+  border-radius: 8px;
+  background: var(--rd-inset);
+}
+
+dialog.reaction-sidepanel .reaction-phase-number {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(94, 231, 255, 0.12);
+  color: var(--rd-cyan);
+  font: 700 10.5px/1.2 var(--rd-mono);
+}
+
+dialog.reaction-sidepanel .reaction-phase-value {
+  font: 700 26px/1.2 var(--rd-mono);
+  color: var(--rd-ink);
+}
+
+dialog.reaction-sidepanel [data-sign='1'] {
+  color: var(--rd-up) !important;
+}
+
+dialog.reaction-sidepanel [data-sign='-1'] {
+  color: var(--rd-down) !important;
+}
+
+/* ============================================================================
+   4. Luminous Chart & Window Meters
+   ============================================================================ */
+
+dialog.reaction-sidepanel .reaction-chart {
+  margin: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--rd-line);
+  border-radius: 10px;
+  background: var(--rd-card);
+  box-shadow: var(--rd-shadow);
+}
+
+dialog.reaction-sidepanel .reaction-chart-plot {
+  margin-top: 10px;
+  padding: 10px 8px 6px;
+  border: 1px solid var(--rd-line-soft);
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(7, 14, 25, 0.85), rgba(11, 21, 35, 0.72));
+}
+
+dialog.reaction-sidepanel .rd-chart-primary {
+  filter: drop-shadow(0 0 6px rgba(94, 231, 255, 0.45));
+}
+
+dialog.reaction-sidepanel .reaction-window-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  dialog.reaction-sidepanel .reaction-window-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+dialog.reaction-sidepanel .reaction-window-grid article {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--rd-line);
+  border-radius: 9px;
+  background: var(--rd-card);
+}
+
+dialog.reaction-sidepanel .reaction-window-grid article strong {
+  font: 700 22px/1.15 var(--rd-mono);
+  color: var(--rd-ink);
+}
+
+.rd-win-meter {
+  position: relative;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--rd-inset);
+  overflow: hidden;
+}
+
+.rd-win-zero {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(241, 247, 253, 0.40);
+  z-index: 2;
+}
+
+.rd-win-meter b {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+}
+
+.rd-win-meter b.is-up {
+  background: linear-gradient(90deg, rgba(255, 122, 122, 0.6), var(--rd-up));
+}
+
+.rd-win-meter b.is-down {
+  background: linear-gradient(270deg, rgba(52, 217, 160, 0.6), var(--rd-down));
+}
+
+dialog.reaction-sidepanel .reaction-research {
+  justify-self: start;
+  padding: 9px 18px;
+  border: 1px solid rgba(94, 231, 255, 0.50);
+  border-radius: 8px;
+  background: linear-gradient(135deg, rgba(45, 116, 224, 0.88), rgba(20, 168, 206, 0.84));
+  color: #f4fbff;
+  font-size: 13px;
+  font-weight: 650;
+  box-shadow: 0 4px 16px rgba(79, 139, 255, 0.30);
+  cursor: pointer;
+}
+
+dialog.reaction-sidepanel .reaction-research:hover {
+  filter: brightness(1.1);
+}
+
+/* ============================================================================
+   5. Context, Sources, Selects, Tables & Footer
+   ============================================================================ */
+
+dialog.reaction-sidepanel .reaction-history-heading label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--rd-muted);
+  font-size: 12px;
+  font-weight: 560;
+}
+
+dialog.reaction-sidepanel select {
+  height: 32px;
+  min-height: 32px;
+  width: auto;
+  padding: 4px 28px 4px 10px;
+  border: 1px solid var(--rd-line-strong);
+  border-radius: 6px;
+  background: var(--rd-inset);
+  color: var(--rd-ink);
+  font: 550 12px/1.3 var(--rd-mono);
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%235ee7ff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px 12px;
+  cursor: pointer;
+}
+
+dialog.reaction-sidepanel .reaction-history-group,
+dialog.reaction-sidepanel .rd-source-card,
+dialog.reaction-sidepanel .reaction-overlaps,
+dialog.reaction-sidepanel .reaction-method {
+  padding: 16px 18px;
+  border: 1px solid var(--rd-line);
+  border-radius: 10px;
+  background: var(--rd-card);
+}
+
+.rd-source-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.rd-source-card header span {
+  display: block;
+  margin-bottom: 4px;
+  font: 700 10px/1.2 var(--rd-mono);
+  letter-spacing: 0.12em;
+  color: var(--rd-cyan);
+}
+
+.rd-source-card header h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--rd-ink);
+}
+
+.rd-source-fact {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--rd-ink);
+}
+
+.rd-source-rule {
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-left: 2px solid var(--rd-cyan);
+  border-radius: 0 6px 6px 0;
+  background: var(--rd-inset);
+  font-size: 12.5px;
+  color: var(--rd-ink-soft);
+}
+
+.rd-version-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.rd-version-list details {
+  padding: 10px 12px;
+  border: 1px solid var(--rd-line-soft);
+  border-radius: 7px;
+  background: var(--rd-inset);
+}
+
+dialog.reaction-sidepanel .reaction-sidepanel-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 14px;
+  margin-top: 6px;
+  border-top: 1px solid var(--rd-line-soft);
+}
+
+dialog.reaction-sidepanel .reaction-sidepanel-footer button {
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 122, 122, 0.36);
+  border-radius: 6px;
+  background: rgba(255, 122, 122, 0.08);
+  color: var(--rd-up);
+  font-size: 12px;
+  font-weight: 580;
+  cursor: pointer;
+}
+
+dialog.reaction-sidepanel .reaction-sidepanel-footer button:hover:not(:disabled) {
+  background: rgba(255, 122, 122, 0.16);
+}

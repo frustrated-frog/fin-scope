@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../shared/api/client';
 import type { ReactionSample, ReactionSource } from './reactionTypes';
-import { dateTime, reactionHref, resolutionLabels, sourceHref } from './reactionTypes';
+import { dateTime, eventLabels, reactionHref, resolutionLabels, sourceHref } from './reactionTypes';
 import { ReactionDetail } from './ReactionDetail';
 import { ReactionEventContext } from './ReactionEventContext';
 import { ReactionRegistrationForm } from './ReactionRegistrationForm';
+import './ReactionDetailTheme.css';
 
 export function ReactionDetailPanel({
   sample,
@@ -97,8 +98,18 @@ export function ReactionDetailPanel({
       }}
     >
       <header className="reaction-sidepanel-bar">
-        <strong>事件详情</strong>
-        <div>
+        <div className="rd-bar-identity">
+          <span className="rd-bar-kicker" aria-hidden="true">EVENT DOSSIER</span>
+          <strong>事件详情</strong>
+          {sample && (
+            <span className="rd-bar-stock">
+              <b>{sample.instrumentName || '未关联公司'}</b>
+              {sample.instrumentCode && <code>{sample.instrumentCode}</code>}
+              {sample.eventType && <em>{eventLabels[sample.eventType]}</em>}
+            </span>
+          )}
+        </div>
+        <div className="rd-bar-actions">
           {sample && <a href={reactionHref(sample)}>独立链接 ↗</a>}
           <button onClick={onClose} aria-label="关闭事件详情">
             关闭 ×
@@ -119,12 +130,12 @@ export function ReactionDetailPanel({
           <nav className="reaction-sidepanel-tabs" aria-label="事件详情内容">
             {(
               [
-                ['reaction', '事件与反应'],
-                ['context', '同事件与历史对照'],
-                ['source', '来源与内容变化'],
+                ['reaction', '01', '事件与反应'],
+                ['context', '02', '同事件与历史对照'],
+                ['source', '03', '来源与内容变化'],
               ] as const
-            ).map(([key, label]) => (
-              <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>
+            ).map(([key, ch, label]) => (
+              <button key={key} data-ch={ch} aria-pressed={tab === key} onClick={() => setTab(key)}>
                 {label}
               </button>
             ))}
@@ -203,26 +214,38 @@ export function ReactionDetailPanel({
               ))}
             {tab === 'context' && <ReactionEventContext sample={sample} onOpen={onOpen} />}
             {tab === 'source' && (
-              <section>
-                <h3>{sample.state === 'DRAFT' ? '当前识别依据' : '观察时保留的依据'}</h3>
-                <p>{sample.fact || sample.title}</p>
-                <p>{sample.ruleEvidence}</p>
-                {sourceHref(sample.sourceUrl) && (
-                  <a href={sourceHref(sample.sourceUrl)} target="_blank" rel="noreferrer">
-                    查看原始来源 ↗
-                  </a>
-                )}
-                <h3>已保存的内容版本</h3>
-                <p className="reaction-note">最新版本在前，最多展示 100 条。观察中的原始判断依据不会被后续内容覆盖。</p>
-                {versionError && <p role="alert">{versionError}</p>}
-                {versions.map((version) => (
-                  <details key={version.versionId}>
-                    <summary>
-                      {dateTime(version.capturedAt)} · {version.title}
-                    </summary>
-                    <p>{version.body || '来源未提供正文'}</p>
-                  </details>
-                ))}
+              <section className="rd-source-panel">
+                <article className="rd-source-card">
+                  <header>
+                    <span>EVIDENCE SNAPSHOT</span>
+                    <h3>{sample.state === 'DRAFT' ? '当前识别依据' : '观察时保留的依据'}</h3>
+                  </header>
+                  <p className="rd-source-fact">{sample.fact || sample.title}</p>
+                  {sample.ruleEvidence && <p className="rd-source-rule">{sample.ruleEvidence}</p>}
+                  {sourceHref(sample.sourceUrl) && (
+                    <a className="rd-source-link" href={sourceHref(sample.sourceUrl)} target="_blank" rel="noreferrer">
+                      查看原始来源 ↗
+                    </a>
+                  )}
+                </article>
+                <article className="rd-source-card">
+                  <header>
+                    <span>VERSION ARCHIVE</span>
+                    <h3>已保存的内容版本</h3>
+                  </header>
+                  <p className="reaction-note">最新版本在前，最多展示 100 条。观察中的原始判断依据不会被后续内容覆盖。</p>
+                  {versionError && <p role="alert" className="reaction-warning">{versionError}</p>}
+                  <div className="rd-version-list">
+                    {versions.map((version) => (
+                      <details key={version.versionId}>
+                        <summary>
+                          {dateTime(version.capturedAt)} · {version.title}
+                        </summary>
+                        <p>{version.body || '来源未提供正文'}</p>
+                      </details>
+                    ))}
+                  </div>
+                </article>
               </section>
             )}
             <footer className="reaction-sidepanel-footer">

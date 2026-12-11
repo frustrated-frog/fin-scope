@@ -87,7 +87,7 @@ function HistoryGroup({ label, group, onOpen }: { label: string; group: Reaction
     <header className="reaction-history-group-head"><h5>{label}</h5><span>{group.eventCount} 个事件 / {group.sampleCount} 个股票样本</span></header>
     {hasData ? <>
       <div className="reaction-comparison-stats">
-        <div><span>相对收益中位数</span><strong>{signed(group.median, ' pp')}</strong></div>
+        <div><span>相对收益中位数</span><strong data-sign={group.median == null ? undefined : Math.sign(group.median) || undefined}>{signed(group.median, ' pp')}</strong></div>
         <div><span>中间 50% 区间</span><strong>{signed(group.lowerQuartile)}<small> 至 </small>{signed(group.upperQuartile, ' pp')}</strong></div>
         <div className="reaction-comparison-coverage"><span>样本覆盖</span><p>完整 {group.completeCount} · 未到期 {group.notDueCount} · 缺失或停牌 {group.missingCount}</p></div>
       </div>
