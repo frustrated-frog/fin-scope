@@ -9,7 +9,7 @@ import { PanoramaMatrix } from './PanoramaMatrix';
 import { PanoramaRotation } from './PanoramaRotation';
 import { PanoramaCatalysts } from './PanoramaCatalysts';
 import { amount, buildFrames, indexColors, pct, ratio, type PanoramaFrame, type PanoramaMetric } from './panoramaModel';
-import './MarketPanorama.css';
+import './MarketPulseTerminal.css';
 
 type Props = {
   workspace: MarketPulseWorkspace; dates: string[]; refreshing: boolean;

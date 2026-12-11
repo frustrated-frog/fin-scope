@@ -1,7 +1,7 @@
 import { useMarketReading } from './useMarketReading';
 import type { ReadingFact, ReadingPoint } from './useMarketReading';
 import type { MarketPulseWorkspace } from './marketPulseTypes';
-import './MarketDailyReading.css';
+import './MarketPulseTerminal.css';
 
 export type { MarketReading } from './useMarketReading';
 

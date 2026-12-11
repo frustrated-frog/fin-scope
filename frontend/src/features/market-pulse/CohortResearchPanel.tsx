@@ -7,7 +7,7 @@ import { ResearchStockActions } from './ResearchStockActions';
 import { buildCohortResearch, cohortOutcome, opportunityDescriptions, opportunityLabels, outcomeLabels, sectorConcentration } from './cohortResearch';
 import type { CohortOutcome } from './cohortResearch';
 import type { DailyResearch, OpportunityState, ResearchGroupCode } from './marketResearchTypes';
-import './CohortResearchPanel.css';
+import './MarketPulseTerminal.css';
 
 type Props = { research: DailyResearch; onOpenStock?: (code: string) => void };
 const outcomes = ['UP', 'FLAT', 'DOWN', 'MISSING'] as const;

@@ -6,16 +6,13 @@ import { useMarketReading } from './useMarketReading';
 import { MarketTransitionPanel } from './MarketTransitionPanel';
 import { DailyResearchPanel } from './DailyResearchPanel';
 import type { DailyMarketReview, MarketBreadth, MarketInternalHistoryPoint, MarketPulseBackfillResult, MarketPulseHistoryPoint, MarketPulseWorkspace, MarketRegime, StockDiscoveryMarketContext } from './marketPulseTypes';
-import './MarketPulsePolish.css';
 import { MarketPanorama } from './MarketPanorama';
 import { MarketDailyReading } from './MarketDailyReading';
 import { PersonalMarketPanel } from './PersonalMarketPanel';
 import type { PersonalChange } from './personalMarket';
 import { RadarOverview } from './RadarOverview';
 import { BreadthWorkspace } from './BreadthWorkspace';
-import './RadarWorkspace.css';
-import './MarketPulseMaterials.css';
-import './MarketPulseTheme.css';
+import './MarketPulseTerminal.css';
 
 const stageLabels: Record<string, string> = {
   RISK_ON: '放量进攻',
@@ -550,7 +547,7 @@ export function MarketPulseView({ addToast, setMessage, onOpenStockDiscovery, on
         <div className="mp-intel-brand">
           <div className="mp-intel-id">
             <span className="mp-intel-beacon" aria-hidden="true" />
-            <span className="mp-intel-code">SYS // MP-INTEL</span>
+            <span className="mp-intel-code">MP // TERMINAL</span>
             <time className="mp-intel-date">{workspace.businessDate ?? 'LATEST'}</time>
           </div>
           <div className="mp-intel-status-row">
@@ -564,6 +561,12 @@ export function MarketPulseView({ addToast, setMessage, onOpenStockDiscovery, on
             </span>
             <span className={`mp-intel-quality quality-${workspace.qualityStatus.toLowerCase()}`}>{workspace.qualityStatus}</span>
           </div>
+        </div>
+        <div className="mp-intel-ticker" aria-hidden="true">
+          <span><small>TRD</small><b>{label(regime?.trendState)}</b></span>
+          <span><small>LIQ</small><b>{label(regime?.liquidityState)}</b></span>
+          <span><small>RSK</small><b>{label(regime?.riskAppetiteState)}</b></span>
+          <span><small>ROT</small><b>{label(regime?.rotationState)}</b></span>
         </div>
         <nav className="market-pulse-tabs" role="tablist" aria-label="市场机会视图">
           <button type="button" role="tab" data-ch="01" aria-selected={view === 'reading'} onClick={() => setView('reading')}>今日速读</button>

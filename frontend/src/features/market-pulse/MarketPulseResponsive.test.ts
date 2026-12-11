@@ -6,9 +6,9 @@ import { expect, test } from 'vitest';
 test('keeps the market pulse grid inside the workspace width', () => {
   const cwd = (globalThis as unknown as { process: { cwd: () => string } }).process.cwd();
   const styles = readFileSync(`${cwd}/src/styles.css`, 'utf8');
-  const pageRule = styles.match(/\.market-pulse-page\s*{([^}]*)}/s)?.[1] ?? '';
-  const historyRule = styles.match(/\.market-pulse-history-row\s*{([^}]*)}/s)?.[1] ?? '';
-  const marketPulseStyles = styles.slice(styles.indexOf('/* Market Pulse'));
+  const marketPulseStyles = readFileSync(`${cwd}/src/features/market-pulse/MarketPulseTerminal.css`, 'utf8');
+  const pageRule = marketPulseStyles.match(/\.market-pulse-page\s*{([^}]*)}/s)?.[1] ?? '';
+  const historyRule = marketPulseStyles.match(/\.market-pulse-history-row\s*{([^}]*)}/s)?.[1] ?? '';
 
   expect(pageRule).toContain('grid-template-columns: minmax(0, 1fr)');
   expect(historyRule).toContain('minmax(0, 1fr)');

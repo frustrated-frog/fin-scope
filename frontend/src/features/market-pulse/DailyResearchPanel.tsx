@@ -6,7 +6,7 @@ import { ThemeResearchPanel } from './ThemeResearchPanel';
 import { CohortResearchPanel } from './CohortResearchPanel';
 import type { DailyResearch } from './marketResearchTypes';
 import type { SectorRotation, StockDiscoveryMarketContext } from './marketPulseTypes';
-import './DailyResearchPanel.css';
+import './MarketPulseTerminal.css';
 
 type Props = {
   businessDate: string;

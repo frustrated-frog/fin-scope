@@ -5,7 +5,7 @@ import { useBreadthComparison } from './useBreadthComparison';
 import { BreadthParticipation } from './BreadthParticipation';
 import { BreadthDistribution } from './BreadthDistribution';
 import { BreadthChanges, BreadthExtremes, BreadthTrend } from './BreadthStructure';
-import './BreadthWorkspace.css';
+import './MarketPulseTerminal.css';
 
 type Props = {
   workspace: MarketPulseWorkspace;

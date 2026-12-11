@@ -5,7 +5,7 @@ import type {
   MarketTransitionDecision,
   StockDiscoveryMarketContext
 } from './marketPulseTypes';
-import './MarketTransitionPanel.css';
+import './MarketPulseTerminal.css';
 
 type Props = {
   decision: MarketTransitionDecision;

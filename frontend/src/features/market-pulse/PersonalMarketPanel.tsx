@@ -14,7 +14,7 @@ import {
   stockCode,
   type PersonalChange,
 } from './personalMarket';
-import './PersonalMarketPanel.css';
+import './MarketPulseTerminal.css';
 import type { DailyResearch } from './marketResearchTypes';
 import { buildResearchContext } from './marketResearch';
 

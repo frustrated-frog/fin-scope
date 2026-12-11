@@ -4,15 +4,12 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 
 const cwd = (globalThis as unknown as { process: { cwd: () => string } }).process.cwd();
-const css = readFileSync(`${cwd}/src/styles.css`, 'utf8');
-const marketPulseMarker = '/* Market Pulse — an A-share market-internals and sector-rotation field. */';
-const marketPulseStart = css.indexOf(marketPulseMarker);
-const marketPulseCss = css.slice(marketPulseStart);
-const otherPagesCss = css.slice(0, marketPulseStart);
+const marketPulseCss = readFileSync(`${cwd}/src/features/market-pulse/MarketPulseTerminal.css`, 'utf8');
+const otherPagesCss = readFileSync(`${cwd}/src/styles.css`, 'utf8');
 
 describe('Market Pulse readability styles', () => {
   test('keeps the readability upgrade scoped to the market pulse page', () => {
-    expect(marketPulseStart).toBeGreaterThan(-1);
+    expect(marketPulseCss).toContain('.market-pulse-page {');
     expect(marketPulseCss).toContain('--mp-text-caption: 11px;');
     expect(marketPulseCss).toContain('--mp-text-body: 14px;');
     expect(otherPagesCss).not.toContain('--mp-text-body:');
