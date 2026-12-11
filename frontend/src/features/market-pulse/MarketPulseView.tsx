@@ -124,14 +124,116 @@ function signedInteger(value?: number) {
   return `${value > 0 ? '+' : ''}${Math.round(value).toLocaleString('zh-CN')}`;
 }
 
-function ReviewList({ title, items, tone }: { title: string; items?: string[]; tone?: 'up' | 'down' | 'catalyst' | 'risk' | 'watch' }) {
+type ParsedChange = { metric: string; verb: string; value: string; tone: 'up' | 'down' | 'neutral' };
+function parseChangeItem(raw: string): ParsedChange | null {
+  const match = raw.match(/^(.+?)(提升|改善|增强|放大|扩大|上升|增加|回升|缩减|转弱|回落|下降|收缩|减少|走弱)\s*(.+)$/);
+  if (!match) {
+    return null;
+  }
+  const [, metric, verb, value] = match;
+  const downVerbs = new Set(['缩减', '转弱', '回落', '下降', '收缩', '减少', '走弱']);
+  return { metric: metric.trim(), verb, value: value.trim(), tone: downVerbs.has(verb) ? 'down' : 'up' };
+}
+
+type ParsedSectorItem = {
+  name: string;
+  returns: Array<{ label: string; value: string; sign: number }>;
+  score?: number;
+  stage?: string;
+};
+function parseSectorItem(raw: string): ParsedSectorItem | null {
+  const colonIdx = raw.indexOf('：');
+  if (colonIdx <= 0) {
+    return null;
+  }
+  const name = raw.slice(0, colonIdx).trim();
+  const rest = raw.slice(colonIdx + 1);
+  const returns: Array<{ label: string; value: string; sign: number }> = [];
+  for (const m of rest.matchAll(/(\d+日)\s*([+-]?\d+(?:\.\d+)?%)/g)) {
+    const val = m[2];
+    returns.push({ label: m[1], value: val, sign: val.startsWith('-') ? -1 : 1 });
+  }
+  const scoreMatch = rest.match(/轮动分\s*(\d+(?:\.\d+)?)/);
+  const stageMatch = rest.match(/阶段\s*([^，,、\s]+)/);
+  if (!returns.length && !scoreMatch && !stageMatch) {
+    return null;
+  }
+  return {
+    name,
+    returns,
+    score: scoreMatch ? Number(scoreMatch[1]) : undefined,
+    stage: stageMatch ? stageMatch[1] : undefined,
+  };
+}
+
+function SectorMomentumCard({ title, items, tone }: { title: string; items: string[]; tone: 'up' | 'down' }) {
+  return (
+    <section className={`market-pulse-review-list mp-sector-deck is-${tone}`}>
+      <header className="mp-review-list-head">
+        <div className="mp-review-head-left">
+          <span className={`mp-tone-dot is-${tone}`} aria-hidden="true" />
+          <h4>{title}</h4>
+        </div>
+        <span className="mp-review-count">{items.length}</span>
+      </header>
+      {items.length ? (
+        <ul className="mp-sector-rows">
+          {items.map((item, idx) => {
+            const parsed = parseSectorItem(item);
+            if (!parsed) {
+              return <li key={item} className="mp-sector-fallback">{item}</li>;
+            }
+            return (
+              <li key={item} className="mp-sector-row">
+                <div className="mp-sector-main">
+                  <span className="mp-sector-rank">{String(idx + 1).padStart(2, '0')}</span>
+                  <strong className="mp-sector-name">{parsed.name}</strong>
+                  {parsed.stage && <span className="mp-sector-stage">{parsed.stage}</span>}
+                </div>
+                <div className="mp-sector-metrics">
+                  {parsed.returns.map(r => (
+                    <span key={r.label} className="mp-ret-pill" data-sign={r.sign}>
+                      <small>{r.label}</small><b>{r.value}</b>
+                    </span>
+                  ))}
+                  {parsed.score != null && (
+                    <span className="mp-score-pill" title={`轮动分 ${parsed.score}`}>
+                      <small>轮动</small>
+                      <b>{parsed.score}</b>
+                      <i aria-hidden="true"><em style={{ width: `${Math.max(0, Math.min(100, parsed.score))}%` }} /></i>
+                    </span>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : <p className="mp-empty-inline">当前没有新增变化。</p>}
+    </section>
+  );
+}
+
+function ReviewList({ title, items, tone }: { title: string; items?: string[]; tone?: 'catalyst' | 'risk' | 'watch' }) {
+  const prefix = tone === 'risk' ? 'R' : tone === 'watch' ? 'W' : 'C';
   return (
     <section className={`market-pulse-review-list ${tone ? `is-${tone}` : ''}`}>
       <header className="mp-review-list-head">
-        <h4>{title}</h4>
+        <div className="mp-review-head-left">
+          <span className={`mp-tone-dot is-${tone ?? 'catalyst'}`} aria-hidden="true" />
+          <h4>{title}</h4>
+        </div>
         <span className="mp-review-count">{items?.length ?? 0}</span>
       </header>
-      {items?.length ? <ul>{items.map(item => <li key={item}>{item}</li>)}</ul> : <p>当前没有新增变化。</p>}
+      {items?.length ? (
+        <ul className="mp-brief-list">
+          {items.map((item, idx) => (
+            <li key={item}>
+              <span className="mp-brief-idx" aria-hidden="true">{prefix}{idx + 1}</span>
+              <span className="mp-brief-text">{item}</span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="mp-empty-inline">当前没有新增变化。</p>}
     </section>
   );
 }
@@ -140,23 +242,39 @@ function DailyReviewPanel({ review, breadth }: { review?: DailyMarketReview; bre
   if (!review) {
     return <section className="market-pulse-review-empty"><strong>今日复盘尚未生成</strong><p>刷新今日判断后，将按冻结行情事实生成复盘结论。</p></section>;
   }
+  const leading = marketLevelItems(review.leadingSectors);
+  const weakening = marketLevelItems(review.weakeningSectors);
+  const catalysts = marketLevelItems(review.confirmedEvents);
   return (
     <section className="market-pulse-review" aria-label="今日收盘复盘">
-      <header>
+      <header className="mp-review-masthead">
         <div><span>DAILY CLOSE REVIEW</span><h3>{review.headline ?? '今日结论待生成'}</h3></div>
         <small>{review.qualityStatus ?? 'PARTIAL'} · 规则复盘 · {review.businessDate ?? '—'}</small>
       </header>
-      <div className="mp-review-top-grid">
-        <div className="market-pulse-review-overview">
-          <article><span>市场内部</span><p>{review.breadthConclusion ?? '市场宽度暂不可用。'}</p></article>
+
+      <div className="market-pulse-review-overview">
+        <article>
+          <span>市场内部</span>
+          <p>{review.breadthConclusion ?? '市场宽度暂不可用。'}</p>
+        </article>
+      </div>
+
+      <MarketChangeSummary breadth={breadth} />
+
+      <div className={`market-pulse-review-columns ${catalysts.length ? 'has-catalysts' : 'is-two-col'}`}>
+        <SectorMomentumCard title="正在增强" items={leading} tone="up" />
+        <SectorMomentumCard title="正在降温" items={weakening} tone="down" />
+        {catalysts.length > 0 && <ReviewList title="行业催化" items={catalysts} tone="catalyst" />}
+      </div>
+
+      {!catalysts.length && (
+        <div className="mp-catalyst-quiet">
+          <span className="mp-tone-dot is-catalyst" aria-hidden="true" />
+          <strong>行业催化</strong>
+          <span>当前没有新增确认事件</span>
         </div>
-        <MarketChangeSummary breadth={breadth} />
-      </div>
-      <div className="market-pulse-review-columns">
-        <ReviewList title="正在增强" items={marketLevelItems(review.leadingSectors)} tone="up" />
-        <ReviewList title="正在降温" items={marketLevelItems(review.weakeningSectors)} tone="down" />
-        <ReviewList title="行业催化" items={marketLevelItems(review.confirmedEvents)} tone="catalyst" />
-      </div>
+      )}
+
       <div className="market-pulse-review-actions">
         <ReviewList title="当前风险" items={marketLevelItems(review.riskSignals)} tone="risk" />
         <ReviewList title="明日观察" items={marketLevelItems(review.nextSessionWatchlist)} tone="watch" />
@@ -170,10 +288,36 @@ function MarketChangeSummary({ breadth }: { breadth?: MarketBreadth }) {
   if (!summary) {
     return null;
   }
+  const changes = summary.changes ?? [];
   return (
     <section className="market-pulse-change-summary" aria-label="今日结构变化">
-      <header><div><span>DAY-OVER-DAY</span><h4>今日结构变化</h4></div><strong>{summary.headline ?? '结构变化待判断'}</strong><small>对比 {summary.previousBusinessDate ?? '上一交易日'}</small></header>
-      <ul>{summary.changes?.map(item => <li key={item}>{item}</li>)}</ul>
+      <header className="mp-delta-head">
+        <div className="mp-delta-title">
+          <span>DAY-OVER-DAY</span>
+          <h4>今日结构变化</h4>
+        </div>
+        <strong className="mp-delta-headline">{summary.headline ?? '结构变化待判断'}</strong>
+        <small className="mp-delta-date">对比 {summary.previousBusinessDate ?? '上一交易日'}</small>
+      </header>
+      <ul className="mp-delta-grid">
+        {changes.map(item => {
+          const parsed = parseChangeItem(item);
+          if (!parsed) {
+            return <li key={item} className="mp-delta-card is-neutral"><span>{item}</span></li>;
+          }
+          return (
+            <li key={item} className={`mp-delta-card is-${parsed.tone}`}>
+              <div className="mp-delta-card-top">
+                <span className="mp-delta-metric">{parsed.metric}</span>
+                <em className={`mp-delta-verb is-${parsed.tone}`}>
+                  {parsed.tone === 'up' ? '↑' : '↓'} {parsed.verb}
+                </em>
+              </div>
+              <strong className="mp-delta-val">{parsed.value}</strong>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

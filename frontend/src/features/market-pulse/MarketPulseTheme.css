@@ -1454,11 +1454,11 @@
   background: var(--hud-down);
 }
 
-/* Structured 3-Tier Daily Close Review Panel */
+/* Structured Daily Close Review — Scannable Telemetry Board */
 .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review {
   display: grid;
-  gap: 14px;
-  padding: 18px 20px;
+  gap: 16px;
+  padding: 20px 22px;
   border: 1px solid var(--hud-line);
   border-radius: var(--hud-radius);
   background: var(--hud-panel);
@@ -1467,19 +1467,26 @@
   box-shadow: var(--hud-shadow);
 }
 
+/* Kill ALL legacy overlapping ::before bullet dots from styles.css */
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review li::before,
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-change-summary li::before {
+  content: none !important;
+  display: none !important;
+}
+
 .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review > header {
   padding: 0 0 14px;
   border-bottom: 1px solid var(--hud-line-soft);
 }
 
 .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review > header h3 {
-  font-size: 20px;
+  font-size: 21px;
   font-weight: 700;
   color: var(--hud-ink);
 }
 
 .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review > header small {
-  padding: 4px 10px;
+  padding: 4px 11px;
   border: 1px solid var(--hud-line-soft);
   border-radius: 999px;
   background: var(--hud-inset);
@@ -1487,82 +1494,182 @@
   color: var(--hud-muted);
 }
 
-.mp-review-top-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
-  gap: 12px;
-  align-items: stretch;
-}
-
-@media (max-width: 960px) {
-  .mp-review-top-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
+/* Compact 1-row Breadth Highlight Ribbon (no giant empty box) */
 .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-overview {
-  display: flex;
+  display: block;
 }
 
 .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-overview article {
-  flex: 1;
-  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 11px 16px;
   border: 1px solid var(--hud-line-soft);
   border-left: 3px solid var(--hud-cyan);
   border-radius: 8px;
-  background: var(--hud-inset);
+  background: linear-gradient(95deg, rgba(94, 231, 255, 0.08), var(--hud-inset) 42%);
 }
 
 .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-overview span {
-  display: block;
-  margin-bottom: 6px;
-  font: 700 10.5px/1.2 var(--hud-mono);
-  letter-spacing: 0.1em;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(94, 231, 255, 0.14);
+  font: 700 11px/1.2 var(--hud-mono);
+  letter-spacing: 0.06em;
   color: var(--hud-cyan);
 }
 
 .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-overview p {
-  font-size: 13.5px;
-  line-height: 1.75;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 560;
+  line-height: 1.5;
   color: var(--hud-ink);
 }
 
+/* Day-Over-Day Structured Delta Bento Grid */
 .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-change-summary {
-  padding: 14px 16px;
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
   border: 1px solid var(--hud-line-soft);
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--hud-inset);
 }
 
-.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-change-summary ul {
+.mp-delta-head {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 7px;
-  margin: 10px 0 0;
+  gap: 10px 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hud-line-soft);
+}
+
+.mp-delta-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mp-delta-title span {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(94, 231, 255, 0.12);
+  color: var(--hud-cyan);
+  font: 700 10px/1.2 var(--hud-mono);
+  letter-spacing: 0.1em;
+}
+
+.mp-delta-title h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 680;
+  color: var(--hud-ink);
+}
+
+.mp-delta-headline {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--hud-cyan);
+}
+
+.mp-delta-date {
+  margin-left: auto;
+  font: 500 11px/1.2 var(--hud-mono);
+  color: var(--hud-muted);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-change-summary ul.mp-delta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 10px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-change-summary li {
-  padding: 4px 10px;
-  border: 1px solid var(--hud-line);
-  border-radius: 6px;
-  background: rgba(94, 231, 255, 0.06);
-  color: var(--hud-ink-soft);
-  font-size: 12px;
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-change-summary li.mp-delta-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 13px;
+  border: 1px solid var(--hud-line-soft);
+  border-top: 2px solid var(--hud-line);
+  border-radius: 7px;
+  background: rgba(15, 27, 44, 0.68);
 }
 
-/* Tier 2 & Tier 3 Signal Cards */
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-change-summary li.mp-delta-card.is-up {
+  border-top-color: var(--hud-up);
+  background: linear-gradient(180deg, rgba(255, 122, 122, 0.08), rgba(15, 27, 44, 0.68) 60%);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-change-summary li.mp-delta-card.is-down {
+  border-top-color: var(--hud-down);
+  background: linear-gradient(180deg, rgba(52, 217, 160, 0.08), rgba(15, 27, 44, 0.68) 60%);
+}
+
+.mp-delta-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mp-delta-metric {
+  font-size: 11.5px;
+  color: var(--hud-muted);
+  font-weight: 560;
+}
+
+.mp-delta-verb {
+  font-style: normal;
+  font: 700 10.5px/1.2 var(--hud-mono);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.mp-delta-verb.is-up {
+  color: var(--hud-up);
+  background: rgba(255, 122, 122, 0.14);
+}
+
+.mp-delta-verb.is-down {
+  color: var(--hud-down);
+  background: rgba(52, 217, 160, 0.14);
+}
+
+.mp-delta-val {
+  font: 700 16px/1.2 var(--hud-mono);
+  color: var(--hud-ink);
+}
+
+.mp-delta-card.is-up .mp-delta-val {
+  color: var(--hud-up);
+}
+
+.mp-delta-card.is-down .mp-delta-val {
+  color: var(--hud-down);
+}
+
+/* Sector Momentum Ranking Cards */
 .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-columns {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-columns.is-two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
   background: transparent;
   border: 0;
   padding: 0;
@@ -1570,6 +1677,7 @@
 
 @media (max-width: 960px) {
   .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-columns,
+  .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-columns.is-two-col,
   .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-actions {
     grid-template-columns: 1fr;
   }
@@ -1578,11 +1686,11 @@
 .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
+  gap: 12px;
+  padding: 16px 18px;
   border: 1px solid var(--hud-line-soft);
   border-top: 2px solid var(--hud-cyan);
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--hud-inset);
 }
 
@@ -1613,41 +1721,240 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 8px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--hud-line-soft);
 }
 
+.mp-review-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mp-tone-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hud-cyan);
+  box-shadow: 0 0 8px var(--hud-cyan);
+}
+
+.mp-tone-dot.is-up { background: var(--hud-up); box-shadow: 0 0 8px var(--hud-up); }
+.mp-tone-dot.is-down { background: var(--hud-down); box-shadow: 0 0 8px var(--hud-down); }
+.mp-tone-dot.is-risk { background: var(--hud-warn); box-shadow: 0 0 8px var(--hud-warn); }
+.mp-tone-dot.is-watch { background: var(--hud-down); box-shadow: 0 0 8px var(--hud-down); }
+
 .mp-review-list-head h4 {
   margin: 0;
-  font-size: 13.5px;
-  font-weight: 680;
+  font-size: 14px;
+  font-weight: 700;
   color: var(--hud-ink);
 }
 
 .mp-review-count {
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
   background: rgba(190, 218, 245, 0.09);
   color: var(--hud-cyan);
   font: 700 11px/1.2 var(--hud-mono);
 }
 
-.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list ul {
+/* Structured Sector Rows */
+.mp-sector-rows {
   display: grid;
-  gap: 7px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list li {
-  padding: 8px 10px;
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list li.mp-sector-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
   border: 1px solid var(--hud-line-soft);
-  border-radius: 6px;
-  background: rgba(14, 25, 41, 0.56);
-  color: var(--hud-ink-soft);
+  border-radius: 7px;
+  background: rgba(16, 29, 48, 0.62);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list li.mp-sector-row:hover {
+  border-color: var(--hud-line-strong);
+  background: rgba(20, 36, 58, 0.78);
+}
+
+.mp-sector-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.mp-sector-rank {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(190, 218, 245, 0.08);
+  color: var(--hud-muted);
+  font: 700 10.5px/1.2 var(--hud-mono);
+}
+
+.mp-sector-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--hud-ink);
+}
+
+.mp-sector-stage {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-line);
+  background: rgba(94, 231, 255, 0.08);
+  color: var(--hud-cyan);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.mp-sector-metrics {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.mp-ret-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: rgba(10, 19, 32, 0.72);
+  font-family: var(--hud-mono);
+}
+
+.mp-ret-pill small {
+  font-size: 10.5px;
+  color: var(--hud-muted);
+}
+
+.mp-ret-pill b {
   font-size: 12.5px;
-  line-height: 1.65;
+  font-weight: 700;
+}
+
+.mp-ret-pill[data-sign="1"] {
+  background: rgba(255, 122, 122, 0.12);
+}
+
+.mp-ret-pill[data-sign="-1"] {
+  background: rgba(52, 217, 160, 0.12);
+}
+
+.mp-score-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--hud-line-soft);
+  background: rgba(10, 19, 32, 0.72);
+  font-family: var(--hud-mono);
+}
+
+.mp-score-pill small {
+  font-size: 10.5px;
+  color: var(--hud-muted);
+}
+
+.mp-score-pill b {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--hud-cyan);
+}
+
+.mp-score-pill i {
+  display: block;
+  width: 34px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(190, 218, 245, 0.14);
+  overflow: hidden;
+}
+
+.mp-score-pill em {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--hud-blue), var(--hud-cyan));
+}
+
+/* Compact Quiet Catalyst Strip when empty */
+.mp-catalyst-quiet {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border: 1px dashed var(--hud-line);
+  border-radius: 7px;
+  background: rgba(9, 17, 29, 0.40);
+  font-size: 12px;
+  color: var(--hud-muted);
+}
+
+.mp-catalyst-quiet strong {
+  color: var(--hud-ink-soft);
+  font-weight: 640;
+}
+
+/* Risk & Next-Session Watchlist Cards */
+.mp-brief-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list ul.mp-brief-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 7px;
+  background: rgba(14, 25, 41, 0.62);
+  color: var(--hud-ink);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.mp-brief-idx {
+  flex-shrink: 0;
+  margin-top: 1px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(94, 231, 255, 0.12);
+  color: var(--hud-cyan);
+  font: 700 10.5px/1.2 var(--hud-mono);
+}
+
+.is-risk .mp-brief-idx {
+  background: rgba(247, 193, 94, 0.16);
+  color: var(--hud-warn);
+}
+
+.is-watch .mp-brief-idx {
+  background: rgba(52, 217, 160, 0.16);
+  color: var(--hud-down);
+}
+
+.mp-empty-inline {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--hud-muted);
 }
 
 /* Personal Market Feed & Opportunity Radar */
