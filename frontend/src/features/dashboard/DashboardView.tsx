@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { DashboardIndexBoard } from './DashboardIndexBoard';
+import { DashboardIntelligenceDeck } from './DashboardIntelligenceDeck';
 import { useMarketIndices } from '../watchlist/useMarketIndices';
 import { FlowField } from '../../shared/visuals/fluid/FlowField';
 import {
@@ -100,6 +101,8 @@ function DashboardContent({
           ))}
         </FlowField>
       </section>
+
+      <DashboardIntelligenceDeck refreshRevision={marketRefreshRevision} onChangeView={onChangeView} />
     </section>
   );
 }
