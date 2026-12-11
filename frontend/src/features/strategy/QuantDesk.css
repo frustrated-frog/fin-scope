@@ -23,8 +23,8 @@
   --qd-line: #324456;
   --qd-soft-line: #293a4a;
   --qd-ink: #e6edf4;
-  --qd-up: #f2a39a;
-  --qd-down: #73d0b2;
+  --qd-up: var(--color-up, #f3827e);
+  --qd-down: var(--color-down, #3fd0a3);
   color: var(--qd-ink);
   font-variant-numeric: tabular-nums;
   min-width: 0;
@@ -117,3 +117,18 @@
   .qd-heading > div { gap: 8px; }
 }
 .qd-focus input.return-cursor { border: 0; box-shadow: none; background: transparent; padding-inline: 0; }
+[data-theme="light"] .quant-desk {
+  --qd-ice: #0b8399;
+  --qd-muted: #52687a;
+  --qd-line: #cfdbe5;
+  --qd-soft-line: #e1eaf1;
+  --qd-ink: #162634;
+}
+[data-theme="light"] .qd-panel {
+  background: #ffffff;
+}
+[data-theme="light"] .qd-panel-head,
+[data-theme="light"] .qd-selectors select {
+  background: #f3f7fa;
+  color: var(--qd-ink);
+}

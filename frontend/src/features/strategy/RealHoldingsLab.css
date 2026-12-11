@@ -356,3 +356,67 @@
   .holdings-lab-tabs button { transition: none; }
   .holding-analysis-loading i { animation: none; }
 }
+
+[data-theme="light"] .holdings-lab,
+[data-theme="light"] .holding-analysis-drawer,
+[data-theme="light"] .holding-transaction-form {
+  --holding-ink: #162634;
+  --holding-muted: #52687a;
+  --holding-line: #cfdbe5;
+  --holding-panel: rgba(255, 255, 255, 0.94);
+  --holding-green: #14855e;
+  --holding-cyan: #0b8399;
+  --holding-red: #c83e3b;
+  color: var(--holding-ink);
+}
+[data-theme="light"] .holdings-lab-hero,
+[data-theme="light"] .holdings-metric,
+[data-theme="light"] .holdings-panel,
+[data-theme="light"] .holdings-lab-tabs,
+[data-theme="light"] .holding-analysis-drawer,
+[data-theme="light"] .holding-analysis-header,
+[data-theme="light"] .holding-path-card,
+[data-theme="light"] .holding-analysis-summary,
+[data-theme="light"] .holding-forecast-card,
+[data-theme="light"] .holding-analysis-notes,
+[data-theme="light"] .holding-transaction-form {
+  background: var(--holding-panel);
+  border-color: var(--holding-line);
+  color: var(--holding-ink);
+}
+[data-theme="light"] .holding-position-facts,
+[data-theme="light"] .shadow-numbers,
+[data-theme="light"] .holding-transaction-form input,
+[data-theme="light"] .holding-transaction-form select,
+[data-theme="light"] .holding-transaction-form textarea {
+  background: #f3f7fa;
+  border-color: var(--holding-line);
+  color: var(--holding-ink);
+}
+[data-theme="light"] .holdings-table-wrap td,
+[data-theme="light"] .shadow-explanation,
+[data-theme="light"] .holdings-lab-empty h4 {
+  color: var(--holding-ink);
+}
+[data-theme="light"] :is(
+  .holdings-lab-hero span,
+  .holdings-metric small,
+  .holdings-table-wrap th,
+  .holdings-table-wrap td small,
+  .holding-analysis-header p,
+  .holding-path-caption,
+  .holding-position-facts small,
+  .holding-position-facts span,
+  .holding-risk-grid small,
+  .holding-risk-grid span,
+  .holding-forecast-grid small,
+  .holding-forecast-card footer,
+  .diagnosis-card dt,
+  .diagnosis-decision p,
+  .shadow-numbers small,
+  .shadow-decision > footer,
+  .validation-list span,
+  .validation-list small
+) {
+  color: var(--holding-muted);
+}

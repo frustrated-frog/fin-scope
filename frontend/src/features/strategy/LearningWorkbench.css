@@ -58,6 +58,37 @@
 .learn-journal header:first-child button {background: #22514f; color: #b7f7e9; border-color: #699e9477}
 .learn-journal form {display: grid; gap: 9px; margin-top: 12px}
 .learn-journal textarea {resize: vertical; min-height: 68px}
+
+[data-theme="light"] .learn-workbench {
+  --learn-line: #cfdbe5;
+  --learn-accent: #0b8399;
+  color: #162634;
+  border-color: var(--learn-line);
+  background: linear-gradient(160deg, #ffffff 0%, #f5f9fc 100%);
+}
+[data-theme="light"] .learn-workbench :is(.learn-top h4, .learn-observe > header h4, h5, .learn-metrics dd, tbody th button) {
+  color: #162634;
+}
+[data-theme="light"] .learn-workbench :is(label, thead th, .learn-periods button) {
+  color: #52687a;
+}
+[data-theme="light"] .learn-workbench :is(select, input, textarea) {
+  color-scheme: light;
+  color: #162634;
+  background: #ffffff;
+  border-color: #c2d2df;
+}
+[data-theme="light"] .learn-periods,
+[data-theme="light"] .learn-metrics > div,
+[data-theme="light"] .learn-journal {
+  background: #f3f7fa;
+  border-color: var(--learn-line);
+}
+[data-theme="light"] .learn-periods button[aria-pressed=true] {
+  color: var(--learn-accent);
+  background: rgba(11, 131, 153, 0.12);
+  box-shadow: inset 0 -2px 0 var(--learn-accent);
+}
 .learn-workbench [role=alert] {color:#ffb7ac}
 .learn-workbench [role=status] {color:#a7d4dc}
 .learn-record {margin-top: 8px; padding: 10px 0; border-top: 1px solid var(--learn-line)}

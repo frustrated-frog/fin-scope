@@ -842,3 +842,49 @@
   .ic-chain-list button.is-active { border-color: var(--ic-cyan); }
   .ic-search, .ic-focus-button, .ic-refresh-button { border-color: #75939e; }
 }
+
+[data-theme="light"] .ic-workbench {
+  --ic-ink: #132230;
+  --ic-muted: #556b7d;
+  --ic-panel: #f4f8fb;
+  --ic-panel-soft: #ffffff;
+  --ic-line: #cfdce5;
+  --ic-cyan: #0b8399;
+  --ic-cyan-soft: #96cdd7;
+  --ic-gold: #a56d14;
+  --ic-violet: #6558b8;
+  --ic-amber: #b35c20;
+  --ic-jade: #15805d;
+  --ic-blue: #2368b0;
+  color: var(--ic-ink);
+  background: #edf3f7;
+  border-top-color: var(--ic-line);
+}
+[data-theme="light"] .ic-workbench .ic-library,
+[data-theme="light"] .ic-workbench .ic-inspector,
+[data-theme="light"] .ic-workbench .ic-layer-bar {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: var(--ic-line);
+  color: var(--ic-ink);
+}
+[data-theme="light"] .ic-workbench .ic-create,
+[data-theme="light"] .ic-workbench .ic-chain-list button,
+[data-theme="light"] .ic-workbench .ic-search,
+[data-theme="light"] .ic-workbench .ic-focus-button,
+[data-theme="light"] .ic-workbench .ic-refresh-button,
+[data-theme="light"] .ic-workbench .ic-structure-meter,
+[data-theme="light"] .ic-workbench .ic-mobile-reader button {
+  background: #ffffff;
+  border-color: var(--ic-line);
+  color: var(--ic-ink);
+}
+[data-theme="light"] .ic-workbench .ic-chain-list button.is-active {
+  background: rgba(11, 131, 153, 0.1);
+  border-color: var(--ic-cyan);
+}
+[data-theme="light"] .ic-workbench .ic-canvas-shell {
+  background-color: #f3f7fa;
+}
+[data-theme="light"] .ic-workbench :is(.ic-chain-copy small, .ic-chain-meta > small, .ic-structure-copy p, .ic-view-switch button, .ic-mobile-reader .ic-node-highlight dd) {
+  color: var(--ic-muted);
+}

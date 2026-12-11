@@ -96,19 +96,7 @@
   }
 }
 
-/* These legacy quant panels used fixed pale text even in the light theme. */
-.app-shell[data-theme="light"] main.workspace .holdings-lab :is(
-  .holdings-lab-hero, .holdings-panel, .holdings-metric, .holdings-boundary
-) {
-  --holding-ink: #24364a;
-  --holding-muted: #50657a;
-  --holding-green: #16794f;
-  --holding-cyan: #19788a;
-  --holding-red: #b63d56;
-  --holding-panel: rgba(240, 245, 252, 0.55);
-  color: var(--holding-ink);
-}
-
+/* Legacy quant forecast text readability in light theme. */
 .app-shell[data-theme="light"] main.workspace .next-session-forecast {
   color: var(--ink);
 }
