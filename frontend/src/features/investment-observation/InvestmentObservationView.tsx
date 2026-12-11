@@ -94,8 +94,9 @@ export function InvestmentObservationView({
             </svg>
           </span>
           <div>
+            <span className="reaction-browser-kicker">EVENT STUDY // 投资观察室</span>
             <h3>投资观察</h3>
-            <p>按股票查看事件与市场反应。</p>
+            <p>按股票追踪业绩、重大合同与回购事件的五日市场反应路径。</p>
           </div>
         </div>
         <div className="reaction-browser-tools">
@@ -140,7 +141,12 @@ export function InvestmentObservationView({
       )}
       <div className="reaction-browser-navigation">
         <nav className="reaction-browser-tabs" aria-label="投资观察视图">
-          {isStockDirectory && <span className="reaction-stock-list-label">股票列表</span>}
+          {isStockDirectory && (
+            <span className="reaction-stock-list-label">
+              股票列表
+              {stockData && <b className="reaction-browser-count">{stockData.total.toLocaleString('zh-CN')}</b>}
+            </span>
+          )}
           {!isStockDirectory && !stock && (
             <button type="button" onClick={returnToStocks}>← 股票列表</button>
           )}
