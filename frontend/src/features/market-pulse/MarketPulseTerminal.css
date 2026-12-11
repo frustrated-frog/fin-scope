@@ -303,10 +303,11 @@
    ============================================================================ */
 
 .mp-intel-rail {
-  display: grid;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px 16px;
+  justify-content: space-between;
+  gap: 8px 14px;
   padding: 7px 12px;
   border: 1px solid var(--mp-line);
   border-top: 2px solid var(--mp-amber);
@@ -316,8 +317,10 @@
 
 .mp-intel-brand {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   min-width: 0;
 }
 
@@ -423,15 +426,16 @@
 
 /* Inline 4-dimension terminal ticker inside masthead */
 .mp-intel-ticker {
-  display: flex;
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
   gap: 1px;
-  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   border: 1px solid var(--mp-line);
   border-radius: var(--mp-radius-sm);
   background: var(--mp-line);
-  justify-self: start;
 }
 
 .mp-intel-ticker > span {
@@ -456,13 +460,15 @@
 /* Function-Key Navigation Strip */
 .market-pulse-tabs {
   display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
+  max-width: 100%;
   padding: 2px;
   border: 1px solid var(--mp-line);
   border-radius: var(--mp-radius-sm);
   background: var(--mp-inset);
-  justify-self: end;
 }
 
 .market-pulse-tabs button {
@@ -6291,13 +6297,6 @@
   }
   .market-pulse-controls {
     grid-column: 1 / -1;
-  }
-  .mp-intel-rail {
-    grid-template-columns: 1fr;
-  }
-  .market-pulse-tabs {
-    justify-self: start;
-    flex-wrap: wrap;
   }
   .mdr-hero-grid,
   .mpa-map-body,
