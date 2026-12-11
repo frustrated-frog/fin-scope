@@ -50,11 +50,11 @@ export function DailyResearchPanel({ businessDate, sectors, refreshKey, onOpenSt
   }, [businessDate, refreshKey, attempt]);
   const current = research?.businessDate === businessDate ? research : undefined;
   return <div className="mp-daily-research">
-    {current && <CohortResearchPanel research={current} onOpenStock={onOpenStock} />}
+    {children}
     <div className="mp-research-status" aria-live="polite"><span>{loading ? '正在读取本地日频样本…' : error || `样本日期 ${businessDate} · ${current?.sampleCount ?? 0} 只本地股票`}</span>
       <button type="button" disabled={loading} onClick={() => setAttempt(attempt + 1)}>重试样本加载</button>
     </div>
-    {children}
+    {current && <CohortResearchPanel research={current} onOpenStock={onOpenStock} />}
     <details className="mpr-research-tools">
       <summary><span className="mpr-tools-icon" aria-hidden="true">⌘</span><span><strong>研究工具</strong><small>行业机会筛选 · 主线与题材地图</small></span><span className="mpr-tools-action"><span className="mpr-tools-expand">展开工作台</span><span className="mpr-tools-collapse">收起工作台</span><i aria-hidden="true">⌄</i></span></summary>
       <div className="mpr-tools-content">

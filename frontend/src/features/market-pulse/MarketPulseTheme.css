@@ -1275,70 +1275,487 @@
 }
 
 /* ============================================================================
-   6. Channel 03: 今日雷达 (RadarOverview, DailyReview & PersonalMarket)
+   6. Channel 03: 今日雷达 (Full Structural & Visual Redesign)
+   Overrides legacy RadarWorkspace.css with crisp midnight-sapphire glass.
    ============================================================================ */
 
-.mp-hud-station .mpr-overview {
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mp-daily-research {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-overview {
+  padding: 0;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  background: var(--hud-hero);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+  box-shadow: var(--hud-shadow);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-overview-toolbar {
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--hud-line-soft);
+  background: linear-gradient(95deg, rgba(94, 231, 255, 0.07), transparent 55%);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-wordmark h2 {
+  font-size: 17px;
+  font-weight: 700;
+  margin: 2px 0 0;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-refresh {
+  min-height: 32px;
+  padding: 5px 14px;
+  border: 1px solid rgba(94, 231, 255, 0.48);
+  border-radius: 6px;
+  background: linear-gradient(135deg, rgba(45, 116, 224, 0.88), rgba(20, 168, 206, 0.84));
+  color: #f4fbff;
+  font-size: 12px;
+  font-weight: 650;
+  box-shadow: 0 4px 14px rgba(79, 139, 255, 0.28);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-refresh:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-overview-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(280px, 0.85fr);
+  gap: 24px;
+  align-items: center;
   padding: 18px 20px;
+}
+
+@media (max-width: 1020px) {
+  .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-overview-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-thesis h3 {
+  font-size: clamp(25px, 2.3vw, 34px);
+  font-weight: 700;
+  margin: 8px 0 8px;
+  letter-spacing: -0.02em;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-thesis > p {
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--hud-ink-soft);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-dimensions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-dimensions > div {
+  padding: 10px 12px;
+  border: 1px solid var(--hud-line-soft);
+  border-top: 2px solid rgba(94, 231, 255, 0.42);
+  border-radius: 7px;
+  background: var(--hud-inset);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-dimensions strong {
+  font-size: 15px;
+  font-weight: 680;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-confidence {
+  max-width: none;
+  padding: 9px 13px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 7px;
+  background: var(--hud-inset);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-confidence > div {
+  height: 5px;
+  background: rgba(190, 218, 245, 0.14);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-confidence > div i {
+  background: linear-gradient(90deg, var(--hud-blue), var(--hud-cyan));
+  box-shadow: 0 0 10px rgba(94, 231, 255, 0.55);
+}
+
+/* Framed Radar Scope Pod */
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-participation {
+  margin: 0;
+  padding: 14px 12px 10px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 10px;
+  background:
+    radial-gradient(circle at 50% 46%, rgba(94, 231, 255, 0.10), transparent 62%),
+    var(--hud-inset);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-participation svg {
+  height: 224px;
 }
 
 .mp-hud-station .mpr-participation svg .mpr-shape {
   stroke: var(--hud-cyan);
   stroke-width: 1.8;
-  filter: drop-shadow(0 0 8px rgba(56, 217, 245, 0.45));
+  filter: drop-shadow(0 0 8px rgba(94, 231, 255, 0.45));
 }
 
 .mp-hud-station .mpr-participation svg .mpr-point {
   fill: var(--hud-cyan);
   stroke: #07121c;
   stroke-width: 1.6;
-  filter: drop-shadow(0 0 5px rgba(56, 217, 245, 0.7));
+  filter: drop-shadow(0 0 5px rgba(94, 231, 255, 0.7));
 }
 
-.mp-hud-station .mpr-dimensions > div {
-  padding: 9px 12px;
-  border: 1px solid var(--hud-line-soft);
-  border-top: 2px solid rgba(56, 217, 245, 0.42);
-  border-radius: 4px;
-  background: var(--hud-inset);
-}
-
-.mp-hud-station .mpr-confidence > div i {
-  background: linear-gradient(90deg, var(--hud-blue), var(--hud-cyan));
-  box-shadow: 0 0 10px rgba(56, 217, 245, 0.55);
-}
-
-.mp-hud-station .mpr-overview-bottom {
-  margin-top: 14px;
-  padding-top: 12px;
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-overview-bottom {
+  padding: 14px 20px;
   border-top: 1px solid var(--hud-line-soft);
+  background: rgba(9, 17, 29, 0.45);
+  gap: 16px;
 }
 
-.mp-hud-station .mpr-key-metrics > div {
-  padding: 8px 12px;
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-key-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  flex: 1;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-key-metrics > div {
+  padding: 10px 14px;
   border: 1px solid var(--hud-line-soft);
-  border-radius: 4px;
+  border-radius: 8px;
   background: var(--hud-inset);
 }
 
-/* Daily Review Columns & Action Cards */
-.mp-hud-station .market-pulse-review-columns > .market-pulse-review-list,
-.mp-hud-station .market-pulse-review-actions > .market-pulse-review-list {
+.mpr-mini-tug {
+  display: flex;
+  height: 4px;
+  margin-top: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  gap: 2px;
+}
+
+.mpr-mini-tug .is-up {
+  background: var(--hud-up);
+}
+
+.mpr-mini-tug .is-down {
+  background: var(--hud-down);
+}
+
+/* Structured 3-Tier Daily Close Review Panel */
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review {
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  background: var(--hud-panel);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+  box-shadow: var(--hud-shadow);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review > header {
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--hud-line-soft);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review > header h3 {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--hud-ink);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review > header small {
+  padding: 4px 10px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 999px;
+  background: var(--hud-inset);
+  font: 600 11px/1.2 var(--hud-mono);
+  color: var(--hud-muted);
+}
+
+.mp-review-top-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+@media (max-width: 960px) {
+  .mp-review-top-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-overview {
+  display: flex;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-overview article {
+  flex: 1;
   padding: 14px 16px;
   border: 1px solid var(--hud-line-soft);
-  border-top: 2px solid rgba(56, 217, 245, 0.45);
-  border-radius: 4px;
+  border-left: 3px solid var(--hud-cyan);
+  border-radius: 8px;
   background: var(--hud-inset);
 }
 
-.mp-hud-station .market-pulse-review-list.is-risk {
-  border-top-color: var(--hud-up);
-  background: linear-gradient(180deg, rgba(255, 115, 115, 0.08), rgba(6, 13, 21, 0.74));
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-overview span {
+  display: block;
+  margin-bottom: 6px;
+  font: 700 10.5px/1.2 var(--hud-mono);
+  letter-spacing: 0.1em;
+  color: var(--hud-cyan);
 }
 
-.mp-hud-station .market-pulse-review-list.is-watch {
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-overview p {
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--hud-ink);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-change-summary {
+  padding: 14px 16px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 8px;
+  background: var(--hud-inset);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-change-summary ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-change-summary li {
+  padding: 4px 10px;
+  border: 1px solid var(--hud-line);
+  border-radius: 6px;
+  background: rgba(94, 231, 255, 0.06);
+  color: var(--hud-ink-soft);
+  font-size: 12px;
+}
+
+/* Tier 2 & Tier 3 Signal Cards */
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+@media (max-width: 960px) {
+  .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-columns,
+  .app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--hud-line-soft);
+  border-top: 2px solid var(--hud-cyan);
+  border-radius: 8px;
+  background: var(--hud-inset);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list.is-up {
+  border-top-color: var(--hud-up);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list.is-down {
   border-top-color: var(--hud-down);
-  background: linear-gradient(180deg, rgba(46, 230, 166, 0.08), rgba(6, 13, 21, 0.74));
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list.is-catalyst {
+  border-top-color: var(--hud-cyan);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list.is-risk {
+  border-top-color: var(--hud-warn);
+  background: linear-gradient(180deg, rgba(247, 193, 94, 0.08), rgba(9, 17, 29, 0.62));
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list.is-watch {
+  border-top-color: var(--hud-down);
+  background: linear-gradient(180deg, rgba(52, 217, 160, 0.08), rgba(9, 17, 29, 0.62));
+}
+
+.mp-review-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hud-line-soft);
+}
+
+.mp-review-list-head h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 680;
+  color: var(--hud-ink);
+}
+
+.mp-review-count {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(190, 218, 245, 0.09);
+  color: var(--hud-cyan);
+  font: 700 11px/1.2 var(--hud-mono);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list ul {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .market-pulse-review-list li {
+  padding: 8px 10px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 6px;
+  background: rgba(14, 25, 41, 0.56);
+  color: var(--hud-ink-soft);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+/* Personal Market Feed & Opportunity Radar */
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mp-personal {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(290px, 1fr);
+  gap: 16px;
+  margin: 0;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar :is(.mp-personal-main, .mp-personal-opportunities) {
+  padding: 18px 20px;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  background: var(--hud-panel);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+  box-shadow: var(--hud-shadow);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mp-personal-filters {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin: 12px 0 14px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 8px;
+  background: var(--hud-inset);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mp-personal-filters button {
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--hud-muted);
+  font-size: 12px;
+  font-weight: 580;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mp-personal-filters button[aria-pressed="true"] {
+  border-color: rgba(94, 231, 255, 0.38);
+  background: linear-gradient(135deg, rgba(79, 139, 255, 0.24), rgba(94, 231, 255, 0.14));
+  color: var(--hud-ink);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mp-personal-list {
+  display: grid;
+  gap: 10px;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mp-personal-list article {
+  padding: 14px 16px;
+  border: 1px solid var(--hud-line-soft);
+  border-left: 2px solid rgba(94, 231, 255, 0.45);
+  border-radius: 8px;
+  background: var(--hud-inset);
+  transition: border-color 0.15s ease;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mp-personal-list article::before {
+  display: none;
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mp-personal-list article:hover {
+  border-color: var(--hud-line-strong);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mp-personal-opportunities article {
+  padding: 13px 14px;
+  margin-top: 10px;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 8px;
+  background: var(--hud-inset);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mp-personal-discover {
+  margin-top: 14px;
+  padding: 9px 14px;
+  border: 1px solid rgba(94, 231, 255, 0.42);
+  border-radius: 8px;
+  background: linear-gradient(135deg, rgba(79, 139, 255, 0.24), rgba(94, 231, 255, 0.14));
+  color: var(--hud-ink);
+  font-weight: 640;
+}
+
+/* Sample status strip & Research Tools workbench */
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mp-research-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 14px;
+  margin: 0;
+  border: 1px solid var(--hud-line-soft);
+  border-radius: 8px;
+  background: var(--hud-inset);
+  font: 500 11.5px/1.3 var(--hud-mono);
+  color: var(--hud-muted);
+}
+
+.app-shell[data-theme] main.workspace .mp-hud-station.is-radar .mpr-research-tools {
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  background: var(--hud-panel);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+  box-shadow: var(--hud-shadow);
+  overflow: hidden;
 }
 
 /* ============================================================================

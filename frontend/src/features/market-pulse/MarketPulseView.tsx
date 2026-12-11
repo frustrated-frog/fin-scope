@@ -124,10 +124,13 @@ function signedInteger(value?: number) {
   return `${value > 0 ? '+' : ''}${Math.round(value).toLocaleString('zh-CN')}`;
 }
 
-function ReviewList({ title, items, tone }: { title: string; items?: string[]; tone?: 'risk' | 'watch' }) {
+function ReviewList({ title, items, tone }: { title: string; items?: string[]; tone?: 'up' | 'down' | 'catalyst' | 'risk' | 'watch' }) {
   return (
     <section className={`market-pulse-review-list ${tone ? `is-${tone}` : ''}`}>
-      <h4>{title}</h4>
+      <header className="mp-review-list-head">
+        <h4>{title}</h4>
+        <span className="mp-review-count">{items?.length ?? 0}</span>
+      </header>
       {items?.length ? <ul>{items.map(item => <li key={item}>{item}</li>)}</ul> : <p>当前没有新增变化。</p>}
     </section>
   );
@@ -143,14 +146,16 @@ function DailyReviewPanel({ review, breadth }: { review?: DailyMarketReview; bre
         <div><span>DAILY CLOSE REVIEW</span><h3>{review.headline ?? '今日结论待生成'}</h3></div>
         <small>{review.qualityStatus ?? 'PARTIAL'} · 规则复盘 · {review.businessDate ?? '—'}</small>
       </header>
-      <div className="market-pulse-review-overview">
-        <article><span>市场内部</span><p>{review.breadthConclusion ?? '市场宽度暂不可用。'}</p></article>
+      <div className="mp-review-top-grid">
+        <div className="market-pulse-review-overview">
+          <article><span>市场内部</span><p>{review.breadthConclusion ?? '市场宽度暂不可用。'}</p></article>
+        </div>
+        <MarketChangeSummary breadth={breadth} />
       </div>
-      <MarketChangeSummary breadth={breadth} />
       <div className="market-pulse-review-columns">
-        <ReviewList title="正在增强" items={marketLevelItems(review.leadingSectors)} />
-        <ReviewList title="正在降温" items={marketLevelItems(review.weakeningSectors)} />
-        <ReviewList title="行业催化" items={marketLevelItems(review.confirmedEvents)} />
+        <ReviewList title="正在增强" items={marketLevelItems(review.leadingSectors)} tone="up" />
+        <ReviewList title="正在降温" items={marketLevelItems(review.weakeningSectors)} tone="down" />
+        <ReviewList title="行业催化" items={marketLevelItems(review.confirmedEvents)} tone="catalyst" />
       </div>
       <div className="market-pulse-review-actions">
         <ReviewList title="当前风险" items={marketLevelItems(review.riskSignals)} tone="risk" />

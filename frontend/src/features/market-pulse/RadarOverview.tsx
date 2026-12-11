@@ -46,9 +46,13 @@ export function RadarOverview({ workspace, stage, dimensions, dates, refreshing,
   const confidence = workspace.regime?.confidenceScore;
   const breadth = workspace.breadth;
   const amount = breadth?.totalAmount;
+  const upCount = breadth?.advanceCount ?? 0;
+  const downCount = breadth?.declineCount ?? 0;
+  const directionalTotal = upCount + downCount;
+  const upShare = directionalTotal > 0 ? (upCount / directionalTotal) * 100 : 0;
   return <header className="mpr-overview">
     <div className="mpr-overview-toolbar">
-      <div className="mpr-wordmark"><span className="mpr-mark" aria-hidden="true"><i /><i /><i /></span><div><span>MARKET PULSE</span><h2>今日雷达</h2></div></div>
+      <div className="mpr-wordmark"><span className="mpr-mark" aria-hidden="true"><i /><i /><i /></span><div><span>CHANNEL 03 // DAILY RADAR</span><h2>今日雷达</h2></div></div>
       <div className="mpr-date-controls">
         <label><span>历史截面</span><select value={workspace.businessDate ?? ''} onChange={event => onLoad(event.target.value)}>
           {!dates.length && <option value={workspace.businessDate}>{workspace.businessDate}</option>}
@@ -70,7 +74,15 @@ export function RadarOverview({ workspace, stage, dimensions, dates, refreshing,
       <ParticipationRadar breadth={breadth} />
     </div>
     <div className="mpr-overview-bottom">
-      <div className="mpr-key-metrics"><div><span>全市场成交额</span><strong>{finite(amount) ? (amount / 1e12).toFixed(2) : '—'}<small>万亿</small></strong></div><div><span>涨跌中位数</span><strong className={finite(breadth?.medianChangePct) ? breadth.medianChangePct >= 0 ? 'mpr-up' : 'mpr-down' : ''}>{pct(breadth?.medianChangePct)}</strong></div><div><span>上涨 / 下跌家数</span><strong><b className="mpr-up">{breadth?.advanceCount?.toLocaleString('zh-CN') ?? '—'}</b><small>/</small><b className="mpr-down">{breadth?.declineCount?.toLocaleString('zh-CN') ?? '—'}</b></strong></div></div>
+      <div className="mpr-key-metrics">
+        <div><span>全市场成交额</span><strong>{finite(amount) ? (amount / 1e12).toFixed(2) : '—'}<small>万亿</small></strong></div>
+        <div><span>涨跌中位数</span><strong className={finite(breadth?.medianChangePct) ? breadth.medianChangePct >= 0 ? 'mpr-up' : 'mpr-down' : ''}>{pct(breadth?.medianChangePct)}</strong></div>
+        <div>
+          <span>上涨 / 下跌家数</span>
+          <strong><b className="mpr-up">{breadth?.advanceCount?.toLocaleString('zh-CN') ?? '—'}</b><small>/</small><b className="mpr-down">{breadth?.declineCount?.toLocaleString('zh-CN') ?? '—'}</b></strong>
+          {directionalTotal > 0 && <div className="mpr-mini-tug" aria-hidden="true"><i className="is-up" style={{ width: `${upShare}%` }} /><i className="is-down" style={{ width: `${100 - upShare}%` }} /></div>}
+        </div>
+      </div>
       <div className="mpr-schedule" aria-label="自动刷新计划"><span><i />交易日 15:30</span><small>错过后每小时补跑</small></div>
     </div>
   </header>;
