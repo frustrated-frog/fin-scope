@@ -9,8 +9,8 @@
   --workspace-glass-inset: rgba(25, 36, 54, 0.20);
 }
 
-/* Explicit surfaces avoid accidentally changing charts, inputs, menus and dialog masks. */
-.app-shell[data-theme] main.workspace :is(
+/* Explicit surfaces with zero-specificity :where() so feature themes (Strategy, Market Pulse, Industry Chain) take precedence cleanly. */
+:where(.app-shell[data-theme] main.workspace) :where(
   article, .panel, .list-item, .insight-field-item, .discovery-run-note,
   .market-intel-metrics, .market-intel-ledger, .market-intel-rule, .market-intel-evaluation,
   .global-company-command, .financials-archive,
@@ -20,8 +20,6 @@
   .next-session-forecast, .holdings-metric, .holdings-boundary,
   .market-transition-cockpit, .market-transition-thesis, .market-transition-gauges,
   .market-transition-trajectory, .market-transition-selected, .market-transition-handoff,
-  .ic-library, .ic-dynamics, .ic-limitations, .ic-semantic-dossier, .ic-driver-columns,
-  .ic-phrase-list,
   .brief-reader-hero, .brief-reader-overview,
   .research-material, .research-thesis-card, .research-thesis-stage,
   .research-decision-stage, .research-finding-card, .research-control-panel,
@@ -32,23 +30,18 @@
   .attribution-path-panel, .attribution-intel-panel, .attribution-track-card,
   .attribution-narrative-hero, .attribution-force-card,
   .market-intel-hero, .market-intel-evaluation-row, .dragon-tiger-panel,
-  .strategy-hero, .strategy-card-detail, .strategy-card-use, .strategy-card-state,
   .stock-learning-library-card, .stock-learning-card-hero,
-  .stock-learning-card-result, .quant-hero, .quant-panel, .single-forecast-board,
+  .stock-learning-card-result, .single-forecast-board,
   .discovery-visual-card, .discovery-accuracy-scoreboard, .panel-probability-path,
-  .holdings-lab-hero, .holdings-panel, .holding-path-card, .holding-forecast-card,
   .financials-company-header, .financials-report-row, .valuation-panel,
   .financials-metric-panel, .financials-statement-card, .financials-quality-panel,
   .financial-agent-panel, .broker-research-evidence-card,
   .news-flash-panel, .news-depth-panel, .news-depth-card, .radar-event-card,
   .radar-notification-panel, .radar-trust-panel, .radar-overview, .major-events-hero,
-  .expectations-hero, .expectation-card, .expectation-gap-panel,
-  .market-pulse-hero, .market-pulse-stage, .market-pulse-map-stage,
-  .market-pulse-review, .market-pulse-review-overview,
-  .market-pulse-pressure-card, .market-pulse-momentum-card, .market-pulse-internal-card,
-  .ic-research-panel, .ic-driver-board, .ic-bottleneck-board, .ic-stage-profile
+  .expectations-hero, .expectation-card, .expectation-gap-panel
 ):not(:where(
   [data-flow-surface], .glass-workspace *, .agent-message,
+  .strategy-mode-shell *, .mp-hud-station *, .ic-workbench *,
   [role="dialog"], [role="dialog"] *, [aria-modal="true"] *,
   [class*="-drawer"], [class*="-drawer"] *, [class*="-modal"], [class*="-modal"] *,
   [class*="-overlay"], [class*="-overlay"] *,
@@ -61,18 +54,18 @@
 }
 
 /* Remove opaque page backplates that would otherwise hide the sky behind the cards. */
-.app-shell[data-theme] main.workspace :is(
+:where(.app-shell[data-theme] main.workspace) :where(
   .evidence-workbench, .ic-workbench, .ic-main,
   .global-company-workspace, .strategy-mode-shell, .dashboard-index-strip
 ) {
   background: transparent;
 }
 
-.app-shell[data-theme] main.workspace :is(
+:where(.app-shell[data-theme] main.workspace) :where(
   .evidence-workbench-head,
   .market-intel-metric-grid > div, .market-intel-evaluation-stats > div,
   .market-pulse-momentum-card dl > div
-):not(:where([role="dialog"] *, .glass-workspace *)) {
+):not(:where([role="dialog"] *, .glass-workspace *, .strategy-mode-shell *, .mp-hud-station *)) {
   background: var(--workspace-glass-inset);
 }
 
