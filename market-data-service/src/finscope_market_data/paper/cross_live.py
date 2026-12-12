@@ -223,20 +223,26 @@ def decide_portfolio(book, rows, day, program, capital, end, control, raw, panel
     state["rawCloses"] = prices
     decision = program.decide_cross_section(rows, day, capital=capital, control=control, portfolio=state)
     if decision is None:
-        return None
+        return None, None
     if isinstance(decision, cross_allocation.RankedTargets):
-        weights, summary = cross_allocation.targets(decision, book, prices, panel, day)
-        if weights is not None:
-            book["crossAllocation"] = summary
-        return weights
-    book.pop("crossAllocation", None)
-    return decision
+        return cross_allocation.targets(decision, book, prices, panel, day)
+    return decision, None
+
+
+def activate_allocation(book, rows, weights, policy):
+    if weights is None:
+        return
+    if policy and policy.get("method"):
+        book["crossAllocation"] = policy
+    else:
+        book.pop("crossAllocation", None)
+    book["crossReduceOnly"] = sorted(weights.keys() - rows.keys())
 
 
 def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *, capital_aware=False,
                    control=False, target_aware=False, portfolio_aware=False, panel=None):
     if portfolio_aware:
-        weights = decide_portfolio(book, rows, day, program, capital, end, control, raw, panel)
+        weights, policy = decide_portfolio(book, rows, day, program, capital, end, control, raw, panel)
     else:
         options = {"capital": capital} if capital_aware else {}
         if control:
@@ -247,6 +253,8 @@ def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *
         return False
     if weights is None:
         return True
+    if portfolio_aware:
+        activate_allocation(book, rows, weights, policy)
     if target_aware:
         freeze_weights(book, weights, day, target, published)
     else:

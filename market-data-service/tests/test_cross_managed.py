@@ -80,3 +80,25 @@ def test_portfolio_context_is_opt_in_and_forbids_out_of_pool_entries():
     with pytest.raises(ValueError):
         PythonStrategy.decide_cross_section(runtime, {}, DAYS[0], capital=10000, portfolio=dict(equity=9000))
     assert seen[-1]["equity"] == 9000
+
+
+def test_out_of_universe_weight_is_reduce_only_even_when_next_open_gaps_down():
+    from finscope_market_data.paper.cross_targets import allocations
+
+    book = new_book(10000)
+    book.update(positions={"600001": dict(price=20., cost=4000., lots=[["2026-12-01", 200]])}, cash=6000.)
+    end = datetime(2026, 12, 2, 15, tzinfo=SHANGHAI)
+    target = datetime(2026, 12, 3, 9, 30, tzinfo=SHANGHAI)
+    runtime = SimpleNamespace(exchange=lambda ctx: dict(result={"600001": .4}))
+    runtime.decide_cross_section = lambda *a, **kw: PythonStrategy.decide_cross_section(runtime, *a, **kw)
+    assert cross_live.prepare_orders(book, {}, {}, DAYS[1], target.date(), runtime, 10000, lambda: end, end,
+                                     target_aware=True, portfolio_aware=True)
+    assert allocations(book, book["crossTargets"], {"600001": 8.})[1] == {"600001": 200}
+    runtime.exchange = lambda ctx: dict(result={"600001": .41})
+    with pytest.raises(ValueError):
+        cross_live.prepare_orders(book, {}, {}, DAYS[1], target.date(), runtime, 10000, lambda: end, end,
+                                  target_aware=True, portfolio_aware=True)
+    runtime.exchange = lambda ctx: dict(result={})
+    assert not cross_live.prepare_orders(book, {}, {}, DAYS[1], target.date(), runtime, 10000, lambda: target, end,
+                                         target_aware=True, portfolio_aware=True)
+    assert book["crossReduceOnly"] == ["600001"] and book["crossTargets"] == {"600001": .4}

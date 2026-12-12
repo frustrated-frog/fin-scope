@@ -7,7 +7,7 @@ type Session = {
   ready: string[];
   supplemented?: number;
   minuteGaps?: Record<string, number>;
-  allocations?: ({ method: string; horizon: number; intervals?: number; reason?: string } | null)[];
+  allocations?: ({ method?: string; horizon?: number; intervals?: number; reason?: string } | null)[];
   weights?: Record<string, number> | null;
   control?: Record<string, number> | null;
 };
@@ -76,7 +76,7 @@ export function DatedStockSelection({ selection }: { selection: Selection }) {
       {minute && Object.entries(session.minuteGaps ?? {}).map(([reason, count]) =>
         <span key={reason}> · {gaps[reason] ?? '补数失败'} {count} 只</span>)}</p>
     {session.allocations?.map((allocation, index) => allocation && <p key={index}>
-      {index ? '对照' : '策略'}配置 · {methods[allocation.method] ?? allocation.method}
+      {index ? '对照' : '策略'}配置 · {allocation.method ? methods[allocation.method] ?? allocation.method : '未分配'}
       {allocation.intervals && ` · 每 ${allocation.horizon} 个交易日估计一次收益，共 ${allocation.intervals} 个不重叠区间`}
       {allocation.reason && ' · ' + allocation.reason}
     </p>)}

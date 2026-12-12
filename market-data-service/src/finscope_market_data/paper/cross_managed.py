@@ -31,10 +31,14 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
             return None
         rows = frames[day]
         raw = tape.closes(day, rows.keys()) if daily else {}
-        pair = [cross_live.decide_portfolio(book, rows, day, runtime, capital, end, bool(i), raw, panel)
-                for i, book in enumerate(books)]
-        if any(book.get("crossAllocation") for book in books):
-            selection.sessions[day]["allocations"] = [book.get("crossAllocation") for book in books]
+        pair, policies = [], []
+        for i, book in enumerate(books):
+            weights, policy = cross_live.decide_portfolio(book, rows, day, runtime, capital, end, bool(i), raw, panel)
+            cross_live.activate_allocation(book, rows, weights, policy)
+            pair.append(weights)
+            policies.append(policy)
+        if any(policies):
+            selection.sessions[day]["allocations"] = policies
         if not daily:
             # Fetch execution quotes only after deciding. Never revise earlier fills on a later retry.
             new = {code for weights in pair for code in weights or {}} - warmed

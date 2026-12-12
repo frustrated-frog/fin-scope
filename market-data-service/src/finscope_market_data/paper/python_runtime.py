@@ -323,12 +323,15 @@ class PythonStrategy:
             if not set(plan.ranked) <= rows.keys():
                 raise ValueError("组合候选排名只能使用本次可见股票")
             return plan
+        held = (portfolio or {}).get("positionDetails", {})
         if weights is not None and (
-            not isinstance(weights, dict) or (capital is None and len(weights) > 40) or not weights.keys() <= rows.keys()
+            not isinstance(weights, dict) or (capital is None and len(weights) > 40)
+            or not weights.keys() <= (rows.keys() | held.keys())
             or any(type(w) not in (int, float) or not 0 < w <= 1 for w in weights.values())
             or sum(weights.values()) > 1.00000001
+            or any(weights[code] > held[code]["weight"] + 1e-10 for code in weights.keys() - rows.keys())
         ):
-            raise ValueError("日频权重须为本次可见证券的正数，合计不超过 100%，并满足对应版本的持仓协议")
+            raise ValueError("日频权重须为正数且合计不超过 100%，池外持仓只能保留或减仓")
         return weights
 
     def read_factors(self, reply, histories):

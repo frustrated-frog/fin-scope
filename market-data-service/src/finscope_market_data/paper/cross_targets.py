@@ -72,6 +72,10 @@ def allocations(book, weights, openings):
             budget -= unit
             if policy:
                 cash_limit -= extra
+    # A price gap can lift the number of shares implied by a reduced weight.
+    for code in book.get("crossReduceOnly", ()):
+        if code in requested:
+            requested[code] = min(quantities.get(code, 0), requested[code])
     return quantities, requested
 
 
