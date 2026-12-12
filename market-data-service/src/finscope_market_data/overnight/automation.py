@@ -17,6 +17,7 @@ from finscope_market_data.overnight.horizon_forecasts import projections
 from finscope_market_data.overnight.source_comparison import comparison, compose, enrich_archived, nominations, on_time, source_history
 from finscope_market_data.overnight.models import OvernightRequest
 from finscope_market_data.overnight.scanner import MAX_QUOTE_AGE
+from finscope_market_data.overnight.v2_ranking import forward_study
 from finscope_market_data.overnight.history_backfill import DESIRED_DAYS
 
 logger = logging.getLogger(__name__)
@@ -256,12 +257,27 @@ class OvernightAutomation:
                 cost_bps=context['tailCostBps']), cohort='QUANT_POOL'), extra))
         if 'sourceCohorts' in scan:
             summary.update(sourceCohorts=scan['sourceCohorts'], extraResults=extra_results)
+        if self.clock() < cutoff_at + timedelta(minutes=5):
+            self._attach_study(summary, cutoff_at, scan['candidates'], results, context['tailCostBps'])
         finished = self.clock()
         if 'quantFactors' in summary and base_completed >= cutoff_at + timedelta(minutes=5):
             summary['quantFactors']['origin'] = 'LATE'
         self.store.finish(job, finished, **summary, candidates=scan['candidates'], results=results,
                           snapshotAt=scan['snapshotAt'], ranking=rank_candidates(results),
                           displayLimit=context['candidateLimit'])
+
+    def _attach_study(self, summary, decision, candidates, results, cost):
+        try:
+            study = forward_study(self.service.store, decision, candidates, results, cost)
+            if study:
+                completed = self.clock()
+                deadline = (decision.replace(hour=18) if decision.hour == 15
+                            else decision + timedelta(minutes=5))
+                summary['shadowStudy'] = {**study, 'computedAt': completed.isoformat(),
+                                          'origin': 'FORWARD' if completed < deadline else 'LATE'}
+        except Exception as error:
+            logger.exception('Shadow ranking failed at %s', decision)
+            summary['shadowError'] = type(error).__name__
 
     def _prepare(self, scan, decision, metadata):
         now = self.clock()
@@ -326,7 +342,7 @@ class OvernightAutomation:
             primary = next((target.get('joint') for target in report.get('targets', []) if target['target'] == '10:00'), None)
             direction = report.get('closeDirection') or {}
             return {'instrumentCode': request.instrument_code, 'status': report['status'],
-                'reportId': report['id'], 'evidenceKind': report['evidenceKind'], 'warnings': report['warnings'],
+                'reportId': report['id'], 'costBps': request.cost_bps, 'evidenceKind': report['evidenceKind'], 'warnings': report['warnings'],
                 'joint': primary, 'directionAvailable': direction.get('upProbability') is not None,
                 'direction': {key: direction[key] for key in (
                     'protocol', 'target', 'status', 'reason', 'selectedModel', 'upProbability',
@@ -365,6 +381,8 @@ class OvernightAutomation:
                     position_opened_on=position.get('openedOn'))
                 result = self._generate(request)
                 summary = prediction_summary([result])
+                self._attach_study(summary, now.replace(hour=15, minute=0, second=0, microsecond=0),
+                                   [], [result], request.cost_bps)
                 if self.factor_directory is not None:
                     started = datetime.fromisoformat(job['startedAt'])
                     summary['quantFactors'] = factor_context(self.factor_directory, started,
