@@ -59,6 +59,7 @@ public class EastmoneyNewsResearchMaterialProvider implements ResearchMaterialPr
         URI endpoint = URI.create(String.format(ENDPOINT_TEMPLATE, request.getLimit()));
         AcquisitionRequest acquisition = AcquisitionRequest.get(endpoint)
                 .purpose(providerCode())
+                .header("Cache-Control", "no-cache")
                 .header("Accept", "application/javascript,text/javascript,*/*;q=0.8")
                 .header("Referer", "https://kuaixun.eastmoney.com/")
                 .maxResponseBytes(2 * 1024 * 1024)
@@ -107,9 +108,6 @@ public class EastmoneyNewsResearchMaterialProvider implements ResearchMaterialPr
                                                JsonNode items) {
         List<ResearchMaterial> result = new ArrayList<ResearchMaterial>();
         for (JsonNode item : items) {
-            if (result.size() >= request.getLimit()) {
-                break;
-            }
             String externalId = firstText(item, "id", "newsid");
             String title = firstText(item, "title", "simtitle");
             if (externalId.isEmpty() || title.isEmpty()) {
@@ -136,7 +134,10 @@ public class EastmoneyNewsResearchMaterialProvider implements ResearchMaterialPr
             material.setSourceTier("T2");
             result.add(material);
         }
-        return result;
+        // 上游置顶和乱序不能占掉较新报道的名额，同一发布时间沿用上游顺序。
+        result.sort(java.util.Comparator.comparing(ResearchMaterial::getPublishedAt,
+                java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())));
+        return result.stream().limit(request.getLimit()).toList();
     }
 
     private LocalDateTime parsePublishedAt(String value) {

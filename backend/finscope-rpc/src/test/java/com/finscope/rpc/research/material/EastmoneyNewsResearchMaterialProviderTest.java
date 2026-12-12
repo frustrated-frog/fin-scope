@@ -47,6 +47,7 @@ class EastmoneyNewsResearchMaterialProviderTest {
                 requested.get().getUri().toString());
         assertEquals("EASTMONEY_NEWS_FLASH", requested.get().getPurpose());
         assertEquals("https://kuaixun.eastmoney.com/", requested.get().getHeaders().get("Referer"));
+        assertEquals("no-cache", requested.get().getHeaders().get("Cache-Control"));
         assertEquals(1, fetched.getData().size());
         ResearchMaterial material = fetched.getData().get(0);
         assertEquals("202608101001", material.getExternalId());

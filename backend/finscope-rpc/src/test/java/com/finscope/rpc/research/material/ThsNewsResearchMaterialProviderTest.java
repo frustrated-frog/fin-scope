@@ -60,6 +60,7 @@ class ThsNewsResearchMaterialProviderTest {
                 requested.get().getUri().toString());
         assertEquals("THS_NEWS_FLASH", requested.get().getPurpose());
         assertEquals("https://news.10jqka.com.cn/", requested.get().getHeaders().get("Referer"));
+        assertEquals("no-cache", requested.get().getHeaders().get("Cache-Control"));
         assertEquals(1, fetched.getData().size());
         ResearchMaterial material = fetched.getData().get(0);
         assertEquals("678524843", material.getExternalId());
@@ -78,6 +79,7 @@ class ThsNewsResearchMaterialProviderTest {
         AcquisitionRuntime runtime = request -> {
             requested.set(request);
             return response(request, "var thsRss = {pubDate:\"2026/07/30 09:58:12\",item:["
+                    + item(10, "上市公司置顶稿", "旧稿", "08:00") + ","
                     + item(11, "上市公司要闻一", "第一条完整内容", "09:55") + ","
                     + item(12, "上市公司要闻二", "第二条完整内容", "09:54") + "]};");
         };

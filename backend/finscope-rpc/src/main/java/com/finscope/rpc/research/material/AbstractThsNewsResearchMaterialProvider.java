@@ -70,6 +70,7 @@ abstract class AbstractThsNewsResearchMaterialProvider implements ResearchMateri
         }
         AcquisitionRequest acquisition = AcquisitionRequest.get(endpoint)
                 .purpose(providerCode())
+                .header("Cache-Control", "no-cache")
                 .header("Accept", "application/javascript,text/javascript,*/*;q=0.8")
                 .header("Referer", "https://news.10jqka.com.cn/")
                 .maxResponseBytes(1024 * 1024)
@@ -117,7 +118,6 @@ abstract class AbstractThsNewsResearchMaterialProvider implements ResearchMateri
                                                JsonNode items) {
         List<ResearchMaterial> result = new ArrayList<ResearchMaterial>();
         for (JsonNode item : items) {
-            if (result.size() >= request.getLimit()) break;
             if (!"1".equals(item.path("isvalid").asText(""))) continue;
             String title = text(item, "title");
             String content = text(item, "content");
@@ -141,7 +141,10 @@ abstract class AbstractThsNewsResearchMaterialProvider implements ResearchMateri
             material.setSourceTier("T2");
             result.add(material);
         }
-        return result;
+        // 上游置顶和乱序不能占掉较新报道的名额，同一发布时间沿用上游顺序。
+        result.sort(java.util.Comparator.comparing(ResearchMaterial::getPublishedAt,
+                java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())));
+        return result.stream().limit(request.getLimit()).toList();
     }
 
     private List<String> freshnessWarnings(String value) {

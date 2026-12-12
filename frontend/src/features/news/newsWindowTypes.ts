@@ -6,6 +6,7 @@ export interface NewsReport {
   content: string;
   url?: string;
   providerCode: string;
+  arrivalSequence?: number;
   sourceName: string;
   sourceTier?: string;
   kind: string;
@@ -55,6 +56,9 @@ export interface NewsPage {
     providerCode: string;
     status: string;
     lastSuccessAt?: string;
+    latestPublishedAt?: string;
+    publicationAgeMinutes?: number;
+    sourceWarning?: boolean;
     lastAttemptAt?: string;
   }>;
 }

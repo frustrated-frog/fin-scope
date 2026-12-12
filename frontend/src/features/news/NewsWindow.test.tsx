@@ -235,3 +235,35 @@ test('groups event reports by default and can show all originals', async () => {
   fireEvent.click(toggle);
   await waitFor(() => expect(api).toHaveBeenCalledWith(expect.stringMatching(/groupEvents=false/)));
 });
+
+test('page two compares incoming headlines with the original first page and keeps the reading position', async () => {
+  const second = { ...page, page: 1, items: [{ ...report, id: 'CLS:0', title: '第二页原稿' }] };
+  const sourceHealth = [{ providerCode: 'THS_NEWS_FLASH', status: 'HEALTHY', latestPublishedAt: '2026-09-21T05:30:00',
+    lastSuccessAt: page.asOfTime, publicationAgeMinutes: 150 }];
+  const original = vi.mocked(api).getMockImplementation()!;
+  vi.mocked(api).mockImplementation(async path => path.includes('page=1&') ? second : original(path));
+  setup();
+  await screen.findByRole('heading', { name: report.title });
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+  await screen.findByRole('heading', { name: '第二页原稿' });
+  latest = { ...page, sourceHealth };
+  await act(async () => onRevision());
+  expect(screen.queryByText(/有新报道或内容更新/)).toBeNull();
+  expect(screen.getByText(/近 1 小时无新稿/)).toBeVisible();
+  expect(screen.getByText('2026-09-21 05:30')).toBeInTheDocument();
+  latest = { ...page, items: [{ ...report, contentVersion: 3 }] };
+  await act(async () => onRevision());
+  expect(screen.getByRole('heading', { name: '第二页原稿' })).toBeVisible();
+  expect(screen.getByRole('button', { name: /有新报道或内容更新/ })).toBeVisible();
+});
+
+test('expired and reordered stories alone do not trigger an update but a new arrival does', async () => {
+  setup();
+  await screen.findByRole('heading', { name: report.title });
+  latest = { ...page, total: 250, items: [{ ...report, id: 'old', arrivalSequence: 123 }] };
+  await act(async () => onRevision());
+  expect(screen.queryByText(/有新报道或内容更新/)).toBeNull();
+  latest = { ...page, items: [{ ...report, id: 'new', arrivalSequence: 252 }] };
+  await act(async () => onRevision());
+  expect(screen.getByRole('button', { name: /有新报道或内容更新/ })).toBeVisible();
+});

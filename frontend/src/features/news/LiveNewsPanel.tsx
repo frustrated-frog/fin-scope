@@ -22,7 +22,7 @@ export function LiveNewsPanel({
   const [query, setQuery] = useState<NewsQuery>(() => ({ ...initialQuery, query: initialSearch }));
   const [draft, setDraft] = useState(query);
   const [page, setPage] = useState<NewsPage>();
-  const [pending, setPending] = useState<NewsPage>();
+  const [pending, setPending] = useState(false);
   const [filters, setFilters] = useState<SavedFilter[]>([]);
   const [filterName, setFilterName] = useState('');
   const [categories, setCategories] = useState<Array<{ code: string; name: string }>>([]);
@@ -33,13 +33,20 @@ export function LiveNewsPanel({
   const [error, setError] = useState('');
   const [syncing, setSyncing] = useState(false);
   const request = useRef(0);
-  const pageRef = useRef<NewsPage>();
+  const firstPage = useRef<NewsPage>();
+  const activeLoad = useRef(false);
+  const recheck = useRef(false);
   const queryRef = useRef(query);
   queryRef.current = query;
 
   async function load(target: NewsQuery, background = false) {
+    if (background && activeLoad.current) {
+      recheck.current = true;
+      return;
+    }
     const sequence = ++request.current;
     if (!background) {
+      activeLoad.current = true;
       setLoading(true);
     }
     try {
@@ -50,19 +57,15 @@ export function LiveNewsPanel({
       if (sequence !== request.current) {
         return;
       }
-      if (background && pageRef.current) {
-        const before = pageRef.current;
-        const changed =
-          before.total !== next.total ||
-          before.items.map((item) => `${item.id}:${item.contentVersion}:${item.categoryCode}:${item.mergedReportCount}:${item.coverageSources}:${item.coverageBonus}`).join('|') !==
-            next.items.map((item) => `${item.id}:${item.contentVersion}:${item.categoryCode}:${item.mergedReportCount}:${item.coverageSources}:${item.coverageBonus}`).join('|');
-        if (changed) {
-          setPending(next);
-        }
+      if (background && firstPage.current) {
+        setPage(current => current && { ...current, sourceHealth: next.sourceHealth });
+        setPending(hasNewReports(firstPage.current, next));
       } else {
-        pageRef.current = next;
+        if (target.page === 0) {
+          firstPage.current = next;
+          setPending(false);
+        }
         setPage(next);
-        setPending(undefined);
       }
       setError('');
       setMessage('已读取本地新闻窗口');
@@ -71,10 +74,19 @@ export function LiveNewsPanel({
         setError(cause instanceof Error ? cause.message : '新闻读取失败，请重试');
       }
     } finally {
-      if (sequence === request.current) {
+      if (sequence === request.current && !background) {
+        activeLoad.current = false;
         setLoading(false);
+        if (recheck.current) {
+          recheck.current = false;
+          refreshHead();
+        }
       }
     }
+  }
+
+  function refreshHead() {
+    void load({ ...queryRef.current, page: 0, asOfSequence: 0, asOfTime: undefined }, true);
   }
 
   useEffect(() => {
@@ -116,12 +128,14 @@ export function LiveNewsPanel({
       .catch(() => {
         /* Keep the last known counts if the backend is temporarily unavailable. */
       });
-    void load({ ...queryRef.current, page: 0, asOfSequence: 0, asOfTime: undefined }, true);
+    refreshHead();
   });
 
   function apply(next: NewsQuery) {
     setDraft(next);
-    setPending(undefined);
+    firstPage.current = undefined;
+    setPage(undefined);
+    setPending(false);
     setQuery({ ...next, page: 0, asOfSequence: 0, asOfTime: undefined });
   }
 
@@ -135,14 +149,14 @@ export function LiveNewsPanel({
                 ? {
                     ...item,
                     readVersion: Math.max(item.readVersion, version),
-                    unread: version < item.contentVersion,
+                    unread: Math.max(item.readVersion, version) < item.contentVersion,
                   }
                 : item,
             ),
           }
         : current;
     setPage(update);
-    pageRef.current = update(pageRef.current);
+    firstPage.current = update(firstPage.current);
   }
 
   async function saveFilter() {
@@ -260,9 +274,10 @@ export function LiveNewsPanel({
         <summary>
           <span className="news-health-title"><i aria-hidden="true" />来源同步</span>
           <span className="news-health-summary">
-            {page.sourceHealth.every((item) => item.status === 'HEALTHY')
-              ? `${page.sourceHealth.length} 个渠道运行正常`
-              : `${page.sourceHealth.filter((item) => item.status === 'HEALTHY').length} / ${page.sourceHealth.length} 个渠道正常`}
+            {page.sourceHealth.filter(item => item.status === 'HEALTHY').length} / {page.sourceHealth.length} 个渠道抓取成功
+            {page.sourceHealth.some(item => (item.publicationAgeMinutes ?? 0) >= 60) && (
+              <span className="news-health-warning"> · {page.sourceHealth.filter(item => (item.publicationAgeMinutes ?? 0) >= 60).length} 个渠道近 1 小时无新稿</span>
+            )}
           </span>
           <span className="news-health-toggle">详情 <span aria-hidden="true">⌄</span></span>
         </summary>
@@ -273,6 +288,10 @@ export function LiveNewsPanel({
                 {({ HEALTHY: '已同步', DEGRADED: '保留旧资讯', UNAVAILABLE: '暂不可用', WAITING: '等待同步' } as Record<string, string>)[item.status] ?? '状态未知'}
               </span>
             </div>
+            <span className={item.sourceWarning || (item.publicationAgeMinutes ?? 0) >= 60 ? 'news-health-warning' : ''}>
+              最新发布 <time>{item.latestPublishedAt ? dateTime(item.latestPublishedAt) : '时间未知'}</time>
+            </span>
+            {item.sourceWarning && <span className="news-health-warning">来源返回数据提示，时效待核对</span>}
             <span>最近成功 <time>{item.lastSuccessAt ? dateTime(item.lastSuccessAt) : '暂无'}</time></span>
             {item.status !== 'HEALTHY' && item.lastAttemptAt
               ? <span>最近尝试 <time>{dateTime(item.lastAttemptAt)}</time></span> : null}
@@ -444,6 +463,20 @@ export function LiveNewsPanel({
     </section>
     </FlowField>
   );
+}
+
+// 新的首页可以因旧稿过期、排序衰减或已读过滤而变化，这些情况不应打断阅读。
+function hasNewReports(before: NewsPage, next: NewsPage) {
+  const seen = new Map(before.items.map(item => [item.id, item]));
+  return next.items.some(item => {
+    const prior = seen.get(item.id);
+    if (!prior) {
+      return item.arrivalSequence == null || item.arrivalSequence > before.asOfSequence;
+    }
+    return item.contentVersion > prior.contentVersion
+      || (item.mergedReportCount ?? 1) > (prior.mergedReportCount ?? 1)
+      || (item.coverageSources ?? 1) > (prior.coverageSources ?? 1);
+  });
 }
 
 function highlight(text: string, query: string) {

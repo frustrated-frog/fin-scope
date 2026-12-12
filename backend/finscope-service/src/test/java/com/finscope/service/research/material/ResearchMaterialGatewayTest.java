@@ -17,6 +17,7 @@ import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -132,8 +133,12 @@ class ResearchMaterialGatewayTest {
     @Test
     void readsSourceSnapshotsWithoutCallingProviders() {
         FakeCache cache = new FakeCache();
+        var cached = material("cached-source", "源快照资讯");
+        cached.setPublishedAt(LocalDateTime.now().minusHours(3));
+        var future = material("future", "异常时间");
+        future.setPublishedAt(LocalDateTime.now().plusHours(1));
         cache.entries.put("finscope:news-source:NETWORK", new ResearchMaterialCacheEntry(
-                Collections.singletonList(material("cached-source", "源快照资讯")), Collections.emptyList(), LocalDateTime.now()));
+                List.of(cached, future), List.of("数据更新时间无法识别"), LocalDateTime.now()));
         ResearchMaterialProvider provider = provider("NETWORK", 10, true);
         ProviderRequestGuard guard = new ProviderRequestGuard();
         ResearchMaterialGateway gateway = new ResearchMaterialGateway(
@@ -143,6 +148,10 @@ class ResearchMaterialGatewayTest {
                 new ResearchMaterialRequest("000001", "订单", 10));
 
         assertEquals("cached-source", result.getMaterials().get(0).getExternalId());
+        var health = result.getSourceHealth().get(0);
+        assertEquals(cached.getPublishedAt(), health.getLatestPublishedAt());
+        assertTrue(health.getPublicationAgeMinutes() >= 180);
+        assertTrue(health.isSourceWarning());
     }
 
     @Test

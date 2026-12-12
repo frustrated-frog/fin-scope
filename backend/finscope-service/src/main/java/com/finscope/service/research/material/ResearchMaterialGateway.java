@@ -159,15 +159,21 @@ public class ResearchMaterialGateway {
         Map<String, ResearchMaterial> unique = new LinkedHashMap<String, ResearchMaterial>();
         List<String> warnings = new ArrayList<String>();
         List<NewsSourceHealth> health = new ArrayList<>();
+        LocalDateTime now = LocalDateTime.now();
         for (ResearchMaterialProvider provider : providers) {
             Optional<ResearchMaterialCacheEntry> cached = cache.get(sourceSnapshotKey(provider));
             Optional<ResearchMaterialCacheEntry> attempt = cache.get(sourceSnapshotKey(provider) + ":health");
             boolean failed = attempt.isPresent() && !attempt.get().getWarnings().isEmpty();
+            LocalDateTime latest = cached.stream().flatMap(entry -> entry.getMaterials().stream())
+                    .filter(this::valid).map(ResearchMaterial::getPublishedAt)
+                    .filter(at -> at != null && !at.isAfter(now)).max(LocalDateTime::compareTo).orElse(null);
             health.add(new NewsSourceHealth(provider.providerCode(),
                     failed ? (cached.isPresent() ? NewsSourceStatus.DEGRADED : NewsSourceStatus.UNAVAILABLE)
                             : (cached.isPresent() ? NewsSourceStatus.HEALTHY : NewsSourceStatus.WAITING),
                     attempt.map(ResearchMaterialCacheEntry::getFetchedAt).orElse(null),
-                    cached.map(ResearchMaterialCacheEntry::getFetchedAt).orElse(null)));
+                    cached.map(ResearchMaterialCacheEntry::getFetchedAt).orElse(null), latest,
+                    latest == null ? null : Duration.between(latest, now).toMinutes(),
+                    cached.isPresent() && !cached.get().getWarnings().isEmpty()));
             if (failed) {
                 warnings.addAll(attempt.get().getWarnings());
                 if (cached.isPresent()) {
@@ -239,6 +245,9 @@ public class ResearchMaterialGateway {
                 if (valid(material)) {
                     values.add(material);
                 }
+            }
+            if (values.isEmpty() && blank(request.getQuery())) {
+                return failedSource(provider, "未返回有效报道");
             }
             List<String> warnings = new ArrayList<String>(fetched.getWarnings());
             cache.put(sourceSnapshotKey(provider), new ResearchMaterialCacheEntry(values, warnings, LocalDateTime.now()),

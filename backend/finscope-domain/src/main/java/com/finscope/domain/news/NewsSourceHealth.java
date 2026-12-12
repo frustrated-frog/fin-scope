@@ -12,4 +12,7 @@ public class NewsSourceHealth {
     private NewsSourceStatus status;
     private LocalDateTime lastAttemptAt;
     private LocalDateTime lastSuccessAt;
+    private LocalDateTime latestPublishedAt;
+    private Long publicationAgeMinutes;
+    private boolean sourceWarning;
 }
