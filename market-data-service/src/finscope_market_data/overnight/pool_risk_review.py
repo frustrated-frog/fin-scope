@@ -2,7 +2,8 @@
 from collections import Counter
 from statistics import fmean
 
-from finscope_market_data.overnight import pool_risk, pool_risk_job, pool_signals
+from finscope_market_data.forecast.trading_calendar import next_session
+from finscope_market_data.overnight import pool_risk, pool_risk_job, pool_signals, pool_trial
 
 
 def attach(db, scans, measured, sources, through):
@@ -125,3 +126,32 @@ def summary(windows):
             'signals': [signal_rates(windows, field) for field in pool_signals.FLAGS],
             'errors': errors(ready), 'comparison': comparison(ready),
             'days': [daily(w) for w in reversed(ready)]}
+
+
+def today(store, scan, through):
+    """Expose only a completed, verified forecast. No price outcomes or model fitting on the live path."""
+    day, slot = scan['signalDate'], scan['cutoff']
+    if (day != str(through.date()) or not scan.get('poolTrial') or slot not in ('14:30', '14:45')
+            or not store.job(pool_risk_job.job_key(day, slot))):
+        return None
+    window = pool_trial.read_window(scan, day, slot, through)
+    if not window:
+        return None
+    windows = [window]
+    if slot == '14:45':
+        earlier = store.job(f'{day}|SCAN|14:30')
+        if earlier:
+            first = pool_trial.read_window(earlier, day, '14:30', through)
+            if first:
+                windows.append(first)
+    with store.store.connect() as db:
+        sample = pool_signals.inputs(db, windows).get((day, slot))
+        if not sample:
+            return None
+        risk = pool_risk_job.frozen(db, window, sample, through)
+    if not risk or risk['status'] != 'READY':
+        return None
+    rows = [{'code': c, 'name': window['rows'][c].get('instrumentName') or c, 'signals': signals,
+             'missing': 'PENDING'} for c, signals in sample['rows'].items()]
+    target = next_session(through.date())
+    return daily({**window, 'target': str(target) if target else None, 'rows': rows, 'risk': risk})

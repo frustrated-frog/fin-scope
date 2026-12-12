@@ -19,6 +19,7 @@ from finscope_market_data.overnight.models import OvernightRequest
 from finscope_market_data.overnight.scanner import MAX_QUOTE_AGE
 from finscope_market_data.overnight.pool_audit import dashboard as pool_dashboard
 from finscope_market_data.overnight.pool_risk_job import prepare as prepare_pool_risk
+from finscope_market_data.overnight.pool_risk_review import today as current_pool_risk
 from finscope_market_data.overnight.pool_trial import freeze as freeze_pool_trial
 from finscope_market_data.overnight.direction_blend import experts
 from finscope_market_data.overnight.v2_ranking import forward_study
@@ -90,7 +91,14 @@ class OvernightAutomation:
         if self._last_error and state['heartbeat']:
             state['heartbeat']['error'] = self._last_error
         if summary and self.factor_directory is not None:
-            for job in state['jobs']:
+            for raw, job in zip(jobs, state['jobs'], strict=True):
+                if raw.get('phase') == 'DISCOVER' and raw.get('poolTrial'):
+                    try:
+                        risk = current_pool_risk(self.store, raw, now)
+                        if risk:
+                            job['poolRisk'] = risk
+                    except Exception:
+                        logger.exception('Could not verify the live pool trial for %s', raw.get('key'))
                 comparison = visible_window(self.factor_directory, job)
                 if comparison is not None:
                     job['quantFactors'] = comparison

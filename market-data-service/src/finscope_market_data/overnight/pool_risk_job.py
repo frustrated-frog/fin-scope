@@ -66,7 +66,8 @@ def frozen(db, window, sample, through):
         if (job['key'] != key or job['signalDate'] != day or job['cutoff'] != slot
                 or job['mode'] != 'TAIL_ENTRY' or job['phase'] != 'PREWARM' or job['status'] != 'COMPLETED'
                 or not pool_signals.input_time(window) <= datetime.fromisoformat(job['startedAt'])
-                <= datetime.fromisoformat(job['finishedAt']) < decision <= through):
+                <= datetime.fromisoformat(job['finishedAt']) < decision
+                or datetime.fromisoformat(job['finishedAt']) > through):
             return None
         value = job['risk']
         if job['checksum'] == pool_risk.digest(value) and pool_risk.compatible(value, window, sample):

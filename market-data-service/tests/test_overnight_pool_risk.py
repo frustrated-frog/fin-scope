@@ -119,3 +119,25 @@ def test_failed_risk_evaluation_does_not_modify_or_block_the_main_scan(flow, mon
     auto.tick()
     assert auto.store.job(pool_risk_job.job_key(DAY, SLOT))['status'] == 'FAILED'
     assert auto.store.job(DAY + '|SCAN|' + SLOT) == original
+
+
+def test_live_view_needs_a_finished_matching_job_and_never_joins_realized_prices(flow, monkeypatch):
+    from finscope_market_data.overnight import pool_risk_review
+
+    auto, now, _, _ = flow
+    auto.scanner.scan = lambda *_: scan()
+    auto.tick()
+    now[0] = AS_OF + timedelta(seconds=12)
+    window, sample = signals()
+    result = pool_risk.predict(window, sample, training(sample))
+    monkeypatch.setattr(pool_risk_job, 'forecast', lambda *_: result)
+    original = auto.store.job(DAY + '|SCAN|' + SLOT)
+    assert pool_risk_review.today(auto.store, original, now[0]) is None
+    pool_risk_job.prepare(auto.store, ['test'], original, DECISION, auto.clock)
+    assert pool_risk_review.today(auto.store, original, AS_OF) is None
+    visible = pool_risk_review.today(auto.store, original, now[0])
+    assert visible['target'] == '2026-09-22' and visible['day'] == DAY
+    assert all(row['return'] is None and row['missing'] == 'PENDING' for row in visible['rows'])
+    assert pool_risk_review.today(auto.store, original, THROUGH) is None
+    original['observations'][0]['amount'] += 1
+    assert pool_risk_review.today(auto.store, original, now[0]) is None
