@@ -41,6 +41,17 @@ def summary(root, job, request):
     return None
 
 
+def development_reference(root, parent, axis, cutoff):
+    request = dict(programs=[parent["program"]], capital=parent["capital"], researchDate=parent["through"])
+    study = summary(root, parent["job"], request)
+    if not study or study["created"] >= cutoff.isoformat():
+        return None
+    rules = {"ENTRY": cross_variants.ENTRY, "EXIT": cross_variants.EXIT, "SELECTION": (Rule.QUALITY,)}
+    relevant = {rule.name for rule in (Rule.ORIGINAL, *rules[axis])}
+    dev = study["phases"]["development"]
+    return dict(start=dev["start"], end=dev["end"], rows=[r for r in dev["rows"] if r["rule"] in relevant])
+
+
 def inputs(panel, selection, days, flows, sessions):
     frames, scores, required = {}, {}, {}
     for day in days:

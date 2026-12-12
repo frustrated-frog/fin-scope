@@ -105,6 +105,9 @@ parent 包含冻结源码、初筛、历史结果与可用模拟反馈。它们�
 沿用 parent.program 的 family、screen 和 cadence，系统会锁定这三项。只按本轮假设改动一处投资规则。
 检查原 control=True 分支，避免把原对照当成新方案。
 """
+    if request.get("revisionTrigger", {}).get("kind") == "LEADER":
+        material["priorRevisions"] = request.get("priorRevisions", [])
+        instruction += f"只研究{request['revisionTrigger']['label']}这一项，不重复 priorRevisions 中已尝试的规则。"
     contract = CONTRACT.replace("Research assigns weights after the following day's close and tests later\nclose-to-close returns.",
                                 "Research matches orders at the next open.")
     if request.get("portfolioAware"):
@@ -144,7 +147,10 @@ factors 留空则按 rankBy。组合时写一至八个不同字段及有符号�
                 controlDescription=f"研究 #{parent['job']} 原主策略，独立运行冻结源码"
             ))
         try:
-            same_code = ast.dump(ast.parse(candidate.code)) == ast.dump(ast.parse(previous.code))
+            syntax = ast.dump(ast.parse(candidate.code))
+            same_code = syntax == ast.dump(ast.parse(previous.code))
+            if any(syntax == ast.dump(ast.parse(other["code"])) for other in request.get("priorRevisions", [])):
+                raise ValueError("本次规则已在同一父策略下研究过，不能重复提交")
         except (SyntaxError, RecursionError) as exc:
             raise ValueError("动态迭代源码语法无效") from exc
         if (same_code and candidate.cadence == previous.cadence and

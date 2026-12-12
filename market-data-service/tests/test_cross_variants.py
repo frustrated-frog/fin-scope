@@ -106,3 +106,18 @@ def test_replay_rejects_changed_shortlist_and_foreign_archives(tmp_path):
         assert cross_comparison.summary(tmp_path, 2, request | change) is None
     path.write_text("{")
     assert cross_comparison.summary(tmp_path, 2, request) is None
+
+
+def test_development_reference_is_axis_specific_and_requires_prior_completion(tmp_path):
+    path = cross_comparison.path_for(tmp_path, 2)
+    path.parent.mkdir()
+    parent_info = dict(job=2, program=dict(code="a"), capital=10000, through=DAYS[-1])
+    phase = dict(flow=dict(candidates=3), start=DAYS[0], end=DAYS[2],
+                 rows=[dict(rule=rule.name) for rule in Rule])
+    cutoff = datetime.fromisoformat(DAYS[-1]).replace(tzinfo=SHANGHAI)
+    save(path, dict(job=2, asOf=DAYS[-1], created=cutoff.isoformat(), capital=10000,
+                    phases=dict(development=phase, holdout=dict(flow=dict(candidates=3))),
+                    fingerprint=cross_comparison.fingerprint(parent_info["program"])))
+    assert not cross_comparison.development_reference(tmp_path, parent_info, "EXIT", cutoff)
+    data = cross_comparison.development_reference(tmp_path, parent_info, "EXIT", cutoff.replace(hour=1))
+    assert data["end"] == DAYS[2] and [r["rule"] for r in data["rows"]] == ["ORIGINAL", "TRAIL", "FADE", "LOSS"]

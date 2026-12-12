@@ -192,3 +192,72 @@ def test_parent_feedback_keeps_first_fill_cost_and_pre_window_valuation(tmp_path
         [row] = daily_python.feedback(db, end, version_id=1)
         assert row["priorAt"] == before and row["netChange"] == .000025
         assert all("recentOrders" not in entry for entry in daily_python.feedback(db, end))
+
+
+def leading_fixture(lab):
+    managed_fixture(lab, False)
+    with lab.db() as db:
+        db.execute("UPDATE paper_job SET request=json_set(request,'$.portfolioAware',1)")
+        data = json.loads(db.execute("SELECT result FROM paper_walk_result WHERE job=1").fetchone()[0])
+        study = data["studies"]["QUALITY"]
+        study["dailyExecution"] = {k: dict(strategy=dict(net=.08, fills=4, staleMarks=0),
+                                         control=dict(net=.04, fills=3, staleMarks=0))
+                                   for k in ("development", "holdout")}
+        cross_job.save(db, 1, data)
+
+
+def test_leader_plan_is_daily_idempotent_independent_and_does_not_repeat_code(tmp_path, monkeypatch):
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    leading_fixture(lab)
+    monkeypatch.setattr(cross_job, "observed_window", lambda _, day: ("2026-03-02", day))
+    previous = []
+    for day, axis in zip(("10", "11", "14", "15"), ("ENTRY", "EXIT", "SELECTION", None)):
+        at = datetime.fromisoformat(f"2026-12-{day}T20:01:00+08:00")
+        regular = daily_python.queue(lab.jobs, at)
+        with lab.db() as db:
+            db.execute("UPDATE paper_job SET state='DONE' WHERE id=?", (regular["jobId"],))
+        job = daily_python.queue(lab.jobs, at)
+        if axis is None:
+            assert job == regular
+            break
+        assert job != regular and daily_python.queue(lab.jobs, at) == job
+        with lab.db() as db:
+            raw = db.execute("SELECT request FROM paper_job WHERE id=?", (job["jobId"],)).fetchone()[0]
+            request = json.loads(raw)
+            assert request["dynamicParent"]["job"] == 1 and request["researchOnly"] and not request["autoStart"]
+            assert request["revisionTrigger"]["axis"] == axis and request["revisionTrigger"]["kind"] == "LEADER"
+            assert [r["job"] for r in request["priorRevisions"]] == previous[::-1]
+
+            def invoke(schema, prompt):
+                assert daily_python.LEADER_AXES[axis][1] in prompt
+                return schema(mechanism="行为偏差", hypothesis="反弹形成之后再入场可减少亏损", falsifier="若组合回撤扩大则放弃",
+                              comparison="与原主策略比较最大回撤和收益")
+            ready = daily_python.prepare(lab.jobs, request, invoke)
+            if previous:
+                with pytest.raises(ValueError, match="不能重复"):
+                    author(ready, changed=True)
+            else:
+                assert author(ready, changed=True).code == "def decide(ctx): return None"
+            request["programs"] = [dict(name=axis, code="# old\n" + "def decide(ctx): return None")]
+            db.execute("UPDATE paper_job SET created=?,state='DONE',request=? WHERE id=?",
+                       (at.isoformat(), json.dumps(request), job["jobId"]))
+            previous.append(job["jobId"])
+        assert daily_python.queue(lab.jobs, at) == job
+    assert len(set(previous)) == 3
+
+
+@pytest.mark.parametrize("phase,leg,change", [
+    ("development", "strategy", {"net": -.01}), ("holdout", "control", {"net": .08}),
+    ("development", "control", {"fills": 0}), ("holdout", "strategy", {"staleMarks": 1}),
+    ("holdout", "strategy", {"net": None}),
+])
+def test_leader_requires_paired_filled_fresh_outperformance_in_both_windows(tmp_path, phase, leg, change):
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    leading_fixture(lab)
+    with lab.db() as db:
+        cutoff = datetime.fromisoformat(CUTOFF)
+        assert daily_python.leader_candidate(db, cutoff)[1] == "ENTRY"
+        data = json.loads(db.execute("SELECT result FROM paper_walk_result WHERE job=1").fetchone()[0])
+        data["studies"]["QUALITY"]["dailyExecution"][phase][leg].update(change)
+        cross_job.save(db, 1, data)
+        assert daily_python.leader_candidate(db, cutoff) is None
