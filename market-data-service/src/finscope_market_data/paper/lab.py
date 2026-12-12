@@ -460,7 +460,7 @@ class PaperLab:
 
     async def _minute_poll(self, workers):
         now = stamp()
-        if now.weekday() >= 5 or not minute_poll.polling_hours(now):
+        if not minute_poll.trading_date(now.date()) or not minute_poll.polling_hours(now):
             return
         with self.db() as db:
             rows = db.execute("""SELECT a.*,v.spec FROM paper_account a JOIN paper_version v ON a.id=v.id
@@ -643,6 +643,9 @@ class PaperLab:
     async def update_account(self, row, data, now, *, timelines=None):
         spec = Research.model_validate_json(row["spec"])
         book = json.loads(row["book"])
+        session_close = now.replace(hour=15, minute=0, second=0, microsecond=0)
+        if book["last"] == session_close.isoformat():
+            return minute_poll.AccountOutcome.ALREADY_PROCESSED, session_close
         recipe = getattr(spec.rule, "recipe", None)
         timeline = (timelines or {}).get(recipe.base, []) if recipe else []
         codes = classic_universe.polling_codes(timeline, book, now-INTERVAL, now) if recipe else spec.codes
@@ -654,7 +657,7 @@ class PaperLab:
         if not end or seen - end > INTERVAL:
             with self.db() as db:
                 db.execute("UPDATE paper_account SET status=? WHERE id=? AND revision=?",
-                           ("行情缺失或延迟，等待同步", row["id"], row["revision"]))
+                           (minute_poll.WAITING_QUOTES, row["id"], row["revision"]))
             return minute_poll.AccountOutcome.NO_FRESH_BAR, end
         end = end.astimezone(SHANGHAI)
         if book.get("ridgeAllocation", {}).get("firstSession", "") > end.date().isoformat():
@@ -808,9 +811,13 @@ class PaperLab:
         if isinstance(spec.rule, Rule):
             sources = {code: window.source for code, window in panel.items() if isinstance(window, decision_inputs.QuoteWindow)}
             inputs = decision_inputs.encode(history, spec.codes, seen, ready, sources=sources)
+        if end == session_close:
+            status = minute_poll.CLOSED_STALE if book["stale"] else minute_poll.CLOSED
+        else:
+            status = "部分行情缺失，沿用最近估值" if book["stale"] else "已同步盘中行情"
         with self.db() as db:
             changed = db.execute("UPDATE paper_account SET book=?,revision=revision+1,status=? WHERE id=? AND revision=?",
-                                 (dumps(book), "部分行情缺失，沿用最近估值" if book["stale"] else "已同步盘中行情", row["id"], row["revision"]))
+                                 (dumps(book), status, row["id"], row["revision"]))
             if changed.rowcount == 1:
                 db.execute("INSERT INTO paper_point VALUES(?,?,?)", (row["id"], point["at"], dumps(point)))
                 if inputs is not None:
@@ -843,9 +850,15 @@ class PaperLab:
 
     async def run(self, stop):
         async with asyncio.TaskGroup() as workers:
+            workers.create_task(minute_poll.guard_trading_hours(stop, stamp))
+            reconcile = True
             while not stop.is_set():
                 started = stamp()
                 try:
+                    if reconcile:
+                        with self.db() as db:
+                            minute_poll.reconcile_closed(db, started)
+                        reconcile = False
                     await self._minute_poll(workers)
                 except Exception:
                     log.exception("paper account update failed")

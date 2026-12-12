@@ -1,8 +1,13 @@
 """Keep a compact record even when a shared minute poll produces no account point."""
 import asyncio
+import logging
+import os
+import sys
+from contextlib import suppress
 from datetime import datetime, timedelta
 from enum import StrEnum
 
+from ..forecast.trading_calendar import next_session, previous_session
 from ..overnight.engine import expected_times
 from .engine import INTERVAL, SHANGHAI
 
@@ -43,6 +48,66 @@ class AccountOutcome(StrEnum):
 def polling_hours(local):
     clock = local.strftime("%H:%M")
     return "09:35" <= clock <= "11:36" or "13:05" <= clock <= "15:06"
+
+
+def trading_date(day):
+    return next_session(day - timedelta(days=1)) == day
+
+
+def awake_seconds(now):
+    end = now.replace(hour=15, minute=30, second=0, microsecond=0)
+    if not trading_date(now.date()) or now < end.replace(hour=9, minute=15):
+        return 0
+    return max(0, int((end - now).total_seconds()))
+
+
+async def guard_trading_hours(stop, clock):
+    """Hold a bounded macOS idle-sleep assertion while intraday workers need the host."""
+    if sys.platform != "darwin":
+        return
+    process = None
+    try:
+        while not stop.is_set():
+            duration = awake_seconds(clock())
+            if duration and (process is None or process.returncode is not None):
+                try:
+                    process = await asyncio.create_subprocess_exec(
+                        "/usr/bin/caffeinate", "-i", "-t", str(duration), "-w", str(os.getpid()))
+                except OSError:
+                    logging.getLogger(__name__).exception("Could not hold trading-hours idle sleep assertion")
+            if not duration and process is not None and process.returncode is None:
+                with suppress(ProcessLookupError):
+                    process.terminate()
+                await process.wait()
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=POLL_INTERVAL_SECONDS)
+            except TimeoutError:
+                pass
+    finally:
+        if process is not None and process.returncode is None:
+            with suppress(ProcessLookupError):
+                process.terminate()
+            await process.wait()
+
+
+CLOSED = "已完成收盘估值"
+CLOSED_STALE = "已完成收盘估值，部分行情沿用最近估值"
+WAITING_QUOTES = "行情缺失或延迟，等待同步"
+
+
+def reconcile_closed(db, now):
+    if trading_date(now.date()) and "09:35" <= now.strftime("%H:%M") < "15:00":
+        return
+    day = now.date() if trading_date(now.date()) and now.hour >= 15 else previous_session(now.date())
+    if day is None:
+        return
+    close = now.replace(year=day.year, month=day.month, day=day.day, hour=15, minute=0,
+                        second=0, microsecond=0).isoformat()
+    db.execute("""UPDATE paper_account SET status=CASE WHEN json_array_length(book,'$.stale')>0
+                    THEN ? ELSE ? END
+                  WHERE lifecycle='RUNNING' AND status=? AND json_extract(book,'$.last')=?
+                    AND EXISTS (SELECT 1 FROM paper_point p WHERE p.id=paper_account.id AND p.at=?)""",
+               (CLOSED_STALE, CLOSED, WAITING_QUOTES, close, close))
 
 
 def expected_bar(started):

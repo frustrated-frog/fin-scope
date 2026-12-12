@@ -329,3 +329,54 @@ def test_cached_comparison_uses_close_only_risk_without_changing_frozen_history(
     assert refreshed["netReturn"] == pytest.approx(-.1)
     with lab.db() as db:
         assert json.loads(db.execute("SELECT history FROM paper_version WHERE id=2").fetchone()[0]) == old
+
+
+@pytest.mark.asyncio
+async def test_exchange_hours_hold_idle_assertion_only_while_needed(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+    from finscope_market_data.paper import minute_poll
+
+    opening = START.replace(hour=9, minute=15)
+    assert minute_poll.awake_seconds(opening - timedelta(seconds=1)) == 0
+    assert minute_poll.awake_seconds(opening) == 6 * 3600 + 15 * 60
+    assert minute_poll.awake_seconds(opening.replace(hour=15, minute=30)) == 0
+    assert minute_poll.awake_seconds(opening + timedelta(days=5)) == 0
+    assert minute_poll.awake_seconds(opening.replace(month=10, day=1)) == 0
+    stop = asyncio.Event()
+    process = Mock(returncode=None, wait=AsyncMock())
+    async def start_process(*args):
+        stop.set()
+        return process
+    spawn = AsyncMock(side_effect=start_process)
+    monkeypatch.setattr(minute_poll.sys, "platform", "darwin")
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    await minute_poll.guard_trading_hours(stop, lambda: opening)
+    assert spawn.await_args.args[:4] == ("/usr/bin/caffeinate", "-i", "-t", "22500")
+    process.terminate.assert_called_once()
+    process.wait.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_close_poll_preserves_valuation_and_restart_requires_real_close_point(tmp_path):
+    import json
+    from finscope_market_data.paper import minute_poll
+
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    close = START.replace(hour=15)
+    spec = Research(rule=RULE, pool="WATCHLIST", source="snapshot", capital=10000, codes=["600000"], origin="test")
+    with lab.db() as db:
+        for version, stale, point in [(1, [], True), (2, ["600000"], True), (3, [], False)]:
+            book = dict(new_book(10000), last=close.isoformat(), stale=stale)
+            db.execute("INSERT INTO paper_version VALUES(?,?,?,'{}','now')", (version, str(version), spec.model_dump_json()))
+            db.execute("INSERT INTO paper_account(id,started,book,status) VALUES(?,?,?,?)",
+                       (version, START.isoformat(), json.dumps(book), minute_poll.WAITING_QUOTES))
+            if point:
+                db.execute("INSERT INTO paper_point VALUES(?,?,'{}')", (version, close.isoformat()))
+        row = db.execute("SELECT a.*,v.spec FROM paper_account a JOIN paper_version v ON a.id=v.id WHERE a.id=1").fetchone()
+    assert await lab.update_account(row, {}, close + timedelta(minutes=6)) == (minute_poll.AccountOutcome.ALREADY_PROCESSED, close)
+    with lab.db() as db:
+        minute_poll.reconcile_closed(db, close + timedelta(hours=2))
+        statuses = dict(db.execute("SELECT id,status FROM paper_account"))
+        assert statuses == {1: minute_poll.CLOSED, 2: minute_poll.CLOSED_STALE, 3: minute_poll.WAITING_QUOTES}
+        assert db.execute("SELECT count(*) FROM paper_point").fetchone()[0] == 2
