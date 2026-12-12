@@ -8,7 +8,7 @@ import pandas as pd
 
 from ..research_panel import stock_key, valid_bar
 from .cross_allocation import RankedTargets, _index_move
-from .cross_timing import ReentryDelay, Regime
+from .cross_timing import ReentryDelay, Regime, holding_momentum
 
 
 class Rule(StrEnum):
@@ -143,12 +143,7 @@ class Variant:
         if not armed or retreat < .03:
             return False
         state = self.market.get(day)
-        if row is None and state and state.index5 is not None:
-            key = stock_key(code)
-            row = self.panel.features.technical(day, [key]).loc[key]
-        week = row.get("momentum_5") if row is not None else None
-        if week is not None and not isfinite(week):
-            week = None
+        week = holding_momentum(self.panel, day, code, row) if state or row is not None else None
         stronger = state and state.index5 is not None and week is not None and week > state.index5
         defer = self.rule in CONFIRMATION and stronger and retreat < .06
         self.signals[day].append(dict(kind="DEFER" if defer else "EXIT", code=code,

@@ -3,15 +3,18 @@ from types import SimpleNamespace
 
 from . import cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_screen
 from .cross_panel import period
+from .cross_timing import TimingProgram, environment
 
 
-def schedule(panel, days, selection, cadence, *, fill=False):
+def schedule(panel, days, selection, cadence, *, fill=False, market=None):
     frames = {}
     prior = None
     for day in days:
         rows = panel.rows(day)
         if not rows:
             continue
+        if market is not None:
+            market[day] = environment(panel, day, rows)
         frames[day] = selection.shortlist(rows, day)
     selection.complete(frames, fill=fill)
     scheduled = {}
@@ -76,7 +79,7 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
     return projected, executed
 
 
-def evaluate(panel, program, runtime, capital, selection, *, fill=False, baseline=None):
+def evaluate(panel, program, runtime, capital, selection, *, fill=False, baseline=None, timing=False):
     days = [d for d in panel.days if d >= str(program.start)]
     split = len(days) - program.holdoutDays
     if split < 12:
@@ -86,7 +89,9 @@ def evaluate(panel, program, runtime, capital, selection, *, fill=False, baselin
     samples, execution = {}, {}
     errors = {}
     for phase, dates in phases.items():
-        frames = schedule(panel, dates, selection, program.cadence, fill=fill)
+        market = {} if timing else None
+        frames = schedule(panel, dates, selection, program.cadence, fill=fill, market=market)
+        runner = TimingProgram(runtime, panel, market) if timing else runtime
         if daily:
             first_seen = {}
             for day, rows in frames.items():
@@ -96,7 +101,7 @@ def evaluate(panel, program, runtime, capital, selection, *, fill=False, baselin
             tape = cross_daily_execution.DailyTape(selection.root, dates, required)
         else:
             tape = cross_execution.ArchivedTape(selection.root, dates[0], dates[-1])
-        samples[phase], execution[phase] = run_phase(panel, dates, program, runtime, capital, selection,
+        samples[phase], execution[phase] = run_phase(panel, dates, program, runner, capital, selection,
                                                      tape, frames, daily=daily, fill=fill, baseline=baseline)
         errors.update(tape.errors)
     if daily:

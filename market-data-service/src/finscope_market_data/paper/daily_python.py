@@ -253,6 +253,8 @@ def dynamic_revisions(db, cutoff, *, leaders=False):
                      managed=bool(row.get("portfolioAware")), automatic=bool(request.get("revisionTrigger")),
                      capital=request["capital"], review=row.get("review"), performance=summary,
                      researchOnly=bool(request.get("researchOnly")), source=request.get("researchSource"))
+        if request.get("dailyTiming"):
+            entry["dailyTiming"] = True
         if not row.get("versions"):
             studies[f"dynamic-study-{job}"] = entry
             continue
@@ -390,6 +392,8 @@ def queue_revision(jobs, cutoff, *, research_only=False, leader=False):
         label = LEADER_AXES[axis][0]
         title = f"优势策略改进 · {label}"
         trigger = dict(kind="LEADER", job=parent["job"], axis=axis, label=label, through=parent["through"])
+        if axis in ("ENTRY", "EXIT") and parent["pool"] == "MARKET_DAILY" and parent["program"]["cadence"] == "DAILY":
+            extra["dailyTiming"] = True
         extra["priorRevisions"] = siblings
         from .cross_comparison import development_reference
         extra["developmentReference"] = development_reference(jobs.lab.path.parent, parent, axis, cutoff)
@@ -421,6 +425,9 @@ def prepare_revision(request, invoke):
         aim = ("原版开发和检验两段扣费收益为正且领先对照。保留它的优势，不假定新版本一定更好。"
                "历史数据可能有未核实权益。不得按检验段调阈值。" + LEADER_AXES[trigger["axis"]][1])
     reference = dict(trigger=trigger, parent=parent, prior=[r["name"] for r in request.get("priorRevisions", [])])
+    if request.get("dailyTiming"):
+        from .cross_protocol import TIMING_INPUTS
+        aim += TIMING_INPUTS
     if request.get("developmentReference"):
         reference["developmentReference"] = request["developmentReference"]
         aim += "开发段单项回放是历史近似研究，资金流为事后补取。不要照搬已试规则，不引入当前运行环境没有的输入。"
@@ -529,6 +536,8 @@ baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCa
             terms = CapitalChoice(capital=int(revision["capital"]), reason=f"沿用研究 #{revision['job']} 的本金，单独比较逻辑调整")
             plan = plan.model_copy(update={"funding": terms})
             extra = dict(dynamicParent=revision, researchOnly=bool(request.get("researchOnly") or revision["researchOnly"]))
+            if revision.get("dailyTiming"):
+                extra["dailyTiming"] = True
         return dict(**{**request, **extra, "capital": terms.selected(), "funding": terms.terms()},
                     crossSection=True, dynamicUniverse=True, portfolioAware=True, fillRaw=plan.pool == "MARKET_MINUTE", researchStart=selected["start"],
                     direction=plan.model_dump(), researchSource=source, feedbackThrough=cutoff.isoformat(),

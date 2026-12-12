@@ -154,3 +154,54 @@ def test_revision_routes_control_to_original_main_not_its_internal_control():
     _, different = cross_managed.run_phase(panel, DAYS, SimpleNamespace(), revised, 10000, selection, Tape(),
                                            dict.fromkeys(DAYS, {"600001": {}}), daily=True, fill=False, baseline=original)
     assert different["matchesOriginalControl"] is False
+
+
+def test_timing_uses_market_before_screen_and_current_lots_without_altering_original():
+    from finscope_market_data.paper.cross_timing import TimingProgram
+
+    code = "600001"
+    rows = {str(i): {"relative_momentum_20": -.03} for i in range(100)}
+    rows[code] = {"relative_momentum_20": .01, "momentum_5": .05}
+    closes = dict(zip(DAYS, (50., 11., 10., 120.)))
+    panel = SimpleNamespace(days=DAYS, index=dict.fromkeys(DAYS, 100), opening=lambda *_: 10.,
+                            close=lambda day, _: closes[day], members=dict.fromkeys(DAYS, rows),
+                            rows=lambda _: rows)
+    selection = SimpleNamespace(sessions={d: dict(ready=[code]) for d in DAYS},
+                                shortlist=lambda full, day: {code: full[code]}, complete=lambda *_a, **_kw: None)
+    market = {}
+    frames = cross_managed.schedule(panel, DAYS, selection, "DAILY", market=market)
+    states = {}
+
+    def decide(frame, day, *, portfolio, capital, control):
+        states[day] = portfolio
+        return {code: .1} if day == DAYS[0] else None
+
+    def unchanged(frame, day, *, portfolio, capital, control):
+        assert "marketClose" not in portfolio and "holdingTiming" not in portfolio
+        return {}
+
+    revised = TimingProgram(SimpleNamespace(decide_cross_section=decide), panel, market)
+    baseline = SimpleNamespace(decide_cross_section=unchanged)
+    cross_managed.run_phase(panel, DAYS, SimpleNamespace(), revised, 10000, selection, Tape(), frames,
+                            daily=True, fill=False, baseline=baseline)
+    assert states[DAYS[0]]["marketClose"]["breadth"] == pytest.approx(1 / 101)
+    assert states[DAYS[0]]["holdingTiming"] == {}
+    assert states[DAYS[1]]["holdingTiming"][code]["drawdown"] == 0.
+    assert states[DAYS[2]]["holdingTiming"][code]["drawdown"] == pytest.approx(10 / 11 - 1)
+    assert states[DAYS[2]]["holdingTiming"][code]["momentum5"] == .05
+    assert states[DAYS[2]]["marketClose"]["day"] == DAYS[2]
+    state = dict(positionDetails={code: dict(stale=True, oldestLotDate=DAYS[1])})
+    revised.decide_cross_section(frames[DAYS[2]], DAYS[2], portfolio=state, control=False, capital=10000)
+    assert states[DAYS[2]]["holdingTiming"][code] == dict(drawdown=None, momentum5=None)
+    assert "holdingTiming" not in state
+
+
+def test_lot_drawdown_does_not_bridge_missing_sessions_or_prices():
+    from finscope_market_data.paper.cross_timing import lot_drawdown
+
+    closes = dict(zip(DAYS, (20., 12., None, 10.)))
+    panel = SimpleNamespace(days=DAYS, close=lambda day, _: closes[day])
+    assert lot_drawdown(panel, "600001", DAYS[1], DAYS[-1]) is None
+    panel.days = [DAYS[1], DAYS[-1]]
+    assert lot_drawdown(panel, "600001", DAYS[1], DAYS[-1]) is None
+    assert lot_drawdown(panel, "600001", DAYS[0], DAYS[-1]) is None

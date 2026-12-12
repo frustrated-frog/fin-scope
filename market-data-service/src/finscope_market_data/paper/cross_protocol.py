@@ -84,6 +84,16 @@ class AuthoredProgram(DynamicProgram):
     screen: AuthoredScreen
 
 
+TIMING_INPUTS = """
+可用 ctx["marketClose"] 的 index5、index20（沪深 300 近五日、二十日收益）、breadth（初筛前非 ST
+股票近二十日收益为正的比例，至少 100 只且覆盖一半名单）、regime（偏强、偏弱、分化、样本不足）。
+指数二十日涨跌与上涨占比高低于一半同向时分别为偏强或偏弱。可比较弱市持续下行和弱市反弹时的入场。
+ctx["holdingTiming"] 以实际持仓代码为键。momentum5 是个股近五日收益，drawdown 是从剩余最早一笔
+持仓买入日到当日的复权收盘价相对区间最高收盘价的跌幅，值非正。可结合相对指数强弱研究止盈。
+比率均为小数。缺失数值为 None，旧估值持仓两项均为 None。保持原方向和其他规则不变。
+"""
+
+
 def author_dynamic(invoke, request, start, holdout):
     minute = request["direction"]["pool"] == "MARKET_MINUTE"
     instruction = ("分钟精筛只向 decide 提供名单内有完整当日 48 根五分钟线的股票。minute_return_30 为收盘前"
@@ -130,6 +140,8 @@ expectedReturns，按配置金额估算扣往返成本后预期收益除以 full
 allocation 取 EQUAL（默认）、MIN_VARIANCE 或 RISK_PARITY。horizon 取预期持有交易日1至10，默认1，
 用约60日内至多20个不重叠区间估计共同风险，样本不足回退等权。策略和对照尽量使用相同的组合规则。
 """
+    if request.get("dailyTiming"):
+        contract += TIMING_INPUTS
     candidate = invoke(AuthoredProgram, contract + """
 先用 screen 指定逐日沪深初筛规则、排序字段、方向和符合机制的候选数量，再实现 decide(ctx)。
 初筛过滤按闭区间，边界为 null 表示不限，要求所选字段有值。同分按代码排序。

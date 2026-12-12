@@ -1,8 +1,11 @@
 """Conditions available at the closing decision, before the next opening auction."""
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import date
 from enum import StrEnum
 from math import isfinite
 
+from ..forecast.trading_calendar import consecutive_observed_sessions
+from ..research_panel import stock_key
 from .cross_allocation import _index_move
 
 
@@ -70,3 +73,48 @@ def sale_outcomes(days, signals, orders):
                 event.update(executionDay=next_day, shares=order.get("quantity", 0), outcome=order["fillStatus"])
             else:
                 event["outcome"] = "NO_ORDER" if next_day else "SAMPLE_END"
+
+
+def holding_momentum(panel, day, code, row):
+    # A holding need not still pass today's screen.
+    if row is None:
+        key = stock_key(code)
+        row = panel.features.technical(day, [key]).loc[key]
+    value = row.get("momentum_5")
+    return float(value) if value is not None and isfinite(value) else None
+
+
+def lot_drawdown(panel, code, first, day):
+    """Signed drawdown over the surviving lots, requiring an unbroken adjusted price history."""
+    if not first:
+        return None
+    days = [d for d in panel.days if first <= d <= day]
+    if not days or days[0] != first or days[-1] != day:
+        return None
+    dates = list(map(date.fromisoformat, days))
+    if not all(consecutive_observed_sessions(x, y) for x, y in zip(dates, dates[1:])):
+        return None
+    closes = [panel.close(d, code) for d in days]
+    if any(value is None for value in closes):
+        return None
+    return round(closes[-1] / max(closes) - 1, 12)
+
+
+class TimingProgram:
+    """Supply only the current day's context to an opted-in research script, never the frozen parent."""
+
+    def __init__(self, runtime, panel, market):
+        self.runtime = runtime
+        self.panel = panel
+        self.market = market
+
+    def decide_cross_section(self, rows, day, *, capital, control, portfolio):
+        holdings = {}
+        for code, item in portfolio["positionDetails"].items():
+            stale = item["stale"]
+            holdings[code] = dict(
+                drawdown=None if stale else lot_drawdown(self.panel, code, item["oldestLotDate"], day),
+                momentum5=None if stale else holding_momentum(self.panel, day, code, rows.get(code)),
+            )
+        inputs = dict(portfolio, marketClose=asdict(self.market[day]), holdingTiming=holdings)
+        return self.runtime.decide_cross_section(rows, day, capital=capital, control=control, portfolio=inputs)

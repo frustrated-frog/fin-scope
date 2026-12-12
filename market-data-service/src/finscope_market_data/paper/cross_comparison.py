@@ -12,7 +12,7 @@ from . import cross_daily_execution, cross_execution, cross_flows, cross_live, c
 from .alpha_daily import get, save
 from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
-from .cross_timing import environment, sale_outcomes
+from .cross_timing import TimingProgram, environment, sale_outcomes
 from .cross_universe import DatedSelection
 from .cross_variants import DESCRIPTION, Rule, Variant
 from .engine import SHANGHAI
@@ -113,8 +113,10 @@ def paired_replay(panel, days, capital, tape, frames, pair):
     return replay, sample["decisions"]
 
 
-def compare_phase(panel, runtime, days, capital, selection, flows, sessions):
+def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, timing=False):
     frames, scores, required, coverage, market = inputs(panel, selection, days, flows, sessions)
+    if timing:
+        runtime = TimingProgram(runtime, panel, market)
     tape = cross_daily_execution.DailyTape(selection.root, days, required)
     if tape.errors:
         raise ValueError("缺少原始日线包 " + ",".join(sorted(tape.errors)))
@@ -183,7 +185,7 @@ def run(root, job, *, fill_flows=False):
             if not days or not set(days) <= set(panel.days) or archived["capital"] != request["capital"]:
                 raise ValueError("缺少归档日期或本金不一致")
             row, codes = compare_phase(panel, runtime, days, archived["capital"], selection, flows,
-                                       study["selection"]["sessions"])
+                                       sessions, timing=request.get("dailyTiming", False))
             phases[phase] = row
             traded.update(codes)
     data = dict(job=job, asOf=last, created=datetime.now(SHANGHAI).isoformat(), capital=request["capital"],

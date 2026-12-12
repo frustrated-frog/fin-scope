@@ -56,6 +56,7 @@ def author(request, *, changed):
     def invoke(schema, prompt):
         original = request["dynamicParent"]["program"]
         assert original["code"] in prompt and "换手过高" in prompt and "positionDetails" in prompt
+        assert (cross_protocol.TIMING_INPUTS in prompt) == bool(request.get("dailyTiming"))
         code = "def decide(ctx): return None" if changed else "# 仅改注释\n" + original["code"]
         return schema(**{**original, "code": code, "screen": dict(original["screen"], factors=[], industryRelative=False)})
     return cross_protocol.author_dynamic(invoke, request, "2026-08-03", 12)
@@ -226,10 +227,12 @@ def test_leader_plan_is_daily_idempotent_independent_and_does_not_repeat_code(tm
             request = json.loads(raw)
             assert request["dynamicParent"]["job"] == 1 and request["researchOnly"] and not request["autoStart"]
             assert request["revisionTrigger"]["axis"] == axis and request["revisionTrigger"]["kind"] == "LEADER"
+            assert bool(request.get("dailyTiming")) == (axis in ("ENTRY", "EXIT"))
             assert [r["job"] for r in request["priorRevisions"]] == previous[::-1]
 
             def invoke(schema, prompt):
                 assert daily_python.LEADER_AXES[axis][1] in prompt
+                assert (cross_protocol.TIMING_INPUTS in prompt) == (axis in ("ENTRY", "EXIT"))
                 return schema(mechanism="行为偏差", hypothesis="反弹形成之后再入场可减少亏损", falsifier="若组合回撤扩大则放弃",
                               comparison="与原主策略比较最大回撤和收益")
             ready = daily_python.prepare(lab.jobs, request, invoke)
