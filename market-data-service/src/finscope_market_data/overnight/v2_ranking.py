@@ -9,7 +9,9 @@ import lightgbm as lgb
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 
-from finscope_market_data.overnight import continuation_evidence, environment, return_distribution, scan_path, staged_forecast
+from finscope_market_data.overnight import (
+    continuation_evidence, environment, loss_guard, return_distribution, scan_path, staged_forecast,
+)
 from finscope_market_data.overnight.engine import TARGETS
 from finscope_market_data.overnight.joint_learning import TREE_PARAMETERS, LOSS_THRESHOLD
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, observations, read_panel
@@ -151,6 +153,12 @@ def study(panel, decision, live, cost):
     except Exception as error:
         logger.exception('Net distribution unavailable at %s', decision)
         result['distributionError'] = type(error).__name__
+    if 'distribution' in result:
+        try:
+            result['lossGuard'] = loss_guard.predict(returns[loss_guard.TARGET], live, result['distribution'], MIN_DAYS)
+        except Exception as error:
+            logger.exception('Loss classifier unavailable at %s', decision)
+            result['lossGuardError'] = type(error).__name__
     try:
         result['staged'] = staged_forecast.predict(training, decision, live, MIN_DAYS, MIN_PEERS)
     except Exception as error:
@@ -213,6 +221,8 @@ def forward_study(store, decision, candidates, results, cost):
         logger.exception('Continuation forecasts unavailable at %s', decision)
         result['continuationError'] = type(error).__name__
     if panel_error:
+        result.pop('lossGuard', None)
+        result['lossGuardError'] = panel_error
         result.pop('environment', None)
         result['environmentError'] = panel_error
         result.pop('staged', None)

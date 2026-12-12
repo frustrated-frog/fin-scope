@@ -20,10 +20,10 @@ def losses(forecast, actual):
             'pinball': fmean(max(q * e, (q - 1) * e) for q, e in zip(model.QUANTILES, errors))}
 
 
-def rankings(rows):
+def rankings(rows, arms=ARMS):
     # Prior-only rows can still have a distribution. They never supply a fictitious direction rank.
     eligible = [r for r in rows if r['direction'] is not None]
-    return {key: [r['code'] for r in sorted(eligible, key=lambda r: (-r[key], r['code']))] for key in ARMS}
+    return {key: [r['code'] for r in sorted(eligible, key=lambda r: (-r[key], r['code']))] for key in arms}
 
 
 def paired(order, outcomes, k):
@@ -105,12 +105,11 @@ def rank_summary(windows, limit):
     return summary
 
 
-def accounts(db, windows, cutoff, cost, through):
+def accounts(db, plans, cutoff, cost, through, methods=ARMS):
     books = []
-    plans = {day: w['pairs']['3']['lists'] for day, w in windows if w['pairs']['3']}
     if not plans:
         return books
-    for arm in ARMS:
+    for arm in methods:
         schedule = {day: picks[arm] for day, picks in plans.items()}
         for capital in (10_000, 100_000):
             book = simulate(db, schedule, cutoff, capital, through)
@@ -139,7 +138,8 @@ def summarize(db, daily, through):
         if cutoff != '15:00':
             info['ranks'] = [rank_summary(windows, k) for k in LIMITS]
             if target == '10:00':
-                data = accounts(db, windows, cutoff, cost, through)
+                plans = {day: w['pairs']['3']['lists'] for day, w in windows if w['pairs']['3']}
+                data = accounts(db, plans, cutoff, cost, through)
                 books.extend(data)
                 info['accounts'] = [{k: v for k, v in b.items() if k not in ('events', 'flags', 'curve')} for b in data]
         groups.append(info)

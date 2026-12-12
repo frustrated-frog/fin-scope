@@ -7,7 +7,7 @@ from statistics import fmean
 
 from finscope_market_data.overnight import (
     continuation, continuation_evidence, distribution_review, environment, environment_review, return_distribution,
-    scan_path, staged_forecast,
+    loss_guard, loss_review, scan_path, staged_forecast,
 )
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, HISTORY_DAYS, read_panel
 from finscope_market_data.overnight.v2_execution import simulate
@@ -126,6 +126,7 @@ def frozen(db, through):
             value.pop('scanPath', None)
         if not timely_stage(value, key, job['finishedAt']):
             value.pop('distribution', None)
+            value.pop('lossGuard', None)
         staged = value.get('staged') or {}
         if staged.get('version') != staged_forecast.VERSION or not timely_stage(value, key, job['finishedAt']):
             value.pop('staged', None)
@@ -140,6 +141,10 @@ def frozen(db, through):
             combined = studies.setdefault(key, {'direction': {'rows': []}, 'targets': {}})
             if 'distribution' in value:
                 combined.setdefault('holdingDistributions', []).append(value['distribution'])
+                if 'lossGuard' in value:
+                    combined.setdefault('holdingLossGuards', []).append((value['lossGuard'], value['distribution']))
+            if value.get('lossGuardError'):
+                combined['lossGuardError'] = value['lossGuardError']
             combined['direction']['rows'].extend(value.get('direction', {}).get('rows', []))
             if 'environment' in value:
                 group = combined.setdefault('environment', {**context, 'rows': []})
@@ -336,6 +341,17 @@ def evaluate(db, through, *, replay=False):
                 raise
             logger.exception('Invalid frozen distribution at %s', decision)
             entry['distributionError'] = type(error).__name__
+        if replay and result.get('lossGuardError'):
+            raise ValueError(f"Loss classifier failed at {decision}: {result['lossGuardError']}")
+        try:
+            loss_review.attach(entry)
+            if replay and entry.get('lossGuardError'):
+                raise ValueError(f"Loss evidence mismatch at {decision}")
+        except Exception as error:
+            if replay:
+                raise
+            logger.exception('Invalid loss estimates at %s', decision)
+            entry['lossGuardError'] = type(error).__name__
         staged = result.get('staged') or {}
         for method, model in [('direction', result), ('stagedDirection', staged),
                               ('continuationDirection', extra)]:
@@ -403,6 +419,15 @@ def evaluate(db, through, *, replay=False):
             raise
         logger.exception('Could not summarize overnight return distributions')
         summary['distributionError'] = type(error).__name__
+    if any('lossGuardError' in w or w['study'].get('lossGuardError') for w in daily):
+        summary['lossGuardError'] = 'INCOMPLETE'
+    try:
+        summary['lossGuard'], report['lossAccounts'] = loss_review.summarize(db, daily, through)
+    except Exception as error:
+        if replay:
+            raise
+        logger.exception('Could not summarize loss estimates')
+        summary['lossGuardError'] = type(error).__name__
     return report
 
 
@@ -417,6 +442,8 @@ def dashboard(store, now):
                 and replay.get('stagedVersion', staged_forecast.VERSION) == staged_forecast.VERSION):
             if (replay.get('distribution') or {}).get('version') != return_distribution.VERSION:
                 replay.pop('distribution', None)
+            if not replay.get('distribution') or (replay.get('lossGuard') or {}).get('version') != loss_guard.VERSION:
+                replay.pop('lossGuard', None)
             if replay.get('environmentVersion') != environment.VERSION:
                 replay.pop('environmentVersion', None)
                 replay.pop('environments', None)
