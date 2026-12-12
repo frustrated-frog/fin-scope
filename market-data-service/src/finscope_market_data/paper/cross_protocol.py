@@ -104,6 +104,20 @@ peerRise 是二十日收益为正的比例。少于 8 家则三项均为 None。
 """
 
 
+CYCLE_INPUTS = {
+    "DURABLE": """
+ctx["earningsHistory"] 仅包含当日初筛名单中有完整三组单季净利润同比数据的代码。使用当日 15 时已披露的版本，
+period 为最近季末日期，growing 为近三季中单季净利润超过上年同期且上年同期盈利的季数，
+streak 为从最近一季向前连续满足条件的季数。缺失代码不得按零处理，保留原位。
+""",
+    "REENTRY": """
+ctx["recentExits"] 仅含清仓当日起十个交易日内、当前仍为空仓且入选当日初筛的代码。部分卖出和未成交不计清仓。
+soldAt 为清仓日期，priorLow 为清仓日至昨日最低复权收盘相对清仓日复权收盘的收益率，today 为今日涨跌幅。
+两项均为小数，清仓当日或连续行情不足时均为 None，不可当作企稳。未在字典中的候选沿用原入场规则。
+""",
+}
+
+
 def author_dynamic(invoke, request, start, holdout):
     minute = request["direction"]["pool"] == "MARKET_MINUTE"
     instruction = ("分钟精筛只向 decide 提供名单内有完整当日 48 根五分钟线的股票。minute_return_30 为收盘前"
@@ -154,6 +168,8 @@ allocation 取 EQUAL（默认）、MIN_VARIANCE 或 RISK_PARITY。horizon 取预
         contract += TIMING_INPUTS
     if request.get("dailyQuality"):
         contract += QUALITY_INPUTS
+    if request.get("dailyCycle"):
+        contract += CYCLE_INPUTS[request["dailyCycle"]]
     candidate = invoke(AuthoredProgram, contract + """
 先用 screen 指定逐日沪深初筛规则、排序字段、方向和符合机制的候选数量，再实现 decide(ctx)。
 初筛过滤按闭区间，边界为 null 表示不限，要求所选字段有值。同分按代码排序。

@@ -257,6 +257,8 @@ def dynamic_revisions(db, cutoff, *, leaders=False):
             entry["dailyTiming"] = True
         if request.get("dailyQuality"):
             entry["dailyQuality"] = True
+        if request.get("dailyCycle"):
+            entry["dailyCycle"] = request["dailyCycle"]
         if not row.get("versions"):
             studies[f"dynamic-study-{job}"] = entry
             continue
@@ -335,9 +337,15 @@ LEADER_AXES = {
                    "区分行业内普涨与孤立上涨，不把两项简单平均。保持原持仓与退出条件。"),
     "DURATION": ("持有期限", "只调整已持有股票的续持期限。结合持仓相对沪深 300 的五日强弱与买入后回撤，"
                  "研究排名转弱时是否继续持有。保留原入场排名、最低持有期、整手、止损和风险退出。"),
+    "DURABLE": ("盈利持续性", "只改新仓排序，比较单季净利润连续增长和偶发增长。保留缺数据候选及原持仓位置，"
+                "不改变持仓数量、总仓位与退出规则。"),
+    "REENTRY": ("回调后二次入场", "只调整近期实际清仓后再次入选的新仓。结合涨幅相对指数的强弱与清仓后回调、"
+                "企稳程度研究何时买回。不改变首次入场、原持仓排序和卖出规则，未触发时不宣称改进。"),
+    "BUDGET": ("市场环境与仓位", "只改目标仓位。结合指数强弱、市场上涨占比与反弹状态，"
+               "研究如何减少无效减仓和反复交易。缺数据沿用原仓位，不超过原预算，保持原排序、入场和退出约束。"),
 }
 QUALITY_AXES = ("CASH_QUALITY", "PEER_TREND")
-DAILY_AXES = (*QUALITY_AXES, "DURATION")
+DAILY_AXES = (*QUALITY_AXES, "DURATION", "DURABLE", "REENTRY", "BUDGET")
 
 
 def leader_candidate(db, cutoff):
@@ -408,6 +416,8 @@ def queue_revision(jobs, cutoff, *, research_only=False, leader=False):
             extra["dailyTiming"] = True
         if axis in QUALITY_AXES:
             extra["dailyQuality"] = True
+        if axis in ("DURABLE", "REENTRY"):
+            extra["dailyCycle"] = axis
         extra["priorRevisions"] = siblings
         from .cross_comparison import development_reference
         extra["developmentReference"] = development_reference(jobs.lab.path.parent, parent, axis, cutoff)
@@ -445,6 +455,9 @@ def prepare_revision(request, invoke):
     if request.get("dailyQuality"):
         from .cross_protocol import QUALITY_INPUTS
         aim += QUALITY_INPUTS
+    if request.get("dailyCycle"):
+        from .cross_protocol import CYCLE_INPUTS
+        aim += CYCLE_INPUTS[request["dailyCycle"]]
     if request.get("developmentReference"):
         reference["developmentReference"] = request["developmentReference"]
         aim += "开发段单项回放是历史近似研究，资金流为事后补取。不要照搬已试规则，不引入当前运行环境没有的输入。"
@@ -557,6 +570,8 @@ baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCa
                 extra["dailyTiming"] = True
             if revision.get("dailyQuality"):
                 extra["dailyQuality"] = True
+            if revision.get("dailyCycle"):
+                extra["dailyCycle"] = revision["dailyCycle"]
         return dict(**{**request, **extra, "capital": terms.selected(), "funding": terms.terms()},
                     crossSection=True, dynamicUniverse=True, portfolioAware=True, fillRaw=plan.pool == "MARKET_MINUTE", researchStart=selected["start"],
                     direction=plan.model_dump(), researchSource=source, feedbackThrough=cutoff.isoformat(),

@@ -27,6 +27,35 @@ class Tape:
         return dict.fromkeys(codes, SimpleNamespace(close=11.))
 
 
+@pytest.mark.parametrize("frozen", [True, False])
+def test_reentry_context_uses_own_settled_fills_and_never_changes_frozen_parent(frozen):
+    code = "600001"
+    states = {}
+
+    def decide(frame, day, *, portfolio, capital, control):
+        states[day, control] = portfolio
+        if not control and day == DAYS[0]:
+            return {code: .1}
+        return {}
+
+    def unchanged(frame, day, *, portfolio, capital, control):
+        assert "recentExits" not in portfolio
+        return {}
+
+    panel = SimpleNamespace(index=dict.fromkeys(DAYS, 100), opening=lambda *_: 10., close=lambda *_: 11.,
+                            features=SimpleNamespace(dates={d: i for i, d in enumerate(DAYS)}))
+    selection = SimpleNamespace(sessions={d: dict(ready=[code]) for d in DAYS})
+    frames = {day: {code: {}} for day in DAYS if day != DAYS[2]}
+    runtime = SimpleNamespace(decide_cross_section=decide)
+    baseline = SimpleNamespace(decide_cross_section=unchanged) if frozen else None
+    cross_managed.run_phase(panel, DAYS, SimpleNamespace(), runtime, 10000, selection, Tape(), frames,
+                            daily=True, fill=False, baseline=baseline, daily_cycle="REENTRY")
+    assert states[DAYS[1], False]["recentExits"] == {}
+    assert states[DAYS[3], False]["recentExits"] == {code: dict(soldAt=DAYS[2], priorLow=0., today=0.)}
+    if not frozen:
+        assert states[DAYS[3], True]["recentExits"] == {}
+
+
 @pytest.mark.parametrize("daily", [True, False])
 def test_next_decision_receives_fills_not_fractional_targets_and_matches_forward_book(daily):
     states = {}

@@ -58,6 +58,8 @@ def author(request, *, changed):
         assert original["code"] in prompt and "换手过高" in prompt and "positionDetails" in prompt
         assert (cross_protocol.TIMING_INPUTS in prompt) == bool(request.get("dailyTiming"))
         assert (cross_protocol.QUALITY_INPUTS in prompt) == bool(request.get("dailyQuality"))
+        for name, instructions in cross_protocol.CYCLE_INPUTS.items():
+            assert (instructions in prompt) == (request.get("dailyCycle") == name)
         code = "def decide(ctx): return None" if changed else "# 仅改注释\n" + original["code"]
         return schema(**{**original, "code": code, "screen": dict(original["screen"], factors=[], industryRelative=False)})
     return cross_protocol.author_dynamic(invoke, request, "2026-08-03", 12)
@@ -213,8 +215,9 @@ def test_leader_plan_is_daily_idempotent_independent_and_does_not_repeat_code(tm
     leading_fixture(lab)
     monkeypatch.setattr(cross_job, "observed_window", lambda _, day: ("2026-03-02", day))
     previous = []
-    axes = ("ENTRY", "EXIT", "SELECTION", "CASH_QUALITY", "PEER_TREND", "DURATION", None)
-    for day, axis in zip(("10", "11", "14", "15", "16", "17", "18"), axes):
+    axes = ("ENTRY", "EXIT", "SELECTION", "CASH_QUALITY", "PEER_TREND", "DURATION",
+            "DURABLE", "REENTRY", "BUDGET", None)
+    for day, axis in zip(("10", "11", "14", "15", "16", "17", "18", "21", "22", "23"), axes):
         at = datetime.fromisoformat(f"2026-12-{day}T20:01:00+08:00")
         regular = daily_python.queue(lab.jobs, at)
         with lab.db() as db:
@@ -232,11 +235,14 @@ def test_leader_plan_is_daily_idempotent_independent_and_does_not_repeat_code(tm
             assert request["dailyTiming"] is True
             use_quality = axis in ("CASH_QUALITY", "PEER_TREND")
             assert bool(request.get("dailyQuality")) == use_quality
+            assert request.get("dailyCycle") == (axis if axis in ("DURABLE", "REENTRY") else None)
             assert [r["job"] for r in request["priorRevisions"]] == previous[::-1]
 
             def invoke(schema, prompt):
                 assert daily_python.LEADER_AXES[axis][1] in prompt
                 assert (cross_protocol.QUALITY_INPUTS in prompt) == use_quality
+                for name, instructions in cross_protocol.CYCLE_INPUTS.items():
+                    assert (instructions in prompt) == (name == axis)
                 assert cross_protocol.TIMING_INPUTS in prompt and "volatility20" in prompt and "rebound" in prompt
                 return schema(mechanism="行为偏差", hypothesis="反弹形成之后再入场可减少亏损", falsifier="若组合回撤扩大则放弃",
                               comparison="与原主策略比较最大回撤和收益")
@@ -251,7 +257,7 @@ def test_leader_plan_is_daily_idempotent_independent_and_does_not_repeat_code(tm
                        (at.isoformat(), json.dumps(request), job["jobId"]))
             previous.append(job["jobId"])
         assert daily_python.queue(lab.jobs, at) == job
-    assert len(set(previous)) == 6
+    assert len(set(previous)) == 9
 
 
 @pytest.mark.parametrize("pool,cadence", [("MARKET_MINUTE", "DAILY"), ("MARKET_DAILY", "WEEKLY")])

@@ -2,9 +2,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from finscope_market_data.paper import cross_job
 from finscope_market_data.paper.cross_allocation import RankedTargets
 from finscope_market_data.paper.cross_cycle import (
-    RepeatEntry, growth_history, prioritize, record_exposure, scale_budget,
+    CycleProgram, RepeatEntry, growth_history, prioritize, record_exposure, scale_budget,
 )
 from finscope_market_data.paper.cross_timing import Regime, execution_outcomes
 from finscope_market_data.paper.cross_variants import Rule, Variant
@@ -13,6 +14,29 @@ from finscope_market_data.research_statements import StatementHistory
 A, B, C = "600001", "600002", "600003"
 DAYS = [f"2026-12-{i:02}" for i in (1, 2, 3, 4, 7, 8, 9, 10, 11, 14, 15, 16)]
 DATES = {day: i for i, day in enumerate(DAYS)}
+
+
+@pytest.mark.parametrize("options", [
+    dict(dailyCycle="UNKNOWN"), dict(dailyTiming=False), dict(researchOnly=False),
+    dict(direction={"pool": "MARKET_MINUTE"}),
+])
+def test_cycle_inputs_require_daily_research_without_activation(options):
+    request = dict(researchDate=DAYS[0], dailyCycle="DURABLE", dailyTiming=True, researchOnly=True,
+                   dynamicUniverse=True, portfolioAware=True, direction={"pool": "MARKET_DAILY"})
+    with pytest.raises(ValueError, match="日频持仓研究"):
+        cross_job.run(None, 1, request | options, None, None)
+
+
+def test_earnings_only_includes_the_current_snapshot_and_does_not_modify_portfolio():
+    def decide(rows, day, *, capital, control, portfolio):
+        return portfolio
+
+    history = {DAYS[0]: {A: dict(growing=1, streak=0)}, DAYS[1]: {A: dict(growing=3, streak=3)}}
+    runner = CycleProgram(SimpleNamespace(decide_cross_section=decide), None, "DURABLE", history)
+    portfolio = {}
+    result = runner.decide_cross_section({A: {}}, DAYS[0], capital=10000, control=False, portfolio=portfolio)
+    assert result == {"earningsHistory": history[DAYS[0]]}
+    assert not portfolio
 
 
 def test_single_quarters_use_disclosures_at_close_ignore_negative_base_and_later_revision(tmp_path):

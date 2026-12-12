@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 
 from . import cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_screen
+from .cross_cycle import CycleProgram, persistence
 from .cross_opportunity import quality_inputs
 from .cross_panel import period
 from .cross_timing import TimingProgram, environment
@@ -30,20 +31,30 @@ def schedule(panel, days, selection, cadence, *, fill=False, market=None, qualit
     return scheduled
 
 
-def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *, daily, fill, baseline=None):
+def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *, daily, fill, baseline=None,
+              daily_cycle=None):
     sample = dict(curve=[[d] for d in days], decisions={})
     warmed = set()
     same_as_control = baseline is not None
+    runners = [runtime, baseline if baseline is not None else runtime]
+    if daily_cycle:
+        histories = persistence(panel, frames) if daily_cycle == "DURABLE" else None
+        # A frozen parent must receive its original contract, even on the child's book.
+        for i in range(1 if baseline is not None else 2):
+            runners[i] = CycleProgram(runtime, panel, daily_cycle, histories)
 
     def on_close(day, end, books):
         nonlocal same_as_control
+        for runner, book in zip(runners, books):
+            if isinstance(runner, CycleProgram):
+                runner.settle(day, book["positions"])
         if day not in frames:
             return None
         rows = frames[day]
         raw = tape.closes(day, rows.keys()) if daily else {}
         pair, policies = [], []
         for i, book in enumerate(books):
-            runner = baseline if i and baseline is not None else runtime
+            runner = runners[i]
             weights, policy = cross_live.decide_portfolio(
                 book, rows, day, runner, capital, end, bool(i) and baseline is None, raw, panel
             )
@@ -83,7 +94,7 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
 
 
 def evaluate(panel, program, runtime, capital, selection, *, fill=False, baseline=None, timing=False,
-             daily_quality=False):
+             daily_quality=False, daily_cycle=None):
     days = [d for d in panel.days if d >= str(program.start)]
     split = len(days) - program.holdoutDays
     if split < 12:
@@ -107,7 +118,8 @@ def evaluate(panel, program, runtime, capital, selection, *, fill=False, baselin
         else:
             tape = cross_execution.ArchivedTape(selection.root, dates[0], dates[-1])
         samples[phase], execution[phase] = run_phase(panel, dates, program, runner, capital, selection,
-                                                     tape, frames, daily=daily, fill=fill, baseline=baseline)
+                                                     tape, frames, daily=daily, fill=fill, baseline=baseline,
+                                                     daily_cycle=daily_cycle)
         errors.update(tape.errors)
     if daily:
         execution.update(method="TDX_DAILY_OPEN_TARGET_V2", participation=cross_daily_execution.PARTICIPATION,

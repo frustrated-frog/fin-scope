@@ -130,6 +130,9 @@ def test_development_reference_is_axis_specific_and_requires_prior_completion(tm
     assert [r["rule"] for r in selection["rows"]] == [
         "ORIGINAL", "QUALITY", "ROTATE", "PERSIST", "DECAY_ROTATE", "TILT", "QUALIFIED"]
     for axis, expected in (("CASH_QUALITY", ["ORIGINAL", "QUALITY", "GROWTH"]),
+                           ("DURABLE", ["ORIGINAL", "DURABLE"]),
+                           ("REENTRY", ["ORIGINAL", "REENTRY"]),
+                           ("BUDGET", ["ORIGINAL", "REGIME", "REGIME_NEW"]),
                            ("PEER_TREND", ["ORIGINAL", "INDUSTRY"]),
                            ("DURATION", ["ORIGINAL", "EXTEND", "SHORTEN", "DURATION"])):
         sample = cross_comparison.development_reference(tmp_path, parent_info, axis, cutoff.replace(hour=1))

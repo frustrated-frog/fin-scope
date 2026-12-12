@@ -10,7 +10,7 @@ from ..research_panel import stock_key
 from ..snapshot_store import SnapshotStore
 from . import cross_daily_execution, cross_execution, cross_flows, cross_live, cross_variants
 from .alpha_daily import get, save
-from .cross_cycle import persistence, record_exposure
+from .cross_cycle import CycleProgram, persistence, record_exposure
 from .cross_opportunity import entry_metrics, quality_inputs
 from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
@@ -62,6 +62,9 @@ def development_reference(root, parent, axis, cutoff):
              "CASH_QUALITY": (Rule.GROWTH, Rule.QUALITY),
              "PEER_TREND": (Rule.INDUSTRY,),
              "DURATION": cross_variants.HOLDING,
+             "DURABLE": (Rule.DURABLE,),
+             "REENTRY": (Rule.REENTRY,),
+             "BUDGET": (Rule.REGIME, Rule.REGIME_NEW),
              "SELECTION": (Rule.QUALITY, Rule.ROTATE, Rule.PERSIST, Rule.DECAY_ROTATE, Rule.TILT, Rule.QUALIFIED)}
     relevant = {rule.name for rule in (Rule.ORIGINAL, *rules[axis])}
     dev = study["phases"]["development"]
@@ -106,6 +109,8 @@ def paired_replay(panel, days, capital, tape, frames, pair):
 
     def decide(day, end, books):
         for book, variant in zip(books, pair):
+            if isinstance(variant.parent, CycleProgram):
+                variant.parent.settle(day, book["positions"])
             if variant.repeat:
                 variant.repeat.settle(day, book["positions"], panel.features.dates)
             if variant.rule in cross_variants.BUDGET:
@@ -137,7 +142,8 @@ def paired_replay(panel, days, capital, tape, frames, pair):
     return replay, decisions
 
 
-def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, timing=False, daily_quality=False):
+def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, timing=False, daily_quality=False,
+                  daily_cycle=None):
     quality = {} if daily_quality else None
     frames, scores, required, coverage, market, opportunities = inputs(
         panel, selection, days, flows, sessions, quality=quality
@@ -145,6 +151,13 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
     histories = persistence(panel, frames)
     if timing:
         runtime = TimingProgram(runtime, panel, market, quality=quality)
+
+    def variant_for(rule):
+        runner = runtime
+        if daily_cycle:
+            runner = CycleProgram(runtime, panel, daily_cycle, histories)
+        return Variant(runner, rule, panel, scores, market, opportunities, histories)
+
     tape = cross_daily_execution.DailyTape(selection.root, days, required)
     if tape.errors:
         raise ValueError("缺少原始日线包 " + ",".join(sorted(tape.errors)))
@@ -152,10 +165,9 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
     baseline = None
     rules = list(Rule)
     for offset in range(0, len(rules), 2):
-        pair = [Variant(runtime, rule, panel, scores, market, opportunities, histories)
-                for rule in rules[offset:offset+2]]
+        pair = [variant_for(rule) for rule in rules[offset:offset+2]]
         if len(pair) == 1:
-            pair.append(Variant(runtime, Rule.ORIGINAL, panel, scores, market))
+            pair.append(variant_for(Rule.ORIGINAL))
         replay, decisions = paired_replay(panel, days, capital, tape, frames, pair)
         for i, variant in enumerate(pair[:len(rules) - offset]):
             key, order_key = ("strategy", "orders") if i == 0 else ("control", "controlOrders")
@@ -227,7 +239,8 @@ def run(root, job, *, fill_flows=False):
                 raise ValueError("缺少归档日期或本金不一致")
             row, codes = compare_phase(panel, runtime, days, archived["capital"], selection, flows,
                                        sessions, timing=request.get("dailyTiming", False),
-                                       daily_quality=request.get("dailyQuality", False))
+                                       daily_quality=request.get("dailyQuality", False),
+                                       daily_cycle=request.get("dailyCycle"))
             phases[phase] = row
             traded.update(codes)
     data = dict(job=job, asOf=last, created=datetime.now(SHANGHAI).isoformat(), capital=request["capital"],

@@ -56,24 +56,56 @@ class RepeatEntry:
             self.sold[code] = day
         self.held = set(positions)
 
-    def check(self, panel, day, code, row, market):
+    def path(self, panel, day, code):
         start = self.sold[code]
         days = sorted(d for d in panel.index if start <= d <= day)
         dates = list(map(date.fromisoformat, days))
         closes = [panel.close(d, code) for d in days]
+        result = dict(soldAt=start, priorLow=None, today=None)
+        if (len(closes) >= 2 and all(closes)
+                and all(consecutive_observed_sessions(a, b) for a, b in zip(dates, dates[1:]))):
+            result.update(priorLow=min(closes[:-1]) / closes[0] - 1, today=closes[-1] / closes[-2] - 1)
+        return result
+
+    def check(self, panel, day, code, row, market):
+        path = self.path(panel, day, code)
+        start = path["soldAt"]
         strength = row.get("relative_momentum_20")
         event = dict(kind="WAIT", code=code, soldAt=start, momentum=strength, index20=market.index20)
-        if (strength is None or market.index20 is None or not all(closes)
-                or not all(consecutive_observed_sessions(a, b) for a, b in zip(dates, dates[1:]))):
+        if strength is None or market.index20 is None or (day != start and path["priorLow"] is None):
             return dict(event, reason="连续行情不足")
         if strength <= max(0., market.index20):
             return dict(event, reason="20 日涨幅未同时超过零和指数")
-        if len(closes) < 3 or min(closes[:-1]) >= closes[0]:
+        if day == start or path["priorLow"] >= 0:
             return dict(event, reason="尚未出现离场后的回调")
-        event.update(pullback=min(closes[:-1]) / closes[0] - 1, today=closes[-1] / closes[-2] - 1)
-        if closes[-1] <= closes[-2]:
+        event.update(pullback=path["priorLow"], today=path["today"])
+        if path["today"] <= 0:
             return dict(event, reason="回调后尚未收涨")
         return dict(event, kind="REENTER", reason="强势股回调后收涨")
+
+
+class CycleProgram:
+    """Optional Astra context. One instance per book, including in comparison replays."""
+
+    def __init__(self, runtime, panel, mode, histories):
+        if mode not in ("DURABLE", "REENTRY") or (mode == "DURABLE" and histories is None):
+            raise ValueError("日频策略研究输入无效")
+        self.runtime = runtime
+        self.panel = panel
+        self.histories = histories
+        self.repeat = RepeatEntry() if mode == "REENTRY" else None
+
+    def settle(self, day, positions):
+        if self.repeat:
+            self.repeat.settle(day, positions, self.panel.features.dates)
+
+    def decide_cross_section(self, rows, day, *, capital, control, portfolio):
+        if self.repeat:
+            recent = {c: self.repeat.path(self.panel, day, c) for c in rows if c in self.repeat.sold}
+            inputs = dict(portfolio, recentExits=recent)
+        else:
+            inputs = dict(portfolio, earningsHistory=self.histories[day])
+        return self.runtime.decide_cross_section(rows, day, capital=capital, control=control, portfolio=inputs)
 
 
 def scale_budget(weights, held, market, signals, *, new_only):
