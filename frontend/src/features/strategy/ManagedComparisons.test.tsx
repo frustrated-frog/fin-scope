@@ -431,3 +431,46 @@ it('盈利、再入场和动态仓位共用同一收盘日，区分实际仓位�
   fireEvent.click(panel.getByRole('button', { name: /回调后二次入场/ }));
   expect(panel.getByText(/本段未出现清仓后/)).toBeVisible();
 });
+
+it('估值和集中度按选中日核对真实持仓，保留零仓位、缺估值和未加仓原因', () => {
+  const batch = campaign();
+  const first = '2026-12-10', last = '2026-12-11';
+  const row = { rule: 'ORIGINAL', label: '原策略', description: '按原版运行', net: .03, maximumDrawdown: .01,
+    meanExposure: .8, changedDays: 0, fills: 1, requested: 1, fees: 5, staleMarks: 0, unresolvedActionDays: 0,
+    series: [0, .03] };
+  const book = { count: 2, largest: .4321, name: '甲公司' };
+  const leader = { code: '600001', donor: '600002', gain: .15, momentum: .08, original: .3 };
+  const sample: VariantStudy['phases']['holdout'] = {
+    start: first, end: last, days: 2, benchmark: .015, flow: { candidates: 600, reported: 599 },
+    market: [{ day: first }, { day: last }],
+    positions: { ORIGINAL: { [first]: book, [last]: book }, FOCUS: { [first]: { count: 0, largest: 0 }, [last]: book },
+      TWO: { [first]: null, [last]: book }, WINNER: { [first]: book, [last]: book } },
+    rows: [row, { ...row, rule: 'TWO', label: '两只集中持仓', staleMarks: 1 },
+      { ...row, rule: 'WINNER', label: '优势持仓加仓', signals: {
+        [first]: [{ ...leader, kind: 'WINNER', weight: .4, extra: 100, shares: 100, executionDay: last, outcome: 'FILLED' }],
+        [last]: [{ ...leader, kind: 'WINNER_WAIT', reason: '末位持仓未满最低期限' }] } },
+      { ...row, rule: 'FOCUS', label: '估值、反弹与加仓', covered: 512, signals: {
+        [first]: [{ kind: 'BUDGET', code: '', base: .8, target: .6, additions: .8, scale: .75, newOnly: false },
+          { kind: 'VALUE_PICK', code: '600001', before: 5, after: 1, pe: 10, medianPe: 20, industry: '银行',
+            growing: 3, period: '2026-09-30', streak: 3, peers: 15, outcome: 'FILLED', executionDay: last, shares: 200 }] } }],
+  };
+  batch.studies[0].variantStudy = { capital: 10000, asOf: last, created: last, phases: { holdout: sample, development: sample } };
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  const panel = within(screen.getByLabelText('单项改进对照'));
+  expect(panel.getByRole('button', { name: '估值与集中度' })).toHaveAttribute('aria-pressed', 'true');
+  expect(panel.getByText(/盈利与估值可比 512/)).toBeVisible();
+  expect(panel.getByText('新增预算 × 75%')).toBeVisible();
+  expect(panel.getByText('空仓')).toBeVisible();
+  expect(panel.getByText('43.21%')).toBeVisible();
+  expect(panel.getByText('-50.00%')).toBeVisible();
+  expect(panel.getByText('12-11 买入 200 股')).toBeVisible();
+  expect(panel.getByText('1.00')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: /两只集中持仓/ }));
+  fireEvent.click(panel.getByRole('button', { name: /上一交易日/ }));
+  expect(panel.getByText('缺收盘估值')).toBeVisible();
+  expect(panel.getByText('旧估值 1', { exact: false })).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: /优势持仓加仓/ }));
+  expect(panel.getByText('12-11 买入 100 股')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: /下一信号日/ }));
+  expect(panel.getByText('末位持仓未满最低期限')).toBeVisible();
+});

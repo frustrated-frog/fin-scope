@@ -434,7 +434,7 @@
 .dr-desk .vc-bar .dr-phase button {
   white-space: nowrap;
 }
-@container (max-width: 1390px) {
+@container (max-width: 1540px) {
   .vc-bar:has(.dr-phase:first-of-type > :nth-child(5)) {
     display: grid;
     grid-template-columns: auto auto auto 1fr auto;
@@ -454,6 +454,49 @@
 
 .vc-panel [data-group="持有"] button span {
   color: var(--st-indigo);
+}
+.vc-panel :is([data-group="持仓"], [data-group="加仓"]) button span {
+  color: var(--st-cyan);
+}
+.vc-books {
+  margin-top: 6px;
+  padding-block: 4px;
+  border-block: 1px solid var(--st-line-soft);
+}
+.vc-exposure {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 32px 40px minmax(60px, 1fr) 152px 60px;
+  gap: 8px;
+  line-height: 21px;
+  text-align: right;
+}
+.vc-exposure span:first-child {
+  text-align: left;
+}
+.vc-exposure span:nth-child(2) {
+  grid-column: 2 / -1;
+}
+.vc-exposure b {
+  font: 500 12px var(--st-mono);
+  color: var(--st-ink);
+}
+.vc-exposure i {
+  display: block;
+  height: 5px;
+  background: var(--st-line-soft);
+}
+.vc-exposure i i {
+  background: var(--st-cyan);
+}
+.vc-exposure + .vc-exposure i i {
+  background: var(--st-ink-soft);
+}
+.vc-books + .vc-events {
+  min-height: 56px;
+}
+.vc-books + .vc-events:has(.vc-budget) {
+  max-height: 280px;
 }
 .vc-events:has(.vc-pick) {
   max-height: 190px;

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { TimingReview, type TimingDay, type TimingTrace } from './TimingReview';
+import { TimingReview, type PositionHistory, type TimingDay, type TimingTrace } from './TimingReview';
 import './VariantComparison.css';
 
 type Phase = 'development' | 'holdout';
@@ -11,6 +11,7 @@ type Trial = TimingTrace & {
 };
 type TrialSample = {
   market?: TimingDay[]; benchmarkSeries?: number[];
+  positions?: PositionHistory;
   start: string; end: string; days: number; benchmark: number;
   flow: { reported: number; candidates: number; candidateDays?: number }; rows: Trial[];
 };
@@ -19,6 +20,8 @@ export type VariantStudy = {
 };
 
 const groups: Record<string, string> = {
+  PEER_VALUE: '选股', FAIR_GROWTH: '选股', BUFFER: '仓位', RECOVERY: '仓位',
+  TWO: '持仓', FOUR: '持仓', WINNER: '加仓', FOCUS: '组合',
   DURABLE: '选股', REENTRY: '入场', REGIME: '仓位', REGIME_NEW: '仓位',
   DURABLE_REENTRY: '组合', DURABLE_REGIME: '组合', REENTRY_REGIME: '组合', CYCLE: '组合',
   GROWTH: '选股', INDUSTRY: '选股', INFLOW: '选股', BLEND: '选股',
@@ -31,6 +34,8 @@ const groups: Record<string, string> = {
   TRAIL: '退出', FADE: '退出', LOSS: '退出', QUALITY: '选股',
 };
 const comparison: Record<string, string> = {
+  FAIR_GROWTH: 'DURABLE', BUFFER: 'REGIME_NEW', RECOVERY: 'BUFFER', FOCUS: 'FAIR_GROWTH',
+  TWO: 'FOUR', FOUR: 'TWO',
   REGIME_NEW: 'REGIME', REGIME: 'REGIME_NEW', DURABLE_REENTRY: 'DURABLE', DURABLE_REGIME: 'DURABLE',
   REENTRY_REGIME: 'REGIME', CYCLE: 'DURABLE_REENTRY',
   OPPORTUNITY: 'BLEND', DURATION: 'SHORTEN',
@@ -40,6 +45,9 @@ const comparison: Record<string, string> = {
 };
 
 const filters = {
+  focus: { title: '估值与集中度', defaultRule: 'FOCUS',
+    rules: ['ORIGINAL', 'PEER_VALUE', 'DURABLE', 'FAIR_GROWTH', 'REGIME_NEW', 'BUFFER', 'RECOVERY',
+      'TWO', 'FOUR', 'WINNER', 'FOCUS'] },
   cycle: { title: '盈利、再入场与仓位', defaultRule: 'CYCLE',
     rules: ['ORIGINAL', 'DURABLE', 'REENTRY', 'REGIME_NEW', 'REGIME',
       'DURABLE_REENTRY', 'DURABLE_REGIME', 'REENTRY_REGIME', 'CYCLE'] },
@@ -67,6 +75,25 @@ function change(value: number | null, unit: '%' | 'points' | 'CNY' = '%', format
   return <b className={value > 0 ? 'positive' : value < 0 ? 'negative' : undefined}>{display}</b>;
 }
 
+function PositionStats({ sample, rule }: { sample: TrialSample; rule: string }) {
+  const positions = sample.positions?.[rule];
+  const records = (sample.market ?? []).flatMap(({ day }) => {
+    const value = positions?.[day];
+    return value ? [{ ...value, day }] : [];
+  });
+  if (!records.length) {
+    return <td colSpan={2} className="vc-muted">缺收盘估值</td>;
+  }
+  const peak = records.reduce((a, b) => b.largest > a.largest ? b : a);
+  const mean = records.reduce((sum, item) => sum + item.count, 0) / records.length;
+  return <>
+    <td title={'含空仓，共 ' + records.length + ' 个有效收盘日'}>{mean.toFixed(2)}</td>
+    <td title={peak.count ? peak.day + ' · ' + (peak.name || peak.code) + ' 占账户权益' : '全段空仓'}>
+      {(peak.largest * 100).toFixed(1)}%
+    </td>
+  </>;
+}
+
 export function VariantComparison({ study, phase, onPhase, job }: {
   study: VariantStudy; phase: Phase; onPhase: (phase: Phase) => void; job: number;
 }) {
@@ -84,7 +111,14 @@ export function VariantComparison({ study, phase, onPhase, job }: {
   }
   const current = rows.find(row => row.rule === selected) ?? base;
   const missing = (row: Trial) => row.rule === 'QUALITY' && !flow.reported ||
-    row.covered === 0 && (row.rule === 'DURABLE' || (row.rule !== 'OPPORTUNITY' && !filters.cycle.rules.includes(row.rule)));
+    row.covered === 0 && (row.rule === 'DURABLE' ||
+      (!['OPPORTUNITY', 'FOCUS'].includes(row.rule) && !filters.cycle.rules.includes(row.rule)));
+  const showPositions = group === filters.focus && !!sample.positions;
+  const showPending = !showPositions || rows.some(row => row.unresolvedActionDays || row.staleMarks);
+  const columns = ['改动 / 规则', '扣费收益', '较原版 / 百分点', '最大回撤', '平均仓位',
+    ...(showPositions ? ['平均实持 / 只', '最高单股'] : []), '目标不同 / 日', '成交 / 委托', '税费 / 元',
+    ...(showPending ? ['待核验 / 股日'] : [])];
+  const valuation = ['PEER_VALUE', 'FAIR_GROWTH', 'FOCUS'].includes(current.rule);
   const counterpart = rows.find(row => row.rule === comparison[current.rule] && !missing(row));
   const scale = Math.max(.0001, ...rows.map(row => Math.abs(row.net ?? 0)));
   return <section className="vc-panel" aria-label="单项改进对照">
@@ -110,8 +144,7 @@ export function VariantComparison({ study, phase, onPhase, job }: {
     </div>
     <div className="vc-scroll">
       <table aria-label="单项改进与原策略扣费比较">
-        <thead><tr>{['改动 / 规则', '扣费收益', '较原版 / 百分点', '最大回撤', '平均仓位',
-          '目标不同 / 日', '成交 / 委托', '税费 / 元', '待核验 / 股日'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+        <thead><tr>{columns.map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
         <tbody>{rows.map(row => {
           const noData = missing(row);
           const net = row.net;
@@ -123,7 +156,7 @@ export function VariantComparison({ study, phase, onPhase, job }: {
               <span>{groups[row.rule]}</span>{row.label}
               {row.followUp && <small className="vc-follow" title="首次复算后追加，使用相同历史区间">追加</small>}
             </button></th>
-            {noData ? <td colSpan={8}>{row.rule === 'QUALITY' ?
+            {noData ? <td colSpan={columns.length - 1}>{row.rule === 'QUALITY' ?
               '缺少资金流与选股因子的共同样本' : '本段缺少该规则所需的完整因子数据'}</td> : <>
               <td><div className="vc-return">
                 <i aria-hidden="true"><i style={{ left: (net && net < 0 ? 50 - size : 50) + '%', width: size + '%',
@@ -133,12 +166,13 @@ export function VariantComparison({ study, phase, onPhase, job }: {
               <td>{row === base ? <span className="vc-muted">原版</span> : change(delta, 'points')}</td>
               <td>{row.maximumDrawdown == null ? '缺估值' : signed.format(-100 * row.maximumDrawdown) + '%'}</td>
               <td>{row.meanExposure == null ? '无估值日' : (100 * row.meanExposure).toFixed(1) + '%'}</td>
+              {showPositions && <PositionStats sample={sample} rule={row.rule} />}
               <td>{row === base ? '—' : row.changedDays}</td>
               <td>{row.fills} / {row.requested}</td>
               <td>{row.fees.toFixed(2)}</td>
-              <td className={row.unresolvedActionDays || row.staleMarks ? 'vc-pending' : 'vc-muted'}>
+              {showPending && <td className={row.unresolvedActionDays || row.staleMarks ? 'vc-pending' : 'vc-muted'}>
                 {row.unresolvedActionDays}{!!row.staleMarks && ' · 旧估值 ' + row.staleMarks}
-              </td>
+              </td>}
             </>}
           </tr>;
         })}</tbody>
@@ -155,10 +189,16 @@ export function VariantComparison({ study, phase, onPhase, job }: {
     </div>
     {!!market?.length && current.series?.length === market.length && !missing(current) &&
       <TimingReview key={phase + current.rule} market={market} current={current} base={base}
+        positions={showPositions || !group ? sample.positions : undefined}
         trail={rows.find(row => row.rule === 'TRAIL')} counterpart={counterpart} benchmark={sample.benchmarkSeries} />}
     <footer>
       <span>历史复算 · 次日开盘价近似 · 整手交易 · 现金分红税前 · 未改动模拟账户</span>
-      {(group === filters.cycle || (current !== base && filters.cycle.rules.includes(current.rule))) ? <span>
+      {valuation ? <span>
+        {current.rule === 'PEER_VALUE' ? '同行估值' : '盈利与估值'}可比 {current.covered?.toLocaleString('zh-CN') ?? '未知'}
+        {' / '}{flow.candidates.toLocaleString('zh-CN')} 股日 · 缺数保留原名次
+      </span> : showPositions || ['BUFFER', 'RECOVERY', 'TWO', 'FOUR', 'WINNER'].includes(current.rule) ?
+        <span>实际持股数含空仓日 · 最高单股按收盘市值占权益计算 · 缺估值日不计</span>
+      : (group === filters.cycle || (current !== base && filters.cycle.rules.includes(current.rule))) ? <span>
         {current.covered != null ? '三季盈利覆盖 ' + current.covered.toLocaleString('zh-CN') + ' / ' +
           flow.candidates.toLocaleString('zh-CN') + ' 股日 · 缺数保留原名次' :
           '按实际清仓日计算再入场间隔 · 目标仓位与成交后仓位可能不同'}

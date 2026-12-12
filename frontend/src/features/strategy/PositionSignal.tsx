@@ -15,7 +15,11 @@ export type Signal = {
   name?: string | null;
 } & (
   | { kind: 'BUDGET'; scale: number; newOnly: boolean; base: number; target: number;
-      nextDay?: string; nextExposure?: number }
+      additions?: number; recoveryStart?: string | null; nextDay?: string; nextExposure?: number }
+  | ({ kind: 'VALUE_PICK'; before: number; after: number; pe: number; medianPe: number; industry: string;
+       peers: number; period?: string; growing?: number; streak?: number } & Execution)
+  | ({ donor: string; donorName?: string | null; momentum: number; gain: number; original: number }
+    & ({ kind: 'WINNER_WAIT'; reason: string } | ({ kind: 'WINNER'; weight: number; extra: number } & Execution)))
   | ({ kind: 'DURABLE_PICK'; before: number; after: number; growing: number; streak: number; period: string } & Execution)
   | ({ soldAt: string; momentum: number | null; index20: number | null; reason: string; pullback?: number; today?: number }
     & ({ kind: 'WAIT' } | ({ kind: 'REENTER' } & Execution)))
@@ -100,7 +104,8 @@ export function SignalRow({ signal, reference, last, promotion }: {
 }) {
   if (signal.kind === 'BUDGET') {
     return <div className="vc-budget">
-      <div><strong>{signal.newOnly ? '新开仓' : '全部目标'} × {percent(signal.scale, 0)}</strong>
+      <div><strong>{signal.additions != null ? '新增预算' : signal.newOnly ? '新开仓' : '全部目标'} × {percent(signal.scale, 0)}</strong>
+        {signal.recoveryStart && <span>{signal.recoveryStart.slice(5)} 反弹后恢复</span>}
         <span>{signal.base === signal.target ? '目标未变' :
           '少配 ' + ((signal.base - signal.target) * 100).toFixed(2) + ' 个百分点'}</span></div>
       <div className="vc-budget-bars">
@@ -111,12 +116,28 @@ export function SignalRow({ signal, reference, last, promotion }: {
       </div>
     </div>;
   }
-  if (signal.kind === 'DURABLE_PICK') {
+  if (signal.kind === 'WINNER_WAIT' || signal.kind === 'WINNER') {
+    return <div className="vc-pick">
+      <div><strong>{signal.name ?? signal.code}</strong><span>末位 {signal.donorName ?? signal.donor}</span>
+        <em>{signal.kind === 'WINNER' ? outcome(signal, '买入') : '未加仓'}</em></div>
+      <div><span>浮盈 <b className={sign(signal.gain)}>{returns(signal.gain)}</b></span>
+        <span>20 日涨幅 <b>{returns(signal.momentum)}</b></span>
+        <span>原目标 <b>{percent(signal.original)}</b></span></div>
+      <div>{signal.kind === 'WINNER' ? '调至 ' + percent(signal.weight) + ' · 收盘预估加 ' + signal.extra + ' 股' :
+        signal.reason}</div>
+    </div>;
+  }
+  if (signal.kind === 'DURABLE_PICK' || signal.kind === 'VALUE_PICK') {
     return <div className="vc-pick">
       <div><strong>{signal.name ?? signal.code}</strong><span>第 {signal.before} → {signal.after} 名</span>
         <em>{outcome(signal, '买入')}</em></div>
-      <div><span>截至 {signal.period}</span><span>单季净利同比增长 <b>{signal.growing} / 3 季</b></span>
-        <span>最近连续 <b>{signal.streak} 季</b></span></div>
+      {signal.kind === 'VALUE_PICK' && <div>
+        <span>市盈率 <b>{signal.pe.toFixed(2)} 倍</b></span>
+        <span>{signal.industry}另 {signal.peers} 家中位数 <b>{signal.medianPe.toFixed(2)} 倍</b></span>
+        <span>相对同行 <b>{returns(signal.pe / signal.medianPe - 1)}</b></span>
+      </div>}
+      {signal.period && <div><span>截至 {signal.period}</span><span>单季净利同比增长 <b>{signal.growing} / 3 季</b></span>
+        <span>最近连续 <b>{signal.streak} 季</b></span></div>}
     </div>;
   }
   if (signal.kind === 'WAIT' || signal.kind === 'REENTER') {
