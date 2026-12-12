@@ -39,6 +39,33 @@ def test_large_shortlists_are_requested_by_job_family_and_date(tmp_path):
         assert client.post(url, json={**payload, **invalid}).status_code == 422
 
 
+@pytest.mark.parametrize("kind", ["dailyExecution", "execution"])
+def test_desk_chart_uses_dated_lot_returns_and_keeps_orders_out_of_summary(tmp_path, kind):
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    job = cross_job.enqueue(lab.jobs, "2026-12-11")["jobId"]
+    sample = dict(strategy={"net": .02}, control={"net": -.03},
+                  curve=[["2026-12-10", .999, 1], ["2026-12-11", 1.02, .97]],
+                  indexCurve={"2026-12-11": 1.01}, orders=[{}], controlOrders=[{}])
+    study = dict(family="QUALITY", versions=[], holdout={"net": .45}, development={"net": .6})
+    study[kind] = dict(holdout=sample, development=dict(sample, strategy={"net": None}))
+    with lab.db() as db:
+        cross_job.save(db, job, {"studies": {"QUALITY": study}})
+    report = cross_job.reports(lab.jobs)[0]["studies"][0][kind]
+    assert report["holdout"]["returnSeries"] == [
+        ["2026-12-10", -.001, 0, None], ["2026-12-11", .02, -.03, .01]]
+    assert report["development"]["returnSeries"][-1][1] is None
+    assert not {"curve", "indexCurve", "orders", "controlOrders"}.intersection(report["holdout"])
+
+
+def test_long_desk_series_retains_both_endpoints():
+    sample = dict(strategy={"net": .24}, control={"net": 0},
+                  curve=[[str(i), 1 + i / 1000, 1] for i in range(241)])
+    series = cross_job.return_series(sample)
+    assert len(series) == 120
+    assert series[0] == ["0", 0, 0, None]
+    assert series[-1] == ["240", .24, 0, None]
+
+
 def test_campaign_saves_exploration_and_opens_only_reviewed_arms(tmp_path, monkeypatch):
     lab = PaperLab(tmp_path / "paper.db", lambda: None)
     programs = [CrossProgram(family=family, name=family, hypothesis="一个可检验的假设",

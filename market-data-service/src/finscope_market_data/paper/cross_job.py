@@ -701,6 +701,9 @@ def reports(jobs, selected_job=None):
                             study[phase].update(cross_screen.volatility(study[phase]["curve"]))
                         study[phase].pop("curve", None)
                         study[phase].pop("decisions", None)
+                        primary = (study.get("dailyExecution") or study.get("execution") or {}).get(phase)
+                        if primary and primary.get("curve"):
+                            primary["returnSeries"] = return_series(primary)
                         for kind in ("execution", "dailyExecution", "targetExecution"):
                             executable = study.get(kind, {}).get(phase)
                             if executable:
@@ -728,6 +731,23 @@ def reports(jobs, selected_job=None):
                              discovery=data.get("discovery"),
                              message=(json.loads(campaign["log"]) or ["等待日频研究"])[-1]))
     return rows
+
+
+def return_series(sample):
+    """Bound the desk payload while keeping both endpoints and the original trading dates."""
+    curve = sample["curve"]
+    limit = 120
+    if len(curve) > limit:
+        curve = [curve[round(i * (len(curve) - 1) / (limit - 1))] for i in range(limit)]
+    index = sample.get("indexCurve") or {}
+    main = sample["strategy"].get("net") is not None
+    control = sample["control"].get("net") is not None
+
+    def change(nav):
+        return round(nav - 1, 8) if nav is not None else None
+
+    return [[day, change(a) if main else None, change(b) if control else None, change(index.get(day))]
+            for day, a, b in curve]
 
 
 def trim_execution(sample):
