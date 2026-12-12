@@ -318,12 +318,12 @@ class PythonStrategy:
             context.update(portfolio)
         reply = self.exchange(context)
         weights = reply["result"]
+        held = (portfolio or {}).get("positionDetails", {})
         if portfolio is not None and isinstance(weights, dict) and "ranked" in weights:
             plan = RankedTargets.model_validate(weights)
-            if not set(plan.ranked) <= rows.keys():
-                raise ValueError("组合候选排名只能使用本次可见股票")
+            if not set(plan.ranked) <= rows.keys() | held.keys():
+                raise ValueError("组合候选排名只能使用本次可见股票和已有持仓")
             return plan
-        held = (portfolio or {}).get("positionDetails", {})
         if weights is not None and (
             not isinstance(weights, dict) or (capital is None and len(weights) > 40)
             or not weights.keys() <= (rows.keys() | held.keys())

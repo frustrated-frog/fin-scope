@@ -220,12 +220,23 @@ def decide_portfolio(book, rows, day, program, capital, end, control, raw, panel
         if row.get("minute_closes"):
             prices.setdefault(code, row["minute_closes"][-1])
     state = portfolio_state(book, end)
+    held = state["positionDetails"]
+    outside = held.keys() - rows.keys()
+    for code in outside:
+        if not held[code]["stale"] and book["positions"][code].get("pricedAt") == end.isoformat():
+            prices[code] = held[code]["price"]
     state["rawCloses"] = prices
     decision = program.decide_cross_section(rows, day, capital=capital, control=control, portfolio=state)
     if decision is None:
         return None, None
     if isinstance(decision, cross_allocation.RankedTargets):
-        return cross_allocation.targets(decision, book, prices, panel, day)
+        # A stale holding may reserve a slot, but its last mark isn't a fresh close.
+        sizing = {code: held[code]["price"] for code in outside} | prices
+        weights, policy = cross_allocation.targets(decision, book, sizing, panel, day)
+        if weights:
+            for code in weights.keys() & outside:
+                weights[code] = min(weights[code], held[code]["weight"])
+        return weights, policy
     return decision, None
 
 

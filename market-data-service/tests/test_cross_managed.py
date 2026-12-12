@@ -102,3 +102,29 @@ def test_out_of_universe_weight_is_reduce_only_even_when_next_open_gaps_down():
     assert not cross_live.prepare_orders(book, {}, {}, DAYS[1], target.date(), runtime, 10000, lambda: target, end,
                                          target_aware=True, portfolio_aware=True)
     assert book["crossReduceOnly"] == ["600001"] and book["crossTargets"] == {"600001": .4}
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_ranked_position_after_leaving_screen_cannot_be_increased_or_reopened(fresh):
+    from finscope_market_data.paper.cross_targets import allocations
+
+    book = new_book(10000)
+    book.update(positions={"600001": dict(price=10., cost=2000., lots=[[DAYS[0], 200]])}, cash=8000.)
+    end = datetime(2026, 12, 2, 15, tzinfo=SHANGHAI)
+    mark = {"600001": SimpleNamespace(close=10.)} if fresh else {}
+    cross_live.settle(book, mark, end, 10000, None)
+    seen = []
+    runtime = SimpleNamespace(exchange=lambda ctx: seen.append(ctx) or dict(
+        result={"ranked": ["600001", "600002"], "slots": 2, "exposure": .9}))
+    runtime.decide_cross_section = lambda *a, **kw: PythonStrategy.decide_cross_section(runtime, *a, **kw)
+    rows = {"600002": {}}
+    raw = {"600002": SimpleNamespace(close=12.)}
+    assert cross_live.prepare_orders(book, rows, raw, DAYS[1], datetime.fromisoformat(DAYS[2]).date(),
+                                     runtime, 10000, lambda: end, end, target_aware=True, portfolio_aware=True)
+    assert seen[-1]["rows"] == rows
+    assert seen[-1]["rawCloses"] == ({"600001": 10., "600002": 12.} if fresh else {"600002": 12.})
+    assert book["crossTargets"] == {"600001": .2, "600002": .45}
+    assert book["crossReduceOnly"] == ["600001"]
+    assert allocations(book, book["crossTargets"], {"600001": 4., "600002": 12.})[1]["600001"] == 200
+    with pytest.raises(ValueError, match="组合候选排名"):
+        cross_live.decide_portfolio(new_book(10000), rows, DAYS[1], runtime, 10000, end, False, raw, None)
