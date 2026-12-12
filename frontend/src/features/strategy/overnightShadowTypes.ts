@@ -112,7 +112,41 @@ export interface EnvironmentSummary {
   marketUp?: EnvironmentMetrics; industryUp?: EnvironmentMetrics; calibrated?: EnvironmentMetrics;
 }
 
+export interface DistributionRow {
+  code: string; reportId: string; direction: number | null;
+  expected: number; p10: number; median: number; p90: number; profit: number;
+  loss: number; downside: number; score: number; actual?: number | null;
+}
+
+export interface DistributionStudy {
+  version: string; asOf: string; costBps: number;
+  targets: Partial<Record<ExitHorizon, Training & { rows?: DistributionRow[] }>>;
+}
+
+interface DistributionErrors {
+  mae: number; profitBrier: number; lossBrier: number; coverage: number; pinball: number;
+}
+
+interface DistributionArm {
+  net: number; profit: number; loss: number; wins: number; withoutBest: number | null;
+}
+
+export interface ShadowAccount {
+  cutoff: string; capital: number; end: string; windows: number; return: number; drawdown: number;
+  fees: number; fills: number; unfilled: number; remaining: number; warnings: number;
+}
+
+export interface DistributionGroup {
+  cutoff: string; costBps: number; target: ExitHorizon;
+  windows: number; days: number; samples: number; predictions: number;
+  start: string; end: string; latest: DistributionRow[]; model?: DistributionErrors; prior?: DistributionErrors;
+  ranks?: Array<{ k: number; windows: number; paired: number;
+    direction?: DistributionArm; expected?: DistributionArm; score?: DistributionArm }>;
+  accounts?: Array<ShadowAccount & { method: 'direction' | 'expected' | 'score' }>;
+}
+
 export interface ShadowStudy {
+  distribution?: DistributionStudy; distributionError?: string;
   environment?: EnvironmentStudy; environmentError?: string;
   scanPath?: ScanStudy; scanPathError?: string;
   continuation?: ContinuationStudy; continuationError?: string;
@@ -125,6 +159,7 @@ export interface ShadowStudy {
 }
 
 export interface ShadowSummary {
+  distribution?: { version: string; groups: DistributionGroup[] }; distributionError?: string;
   environmentVersion?: string; environments?: Record<string, EnvironmentSummary>;
   scanPath?: ScanSummary;
   origin: 'FORWARD' | 'REPLAY'; start: string | null; end: string | null; through: string;
@@ -135,8 +170,6 @@ export interface ShadowSummary {
     betterDays?: number; worstLeaveOneOut?: number | null;
     windows: number; paired: number; original: number | null; shadow: number | null;
     winRate: number | null; originalWinRate: number | null }>;
-  accounts: Array<{ cutoff: string; capital: number; end: string; method: 'base' | 'selected' | 'risk' | 'riskBase' | 'staged' | 'stagedBase' | 'gap' | 'gapBase' | 'continuation' | 'continuationBase'
-      | 'scanBase' | 'scanControl' | 'scanPath' | 'envBase' | 'envIndustry' | 'envPool';
-    windows: number; return: number; drawdown: number; fees: number; fills: number;
-    unfilled: number; remaining: number; warnings: number }>;
+  accounts: Array<ShadowAccount & { method: 'base' | 'selected' | 'risk' | 'riskBase' | 'staged' | 'stagedBase' | 'gap' | 'gapBase' | 'continuation' | 'continuationBase'
+      | 'scanBase' | 'scanControl' | 'scanPath' | 'envBase' | 'envIndustry' | 'envPool' }>;
 }

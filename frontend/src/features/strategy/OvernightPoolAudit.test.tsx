@@ -277,3 +277,25 @@ test('frozen lists show model disagreement and never render next-day outcomes', 
   expect(screen.queryByText('次日实际')).toBeNull();
   expect(screen.queryByText('+3.10%')).toBeNull();
 });
+
+test('separates missed scans from ranked candidates and clears comparisons when coverage changes', async () => {
+  const stages = { rejected: counts, outside: counts, unscored: { ...counts, settled: 0, mean: null }, lower: counts, top: counts };
+  const attribution = { statusCounts: { MISMATCH: 1, SCORED: 1 }, limits: [
+    { k: 3, stages, paired: 1, wins: 1, lift: .003, withoutBest: null },
+    { k: 6, stages, paired: 0, wins: 0, lift: null, withoutBest: null },
+  ] };
+  render(<OvernightPoolAudit data={{ ...data, groups: [{ ...group, attribution }, data.groups[1]] }} />);
+  await click('选股环节');
+  expect(screen.getByText(/名单或快照不符 1 日/)).toBeVisible();
+  expect(screen.getByText('+0.300 个百分点')).toBeVisible();
+  const table = screen.getByRole('table', { name: '选股各环节涨跌分布' });
+  expect(within(table).getAllByRole('row')).toHaveLength(6);
+  expect(within(table).getByText('入池 · 无可核对评分')).toBeVisible();
+  expect(screen.queryByText('观察丙')).toBeNull();
+  await click('前 6 名');
+  expect(screen.queryByText('+0.300 个百分点')).toBeNull();
+  expect(screen.getByText('无配对')).toBeVisible();
+  await click('6 个名额');
+  expect(screen.queryByText('选股环节')).toBeNull();
+  expect(screen.getByText('观察甲')).toBeVisible();
+});

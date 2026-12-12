@@ -21,7 +21,16 @@ interface MatchedArm {
   mean: number; upRate: number; strongRate: number; weakRate: number;
 }
 
+export interface PoolAttribution {
+  statusCounts: Record<string, number>;
+  limits: Array<{
+    k: number; paired: number; wins: number; lift: number | null; withoutBest: number | null;
+    stages: Record<'rejected' | 'outside' | 'unscored' | 'lower' | 'top', PoolCount>;
+  }>;
+}
+
 export interface PoolGroup {
+  attribution?: PoolAttribution;
   risk?: RiskSummary;
   origin: 'FORWARD' | 'REPLAY'; cutoff: string; size: number; start: string; end: string;
   selected: PoolCount; outside: PoolCount; qualified: PoolCount; eligible: PoolCount;

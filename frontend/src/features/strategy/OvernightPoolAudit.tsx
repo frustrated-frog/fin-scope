@@ -4,7 +4,7 @@ import { EnvironmentReview } from './OvernightPoolEnvironment';
 import { PoolRiskReview, RiskQuality } from './OvernightPoolRisk';
 import { poolMissing } from './overnightPoolPresentation';
 import { percent } from './OvernightHorizons';
-import type { PoolAudit, PoolGroup } from './overnightPoolTypes';
+import type { PoolAttribution, PoolAudit, PoolGroup } from './overnightPoolTypes';
 import './OvernightPoolAudit.css';
 
 const reasons: Record<string, string> = {
@@ -15,7 +15,7 @@ const reasons: Record<string, string> = {
 const rate = (value: number) => `${(value * 100).toFixed(1)}%`;
 const ratio = (a: number, b: number) => b ? rate(a / b) : '无样本';
 const issues = (counts: Record<string, number>) => Object.entries(counts).map(([k, n]) => `${poolMissing[k] ?? k} ${n}`).join(' · ') || '无';
-const tabs = ['同条件对照', '落选原因', '同名额实验', '涨跌风险', '环境对照', '模型融合'] as const;
+const tabs = ['同条件对照', '选股环节', '落选原因', '同名额实验', '涨跌风险', '环境对照', '模型融合'] as const;
 
 function Matched({ group, threshold }: { group: PoolGroup; threshold: string }) {
   const { days, inside, outside } = group.matched;
@@ -116,10 +116,50 @@ function MissedDays({ group, threshold }: { group: PoolGroup; threshold: string 
   </>;
 }
 
+const stages = [
+  ['rejected', '未入池 · 未过强势条件'], ['outside', '未入池 · 通过强势条件'],
+  ['unscored', '入池 · 无可核对评分'], ['lower', '入池 · 排名靠后'], ['top', '入池 · 前列'],
+] as const;
+const rankingStatus: Record<string, string> = {
+  SCORED: '有个股评分', NO_SCORE: '无个股评分', NO_JOB: '缺任务', MISMATCH: '名单或快照不符', UNAVAILABLE: '任务不可用',
+};
+const points = (x: number | null) => x == null ? '样本不足' : `${x > 0 ? '+' : ''}${(100 * x).toFixed(3)} 个百分点`;
+
+function Attribution({ data, threshold }: { data: PoolAttribution; threshold: string }) {
+  const [k, setK] = useState(3);
+  const group = data.limits.find(row => row.k === k) ?? data.limits[0];
+  return <>
+    <div className="overnight-window-filter" role="group" aria-label="原方向榜名次">
+      {data.limits.map(row => <button type="button" key={row.k} aria-pressed={group.k === row.k}
+        onClick={() => setK(row.k)}>前 {row.k} 名</button>)}
+      <span>{Object.entries(data.statusCounts).map(([s, n]) => `${rankingStatus[s] ?? s} ${n} 日`).join(' · ')}</span>
+    </div>
+    <div className="on-quality" aria-label="原方向榜相对全池">
+      <div><small>全池评分和价格完整</small><b>{group.paired} 日</b></div>
+      <div><small>前 {group.k} 名较全池日均差</small><b data-change={Math.sign(group.lift ?? 0)}>{points(group.lift)}</b></div>
+      <div><small>领先全池</small><b>{group.paired ? `${group.wins} / ${group.paired} 日` : '无配对'}</b></div>
+      <div><small>剔除差额最大的一日后</small><b data-change={Math.sign(group.withoutBest ?? 0)}>{points(group.withoutBest)}</b></div>
+    </div>
+    <table aria-label="选股各环节涨跌分布"><thead><tr><th>原扫描 · 全部日期</th><th>核验 / 记录</th><th>上涨比例</th>
+      <th>涨幅 ≥ {threshold} · 条 / 占比</th><th>跌幅 ≥ {threshold} · 条 / 占比</th><th>平均涨跌幅</th></tr></thead>
+      <tbody>{stages.map(([stage, label]) => {
+        const r = group.stages[stage];
+        return <tr key={stage}><th>{stage === 'top' ? `入池 · 前 ${group.k} 名` : label}</th>
+          <td>{r.settled} / {r.count}</td><td>{ratio(r.up, r.settled)}</td>
+          <td>{r.settled ? `${r.strong} / ${ratio(r.strong, r.settled)}` : '无样本'}</td>
+          <td>{r.settled ? `${r.weak} / ${ratio(r.weak, r.settled)}` : '无样本'}</td>
+          <td data-change={Math.sign(r.mean ?? 0)}>{r.mean == null ? '无样本' : percent(r.mean)}</td></tr>;
+      })}</tbody></table>
+    <p>原方向榜按当时冻结的次日收盘上涨概率排序，仅有历史比例的股票归入无评分。
+      上方差额按交易日等权，要求全池可核验且候选数大于所选名次。表格按记录分组，每条只计一次，占比以本组已核验数为分母。</p>
+  </>;
+}
+
 function PoolReview({ group, threshold }: { group: PoolGroup; threshold: string }) {
   const [choice, setChoice] = useState<typeof tabs[number]>('同条件对照');
   const { selected, outside, qualified } = group;
   const enabled = tabs.filter(t => (t !== '涨跌风险' || group.risk)
+    && (t !== '选股环节' || group.attribution?.limits.length)
     && (t !== '环境对照' || group.risk?.adaptive) && (t !== '模型融合' || group.risk?.fusion));
   const tab = enabled.includes(choice) ? choice : '同条件对照';
   const fusion = tab === '模型融合' && group.risk?.fusion;
@@ -127,7 +167,7 @@ function PoolReview({ group, threshold }: { group: PoolGroup; threshold: string 
   const key = group.origin + group.cutoff + group.size;
   const risk = tab === '涨跌风险' ? group.risk : undefined;
   return <>
-    {environment || fusion ? null : risk ? <RiskQuality study={risk} /> : <div className="on-quality" aria-label="入池覆盖">
+    {tab === '选股环节' || environment || fusion ? null : risk ? <RiskQuality study={risk} /> : <div className="on-quality" aria-label="入池覆盖">
       <div><small>扫描 {group.days.length} 日 · 已核验 / 总数</small><b>{selected.settled + outside.settled} / {selected.count + outside.count}</b></div>
       <div><small>符合强势条件的落选记录</small><b>{qualified.count} 条</b></div>
       <div><small>其中次日上涨 / 已核验</small><b>{qualified.settled ? `${qualified.up} / ${qualified.settled} 条` : '暂无核验'}</b></div>
@@ -141,7 +181,8 @@ function PoolReview({ group, threshold }: { group: PoolGroup; threshold: string 
     {environment && group.risk && <EnvironmentReview key={key} data={environment} study={group.risk} threshold={threshold} />}
     {fusion && group.risk && <FusionReview key={key} data={fusion} days={group.risk.days} threshold={threshold} />}
     {risk && <PoolRiskReview key={key} study={risk} threshold={threshold} />}
-    {!risk && !environment && !fusion && <>
+    {tab === '选股环节' && group.attribution && <Attribution data={group.attribution} threshold={threshold} />}
+    {tab !== '选股环节' && !risk && !environment && !fusion && <>
       {tab === '同条件对照' && <Matched group={group} threshold={threshold} />}
       {tab === '落选原因' && <Rejections group={group} threshold={threshold} />}
       {tab === '同名额实验' && <Comparison group={group} threshold={threshold} />}
