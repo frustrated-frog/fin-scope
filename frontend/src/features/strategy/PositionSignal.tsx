@@ -95,7 +95,9 @@ function BudgetBar({ label, value, missing }: { label: string; value?: number; m
   </div>;
 }
 
-export function SignalRow({ signal, reference, last }: { signal: Signal; reference?: Signal; last?: boolean }) {
+export function SignalRow({ signal, reference, last, promotion }: {
+  signal: Signal; reference?: Signal; last?: boolean; promotion?: Signal;
+}) {
   if (signal.kind === 'BUDGET') {
     return <div className="vc-budget">
       <div><strong>{signal.newOnly ? '新开仓' : '全部目标'} × {percent(signal.scale, 0)}</strong>
@@ -126,6 +128,11 @@ export function SignalRow({ signal, reference, last }: { signal: Signal; referen
         {signal.pullback != null && <span>离场后回调 <b>{returns(signal.pullback)}</b></span>}
         {signal.today != null && <span>当日 <b className={sign(signal.today)}>{returns(signal.today)}</b></span>}
       </div>
+      {promotion?.kind === 'DURABLE_PICK' && <div title={'截至 ' + promotion.period}>
+        <span>盈利排序 <b>第 {promotion.before} → {promotion.after} 名</b></span>
+        <span>单季净利同比增长 <b>{promotion.growing} / 3 季</b></span>
+        <span>最近连续 <b>{promotion.streak} 季</b></span>
+      </div>}
     </div>;
   }
   if (signal.kind === 'PICK') {

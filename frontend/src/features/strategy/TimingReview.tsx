@@ -34,6 +34,31 @@ const rotationRules = ['ROTATE', 'PERSIST', 'DECAY_ROTATE', 'QUALIFIED'];
 const entryRules = ['GROWTH', 'INDUSTRY', 'INFLOW', 'BLEND', 'DURABLE'];
 const budgetRules = ['REGIME', 'REGIME_NEW', 'DURABLE_REGIME', 'REENTRY_REGIME', 'CYCLE'];
 const repeatRules = ['REENTRY', 'DURABLE_REENTRY'];
+type Reentry = Extract<Signal, { kind: 'REENTER' }>;
+
+function BuybackDays({ entries, index, labels, pick }: {
+  entries: { i: number; orders: Reentry[] }[]; index: number; labels: string[]; pick: (i: number) => void;
+}) {
+  if (!entries.length) {
+    return null;
+  }
+  const filled = (order: Reentry) => (order.shares ?? 0) > 0;
+  const all = entries.flatMap(item => item.orders);
+  return <div className="vc-buybacks vc-skip" role="group" aria-label="按买回信号日定位">
+    <span>买回信号 {all.length} · 成交 {all.filter(filled).length}</span>
+    {entries.map(({ i, orders }) => {
+      const count = orders.filter(filled).length;
+      const status = count ? '成交' + (orders.length > 1 ? ' ' + count + ' 笔' : '') :
+        orders.every(o => o.outcome === 'SAMPLE_END') ? '段末' :
+          orders.every(o => o.outcome === 'NO_ORDER') ? '无委托' : '未成交';
+      return <button type="button" key={i} aria-pressed={index === i} onClick={() => pick(i)}
+        title={labels[i] + ' · ' + orders.map(o => o.name ?? o.code).join('、')}>
+        {labels[i].slice(5)} {status}
+      </button>;
+    })}
+  </div>;
+}
+
 const durationRules = ['EXTEND', 'SHORTEN', 'DURATION'];
 const stagedRules = ['STAGED', 'NO_REFILL'];
 function noSignal(rule: string, hasSignals: boolean, rebound?: boolean) {
@@ -87,13 +112,19 @@ export function TimingReview({ market, current, base, trail, benchmark, counterp
   const trades = days.filter(i => current.signals?.[labels[i]]?.some(s => s.kind === focus));
   const adjusted = days.filter(i => current.signals?.[labels[i]]?.some(s => s.kind === 'BUDGET' && s.base !== s.target));
   const checked = days.filter(i => current.signals?.[labels[i]]?.some(s => s.kind === 'WAIT' || s.kind === 'REENTER'));
+  const entries = days.map(i => ({ i, orders: (current.signals?.[labels[i]] ?? [])
+    .filter((s): s is Reentry => s.kind === 'REENTER') })).filter(item => item.orders.length);
+  const bought = entries.find(item => item.orders.some(order => (order.shares ?? 0) > 0));
   const firstRebound = recovery ? market.findIndex(item => item.rebound) : -1;
   const firstDifference = rotation ? days.find(i => counterpart?.signals?.[labels[i]]?.some(s => s.kind === 'ROTATE')) : null;
-  const [cursor, pick] = useState(adjusted[0] ?? checked[0] ?? trades[0] ?? firstDifference ??
+  const [cursor, pick] = useState(bought?.i ?? adjusted[0] ?? checked[0] ?? trades[0] ?? firstDifference ??
     (firstRebound >= 0 ? firstRebound : days[0] ?? labels.length - 1));
   const index = Math.min(cursor, labels.length - 1);
   const { day, index1, index5, index20, breadth1, breadth, covered, universe, rebound } = market[index];
   const events = current.signals?.[day] ?? [];
+  const buybacks = entries.find(item => item.i === index)?.orders ?? [];
+  const otherEvents = events.filter(s => s.kind !== 'REENTER' &&
+    !(s.kind === 'DURABLE_PICK' && buybacks.some(b => b.code === s.code)));
   const previous = days.filter(i => i < index).pop();
   const next = days.find(i => i > index);
   const lines: TerminalLine[] = [{ name: current.label, values: current.series ?? [], color: 'var(--st-cyan)', area: true }];
@@ -113,9 +144,10 @@ export function TimingReview({ market, current, base, trail, benchmark, counterp
   if (benchmark?.length === labels.length) {
     lines.push({ name: '沪深 300', values: benchmark, color: 'var(--st-indigo)', dashed: true });
   }
-  return <section className="vc-timing" aria-label="市场与持仓时机">
+  const detailed = budget && entries.length > 0;
+  return <section className="vc-timing" aria-label="市场与持仓时机" data-detailed={detailed}>
     <TerminalSeries labels={labels} lines={lines} selected={index} onPick={pick} title="累计扣费收益"
-      format={returns} height={166} baseline={0} />
+      format={returns} height={detailed ? 250 : 166} baseline={0} />
     <div className="vc-context">
       <div className="vc-context-title">
         <strong>收盘环境</strong>
@@ -157,8 +189,11 @@ export function TimingReview({ market, current, base, trail, benchmark, counterp
           <button type="button" disabled={next == null} onClick={() => pick(next!)}>下一信号日 ›</button>
         </div>
       </div>
+      <BuybackDays entries={entries} index={index} labels={labels} pick={pick} />
       <div className="vc-events" key={day}>
-        {events.map(signal => <SignalRow key={signal.code + signal.kind} signal={signal} last={index === market.length - 1}
+        {buybacks.map(signal => <SignalRow key={signal.code} signal={signal}
+          promotion={events.find(s => s.kind === 'DURABLE_PICK' && s.code === signal.code)} />)}
+        {otherEvents.map(signal => <SignalRow key={signal.code + signal.kind} signal={signal} last={index === market.length - 1}
           reference={trail?.signals?.[day]?.find(item => item.code === signal.code)} />)}
         {!events.length && <span className="vc-muted">{noSignal(current.rule, days.length > 0, rebound)}</span>}
       </div>

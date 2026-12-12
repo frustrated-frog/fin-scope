@@ -407,7 +407,9 @@ it('盈利、再入场和动态仓位共用同一收盘日，区分实际仓位�
             after: 1, outcome: 'FILLED', executionDay: last, shares: 100 },
           { kind: 'WAIT', code: '600002', soldAt: '2026-12-08', momentum: .07, index20: .05, reason: '未企稳' }],
         [last]: [budget, { kind: 'REENTER', code: '600002', soldAt: '2026-12-08', momentum: .09, index20: .06,
-          pullback: -.02, today: .01, reason: '收涨', outcome: 'SAMPLE_END' }] } }],
+          pullback: -.02, today: .01, reason: '收涨', outcome: 'SAMPLE_END' },
+          { kind: 'DURABLE_PICK', code: '600002', growing: 3, streak: 3, period: '2026-09-30',
+            before: 3, after: 1, outcome: 'SAMPLE_END' }] } }],
   };
   batch.studies[0].variantStudy = { capital: 10000, asOf: last, created: last, phases: { holdout: sample, development: sample } };
   render(<CrossSectionResearch campaigns={[batch]} />);
@@ -420,7 +422,9 @@ it('盈利、再入场和动态仓位共用同一收盘日，区分实际仓位�
   expect(panel.getByText('暂缓买回')).toBeVisible();
   expect(panel.getByText('少配 40.00 个百分点')).toBeVisible();
   expect(panel.getByText('35.00%')).toBeVisible();
-  fireEvent.click(panel.getByRole('button', { name: /下一信号日/ }));
+  expect(panel.getByText('买回信号 1 · 成交 0')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: '12-11 段末' }));
+  expect(panel.getByText('第 3 → 1 名')).toBeVisible();
   expect(panel.getByText('段末无次日')).toBeVisible();
   expect(panel.getByText('段末无次日行情')).toBeVisible();
   expect(panel.getByText('-2.00%')).toBeVisible();

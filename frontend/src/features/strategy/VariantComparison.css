@@ -172,6 +172,9 @@
 .vc-timing .qt-series svg {
   max-height: 196px;
 }
+.vc-timing[data-detailed="true"] .qt-series svg {
+  max-height: 250px;
+}
 .vc-timing .qt-series text {
   font-size: 11px;
 }
@@ -523,4 +526,19 @@
 }
 .vc-budget-bars div:last-child i i {
   background: var(--st-indigo);
+}
+.vc-buybacks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 0;
+  margin-top: 8px;
+}
+.vc-buybacks span {
+  margin-right: 6px;
+}
+.dr-desk .vc-buybacks button[aria-pressed="true"] {
+  background: var(--st-accent-soft);
+  border-color: var(--st-cyan);
+  color: var(--st-ink);
 }
