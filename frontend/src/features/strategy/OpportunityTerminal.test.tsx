@@ -35,7 +35,7 @@ it('requires explicit confirmation before altering a running account', async () 
     dates: [],
     rows: [{ id: 'A07/event', title: '事件账户', state: 'OPENED', days: 0, reason: '缺少收盘' }],
   });
-  render(<AccountRanking onChange={() => {}} />);
+  render(<AccountRanking onOpen={vi.fn()} onChange={() => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: '切换至 V2' }));
   fireEvent.click(screen.getByText('取消'));
   expect(vi.mocked(api)).toHaveBeenCalledTimes(1);
@@ -112,4 +112,32 @@ it('requests independent events by default and lets the reader inspect original 
   expect(await screen.findByText('同一合同')).toBeVisible();
   fireEvent.change(screen.getByLabelText('事件统计口径'), { target: { value: 'reports' } });
   expect(await screen.findByText('首发报道')).toBeVisible();
+});
+
+it('compares the same closes, locates fee losses and opens the selected account on its last mark', async () => {
+  const dates = ['2026-12-04','2026-12-07','2026-12-08','2026-12-09','2026-12-10','2026-12-11'];
+  const onOpen = vi.fn();
+  const data = { dates, days: dates, start: dates[0], end: dates[5], benchmark: -.001, rows: [
+    { id: 'paper/1', title: '趋势', release: '#1', days: 6, state: 'RUNNING', last: dates[5],
+      net: -.002, beforeFees: .003, excess: -.001, fees: 50, feeRate: .005, equity: [10000,10000,10010,10030,9950,9980] },
+    { id: 'A03/fixed', title: '低波', state: 'RUNNING', days: 5, reason: '缺少收盘', resumeFrom: dates[1] },
+    { id: 'paper/2', title: '空仓', state: 'RUNNING', days: 6, net: 0, weight: 0, excess: .001 },
+  ] };
+  vi.mocked(api).mockResolvedValue(data);
+  render(<AccountRanking onOpen={onOpen} onChange={vi.fn()}/>);
+  expect(await screen.findByText(/跑赢账户中 1 户各日收盘均空仓/)).toBeVisible();
+  expect(screen.getByRole('button', { name: '盈利且跑赢 0' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /扣费转亏 1/ }));
+  expect(screen.queryByText(/低波/)).toBeNull();
+  expect(screen.getByText('+0.30%')).toBeVisible();
+  expect(screen.getByText('-0.20%')).toBeVisible();
+  fireEvent.click(screen.getByText(/趋势/));
+  expect(onOpen).toHaveBeenCalledWith('paper/1', dates[5]);
+  fireEvent.click(screen.getByRole('button', { name: /暂不可比 1/ }));
+  fireEvent.click(screen.getByText(/全表从 12-07/));
+  await waitFor(() => expect(JSON.parse(String(vi.mocked(api).mock.calls.slice(-1)[0]?.[1]?.body)))
+    .toMatchObject({ mode: 'accountRanking', date: dates[5], compareDate: dates[1] }));
+  fireEvent.click(await screen.findByRole('button', { name: '3 日' }));
+  await waitFor(() => expect(JSON.parse(String(vi.mocked(api).mock.calls.slice(-1)[0]?.[1]?.body)))
+    .toMatchObject({ date: dates[5], compareDate: dates[2] }));
 });

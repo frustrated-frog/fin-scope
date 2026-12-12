@@ -109,7 +109,9 @@ export function ExecutionWorkbench({ accounts, selected, loading, error, onSelec
         <span><time>{e.at.slice(5,16).replace('T',' ')}</time><small>账户 {typeof e.id==='number'?'#':''}{e.id} ↗</small></span>
         <b><i data-action={e.action}>{e.action}</i>{e.side === 'BUY' ? '买入 ' : e.side === 'SELL' ? '卖出 ' : ''}{e.name}
           {e.quantity != null && ' · ' + e.quantity + ' 股'}</b><span>{e.reason}</span></button>)}</div>
-      {!events.length && <p role="status">{pending ? '正在读取执行记录…' : hasFailed ? '已读取的账户中暂无匹配记录。' : '当前记录中没有' + (filter === '全部' ? '信号、成交、未提交、未成交或漏跑' : filter) + '。'}</p>}
+      {!events.length && <p role="status">{pending ? '正在读取执行记录…' : hasFailed ? '已读取的账户中暂无匹配记录。' :
+        filter === '未提交' ? '当前没有下单前拦截记录。历史未成交委托保留原分类。' :
+          filter === '全部' ? '暂无执行记录。' : '暂无“' + filter + '”记录。'}</p>}
     </section>
   </div>;
 }

@@ -235,6 +235,8 @@ export type Ranking = {
   start?: string;
   end?: string;
   dates: string[];
+  days: string[];
+  benchmark: number | null;
   rows: {
     id: string;
     title: string;
@@ -242,11 +244,16 @@ export type Ranking = {
     release: string;
     days: number;
     net?: number;
-    excess?: number;
-    since?: number;
+    excess?: number | null;
+    since?: number | null;
     dd?: number;
-    weight?: number;
-    fees?: number;
+    weight?: number | null;
+    fees?: number | null;
+    beforeFees?: number | null;
+    feeRate?: number | null;
+    equity?: number[];
+    last?: string;
+    resumeFrom?: string | null;
     reason?: string;
   }[];
 };

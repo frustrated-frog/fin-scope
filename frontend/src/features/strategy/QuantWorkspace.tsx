@@ -602,7 +602,16 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       <button onClick={alphaCatalog.refresh}>重读研究账户</button></div>}
     {pane === 'paper' && <ExecutionWorkbench research={alphaCatalog.accounts} alphaId={alphaId} selectAlpha={showAlphaAccount} accounts={accounts} selected={alphaId ? undefined : activeAccount?.id}
       loading={paperCatalog.loading} error={paperCatalog.error} retry={paperCatalog.refresh} onSelect={showAccount}/>}
-    {pane === 'paper' && <AccountRanking onChange={()=>{alphaCatalog.refresh();paperCatalog.refresh();}}/>}
+    {pane === 'paper' && <AccountRanking selected={alphaId ?? (paperId ? 'paper/' + paperId : '')}
+      onOpen={(id, day) => {
+        if (id.startsWith('paper/')) {
+          showAccount(Number(id.slice(6)), day);
+        } else {
+          showAlphaAccount(id, day);
+        }
+        requestAnimationFrame(() => document.getElementById('quant-account-detail')?.scrollIntoView?.({block:'start'}));
+      }}
+      onChange={()=>{alphaCatalog.refresh();paperCatalog.refresh();}}/>}
     {pane === 'paper' && <ForwardExcess regular={accounts} research={alphaCatalog.accounts}/>}
     {pane === 'paper' && alphaId && alphaAccount && alphaVersion && <AlphaAccountDetail key={alphaId+(paperDay??'')} initialDay={paperDay} account={alphaAccount} version={alphaVersion}/>}
     {pane === 'paper' && alphaId && !alphaAccount && <p role="status">{alphaCatalog.versions.length ? '没有关联的研究账户。' : '正在读取研究账户…'}</p>}

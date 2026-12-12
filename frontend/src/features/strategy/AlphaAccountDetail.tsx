@@ -127,9 +127,11 @@ export function AlphaAccountDetail({
   const [cursor, setCursor] = useState(-1);
   const session = a.sessions.find((p) => p.day === chosen) ?? a.sessions[0];
   const last = a.curve[a.curve.length - 1];
+  const excess = last?.index != null && !last.stale?.length && !last.rights?.length
+    ? 100 * (last.net - last.index) : null;
   const h = v.reference.find((row) => row.phase === '检验');
   return (
-    <section className="ar-terminal" aria-label="研究模拟账户详情">
+    <section id="quant-account-detail" className="ar-terminal" aria-label="研究模拟账户详情">
       <article className="rw-panel">
         <header>
           <h4>{a.title}</h4>
@@ -145,8 +147,8 @@ export function AlphaAccountDetail({
             <strong data-sign={Math.sign(last?.net ?? 0)}>{pct(last?.net ?? null)}</strong>
           </div>
           <div>
-            <small>超额 / 百分点</small>
-            <strong>{last ? amount(100 * (last.net - last.index), true) : '—'}</strong>
+            <small>开户以来超额 / 百分点</small>
+            <strong data-sign={Math.sign(excess ?? 0)}>{amount(excess, true)}</strong>
           </div>
           <div>
             <small>可用现金 / 元</small>

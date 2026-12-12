@@ -145,3 +145,18 @@ def test_ranking_default_is_five_returns_and_detects_market_gaps(books, monkeypa
     with lab.db() as db:
         db.execute("DELETE FROM paper_point WHERE at LIKE '2026-11-23%'")
     assert terminal.leaderboard(lab)["rows"][0]["reason"] == "共同区间有交易日缺口"
+
+
+def test_ranking_suggests_only_a_contiguous_suffix_and_does_not_change_the_requested_dates(books, monkeypatch):
+    from finscope_market_data.paper import opportunity_terminal as terminal
+    lab, _ = books
+    curve = [dict(day=f"2026-11-{d}", net=0, weight=0, fees=0) for d in (24, 25)]
+    account = dict(id="A03/fixed", title="对照", capital=1000, lifecycle="RUNNING", release="v1", curve=curve)
+    monkeypatch.setattr(terminal, "snapshot", lambda root: dict(accounts=[account]))
+    report = terminal.leaderboard(lab)
+    row = report["rows"][-1]
+    assert report["start"] == "2026-11-23" and "net" not in row
+    assert row["resumeFrom"] == "2026-11-24" and "2026-11-23" in row["reason"]
+    assert all(not a["reason"] for a in terminal.leaderboard(lab, row["resumeFrom"])["rows"])
+    curve[-1]["stale"] = ["600001"]
+    assert terminal.leaderboard(lab)["rows"][-1]["resumeFrom"] is None

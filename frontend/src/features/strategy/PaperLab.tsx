@@ -648,7 +648,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
     return detail.stockNames?.[code] ?? (index >= 0 ? `待补名股票（${index + 1}）` : '待补名股票');
   }
   return (
-    <section className="quant-results paper-lab" aria-label={accountsOnly ? '模拟实盘' : '盘中实验'}>
+    <section id={accountsOnly ? "quant-account-detail" : undefined} className="quant-results paper-lab" aria-label={accountsOnly ? '模拟实盘' : '盘中实验'}>
       {(error || catalog.error) && <div className="quant-catalog-error" role="alert"><span>{error || catalog.error}</span>
         <button onClick={() => { setError(''); catalog.refresh(); setRefresh(n => n + 1); }}>重新读取</button></div>}
       {editing && (

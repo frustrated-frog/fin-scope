@@ -347,12 +347,18 @@ def leaderboard(lab, start=None, end=None):
                  start=next(iter(available), None), last=last,
                  since=pts[last]["eq"] / cap - 1 if last and cap and not pts[last]["invalid"] else None)
         reason = ""
-        if len(days) < 2 or start not in pts or end not in pts or any(d not in pts for d in days):
-            reason = "缺少共同区间的完整收盘估值"
+        missing = [d for d in days if d not in pts]
+        suspect = [d for d in days if d in pts and pts[d]["invalid"]]
+        if len(days) < 2:
+            reason = "至少需要两个收盘日"
         elif gap:
             reason = "共同区间有交易日缺口"
-        elif any(pts[d]["invalid"] for d in days):
-            reason = "行情或公司行为待核对"
+        elif missing:
+            reason = f"缺少 {missing[0]} 收盘估值" if len(missing) == 1 else f"缺 {len(missing)} 个收盘日，首个为 {missing[0]}"
+        elif start not in pts or end not in pts:
+            reason = "缺少区间端点的收盘估值"
+        elif suspect:
+            reason = f"{suspect[0]} 行情或公司行为待核对"
         elif pts[start]["eq"] <= 0:
             reason = "期初收盘权益须为正数"
         else:
@@ -376,6 +382,10 @@ def leaderboard(lab, start=None, end=None):
             )
             if benchmark is None:
                 reason = "区间基准不完整"
+        if reason and not gap and (missing or suspect) and end in pts:
+            # Offer a shorter window only on request. Never rank different spans together.
+            cutoff = max(missing + suspect)
+            r["resumeFrom"] = next((d for d in days if cutoff < d < end and pts[d]["eq"] > 0), None)
         rows.append(dict(**r, reason=reason))
     return dict(
         start=start, end=end, dates=dates, days=days, benchmark=benchmark,

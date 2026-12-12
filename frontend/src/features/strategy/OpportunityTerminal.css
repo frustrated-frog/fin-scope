@@ -169,3 +169,39 @@
 .ot-studies h5 {
   margin-top: 14px;
 }
+
+.account-ranking { gap: 0; grid-template-columns: minmax(0, 1fr); }
+.account-ranking .ot-controls { padding: 8px 12px; }
+.account-ranking > header b { margin-left: 6px; }
+.account-ranking .ot-controls .rank-sort { margin-left: auto; }
+.rank-filter {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 12px;
+  border-block: 1px solid var(--st-line, #2d3e4b);
+  background: var(--st-panel-2, #14212b);
+}
+.account-ranking .rank-filter button {
+  padding: 7px 4px;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--st-muted, #a6b8c5);
+}
+.account-ranking .rank-filter button[aria-pressed=true] {
+  border-color: var(--st-accent, #438fe0);
+  color: var(--st-ink, #dce7ef);
+}
+.rank-filter b { margin-left: 4px; font-family: ui-monospace, monospace; color: var(--st-cyan, #83d3e7); }
+.rank-filter span { margin-left: auto; color: var(--st-muted, #a6b8c5); font-size: 11px; }
+.account-ranking .ot-scroll { max-height: 360px; scrollbar-width: thin; }
+.account-ranking :is(th, td):not(:first-child) { white-space: nowrap; }
+.account-ranking .rank-link { text-align: left; padding: 0; color: var(--st-ink, #dce7ef); }
+.account-ranking .rank-link:hover { color: var(--st-cyan, #83d3e7); text-decoration: underline; }
+.account-ranking tr[data-picked=true] th { box-shadow: inset 2px 0 var(--st-cyan, #83d3e7); }
+.account-ranking :is(.rank-loss,.rank-rate) { display: block; }
+.account-ranking .rank-loss { color: var(--st-warn, #edbd7e); }
+.account-ranking td.rank-missing { text-align: left; color: var(--st-muted, #a6b8c5); }
+.account-ranking td.rank-missing button { margin-left: 12px; }
+.account-ranking > footer { padding: 6px 12px; border-top: 1px solid var(--st-line, #2d3e4b); }
+#quant-account-detail { scroll-margin-top: 64px; }
