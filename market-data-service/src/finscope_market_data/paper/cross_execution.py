@@ -62,7 +62,7 @@ class ArchivedTape:
                     entry = json.loads(payload)
                     if len(bounds) == 2 and entry.get("quality_status") in ("FRESH_PRIMARY", "FRESH_FALLBACK") and entry.get("data"):
                         items = entry["data"]["items"]
-                        rights.insert(0, (*bounds, items, set()))
+                        rights.append((*bounds, items, set()))
         windows = self.raw.directory.glob(code + "-????-??-??-????-??-??.json") if include_prices else ()
         for path in sorted(windows):
             if path.name[7:17] > self.last or path.name[18:28] < self.first:
@@ -153,13 +153,19 @@ class ArchivedTape:
         return out
 
     def actions(self, code, day):
+        covered = False
+        event_date = False
         for first, last, items, ex_dates in self.rights.get(code, ()):
             if first <= day <= last:
+                covered = True
                 if items is not None:
-                    return [item for item in items if item["ex_date"] == day]
-                if day not in ex_dates:
-                    return []
-        return None
+                    due = [item for item in items if item["ex_date"] == day]
+                    if due:
+                        return due
+                elif day in ex_dates:
+                    event_date = True
+        # An ex-date without verified terms must not become a zero dividend.
+        return [] if covered and not event_date else None
 
 
 def valid_open(row):
@@ -196,8 +202,7 @@ def losses(book, day, tape):
         if claim["day"] != day:
             continue
         events = tape.actions(claim["code"], day)
-        if events is not None and all(e.get("termsKnown", True) for e in events):
-            claim.update(verified=True, events=events)
+        research_rights.merge(claim, events)
     research_rights.apply(book, day)
 
 
@@ -255,7 +260,7 @@ def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None
             if (opening_match or target_match) and not closing["stale"] and book["equity"] > 0:
                 exposures[i].append((book["equity"] - book["cash"] - book.get("dividendReceivable", 0)) / book["equity"])
             diagnostics[i]["staleMarks"] += len(closing["stale"])
-            diagnostics[i]["unresolvedActionDays"] += sum(not claim["verified"] for claim in book["entitlements"].values()
+            diagnostics[i]["unresolvedActionDays"] += sum(research_rights.incomplete(claim) for claim in book["entitlements"].values()
                                                          if claim["day"] == day)
             if book.get("crossPlan", {}).get("day") == day and not closing["stale"]:
                 deviations[i].append(cross_live.target_deviation(book))

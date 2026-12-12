@@ -4,20 +4,22 @@ import asyncio
 from collections import defaultdict
 from copy import deepcopy
 from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP
+from math import isfinite
 
 
 def apply(book, day):
     claims = book.get("entitlements", {})
     for claim in claims.values():
-        if not claim.get("verified"):
+        if not claim.get("verified") or claim["day"] > day:
             continue
         code = claim["code"]
         for a in claim["events"]:
             if a.get("termsKnown") is False:
                 continue
             base = claim["shares"]
-            cash = round(base * a["dividend_per_share"], 2)
-            n = int(base * a["per_share_bonus"])
+            cash = float((base * Decimal(str(a["dividend_per_share"]))).quantize(Decimal(".01"), ROUND_HALF_UP))
+            n = int(base * Decimal(str(a["per_share_bonus"])))
             if not a.get("recognized"):
                 book["dividendReceivable"] = round(
                     book.get("dividendReceivable", 0) + cash, 2
@@ -98,21 +100,39 @@ def needs_check(claim):
     )
 
 
+def valid_terms(event):
+    if event.get("termsKnown") is False or event.get("currency", "CNY") != "CNY":
+        return False
+    amounts = (event.get("dividend_per_share"), event.get("per_share_bonus"), event.get("allotment_ratio", 0))
+    if not all(isinstance(x, (int, float)) and isfinite(x) and x >= 0 for x in amounts) or not any(amounts):
+        return False
+    try:
+        ex = date.fromisoformat(event["ex_date"])
+        return all(not event.get(k) or date.fromisoformat(event[k]) >= ex for k in ("pay_date", "listing_date"))
+    except (TypeError, ValueError):
+        return False
+
+
 def merge(claim, events):
     if events is None:
         return
     due = [a for a in events if a["ex_date"] == claim["day"]]
-    if any(a.get("termsKnown") is False for a in due):
+    if any(not valid_terms(a) for a in due):
+        return
+    if any(a != due[0] for a in due[1:]):
+        claim["conflict"] = True
         return
     existing = {e["ex_date"]: e for e in claim.get("events", [])}
-    for a in due:
+    for a in due[:1]:
         old = existing.get(a["ex_date"], {})
         if old.get("recognized") and any(
             old[k] != a[k] for k in ("dividend_per_share", "per_share_bonus")
         ):
             claim["conflict"] = True
             continue
-        existing[a["ex_date"]] = {**old, **{k: v for k, v in a.items() if v is not None}}
+        # A feed record is shared by many replays. Posting flags belong only to this book.
+        terms = {k: v for k, v in a.items() if v is not None and k not in ("recognized", "paid", "released")}
+        existing[a["ex_date"]] = {**old, **terms}
     claim.update(verified=True, events=list(existing.values()))
 
 
@@ -159,14 +179,16 @@ async def refresh_closing(paper, book, day):
     apply(book, day)
 
 
+def incomplete(claim):
+    if not claim.get("verified") or claim.get("conflict"):
+        return True
+    return any(a.get("allotment_ratio", 0) > 0 or a.get("termsKnown") is False
+               or (a["dividend_per_share"] and not a.get("pay_date"))
+               or (a["per_share_bonus"] and not a.get("listing_date")) for a in claim.get("events", []))
+
+
 def unresolved(book):
-    return [
-        k
-        for k, v in book.get("entitlements", {}).items()
-        if not v["verified"]
-        or v.get("conflict")
-        or any(a.get("allotment_ratio", 0) > 0 for a in v.get("events", []))
-    ]
+    return [k for k, claim in book.get("entitlements", {}).items() if incomplete(claim)]
 
 
 async def adjusted(paper, block, day):

@@ -58,3 +58,47 @@ def test_official_close_fills_only_the_price_used_for_planning(tmp_path, monkeyp
     assert tape.warm_closes({"600000": [day]}, {day}) == 1
     assert tape.closes(day, ("600000",))["600000"].close == 22.
     assert not tape.openings(day, ("600000",))
+
+
+def test_dividend_and_bonus_post_independently_on_both_legs_and_repeated_replays():
+    from finscope_market_data.paper.cross_execution import losses
+    from finscope_market_data.paper.engine import new_book
+    from finscope_market_data.paper.research_rights import apply, unresolved
+
+    event = dict(ex_date="2026-11-10", pay_date="2026-11-12", listing_date="2026-11-13",
+                 dividend_per_share=.125, per_share_bonus=.29)
+    tape = SimpleNamespace(actions=lambda *_: [event])
+    for _ in range(3):
+        book = new_book(0)
+        book["positions"]["600000"] = dict(lots=[["2026-11-09", 100], ["2026-11-10", 100]], price=10, cost=2000)
+        losses(book, "2026-11-10", tape)
+        losses(book, "2026-11-10", tape)
+        assert book["cash"] == 0 and book["dividendReceivable"] == 12.5
+        assert book["positions"]["600000"]["lots"][-1] == ["9999-12-31", 29]
+        apply(book, "2026-11-13")
+        apply(book, "2026-11-13")
+        assert book["cash"] == book["realized"] == 12.5
+        assert book["dividendReceivable"] == 0 and not unresolved(book)
+        assert book["positions"]["600000"]["lots"][-1] == ["2026-11-12", 29]
+        assert "recognized" not in event and "released" not in event and "paid" not in event
+
+
+def test_unresolved_or_conflicting_terms_never_create_spendable_cash(tmp_path):
+    from finscope_market_data.paper.cross_execution import ArchivedTape, losses
+    from finscope_market_data.paper.engine import new_book
+    from finscope_market_data.paper.research_rights import unresolved
+
+    day = "2026-11-10"
+    tape = ArchivedTape(tmp_path, day, day)
+    tape.rights["600000"] = [(day, day, [], set()), (day, day, None, {day})]
+    assert tape.actions("600000", day) is None
+    event = dict(ex_date=day, dividend_per_share=.2, per_share_bonus=0.)
+    for events in ([event], [dict(event, currency="USD")], [dict(event, dividend_per_share=-1.)],
+                   [dict(event, termsKnown=False)], [event, dict(event, dividend_per_share=.3)],
+                   [dict(event, pay_date="2026-11-09")], [dict(event, allotment_ratio=.1)]):
+        book = new_book(0)
+        book["positions"]["600000"] = dict(lots=[["2026-11-09", 100]], price=10, cost=1000)
+        tape.rights["600000"] = [(day, day, events, set())]
+        losses(book, day, tape)
+        assert book["cash"] == 0 and unresolved(book) == [day + "/600000"]
+        assert book.get("dividendReceivable", 0) == (20 if events == [event] or "allotment_ratio" in events[0] else 0)
