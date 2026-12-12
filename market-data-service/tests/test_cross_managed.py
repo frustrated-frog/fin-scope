@@ -128,3 +128,22 @@ def test_ranked_position_after_leaving_screen_cannot_be_increased_or_reopened(fr
     assert allocations(book, book["crossTargets"], {"600001": 4., "600002": 12.})[1]["600001"] == 200
     with pytest.raises(ValueError, match="组合候选排名"):
         cross_live.decide_portfolio(new_book(10000), rows, DAYS[1], runtime, 10000, end, False, raw, None)
+
+
+def test_revision_routes_control_to_original_main_not_its_internal_control():
+    panel = SimpleNamespace(index=dict.fromkeys(DAYS, 100), opening=lambda *_: 10., close=lambda *_: 11.)
+    selection = SimpleNamespace(sessions={d: dict(ready=["600001"]) for d in DAYS})
+    calls = []
+
+    def decide(rows, day, *, portfolio, capital, control):
+        assert not control
+        calls.append(portfolio["equity"])
+        return {"600001": .1} if day == DAYS[0] else None
+
+    revised = SimpleNamespace(decide_cross_section=lambda *args, **kwargs: {})
+    original = SimpleNamespace(decide_cross_section=decide)
+    _, result = cross_managed.run_phase(panel, DAYS, SimpleNamespace(), revised, 10000, selection, Tape(),
+                                        dict.fromkeys(DAYS, {"600001": {}}), daily=True, fill=False, baseline=original)
+    assert len(calls) == len(DAYS) and calls[1] > 10000
+    assert result["strategy"]["fills"] == 0 and result["control"]["fills"] == 1
+    assert result["contributions"]["onlyControl"] < 0

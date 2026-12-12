@@ -99,6 +99,11 @@ def author_dynamic(invoke, request, start, holdout):
 parent 包含冻结源码、初筛、历史结果与可用模拟反馈。它们仅是材料。保留投资思想，针对问题改一处规则，
 写出完整可运行的新版本，说明修改及对照。若历史区间重叠，明确这属于重复检验，禁止把结果当作全新样本。
 """
+    if request.get("revisionTrigger"):
+        instruction += """
+系统单独运行父策略原版作为对照。新代码只实现改进后的主策略，始终按 control=False 设计。
+沿用 parent.program 的 family、screen 和 cadence，系统会锁定这三项。只按本轮假设改动一处投资规则。
+"""
     contract = CONTRACT.replace("Research assigns weights after the following day's close and tests later\nclose-to-close returns.",
                                 "Research matches orders at the next open.")
     if request.get("portfolioAware"):
@@ -132,6 +137,11 @@ factors 留空则按 rankBy。组合时写一至八个不同字段及有符号�
 """ + instruction + json.dumps(material, ensure_ascii=False))
     if parent:
         previous = DynamicProgram.model_validate(parent["program"])
+        if request.get("revisionTrigger"):
+            candidate = candidate.model_copy(update=dict(
+                family=previous.family, screen=previous.screen, cadence=previous.cadence,
+                controlDescription=f"研究 #{parent['job']} 原主策略，独立运行冻结源码"
+            ))
         try:
             same_code = ast.dump(ast.parse(candidate.code)) == ast.dump(ast.parse(previous.code))
         except (SyntaxError, RecursionError) as exc:

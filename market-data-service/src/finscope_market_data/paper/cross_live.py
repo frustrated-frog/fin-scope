@@ -389,7 +389,7 @@ def evening(paper, rows, stamp, *, refreshed=None):
             with PythonStrategy(rule["code"], rule["image"]) as runtime:
                 planned = prepare_orders(book, market, raw, as_of, next_day, runtime, spec["capital"], now, end,
                                          capital_aware=rule.get("crossCapitalAware", False),
-                                         control=rule.get("crossControl", False),
+                                         control=rule.get("crossControl", False) and not rule.get("crossParentControl"),
                                          target_aware=rule.get("crossTargetExecution", False),
                                          portfolio_aware=rule.get("crossPortfolioAware", False),
                                          panel=panels.get(rule.get("crossSignalSet")))

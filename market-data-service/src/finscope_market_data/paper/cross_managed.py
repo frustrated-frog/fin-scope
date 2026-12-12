@@ -24,7 +24,7 @@ def schedule(panel, days, selection, cadence, *, fill=False):
     return scheduled
 
 
-def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *, daily, fill):
+def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *, daily, fill, baseline=None):
     sample = dict(curve=[[d] for d in days], decisions={})
     warmed = set()
 
@@ -35,7 +35,10 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
         raw = tape.closes(day, rows.keys()) if daily else {}
         pair, policies = [], []
         for i, book in enumerate(books):
-            weights, policy = cross_live.decide_portfolio(book, rows, day, runtime, capital, end, bool(i), raw, panel)
+            runner = baseline if i and baseline is not None else runtime
+            weights, policy = cross_live.decide_portfolio(
+                book, rows, day, runner, capital, end, bool(i) and baseline is None, raw, panel
+            )
             cross_live.activate_allocation(book, rows, weights, policy)
             pair.append(weights)
             policies.append(policy)
@@ -61,7 +64,7 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
     return projected, executed
 
 
-def evaluate(panel, program, runtime, capital, selection, *, fill=False):
+def evaluate(panel, program, runtime, capital, selection, *, fill=False, baseline=None):
     days = [d for d in panel.days if d >= str(program.start)]
     split = len(days) - program.holdoutDays
     if split < 12:
@@ -82,7 +85,7 @@ def evaluate(panel, program, runtime, capital, selection, *, fill=False):
         else:
             tape = cross_execution.ArchivedTape(selection.root, dates[0], dates[-1])
         samples[phase], execution[phase] = run_phase(panel, dates, program, runtime, capital, selection,
-                                                     tape, frames, daily=daily, fill=fill)
+                                                     tape, frames, daily=daily, fill=fill, baseline=baseline)
         errors.update(tape.errors)
     if daily:
         execution.update(method="TDX_DAILY_OPEN_TARGET_V2", participation=cross_daily_execution.PARTICIPATION,

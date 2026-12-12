@@ -1,5 +1,5 @@
 """Persistent daily research campaigns extending the existing paper research queue."""
-from contextlib import closing
+from contextlib import closing, nullcontext
 import hashlib
 import json
 import sqlite3
@@ -247,6 +247,7 @@ def run(jobs, job, request, invoke, program_type):
             result["funding"] = funding
             with jobs.lab.db() as db:
                 save(db, job, result)
+    original = request["dynamicParent"]["program"] if request.get("revisionTrigger") else None
     for candidate in programs:
         if candidate.family in result["studies"]:
             continue
@@ -258,6 +259,8 @@ def run(jobs, job, request, invoke, program_type):
                 parent = request["dynamicParent"]
                 row["revisionOf"] = {k: parent[k] for k in ("job", "version", "through") if k in parent}
                 row["revisionOf"]["comparison"] = request["direction"]["comparison"]
+                if original:
+                    row["revisionOf"]["trigger"] = request["revisionTrigger"]
         elif not discovery:
             row["source"] = BRIEFS[candidate.family][0]
         terms = funding.get(candidate.family)
@@ -272,9 +275,12 @@ def run(jobs, job, request, invoke, program_type):
                 amounts = (terms["amount"],) if terms else ()
                 if managed:
                     row["portfolioAware"] = True
-                    development, holdout, execution = cross_managed.evaluate(
-                        panel, candidate, runtime, terms["amount"], selection, fill=request.get("fillRaw", False)
-                    )
+                    context = PythonStrategy(original["code"], pinned_image) if original else nullcontext()
+                    with context as baseline:
+                        development, holdout, execution = cross_managed.evaluate(
+                            panel, candidate, runtime, terms["amount"], selection, fill=request.get("fillRaw", False),
+                            baseline=baseline
+                        )
                     row["dailyExecution" if daily else "execution"] = execution
                 else:
                     development, holdout = cross_screen.evaluate(panel, candidate, runtime, *amounts, **options)
@@ -341,7 +347,8 @@ def run(jobs, job, request, invoke, program_type):
                 executable = row.get("dailyExecution" if daily else "execution", {}).get("holdout", {})
                 if (not request.get("researchOnly") and review.observe and row["holdout"]["distinctDecisions"]
                         and all(executable.get(arm, {}).get("fills") for arm in ("strategy", "control"))):
-                    row["versions"] = publish(jobs, db, job, candidate, pinned_image, row, program_type, paired=True)
+                    row["versions"] = publish(jobs, db, job, candidate, pinned_image, row, program_type,
+                                              paired=True, original=original)
             elif daily:
                 expected = row.get("dailyExecution", {}).get("holdout", {})
                 if (review.observe and row["holdout"]["distinctDecisions"]
@@ -583,7 +590,7 @@ def observe_discovery(jobs, job, program_type):
         return row["versions"]
 
 
-def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=False, opened_at=None):
+def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=False, opened_at=None, original=None):
     # The hash identifies the pinned programme and research result. Prospective inputs are dated separately.
     digest = hashlib.sha256(encoded([candidate.model_dump(mode="json"), evidence]).encode()).hexdigest()
     ids = []
@@ -592,8 +599,10 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
     variants = ((capitals[0], False), (capitals[0], True)) if paired else ((capital, False) for capital in capitals)
     for capital, control in variants:
         suffix = " · 对照" if control else ""
-        rule = program_type(name=(candidate.name + suffix + " · " + capital_title(capital))[:100], code=candidate.code,
-                            hypothesis=candidate.hypothesis, factor=candidate.adaptation)
+        reference = original if control else None
+        leg_program = DynamicProgram.model_validate(reference) if reference else candidate
+        rule = program_type(name=(leg_program.name + suffix + " · " + capital_title(capital))[:100],
+                            code=leg_program.code, hypothesis=leg_program.hypothesis, factor=leg_program.adaptation)
         request = dict(pool="COHORT", source="沪深每日估值证券名单", codes=[], capital=capital,
                        origin="Astra · 日频策略研究", autoStart=False, crossCadence=candidate.cadence,
                        strategyCapital=bool(terms))
@@ -602,6 +611,8 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
             parent = evidence.get("revisionOf", {}).get("version")
             if parent:
                 request["parent"] = parent
+            if reference:
+                request["crossParentControl"] = True
             request.update(crossUniverse=candidate.screen.model_dump(), crossUniverseMode=mode,
                            crossControl=control, crossPortfolioAware=bool(evidence.get("portfolioAware")),
                            crossTargetExecution=mode == "MARKET_DAILY" or bool(evidence.get("portfolioAware")))

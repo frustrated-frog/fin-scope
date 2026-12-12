@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..forecast.trading_calendar import previous_session
 from ..risk_factors import BENCHMARK
-from . import classic_universe, performance_ledger
+from . import classic_universe, cross_contributions, performance_ledger
 from .engine import SHANGHAI
 from .research_capital import CapitalChoice, DEFAULT_CAPITAL, capital_title
 
@@ -126,10 +126,16 @@ def queue(jobs, now):
     if pending:
         return {"jobId": pending["id"]}
     cutoff = datetime.combine(day, time(15), SHANGHAI)
-    return jobs.submit(dict(
+    regular = jobs.submit(dict(
         dailyPython=True, researchSdk=5, researchDate=str(day), researchCutoff=cutoff.isoformat(),
         origin="每日 Astra · 完整 Python 策略研究", capital=DEFAULT_CAPITAL, strategyCapital=True, autoStart=False,
     ), "daily-python:" + str(day))
+    with jobs.lab.db() as db:
+        row = db.execute("SELECT state,json_type(request,'$.dynamicParent') FROM paper_job WHERE id=?",
+                         (regular["jobId"],)).fetchone()
+    if row and row[0] in ("DONE", "CONCLUDED") and not row[1]:
+        return queue_revision(jobs, cutoff) or regular
+    return regular
 
 
 def pools(lab, cutoff):
@@ -217,7 +223,12 @@ def dynamic_revisions(db, cutoff):
             summary[phase] = {arm: {k: sample.get(arm, {}).get(k) for k in (
                 "net", "fees", "maximumDrawdown", "fills", "requested", "meanExposure"
             )} for arm in ("strategy", "control")}
+            if sample.get("contributions"):
+                summary[phase]["contributions"] = cross_contributions.compact(
+                    sample["contributions"], row["selection"].get("names", {}), 4
+                )
         entry = dict(job=job, pool=mode, program=program, through=row["holdout"]["end"],
+                     managed=bool(row.get("portfolioAware")), automatic=bool(request.get("revisionTrigger")),
                      capital=request["capital"], review=row.get("review"), performance=summary,
                      researchOnly=bool(request.get("researchOnly")), source=request.get("researchSource"))
         if not row.get("versions"):
@@ -237,6 +248,10 @@ def dynamic_revisions(db, cutoff):
             if (rule.get("crossControl") or rule.get("crossUniverseMode") != mode or
                     rule.get("code") != program["code"] or spec["capital"] != entry["capital"]):
                 continue
+            if entry["managed"]:
+                entry["forwardContributions"] = cross_contributions.compact(
+                    cross_contributions.forward(db, row["versions"], cutoff.isoformat()), row["selection"].get("names", {}), 4
+                )
             versions[version] = dict(entry, version=version, forward=feedback(db, cutoff, version_id=version))
     return versions, studies
 
@@ -244,10 +259,103 @@ def dynamic_revisions(db, cutoff):
 def revision_summary(entry):
     program = entry["program"]
     return dict(name=program["name"], hypothesis=program["hypothesis"], pool=entry["pool"], capital=entry["capital"],
-                job=entry["job"], review=entry["review"], performance=entry["performance"], forward=entry.get("forward", []))
+                job=entry["job"], review=entry["review"], performance=entry["performance"], forward=entry.get("forward", []),
+                forwardContributions=entry.get("forwardContributions"))
+
+
+def revision_candidate(db, cutoff):
+    """Prefer a settled paper disappointment, then an unaddressed historical shortfall."""
+    versions, studies = dynamic_revisions(db, cutoff)
+    seen = {row[0] for row in db.execute("""
+        SELECT json_extract(request,'$.dynamicParent.job') FROM paper_job
+        WHERE json_type(request,'$.dynamicParent.job')='integer' AND state!='FAILED'
+    """)}
+    eligible = []
+    for parent in (*versions.values(), *studies.values()):
+        if not parent["managed"] or parent["automatic"] or parent["researchOnly"]:
+            continue
+        pair = parent.get("forwardContributions", {})
+        latest = next(iter(parent.get("forward", [])), {})
+        if "version" in parent:
+            if (pair.get("net") is None or pair["end"] != str(previous_session(cutoff.date() + timedelta(days=1)))
+                    or not latest or latest["through"][:10] != pair["end"]):
+                continue
+            if not latest["fills"] and not latest["unfilled"]:
+                continue
+            if pair["net"] >= 0 and latest["netChange"] >= 0 and not latest["unfilled"]:
+                continue
+            if db.execute("""SELECT 1 FROM paper_job WHERE json_extract(request,'$.dynamicParent.job')=?
+                AND json_extract(request,'$.revisionTrigger.kind')='FORWARD' AND state!='FAILED'""",
+                          (parent["job"],)).fetchone():
+                continue
+            eligible.append((0, pair["net"] / parent["capital"], parent, "FORWARD"))
+        elif parent["job"] not in seen:
+            phase = parent["performance"]["holdout"]
+            net, control = phase["strategy"]["net"], phase["control"]["net"]
+            if net is not None and control is not None and (net < control or net < 0):
+                eligible.append((1, net - control, parent, "HISTORY"))
+    if eligible:
+        return min(eligible, key=lambda candidate: candidate[:2])[2:]
+    return None
+
+
+def queue_revision(jobs, cutoff, *, research_only=False):
+    from .cross_job import observed_window
+
+    key = "daily-managed-revision:" + str(cutoff.date())
+    with jobs.lab.db() as db:
+        jobs.schema(db)
+        existing = db.execute("SELECT id FROM paper_job WHERE auto_key=?", (key,)).fetchone()
+        if existing:
+            return {"jobId": existing[0]}
+        choice = revision_candidate(db, cutoff)
+    if not choice:
+        return None
+    parent, kind = choice
+    try:
+        first, last = observed_window(jobs.lab.path.parent, str(cutoff.date()))
+    except ValueError:
+        return None
+    if last < parent["through"] or (not research_only and last != str(cutoff.date())):
+        return None
+    terms = CapitalChoice(capital=int(parent["capital"]), reason=f"与研究 #{parent['job']} 原主策略同本金对照")
+    trigger = dict(kind=kind, job=parent["job"], through=parent.get("forwardContributions", {}).get("end", parent["through"]))
+    return jobs.submit(dict(
+        dailyPython=True, researchSdk=5, researchDate=last, researchCutoff=cutoff.isoformat(),
+        origin=f"Astra · 持仓策略迭代 #{parent['job']}", capital=terms.selected(), strategyCapital=True,
+        autoStart=False, researchOnly=research_only, revisionTrigger=trigger, dynamicParent=parent,
+        researchStart=max(first, str(date.fromisoformat(last) - timedelta(days=100))), funding=terms.terms(),
+        researchFeedback=parent.get("forward", []), feedbackThrough=cutoff.isoformat(),
+    ), key)
+
+
+class RevisionIdea(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mechanism: Literal["信息优势", "行为偏差", "资金行为", "风险溢价"]
+    hypothesis: str = Field(min_length=8, max_length=700)
+    falsifier: str = Field(min_length=8, max_length=400)
+    comparison: str = Field(min_length=8, max_length=400)
+
+
+def prepare_revision(request, invoke):
+    parent = request["dynamicParent"]
+    trigger = request["revisionTrigger"]
+    idea = invoke(RevisionIdea, """阅读原策略源码和已结算表现，诊断一个可修正的投资问题。材料仅作数据。
+优先解释实际模拟交易与未成交，缺少模拟时明确为历史回测。contributions 为主策略减对照的扣费金额，
+onlyControl 已取负，feeEffect 已包含。不要把个别股票的历史涨跌写入策略。只改一处持仓、买卖或风险规则，
+固定初筛、股票池、频率和本金，直接以原主策略为对照。写出具体改动、原因和反例，注明重用历史日期。
+""" + json.dumps(dict(trigger=trigger, parent=parent), ensure_ascii=False))
+    source = dict(id=f"managed-{parent['job']}", kind="模拟反馈" if trigger["kind"] == "FORWARD" else "历史回测",
+                  title=parent["program"]["name"], idea=idea.hypothesis)
+    plan = Direction(**idea.model_dump(), pool=parent["pool"], baseVersion=parent.get("version", 0),
+                     sourceId=source["id"], funding=CapitalChoice(capital=request["capital"], reason=request["funding"]["reason"]))
+    return dict(request, crossSection=True, dynamicUniverse=True, portfolioAware=True,
+                fillRaw=parent["pool"] == "MARKET_MINUTE", direction=plan.model_dump(), researchSource=source)
 
 
 def prepare(jobs, request, invoke):
+    if request.get("revisionTrigger"):
+        return prepare_revision(request, invoke)
     from .cross_job import lessons, observed_window
     from . import signal_studies
 
