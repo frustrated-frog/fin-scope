@@ -181,6 +181,8 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
     {windowJob?.quoteCheck && <p className="overnight-auto-detail-note">决策前复核 · 含扩展池 {Object.keys(windowJob.quoteCheck.verified).length} 只取得复核报价 · {Object.keys(windowJob.quoteCheck.excluded).length} 只未通过或报价过期
       {Object.entries(windowJob.quoteCheck.excluded).map(([code, reason]) => <span key={code}>　{code} {reason}</span>)}</p>}
     {windowJob?.shadowError && <p className="overnight-auto-notice">V2 本次计算失败，原预测已独立保留。</p>}
+    {research.some(job => job.cutoff === activeWindow && job.shadowStudy?.continuationError) &&
+      <p className="overnight-auto-notice">量价实验未完成，仍保留原预测与其他实验结果。</p>}
     {research.some(job => job.cutoff === activeWindow && job.shadowStudy?.stagedError) &&
       <p className="overnight-auto-notice">分段与融合实验本次计算失败，原预测和 V2 结果仍可查看。</p>}
     {(factorJob || sourceJob || shadowJob) && <div className="overnight-window-filter" role="group" aria-label="候选排序">
@@ -196,6 +198,7 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
     {mode === 'TAIL_ENTRY' && results.length > 0 && <p className="overnight-auto-detail-note">已研究 {results.length} 只，按次日上涨概率排列；历史比例和证据不足项列后。排序不代表已验证有效。</p>}
     <div className="overnight-candidate-list">{visibleResults.map(({ job, result, direction }) => {
       const calibration = job.shadowStudy?.direction?.rows?.find(r => r.code === result.instrumentCode);
+      const extra = job.shadowStudy?.continuation?.direction.rows.find(r => r.reportId === result.reportId && r.code === result.instrumentCode);
       const blend = job.shadowStudy?.staged?.direction.rows?.find(r => r.reportId === result.reportId && r.code === result.instrumentCode);
       const candidate = job.candidates?.find(item => item.instrumentCode === result.instrumentCode);
       const currentTarget = direction?.target === 'NEXT_SESSION_CLOSE_VS_DECISION_PRICE';
@@ -207,6 +210,10 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
         <span><small>次日收盘判断</small><strong data-change={probability == null ? 0 : probability >= .55 ? 1 : probability <= .45 ? -1 : 0}>{probability == null ? '证据不足' : probability >= .55 ? '偏涨' : probability <= .45 ? '偏跌' : '不明确'}</strong><small>{prior ? '尚未发现模型优势' : direction?.validated ? '已通过前瞻验证' : probability == null ? states[result.status] ?? '等待有效预测' : '预测仍在验证'}</small></span>
         <span><small>上涨概率</small><strong>{probability == null ? '—' : `${(probability * 100).toFixed(1)}%`}</strong><small>{currentTarget ? `相对 ${job.cutoff} 参考价` : direction ? '旧版口径 · 查看详情' : '等待涨跌预测'}</small></span>
         <span className="overnight-candidate-state"><b>查看依据 ↗</b>
+          {mode === 'AFTER_CLOSE_HOLDING' && extra && <small>
+            {job.shadowStudy?.origin === 'LATE' ? '超时回看' : '量价实验'} · {extra.fallback ? '未核验，沿用原值' : `${(extra.calibrated * 100).toFixed(1)}%`}
+            {extra.supplement && ' · 补充关注'}
+          </small>}
           {mode === 'AFTER_CLOSE_HOLDING' && blend && <small>
             {job.shadowStudy?.origin === 'LATE' ? '超时回看' : '方向融合'} · {blend.fallback ? '不足两项，沿用原值' : `${(blend.calibrated * 100).toFixed(1)}% · ${blend.sources.length} 项`}
           </small>}

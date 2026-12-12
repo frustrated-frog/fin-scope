@@ -17,6 +17,25 @@ interface StagedStudy {
   }>>;
 }
 
+interface ContinuationRow {
+  code: string; reportId: string; calibrated: number; watch: boolean; supplement?: boolean;
+  fallback: boolean; drawdown?: number; last15?: number; relativeAmount?: number;
+}
+
+interface ContinuationAudit {
+  trainingDays: number; samples: number; calibrationDays: number; threshold: number; rankSamples: number;
+  labelsThrough: string; createdAt: string;
+  holdout: {
+    start: string; end: string; days: number; samples: number; threshold: number; brier: number;
+    upRate: number; precision: number | null; recall: number | null; falsePositive: number | null;
+    rankDays?: number; topExcess?: number;
+  };
+}
+
+interface ContinuationStudy extends ContinuationAudit {
+  direction: { rows: ContinuationRow[] }; ranking?: ContinuationRow[];
+}
+
 interface DirectionMetrics {
   cutoff: string; days: number; count: number; original: number; shadow: number;
   originalHit: number; shadowHit: number; actualUp: number; fallback?: number;
@@ -24,7 +43,13 @@ interface DirectionMetrics {
   originalTop?: number | null; shadowTop?: number | null; topDays?: number; topWindows?: number;
 }
 
+type ContinuationMetrics = DirectionMetrics & {
+  added: number; addedUp: number;
+} & Record<`${'original' | 'fixed' | 'shadow'}${'Precision' | 'Recall' | 'FalsePositive' | 'CallRate'}`, number | null>
+  & Record<`${'original' | 'fixed' | 'shadow'}PrecisionDays`, number>;
+
 export interface ShadowStudy {
+  continuation?: ContinuationStudy; continuationError?: string;
   staged?: StagedStudy; stagedError?: string;
   origin: 'FORWARD' | 'LATE'; computedAt: string; costBps: number; count: number;
   direction?: Training & { rows?: Array<{ code: string; original: number; calibrated: number }> };
@@ -35,12 +60,14 @@ export interface ShadowStudy {
 
 export interface ShadowSummary {
   origin: 'FORWARD' | 'REPLAY'; start: string | null; end: string | null; through: string;
+  continuationVersion?: string; continuationDirections?: ContinuationMetrics[];
+  continuationAudits?: Record<string, ContinuationAudit & { start: string; end: string }>;
   directions: DirectionMetrics[]; stagedDirections?: DirectionMetrics[]; stagedVersion?: string;
-  groups: Array<{ cutoff: string; target: ExitHorizon; k: number; method: 'selected' | 'risk' | 'staged' | 'gap';
+  groups: Array<{ cutoff: string; target: ExitHorizon; k: number; method: 'selected' | 'risk' | 'staged' | 'gap' | 'continuation';
     betterDays?: number; worstLeaveOneOut?: number | null;
     windows: number; paired: number; original: number | null; shadow: number | null;
     winRate: number | null; originalWinRate: number | null }>;
-  accounts: Array<{ cutoff: string; capital: number; end: string; method: 'base' | 'selected' | 'risk' | 'riskBase' | 'staged' | 'stagedBase' | 'gap' | 'gapBase';
+  accounts: Array<{ cutoff: string; capital: number; end: string; method: 'base' | 'selected' | 'risk' | 'riskBase' | 'staged' | 'stagedBase' | 'gap' | 'gapBase' | 'continuation' | 'continuationBase';
     windows: number; return: number; drawdown: number; fees: number; fills: number;
     unfilled: number; remaining: number; warnings: number }>;
 }

@@ -214,3 +214,6 @@
 
 .on-blend-stats { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--muted); padding-top: 10px; font-size: 12px; }
 .on-blend-stats b { color: var(--ink); font: 550 12px var(--on-num); }
+.on-continuation-audit { color: var(--muted); font-size: 12px; line-height: 1.65; }
+.on-continuation-audit summary { color: var(--on-focus); cursor: pointer; width: fit-content; }
+.on-continuation-audit summary:hover { text-decoration: underline; }

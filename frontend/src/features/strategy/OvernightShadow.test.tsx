@@ -117,3 +117,64 @@ test('shows both return legs and keeps fallback votes out of the blended directi
   await userEvent.click(screen.getByRole('button', { name: '仅按开盘' }));
   expect(screen.getByRole('button', { name: /1\s+B/ })).toBeVisible();
 });
+
+const audit = {
+  start: '2026-11-30', end: '2026-12-10', createdAt: '2026-12-06T22:15', labelsThrough: '2026-12-04T15:00',
+  trainingDays: 180, samples: 20667, rankSamples: 20154, calibrationDays: 35, threshold: .47,
+  holdout: { start: '2026-10-23', end: '2026-12-03', days: 30, samples: 3534, threshold: .48,
+    brier: .24, precision: .45, recall: .23, falsePositive: .18, upRate: .4, rankDays: 26, topExcess: -.001 },
+};
+
+test('shows additive calls, actual coverage and only matched accounts for the selected experiment', async () => {
+  const data = { start: '', end: '', groups: [], shadow: {
+    forward: { ...forward, continuationVersion: 'v3' }, replay: { ...replay,
+      continuationVersion: 'v3', continuationAudits: { '14:30': audit },
+      continuationDirections: [{ ...replay.directions[0], cutoff: '14:30', fallback: 4, recallDays: 7, addedUp: 1, added: 2,
+        originalRecall: .3, fixedRecall: .15, shadowRecall: .33, originalCallRate: .2, fixedCallRate: .1, shadowCallRate: .25,
+        originalPrecision: .48, fixedPrecision: .57, shadowPrecision: .49, originalPrecisionDays: 7, fixedPrecisionDays: 5,
+        shadowPrecisionDays: 8, originalFalsePositive: .12, fixedFalsePositive: .05, shadowFalsePositive: .14 }],
+      groups: [...replay.groups, { ...replay.groups[0], method: 'continuation' as const, target: '10:00' as const }],
+      accounts: [...replay.accounts, { ...replay.accounts[0], method: 'continuation' as const, return: -.02 }],
+    },
+  } };
+  render(<ShadowPerformance mode="TAIL_ENTRY" data={data} />);
+  expect(screen.queryByText('-2.00%')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: '上涨识别' }));
+  expect(screen.getByText(/2026-11-30 — 2026-12-10/)).toBeVisible();
+  expect(screen.getByText('28 / 32 条')).toBeVisible();
+  expect(screen.getByText('1 / 2 条')).toBeVisible();
+  expect(screen.getByText('57.0% · 5 日')).toBeVisible();
+  expect(screen.getByText('-2.00%')).toBeVisible();
+  expect(screen.queryByText('-10.00%')).toBeNull();
+  await userEvent.click(screen.getByText(/查看研究池留出检验/));
+  expect(screen.getByText(/2026-10-23 — 2026-12-03/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '14:45' }));
+  expect(screen.queryByText('28 / 32 条')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: '前向冻结' }));
+  expect(screen.getByText(/暂无可核验/)).toBeVisible();
+});
+
+test('keeps the frozen relative return ranking separate from the direction watch list', async () => {
+  const pick = vi.fn();
+  const rows = [
+    { code: 'A', reportId: '1', fallback: true, calibrated: .32, watch: false },
+    { code: 'B', reportId: '2', fallback: false, calibrated: .49, watch: true, supplement: true,
+      last15: .01, drawdown: -.02, relativeAmount: 2.1 },
+  ];
+  const job: OvernightAutomationJob = {
+    key: 'job', mode: 'TAIL_ENTRY', phase: 'PREDICT', status: 'COMPLETED', startedAt: '', attempts: 1,
+    signalDate: '2026-12-10', cutoff: '14:45', shadowStudy: {
+      origin: 'FORWARD', computedAt: '2026-12-10T14:46', costBps: 20, count: 2,
+      targets: { '10:00': { days: 0, samples: 0, minimumDays: 8, through: null, pairedDays: 0 } },
+      continuation: { ...audit, direction: { rows }, ranking: rows },
+    },
+  };
+  render(<ShadowRanking job={job} onSelect={pick} />);
+  await userEvent.click(screen.getByRole('button', { name: '上涨识别' }));
+  expect(screen.getByText('32.0% · 原值')).toBeVisible();
+  expect(screen.getByText('补充关注')).toBeVisible();
+  expect(screen.getByRole('button', { name: /1\s+A/ })).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '收盘上涨概率' }));
+  await userEvent.click(screen.getByRole('button', { name: /1\s+B/ }));
+  expect(pick).toHaveBeenCalledWith('B');
+});
