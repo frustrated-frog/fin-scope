@@ -1,29 +1,44 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
-import type { PaperVersion } from './PaperLab';
+import type { PaperPoint, PaperVersion } from './PaperLab';
 
 interface Decision { code: string; side: string; action: string; reason: string; quantity?: number }
 export interface ExecutionEvent {
   at: string; name: string; side?: string; action: string; reason: string; quantity?: number;
 }
+type Checks = Pick<PaperPoint, 'at' | 'entryCashBlocks' | 'orderWindowBlocks'>;
+
+export function unsubmitted(point: Checks) {
+  const cash = Object.entries(point.entryCashBlocks ?? {}).map(([code, { budget, minimum }]) => ({
+    at: point.at, available: '', action: '未提交', side: 'BUY', code,
+    reason: `一手含费需 ¥${minimum.toFixed(2)}，可用预算 ¥${budget.toFixed(2)}，还差 ¥${(minimum - budget).toFixed(2)}。`,
+  }));
+  const expired = (point.orderWindowBlocks ?? []).map(code => ({
+    at: point.at, available: '', action: '未提交', side: '', code,
+    reason: '委托有效期内已无完整的五分钟撮合窗口。',
+  }));
+  return [...cash, ...expired];
+}
+
 interface Snapshot {
   day: string;
-  daySummary?: { pnl: number; at: string; fills: number; decisions?: { action: string; count: number }[] } | null;
+  daySummary?: { pnl: number; fees?: number; blocked?: number; at: string; fills: number; decisions?: { action: string; count: number }[] } | null;
   executionHealth?: { date: string; days: { date: string; missed: number; missingTimes?: string[] }[] } | null;
   stockNames?: Record<string, string>;
   daily?:{ at:string; equity:number }[];
-  points: { at: string; events: Decision[] }[];
+  points: (Checks & { events: Decision[] })[];
 }
 export function monitorSnapshot(data: Snapshot) {
   const events: ExecutionEvent[] = [];
   for (const point of data.points) {
     for (const event of point.events) {
-      events.push({ ...event, at: point.at, name: data.stockNames?.[event.code] || '名称待补' });
+      events.push({ ...event, at: point.at, name: data.stockNames?.[event.code] || event.code });
     }
   }
+  const skipped = data.points.flatMap(unsubmitted).map(e => ({ ...e, name: data.stockNames?.[e.code] || e.code }));
   const health = data.executionHealth;
   const healthDay = health?.days.find(d => d.date === health.date);
-  const recent = events.filter(event => event.action === '成交' || event.action === '未成交');
+  const recent: ExecutionEvent[] = [...events.filter(event => event.action === '成交' || event.action === '未成交'), ...skipped];
   for (const session of health?.days ?? []) {
     const missing = session.missingTimes;
     if (missing?.length) {
@@ -33,7 +48,8 @@ export function monitorSnapshot(data: Snapshot) {
   }
   const summary = data.daySummary;
   return { signals:events.filter(e=>e.action==='信号'), trend:(data.daily??[]).slice(-20), day: data.day, at: summary?.at, pnl: summary?.pnl, fills: summary?.fills,
-    blocked: summary?.decisions?.reduce((sum, group) => sum + (group.action === '未成交' ? group.count : 0), 0),
+    fees: summary?.fees, skipped: skipped.length,
+    blocked: summary?.blocked ?? summary?.decisions?.reduce((sum, group) => sum + (group.action === '未成交' ? group.count : 0), 0),
     healthDay: healthDay?.date, missed: healthDay?.missed, latest: events[events.length - 1], recent };
 }
 
@@ -42,30 +58,37 @@ export function useAccountMonitors(accounts: PaperVersion[]) {
   const signature = accounts.map(v => v.id).sort((a,b) => a-b).join(',');
   useEffect(() => {
     if (!signature) {
+      setSnapshots({});
       return;
     }
     const ctrl = new AbortController();
     let timer: number;
     async function update() {
-      const pending = signature.split(',').map(Number);
-      async function worker() {
-        for (let id = pending.shift(); id !== undefined && !ctrl.signal.aborted; id = pending.shift()) {
-          const accountId = id;
-          try {
-            const detail = await api<Snapshot>('/api/quant/paper/versions/' + id, { signal: ctrl.signal });
-            const snapshot = monitorSnapshot(detail);
-            if (!ctrl.signal.aborted) {
-              setSnapshots(previous => ({ ...previous, [accountId]: snapshot }));
-            }
-          } catch {
-            if (!ctrl.signal.aborted) {
-              setSnapshots(previous => ({ ...previous, [accountId]: null }));
-            }
+      const ids = signature.split(',').map(Number);
+      const next: typeof snapshots = {};
+      for (let start = 0; start < ids.length; start += 200) {
+        const accountIds = ids.slice(start, start + 200);
+        try {
+          const data = await api<{accounts: Record<number, Snapshot>; stockNames?: Record<string,string>}>(
+            '/api/quant/paper/versions/desk-studies', {
+              method: 'POST', signal: ctrl.signal,
+              body: JSON.stringify({ mode: 'accountMonitor', version: 1, accountIds }),
+            });
+          for (const id of accountIds) {
+            const session = data.accounts[id];
+            next[id] = session ? monitorSnapshot({ ...session, stockNames: data.stockNames }) : null;
+          }
+        } catch {
+          for (const id of accountIds) {
+            next[id] = null;
           }
         }
+        if (ctrl.signal.aborted) {
+          return;
+        }
       }
-      await Promise.all(Array.from({ length: Math.min(3, pending.length) }, worker));
       if (!ctrl.signal.aborted) {
+        setSnapshots(next);
         timer = window.setTimeout(update, 60_000);
       }
     }

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { amount, pct } from './deskPerformance';
 import { PlanReport } from './ExecutionReport';
 import { AllocationReadout } from './ClassicStrategies';
+import { unsubmitted } from './accountMonitors';
 import { ExecutionTape } from './ExecutionTape';
 import { TerminalSeries } from './TerminalSeries';
 import type { PaperPoint } from './PaperLab';
@@ -60,7 +61,7 @@ export function ExecutionSession({
   const decisionPoint = points.slice(0,i+1).reverse().find(p => p.selection?.ai);
   const latestAI = decisionPoint?.selection;
   const decisionTimes = points.filter(p=>p.selection?.ai?.evidence.alternatives);
-  const all = points.flatMap((p) => (p.events ?? []).map((e) => ({ ...e, at: p.at })));
+  const all = points.flatMap((p) => [...(p.events ?? []).map((e) => ({ ...e, at: p.at })), ...unsubmitted(p)]);
   const lines =
     chart === '权益'
       ? [
@@ -193,7 +194,7 @@ export function ExecutionSession({
               ))}
             </div>
           </header>
-          <ExecutionTape
+          <ExecutionTape key={day + scope}
             name={name}
             events={scope === '整日' ? all : all.filter((e) => e.at === point?.at)}
             onInspect={setPicked}

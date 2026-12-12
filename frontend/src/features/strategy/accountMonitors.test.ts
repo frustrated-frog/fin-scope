@@ -22,3 +22,14 @@ test('distinguishes missing observations from zero and excludes dividend receiva
   expect(stockExposure({ equity: 1000, cash: 400, fees: 0, fills: 2, realized: 0, dividendReceivable: 100,
     positions: { stock: { price: 10, cost: 500, lots: [['2026-11-27',30],['2026-11-30',20]] } } })).toBe(.5);
 });
+
+test('reports budget shortfalls and expired matching windows without counting rejected orders', () => {
+  const at = '2026-12-11T14:55:00+08:00';
+  const result = monitorSnapshot({ day: at.slice(0,10), points: [{ at, events: [],
+    entryCashBlocks: { '600001': { budget: 599.9, minimum: 605 } }, orderWindowBlocks: ['600002'] }],
+    daySummary: { at, pnl: -1, fills: 0, blocked: 0, fees: 0 } });
+  expect(result).toMatchObject({ skipped: 2, blocked: 0, fees: 0, fills: 0 });
+  expect(result.latest).toBeUndefined();
+  expect(result.recent[0]).toMatchObject({ action: '未提交', side: 'BUY', reason: expect.stringContaining('还差 ¥5.10') });
+  expect(result.recent[1]).toMatchObject({ action: '未提交', side: '', name: '600002' });
+});

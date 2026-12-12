@@ -40,6 +40,7 @@ interface BasicRule {
   slots: number;
 }
 interface PythonRule {
+  studyMode?: 'ORIGINAL' | 'LOTS' | 'LOTS_GATE' | null;
   kind: 'python';
   recipe?: ClassicRecipe;
   executionVersion?: number;
@@ -118,6 +119,8 @@ interface Decision {
   signalReason?: string;
 }
 export interface PaperPoint extends Tick, InvestmentPoint {
+  entryCashBlocks?: Record<string, { budget: number; minimum: number }>;
+  orderWindowBlocks?: string[];
   ruleDecision?:RuleDecision;
   allocationReplay?:DecisionTracking;
   positionValues?:Record<string,number>;

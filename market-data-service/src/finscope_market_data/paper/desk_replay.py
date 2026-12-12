@@ -27,7 +27,8 @@ IndustryCaps = Annotated[
 
 class StudyQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    mode: Literal["capacity", "execution", "master", "market", "allocation", "style", "portfolio", "capitalPreview","alphaResearch","alphaRegistry","alphaPair","opportunityDesk","eventPopulation","accountRanking","accountControl"]
+    mode: Literal["capacity", "execution", "master", "market", "allocation", "style", "portfolio", "capitalPreview","alphaResearch","alphaRegistry","alphaPair","opportunityDesk","eventPopulation","accountRanking","accountControl","accountMonitor"]
+    accountIds: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=200)
     researchJob: int | None = Field(default=None, gt=0)
     page: int = Field(default=1,ge=1,le=100000)
     economic: bool = False

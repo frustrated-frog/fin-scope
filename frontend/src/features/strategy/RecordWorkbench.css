@@ -98,7 +98,7 @@
 .rw-tape button small { font:inherit; }
 .rw-tape button b { color:#dce7ef; font-size:12px; font-weight:560; }
 .rw-tape [data-action] { margin-right:7px; font-size:11px; font-style:normal; color:#83d3c2; }
-.rw-tape [data-action="未成交"] { color:#edbd7e; }
+.rw-tape :is([data-action="未成交"],[data-action="未提交"]) { color:#edbd7e; }
 .rw-tape [data-action="漏跑"] { color:#e9a29c; }
 .quant-workspace[data-research="paper"] .paper-account { padding:12px 14px; }
 .quant-workspace[data-research="paper"] .paper-account > header h4 { font-size:17px; margin:2px 0; }

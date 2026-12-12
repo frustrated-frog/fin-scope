@@ -417,6 +417,8 @@ class PaperLab:
         for point in points:
             codes.update(point.get("selection", {}).get("base", []))
             codes.update(point.get("holdings", {}))
+            codes.update(point.get("entryCashBlocks", {}))
+            codes.update(point.get("orderWindowBlocks", []))
             codes.update(e["code"] for e in point.get("events", []))
         if account:
             codes.update(json.loads(account["book"]).get("positions", {}))
@@ -929,6 +931,9 @@ class PaperLab:
                     return terminal.event_page(self.path.parent,query.page,query.eventKind,query.query,query.economic)
                 if query.mode=="opportunityDesk":
                     return terminal.opportunity(self.path.parent,query.date)
+                if query.mode == "accountMonitor":
+                    from .account_monitor import snapshot as account_snapshot
+                    return account_snapshot(self, query.accountIds, stamp())
                 if query.mode=="accountRanking":
                     return terminal.leaderboard(self,query.compareDate,query.date)
                 if query.mode=="accountControl":
