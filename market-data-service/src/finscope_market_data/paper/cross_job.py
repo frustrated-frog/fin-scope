@@ -627,6 +627,22 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
     return ids
 
 
+def selection_day(jobs, job, family, day):
+    """Return one archived shortlist, without recomputing it from a later market snapshot."""
+    if not job or not family or not day:
+        raise ValueError("请选择研究任务、策略和选股日期")
+    with jobs.lab.db() as db:
+        row = db.execute("""SELECT w.result FROM paper_job j JOIN paper_walk_result w ON j.id=w.job
+            WHERE j.id=? AND json_extract(j.request,'$.crossSection')=1""", (job,)).fetchone()
+    studies = json.loads(row[0]).get("studies", {}) if row else {}
+    selection = studies.get(family, {}).get("selection") or {}
+    session = selection.get("sessions", {}).get(day)
+    if session is None:
+        raise ValueError("所选研究没有该日的冻结选股名单")
+    names = selection.get("names", {})
+    return dict(day=day, session=session, names={code: names[code] for code in session["candidates"] if code in names})
+
+
 def reports(jobs, selected_job=None):
     from .a06_regime import FILE
     from .alpha_daily import get
@@ -652,6 +668,11 @@ def reports(jobs, selected_job=None):
                 a06["regime"] = a06_regime
                 a06_regime = None
             for study in studies:
+                selection = study.get("selection")
+                if selection:
+                    # Full-market lists span thousands of stocks per day. Keep only the index here.
+                    study["selection"] = dict(mode=selection["mode"], rule=selection["rule"],
+                                              days=sorted(selection["sessions"], reverse=True))
                 if study["family"] == "DISCLOSURE" and not request.get("strategyCapital"):
                     study["notice"] = "已归档的旧利润增速口径。修正结果见独立复核任务。"
                 if study.get("quoteAudit"):

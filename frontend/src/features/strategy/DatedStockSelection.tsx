@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { api } from '../../shared/api/client';
 import { qualityFields } from './FinancialCrossSection';
 
 type Session = {
@@ -22,7 +23,14 @@ export type Selection = {
     count: number;
     filters: { field: string; minimum: number | null; maximum: number | null }[];
   };
-  sessions: Record<string, Session>;
+  days?: string[];
+  sessions?: Record<string, Session>;
+  names?: Record<string, string>;
+};
+
+type DaySelection = {
+  day: string;
+  session: Session;
   names: Record<string, string>;
 };
 
@@ -53,23 +61,60 @@ function weight(targets: Session['weights'], code: string) {
   return targets == null ? '沿用' : ((targets[code] ?? 0) * 100).toFixed(1) + '%';
 }
 
-export function DatedStockSelection({ selection }: { selection: Selection }) {
-  const days = Object.keys(selection.sessions).sort().reverse();
+export function DatedStockSelection({ selection, job, family }: {
+  selection: Selection; job?: number; family?: string;
+}) {
+  const days = selection.days ?? Object.keys(selection.sessions ?? {}).sort().reverse();
   const [chosen, choose] = useState('');
   const [all, expand] = useState(false);
-  const day = selection.sessions[chosen] ? chosen : days[0];
+  const [loaded, setLoaded] = useState<DaySelection>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  const day = days.includes(chosen) ? chosen : days[0];
+  const inline = selection.sessions?.[day];
+  useEffect(() => {
+    if (!day || inline || !job || !family) {
+      return;
+    }
+    const controller = new AbortController();
+    setFailed(false);
+    setLoaded(undefined);
+    api<DaySelection>('/api/quant/paper/versions/desk-studies', {
+      method: 'POST', signal: controller.signal,
+      body: JSON.stringify({ mode: 'alphaSelection', version: 1, researchJob: job, researchFamily: family, date: day }),
+    }).then(result => {
+      if (!controller.signal.aborted) {
+        setLoaded(result);
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) {
+        setFailed(true);
+      }
+    });
+    return () => controller.abort();
+  }, [job, family, day, inline, attempt]);
   if (!day) {
     return <p>区间内缺少可用日频截面。</p>;
   }
-  const session = selection.sessions[day];
-  const confirmed = new Set(session.ready);
-  const minute = selection.mode === 'MARKET_MINUTE';
-  const rule = selection.rule;
+  const session = inline ?? (loaded?.day === day ? loaded.session : undefined);
+  const names = inline ? selection.names : loaded?.names;
   return <section aria-label="逐日选股名单">
     <header><strong>逐日选股名单</strong>{' '}
       <select aria-label="选股日期" value={day} onChange={e => { choose(e.target.value); expand(false); }}>
         {days.map(d => <option key={d}>{d}</option>)}
       </select></header>
+    {session ? <SelectionRows session={session} names={names ?? {}} rule={selection.rule}
+      minute={selection.mode === 'MARKET_MINUTE'} all={all} toggle={() => expand(!all)} />
+      : failed ? <p role="alert">未能加载当日名单。<button onClick={() => retry(n => n + 1)}>重试</button></p>
+        : <p role="status">正在读取 {day} 的选股名单…</p>}
+  </section>;
+}
+
+function SelectionRows({ session, names, rule, minute, all, toggle }: {
+  session: Session; names: Record<string, string>; rule: Selection['rule']; minute: boolean; all: boolean; toggle: () => void;
+}) {
+  const confirmed = new Set(session.ready);
+  return <>
     <p>有效截面 {session.universe.toLocaleString()} 只 · 按{ranking(rule)}{rule.descending ? '降序' : '升序'}取前 {rule.count} 只 · 初筛入围 {session.candidates.length} 只
       {minute ? ' · 完整五分钟行情 ' + session.ready.length + ' 只' : ' · 日线直接回测'}
       {minute && !!session.supplemented && ` · 其中补齐 ${session.supplemented} 只`}
@@ -87,10 +132,10 @@ export function DatedStockSelection({ selection }: { selection: Selection }) {
       <th>初筛名次</th><th>股票</th>{minute && <th>分钟数据</th>}<th>策略目标仓位</th><th>对照目标仓位</th>
     </tr></thead><tbody>
       {(all ? session.candidates : session.candidates.slice(0, 10)).map((code, i) => <tr key={code}>
-        <td>{i + 1}</td><th>{selection.names[code] ?? code} <small>{selection.names[code] ? code : ''}</small></th>
+        <td>{i + 1}</td><th>{names[code] ?? code} <small>{names[code] ? code : ''}</small></th>
         {minute && <td>{confirmed.has(code) ? '48 根齐全' : '缺完整窗口'}</td>}
         <td>{weight(session.weights, code)}</td><td>{weight(session.control, code)}</td>
       </tr>)}</tbody></table> : <p>当日没有股票符合初筛条件。</p>}
-    {session.candidates.length > 10 && <button onClick={() => expand(!all)}>{all ? '收起名单' : '查看全部 ' + session.candidates.length + ' 只'}</button>}
-  </section>;
+    {session.candidates.length > 10 && <button onClick={toggle}>{all ? '收起名单' : '查看全部 ' + session.candidates.length + ' 只'}</button>}
+  </>;
 }

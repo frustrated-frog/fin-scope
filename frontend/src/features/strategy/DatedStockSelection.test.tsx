@@ -1,6 +1,10 @@
-import { render, screen } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { api } from '../../shared/api/client';
+import { CrossSectionResearch } from './CrossSectionResearch';
 import { DatedStockSelection, type Selection } from './DatedStockSelection';
+
+vi.mock('../../shared/api/client', () => ({ api: vi.fn() }));
 
 it('按冻结规则展示行业组合、补数结果和实际配置方式', () => {
   const selection: Selection = {
@@ -20,4 +24,31 @@ it('按冻结规则展示行业组合、补数结果和实际配置方式', () =
     rule: { filters: [], count: 2, descending: false, rankBy: 'cap' } }} />);
   expect(screen.getByText(/总市值升序/)).toHaveTextContent('日线直接回测');
   expect(screen.queryByText(/其中补齐/)).toBeNull();
+});
+
+it('展开后按日期请求冻结名单，忽略迟到的响应并支持重试', async () => {
+  const request = vi.mocked(api);
+  let resolveFirst!: (data: unknown) => void;
+  request.mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve; }))
+    .mockRejectedValueOnce(new Error('请求失败'))
+    .mockResolvedValueOnce({ day: '2026-12-09', names: { B: '样本乙' },
+      session: { universe: 100, candidates: ['B'], ready: ['B'] } });
+  const study = { family: 'RESIDUAL', name: '日频研究', hypothesis: '', originalMethod: '',
+    adaptation: '', falsifier: '', controlDescription: '', versions: [],
+    selection: { mode: 'MARKET_MINUTE' as const, days: ['2026-12-10', '2026-12-09'],
+      rule: { rankBy: 'roe', filters: [], count: 1, descending: true } } };
+  render(<CrossSectionResearch campaigns={[{ id: 34, day: '2026-12-11', message: '', studies: [study] }]} />);
+  expect(request).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText(/日频研究 · 探索中/));
+  const select = await screen.findByLabelText('选股日期');
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toMatchObject({
+    mode: 'alphaSelection', researchJob: 34, researchFamily: 'RESIDUAL', date: '2026-12-10',
+  });
+  fireEvent.change(select, { target: { value: '2026-12-09' } });
+  fireEvent.click(await screen.findByRole('button', { name: '重试' }));
+  expect(await screen.findByText('样本乙')).toBeInTheDocument();
+  expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  await act(async () => resolveFirst({ day: '2026-12-10', names: {}, session: { candidates: [], ready: [] } }));
+  expect(screen.getByText('样本乙')).toBeInTheDocument();
 });

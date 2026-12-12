@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { DatedStockSelection, type Selection } from './DatedStockSelection';
 import { qualityFields } from './FinancialCrossSection';
 type Sample = {
@@ -242,6 +242,7 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
   campaigns: CrossCampaign[];
   onAccount?: (id: number) => void;
 }) {
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
   useEffect(() => {
     function openLinkedStudy() {
       const match = /^#cross-research-(\d+)$/.exec(window.location.hash);
@@ -265,7 +266,12 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
     {campaigns.map(batch => <section key={batch.id} id={'cross-research-' + batch.id}>
       <p>{batch.day} · 研究 #{batch.id}{batch.sourceJob && ` · 沿用研究 #${batch.sourceJob} 源码`}{batch.parentDiscovery && ` · 复验研究 #${batch.parentDiscovery}`}{batch.referenceJob && ` · 参考研究 #${batch.referenceJob}`} · {batch.message}</p>
       {batch.discovery && <SignalEvidence data={batch.discovery} />}
-      {batch.studies.map(study => <details key={study.family}>
+      {batch.studies.map(study => <details key={study.family} onToggle={event => {
+        const key = batch.id + '/' + study.family;
+        if (study.selection && event.currentTarget.open && !opened[key]) {
+          setOpened(previous => ({ ...previous, [key]: true }));
+        }
+      }}>
         <summary>{study.name} · {study.versions.length ? '前向研究' : study.selection && study.holdout ? '历史回测' : '探索中'}</summary>
         {study.revisionOf && <p>独立迭代自研究 #{study.revisionOf.job}
           {study.revisionOf.version && ` · 版本 #${study.revisionOf.version}`} · {study.revisionOf.comparison}
@@ -275,7 +281,8 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
         <p>{study.originalMethod} {study.source && <a href={study.source} target="_blank" rel="noreferrer">原始论文</a>}</p>
         <p>{study.adaptation}。对照 {study.controlDescription}</p>
         {study.funding && <p>虚拟研究本金 {study.funding.amount.toLocaleString('zh-CN')} 元 · {study.funding.reason}</p>}
-        {study.selection && <DatedStockSelection selection={study.selection} />}
+        {study.selection && opened[batch.id + '/' + study.family] &&
+          <DatedStockSelection selection={study.selection} job={batch.id} family={study.family} />}
         {study.error && <p>{study.error}</p>}
         {study.notice && <p>{study.notice}</p>}
         {study.review && <p>留出评议 · {study.review}</p>}

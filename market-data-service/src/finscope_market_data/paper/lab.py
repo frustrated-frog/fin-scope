@@ -946,6 +946,9 @@ class PaperLab:
                 if query.mode == "alphaPair":
                     from .alpha_daily import get
                     return {"pair": get(self.path.parent / "a03-research-pair.json")}
+                if query.mode == "alphaSelection":
+                    from .cross_job import selection_day
+                    return selection_day(self.jobs, query.researchJob, query.researchFamily, query.date)
                 if query.mode == "alphaResearch":
                     from .alpha_daily import snapshot
                     from .cross_job import reports as cross_reports

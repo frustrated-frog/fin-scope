@@ -3,11 +3,40 @@ from datetime import date
 import json
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from finscope_market_data.paper import cross_job
 from finscope_market_data.paper.cross_protocol import BRIEFS, CrossProgram
 from finscope_market_data.paper.lab import PaperLab
 from finscope_market_data.paper.research import Program
+
+
+def test_large_shortlists_are_requested_by_job_family_and_date(tmp_path):
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    job = cross_job.enqueue(lab.jobs, "2026-12-11")["jobId"]
+    codes = [f"{i:06d}" for i in range(5000)]
+    sessions = {f"2026-11-{i:02d}": dict(universe=5100, candidates=codes, ready=codes) for i in range(1, 28)}
+    sessions["2026-12-09"] = dict(universe=5000, candidates=["000002"], ready=[], weights=None, control={})
+    selection = dict(mode="MARKET_DAILY", rule={"rankBy": "roe"}, sessions=sessions,
+                     names={"000002": "样本乙", "000001": "样本甲"})
+    study = dict(family="RESIDUAL", versions=[], selection=selection)
+    with lab.db() as db:
+        cross_job.save(db, job, {"studies": {"RESIDUAL": study}})
+    [summary] = cross_job.reports(lab.jobs)
+    assert len(json.dumps(summary)) < 2000
+    assert summary["studies"][0]["selection"] == dict(mode="MARKET_DAILY", rule=selection["rule"],
+                                                      days=sorted(sessions, reverse=True))
+    app = FastAPI()
+    app.include_router(lab.routes())
+    client = TestClient(app)
+    url = "/v1/paper/versions/desk-studies"
+    payload = dict(mode="alphaSelection", version=1, researchJob=job, researchFamily="RESIDUAL", date="2026-12-09")
+    assert client.post(url, json=payload).json() == dict(day=payload["date"], session=sessions[payload["date"]],
+                                                         names={"000002": "样本乙"})
+    assert client.post(url, json={**payload, "date": "2026-11-01"}).json()["session"]["candidates"] == codes
+    for invalid in ({"researchJob": job + 1}, {"researchFamily": "QUALITY"}, {"date": "2026-12-10"}, {"date": None}):
+        assert client.post(url, json={**payload, **invalid}).status_code == 422
 
 
 def test_campaign_saves_exploration_and_opens_only_reviewed_arms(tmp_path, monkeypatch):
