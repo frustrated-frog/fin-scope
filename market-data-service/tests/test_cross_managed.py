@@ -69,7 +69,7 @@ def test_next_decision_receives_fills_not_fractional_targets_and_matches_forward
     cross_live.freeze_weights(book, {"600001": .6}, DAYS[0], end.date(), end)
     cross_live.match_weight_open(book, Tape().openings(DAYS[1], rows), end, end, 10000)
     cross_live.settle(book, Tape().closes(DAYS[1], rows), close, 10000, 100)
-    assert cross_live.portfolio_state(book, close) == state
+    assert cross_live.portfolio_state(book, close) == {k: v for k, v in state.items() if k != "rawCloses"}
 
 
 def test_portfolio_context_is_opt_in_and_forbids_out_of_pool_entries():

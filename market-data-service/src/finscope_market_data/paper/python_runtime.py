@@ -9,6 +9,7 @@ import subprocess
 import time
 import uuid
 
+from .cross_allocation import RankedTargets
 from .timeframes import Timeframes
 from .engine import COMMISSION_RATE, MIN_COMMISSION, SELL_TAX, SLIPPAGE, position_details
 
@@ -317,6 +318,11 @@ class PythonStrategy:
             context.update(portfolio)
         reply = self.exchange(context)
         weights = reply["result"]
+        if portfolio is not None and isinstance(weights, dict) and "ranked" in weights:
+            plan = RankedTargets.model_validate(weights)
+            if not set(plan.ranked) <= rows.keys():
+                raise ValueError("组合候选排名只能使用本次可见股票")
+            return plan
         if weights is not None and (
             not isinstance(weights, dict) or (capital is None and len(weights) > 40) or not weights.keys() <= rows.keys()
             or any(type(w) not in (int, float) or not 0 < w <= 1 for w in weights.values())

@@ -7,7 +7,7 @@ import logging
 from ..forecast.trading_calendar import next_session, previous_session
 from ..research_panel import stock_key
 from ..risk_factors import BENCHMARK
-from . import alpha_forward_prices, cross_targets, forward_attribution, research_rights
+from . import alpha_forward_prices, cross_allocation, cross_targets, forward_attribution, research_rights
 from .alpha_daily import get
 from .cross_universe import DatedSelection, UniverseScreen
 from .cross_panel import CrossPanel, period
@@ -214,15 +214,29 @@ def portfolio_state(book, end):
                 previousTargets=dict(book.get("crossTargets", {})), fees=book["fees"], realized=book["realized"])
 
 
-def decide_portfolio(book, rows, day, program, capital, end, control):
-    return program.decide_cross_section(rows, day, capital=capital, control=control,
-                                        portfolio=portfolio_state(book, end))
+def decide_portfolio(book, rows, day, program, capital, end, control, raw, panel):
+    prices = {c: raw[c].close for c in rows.keys() & raw.keys()}
+    for code, row in rows.items():
+        if row.get("minute_closes"):
+            prices.setdefault(code, row["minute_closes"][-1])
+    state = portfolio_state(book, end)
+    state["rawCloses"] = prices
+    decision = program.decide_cross_section(rows, day, capital=capital, control=control, portfolio=state)
+    if decision is None:
+        return None
+    if isinstance(decision, cross_allocation.RankedTargets):
+        weights, summary = cross_allocation.targets(decision, book, prices, panel, day)
+        if weights is not None:
+            book["crossAllocation"] = summary
+        return weights
+    book.pop("crossAllocation", None)
+    return decision
 
 
 def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *, capital_aware=False,
-                   control=False, target_aware=False, portfolio_aware=False):
+                   control=False, target_aware=False, portfolio_aware=False, panel=None):
     if portfolio_aware:
-        weights = decide_portfolio(book, rows, day, program, capital, end, control)
+        weights = decide_portfolio(book, rows, day, program, capital, end, control, raw, panel)
     else:
         options = {"capital": capital} if capital_aware else {}
         if control:
@@ -313,13 +327,14 @@ def evening(paper, rows, stamp, *, refreshed=None):
     raw = alpha_forward_prices.equity_closes(root, as_of)
     recent = paper.index_store.daily_history_as_of(BENCHMARK, as_of, 1)
     benchmark = next((b.close for b in recent if b.trade_date == as_of and b.is_complete and b.close > 0), None)
-    markets = {}
+    markets, panels = {}, {}
     pending_signal_sets = {spec["rule"].get("crossSignalSet") for _, spec, book, due in selected if due or book["pending"]}
     if pending_signal_sets:
         prices = validation_additions(root, as_of)
         for signal_set in pending_signal_sets:
             panel_type = {"ALPHA_V1": ResearchPanel, "ALPHA_V2": ClockedPanel}.get(signal_set, CrossPanel)
-            markets[signal_set] = panel_type(root, paper.index_store, as_of, as_of, close_prices=prices).rows(as_of)
+            panels[signal_set] = panel_type(root, paper.index_store, as_of, as_of, close_prices=prices)
+            markets[signal_set] = panels[signal_set].rows(as_of)
     for row, spec, book, due in selected:
         point = None
         missed = expire_weight_plan(book, as_of, next_day, stamp)
@@ -349,7 +364,8 @@ def evening(paper, rows, stamp, *, refreshed=None):
                                          capital_aware=rule.get("crossCapitalAware", False),
                                          control=rule.get("crossControl", False),
                                          target_aware=rule.get("crossTargetExecution", False),
-                                         portfolio_aware=rule.get("crossPortfolioAware", False))
+                                         portfolio_aware=rule.get("crossPortfolioAware", False),
+                                         panel=panels.get(rule.get("crossSignalSet")))
             if planned:
                 book["crossPeriod"] = repr(period(as_of, rule["crossCadence"]))
                 book.pop("crossRetry", None)

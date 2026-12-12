@@ -88,7 +88,13 @@ ctx 另含当前收盘估值 equity、现金 cash、应收股息 dividendReceiva
 positions（代码到实际持股数）、previousTargets（上次目标权重）和 positionDetails（每只持仓的 shares、
 sellable、frozen、averageCost、oldestLotDate、holdingCalendarDays、price、marketValue、weight、stale）。
 依据实际持仓、成本和持有期限自主设计进出。两组账本各自连续，开发和检验分别从现金开始。
-直接返回代码到绝对权重的字典，不嵌套。rows 可能为空，返回 None 不发新计划，{} 明确清仓。
+rawCloses 是当日已知的未复权收盘价，缺失则无该代码。rows 可能为空，返回 None 不发新计划，{} 明确清仓。
+可直接返回代码到绝对权重的字典。也可选用组合构建，返回 {"ranked": 有序候选代码列表, "slots": 最多持股数1至100,
+"exposure": 目标总仓位0至1}。仅列仍可买入或保留的股票，包含整手不足时可替补的候选。以下键均可选：
+maxWeight 单股上限默认1，rankBuffer 名次缓冲，minimumHold 最短持有交易日，rebalanceBand 权重偏离容忍度，后三项默认0。
+仅在有同期限可解释的预测时提供 expectedReturns（每只候选预期收益小数）比较替换成本，不把排序分当收益。
+allocation 取 EQUAL（默认）、MIN_VARIANCE 或 RISK_PARITY。horizon 取预期持有交易日1至10，默认1，
+用约60日内至多20个不重叠区间估计共同风险，样本不足回退等权。策略和对照尽量使用相同的组合规则。
 """
     candidate = invoke(DynamicProgram, contract + """
 先用 screen 指定逐日沪深初筛规则、排序字段、方向和符合机制的候选数量，再实现 decide(ctx)。

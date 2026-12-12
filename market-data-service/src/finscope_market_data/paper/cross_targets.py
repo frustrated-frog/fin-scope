@@ -1,7 +1,7 @@
 """Allocate dated portfolio targets in whole lots and track the amount left unfilled."""
 from math import floor
 
-from .engine import SLIPPAGE, execute_priced, money
+from .engine import COMMISSION_RATE, MIN_COMMISSION, SELL_TAX, SLIPPAGE, execute_priced, money, trading_lot
 
 
 def event_reason(event):
@@ -12,8 +12,14 @@ def event_reason(event):
     }.get(event.get("fillStatus"), event["action"])
 
 
-def lot(code):
-    return 200 if code.startswith(("688", "689")) else 100
+lot = trading_lot
+
+
+def adjustment_cost(before, after, price):
+    if before == after:
+        return 0.
+    gross = abs(before - after) * price
+    return max(MIN_COMMISSION, gross * COMMISSION_RATE) + gross * (SLIPPAGE + (SELL_TAX if before > after else 0.))
 
 
 def allocations(book, weights, openings):
@@ -25,25 +31,47 @@ def allocations(book, weights, openings):
         for pos in (positions[code],)
     )
     budget = max(0., equity * sum(weights.values()))
+    policy = book.get("crossAllocation")
+    if policy:
+        cash_limit = equity - book.get("dividendReceivable", 0.)
+        for code in quantities.keys() - weights.keys():
+            if code in openings:
+                cash_limit -= adjustment_cost(quantities[code], 0, openings[code])
+            else:
+                cash_limit -= quantities[code] * positions[code]["price"]
     requested, candidates = {}, []
     for code, weight in sorted(weights.items()):
         target = max(0., equity * weight)
         price = openings.get(code)
         if price is None:
             budget -= target
+            if policy:
+                cash_limit -= max(target, quantities[code] * positions[code]["price"] if code in positions else 0.)
             continue
-        size = lot(code)
+        size = trading_lot(code)
         unit = price * size
         units = floor(target / unit)
+        before = quantities.get(code, 0)
+        extra = unit
+        if policy:
+            units = min(units, max(0, floor(cash_limit / unit)))
+            fee = adjustment_cost(before, units * size, price)
+            while units and unit * units + fee > cash_limit + 1e-8:
+                units -= 1
+                fee = adjustment_cost(before, units * size, price)
+            cash_limit -= units * unit + fee
+            extra += adjustment_cost(before, (units + 1) * size, price) - fee
         requested[code] = units * size
         budget -= units * unit
         improvement = 2 * (target - units * unit) - unit
-        if improvement > 0:
-            candidates.append((-improvement, code, unit))
-    for _, code, unit in sorted(candidates):
-        if unit <= budget + 1e-8:
-            requested[code] += lot(code)
+        if improvement > 0 and (not policy or (units + 1) * unit <= policy["maxWeight"] * equity + 1e-8):
+            candidates.append((-improvement, code, unit, extra))
+    for _, code, unit, extra in sorted(candidates):
+        if unit <= budget + 1e-8 and (not policy or extra <= cash_limit + 1e-8):
+            requested[code] += trading_lot(code)
             budget -= unit
+            if policy:
+                cash_limit -= extra
     return quantities, requested
 
 
