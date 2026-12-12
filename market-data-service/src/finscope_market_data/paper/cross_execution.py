@@ -78,7 +78,9 @@ class ArchivedTape:
                         row.setdefault(key, value)
         # Keep detailed primary snapshots first. A fallback covers only its own verified ex-date.
         for day in {d["ex_date"] for d in distributions}:
-            rights.append((day, day, [d for d in distributions if d["ex_date"] == day], set()))
+            details = [d for d in distributions if d["ex_date"] == day]
+            complete_cash_date(rights, day, details)
+            rights.append((day, day, details, set()))
         return prices, rights
 
     def warm(self, required, fill=False):
@@ -173,6 +175,24 @@ class ArchivedTape:
                     event_date = True
         # An ex-date without verified terms must not become a zero dividend.
         return [] if covered and not event_date else None
+
+
+def complete_cash_date(rights, day, details):
+    """Enrich only an undisputed, cash-only distribution. Never derive payment from ex-date."""
+    payments = {d.get("pay_date") for d in details}
+    if len(payments) != 1 or not all(payments):
+        return
+    primary = [item for first, last, items, _ in rights if first <= day <= last
+               for item in items or [] if item["ex_date"] == day]
+    if not primary or any(item.get("pay_date") and item["pay_date"] not in payments for item in primary):
+        return
+    records = primary + details
+    if any(not research_rights.valid_terms(item) or item.get("per_share_bonus") or item.get("allotment_ratio")
+           or not item["dividend_per_share"] for item in records):
+        return
+    if len({item["dividend_per_share"] for item in records}) == 1:
+        for item in primary:
+            item["pay_date"] = details[0]["pay_date"]
 
 
 def valid_open(row):

@@ -1,8 +1,11 @@
+from datetime import date
+import json
 from types import SimpleNamespace
 
 import pytest
 
-from finscope_market_data.paper.cross_execution import replay
+from finscope_market_data.paper.cross_execution import complete_cash_date, replay
+from finscope_market_data.providers import baostock_actions
 
 
 def test_replay_executes_only_from_next_raw_open_and_reconciles_lot_fees():
@@ -102,3 +105,26 @@ def test_unresolved_or_conflicting_terms_never_create_spendable_cash(tmp_path):
         losses(book, day, tape)
         assert book["cash"] == 0 and unresolved(book) == [day + "/600000"]
         assert book.get("dividendReceivable", 0) == (20 if events == [event] or "allotment_ratio" in events[0] else 0)
+
+
+def test_verify_star_board_actions_with_market_validation(monkeypatch):
+    raw = json.dumps(dict(fields=list(baostock_actions.FIELDS), rows=[]))
+    monkeypatch.setattr(baostock_actions.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=0, stdout=raw))
+    provider = baostock_actions.BaostockActionProvider()
+    dates = (date(2026, 1, 5), date(2026, 12, 11))
+    assert provider.fetch("688387.SH", *dates)["status"] == "COVERED"
+    with pytest.raises(ValueError):
+        provider.fetch("688387.SZ", *dates)
+
+
+def test_only_fill_matching_cash_payment_date_without_conflicts():
+    ex = "2026-06-17"
+    cash = dict(ex_date=ex, dividend_per_share=.033, per_share_bonus=0.)
+    verified = dict(cash, pay_date="2026-06-19")
+    for details in ([dict(verified, dividend_per_share=.04)], [dict(verified, per_share_bonus=.1)],
+                    [verified, dict(verified, pay_date=ex)], [cash], [dict(verified, currency="USD")]):
+        primary = dict(cash)
+        complete_cash_date([(ex, ex, [primary], set())], ex, details)
+        assert "pay_date" not in primary
+    complete_cash_date([(ex, ex, [cash], set())], ex, [verified, verified])
+    assert cash["pay_date"] == "2026-06-19"

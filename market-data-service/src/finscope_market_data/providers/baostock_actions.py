@@ -16,7 +16,7 @@ class BaostockActionProvider:
     source = 'BAOSTOCK_ADJUST_FACTOR'
 
     def fetch(self, code, start, end):
-        if not re.fullmatch(r'(?:60\d{4}\.SH|(?:00|30)\d{4}\.SZ)', code) or start > end:
+        if not re.fullmatch(r'(?:(?:60\d{4}|68[89]\d{3})\.SH|(?:00|30)\d{4}\.SZ)', code) or start > end:
             raise ValueError('公司行为查询参数无效')
         try:
             result = subprocess.run([sys.executable, '-m', 'finscope_market_data.providers.baostock_worker',
