@@ -123,7 +123,8 @@ def test_development_reference_is_axis_specific_and_requires_prior_completion(tm
                     fingerprint=cross_comparison.fingerprint(parent_info["program"])))
     assert not cross_comparison.development_reference(tmp_path, parent_info, "EXIT", cutoff)
     data = cross_comparison.development_reference(tmp_path, parent_info, "EXIT", cutoff.replace(hour=1))
-    assert data["end"] == DAYS[2] and [r["rule"] for r in data["rows"]] == ["ORIGINAL", "TRAIL", "FADE", "LOSS", "CONFIRM", "DELAY"]
+    assert data["end"] == DAYS[2]
+    assert [r["rule"] for r in data["rows"]] == ["ORIGINAL", "TRAIL", "FADE", "LOSS", "CONFIRM", "DELAY", "VOL_TRAIL"]
 
 
 def test_environment_uses_full_market_contemporaneous_breadth_and_consecutive_index_closes():
@@ -194,13 +195,13 @@ def test_reentry_waits_five_decisions_after_sale_not_signal_or_partial_fill():
 
 
 def test_close_signals_use_only_next_open_outcomes_and_no_invented_exit_at_end():
-    from finscope_market_data.paper.cross_timing import sale_outcomes
+    from finscope_market_data.paper.cross_timing import execution_outcomes
 
     signals = {d: [dict(kind="EXIT", code=A)] for d in DAYS}
     orders = [dict(side="SELL", code=A, at=DAYS[1], quantity=100, fillStatus="PARTIAL"),
               dict(side="SELL", code=A, at=DAYS[2], fillStatus="UNFILLED"),
               dict(side="BUY", code=A, at=DAYS[3], quantity=100, fillStatus="FILLED")]
-    sale_outcomes(DAYS, signals, orders)
+    execution_outcomes(DAYS, signals, orders)
     assert [signals[d][0]["outcome"] for d in DAYS] == ["PARTIAL", "UNFILLED", "NO_ORDER", "SAMPLE_END"]
     assert signals[DAYS[0]][0]["shares"] == 100
 
@@ -221,3 +222,77 @@ def test_held_name_outside_screen_uses_its_own_history_and_yields_to_parent_exit
     assert trial.decide_cross_section({}, DAYS[3], capital=10000, control=False,
                                       portfolio=dict(positionDetails=position(106))) == {}
     assert not trial.signals[DAYS[3]]
+
+
+@pytest.mark.parametrize("rule", [Rule.REBOUND, Rule.FLEX])
+def test_weak_rebound_requires_a_broad_advance_and_only_releases_new_targets(rule):
+    from finscope_market_data.paper.cross_timing import environment, Regime
+    import pandas as pd
+
+    dates = pd.bdate_range("2026-11-02", periods=22).strftime("%Y-%m-%d").tolist()
+    day = dates[20]
+    panel = SimpleNamespace(index=dict.fromkeys(dates, 100.), members={day: range(150)})
+    panel.index[dates[19]] = 94.
+    panel.index[day] = 95.
+    panel.index[dates[-1]] = 1.
+    rows = {str(i): dict(relative_momentum_20=-.04, return_1=.01 if i < 50 else -.01) for i in range(100)}
+    close = environment(panel, day, rows)
+    assert close.regime == Regime.WEAK and close.breadth1 == .5 and not close.rebound
+    rows["50"]["return_1"] = .01
+    state = environment(panel, day, rows)
+    assert state.rebound and state.breadth1 == .51 and state.index1 == pytest.approx(95/94-1)
+    trial = Variant(parent(), rule, panel, {}, {day: state})
+    weights = {A: .3, B: .4, C: .2}
+    screen = {B: dict(return_1=-.01, momentum_5=-.02), C: dict(return_1=.01, momentum_5=-.03)}
+    assert trial.allow_targets(day, weights, {A: {}}, screen) == weights
+    assert trial.signals[day] == [dict(kind="RELEASE", code=B, weight=.4)]
+    panel.index[day] = 94.
+    assert not environment(panel, day, rows).rebound
+    rows["51"]["return_1"] = None
+    panel.index[day] = 95.
+    incomplete = environment(panel, day, rows)
+    assert incomplete.breadth1 is None and not incomplete.rebound
+    trial.market[day] = incomplete
+    assert trial.allow_targets(day, weights, {A: {}}, screen) == {A: .3, C: .2}
+
+
+@pytest.mark.parametrize("sigma,limit", [(.01, .02), (.03, .045), (.1, .06), (None, .03), (float("nan"), .03)])
+def test_dynamic_stop_locks_at_peak_and_cannot_widen_on_the_way_down(sigma, limit):
+    closes = dict(zip(DAYS, [(10, v, "QFQ", 1) for v in (110, 120, 120 * (1-limit), 100)]))
+    trial = Variant(parent(), Rule.VOL_TRAIL, SimpleNamespace(prices={"SH:" + A: closes}), {})
+    assert not trial.exits(DAYS[0], position(110), {A: dict(volatility_20=.04)})
+    assert not trial.exits(DAYS[1], position(120), {A: dict(volatility_20=sigma)})
+    assert trial.exits(DAYS[2], position(120*(1-limit)), {A: dict(volatility_20=.2)}) == {A}
+    assert trial.signals[DAYS[2]][0]["limit"] == limit
+    assert trial.signals[DAYS[2]][0]["kind"] == "EXIT"
+    trial.exits(DAYS[2], {}, {})
+    assert not trial.exits(DAYS[3], position(100), {A: dict(volatility_20=.1)})
+
+
+def test_variable_stop_defers_fixed_threshold_until_locked_distance_and_honours_parent():
+    closes = dict(zip(DAYS, [(10, v, "QFQ", 1) for v in (110, 106, 104, 103)]))
+    trial = Variant(parent(), Rule.FLEX, SimpleNamespace(prices={"SH:" + A: closes}), {})
+    assert not trial.exits(DAYS[0], position(110), {A: dict(volatility_20=.04)})
+    assert not trial.exits(DAYS[1], position(106), {A: dict(volatility_20=.01)})
+    assert trial.signals[DAYS[1]][0]["kind"] == "DEFER"
+    assert trial.signals[DAYS[1]][0]["volatility20"] == .04
+    trial.parent.decide_cross_section = lambda *a, **kw: {}
+    assert trial.decide_cross_section({A: {}}, DAYS[2], capital=10000, control=False,
+                                      portfolio=dict(positionDetails=position(104))) == {}
+    assert not trial.signals[DAYS[2]]
+
+
+def test_rotation_and_admission_match_their_own_next_open_legs():
+    from finscope_market_data.paper.cross_timing import execution_outcomes
+
+    signals = {DAYS[0]: [dict(kind="ROTATE", code=A, candidate=B), dict(kind="RELEASE", code=C)],
+               DAYS[1]: [dict(kind="KEEP", code=B, candidate=A)], DAYS[3]: [dict(kind="RELEASE", code=B)]}
+    orders = [dict(side=side, code=code, at=DAYS[1], quantity=qty, fillStatus=state)
+              for code, side, state, qty in ((A, "SELL", "PARTIAL", 100), (B, "BUY", "UNFILLED", 0),
+                                             (C, "BUY", "FILLED", 200))]
+    execution_outcomes(DAYS, signals, orders)
+    rotate, release = signals[DAYS[0]]
+    assert rotate["shares"] == 100 and rotate["outcome"] == "PARTIAL"
+    assert rotate["purchase"]["outcome"] == "UNFILLED"
+    assert release["shares"] == 200 and "outcome" not in signals[DAYS[1]][0]
+    assert signals[DAYS[3]][0]["outcome"] == "SAMPLE_END"

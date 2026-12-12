@@ -326,7 +326,7 @@ def revision_candidate(db, cutoff):
 LEADER_AXES = {
     "ENTRY": ("入场", "只改新开仓时点，考虑追涨、回调或企稳。保留原持仓的退出和排序逻辑。"),
     "EXIT": ("退出", "只改退出规则，研究已持有股票的趋势衰减、盈利回撤或成本损失，保持选股和新仓规则。"),
-    "SELECTION": ("选股", "只在初筛后改选股顺序，考虑行业内相对强度与盈利质量。不编造资金流或不可见字段。"),
+    "SELECTION": ("选股", "只在初筛后改选股顺序，可比较行业内相对强度、盈利质量，或已有持仓与候选的换仓成本。不编造资金流或不可见字段。"),
 }
 
 
@@ -392,7 +392,7 @@ def queue_revision(jobs, cutoff, *, research_only=False, leader=False):
         label = LEADER_AXES[axis][0]
         title = f"优势策略改进 · {label}"
         trigger = dict(kind="LEADER", job=parent["job"], axis=axis, label=label, through=parent["through"])
-        if axis in ("ENTRY", "EXIT") and parent["pool"] == "MARKET_DAILY" and parent["program"]["cadence"] == "DAILY":
+        if parent["pool"] == "MARKET_DAILY" and parent["program"]["cadence"] == "DAILY":
             extra["dailyTiming"] = True
         extra["priorRevisions"] = siblings
         from .cross_comparison import development_reference

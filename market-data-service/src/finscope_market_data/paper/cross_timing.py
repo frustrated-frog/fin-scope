@@ -25,15 +25,25 @@ class MarketClose:
     breadth: float | None
     covered: int
     universe: int
+    index1: float | None
+    breadth1: float | None
+    rebound: bool
+
+
+def breadth_of(rows, field, size):
+    returns = [r[field] for r in rows.values() if r.get(field) is not None and isfinite(r[field])]
+    count = len(returns)
+    if count < 100 or count * 2 < size:
+        return None, count
+    return sum(v > 0 for v in returns) / count, count
 
 
 def environment(panel, day, rows):
     """Measure breadth before the strategy screen. Missing/partial markets are not weak markets."""
-    returns = [r["relative_momentum_20"] for r in rows.values()
-               if r.get("relative_momentum_20") is not None and isfinite(r["relative_momentum_20"])]
     size = len(panel.members.get(day, {}))
-    count = len(returns)
-    breadth = sum(v > 0 for v in returns) / count if count >= 100 and count * 2 >= size else None
+    breadth, count = breadth_of(rows, "relative_momentum_20", size)
+    daily, _ = breadth_of(rows, "return_1", size)
+    today = _index_move(panel, day, 1)
     week, month = _index_move(panel, day, 5), _index_move(panel, day)
     if month is None or breadth is None:
         regime = Regime.UNKNOWN
@@ -43,7 +53,8 @@ def environment(panel, day, rows):
         regime = Regime.STRONG
     else:
         regime = Regime.MIXED
-    return MarketClose(day, regime, week, month, breadth, count, size)
+    rebound = regime == Regime.WEAK and today is not None and today > 0 and daily is not None and daily > .5
+    return MarketClose(day, regime, week, month, breadth, count, size, today, daily, rebound)
 
 
 class ReentryDelay:
@@ -59,29 +70,36 @@ class ReentryDelay:
         self.resume = {c: end for c, end in self.resume.items() if end > session and c not in held}
 
 
-def sale_outcomes(days, signals, orders):
-    """Show next-open outcomes without feeding them back into the signal."""
-    sells = {(o["at"][:10], o["code"]): o for o in orders if o["side"] == "SELL"}
+def execution_outcomes(days, signals, orders):
+    """Join next-open fills to both legs only after the entire sample has been replayed."""
+    executions = {(o["at"][:10], o["side"], o["code"]): o for o in orders}
     upcoming = dict(zip(days, days[1:]))
+
+    def result(next_day, side, code):
+        order = executions.get((next_day, side, code))
+        if order:
+            return dict(executionDay=next_day, shares=order.get("quantity", 0), outcome=order["fillStatus"])
+        return dict(outcome="NO_ORDER" if next_day else "SAMPLE_END")
+
     for day, events in signals.items():
+        next_day = upcoming.get(day)
         for event in events:
-            if event["kind"] != "EXIT":
-                continue
-            next_day = upcoming.get(day)
-            order = sells.get((next_day, event["code"]))
-            if order:
-                event.update(executionDay=next_day, shares=order.get("quantity", 0), outcome=order["fillStatus"])
-            else:
-                event["outcome"] = "NO_ORDER" if next_day else "SAMPLE_END"
+            kind = event["kind"]
+            if kind in ("EXIT", "ROTATE"):
+                event.update(result(next_day, "SELL", event["code"]))
+            if kind == "ROTATE":
+                event["purchase"] = result(next_day, "BUY", event["candidate"])
+            elif kind == "RELEASE":
+                event.update(result(next_day, "BUY", event["code"]))
 
 
-def holding_momentum(panel, day, code, row):
+def holding_indicators(panel, day, code, row):
     # A holding need not still pass today's screen.
     if row is None:
         key = stock_key(code)
         row = panel.features.technical(day, [key]).loc[key]
-    value = row.get("momentum_5")
-    return float(value) if value is not None and isfinite(value) else None
+    return tuple(float(v) if v is not None and isfinite(v) else None
+                 for v in (row.get("momentum_5"), row.get("volatility_20")))
 
 
 def lot_drawdown(panel, code, first, day):
@@ -112,9 +130,10 @@ class TimingProgram:
         holdings = {}
         for code, item in portfolio["positionDetails"].items():
             stale = item["stale"]
+            week, volatility = (None, None) if stale else holding_indicators(self.panel, day, code, rows.get(code))
             holdings[code] = dict(
                 drawdown=None if stale else lot_drawdown(self.panel, code, item["oldestLotDate"], day),
-                momentum5=None if stale else holding_momentum(self.panel, day, code, rows.get(code)),
+                momentum5=week, volatility20=volatility,
             )
         inputs = dict(portfolio, marketClose=asdict(self.market[day]), holdingTiming=holdings)
         return self.runtime.decide_cross_section(rows, day, capital=capital, control=control, portfolio=inputs)

@@ -161,7 +161,7 @@ def test_timing_uses_market_before_screen_and_current_lots_without_altering_orig
 
     code = "600001"
     rows = {str(i): {"relative_momentum_20": -.03} for i in range(100)}
-    rows[code] = {"relative_momentum_20": .01, "momentum_5": .05}
+    rows[code] = {"relative_momentum_20": .01, "momentum_5": .05, "volatility_20": .025}
     closes = dict(zip(DAYS, (50., 11., 10., 120.)))
     panel = SimpleNamespace(days=DAYS, index=dict.fromkeys(DAYS, 100), opening=lambda *_: 10.,
                             close=lambda day, _: closes[day], members=dict.fromkeys(DAYS, rows),
@@ -189,10 +189,11 @@ def test_timing_uses_market_before_screen_and_current_lots_without_altering_orig
     assert states[DAYS[1]]["holdingTiming"][code]["drawdown"] == 0.
     assert states[DAYS[2]]["holdingTiming"][code]["drawdown"] == pytest.approx(10 / 11 - 1)
     assert states[DAYS[2]]["holdingTiming"][code]["momentum5"] == .05
+    assert states[DAYS[2]]["holdingTiming"][code]["volatility20"] == .025
     assert states[DAYS[2]]["marketClose"]["day"] == DAYS[2]
     state = dict(positionDetails={code: dict(stale=True, oldestLotDate=DAYS[1])})
     revised.decide_cross_section(frames[DAYS[2]], DAYS[2], portfolio=state, control=False, capital=10000)
-    assert states[DAYS[2]]["holdingTiming"][code] == dict(drawdown=None, momentum5=None)
+    assert states[DAYS[2]]["holdingTiming"][code] == dict(drawdown=None, momentum5=None, volatility20=None)
     assert "holdingTiming" not in state
 
 

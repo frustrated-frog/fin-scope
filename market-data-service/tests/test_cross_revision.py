@@ -227,12 +227,12 @@ def test_leader_plan_is_daily_idempotent_independent_and_does_not_repeat_code(tm
             request = json.loads(raw)
             assert request["dynamicParent"]["job"] == 1 and request["researchOnly"] and not request["autoStart"]
             assert request["revisionTrigger"]["axis"] == axis and request["revisionTrigger"]["kind"] == "LEADER"
-            assert bool(request.get("dailyTiming")) == (axis in ("ENTRY", "EXIT"))
+            assert request["dailyTiming"] is True
             assert [r["job"] for r in request["priorRevisions"]] == previous[::-1]
 
             def invoke(schema, prompt):
                 assert daily_python.LEADER_AXES[axis][1] in prompt
-                assert (cross_protocol.TIMING_INPUTS in prompt) == (axis in ("ENTRY", "EXIT"))
+                assert cross_protocol.TIMING_INPUTS in prompt and "volatility20" in prompt and "rebound" in prompt
                 return schema(mechanism="行为偏差", hypothesis="反弹形成之后再入场可减少亏损", falsifier="若组合回撤扩大则放弃",
                               comparison="与原主策略比较最大回撤和收益")
             ready = daily_python.prepare(lab.jobs, request, invoke)

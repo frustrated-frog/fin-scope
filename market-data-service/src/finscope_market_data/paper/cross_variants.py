@@ -8,7 +8,7 @@ import pandas as pd
 
 from ..research_panel import stock_key, valid_bar
 from .cross_allocation import RankedTargets, _index_move
-from .cross_timing import ReentryDelay, Regime, holding_momentum
+from .cross_timing import ReentryDelay, Regime, holding_indicators
 
 
 class Rule(StrEnum):
@@ -24,14 +24,24 @@ class Rule(StrEnum):
     CONFIRM = "相对强度止盈"
     DELAY = "止盈后缓买"
     ADAPTIVE = "择时与止盈"
+    REBOUND = "弱市反弹入场"
+    VOL_TRAIL = "波动止盈"
+    ROTATE = "强弱换仓"
+    FLEX = "反弹与波动止盈"
 
 
 ENTRY = (Rule.CHASE, Rule.PULLBACK, Rule.STABLE)
 EXIT = (Rule.TRAIL, Rule.FADE, Rule.LOSS)
-TRAILING = (Rule.TRAIL, Rule.CONFIRM, Rule.DELAY, Rule.ADAPTIVE)
-MARKET_FILTER = (Rule.MARKET, Rule.ADAPTIVE)
+VARIABLE = (Rule.VOL_TRAIL, Rule.FLEX)
+REBOUND_FILTER = (Rule.REBOUND, Rule.FLEX)
+TRAILING = (Rule.TRAIL, Rule.CONFIRM, Rule.DELAY, Rule.ADAPTIVE, *VARIABLE)
+MARKET_FILTER = (Rule.MARKET, Rule.ADAPTIVE, *REBOUND_FILTER)
 CONFIRMATION = (Rule.CONFIRM, Rule.ADAPTIVE)
 DESCRIPTION = {
+    Rule.REBOUND: "弱市中，沪深 300 当日上涨且超过半数有效股票收涨时，恢复原版新仓准入。其余弱市日仍要求个股回调企稳。",
+    Rule.VOL_TRAIL: "浮盈达 6% 后，在启动或创收盘新高时按近 20 个交易日的日波动率 × 1.5 设回落线，限定 2% 至 6%。缺波动数据时用 3%。",
+    Rule.ROTATE: "原版持股数达上限且保留全部持股时，比较排名靠后的可换持仓与更高排名候选。候选近五日上涨且涨幅差超过整手调仓成本率才换，每日最多一只。",
+    Rule.FLEX: "同时使用弱市反弹入场与波动止盈，仍按原版选股与分配资金。",
     Rule.MARKET: "沪深 300 二十日下跌且同期上涨股票不足一半时，新仓须此前四日累计下跌、当日收平或上涨。未买入的预算留作现金。",
     Rule.CONFIRM: "浮盈达到 6% 后，收盘自峰值回落 3% 且近五日不强于沪深 300 时退出。回落达 6% 或缺相对强度时，沿用移动止盈。",
     Rule.DELAY: "沿用 6% 启动、回落 3% 的移动止盈。实际卖清后，接下来五个交易日不开回同一只股票，预算留作现金。",
@@ -112,6 +122,7 @@ class Variant:
         self.market = market or {}
         self.signals = defaultdict(list)
         self.delay = ReentryDelay()
+        self.rotation_plan = None
 
     def allow_targets(self, day, weights, held, rows):
         # Apply after allocation. Never redistribute skipped budgets to the remaining positions.
@@ -122,12 +133,15 @@ class Variant:
             if not state or state.regime != Regime.WEAK:
                 return weights
             skipped = {c for c in weights.keys() - held.keys() if not admits(Rule.STABLE, rows.get(c, {}))}
-            kind = "SKIP"
+            release = self.rule in REBOUND_FILTER and state.rebound
+            kind = "RELEASE" if release else "SKIP"
         else:
             skipped = weights.keys() & self.delay.resume.keys()
             kind = "DELAY"
         for code in sorted(skipped):
             self.signals[day].append(dict(kind=kind, code=code, weight=weights[code]))
+        if kind == "RELEASE":
+            return weights
         return {c: w for c, w in weights.items() if c not in skipped}
 
     def trailing_exit(self, day, code, price, cost, row):
@@ -135,19 +149,27 @@ class Variant:
         if not valid_bar(bar, False):
             return False
         # Adjusted closes give a comparable high across an ex-date, not a trade price.
-        high, armed = self.peaks.get(code, (bar[1], False))
+        high, armed, limit, sigma = self.peaks.get(code, (bar[1], False, .03, None))
+        start = not armed and round(price / cost - 1, 12) >= .06
+        # Freeze the distance through a retracement. A selloff must not widen its own stop.
+        if self.rule in VARIABLE and (start or (armed and bar[1] > high)):
+            _, volatility = holding_indicators(self.panel, day, code, row)
+            sigma = volatility if volatility is not None and volatility >= 0 else None
+            limit = .03 if sigma is None else round(min(.06, max(.02, 1.5 * sigma)), 12)
         high = max(high, bar[1])
-        armed = armed or round(price / cost - 1, 12) >= .06
-        self.peaks[code] = high, armed
+        armed = armed or start
+        self.peaks[code] = high, armed, limit, sigma
         retreat = round(1 - bar[1] / high, 12)
-        if not armed or retreat < .03:
+        if not armed or retreat < min(.03, limit):
             return False
         state = self.market.get(day)
-        week = holding_momentum(self.panel, day, code, row) if state or row is not None else None
+        week = holding_indicators(self.panel, day, code, row)[0] if state or row is not None else None
         stronger = state and state.index5 is not None and week is not None and week > state.index5
-        defer = self.rule in CONFIRMATION and stronger and retreat < .06
-        self.signals[day].append(dict(kind="DEFER" if defer else "EXIT", code=code,
-                                      retreat=retreat, stock5=week))
+        defer = retreat < limit or (self.rule in CONFIRMATION and stronger and retreat < .06)
+        signal = dict(kind="DEFER" if defer else "EXIT", code=code, retreat=retreat, stock5=week)
+        if self.rule in VARIABLE:
+            signal.update(limit=limit, volatility20=sigma)
+        self.signals[day].append(signal)
         return not defer
 
     def exits(self, day, held, rows):
@@ -172,6 +194,9 @@ class Variant:
 
     def decide_cross_section(self, rows, day, *, capital, control, portfolio):
         plan = self.parent.decide_cross_section(rows, day, capital=capital, control=False, portfolio=portfolio)
+        if self.rule == Rule.ROTATE:
+            self.rotation_plan = plan if isinstance(plan, RankedTargets) else None
+            return plan
         if self.rule == Rule.ORIGINAL:
             return plan
         held = portfolio["positionDetails"]

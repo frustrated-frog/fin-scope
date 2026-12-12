@@ -85,12 +85,13 @@ class AuthoredProgram(DynamicProgram):
 
 
 TIMING_INPUTS = """
-可用 ctx["marketClose"] 的 index5、index20（沪深 300 近五日、二十日收益）、breadth（初筛前非 ST
-股票近二十日收益为正的比例，至少 100 只且覆盖一半名单）、regime（偏强、偏弱、分化、样本不足）。
-指数二十日涨跌与上涨占比高低于一半同向时分别为偏强或偏弱。可比较弱市持续下行和弱市反弹时的入场。
-ctx["holdingTiming"] 以实际持仓代码为键。momentum5 是个股近五日收益，drawdown 是从剩余最早一笔
+可用 ctx["marketClose"] 的 index1、index5、index20（沪深 300 当日、五日、二十日收益）、breadth1、breadth（初筛前非 ST
+股票当日、二十日收益为正的比例，各自至少 100 只且覆盖一半名单）、regime（偏强、偏弱、分化、样本不足）。
+指数二十日涨跌与上涨占比高低于一半同向时分别为偏强或偏弱。rebound 仅在偏弱、index1 正且 breadth1 超过一半时为真。
+ctx["holdingTiming"] 以实际持仓代码为键。momentum5 是个股近五日收益，volatility20 是二十日收益率均方根，drawdown 是从剩余最早一笔
 持仓买入日到当日的复权收盘价相对区间最高收盘价的跌幅，值非正。可结合相对指数强弱研究止盈。
-比率均为小数。缺失数值为 None，旧估值持仓两项均为 None。保持原方向和其他规则不变。
+比率均为小数。缺失数值为 None，旧估值持仓三项均为 None。保持原方向和其他规则不变。
+研究替换时考虑整手、最低佣金、税费与滑点。历史强弱差不是预期收益，不填入 expectedReturns。
 """
 
 

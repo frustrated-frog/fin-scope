@@ -8,11 +8,11 @@ from pathlib import Path
 
 from ..research_panel import stock_key
 from ..snapshot_store import SnapshotStore
-from . import cross_daily_execution, cross_execution, cross_flows, cross_live, cross_variants
+from . import cross_daily_execution, cross_execution, cross_flows, cross_live, cross_rotation, cross_variants
 from .alpha_daily import get, save
 from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
-from .cross_timing import TimingProgram, environment, sale_outcomes
+from .cross_timing import TimingProgram, environment, execution_outcomes
 from .cross_universe import DatedSelection
 from .cross_variants import DESCRIPTION, Rule, Variant
 from .engine import SHANGHAI
@@ -55,8 +55,9 @@ def development_reference(root, parent, axis, cutoff):
     study = summary(root, parent["job"], request)
     if not study or study["created"] >= cutoff.isoformat():
         return None
-    rules = {"ENTRY": (*cross_variants.ENTRY, Rule.MARKET),
-             "EXIT": (*cross_variants.EXIT, Rule.CONFIRM, Rule.DELAY), "SELECTION": (Rule.QUALITY,)}
+    rules = {"ENTRY": (*cross_variants.ENTRY, Rule.MARKET, Rule.REBOUND),
+             "EXIT": (*cross_variants.EXIT, Rule.CONFIRM, Rule.DELAY, Rule.VOL_TRAIL),
+             "SELECTION": (Rule.QUALITY, Rule.ROTATE)}
     relevant = {rule.name for rule in (Rule.ORIGINAL, *rules[axis])}
     dev = study["phases"]["development"]
     rows = [{k: v for k, v in r.items() if k not in ("series", "signals")} for r in dev["rows"]
@@ -103,6 +104,9 @@ def paired_replay(panel, days, capital, tape, frames, pair):
         targets = []
         for book, variant in zip(books, pair):
             weights, policy = cross_live.decide_portfolio(book, rows, day, variant, capital, end, False, raw, panel)
+            if variant.rotation_plan:
+                weights, policy = cross_rotation.compare(variant.rotation_plan, weights, policy, book, rows, raw,
+                                                         panel, day, variant.signals[day])
             weights = variant.allow_targets(day, weights, book["positions"], rows)
             cross_live.activate_allocation(book, rows, weights, policy)
             targets.append(weights)
@@ -137,10 +141,13 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
             leg = replay[key]
             orders = replay[order_key]
             codes.update(event["code"] for event in orders if event["action"] == "成交")
-            sale_outcomes(days, variant.signals, orders)
+            execution_outcomes(days, variant.signals, orders)
             for day, events in variant.signals.items():
                 for event in events:
-                    event["name"] = panel.members.get(day, {}).get(stock_key(event["code"]), {}).get("name")
+                    members = panel.members.get(day, {})
+                    event["name"] = members.get(stock_key(event["code"]), {}).get("name")
+                    if "candidate" in event:
+                        event["candidateName"] = members.get(stock_key(event["candidate"]), {}).get("name")
             series = [point[i + 1] - 1 for point in replay["curve"]] if leg["net"] is not None else []
             results.append(dict(rule=variant.rule.name, label=variant.rule.value, description=DESCRIPTION[variant.rule],
                                 series=series, signals={d: v for d, v in variant.signals.items() if v},
