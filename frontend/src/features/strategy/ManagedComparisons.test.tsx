@@ -204,3 +204,53 @@ it('单项对照跟随选中策略和阶段，明确小额差异、数据覆盖�
   fireEvent.click(screen.getByRole('button', { name: /研究 #82 / }));
   expect(screen.queryByLabelText('单项改进对照')).toBeNull();
 });
+
+it('择时对照把市场、规则、次日成交与累计收益定位到同一个交易日', () => {
+  const batch = campaign();
+  const row = { rule: 'ORIGINAL', label: '原策略', description: '按原版运行', net: .03, maximumDrawdown: .01,
+    meanExposure: .8, changedDays: 0, fills: 1, requested: 1, fees: 5, staleMarks: 0, unresolvedActionDays: 0,
+    series: [0, .02, .03] };
+  const first = '2026-12-09', second = '2026-12-10', last = '2026-12-11';
+  const sell = { kind: 'EXIT', name: '甲公司', code: '600001', retreat: .04, stock5: .08,
+    outcome: 'FILLED', executionDay: second, shares: 200 } as const;
+  const sample = { start: first, end: last, days: 3, benchmark: .015, benchmarkSeries: [0, .01, .015],
+    flow: { candidates: 900, reported: 900, candidateDays: 3 },
+    market: [{ day: first, regime: '偏弱' as const, index5: .01, index20: -.03, breadth: .32, covered: 301, universe: 422 },
+      { day: second }, { day: last, regime: '分化' as const, index5: .02, index20: .03, breadth: .41 }],
+    rows: [row, { ...row, rule: 'TRAIL', label: '移动止盈', signals: { [first]: [sell] } },
+      { ...row, rule: 'CONFIRM', label: '相对强度止盈', signals: {
+        [first]: [{ kind: 'DEFER' as const, code: sell.code, retreat: .04, stock5: .08 }],
+        [last]: [{ ...sell, outcome: 'SAMPLE_END' as const }] } },
+      { ...row, rule: 'MARKET', label: '弱市等企稳', signals: {
+        [first]: [{ kind: 'SKIP' as const, code: sell.code, weight: .33 }] } },
+      { ...row, rule: 'QUALITY', label: '综合选股' }] };
+  batch.studies[0].variantStudy = { capital: 10000, asOf: last, created: '2026-12-12', phases: {
+    holdout: sample, development: { ...sample, market: [{ day: '2026-09-01' }], rows: [{ ...row, series: [0] }] } } };
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  const panel = within(screen.getByLabelText('单项改进对照'));
+  const review = () => within(panel.getByLabelText('市场与持仓时机'));
+  expect(review().getByText('暂缓止盈')).toBeVisible();
+  expect(review().getByText('移动止盈组 12-10 卖出 200 股')).toBeVisible();
+  expect(review().getByText('32.0%')).toBeVisible();
+  expect(review().getByText('相对强度止盈（同原版）')).toBeVisible();
+  fireEvent.click(review().getByRole('button', { name: /2026-12-10 · 样本不足/ }));
+  expect(review().getByRole('slider')).toHaveAttribute('aria-valuetext', second);
+  fireEvent.click(review().getByRole('button', { name: /下一信号日/ }));
+  expect(review().getByRole('slider')).toHaveAttribute('aria-valuetext', last);
+  expect(review().getByText('段末无次日行情')).toBeVisible();
+  fireEvent.keyDown(review().getByRole('slider'), { key: 'ArrowLeft' });
+  expect(review().getByRole('slider')).toHaveAttribute('aria-valuetext', second);
+  expect(review().getByText(/当日未触发/)).toBeVisible();
+  fireEvent.click(review().getByRole('button', { name: /上一信号日/ }));
+  expect(review().getByRole('slider')).toHaveAttribute('aria-valuetext', first);
+  fireEvent.click(panel.getByRole('button', { name: /弱市等企稳/ }));
+  expect(review().getByText('预留现金 33.00%')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: '全部 5 组' }));
+  fireEvent.click(panel.getByRole('button', { name: /综合选股/ }));
+  expect(review().getByText(/本段无弱市/)).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: '择时与退出' }));
+  expect(review().getByText('暂缓止盈')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: '开发段' }));
+  expect(review().getByRole('slider')).toHaveAttribute('aria-valuetext', '2026-09-01');
+  expect(review().queryByText('暂缓止盈')).toBeNull();
+});

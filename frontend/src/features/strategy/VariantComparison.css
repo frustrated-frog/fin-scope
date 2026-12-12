@@ -146,3 +146,160 @@
     gap: 8px 12px;
   }
 }
+
+.vc-panel .vc-scroll table {
+  margin: 0;
+}
+.vc-bar .dr-phase + .dr-phase {
+  margin-left: 0;
+}
+.vc-panel [data-group="环境"] button span {
+  color: var(--st-warn);
+}
+.vc-panel [data-group="组合"] button span {
+  color: var(--st-cyan);
+}
+.vc-timing {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(440px, 1fr);
+  border-bottom: 1px solid var(--st-line);
+  font-variant-numeric: tabular-nums;
+}
+.vc-timing .qt-series {
+  align-self: center;
+}
+.vc-timing .qt-series svg {
+  max-height: 196px;
+}
+.vc-timing .qt-series text {
+  font-size: 11px;
+}
+.vc-timing .qt-series .qt-legend {
+  margin-block: 6px;
+  gap: 3px 12px;
+}
+.vc-context {
+  border-left: 1px solid var(--st-line);
+  padding: 10px 14px;
+  color: var(--st-ink-soft);
+}
+.vc-context-title, .vc-regimes, .vc-signal {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+}
+.vc-context-title {
+  align-items: center;
+}
+.vc-context-title strong, .vc-timing figcaption b {
+  color: var(--st-ink);
+  font-size: 13px;
+}
+.vc-context-title time, .vc-timing time, .vc-signal small {
+  font: 11px var(--st-mono);
+  color: var(--st-muted);
+}
+.vc-regimes, .vc-skip {
+  margin-left: auto;
+  font-size: 11px;
+}
+.vc-context [data-regime] {
+  --mark: var(--st-muted);
+  color: var(--mark);
+}
+.vc-context [data-regime="偏弱"] {
+  --mark: var(--st-down);
+}
+.vc-context [data-regime="偏强"] {
+  --mark: var(--st-up);
+}
+.vc-context [data-regime="分化"] {
+  --mark: var(--st-warn);
+}
+.vc-strip {
+  display: flex;
+  gap: 2px;
+  margin: 6px 0 7px;
+}
+.dr-desk .vc-strip button {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 11px;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--mark, var(--st-muted)) 48%, var(--st-panel));
+}
+.dr-desk .vc-strip button[data-signal="true"]::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: var(--st-ink);
+}
+.dr-desk .vc-strip button:is(:hover, [aria-pressed="true"]) {
+  background: var(--mark);
+  outline: 1px solid var(--st-ink);
+  outline-offset: 1px;
+}
+.vc-readings {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  justify-content: space-between;
+  color: var(--st-muted);
+  font-size: 11px;
+  border-bottom: 1px solid var(--st-line);
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+}
+.vc-readings b {
+  display: block;
+  color: var(--st-ink);
+  font: 600 13px var(--st-mono);
+  margin-top: 3px;
+}
+.dr-desk .vc-skip button {
+  padding: 2px 7px;
+  margin-left: 4px;
+  color: var(--st-cyan);
+  font-size: 11px;
+  line-height: 17px;
+  background: var(--st-bg);
+  border: 1px solid var(--st-line-strong);
+  border-radius: 4px;
+}
+.dr-desk .vc-skip button:disabled {
+  opacity: .5;
+}
+.dr-desk .vc-skip button:enabled:hover {
+  background: var(--st-accent-soft);
+}
+.vc-events {
+  margin-top: 6px;
+  height: 68px;
+  overflow: auto;
+}
+.vc-signal {
+  line-height: 21px;
+}
+.vc-signal > b {
+  flex-basis: 100%;
+}
+.vc-signal + .vc-signal {
+  border-top: 1px solid var(--st-line-soft);
+}
+.dr-desk .vc-signal strong small {
+  display: inline;
+}
+.vc-signal strong {
+  color: var(--st-ink);
+}
+.vc-signal b, .vc-signal span[data-kind] {
+  color: var(--st-cyan);
+  font-weight: 500;
+}
+.vc-signal span:is([data-kind="SKIP"], [data-kind="EXIT"]) {
+  color: var(--st-warn);
+}

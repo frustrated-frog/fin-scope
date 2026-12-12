@@ -1,14 +1,16 @@
 import { useState } from 'react';
+import { TimingReview, type TimingDay, type TimingTrace } from './TimingReview';
 import './VariantComparison.css';
 
 type Phase = 'development' | 'holdout';
-type Trial = {
-  rule: string; label: string; description: string;
+type Trial = TimingTrace & {
+  description: string;
   net: number | null; maximumDrawdown: number | null; meanExposure: number | null;
   changedDays: number; fills: number; requested: number; fees: number;
   staleMarks: number; unresolvedActionDays: number;
 };
 type TrialSample = {
+  market?: TimingDay[]; benchmarkSeries?: number[];
   start: string; end: string; days: number; benchmark: number;
   flow: { reported: number; candidates: number; candidateDays?: number }; rows: Trial[];
 };
@@ -17,9 +19,11 @@ export type VariantStudy = {
 };
 
 const groups: Record<string, string> = {
+  MARKET: '环境', CONFIRM: '退出', DELAY: '退出', ADAPTIVE: '组合',
   ORIGINAL: '基线', CHASE: '入场', STABLE: '入场', PULLBACK: '入场',
   TRAIL: '退出', FADE: '退出', LOSS: '退出', QUALITY: '选股',
 };
+const timingRules = ['ORIGINAL', 'TRAIL', 'MARKET', 'CONFIRM', 'DELAY', 'ADAPTIVE'];
 const signed = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, minimumFractionDigits: 2, signDisplay: 'exceptZero' });
 
 const exact = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4, minimumFractionDigits: 4, signDisplay: 'exceptZero' });
@@ -35,9 +39,12 @@ function change(value: number | null, unit: '%' | 'points' | 'CNY' = '%', format
 export function VariantComparison({ study, phase, onPhase, job }: {
   study: VariantStudy; phase: Phase; onPhase: (phase: Phase) => void; job: number;
 }) {
-  const [selected, select] = useState('ORIGINAL');
   const sample = study.phases[phase];
-  const { flow, rows } = sample;
+  const { flow, market } = sample;
+  const hasTiming = !!market?.length && sample.rows.some(row => row.rule === 'CONFIRM');
+  const [selected, select] = useState(hasTiming ? 'CONFIRM' : 'ORIGINAL');
+  const [showAll, setShowAll] = useState(false);
+  const rows = hasTiming && !showAll ? sample.rows.filter(row => timingRules.includes(row.rule)) : sample.rows;
   const base = rows.find(row => row.rule === 'ORIGINAL');
   if (!base) {
     return null;
@@ -51,6 +58,15 @@ export function VariantComparison({ study, phase, onPhase, job }: {
         {flow.candidateDays != null && flow.candidateDays < sample.days && ' · 有候选 ' + flow.candidateDays + ' 日'}</span>
       <span>本金 {study.capital.toLocaleString('zh-CN')} 元</span>
       <span>沪深 300 {change(sample.benchmark, '%', signed)}</span>
+      {hasTiming && <div className="dr-phase" role="group" aria-label="改进方向">
+        <button type="button" aria-pressed={!showAll} onClick={() => {
+          if (!timingRules.includes(selected)) {
+            select('CONFIRM');
+          }
+          setShowAll(false);
+        }}>择时与退出</button>
+        <button type="button" aria-pressed={showAll} onClick={() => setShowAll(true)}>全部 {sample.rows.length} 组</button>
+      </div>}
       <div className="dr-phase" role="group" aria-label="改进对照区间">
         {(['development', 'holdout'] as const).map(key => <button key={key} type="button"
           aria-pressed={phase === key} onClick={() => onPhase(key)}>{key === 'holdout' ? '留出段' : '开发段'}</button>)}
@@ -94,6 +110,9 @@ export function VariantComparison({ study, phase, onPhase, job }: {
       {current !== base && current.net != null && base.net != null && (current.rule !== 'QUALITY' || flow.reported > 0) &&
         <span className="vc-cash">期末较原版 {change((current.net - base.net) * study.capital, 'CNY')}</span>}
     </div>
+    {!!market?.length && current.series?.length === market.length && (current.rule !== 'QUALITY' || flow.reported > 0) &&
+      <TimingReview key={phase + current.rule} market={market} current={current} base={base}
+        trail={rows.find(row => row.rule === 'TRAIL')} benchmark={sample.benchmarkSeries} />}
     <footer>
       <span>历史复算 · 次日开盘价近似 · 整手交易 · 现金分红税前 · 未改动模拟账户</span>
       <span>综合选股 {flow.reported.toLocaleString('zh-CN')} / {flow.candidates.toLocaleString('zh-CN')} 股日 · 新浪资金流事后补取，滞后一交易日</span>
