@@ -8,6 +8,7 @@ import pandas as pd
 
 from ..research_panel import stock_key, valid_bar
 from .cross_allocation import RankedTargets, _index_move
+from .cross_cycle import RepeatEntry, prioritize, scale_budget
 from .cross_opportunity import adjust, reorder as rerank
 from .cross_position import StagedProfit, tilt_entries
 from .cross_rotation import RankHistory, compare
@@ -47,6 +48,14 @@ class Rule(StrEnum):
     SHORTEN = "弱势早退"
     DURATION = "强留弱退"
     OPPORTUNITY = "联合选股与持有"
+    DURABLE = "盈利持续性"
+    REENTRY = "回调后二次入场"
+    REGIME = "全仓动态预算"
+    REGIME_NEW = "仅新仓动态预算"
+    DURABLE_REENTRY = "持续盈利与再入场"
+    DURABLE_REGIME = "持续盈利与动态仓位"
+    REENTRY_REGIME = "再入场与动态仓位"
+    CYCLE = "三项联合"
 
 
 ENTRY = (Rule.CHASE, Rule.PULLBACK, Rule.STABLE)
@@ -63,7 +72,19 @@ FOLLOW_UP = (Rule.QUALIFIED, Rule.NO_REFILL)
 SELECTION = (Rule.GROWTH, Rule.INDUSTRY, Rule.INFLOW, Rule.BLEND)
 HOLDING = (Rule.EXTEND, Rule.SHORTEN, Rule.DURATION)
 OPPORTUNITIES = (*SELECTION, *HOLDING, Rule.OPPORTUNITY)
+EARNINGS = (Rule.DURABLE, Rule.DURABLE_REENTRY, Rule.DURABLE_REGIME, Rule.CYCLE)
+REPEAT = (Rule.REENTRY, Rule.DURABLE_REENTRY, Rule.REENTRY_REGIME, Rule.CYCLE)
+BUDGET = (Rule.REGIME, Rule.REGIME_NEW, Rule.DURABLE_REGIME, Rule.REENTRY_REGIME, Rule.CYCLE)
+CYCLES = frozenset((*EARNINGS, *REPEAT, *BUDGET))
 DESCRIPTION = {
+    Rule.DURABLE: "只排前两倍席位的新候选。近三季单季净利润同比增长季数加最近连续增长季数，去年同期须盈利。缺数、原持仓和同分顺序不动。",
+    Rule.REENTRY: "清仓日起 10 个交易日内，20 日涨幅须为正且跑赢沪深 300，离场后曾收低于清仓日收盘、随后当日收涨才可再买。未通过留现金。",
+    Rule.REGIME: "按沪深 300 和全市场 20 日上涨占比调整原目标。偏强保留 100%，分化或弱市反弹保留 75%，偏弱保留 50%，样本不足沿用原目标。",
+    Rule.REGIME_NEW: "仅缩放新开仓目标，已有仓位沿用原策略。偏强或样本不足保留 100%，分化或弱市反弹保留 75%，偏弱保留 50%。",
+    Rule.DURABLE_REENTRY: "先对新候选按盈利持续性排序，再检查清仓后十个交易日内的二次入场。未通过的目标留现金。",
+    Rule.DURABLE_REGIME: "新候选按盈利持续性排序，原策略分配后按市场强弱缩放全部目标仓位。",
+    Rule.REENTRY_REGIME: "先检查清仓后的回调与企稳，未通过留现金，再按市场强弱调整剩余目标。",
+    Rule.CYCLE: "依次执行近三季盈利持续性排序、清仓后十个交易日内的强势回调再入场检查和全组合动态仓位。未通过的目标不递补。",
     Rule.GROWTH: "按已披露的净利润同比增速与近四季经营现金流占平均资产比重的环比变化，等权调整新仓排名。金融行业不计现金指标。",
     Rule.INDUSTRY: "在初筛前剔除自身，至少 8 家可比同行。按同行盈利同比增长占比与二十日上涨占比等权调整新仓排名。",
     Rule.INFLOW: "按此前五个连续交易日主力净流入天数、累计净流入占同期成交额的比重等权调整新仓排名。资金为事后补取。",
@@ -145,12 +166,15 @@ def quality_scores(panel, day, rows, strength, flows):
 class Variant:
     """One independent book per rule and sample. Only completed closes can update the peak."""
 
-    def __init__(self, parent, rule, panel, scores, market=None, opportunities=None):
+    def __init__(self, parent, rule, panel, scores, market=None, opportunities=None, histories=None):
         self.parent = parent
         self.rule = rule
         self.panel = panel
         self.scores = scores
         self.opportunities = opportunities or {}
+        self.histories = histories or {}
+        self.promoted = {}
+        self.repeat = RepeatEntry() if rule in REPEAT else None
         self.peaks = {}
         self.market = market or {}
         self.signals = defaultdict(list)
@@ -160,6 +184,24 @@ class Variant:
         self.profit = StagedProfit() if rule in STAGED else None
 
     def manage(self, day, weights, policy, book, rows, raw):
+        if self.rule in CYCLES:
+            if not weights:
+                return weights, policy
+            weights = weights.copy()
+            events = self.signals[day]
+            for code in list(weights):
+                if self.repeat and code in self.repeat.sold:
+                    event = self.repeat.check(self.panel, day, code, rows.get(code, {}), self.market[day])
+                    events.append(event)
+                    if event["kind"] == "WAIT":
+                        del weights[code]
+                        continue
+                if code in self.promoted:
+                    events.append(self.promoted[code])
+            if self.rule in BUDGET:
+                weights = scale_budget(weights, book["positions"], self.market[day], events,
+                                       new_only=self.rule == Rule.REGIME_NEW)
+            return weights, policy
         if self.plan and self.rule in OPPORTUNITIES:
             state = self.market.get(day)
             component = self.rule.name if self.rule in SELECTION else None
@@ -256,6 +298,12 @@ class Variant:
     def decide_cross_section(self, rows, day, *, capital, control, portfolio):
         plan = self.parent.decide_cross_section(rows, day, capital=capital, control=False, portfolio=portfolio)
         self.plan = plan if isinstance(plan, RankedTargets) else None
+        if self.rule in CYCLES:
+            self.promoted = {}
+            if self.plan and self.rule in EARNINGS:
+                self.plan, self.promoted = prioritize(plan, portfolio["positionDetails"], self.histories.get(day, {}))
+                return self.plan
+            return plan
         if self.rule in (Rule.ORIGINAL, Rule.ROTATE, Rule.PERSIST, Rule.DECAY_ROTATE, Rule.QUALIFIED,
                          Rule.TILT, *OPPORTUNITIES):
             return plan

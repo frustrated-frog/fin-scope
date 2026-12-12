@@ -10,6 +10,7 @@ from ..research_panel import stock_key
 from ..snapshot_store import SnapshotStore
 from . import cross_daily_execution, cross_execution, cross_flows, cross_live, cross_variants
 from .alpha_daily import get, save
+from .cross_cycle import persistence, record_exposure
 from .cross_opportunity import entry_metrics, quality_inputs
 from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
@@ -105,6 +106,10 @@ def paired_replay(panel, days, capital, tape, frames, pair):
 
     def decide(day, end, books):
         for book, variant in zip(books, pair):
+            if variant.repeat:
+                variant.repeat.settle(day, book["positions"], panel.features.dates)
+            if variant.rule in cross_variants.BUDGET:
+                record_exposure(book, variant.signals.get(previous.get(day), []), day)
             if variant.profit:
                 variant.profit.record_close(book, variant.signals.get(previous.get(day), []), day)
         if day not in frames:
@@ -137,6 +142,7 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
     frames, scores, required, coverage, market, opportunities = inputs(
         panel, selection, days, flows, sessions, quality=quality
     )
+    histories = persistence(panel, frames)
     if timing:
         runtime = TimingProgram(runtime, panel, market, quality=quality)
     tape = cross_daily_execution.DailyTape(selection.root, days, required)
@@ -146,7 +152,8 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
     baseline = None
     rules = list(Rule)
     for offset in range(0, len(rules), 2):
-        pair = [Variant(runtime, rule, panel, scores, market, opportunities) for rule in rules[offset:offset+2]]
+        pair = [Variant(runtime, rule, panel, scores, market, opportunities, histories)
+                for rule in rules[offset:offset+2]]
         if len(pair) == 1:
             pair.append(Variant(runtime, Rule.ORIGINAL, panel, scores, market))
         replay, decisions = paired_replay(panel, days, capital, tape, frames, pair)
@@ -162,12 +169,16 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
             execution_outcomes(days, variant.signals, orders)
             for day, events in variant.signals.items():
                 for event in events:
+                    if event["kind"] == "BUDGET":
+                        continue
                     members = panel.members.get(day, {})
                     event["name"] = members.get(stock_key(event["code"]), {}).get("name")
                     if "candidate" in event:
                         event["candidateName"] = members.get(stock_key(event["candidate"]), {}).get("name")
             series = [point[i + 1] - 1 for point in replay["curve"]] if leg["net"] is not None else []
             metadata = {"followUp": True} if variant.rule in cross_variants.FOLLOW_UP else {}
+            if variant.rule in cross_variants.EARNINGS:
+                metadata["covered"] = sum(map(len, histories.values()))
             if variant.rule in (*cross_variants.SELECTION, Rule.OPPORTUNITY):
                 factor = "BLEND" if variant.rule == Rule.OPPORTUNITY else variant.rule.name
                 metadata["covered"] = sum(len(s[factor]) for s, _ in opportunities.values())
