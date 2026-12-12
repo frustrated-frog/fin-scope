@@ -9,7 +9,7 @@ import lightgbm as lgb
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 
-from finscope_market_data.overnight import staged_forecast
+from finscope_market_data.overnight import continuation_evidence, staged_forecast
 from finscope_market_data.overnight.engine import TARGETS
 from finscope_market_data.overnight.joint_learning import TREE_PARAMETERS, LOSS_THRESHOLD
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, observations, read_panel
@@ -168,6 +168,14 @@ def forward_study(store, decision, candidates, results, cost):
         else:
             panel_error = None
     result = study(panel, decision, live, cost)
+    try:
+        with store.connect() as db:
+            extra = continuation_evidence.predict(db, decision, live, cost)
+        if extra:
+            result['continuation'] = extra
+    except Exception as error:
+        logger.exception('Continuation forecasts unavailable at %s', decision)
+        result['continuationError'] = type(error).__name__
     if panel_error:
         result.pop('staged', None)
         result['stagedError'] = panel_error

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 import json
 from statistics import fmean
 
-from finscope_market_data.overnight import staged_forecast
+from finscope_market_data.overnight import continuation, continuation_evidence, staged_forecast
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, HISTORY_DAYS, read_panel
 from finscope_market_data.overnight.v2_execution import simulate
 from finscope_market_data.overnight.v2_ranking import VERSION, study
@@ -39,9 +39,10 @@ def direction_errors(rows, calibration):
             continue
         y = row['labels'][DIRECTION][1]
         a, b = row['up'], estimate['calibrated']
+        watch = estimate.get('watch', b >= .5)
         pairs.append({'code': row['code'], 'fallback': estimate.get('fallback', False),
-                      'originalUp': a >= .5, 'shadowUp': b >= .5, 'original': (a - y)**2, 'shadow': (b - y)**2,
-                      'originalHit': (a >= .5) == y, 'shadowHit': (b >= .5) == y, 'actualUp': y})
+                      'originalUp': a >= .5, 'shadowUp': watch, 'fixedUp': b >= .5, 'original': (a - y)**2, 'shadow': (b - y)**2,
+                      'originalHit': (a >= .5) == y, 'shadowHit': watch == y, 'actualUp': y})
     return pairs
 
 
@@ -68,12 +69,20 @@ def direction_summary(cutoff, days, picks):
     summary = {'cutoff': cutoff, 'days': len(days), 'count': sum(map(len, days)),
                'fallback': sum(row['fallback'] for group in days for row in group),
                **{k: daily_mean(k) for k in ('original', 'shadow', 'originalHit', 'shadowHit', 'actualUp')}}
-    for name in ('original', 'shadow'):
-        # Recall is defined only on days with an actual increase.
-        recall = [sum(r[name + 'Up'] for r in group if r['actualUp']) / sum(r['actualUp'] for r in group)
-                  for group in days if any(r['actualUp'] for r in group)]
-        summary[name + 'Recall'] = fmean(recall) if recall else None
-        summary['recallDays'] = len(recall)
+    for name in ('original', 'fixed', 'shadow'):
+        # A date with no positive outcomes (or no calls) has undefined recall (or precision).
+        field = name + 'Up'
+        summary[name + 'CallRate'] = daily_mean(field)
+        for metric, subset, outcome in [('Recall', lambda r: r['actualUp'], field),
+                                        ('FalsePositive', lambda r: not r['actualUp'], field),
+                                        ('Precision', lambda r: r[field], 'actualUp')]:
+            observed = [[r[outcome] for r in group if subset(r)] for group in days]
+            values = [fmean(group) for group in observed if group]
+            summary[name + metric] = fmean(values) if values else None
+            summary[name + metric + 'Days'] = len(values)
+    summary['recallDays'] = summary['originalRecallDays']
+    additions = [r for group in days for r in group if r['shadowUp'] and not r['originalUp']]
+    summary.update(added=len(additions), addedUp=sum(int(r['actualUp']) for r in additions))
     if picks:
         settled = [pair for pair in picks if 'selectedUp' in pair]
         summary.update(topWindows=len(picks), topDays=len(settled),
@@ -108,9 +117,17 @@ def frozen(db, through):
         staged = value.get('staged') or {}
         if staged.get('version') != staged_forecast.VERSION or not timely_stage(value, key, job['finishedAt']):
             value.pop('staged', None)
+        extra = value.get('continuation') or {}
+        if (not continuation_evidence.compatible(extra, key, value.get('costBps'))
+                or not timely_stage(value, key, job['finishedAt'])):
+            value.pop('continuation', None)
         if job['mode'] == 'AFTER_CLOSE_HOLDING':
             combined = studies.setdefault(key, {'direction': {'rows': []}, 'targets': {}})
             combined['direction']['rows'].extend(value.get('direction', {}).get('rows', []))
+            if 'continuation' in value:
+                group = combined.setdefault('continuation', {**extra, 'direction': {'rows': []}})
+                if group['artifactId'] == extra['artifactId']:
+                    group['direction']['rows'].extend(extra['direction']['rows'])
             if 'staged' in value:
                 staged_group = combined.setdefault('staged', {'version': staged_forecast.VERSION, 'direction': {'rows': []}})
                 staged_group['direction']['rows'].extend(staged['direction'].get('rows', []))
@@ -119,8 +136,10 @@ def frozen(db, through):
     return studies
 
 
-def rankings(target, estimates, staged):
+def rankings(target, estimates, staged, extra=None):
     variants = {'selected': estimates.get('rows', [])}
+    if target == '10:00' and extra and extra.get('ranking'):
+        variants['continuation'] = extra['ranking']
     if variants['selected'] and 'riskScore' in variants['selected'][0]:
         variants['risk'] = sorted(variants['selected'], key=lambda r: (-r['riskScore'], r['code']))
     stage_rows = staged.get('targets', {}).get(target, {}).get('rows', [])
@@ -138,6 +157,7 @@ def evaluate(db, through, *, replay=False):
         staged_forecast.enrich(db, panel)
     daily, directions, books = [], [], []
     picks = defaultdict(list)
+    audits = {}
     samples, errors, plans = defaultdict(list), defaultdict(list), defaultdict(dict)
     for (day, cutoff), rows in sorted(panel.items()):
         decision = datetime.fromisoformat(f'{day}T{cutoff}')
@@ -148,20 +168,32 @@ def evaluate(db, through, *, replay=False):
             continue
         if replay and result.get('stagedError'):
             raise ValueError(f'Staged replay failed at {decision}: {result["stagedError"]}')
+        if replay:
+            extra = continuation_evidence.predict(db, decision, rows, rows[0]['costBps'])
+            if extra:
+                result['continuation'] = extra
+        extra = result.get('continuation') or {}
+        if extra and not continuation_evidence.compatible(extra, (day, cutoff), rows[0]['costBps']):
+            extra = {}
+        if extra:
+            first = audits.get(cutoff, {}).get('start', day)
+            audits[cutoff] = {k: v for k, v in extra.items() if k not in ('direction', 'ranking')}
+            audits[cutoff].update(start=first, end=day)
         entry = {'day': day, 'cutoff': cutoff, 'study': result, 'pairs': []}
         staged = result.get('staged') or {}
-        for method, model in [('direction', result), ('stagedDirection', staged)]:
+        for method, model in [('direction', result), ('stagedDirection', staged),
+                              ('continuationDirection', extra)]:
             probabilities = model.get('direction', {}).get('rows', [])
-            if method == 'stagedDirection' and cutoff != '15:00':
+            if method != 'direction' and cutoff != '15:00':
                 selection = top_three_direction(rows, probabilities)
                 if selection:
-                    entry['topThreeDirection'] = selection
+                    entry['topThreeDirection' if method == 'stagedDirection' else 'continuationTop'] = selection
                     picks[cutoff, method].append(selection)
             entry[method] = direction_errors(rows, probabilities)
             if entry[method]:
                 errors[cutoff, method].append(entry[method])
         for target, estimates in result['targets'].items():
-            for method, ranking in rankings(target, estimates, staged).items():
+            for method, ranking in rankings(target, estimates, staged, extra).items():
                 for k in (1, 3, 5):
                     item = pair(rows, ranking, target, k)
                     if item:
@@ -172,9 +204,10 @@ def evaluate(db, through, *, replay=False):
                             base_method = 'base' if method == 'selected' else method + 'Base'
                             plans[cutoff, base_method][day] = item['base']
         daily.append(entry)
-    staged_directions = []
+    staged_directions, continuation_directions = [], []
     for (cutoff, method), days in errors.items():
-        series = directions if method == 'direction' else staged_directions
+        series = {'direction': directions, 'stagedDirection': staged_directions,
+                  'continuationDirection': continuation_directions}[method]
         series.append(direction_summary(cutoff, days, picks[cutoff, method]))
     groups = []
     for (cutoff, target, k, method), items in samples.items():
@@ -195,7 +228,8 @@ def evaluate(db, through, *, replay=False):
     summary = {'version': VERSION, 'origin': 'REPLAY' if replay else 'FORWARD', 'through': through.isoformat(),
                'start': min((d['day'] for d in daily), default=None), 'end': max((d['day'] for d in daily), default=None),
                'groups': groups, 'directions': directions, 'stagedDirections': staged_directions,
-               'stagedVersion': staged_forecast.VERSION,
+               'stagedVersion': staged_forecast.VERSION, 'continuationVersion': continuation.VERSION,
+               'continuationDirections': continuation_directions, 'continuationAudits': audits,
                'accounts': [{k: v for k, v in b.items() if k not in ('events', 'flags', 'curve')} for b in books]}
     return {'summary': summary, 'windows': daily, 'accounts': books}
 
@@ -209,5 +243,10 @@ def dashboard(store, now):
         replay = json.loads(path.read_bytes())
         if (replay.get('version') == VERSION and replay.get('origin') == 'REPLAY'
                 and replay.get('stagedVersion', staged_forecast.VERSION) == staged_forecast.VERSION):
+            if replay.get('continuationVersion') != continuation.VERSION:
+                replay.pop('continuationDirections', None)
+                replay.pop('continuationAudits', None)
+                for field in ('accounts', 'groups'):
+                    replay[field] = [row for row in replay.get(field, []) if not row['method'].startswith('continuation')]
             result['replay'] = replay
     return result

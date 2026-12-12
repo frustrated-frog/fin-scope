@@ -98,6 +98,8 @@ class OvernightJointResearch:
         if x is None:
             report['closeDirection'].update(status='MISSING_FEATURES', reason='截止时点及过去交易日分钟数据不足')
             return
+        if report['jointResearch'].get('cohort') == 'AUTOMATIC':
+            report['jointResearch']['continuationFeatures'] = x
         monitor = self.meta.get('closeDirectionForward') or {}
         key = f'{request.mode}|{request.cutoff}'
         compatible = (monitor.get('protocol') == DIRECTION_PROTOCOL and monitor.get('target') == DIRECTION_TARGET

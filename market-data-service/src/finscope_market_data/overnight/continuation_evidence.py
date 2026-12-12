@@ -1,0 +1,148 @@
+"""Use last week's sealed panel and only feature vectors verifiable against the original forecast."""
+from collections import OrderedDict
+from datetime import date, timedelta
+import gzip
+import hashlib
+import json
+import math
+from threading import Lock
+
+from finscope_market_data.overnight import continuation
+from finscope_market_data.overnight.direction_dataset import FEATURES, direction_features
+from finscope_market_data.overnight.engine import group_bars
+from finscope_market_data.overnight.joint_dataset import JointProfile
+from finscope_market_data.overnight.models import MinuteBar
+from finscope_market_data.overnight.v2_evidence import FAMILIES
+
+_TRAINING = Lock()
+_MODELS = OrderedDict()
+
+
+def cached_model(db, identifier, profile, through):
+    # Serialize large panel decompressions. Retain only fitted coefficients and summary statistics.
+    key = identifier, profile, through
+    with _TRAINING:
+        if key not in _MODELS:
+            raw, = db.execute('SELECT panel FROM overnight_joint_artifact WHERE id=?', (identifier,)).fetchone()
+            panel = json.loads(gzip.decompress(raw))
+            _MODELS[key] = continuation.train(panel, through, profile.startswith('AFTER_CLOSE_HOLDING|'))
+            if len(_MODELS) > 9:
+                _MODELS.popitem(last=False)
+        _MODELS.move_to_end(key)
+        return _MODELS[key]
+
+
+def compatible(extra, key, cost):
+    if not extra or extra.get('version') != continuation.VERSION or cost is None:
+        return False
+    day, cutoff = key
+    mode = 'AFTER_CLOSE_HOLDING' if cutoff == '15:00' else 'TAIL_ENTRY'
+    monday = date.fromisoformat(day)
+    monday -= timedelta(days=monday.weekday())
+    created = extra.get('createdAt', '')
+    return (extra.get('profile') == JointProfile(mode, cutoff, cost).key and bool(extra.get('artifactId'))
+            and str(monday - timedelta(days=7)) <= created < str(monday)
+            and extra.get('labelsThrough', '9999') < created)
+
+
+def weekly_model(db, decision, profile):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='overnight_joint_artifact'").fetchone():
+        return None
+    monday = decision.date() - timedelta(days=decision.weekday())
+    record = db.execute("""SELECT id, created_at, labels_through, length(panel),
+            json_extract(payload,'$.closeDirection.features')
+        FROM overnight_joint_artifact WHERE profile_key=? AND created_at>=? AND created_at<?
+        AND coalesce(json_extract(payload,'$.trainingStatus'),'COMPLETED')='COMPLETED'
+        ORDER BY created_at DESC,id LIMIT 1""",
+        (profile, str(monday - timedelta(days=7)), str(monday))).fetchone()
+    if not record:
+        return None
+    identifier, created, through, size, features = record
+    # Purged snapshots contain just a tombstone. Never silently switch to an earlier release.
+    if size < 1024 or through >= created or not features or json.loads(features) != list(FEATURES):
+        return None
+    model = cached_model(db, identifier, profile, through)
+    if not model:
+        return None
+    return model, {'artifactId': identifier, 'createdAt': created, 'labelsThrough': through, 'profile': profile}
+
+
+def vector(db, decision, item, cost):
+    record = db.execute('SELECT payload FROM overnight_prediction WHERE id=?', (item['reportId'],)).fetchone()
+    if not record:
+        return None
+    report = json.loads(record[0])
+    joint = report.get('jointResearch') or {}
+    direction = report.get('closeDirection') or {}
+    day, cutoff, code = decision.date(), decision.strftime('%H:%M'), item['code']
+    deadline = decision.replace(hour=18) if cutoff == '15:00' else decision + timedelta(minutes=5)
+    mode = 'AFTER_CLOSE_HOLDING' if cutoff == '15:00' else 'TAIL_ENTRY'
+    if (report.get('mode') != mode or report.get('id') != item['reportId'] or report.get('instrumentCode') != code
+            or report.get('signalDate') != str(day) or report.get('cutoff') != cutoff
+            or report.get('costBps') != cost or report.get('evidenceKind') != 'FORWARD'
+            or joint.get('cohort') != 'AUTOMATIC' or report.get('dataThrough') != decision.isoformat()
+            or not decision.isoformat() <= report.get('generatedAt', '') < deadline.isoformat()):
+        return None
+    fingerprint = next((m.get('featureFingerprint') for m in direction.get('freshModels') or []
+                        if m.get('group') == 'FRESH'), None)
+    x = joint.get('continuationFeatures')
+    if x is not None:
+        return x if valid_vector(x, fingerprint) else None
+    if not fingerprint:
+        return None
+    for table in ('overnight_effective_minute', 'overnight_historical_minute'):
+        records = db.execute(f"""SELECT payload FROM {table}
+            WHERE code=? AND ended_at BETWEEN ? AND ? ORDER BY ended_at""",
+            (code, str(day - timedelta(days=21)), decision.isoformat()))
+        bars = group_bars([MinuteBar.model_validate_json(raw) for raw, in records])
+        bar = bars.get(day, {}).get(cutoff)
+        if bar and bar.close == direction.get('referencePrice'):
+            x = direction_features(bars, day, cutoff, code)
+            if valid_vector(x, fingerprint):
+                return x
+    return None
+
+
+def valid_vector(x, fingerprint):
+    return (isinstance(x, list) and len(x) == len(FEATURES)
+            and all(isinstance(v, (int, float)) and math.isfinite(v) for v in x)
+            and (not fingerprint or hashlib.sha256(json.dumps(x, allow_nan=False).encode()).hexdigest() == fingerprint))
+
+
+def reorder(rows, live):
+    forecasts = {r['code']: r['forecasts'].get('10:00', {}) for r in live}
+    family = max(FAMILIES, key=lambda f: sum(f in x for x in forecasts.values()))
+    base = sorted([r for r in rows if family in forecasts[r['code']]],
+                  key=lambda r: (-forecasts[r['code']][family], r['code']))
+    # Retain the exact original slot for every unverified security, even in a partially covered window.
+    ranked = iter(sorted([r for r in base if 'score' in r], key=lambda r: (-r['score'], r['code'])))
+    return [next(ranked) if 'score' in r else r for r in base]
+
+
+def predict(db, decision, live, cost):
+    cutoff = decision.strftime('%H:%M')
+    holding = cutoff == '15:00'
+    profile = JointProfile('AFTER_CLOSE_HOLDING' if holding else 'TAIL_ENTRY', cutoff, cost)
+    fitted = weekly_model(db, decision, profile.key)
+    if fitted is None:
+        return None
+    model, source = fitted
+    rows = []
+    for item in live:
+        row = {'code': item['code'], 'reportId': item['reportId'], 'calibrated': item['up'],
+               'watch': item['up'] >= .5, 'fallback': True}
+        x = vector(db, decision, item, cost)
+        if x is not None:
+            z = continuation.scale([continuation.inputs(x)], model)
+            probability = float(continuation.probability(z, model)[0])
+            # A supplement can only add a name. Preserve both probabilities for independent evaluation.
+            supplement = item['up'] < .5 and probability >= model['audit']['threshold']
+            row.update(calibrated=probability, watch=row['watch'] or supplement, supplement=supplement,
+                       fallback=False, drawdown=x[19], last15=x[1], relativeAmount=math.exp(x[22]))
+            if model['ranker'] is not None:
+                row['score'] = float(model['ranker'].predict(z)[0])
+        rows.append(row)
+    result = {'version': continuation.VERSION, **source, **model['audit'], 'direction': {'rows': rows}}
+    if not holding and model['ranker'] is not None:
+        result['ranking'] = reorder(rows, live)
+    return result
