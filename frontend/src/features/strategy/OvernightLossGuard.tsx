@@ -12,7 +12,13 @@ const names: Record<string, string> = {
   ABOVE: '高于历史基准', OTHER: '不高于历史基准',
 };
 const rate = (n?: number | null) => n == null ? '—' : `${(100 * n).toFixed(1)}%`;
-const gap = (n: number | null) => n == null ? '样本不足' : `${n > 0 ? '+' : ''}${(100 * n).toFixed(3)}`;
+function gap(n: number | null) {
+  if (n == null) {
+    return '样本不足';
+  }
+  const rounded = (100 * n).toFixed(3);
+  return Number(rounded) === 0 ? '0.000' : `${n > 0 ? '+' : ''}${rounded}`;
+}
 const rule = '按亏损概率换股时，原方向前三最多替换一只。风险最高者须同时高于历史基准和当日第 75 分位，按原榜顺序换入首只低于基准和中位数的候选。';
 const difference = (d: LossDay, method: LossMethod) => d.net[method] - d.net.direction;
 
@@ -55,6 +61,20 @@ function Buckets({ group }: { group: LossGroup }) {
       </tr>)}</tbody></table>
     <p>以每次预测当时的历史亏损率分组。表中按有结算价的记录等权，顶部误差按交易日等权。
       {group.comparison && '预警和来源分别统计同一批候选，包含不参与方向排名的股票。'}</p>
+    {group.sourcePairs && (group.sourcePairs.length ? <>
+      <table aria-label="候选来源同日配对"><thead><tr><th>同日来源对照</th><th>完整 / 共现日</th>
+        <th>本组 / 对照净收益</th><th>差额 / 百分点</th><th>领先日</th><th>去最佳日差额 / 百分点</th><th>亏损 ≥ 5% 占比差 / 百分点</th></tr></thead>
+        <tbody>{group.sourcePairs.map(pair => {
+          const diff = pair.net != null && pair.base != null ? pair.net - pair.base : null;
+          return <tr key={pair.name}><th>{names[pair.name]} 对 {names[pair.baseline]}</th><td>{pair.paired} / {pair.windows} 日</td>
+            {diff == null ? <td colSpan={5}>两组均完整结算的日期不足</td> : <>
+              <td>{percent(pair.net)} / {percent(pair.base)}</td><td data-change={Math.sign(diff)}>{gap(diff)}</td>
+              <td>{pair.wins} / {pair.paired} 日</td><td>{gap(pair.withoutBest ?? null)}</td>
+              <td>{gap(pair.severeGap ?? null)}</td>
+            </>}</tr>;
+        })}</tbody></table>
+      <p>只比较两组同时出现且组内预测全部结算的日期，逐日等权。差额为本组减分散观察组，亏损占比差为正表示本组风险更高。少数日期的差异仅供观察。</p>
+    </> : <p>尚无两类候选同时出现的交易日。</p>)}
     {group.latest && <><p>最近持仓 · {group.end} · 相对当日收盘价扣除卖出成本</p>
       <table aria-label="持仓亏损预警核验"><thead><tr><th>证券代码</th><th>历史基准</th><th>分布概率</th><th>分类概率</th><th>实际净收益</th></tr></thead>
         <tbody>{group.latest.map(r => <tr key={r.reportId}><th>{r.code}</th><td>{rate(r.prior)}</td>

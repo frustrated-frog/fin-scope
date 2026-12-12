@@ -194,6 +194,8 @@ export interface LossGroup {
   cutoff: string; start: string; end: string; costBps: number; windows: number; days: number;
   samples: number; predictions: number; actual?: number; brier?: { prior: number; loss: number; direct: number };
   buckets: LossBucket[]; comparison?: LossComparison; latest?: LossRecord[];
+  sourcePairs?: Array<{ name: string; baseline: string; windows: number; paired: number;
+    net?: number; base?: number; wins?: number; severeGap?: number; withoutBest?: number | null }>;
   accounts?: Array<ShadowAccount & { method: LossMethod }>;
 }
 

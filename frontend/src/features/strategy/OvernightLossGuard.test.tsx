@@ -22,6 +22,11 @@ const comparison = { windows: 3, paired: 2, daily: [day, second], arms: { direct
   directSwap: { ...base, replaced: 2, addedLoss: 1, changed: 2, wins: 1 }, distributionSwap: base } };
 const group: LossGroup = { cutoff: '14:30', costBps: 20, windows: 3, days: 3, samples: 12, predictions: 15,
   start: day.day, end: second.day, actual: .3, brier: { prior: .2, direct: .21, loss: .22 },
+  sourcePairs: [
+    { name: 'PRICE_STRENGTH', baseline: 'BROAD_RESEARCH', windows: 3, paired: 2, net: .002, base: -.004,
+      wins: 1, severeGap: 1e-17, withoutBest: -.01 },
+    { name: 'MOMENTUM', baseline: 'BROAD_RESEARCH', windows: 2, paired: 0 },
+  ],
   buckets: [{ kind: 'lane', name: 'MOMENTUM', total: 3, count: 0 }], comparison, accounts: [
     { method: 'directSwap', cutoff: '14:30', capital: 10000, end: second.day, windows: 3, return: -.09,
       drawdown: -.1, fees: 6, fills: 12, unfilled: 0, remaining: 0, warnings: 0 },
@@ -32,7 +37,7 @@ const replay: ShadowSummary = { ...forward, origin: 'REPLAY', start: day.day,
   lossGuard: { version: 'v1', target: '10:00', groups: [
     group, { ...group, cutoff: '14:45', samples: 11 }, { ...group, costBps: 25, comparison: { daily: [], windows: 1, paired: 0 } },
     { ...group, cutoff: '15:00', costBps: 10, comparison: undefined, accounts: undefined,
-      buckets: [], latest: [{ ...rows[0], actual: null }] },
+      buckets: [], sourcePairs: undefined, latest: [{ ...rows[0], actual: null }] },
   ] } };
 const data = { start: '', end: '', groups: [], shadow: { forward, replay } };
 
@@ -62,6 +67,10 @@ test('never mixes holding, unresolved, replay and account evidence', async () =>
   await click('亏损预警');
   await click('候选来源');
   expect(screen.getByText('来源 · 量价强势')).toBeVisible();
+  const pairs = within(screen.getByRole('table', { name: '候选来源同日配对' }));
+  expect(pairs.getByText('+0.600')).toBeVisible();
+  expect(pairs.getByText('0.000')).toBeVisible();
+  expect(pairs.getByText('两组均完整结算的日期不足')).toBeVisible();
   expect(screen.getByText('待核验')).toBeVisible();
   await click('整手模拟');
   expect(screen.getByText('-9.00%')).toBeVisible();
@@ -74,6 +83,7 @@ test('never mixes holding, unresolved, replay and account evidence', async () =>
   view.rerender(<ShadowPerformance mode="AFTER_CLOSE_HOLDING" data={data} />);
   expect(screen.getByRole('table', { name: '持仓亏损预警核验' })).toHaveTextContent('待核验');
   expect(screen.queryByText('整手模拟')).toBeNull();
+  expect(screen.queryByRole('table', { name: '候选来源同日配对' })).toBeNull();
   expect(screen.queryByText('换股得失')).toBeNull();
 });
 

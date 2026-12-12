@@ -162,3 +162,21 @@ def test_classifier_failure_leaves_original_distribution_usable(monkeypatch):
     result = study(data, NOW, live, 20)
     assert result['lossGuardError'] == 'ValueError' and 'lossGuard' not in result
     assert result['distribution']['targets'][guard.TARGET]['rows']
+
+
+def test_source_contrasts_require_both_lanes_and_full_prices_on_each_equal_weight_day():
+    def day(momentum, broad, strength):
+        return {'records': [{'lane': lane, 'actual': x}
+                            for lane, values in [('MOMENTUM', momentum), ('BROAD_RESEARCH', broad),
+                                                 ('PRICE_STRENGTH', strength)] for x in values]}
+
+    windows = [day([.05, .01], [.01], [None]), day([-.05], [.02, .04], []),
+               day([.08, None], [.01], []), day([.5], [], [.08])]
+    first, second = review.paired_sources(windows)
+    assert (first['windows'], first['paired'], first['wins']) == (3, 2, 1)
+    assert first['net'] == pytest.approx(-.01)
+    assert first['base'] == pytest.approx(.02)
+    assert first['severeGap'] == pytest.approx(.5)
+    assert first['withoutBest'] == pytest.approx(-.08)
+    assert second == {'name': 'PRICE_STRENGTH', 'baseline': 'BROAD_RESEARCH', 'paired': 0, 'windows': 1}
+    assert review.paired_sources([windows[-1]]) == []

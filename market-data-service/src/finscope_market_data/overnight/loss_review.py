@@ -86,6 +86,32 @@ def buckets(windows, holding):
     return result
 
 
+def paired_sources(windows):
+    """Match sources by day before averaging. Require prices for every member of both cohorts."""
+    baseline = 'BROAD_RESEARCH'
+    comparisons = []
+    for name in ('MOMENTUM', 'PRICE_STRENGTH'):
+        shared = []
+        for window in windows:
+            lanes = [[r['actual'] for r in window['records'] if r['lane'] == lane] for lane in (name, baseline)]
+            if all(lanes):
+                shared.append(lanes)
+        if not shared:
+            continue
+        complete = [(a, b) for a, b in shared if None not in a and None not in b]
+        result = {'name': name, 'baseline': baseline, 'windows': len(shared), 'paired': len(complete)}
+        if complete:
+            gaps = [fmean(a) - fmean(b) for a, b in complete]
+            result.update(net=fmean(fmean(a) for a, _ in complete),
+                          base=fmean(fmean(b) for _, b in complete),
+                          wins=sum(g > 1e-12 for g in gaps),
+                          severeGap=fmean(fmean(x <= SEVERE for x in a) - fmean(x <= SEVERE for x in b)
+                                          for a, b in complete),
+                          withoutBest=fmean(sorted(gaps)[:-1]) if len(gaps) > 1 else None)
+        comparisons.append(result)
+    return comparisons
+
+
 def paired_day(window):
     lists = window['lists']
     codes = set().union(*lists.values())
@@ -136,6 +162,7 @@ def summarize(db, daily, through):
             group['latest'] = windows[-1]['records']
         else:
             group['comparison'] = comparison(windows)
+            group['sourcePairs'] = paired_sources(windows)
             # Missing outcomes never cancel an order. Execution alone determines fills.
             plans = {w['day']: w['lists'] for w in windows if 'lists' in w}
             data = accounts(db, plans, cutoff, cost, through, loss_guard.METHODS)
