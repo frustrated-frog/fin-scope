@@ -155,7 +155,50 @@ export interface TimingRank {
   direction?: TimingArm; expected?: TimingArm; score?: TimingArm;
 }
 
+export type LossMethod = 'direction' | 'score' | 'distributionSwap' | 'directSwap';
+type LossLists = Record<LossMethod, string[]>;
+
+interface LossEstimate {
+  code: string; reportId: string; direction: number | null; loss: number; direct: number; lane: string | null;
+}
+
+export type LossStudy = Training & (
+  { status: 'INSUFFICIENT' | 'ONE_CLASS' } |
+  { status: 'READY'; prior: number; rows: LossEstimate[]; lists?: LossLists | null }
+);
+
+interface LossRecord extends LossEstimate {
+  prior: number; actual: number | null;
+}
+
+interface LossBucket {
+  kind: 'lane' | 'risk'; name: string; total: number; count: number;
+  direct?: number; loss?: number; losses?: number; severe?: number; positive?: number; net?: number;
+}
+
+interface LossArm {
+  net: number; losses: number; severe: number; positive: number; changed: number; wins: number; replaced: number;
+  removedLoss: number; addedLoss: number; removedUp: number; addedUp: number;
+  withoutBest: number | null; withoutWorst: number | null;
+}
+
+export interface LossDay {
+  day: string; lists: LossLists; rows: Record<string, LossRecord>; net: Record<LossMethod, number>;
+}
+
+export interface LossComparison {
+  windows: number; paired: number; daily: LossDay[]; arms?: Record<LossMethod, LossArm>;
+}
+
+export interface LossGroup {
+  cutoff: string; start: string; end: string; costBps: number; windows: number; days: number;
+  samples: number; predictions: number; actual?: number; brier?: { prior: number; loss: number; direct: number };
+  buckets: LossBucket[]; comparison?: LossComparison; latest?: LossRecord[];
+  accounts?: Array<ShadowAccount & { method: LossMethod }>;
+}
+
 export interface ShadowStudy {
+  lossGuard?: LossStudy; lossGuardError?: string;
   distribution?: DistributionStudy; distributionError?: string;
   environment?: EnvironmentStudy; environmentError?: string;
   scanPath?: ScanStudy; scanPathError?: string;
@@ -169,6 +212,7 @@ export interface ShadowStudy {
 }
 
 export interface ShadowSummary {
+  lossGuard?: { version: string; target: '10:00'; groups: LossGroup[] }; lossGuardError?: string;
   distribution?: {
     version: string; groups: DistributionGroup[];
     timing?: Array<{ costBps: number; target: ExitHorizon; ranks: TimingRank[] }>;

@@ -1,0 +1,41 @@
+.on-loss-selected { background: var(--on-active); }
+.on-loss-selected th { box-shadow: inset 3px 0 0 var(--on-focus); }
+.on-loss-days {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(68px, 1fr);
+  overflow-x: auto;
+  gap: 3px;
+  margin: 10px 0 6px;
+}
+.on-loss-days button {
+  display: grid;
+  gap: 4px;
+  padding: 5px 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font: 11px var(--on-num);
+  color: var(--muted);
+  cursor: pointer;
+}
+.on-loss-days button:hover, .on-loss-days button[aria-pressed=true] {
+  background: var(--on-active);
+  color: var(--ink);
+  border-color: var(--on-focus);
+}
+.on-loss-days i { display: block; height: 52px; position: relative; }
+.on-loss-days i::before { content: ''; position: absolute; inset: 50% 0 auto; height: 1px; background: var(--line); }
+.on-loss-days i b { position: absolute; bottom: 50%; width: 16px; left: calc(50% - 8px); background: currentColor; }
+.on-loss-days i[data-change="-1"] b { top: 50%; bottom: auto; }
+.on-loss-date {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px;
+  color: var(--ink);
+  background: var(--on-inset);
+  font: 12px var(--on-num);
+}
+.on-loss-date strong { margin-left: auto; }
+.on-loss-date + table + details { margin-top: 10px; }
