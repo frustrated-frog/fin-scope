@@ -117,6 +117,26 @@ def test_context_arriving_after_cutoff_is_never_retrofitted():
     db.close()
 
 
+def test_second_scan_reads_source_from_verified_market_and_accepts_legacy_quotes():
+    day = '2026-12-10'
+    received = day + 'T14:35:40'
+    quote = {'observedAt': day + 'T14:35:26', 'receivedAt': received, 'return': .01, 'drawdown': -.02}
+    market = {'quality': 'SUFFICIENT', 'expectedSymbols': 1000, 'protocol': staged_forecast.PROTOCOL,
+              'source': 'TENCENT_BATCH_A_SPOT', 'quotes': {str(i): quote for i in range(1000)},
+              'observedAt': day + 'T14:35:00', 'receivedAt': received}
+    market['quotes']['1'] = {**quote, 'price': 10., 'amount': 1e8}
+    payload = {'market': market, 'receivedAt': received, 'signalDate': day, 'cutoff': '14:45'}
+    db = sqlite3.connect(':memory:')
+    db.execute('CREATE TABLE overnight_context_snapshot(signal_date, cutoff, received_at, payload)')
+    db.execute('INSERT INTO overnight_context_snapshot VALUES(?,?,?,?)', (day, '14:45', received, json.dumps(payload)))
+    rows = [{'code': '0'}, {'code': '1'}]
+    staged_forecast.enrich(db, {(day, '14:45'): rows})
+    db.close()
+    assert rows[0]['scanQuote']['amount'] is None and rows[0]['market']['breadth'] == 1
+    assert rows[1]['scanQuote'] == {'source': market['source'], 'at': quote['observedAt'], 'receivedAt': received,
+                                    'return': .01, 'price': 10., 'amount': 1e8}
+
+
 def test_old_late_and_missing_stages_cannot_enter_forward_summary():
     db = sqlite3.connect(':memory:')
     db.execute('CREATE TABLE overnight_automation_job(key, payload)')
