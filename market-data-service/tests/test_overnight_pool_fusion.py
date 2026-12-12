@@ -126,3 +126,45 @@ def test_live_frozen_weights_are_not_refitted_and_bad_order_only_disables_fusion
         db.execute('UPDATE overnight_automation_job SET payload=? WHERE key=?', (json.dumps(record), key))
         restored = read(db, window, sample, THROUGH, contexts[DAY, SLOT])
         assert 'fusion' not in restored and restored['adaptive'] == result['adaptive']
+
+
+def test_outcomes_never_enter_mixture_and_unpriced_names_in_any_list_prevent_comparison(monkeypatch):
+    from finscope_market_data.overnight import pool_fusion_review, pool_risk_review
+    from test_overnight_pool_risk_review import measured
+
+    window, sample, training, _, result = example(monkeypatch)
+    pool_fusion.attach(window, result, training, {})
+    w = {**measured(), 'risk': result}
+    a, b, c, d = sample['rows']
+    result['lists']['balanced'] = [a, b]
+    result['fusion']['lists'].update(equal=[a, b], weighted=[a, b], calibrated=[c, b], guarded=[d, b])
+    frozen = deepcopy(result)
+    other = deepcopy(w)
+    other['risk']['fusion']['days'] = 1
+    other['risk']['fusion']['sameDays'] = 1
+    other['rows'][-1].pop('return')
+    other['rows'][-1]['missing'] = 'NO_TRADE'
+    summary = pool_fusion_review.summary([w, other])
+    all_days, updated, cold = summary['groups'][:3]
+    assert all_days['paired'] == 1 and all_days['count'] == 7 and all_days['updated'] == 1
+    assert updated['scope'] == 'UPDATED' and updated['paired'] == 0 and updated['count'] == 3
+    assert 'mean' not in updated['arms']['guarded']
+    assert cold['scope'] == 'COLD' and cold['arms']['calibrated']['avoidedDown'] == 1
+    assert cold['arms']['guarded']['upBrier'] == cold['arms']['calibrated']['upBrier']
+    assert cold['arms']['guarded']['mean'] == pytest.approx(.05)
+    assert result == frozen
+    shown = pool_risk_review.daily(other)['fusion']
+    last = next(r for r in shown['rows'] if r['code'] == d)
+    assert last['missing'] == 'NO_TRADE' and last['return'] is None and last['ranks'] == {'guarded': 1}
+
+
+def test_confidence_audit_uses_only_common_days_and_equal_day_weights():
+    from finscope_market_data.overnight.pool_fusion_review import confidence
+
+    flagged = {'calibrated': {'up': 1., 'down': 0.}, 'flags': ['SPLIT']}
+    other = {'calibrated': {'up': .5, 'down': .5}, 'flags': []}
+    assert confidence([[(flagged, 1)], [(other, 1)]]) == {'days': 0}
+    result = confidence([[(flagged, 1)] * 7 + [(other, 0)], [(flagged, -1), (other, 1)], [(flagged, 1)]])
+    assert result['days'] == 2 and result['flagged']['count'] == 8
+    assert result['flagged']['up'] == result['flagged']['down'] == result['flagged']['error'] == .5
+    assert result['other']['error'] == .25 and result['other']['up'] == .5

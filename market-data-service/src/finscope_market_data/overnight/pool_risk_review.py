@@ -4,8 +4,10 @@ from statistics import fmean
 
 from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.overnight import (
-    pool_adaptive, pool_environment, pool_fusion, pool_risk, pool_risk_job, pool_signals, pool_trial,
+    pool_adaptive, pool_environment, pool_fusion, pool_fusion_review, pool_risk, pool_risk_job, pool_signals,
+    pool_trial,
 )
+from finscope_market_data.overnight.pool_metrics import settle, summarize_arm
 
 
 def attach(db, scans, measured, sources, through):
@@ -74,27 +76,6 @@ def errors(windows, stage=None):
             **{k: fmean(d[k] for d in daily) for k in ('up', 'down', 'upPrior', 'downPrior')}}
 
 
-def settle(window, lists=None):
-    if lists is None:
-        lists = window['risk']['lists']
-    actual = {r['code']: r['return'] for r in window['rows'] if 'return' in r}
-    required = set().union(*lists.values())
-    if not required.issubset(actual):
-        return None
-    outcome = {c: pool_risk.classify(actual[c]) for c in required}
-    base = set(lists['base'])
-    result = {}
-    for arm, codes in lists.items():
-        added, removed = set(codes) - base, base - set(codes)
-        result[arm] = {'mean': fmean(actual[c] for c in codes), 'changed': len(added),
-                       'up': sum(outcome[c] == 1 for c in codes), 'down': sum(outcome[c] == -1 for c in codes),
-                       'lostUp': sum(outcome[c] == 1 for c in removed),
-                       'avoidedDown': sum(outcome[c] == -1 for c in removed),
-                       'addedUp': sum(outcome[c] == 1 for c in added),
-                       'addedDown': sum(outcome[c] == -1 for c in added)}
-    return result
-
-
 def comparison(windows):
     paired = [result for w in windows if (result := settle(w))]
     summary = {'paired': len(paired), 'windows': len(windows)}
@@ -127,6 +108,8 @@ def daily(window):
     study = risk.get('adaptive', {})
     if study.get('status') == 'READY':
         day['adaptive'] = adaptive_day(study, window, rows)
+        if 'fusion' in risk:
+            day['fusion'] = pool_fusion_review.daily(window, rows)
     return day
 
 
@@ -167,12 +150,7 @@ def adaptive_group(windows, regime):
         if metrics:
             result.update(count=metrics['count'], evaluated=metrics['days'])
             arm.update(upBrier=metrics['up'], downBrier=metrics['down'])
-        if paired:
-            values = [p[key] for p in paired]
-            arm.update({k: fmean(r[k] for r in values) if k == 'mean' else sum(r[k] for r in values)
-                        for k in values[0]})
-            differences = sorted(p[key]['mean'] - p['base']['mean'] for p in paired)
-            arm['withoutBest'] = fmean(differences[:-1]) if len(differences) > 1 else None
+        arm.update(summarize_arm(paired, key))
         result['arms'][name] = arm
     return result
 
@@ -194,7 +172,7 @@ def summary(windows):
             'status': dict(Counter(w['risk']['status'] for w in windows)),
             'signals': [signal_rates(windows, field) for field in pool_signals.FLAGS],
             'errors': errors(ready), 'comparison': comparison(ready), 'adaptive': adaptive_summary(ready),
-            'days': [daily(w) for w in reversed(ready)]}
+            'fusion': pool_fusion_review.summary(ready), 'days': [daily(w) for w in reversed(ready)]}
 
 
 def today(store, scan, through):
