@@ -214,7 +214,7 @@ def forward_study(store, decision, candidates, results, cost):
         result['scanPathError'] = path_error
     try:
         with store.connect() as db:
-            extra = continuation_evidence.predict(db, decision, live, cost)
+            extra = continuation_evidence.predict(db, decision, live, cost, experiments=result)
         if extra:
             result['continuation'] = extra
     except Exception as error:

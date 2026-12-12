@@ -7,7 +7,7 @@ from statistics import fmean
 
 from finscope_market_data.overnight import (
     continuation, continuation_evidence, distribution_review, environment, environment_review, return_distribution,
-    loss_guard, loss_review, scan_path, staged_forecast,
+    loss_guard, loss_review, regime_model, regime_review, scan_path, staged_forecast,
 )
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, HISTORY_DAYS, read_panel
 from finscope_market_data.overnight.v2_execution import simulate
@@ -127,6 +127,7 @@ def frozen(db, through):
         if not timely_stage(value, key, job['finishedAt']):
             value.pop('distribution', None)
             value.pop('lossGuard', None)
+            value.pop('regime', None)
         staged = value.get('staged') or {}
         if staged.get('version') != staged_forecast.VERSION or not timely_stage(value, key, job['finishedAt']):
             value.pop('staged', None)
@@ -139,6 +140,10 @@ def frozen(db, through):
             value.pop('environment', None)
         if job['mode'] == 'AFTER_CLOSE_HOLDING':
             combined = studies.setdefault(key, {'direction': {'rows': []}, 'targets': {}})
+            if 'regime' in value:
+                combined.setdefault('holdingRegimes', []).append(value['regime'])
+            if value.get('regimeError'):
+                combined['regimeError'] = value['regimeError']
             if 'distribution' in value:
                 combined.setdefault('holdingDistributions', []).append(value['distribution'])
                 if 'lossGuard' in value:
@@ -321,7 +326,7 @@ def evaluate(db, through, *, replay=False):
         if replay and result.get('stagedError'):
             raise ValueError(f'Staged replay failed at {decision}: {result["stagedError"]}')
         if replay:
-            extra = continuation_evidence.predict(db, decision, rows, rows[0]['costBps'])
+            extra = continuation_evidence.predict(db, decision, rows, rows[0]['costBps'], experiments=result)
             if extra:
                 result['continuation'] = extra
         extra = result.get('continuation') or {}
@@ -341,6 +346,15 @@ def evaluate(db, through, *, replay=False):
                 raise
             logger.exception('Invalid frozen distribution at %s', decision)
             entry['distributionError'] = type(error).__name__
+        if replay and result.get('regimeError'):
+            raise ValueError(f"Weekly model failed at {decision}: {result['regimeError']}")
+        try:
+            regime_review.attach(entry, rows)
+        except Exception as error:
+            if replay:
+                raise
+            logger.exception('Invalid weekly forecasts at %s', decision)
+            entry['regimeError'] = type(error).__name__
         if replay and result.get('lossGuardError'):
             raise ValueError(f"Loss classifier failed at {decision}: {result['lossGuardError']}")
         try:
@@ -419,6 +433,9 @@ def evaluate(db, through, *, replay=False):
             raise
         logger.exception('Could not summarize overnight return distributions')
         summary['distributionError'] = type(error).__name__
+    if any('regimeError' in w or w['study'].get('regimeError') for w in daily):
+        summary['regimeError'] = 'INCOMPLETE'
+    summary['regime'] = regime_review.summarize(daily)
     if any('lossGuardError' in w or w['study'].get('lossGuardError') for w in daily):
         summary['lossGuardError'] = 'INCOMPLETE'
     try:
@@ -444,6 +461,8 @@ def dashboard(store, now):
                 replay.pop('distribution', None)
             if not replay.get('distribution') or (replay.get('lossGuard') or {}).get('version') != loss_guard.VERSION:
                 replay.pop('lossGuard', None)
+            if (replay.get('regime') or {}).get('version') != regime_model.VERSION:
+                replay.pop('regime', None)
             if replay.get('environmentVersion') != environment.VERSION:
                 replay.pop('environmentVersion', None)
                 replay.pop('environments', None)

@@ -8,16 +8,13 @@ from statistics import fmean
 from finscope_market_data.discovery.daily_matrix import number
 from finscope_market_data.overnight.continuation_evidence import reorder
 from finscope_market_data.overnight.industry_peers import active_industries, industry_stats
+from finscope_market_data.overnight.regime_model import regime_for
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES
 
 VERSION = 'overnight-environment-v1'
 TARGET = '10:00'
 PRIOR_DAYS = 12
 LANES = ('MOMENTUM', 'PRICE_STRENGTH', 'BROAD_RESEARCH')
-
-
-def regime_for(breadth):
-    return 'BROAD_UP' if breadth >= .6 else 'BROAD_DOWN' if breadth <= .4 else 'MIXED'
 
 
 def attach(snapshot, quotes, rows, mean, breadth):

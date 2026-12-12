@@ -5,16 +5,18 @@ import gzip
 import hashlib
 import io
 import json
+import logging
 import math
 from threading import Lock
 
-from finscope_market_data.overnight import continuation
+from finscope_market_data.overnight import continuation, regime_evidence, regime_model
 from finscope_market_data.overnight.direction_dataset import FEATURES, direction_features
 from finscope_market_data.overnight.engine import group_bars
 from finscope_market_data.overnight.joint_dataset import JointProfile
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.v2_evidence import FAMILIES
 
+logger = logging.getLogger(__name__)
 _TRAINING = Lock()
 _MODELS = OrderedDict()
 
@@ -72,18 +74,27 @@ def cached_model(db, identifier, profile, through):
     key = identifier, profile, through
     with _TRAINING:
         if key not in _MODELS:
-            raw, = db.execute('SELECT panel FROM overnight_joint_artifact WHERE id=?', (identifier,)).fetchone()
+            raw, context, universe = db.execute("""SELECT panel, json_extract(payload,'$.context'),
+                json_extract(payload,'$.universeFingerprint') FROM overnight_joint_artifact WHERE id=?""",
+                (identifier,)).fetchone()
             holding = profile.startswith('AFTER_CLOSE_HOLDING|')
-            panel = training_panel(raw, holding)
-            _MODELS[key] = continuation.train(panel, through, holding)
+            panel = training_panel(raw, False)
+            model = continuation.train(panel, through, holding)
+            if model and context and universe:
+                try:
+                    model['regimeModel'] = regime_model.train(panel, through, json.loads(context), universe)
+                except Exception as error:
+                    logger.exception('Weekly regime training unavailable for %s', profile)
+                    model['regimeError'] = type(error).__name__
+            _MODELS[key] = model
             if len(_MODELS) > 9:
                 _MODELS.popitem(last=False)
         _MODELS.move_to_end(key)
         return _MODELS[key]
 
 
-def compatible(extra, key, cost):
-    if not extra or extra.get('version') != continuation.VERSION or cost is None:
+def compatible(extra, key, cost, version=continuation.VERSION):
+    if not extra or extra.get('version') != version or cost is None:
         return False
     day, cutoff = key
     mode = 'AFTER_CLOSE_HOLDING' if cutoff == '15:00' else 'TAIL_ENTRY'
@@ -169,7 +180,7 @@ def reorder(rows, live):
     return [next(ranked) if 'score' in r else r for r in base]
 
 
-def predict(db, decision, live, cost):
+def predict(db, decision, live, cost, *, experiments=None):
     cutoff = decision.strftime('%H:%M')
     holding = cutoff == '15:00'
     profile = JointProfile('AFTER_CLOSE_HOLDING' if holding else 'TAIL_ENTRY', cutoff, cost)
@@ -177,12 +188,14 @@ def predict(db, decision, live, cost):
     if fitted is None:
         return None
     model, source = fitted
+    vectors = {}
     rows = []
     for item in live:
         row = {'code': item['code'], 'reportId': item['reportId'], 'calibrated': item['up'],
                'watch': item['up'] >= .5, 'fallback': True}
         x = vector(db, decision, item, cost)
         if x is not None:
+            vectors[item['reportId']] = x
             z = continuation.scale([continuation.inputs(x)], model)
             probability = float(continuation.probability(z, model)[0])
             # A supplement can only add a name. Preserve both probabilities for independent evaluation.
@@ -192,6 +205,14 @@ def predict(db, decision, live, cost):
             if model['ranker'] is not None:
                 row['score'] = float(model['ranker'].predict(z)[0])
         rows.append(row)
+    if experiments is not None and model.get('regimeError'):
+        experiments['regimeError'] = model['regimeError']
+    if experiments is not None and model.get('regimeModel'):
+        try:
+            experiments['regime'] = regime_evidence.predict(db, decision, live, vectors, model['regimeModel'], source)
+        except Exception as error:
+            logger.exception('Regime estimates unavailable at %s', decision)
+            experiments['regimeError'] = type(error).__name__
     result = {'version': continuation.VERSION, **source, **model['audit'], 'direction': {'rows': rows}}
     if not holding and model['ranker'] is not None:
         result['ranking'] = reorder(rows, live)

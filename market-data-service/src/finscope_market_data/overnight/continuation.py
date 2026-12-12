@@ -31,13 +31,16 @@ def following(day):
     return str(next_session(date.fromisoformat(day)))
 
 
-def samples(panel, through, holding):
+def samples(panel, through, holding, *, verified=False):
     trades = {}
     if not holding:
         for r in panel['tradeRows']:
             if (r['target'] == '10:00' and r['exitAt'] == following(r['signalDate']) + 'T10:00:00'
                     and r['exitAt'] <= through and np.isfinite(r['actualNetReturn'])):
-                trades[r['signalDate'], r['instrumentCode']] = r
+                key = r['signalDate'], r['instrumentCode']
+                if verified and key in trades:
+                    raise ValueError('Duplicate net return sample')
+                trades[key] = r
     rows = []
     seen = set()
     for r in panel['directionRows']:
@@ -52,7 +55,8 @@ def samples(panel, through, holding):
         trade = trades.get(key)
         net = trade['actualNetReturn'] if trade and trade['features'][:14] == r['features'][:14] else None
         rows.append((day, r['exitAt'][:10], inputs(r['features']), r['actualReturn'] > 0, net,
-                     r.get('trainingEligible', True) and not r.get('actionAffected')))
+                     r.get('trainingEligible', True) and not r.get('actionAffected')
+                     and (not verified or r.get('actionsVerified') is True)))
     if not rows:
         return None
     days, exits, x, up, net, eligible = zip(*rows)
