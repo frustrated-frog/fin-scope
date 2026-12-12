@@ -1,0 +1,14 @@
+.on-pool-audit .on-fusion-comparison th button {
+  font-size: 12px; min-width: 84px; padding: 3px 6px; border: 1px solid var(--line);
+  border-radius: 4px; color: var(--ink); background: var(--surface);
+}
+.on-pool-audit .on-fusion-comparison th button[aria-pressed=true] {
+  border-color: var(--overnight-blue); color: var(--on-focus); background: var(--on-inset);
+}
+.on-fusion-comparison tbody tr[data-current=true] { background: var(--on-active); }
+.on-fusion-weights { display: flex; gap: 18px; margin-top: 10px; background: var(--on-inset); padding: 10px 14px; border-radius: 5px; }
+.on-fusion-weights div { flex: 1; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.on-fusion-weights strong { font: 550 12px var(--on-num); color: var(--ink); }
+.on-fusion-weights i { flex: 1; height: 5px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.on-fusion-weights i b { display: block; height: 100%; background: var(--on-focus); }
+.on-risk-rows .on-fusion-flags { max-width: 180px; font-size: 12px; white-space: normal; }

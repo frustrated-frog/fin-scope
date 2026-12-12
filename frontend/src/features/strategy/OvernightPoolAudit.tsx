@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { FusionReview } from './OvernightPoolFusion';
 import { EnvironmentReview } from './OvernightPoolEnvironment';
 import { PoolRiskReview, RiskQuality } from './OvernightPoolRisk';
 import { poolMissing } from './overnightPoolPresentation';
@@ -14,7 +15,7 @@ const reasons: Record<string, string> = {
 const rate = (value: number) => `${(value * 100).toFixed(1)}%`;
 const ratio = (a: number, b: number) => b ? rate(a / b) : '无样本';
 const issues = (counts: Record<string, number>) => Object.entries(counts).map(([k, n]) => `${poolMissing[k] ?? k} ${n}`).join(' · ') || '无';
-const tabs = ['同条件对照', '落选原因', '同名额实验', '涨跌风险', '环境对照'] as const;
+const tabs = ['同条件对照', '落选原因', '同名额实验', '涨跌风险', '环境对照', '模型融合'] as const;
 
 function Matched({ group, threshold }: { group: PoolGroup; threshold: string }) {
   const { days, inside, outside } = group.matched;
@@ -118,13 +119,15 @@ function MissedDays({ group, threshold }: { group: PoolGroup; threshold: string 
 function PoolReview({ group, threshold }: { group: PoolGroup; threshold: string }) {
   const [choice, setChoice] = useState<typeof tabs[number]>('同条件对照');
   const { selected, outside, qualified } = group;
-  const enabled = tabs.filter(t => (t !== '涨跌风险' || group.risk) && (t !== '环境对照' || group.risk?.adaptive));
+  const enabled = tabs.filter(t => (t !== '涨跌风险' || group.risk)
+    && (t !== '环境对照' || group.risk?.adaptive) && (t !== '模型融合' || group.risk?.fusion));
   const tab = enabled.includes(choice) ? choice : '同条件对照';
+  const fusion = tab === '模型融合' && group.risk?.fusion;
   const environment = tab === '环境对照' && group.risk?.adaptive;
   const key = group.origin + group.cutoff + group.size;
   const risk = tab === '涨跌风险' ? group.risk : undefined;
   return <>
-    {environment ? null : risk ? <RiskQuality study={risk} /> : <div className="on-quality" aria-label="入池覆盖">
+    {environment || fusion ? null : risk ? <RiskQuality study={risk} /> : <div className="on-quality" aria-label="入池覆盖">
       <div><small>扫描 {group.days.length} 日 · 已核验 / 总数</small><b>{selected.settled + outside.settled} / {selected.count + outside.count}</b></div>
       <div><small>符合强势条件的落选记录</small><b>{qualified.count} 条</b></div>
       <div><small>其中次日上涨 / 已核验</small><b>{qualified.settled ? `${qualified.up} / ${qualified.settled} 条` : '暂无核验'}</b></div>
@@ -135,8 +138,10 @@ function PoolReview({ group, threshold }: { group: PoolGroup; threshold: string 
       {enabled.map(name => <button type="button" key={name} aria-pressed={tab === name} onClick={() => setChoice(name)}>{name}</button>)}
       <span>当日收盘 → 下一交易日收盘 · 未扣费，未模拟成交</span>
     </div>
-    {environment && group.risk ? <EnvironmentReview key={key} data={environment} study={group.risk} threshold={threshold} />
-      : risk ? <PoolRiskReview key={key} study={risk} threshold={threshold} /> : <>
+    {environment && group.risk && <EnvironmentReview key={key} data={environment} study={group.risk} threshold={threshold} />}
+    {fusion && group.risk && <FusionReview key={key} data={fusion} days={group.risk.days} threshold={threshold} />}
+    {risk && <PoolRiskReview key={key} study={risk} threshold={threshold} />}
+    {!risk && !environment && !fusion && <>
       {tab === '同条件对照' && <Matched group={group} threshold={threshold} />}
       {tab === '落选原因' && <Rejections group={group} threshold={threshold} />}
       {tab === '同名额实验' && <Comparison group={group} threshold={threshold} />}

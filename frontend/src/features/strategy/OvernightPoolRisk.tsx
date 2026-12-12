@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { LiveFusion } from './OvernightPoolFusion';
 import { EnvironmentRows } from './OvernightPoolEnvironment';
 import { percent } from './OvernightHorizons';
 import { poolMissing } from './overnightPoolPresentation';
@@ -119,6 +120,7 @@ export function LivePoolRisk({ day, cutoff }: { day: RiskDay; cutoff: string }) 
   return <details className="overnight-factor-panel on-live-risk">
     <summary>{day.day} {cutoff} · 涨跌风险实验 · 前向冻结名单 · 目标日 {day.target ?? '日历未覆盖'}</summary>
     <RiskRows day={day} threshold="3%" live />
+    {day.fusion && <LiveFusion study={day.fusion} />}
     {day.adaptive && <details className="on-continuation-audit">
       <summary>查看市场、行业与上一交易日资金对照</summary>
       <EnvironmentRows day={day} study={day.adaptive} live />

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { OvernightPoolAudit } from './OvernightPoolAudit';
 import { LivePoolRisk } from './OvernightPoolRisk';
-import type { AdaptiveDay, AdaptiveSummary, PoolAudit, PoolGroup, RiskSummary } from './overnightPoolTypes';
+import type { AdaptiveDay, AdaptiveSummary, FusionDay, FusionGroup, FusionSummary, PoolAudit, PoolGroup, RiskSummary } from './overnightPoolTypes';
 
 const counts = { count: 10, settled: 9, strong: 3, weak: 2, up: 6, mean: .012 };
 const stock = { name: '观察甲', code: '600001.SH', reasons: ['ACQUISITION_LIMIT'], eligible: true, qualified: true,
@@ -194,6 +194,86 @@ test('live partial experiments expose only available stages and hide all realize
   expect(screen.getByRole('button', { name: '加入市场', pressed: true })).toBeVisible();
   expect(screen.queryByRole('button', { name: '再加资金' })).toBeNull();
   expect(screen.getByText('29.0%')).toBeVisible();
+  expect(screen.queryByText('次日实际')).toBeNull();
+  expect(screen.queryByText('+3.10%')).toBeNull();
+});
+
+const fusion: FusionDay = {
+  regime: 'BROAD_DOWN', weights: { balanced: .55, market: .45 }, shifts: { up: .01, down: -.01, middle: 0 },
+  days: 1, sameDays: 0, through: first.day, samples: 25,
+  rows: [{ ...prediction, models: ['balanced', 'market'], flags: ['LIMITED', 'SPLIT', 'WIDE'],
+    base: { up: .3, down: .14 }, equal: { up: .2, down: .17 }, weighted: { up: .21, down: .167 },
+    calibrated: { up: .22, down: .157 }, range: .26, deviation: .13,
+    ranks: { base: 1, equal: 1, weighted: 1, calibrated: 1, guarded: 1 } }],
+};
+const feedback: FusionGroup = {
+  scope: 'UPDATED', windows: 1, updated: 1, paired: 1, evaluated: 1, count: 25, importedLater: 0,
+  arms: { base: stats, equal: stats, weighted: stats, calibrated: { ...stats, upBias: .045, downBias: -.1 }, guarded: stats },
+  confidence: { days: 1, flagged: { count: 14, error: .13, up: .25, down: .12 }, other: { count: 11, error: .11, up: .2, down: .1 } },
+};
+const mixture: FusionSummary = {
+  version: 'test', minNames: 18, priorDays: 12, smallMargin: .02, wideRange: .1,
+  groups: [{ ...feedback, scope: 'ALL', windows: 2, importedLater: 1 }, feedback,
+    { ...feedback, scope: 'COLD', updated: 0, paired: 0, evaluated: 0, count: 0, confidence: { days: 0 },
+      arms: { base: {}, equal: {}, weighted: {}, calibrated: {}, guarded: {} } }],
+};
+
+test('fusion ties weights, score, confidence checks and outcomes to the chosen list and feedback dates', async () => {
+  const cold: FusionDay = { ...fusion, days: 0, samples: 0, through: null, weights: { balanced: .5, market: .5 },
+    shifts: { up: 0, middle: 0, down: 0 }, rows: [{ ...fusion.rows[0], name: '起步样本', return: null, missing: 'NO_TRADE' }] };
+  const risk = { ...study, fusion: mixture, days: [{ ...forecast, fusion }, { ...study.days[1], fusion: cold }] };
+  render(<OvernightPoolAudit data={{ ...data, groups: [{ ...group, risk }, data.groups[1]] }} />);
+  await click('模型融合');
+  const rows = within(screen.getByRole('table', { name: '融合逐股概率' }));
+  const date = screen.getByLabelText('融合预测日期');
+  expect(screen.getByText(/1 日使用后来同步/)).toBeVisible();
+  expect(screen.getByText('+4.50 / -10.00')).toBeVisible();
+  expect(screen.getByText('55.0%')).toBeVisible();
+  expect(rows.getByText('模型不足 · 方向分歧 · 差距大')).toBeVisible();
+  expect(rows.getByText('+6.30')).toBeVisible();
+  await click('分歧扣分');
+  expect(rows.getByText('-6.70')).toBeVisible();
+  expect(rows.getByText('22.0%')).toBeVisible();
+  await click('原风险模型');
+  expect(screen.queryByLabelText('当日模型权重')).toBeNull();
+  expect(rows.getByText('30.0%')).toBeVisible();
+  await click('等权融合');
+  expect(screen.getAllByText('50.0%')).toHaveLength(2);
+  await click('动态权重');
+  expect(screen.getByText(/概率未校准/)).toBeVisible();
+  expect(rows.getByText('21.0%')).toBeVisible();
+  await userEvent.selectOptions(date, first.day);
+  expect(rows.getByText('缺价或无成交')).toBeVisible();
+  expect(screen.getByText(/尚无可用反馈/)).toBeVisible();
+  await click('已有反馈 · 1 日');
+  expect(date).toHaveValue(latest.day);
+  expect(rows.getByText('+3.10%')).toBeVisible();
+  await userEvent.click(screen.getByText(/低置信提示是否有效/));
+  expect(screen.getByText('0.13000')).toBeVisible();
+  await click('等权起步 · 1 日');
+  expect(date).toHaveValue(first.day);
+  expect(screen.getByText(/等待同一天/)).toBeVisible();
+  expect(screen.queryByText('0.00000')).toBeNull();
+  expect(rows.queryByText('+3.10%')).toBeNull();
+  await click('6 个名额');
+  expect(screen.queryByRole('button', { name: '模型融合' })).toBeNull();
+});
+
+test('unavailable fusion does not substitute other forecasts or empty metrics', async () => {
+  const risk = { ...study, fusion: { ...mixture, groups: [{ ...mixture.groups[0], windows: 0 }] } };
+  render(<OvernightPoolAudit data={{ ...data, groups: [{ ...group, risk }] }} />);
+  await click('模型融合');
+  expect(screen.getByText(/暂无可核验的融合预测/)).toBeVisible();
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.queryByLabelText('融合预测日期')).toBeNull();
+});
+
+test('frozen lists show model disagreement and never render next-day outcomes', async () => {
+  render(<LivePoolRisk day={{ ...forecast, fusion }} cutoff="14:45" />);
+  await userEvent.click(screen.getByText(/前向冻结名单/));
+  await userEvent.click(screen.getByText(/查看模型融合/));
+  await click('分歧扣分');
+  expect(screen.getByText('-6.70')).toBeVisible();
   expect(screen.queryByText('次日实际')).toBeNull();
   expect(screen.queryByText('+3.10%')).toBeNull();
 });

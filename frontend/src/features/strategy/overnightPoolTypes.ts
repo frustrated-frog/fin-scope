@@ -46,6 +46,7 @@ interface RiskRow {
 
 export interface RiskDay {
   adaptive?: AdaptiveDay;
+  fusion?: FusionDay;
   day: string; target: string | null; asOf: string; marketAt: string | null;
   trainingDays: number; trainingThrough: string; samples: number; rows: RiskRow[];
 }
@@ -62,6 +63,7 @@ interface FlagRates {
 
 export interface RiskSummary {
   adaptive?: AdaptiveSummary;
+  fusion?: FusionSummary;
   version: string; minimumDays: number; minimumNames: number; status: Record<string, number>;
   errors: { days: number; count: number; up: number; down: number; upPrior: number; downPrior: number } | null;
   comparison: { paired: number; windows: number; base?: RiskList; upOnly?: RiskList; balanced?: RiskList;
@@ -92,4 +94,30 @@ interface AdaptiveGroup {
 
 export interface AdaptiveSummary {
   version: string; incomplete: number; groups: AdaptiveGroup[];
+}
+
+export type FusionArm = 'base' | 'equal' | 'weighted' | 'calibrated' | 'guarded';
+type FusionEstimate = { up: number; down: number };
+interface FusionRow {
+  code: string; name: string; fixed: boolean; return: number | null; missing?: string | null;
+  base: FusionEstimate; equal: FusionEstimate; weighted: FusionEstimate; calibrated: FusionEstimate;
+  ranks: Partial<Record<FusionArm, number>>; models: RiskStage[]; range: number; deviation: number;
+  flags: Array<'LIMITED' | 'SPLIT' | 'WIDE' | 'CLOSE'>;
+}
+export interface FusionDay {
+  regime: Regime; weights: Partial<Record<RiskStage, number>>; shifts: FusionEstimate & { middle: number };
+  days: number; sameDays: number; samples: number; through: string | null; rows: FusionRow[];
+}
+interface ConfidenceBucket {
+  count: number; up: number; down: number; error: number;
+}
+export interface FusionGroup {
+  scope: Regime | 'ALL' | 'COLD' | 'UPDATED'; windows: number; paired: number; updated: number;
+  evaluated: number; count: number; importedLater: number;
+  arms: Record<FusionArm, Partial<RiskList> & { upBrier?: number; downBrier?: number;
+    upBias?: number; downBias?: number; withoutBest?: number | null }>;
+  confidence: { days: number; flagged?: ConfidenceBucket; other?: ConfidenceBucket };
+}
+export interface FusionSummary {
+  version: string; minNames: number; priorDays: number; smallMargin: number; wideRange: number; groups: FusionGroup[];
 }
