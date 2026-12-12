@@ -119,20 +119,27 @@ export function OvernightStrategyPanel() {
   }
 
   return <section className="overnight-workbench" aria-label="尾盘与盘后独立策略">
-    <header className="overnight-title"><div><span>OVERNIGHT / 隔夜研究</span><h3>把今天的判断，交给明天验证</h3><p>尾盘自动发现 · 盘后跟踪持仓 · 次日真实复盘</p></div>
-      <div className="overnight-tools"><button type="button" onClick={() => setTool('manual')}>研究工具 ↗</button>
-      {mode === 'TAIL_ENTRY' && <button type="button" onClick={() => setTool('watchlist')}>我的关注 ↗</button>}</div></header>
-    <div className="overnight-mode" role="group" aria-label="研究场景">
-      <button type="button" aria-pressed={mode === 'TAIL_ENTRY'} onClick={() => chooseMode('TAIL_ENTRY')} disabled={!!busy}><b>尾盘入场</b><span>14:30 后，发现明日偏涨股票</span></button>
-      <button type="button" aria-pressed={mode === 'AFTER_CLOSE_HOLDING'} onClick={() => chooseMode('AFTER_CLOSE_HOLDING')} disabled={!!busy}><b>盘后持仓</b><span>已经持有，判断明日走势</span></button>
-    </div>
-    <nav className="overnight-navigation" aria-label="隔夜工作区">
-      {([['today', '今日研判'], ['performance', '预测表现'], ['history', '历史复盘']] as const).map(([key, label]) => <button key={key} type="button" aria-current={view === key ? 'page' : undefined} onClick={() => setView(key)}>{label}</button>)}
-      <span>上海交易时间 / T → T+1</span>
-    </nav>
-    <div hidden={view === 'history'}><OvernightAutomationPanel mode={mode} records={records} revision={auditRevision} view={view === 'performance' ? 'performance' : 'today'} renderReport={item => <ResearchResult report={item} />} /></div>
+    <header className="overnight-title">
+      <svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+        <path d="M3 21h26M7 25h18M12 29h8M7 17a9 9 0 0 1 18 0M16 2v3M3 7l2 2m24-2-2 2"/><path d="M11 17l4-4 3 2 4-5"/>
+      </svg>
+      <h3>尾盘与盘后</h3>
+      <div className="overnight-mode" role="group" aria-label="研究场景">
+        <button type="button" aria-pressed={mode === 'TAIL_ENTRY'} onClick={() => chooseMode('TAIL_ENTRY')} disabled={!!busy}>尾盘入场</button>
+        <button type="button" aria-label="盘后持仓 已经持有，判断明日走势" aria-pressed={mode === 'AFTER_CLOSE_HOLDING'} onClick={() => chooseMode('AFTER_CLOSE_HOLDING')} disabled={!!busy}>盘后持仓</button>
+      </div>
+      <div className="overnight-tools">
+        {mode === 'TAIL_ENTRY' && <button type="button" onClick={() => setTool('watchlist')}>我的关注 ↗</button>}
+        <button type="button" onClick={() => setTool('manual')}>研究工具 ↗</button>
+      </div>
+    </header>
+    <OvernightAutomationPanel mode={mode} records={records} positions={positions} revision={auditRevision} view={view}
+      renderReport={item => <ResearchResult report={item} />} navigation={<nav className="overnight-navigation" aria-label="隔夜工作区">
+        {([['today', '今日研判'], ['performance', '预测表现'], ['history', '历史复盘']] as const).map(([key, label]) =>
+          <button key={key} type="button" aria-current={view === key ? 'page' : undefined} onClick={() => setView(key)}>{label}</button>)}
+      </nav>} />
     {historyError && <p role="alert" className="overnight-error">{historyError}</p>}
-    {view === 'history' && <OvernightReview mode={mode} records={records} busy={!!busy} onSettle={() => void settle()} onSelect={setSelectedReport} />}
+    {view === 'history' && <OvernightReview key={mode} mode={mode} records={records} busy={!!busy} onSettle={() => void settle()} onSelect={setSelectedReport} />}
     {selectedReport && <OvernightSheet title={`${selectedReport.instrumentCode} · ${selectedReport.signalDate}`} onClose={() => setSelectedReport(undefined)}><ResearchResult report={selectedReport} /></OvernightSheet>}
     {tool === 'watchlist' && <OvernightSheet title="我的关注" onClose={() => setTool(undefined)}><OvernightAuditPanel mode={mode} revision={auditRevision} view="watchlist" /></OvernightSheet>}
     {tool === 'manual' && <OvernightSheet title="单股研究与历史回顾" onClose={() => setTool(undefined)}>

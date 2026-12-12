@@ -1,12 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../../shared/api/client';
-import type { OvernightAutomationState, OvernightMode, OvernightReport } from './overnightTypes';
+import type { OvernightAutomationState, OvernightMode, OvernightPosition, OvernightReport } from './overnightTypes';
 import { OvernightHistoryStatus } from './OvernightHistoryStatus';
 import { OvernightJointPanel, OvernightJointRanking } from './OvernightJointPanel';
 import './OvernightAutomationPanel.css';
 import { DailyReading, HorizonRanking, HorizonReadings, estimatedReturn } from './OvernightHorizons';
 import { HoldingFactorContext, OvernightFactorRanking, OvernightFactorPerformance } from './OvernightQuantFactors';
 import { ShadowPerformance, ShadowRanking } from './OvernightShadow';
+import { OvernightMatrix } from './OvernightMatrix';
 import { OvernightSheet } from './OvernightSheet';
 import { OvernightPerformance } from './OvernightPerformance';
 import { isBaselineDirection } from './overnightDirectionPresentation';
@@ -60,19 +61,37 @@ function useAutomationState(url?: string) {
   return { state, error };
 }
 
-export function OvernightAutomationPanel({ mode, records, renderReport, view = 'today', revision = 0 }: {
-  view?: 'today' | 'performance'; revision?: number;
+export function OvernightAutomationPanel({ mode, records, renderReport, positions = [], navigation, view = 'today', revision = 0 }: {
+  navigation?: ReactNode; positions?: OvernightPosition[];
+  view?: 'today' | 'performance' | 'history'; revision?: number;
   mode: OvernightMode; records: OvernightReport[]; renderReport: (report: OvernightReport) => ReactNode;
 }) {
   const [tool, setTool] = useState<'runtime' | 'research'>();
   const [selected, setSelected] = useState<string>();
+  const [archive, setArchive] = useState<OvernightReport>();
+  const [analysis, setAnalysis] = useState<'shadow' | 'factors' | 'direction'>('shadow');
   const [chosenWindow, setChosenWindow] = useState('');
   const [rankingView, setRankingView] = useState<'horizon' | 'direction' | 'factor' | 'shadow'>('horizon');
   const [expanded, setExpanded] = useState(false);
   const { state, error } = useAutomationState(`${automationUrl}?summary=true`);
   const details = useAutomationState(tool || view === 'performance' ? automationUrl : undefined);
   const detailsNotice = details.error || (!details.state ? '正在读取研究统计…' : '');
-  useEffect(() => { setSelected(undefined); }, [mode]);
+  useEffect(() => {
+    setSelected(undefined);
+    setArchive(undefined);
+    setAnalysis('shadow');
+  }, [mode, view]);
+  const comparison = details.state?.history?.quantFactorComparison;
+  const metric = !comparison?.shadow && analysis === 'shadow' ? 'direction' : analysis;
+  const names = new Map(positions.map(p => [p.instrumentCode, p.instrumentName]));
+  for (const job of state?.jobs ?? []) {
+    for (const candidate of job.candidates ?? []) {
+      if (candidate.instrumentName) {
+        names.set(candidate.instrumentCode, candidate.instrumentName);
+      }
+    }
+  }
+  const tail = mode === 'TAIL_ENTRY';
 
   const jobs = state?.jobs.filter(job => job.mode === mode) ?? [];
   const days = jobs.map(job => job.signalDate).sort();
@@ -116,39 +135,49 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
 
   return <section className="overnight-auto" aria-label="自动发现与持仓研判">
     <div className="overnight-command-bar">
+      {navigation}
       <span className="overnight-auto-status" data-active={!!state?.enabled && healthy && !error}>{headline}</span>
       <div><button type="button" onClick={() => setTool('runtime')}>运行状态 ↗</button>
       <button type="button" onClick={() => setTool('research')}>模型研究 ↗</button></div>
     </div>
     {error && <p role="alert" className="overnight-auto-notice">{error}。连接恢复后自动刷新；下方保留上次读取的记录。</p>}
     {detailsNotice && view === 'performance' && <p role="status">{detailsNotice}</p>}
-    {view === 'performance' ? details.state && <>
-      {details.state.history?.quantFactorComparison && <ShadowPerformance data={details.state.history.quantFactorComparison} mode={mode} />}
-      {mode === 'TAIL_ENTRY' && details.state.history?.quantFactorComparison && <OvernightFactorPerformance study={details.state.history.quantFactorComparison} />}
-      <OvernightPerformance state={details.state.joint} mode={mode} revision={revision} /></> : <>
-    <div className="overnight-session">
-      <div><span className="overnight-auto-kicker">{mode === 'TAIL_ENTRY' ? '收盘之前 · 自动发现' : '收盘之后 · 真实持仓'}</span>
-        <h4>{mode === 'TAIL_ENTRY' ? '为下一交易日，提前看一步' : '从已有持仓，判断下一步'}</h4>
-        <p>{mode === 'TAIL_ENTRY' ? '候选按决策窗口留档，次日自动核验。入选观察不等于看涨。' : '自动读取账本，判断持有的股票明天会不会涨。'}</p></div>
-      <div className="overnight-session-time"><span>{mode === 'TAIL_ENTRY' ? '下一判断窗口' : '盘后研判窗口'}</span>
-        <strong>{mode === 'TAIL_ENTRY' ? state?.nextTailAt?.slice(11, 16) ?? '—' : '15:10'}</strong>
-        <small>{mode === 'TAIL_ENTRY' ? state?.nextTailAt?.slice(0, 10) ?? '等待交易日历' : '数据截止 15:00 · 上海时间'}</small></div>
+    {view === 'history' ? null : view === 'performance' ? details.state && <>
+      <div className="on-studies" role="group" aria-label="检验项目">
+        {comparison?.shadow && <button type="button" aria-pressed={metric === 'shadow'} onClick={() => setAnalysis('shadow')}>V2 预测检验</button>}
+        <button type="button" aria-pressed={metric === 'direction'} onClick={() => setAnalysis('direction')}>方向与误差</button>
+        {tail && comparison && <button type="button" aria-pressed={metric === 'factors'} onClick={() => setAnalysis('factors')}>量化池与因子</button>}
+      </div>
+      {comparison?.shadowError && <p role="alert">V2 统计暂不可用</p>}
+      {metric === 'shadow' && comparison && <ShadowPerformance data={comparison} mode={mode} />}
+      {metric === 'factors' && tail && comparison && <OvernightFactorPerformance study={comparison} />}
+      {metric === 'direction' && <OvernightPerformance state={details.state.joint} mode={mode} revision={revision} />}
+    </> : <>
+    <div className="on-clock">
+      <div className="on-next"><small>{tail ? '下一判断窗口' : '盘后研判窗口'}</small>
+        <strong>{tail ? state?.nextTailAt?.slice(11, 16) ?? '—' : '15:10'}</strong>
+        <span>{tail ? state?.nextTailAt?.slice(0, 10) ?? '等待日历' : '至 18:00'}</span></div>
+      <div className="on-schedule" aria-label="交易日计划">
+        {(tail ? [['14:20', '首轮扫描'], ['14:30', '首次研判'], ['14:40', '再次扫描'], ['14:45', '二次研判']]
+          : [['15:00', '收盘定价'], ['15:10', '持仓研判'], ['18:00', '窗口结束']]).map(([time, name]) =>
+          <div key={time} data-active={time === (tail ? state?.nextTailAt?.slice(11, 16) : '15:10')}><b>{time}</b><span>{name}</span></div>)}
+      </div>
+      <div className="on-market"><b>{!state ? '同步中' : state.tradingDay ? '交易日' : '非交易日'}</b>
+        <small>{state?.serverTime.slice(0, 10)} · 上海时间</small></div>
     </div>
     {state && !state.calendarAvailable && <p className="overnight-auto-notice">已核验的交易日历未覆盖下一窗口，自动研究暂不推断日期。</p>}
-    {state?.calendarAvailable && !state.tradingDay && <p className="overnight-auto-notice">当前为非交易日，下一交易日将自动恢复扫描与持仓研判。</p>}
     {mode === 'AFTER_CLOSE_HOLDING' && state && !state.ledgerFresh && <p className="overnight-auto-notice">账本尚未同步或已过期。收到新快照后自动研判。</p>}
     {mode === 'AFTER_CLOSE_HOLDING' && state?.holdingStatus === 'EMPTY' && <p className="overnight-auto-notice">账本当前没有未平仓股票。记入真实买入后，盘后会自动纳入研判。</p>}
-    {mode === 'AFTER_CLOSE_HOLDING' && state?.holdingStatus === 'WINDOW_CLOSED' && <p className="overnight-auto-notice">今日盘后窗口已结束。未完成的持仓将在下一交易日继续处理。</p>}
-    <div className="overnight-auto-section-title"><h5>{mode === 'TAIL_ENTRY' ? '隔夜观察候选' : '持仓研判'} <em>{results.length}</em></h5><span>{latestDay ? `最近窗口 ${latestDay} · 行情截止 ${formatTime(dataThrough)}` : '等待首个交易窗口'}</span></div>
+    {mode === 'AFTER_CLOSE_HOLDING' && state?.tradingDay && state.holdingStatus === 'WINDOW_CLOSED' && <p className="overnight-auto-notice">今日盘后窗口已结束。未完成的持仓将在下一交易日继续处理。</p>}
+    <div className="on-window"><div className="overnight-auto-section-title"><h5>{mode === 'TAIL_ENTRY' ? '隔夜观察候选' : '持仓研判'} <em>{results.length}</em></h5><span>{latestDay ? `最近窗口 ${latestDay} ${dataThrough ? '· 行情截止 ' + formatTime(dataThrough) : ''}` : '等待首个交易窗口'}</span></div>
     {windows.length > 1 && <div className="overnight-window-filter" role="group" aria-label="判断窗口"><span>判断窗口</span>{windows.map(cutoff => <button type="button" key={cutoff} aria-pressed={cutoff === activeWindow} onClick={() => { setChosenWindow(cutoff); setSelected(undefined); }}>{cutoff}</button>)}</div>}
-    {!results.length && <div className="overnight-quiet-state">
-      <span className="overnight-window-mark" aria-hidden="true">T → T+1</span>
+    </div>
+    {!results.length && <div className="overnight-quiet-state" data-issue={!!problem}>
       <h4>{!state ? error ? '暂时无法读取研究状态' : '正在读取研究状态' : problem ? states[problem.status] : pool?.candidates?.length ? '候选已准备，等待决策窗口' : latest.some(job => job.status === 'EMPTY') ? '本轮暂无合格候选' : '等待自动研究结果'}</h4>
-      <p>{problem ? `${problem.cutoff} ${states[problem.status]}：${problem.reason ?? '请查看运行状态'}` : mode === 'TAIL_ENTRY' ? '14:20 / 14:40 扫描候选，14:30 / 14:45 冻结判断。保持服务运行即可，无需手动选股。' : '交易日 15:10 起自动研判真实持仓，成本与数量来自账本。'}</p>
+      <p>{problem ? `${problem.cutoff} · ${problem.reason ?? '请查看运行状态'}` : mode === 'TAIL_ENTRY' ? '14:20 / 14:40 扫描候选，14:30 / 14:45 冻结判断。保持服务运行即可，无需手动选股。' : '交易日 15:10 起自动研判真实持仓，成本与数量来自账本。'}</p>
       {!!pool?.candidates?.length && <small>{pool.candidates.map(item => item.instrumentName || item.instrumentCode).join(' · ')}</small>}
     </div>}
     {research.some(job => job.key.includes('|RECOVERY|')) && <p className="overnight-auto-notice">含人工事后补跑：候选采集晚于原决策窗口，仅供复盘，不是当时已生成的预测。</p>}
-    {problem?.windowDiagnostic && <p className="overnight-auto-notice">扫描{problem.windowDiagnostic.scanStatus === 'NOT_STARTED' ? '未启动' : '未按时完成'} · 上次心跳 {formatTime(problem.windowDiagnostic.previousTickAt)} · 发现缺口 {formatTime(problem.windowDiagnostic.detectedAt)}。未用事后数据补写预测。</p>}
     {windowJob?.quoteCheck && <p className="overnight-auto-detail-note">决策前复核 · 含扩展池 {Object.keys(windowJob.quoteCheck.verified).length} 只取得复核报价 · {Object.keys(windowJob.quoteCheck.excluded).length} 只未通过或报价过期
       {Object.entries(windowJob.quoteCheck.excluded).map(([code, reason]) => <span key={code}>　{code} {reason}</span>)}</p>}
     {windowJob?.shadowError && <p className="overnight-auto-notice">V2 本次计算失败，原预测已独立保留。</p>}
@@ -172,7 +201,7 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
       return <button type="button" className="overnight-candidate" key={`${job.key}-${result.instrumentCode}`}
         onClick={() => setSelected(`${job.key}-${result.instrumentCode}`)}>
         <span className="overnight-candidate-name"><b>{candidate?.instrumentName ?? job.instrumentName ?? result.instrumentCode}</b><small>{result.instrumentCode} · {job.cutoff}{job.key.includes('|RECOVERY|') ? ' · 事后补跑' : ''}</small></span>
-        <span><small>次日收盘判断</small><strong>{probability == null ? '证据不足' : probability >= .55 ? '偏涨' : probability <= .45 ? '偏跌' : '不明确'}</strong><small>{prior ? '尚未发现模型优势' : direction?.validated ? '已通过前瞻验证' : probability == null ? states[result.status] ?? '等待有效预测' : '预测仍在验证'}</small></span>
+        <span><small>次日收盘判断</small><strong data-change={probability == null ? 0 : probability >= .55 ? 1 : probability <= .45 ? -1 : 0}>{probability == null ? '证据不足' : probability >= .55 ? '偏涨' : probability <= .45 ? '偏跌' : '不明确'}</strong><small>{prior ? '尚未发现模型优势' : direction?.validated ? '已通过前瞻验证' : probability == null ? states[result.status] ?? '等待有效预测' : '预测仍在验证'}</small></span>
         <span><small>上涨概率</small><strong>{probability == null ? '—' : `${(probability * 100).toFixed(1)}%`}</strong><small>{currentTarget ? `相对 ${job.cutoff} 参考价` : direction ? '旧版口径 · 查看详情' : '等待涨跌预测'}</small></span>
         <span className="overnight-candidate-state"><b>查看依据 ↗</b>
           {mode === 'AFTER_CLOSE_HOLDING' && calibration && <small>V2 校准研究 {(calibration.calibrated * 100).toFixed(1)}% · {job.shadowStudy?.direction?.days} 个训练日</small>}
@@ -185,7 +214,11 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
         {expanded ? '收起更多候选' : `查看其余 ${results.length - displayLimit} 只`}
       </button></div>}
       </>}
+    <OvernightMatrix key={mode} mode={mode} records={records} names={names} onOpen={setArchive} />
     </>}
+    {archive && <OvernightSheet title={`${archive.instrumentCode} · ${archive.signalDate} · ${archive.cutoff}`} onClose={() => setArchive(undefined)}>
+      {renderReport(archive)}
+    </OvernightSheet>}
     {selectedResult && <OvernightSheet title={`${selectedResult.job.candidates?.find(item => item.instrumentCode === selectedResult.result.instrumentCode)?.instrumentName ?? selectedResult.job.sourceStudy?.extra.find(item => item.instrumentCode === selectedResult.result.instrumentCode)?.instrumentName ?? selectedResult.job.instrumentName ?? selectedResult.result.instrumentCode} · ${selectedResult.job.cutoff}`} onClose={() => setSelected(undefined)}>
       <p>数据窗口 {selectedResult.job.signalDate} {selectedResult.job.cutoff} · 入选观察不等于看涨。</p>
       {selectedResult.job.quantFactors && mode === 'AFTER_CLOSE_HOLDING' && <HoldingFactorContext context={selectedResult.job.quantFactors}
@@ -210,6 +243,7 @@ export function OvernightAutomationPanel({ mode, records, renderReport, view = '
         <p>心跳代表任务服务状态，不代表行情新鲜度。页面每 30 秒自动更新。</p>
         {state?.heartbeat?.error && <p role="alert">{state.heartbeat.error}</p>}
         <div className="overnight-run-list">{latest.map(job => <article key={job.key}><header><b>{job.cutoff} · {job.phase === 'DISCOVER' ? '市场扫描' : job.instrumentName ?? '自动研判'}</b><span>{states[job.status] ?? job.status}</span></header>
+          {job.windowDiagnostic && <p>扫描{job.windowDiagnostic.scanStatus === 'NOT_STARTED' ? '未启动' : '未按时完成'} · 上次心跳 {formatTime(job.windowDiagnostic.previousTickAt)} · 发现缺口 {formatTime(job.windowDiagnostic.detectedAt)}。未用事后数据补写预测。</p>}
           <p>{job.reason ?? '暂无补充信息'}</p>{job.scope && <small>{job.scope} · 读取 {job.observedCount} 只 / 时间有效 {job.freshCount} 只</small>}</article>)}</div>
         {!latest.length && <p>当前场景暂无运行记录。</p>}
       </>}

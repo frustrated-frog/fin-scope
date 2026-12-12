@@ -13,7 +13,7 @@ export function OvernightWeeklyPerformance({ audit, mode }: { audit?: WeeklyDire
   const groups = audit.groups.filter(row => row.mode === mode);
   const missed = audit.windows.filter(row => !['COMPLETED', 'EMPTY'].includes(row.status));
   return <section className="overnight-weekly" aria-label="本周看涨识别">
-    <header><div><span>本周 · {audit.periodStart.slice(5)} — {audit.periodEnd.slice(5)}</span><h4>找到了多少真正上涨的股票</h4></div>
+    <header><div><span>本周 · {audit.periodStart.slice(5)} — {audit.periodEnd.slice(5)}</span><h4>本周看涨命中率与上涨识别率</h4></div>
       <p>已留档 <b>{archive?.recordCount ?? 0}</b> 条 · 待次日结果 <b>{archive?.pendingCount ?? 0}</b> 条</p></header>
     {mode === 'TAIL_ENTRY' && missed.length > 0 && <details className="overnight-weekly-gaps">
       <summary>{missed.length} / {audit.windows.length} 个已结束尾盘窗口未完整完成</summary>

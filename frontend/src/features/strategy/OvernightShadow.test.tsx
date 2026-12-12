@@ -26,6 +26,9 @@ test('separates replay, frozen observations, holding errors and independent budg
   expect(screen.getByText('-10.00%')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '10 万元' }));
   expect(screen.queryByText('-10.00%')).toBeNull();
+  expect(screen.getByText('所选本金暂无账户记录。')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '1 万元' }));
+  expect(screen.getByText('-10.00%')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '前 5 名' }));
   expect(screen.queryByText('8 / 10')).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: '前向冻结' }));

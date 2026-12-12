@@ -42,7 +42,7 @@ export interface OvernightReport {
   referencePrice?: number; costBps: number; costBasis?: number; quantity?: number;
   evidenceKind: 'FORWARD' | 'RETROSPECTIVE'; inputFingerprint: string; modelVersion: string;
   targets: OvernightTarget[]; warnings: string[];
-  jointResearch?: { dailyInputs?: DailyInputs; protocol?: string; status: string; reason: string; symbolCount?: number; trainedAt?: string };
+  jointResearch?: { cohort?: string; dailyInputs?: DailyInputs; protocol?: string; status: string; reason: string; symbolCount?: number; trainedAt?: string };
   closeDirection?: OvernightCloseDirection;
   outcome?: { status: string; warnings?: string[]; closeDirection?: OvernightDirectionOutcome;
     targets: Array<{ target: string; actualNetReturn: number; brierScore?: number }> };

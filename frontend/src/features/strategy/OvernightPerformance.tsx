@@ -12,7 +12,7 @@ export function OvernightPerformance({ state, mode }: { state?: OvernightJointSt
   const weeklyReady = state?.weeklyDirectionAudit?.protocol === 'overnight-weekly-diagnostics-v1'
     && state.weeklyDirectionAudit.target === 'NEXT_SESSION_CLOSE_VS_DECISION_PRICE';
   return <div className="overnight-performance">
-    <header className="overnight-view-heading"><span>前瞻验证 / 涨跌方向</span><h4>预测是否经得起次日检验</h4><p>只统计当时冻结、次日到期的真实对照。不同决策时点分别看，不合并成一个漂亮的准确率。</p></header>
+    <header className="overnight-view-heading"><h4>次日收盘方向</h4><p>按决策时点分别统计已冻结、已到期的真实前瞻记录。</p></header>
     <OvernightWeeklyPerformance audit={state?.weeklyDirectionAudit} mode={mode} />
     <details open={!weeklyReady}><summary>累计方向验证</summary>
     <section aria-label="次日涨跌表现">

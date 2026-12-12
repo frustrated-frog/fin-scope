@@ -67,7 +67,7 @@ test('exposes missed windows and unknown calendars without claiming successful p
   render(<OvernightAutomationPanel mode="TAIL_ENTRY" records={[]} renderReport={() => null} />);
   expect(await screen.findByText(/交易日历未覆盖下一窗口/)).toBeVisible();
   expect(screen.getByText('错过窗口')).toBeVisible();
-  expect(screen.getByText('14:30 错过窗口：决策前没有有效候选快照')).toBeVisible();
+  expect(screen.getByText('14:30 · 决策前没有有效候选快照')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '运行状态 ↗' }));
   expect(screen.getAllByText('错过窗口').length).toBeGreaterThan(0);
   expect(screen.getByText('决策前没有有效候选快照')).toBeVisible();
@@ -253,4 +253,11 @@ test('supplements only missing pool fields from the same day and explains unavai
   expect(table.rows[2]).toHaveTextContent('日线日期与窗口不符');
   expect(table.rows[3]).toHaveTextContent('完整日线不足');
   expect(screen.getByText(/三项因子齐全 1 \/ 3 只，参与加权 0 只/)).toBeVisible();
+});
+
+test('does not display a completed trading window on a non-trading day', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse({ ...state, tradingDay: false, holdingStatus: 'WINDOW_CLOSED' })));
+  render(<OvernightAutomationPanel mode="AFTER_CLOSE_HOLDING" records={[]} renderReport={() => null} />);
+  expect(await screen.findByText('非交易日')).toBeVisible();
+  expect(screen.queryByText(/今日盘后窗口已结束/)).not.toBeInTheDocument();
 });

@@ -40,3 +40,17 @@ test('preserves missing direction in legacy reports without substituting trading
   expect(screen.queryByText('-2.0%')).not.toBeInTheDocument();
   expect(screen.queryByText('方向命中')).not.toBeInTheDocument();
 });
+
+test('combines cutoff and partial security code and recovers from empty search results', async () => {
+  const user = userEvent.setup();
+  render(<OvernightReview records={[record, { ...record, id: 'c', cutoff: '14:45', instrumentCode: '600001.SH' }]}
+    mode="TAIL_ENTRY" busy={false} onSettle={vi.fn()} onSelect={vi.fn()} />);
+  await user.selectOptions(screen.getByLabelText('判断窗口'), '14:45');
+  await user.type(screen.getByLabelText('证券代码'), '1.sh');
+  expect(screen.getByText('600001.SH')).toBeVisible();
+  expect(screen.queryByText('000001.SZ')).not.toBeInTheDocument();
+  await user.type(screen.getByLabelText('证券代码'), 'z');
+  await user.click(screen.getByRole('button', { name: '清空筛选' }));
+  expect(screen.getByText('000001.SZ')).toBeVisible();
+  expect(screen.getByText('600001.SH')).toBeVisible();
+});

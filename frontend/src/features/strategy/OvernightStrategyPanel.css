@@ -1,31 +1,7 @@
-.overnight-workbench {
-  --overnight-blue: #388fa4;
-  --overnight-amber: #bb8749;
-  color: var(--ink); display: grid; gap: 24px; padding: 8px 0 24px;
-}
-.overnight-title { display: flex; align-items: end; justify-content: space-between; gap: 24px; }
-.overnight-title h3 { font-family: ui-rounded, "PingFang SC", system-ui, sans-serif; font-size: clamp(23px, 2.6vw, 34px); font-weight: 650; letter-spacing: -.035em; margin: 6px 0 10px; }
-.overnight-title p, .overnight-workbench small, .overnight-workbench p, .overnight-title > small { color: var(--muted); }
-.overnight-title > small { max-width: 160px; }
-.overnight-title span { color: var(--overnight-blue); font-weight: 650; font-size: 13px; }
-.overnight-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.overnight-workbench button { cursor: pointer; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); padding: 10px 14px; }
+.overnight-workbench { color: var(--ink); }
+.overnight-workbench small, .overnight-workbench p { color: var(--muted); }
+.overnight-workbench button { cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .overnight-workbench button:disabled { opacity: .55; cursor: not-allowed; }
-.overnight-mode button { text-align: left; padding: 18px 22px; border-left: 4px solid transparent; background: transparent; }
-.overnight-mode button[aria-pressed=true] { border-left-color: var(--overnight-blue); background: color-mix(in srgb, var(--overnight-blue) 9%, transparent); }
-.overnight-mode button:nth-child(2)[aria-pressed=true] { border-left-color: var(--overnight-amber); background: color-mix(in srgb, var(--overnight-amber) 9%, transparent); }
-.overnight-mode b, .overnight-mode span { display: block; }
-.overnight-mode b { font-size: 17px; margin-bottom: 4px; }
-.overnight-mode span { color: var(--muted); font-size: 13px; }
-.overnight-clock { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); margin: 4px 0; padding: 0; }
-.overnight-clock li { position: relative; padding: 0 20px 18px; border-bottom: 2px solid var(--line); display: grid; gap: 3px; }
-.overnight-clock li::after { content: ''; position: absolute; bottom: -5px; left: 20px; width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); }
-.overnight-clock li[data-active=true] { border-bottom-color: var(--overnight-blue); }
-.overnight-clock li[data-active=true]::after { background: var(--overnight-blue); }
-.overnight-clock li:nth-child(2)[data-active=true] { border-bottom-color: var(--overnight-amber); }
-.overnight-clock time { font: 500 28px ui-monospace, "SFMono-Regular", monospace; font-variant-numeric: tabular-nums; letter-spacing: -.04em; }
-.overnight-clock b { font-size: 14px; }
-.overnight-clock span { font-size: 12px; color: var(--muted); }
 .overnight-layout { display: grid; grid-template-columns: minmax(250px, 300px) minmax(0, 1fr); gap: 20px; align-items: start; }
 .overnight-input, .overnight-result, .overnight-history { border: 1px solid var(--line); border-radius: 14px; padding: 22px; background: var(--surface); min-width: 0; }
 .overnight-input { display: grid; gap: 15px; }
@@ -80,15 +56,7 @@
   .overnight-input h4, .overnight-input > small, .overnight-input > p { grid-column: 1 / -1; }
 }
 @media (max-width: 620px) {
-  .overnight-title, .overnight-history > header { display: block; }
-  .overnight-title > small { display: block; max-width: none; }
-  .overnight-mode { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .overnight-mode button { padding: 14px; }
-  .overnight-mode b { font-size: 15px; margin: 0; }
-  .overnight-mode span { display: none; }
-  .overnight-clock li { padding-left: 8px; padding-right: 8px; }
-  .overnight-clock time { font-size: 23px; }
-  .overnight-clock li::after { left: 8px; }
+  .overnight-history > header { display: block; }
   .overnight-input, .overnight-result, .overnight-history { padding: 16px; }
   .overnight-input, .overnight-targets, .overnight-evidence { grid-template-columns: 1fr; }
 }

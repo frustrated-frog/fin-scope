@@ -56,6 +56,8 @@ export function ShadowPerformance({ data, mode }: { data: OvernightQuantEvaluati
   const window = tail ? cutoff : '15:00';
   const d = selected.directions.find(row => row.cutoff === window);
   const groups = selected.groups.filter(g => g.k === k && g.cutoff === window);
+  const maxSpread = Math.max(.0001, ...groups.map(g =>
+    g.shadow != null && g.original != null ? Math.abs(g.shadow - g.original) : 0));
   const order = ['base', 'selected', 'riskBase', 'risk'];
   const accounts = selected.accounts.filter(a => a.cutoff === window && a.capital === capital)
     .sort((a, b) => order.indexOf(a.method) - order.indexOf(b.method));
@@ -68,9 +70,14 @@ export function ShadowPerformance({ data, mode }: { data: OvernightQuantEvaluati
       {tail && ['14:30', '14:45'].map(t => <button type="button" key={t} aria-pressed={cutoff === t} onClick={() => setCutoff(t)}>{t}</button>)}
       <span>{selected.origin === 'REPLAY' ? '按当时可得数据重新计算，风险对照为看过样本后追加的实验。' : '仅统计按时冻结的 V2 结果。'}</span>
     </div>
-    {d ? <><table><thead><tr><th>次日收盘方向 · {window}</th><th>实际上涨率</th><th>原命中率</th><th>校准命中率</th><th>原 Brier</th><th>校准 Brier</th></tr></thead>
-      <tbody><tr><th>{d.days} 日 / {d.count} 条</th><td>{probability(d.actualUp)}</td><td>{probability(d.originalHit)}</td>
-        <td>{probability(d.shadowHit)}</td><td>{d.original.toFixed(4)}</td><td>{d.shadow.toFixed(4)}</td></tr></tbody></table>
+    {d ? <><div className="on-quality" aria-label="次日收盘方向">
+      <div><small>次日收盘方向 · {window}</small><b>{d.days} 日 / {d.count} 条</b></div>
+      <div><small>实际上涨率</small><b>{probability(d.actualUp)}</b></div>
+      <div><small>方向命中率 · 原值 → 校准</small>
+        <b>{probability(d.originalHit)} <i>→</i> <em>{probability(d.shadowHit)}</em></b></div>
+      <div><small>Brier 误差 · 原值 → 校准</small>
+        <b>{d.original.toFixed(4)} <i>→</i> <em>{d.shadow.toFixed(4)}</em></b></div>
+    </div>
       <p>每个交易日等权，按 50% 划分涨与不涨。Brier 衡量概率误差，越低越好。</p></> : <p>该时点暂无已结算的方向配对。</p>}
     {tail && <><div className="overnight-window-filter" role="group" aria-label="排名范围">
       {[1, 3, 5].map(n => <button type="button" key={n} aria-pressed={k === n} onClick={() => setK(n)}>前 {n} 名</button>)}
@@ -80,16 +87,18 @@ export function ShadowPerformance({ data, mode }: { data: OvernightQuantEvaluati
           const delta = g.shadow != null && g.original != null ? (g.shadow - g.original) * 100 : null;
           return <tr key={g.target + g.method}><th>{horizonLabels[g.target]} · {methods[g.method]}</th><td>{g.paired} / {g.windows}</td>
             <td data-change={Math.sign(g.original ?? 0)}>{percent(g.original)}</td><td data-change={Math.sign(g.shadow ?? 0)}>{percent(g.shadow)}</td>
-            <td data-change={Math.sign(delta ?? 0)}>{delta == null ? '待结算' : `${delta > 0 ? '+' : ''}${delta.toFixed(2)}`}</td>
+            <td data-change={Math.sign(delta ?? 0)} className="on-delta">
+              {delta != null && <span aria-hidden="true"><i style={{ width: Math.abs(delta) / maxSpread / 2 + '%' }} /></span>}
+              {delta == null ? '待结算' : `${delta > 0 ? '+' : ''}${delta.toFixed(2)}`}</td>
             <td>{g.paired ? `${probability(g.originalWinRate)} → ${probability(g.winRate)}` : '待结算'}</td></tr>;
         })}</tbody></table> : <p>暂无符合该排名范围的窗口。</p>}
       <p>原榜按共同候选的分时预计收益排序。上表用决策后 5 分钟的开盘价代理入场，按档案费率扣费。</p>
-      {k === 3 && accounts.length > 0 && <><div className="overnight-window-filter" role="group" aria-label="模拟本金">
+      {k === 3 && selected.accounts.some(a => a.cutoff === window) && <><div className="overnight-window-filter" role="group" aria-label="模拟本金">
         <b>前三整手模拟 · 次日 10:00 退出</b>{[10000, 100000].map(v => <button type="button" key={v} aria-pressed={capital === v} onClick={() => setCapital(v)}>{v / 10000} 万元</button>)}
-        <span>估值截至 {accounts[0].end} · 含滑点、佣金和印花税</span></div>
-        <table><thead><tr><th>独立账户</th><th>窗口数</th><th>累计收益</th><th>最大回撤</th><th>费用 / 元</th><th>成交 / 未成交</th><th>余仓 / 告警</th></tr></thead>
+        {accounts.length > 0 && <span>估值截至 {accounts[0].end} · 含滑点、佣金和印花税</span>}</div>
+        {accounts.length > 0 ? <table><thead><tr><th>独立账户</th><th>窗口数</th><th>累计收益</th><th>最大回撤</th><th>费用 / 元</th><th>成交 / 未成交</th><th>余仓 / 告警</th></tr></thead>
           <tbody>{accounts.map(a => <tr key={a.method}><th>{methods[a.method]}</th><td>{a.windows}</td><td data-change={Math.sign(a.return)}>{percent(a.return)}</td>
-            <td>{percent(a.drawdown)}</td><td>{a.fees.toFixed(2)}</td><td>{a.fills} / {a.unfilled}</td><td>{a.remaining} / {a.warnings}</td></tr>)}</tbody></table>
+            <td>{percent(a.drawdown)}</td><td>{a.fees.toFixed(2)}</td><td>{a.fills} / {a.unfilled}</td><td>{a.remaining} / {a.warnings}</td></tr>)}</tbody></table> : <p>所选本金暂无账户记录。</p>}
         <p>每只分配可用资金的三分之一，受整手和五分钟成交量限制。未卖出则跨日持有，除权、权益未知或沿用估值会记录告警。</p></>}
     </>}
   </section>;
