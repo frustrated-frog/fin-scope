@@ -169,3 +169,26 @@ def test_pending_data_or_unsettled_trades_cannot_drive_an_automatic_revision(tmp
         assert daily_python.revision_candidate(db, cutoff.replace(hour=14)) is None
         db.execute("UPDATE paper_job SET request=json_set(request,'$.revisionTrigger',json_object('kind','HISTORY'))")
         assert daily_python.revision_candidate(db, cutoff) is None
+
+
+def test_parent_feedback_keeps_first_fill_cost_and_pre_window_valuation(tmp_path):
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    fixture(lab)
+    end = datetime.fromisoformat(CUTOFF)
+    with lab.db() as db:
+        db.execute("DELETE FROM paper_point WHERE id=1")
+        at = "2026-12-09T09:35:00+08:00"
+        buy = dict(code="600001", side="BUY", quantityRequested=200, quantity=100, fee=5., price=10.,
+                   action="成交", fillStatus="PARTIAL", internal="not a feedback field")
+        db.execute("INSERT INTO paper_point VALUES(1,?,?)", (at, json.dumps(dict(at=at, equity=199995, events=[buy]))))
+        db.execute("INSERT INTO paper_point VALUES(1,?,?)", (CUTOFF, json.dumps(dict(
+            at=CUTOFF, equity=199995, events=[dict(code="600001", action="未成交", reason="行情缺失")]))))
+        [row] = daily_python.feedback(db, end, version_id=1)
+        assert row["netChange"] == -0.000025
+        assert row["recentOrders"][0]["fillStatus"] == "PARTIAL" and "internal" not in row["recentOrders"][0]
+        assert row["recentOrders"][1]["reason"] == "行情缺失"
+        before = "2026-11-30T15:00:00+08:00"
+        db.execute("INSERT INTO paper_point VALUES(1,?,?)", (before, json.dumps(dict(at=before, equity=199990))))
+        [row] = daily_python.feedback(db, end, version_id=1)
+        assert row["priorAt"] == before and row["netChange"] == .000025
+        assert all("recentOrders" not in entry for entry in daily_python.feedback(db, end))

@@ -184,14 +184,25 @@ def feedback(db, cutoff, *, limit=10, version_id=None):
         rejected_moves = [
             e for row in rows for e in row.get("missedEntryOutcomes", []) if e.get("nextCloseMove") is not None
         ]
+        # The first point can already contain fills. Measure from the preceding mark or initial cash.
+        prior = db.execute("""SELECT at,json_extract(point,'$.equity') FROM paper_point
+                              WHERE id=? AND at<=? ORDER BY at DESC LIMIT 1""", (version, since)).fetchone()
+        opening = prior[1] if prior else capital
         result.append(dict(
             version=version, name=name, first=rows[0]["at"], through=rows[-1]["at"], capital=capital,
-            netChange=round((rows[-1]["equity"] - rows[0]["equity"]) / capital, 6),
+            priorAt=prior[0] if prior else None, opening=opening,
+            netChange=round((rows[-1]["equity"] - opening) / capital, 6),
             fills=len(fills), fees=round(sum(e.get("fee", 0) for e in fills), 2),
             unfilled=blocked.most_common(6),
             rejectedNextCloseMoves=rejected_moves[-6:],
             observedWithoutPosition=[{k: x[k] for k in ("code", "formed", "due", "gross")} for x in missed[:5]],
         ))
+        if version_id is not None:
+            terms = ("code", "side", "action", "quantityRequested", "quantity", "price", "fee", "fillStatus", "reason")
+            result[-1]["recentOrders"] = [
+                dict(at=row["at"], **{key: event[key] for key in terms if key in event})
+                for row in rows for event in row.get("events", []) if event["action"] in ("成交", "未成交")
+            ][-8:]
     return result
 
 
