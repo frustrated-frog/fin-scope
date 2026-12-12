@@ -23,9 +23,12 @@ const states: Record<string, string> = {
 const formatTime = (value?: string) => value ? value.slice(0, 16).replace('T', ' ') : '待确认';
 
 const automationUrl = '/api/quant/overnight/automation';
+type PerformanceState = Pick<OvernightAutomationState, 'jobs' | 'joint'> & {
+  history?: Pick<NonNullable<OvernightAutomationState['history']>, 'quantFactorComparison'>;
+};
 
-function useAutomationState(url?: string) {
-  const [state, setState] = useState<OvernightAutomationState>();
+function useAutomationState<T extends Pick<OvernightAutomationState, 'jobs'> = OvernightAutomationState>(url?: string) {
+  const [state, setState] = useState<T>();
   const [error, setError] = useState('');
   useEffect(() => {
     if (!url) {
@@ -40,7 +43,7 @@ function useAutomationState(url?: string) {
       }
       pending = true;
       try {
-        const value = await api<OvernightAutomationState>(requestUrl);
+        const value = await api<T>(requestUrl);
         if (!Array.isArray(value.jobs)) {
           throw new Error('请重启 Java 与 Python 服务以加载自动研究接口');
         }
@@ -76,14 +79,16 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
   const [rankingView, setRankingView] = useState<'horizon' | 'direction' | 'factor' | 'shadow'>('horizon');
   const [expanded, setExpanded] = useState(false);
   const { state, error } = useAutomationState(`${automationUrl}?summary=true`);
-  const details = useAutomationState(tool || view === 'performance' ? automationUrl : undefined);
+  const details = useAutomationState(tool ? automationUrl : undefined);
   const detailsNotice = details.error || (!details.state ? '正在读取研究统计…' : '');
+  const performance = useAutomationState<PerformanceState>(view === 'performance' ? `${automationUrl}?performance=true` : undefined);
+  const performanceNotice = performance.error || (!performance.state ? '正在读取研究统计…' : '');
   useEffect(() => {
     setSelected(undefined);
     setArchive(undefined);
     setAnalysis('shadow');
   }, [mode, view]);
-  const comparison = details.state?.history?.quantFactorComparison;
+  const comparison = performance.state?.history?.quantFactorComparison;
   const metric = !comparison?.shadow && analysis === 'shadow' ? 'direction' : analysis;
   const names = new Map(positions.map(p => [p.instrumentCode, p.instrumentName]));
   for (const job of state?.jobs ?? []) {
@@ -143,8 +148,8 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
       <button type="button" onClick={() => setTool('research')}>模型研究 ↗</button></div>
     </div>
     {error && <p role="alert" className="overnight-auto-notice">{error}。连接恢复后自动刷新；下方保留上次读取的记录。</p>}
-    {detailsNotice && view === 'performance' && <p role="status">{detailsNotice}</p>}
-    {view === 'history' ? null : view === 'performance' ? details.state && <>
+    {performanceNotice && view === 'performance' && <p role="status">{performanceNotice}</p>}
+    {view === 'history' ? null : view === 'performance' ? performance.state && <>
       <div className="on-studies" role="group" aria-label="检验项目">
         {comparison?.shadow && <button type="button" aria-pressed={metric === 'shadow'} onClick={() => setAnalysis('shadow')}>V2 预测检验</button>}
         <button type="button" aria-pressed={metric === 'direction'} onClick={() => setAnalysis('direction')}>方向与误差</button>
@@ -157,7 +162,7 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
       {metric === 'pool' && tail && (comparison?.poolAudit ? <OvernightPoolAudit data={comparison.poolAudit} />
         : <p role="alert">候选池统计读取失败，其他检验仍可查看。</p>)}
       {metric === 'factors' && tail && comparison && <OvernightFactorPerformance study={comparison} />}
-      {metric === 'direction' && <OvernightPerformance state={details.state.joint} mode={mode} revision={revision} />}
+      {metric === 'direction' && <OvernightPerformance state={performance.state.joint} mode={mode} revision={revision} />}
     </> : <>
     <div className="on-clock">
       <div className="on-next"><small>{tail ? '下一判断窗口' : '盘后研判窗口'}</small>

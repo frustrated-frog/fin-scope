@@ -128,7 +128,7 @@ class PythonOvernightClientTest {
         var client = new PythonOvernightClient();
         ReflectionTestUtils.setField(client, "http", http);
         ReflectionTestUtils.setField(client, "baseUrl", "http://localhost:8000");
-        var state = client.automationState(false);
+        var state = client.automationState(false, false);
         assertEquals("overnight-joint-v1", state.getJoint().get("protocol"));
         assertEquals(120, state.getJoint().get("poolSize"));
         assertEquals(Map.of("requiredDays", 60, "groups", List.of()), state.getJoint().get("forward"));
@@ -150,7 +150,7 @@ class PythonOvernightClientTest {
         var client = new PythonOvernightClient();
         ReflectionTestUtils.setField(client, "http", http);
         ReflectionTestUtils.setField(client, "baseUrl", "http://localhost:8000");
-        var state = new ObjectMapper().valueToTree(client.automationState(false));
+        var state = new ObjectMapper().valueToTree(client.automationState(false, false));
         var result = state.path("joint").path("selectionForward").path("groups").get(0);
         assertEquals(9, result.path("scheduledCount").asInt());
         assertEquals(5, result.path("pairedCount").asInt());

@@ -31,6 +31,29 @@ test('presents automatically discovered results without requiring a code or acti
   expect(fetcher.mock.calls[0][1]?.method).toBeUndefined();
 });
 
+test('loads performance separately from minute coverage and preserves it if diagnostics time out', async () => {
+  const url = '/api/quant/overnight/automation';
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    if (input === url + '?summary=true') {
+      return apiResponse(state);
+    }
+    if (input === url + '?performance=true') {
+      return apiResponse({ jobs: [], history: { quantFactorComparison: { poolAuditError: 'ValueError' } } });
+    }
+    return new Response('', { status: 504 });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<OvernightAutomationPanel mode="TAIL_ENTRY" records={[]} renderReport={() => null} view="performance" />);
+  await userEvent.click(await screen.findByRole('button', { name: '候选池漏选' }));
+  expect(fetcher.mock.calls.map(([input]) => input)).not.toContain(url);
+  await userEvent.click(screen.getByRole('button', { name: '模型研究 ↗' }));
+  expect(await screen.findByText(/HTTP 504/)).toBeVisible();
+  expect(fetcher.mock.calls.map(([input]) => input)).toContain(url);
+  await userEvent.click(screen.getByRole('button', { name: '关闭详情' }));
+  expect(screen.getByText(/候选池统计读取失败/)).toBeVisible();
+  expect(screen.queryByText(/HTTP 504/)).toBeNull();
+});
+
 test('keeps frozen candidates visible when model diagnostics time out', async () => {
   const fetcher = vi.fn(async (input: RequestInfo | URL) => {
     if (String(input).endsWith('?summary=true')) {

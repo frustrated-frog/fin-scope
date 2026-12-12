@@ -81,9 +81,10 @@ public class PythonOvernightClient {
         return readAudit("capture", OvernightCaptureState.class);
     }
 
-    public OvernightAutomationState automationState(boolean summary) {
+    public OvernightAutomationState automationState(boolean summary, boolean performance) {
         try {
-            URI uri = endpoint(summary ? "automation?summary=true" : "automation");
+            String query = summary ? "?summary=true" : performance ? "?performance=true" : "";
+            URI uri = endpoint("automation" + query);
             FinanceHttpResponse response = http.get("PYTHON_OVERNIGHT", uri, Collections.emptyMap(), RESEARCH_MAX_BYTES, timeoutMs);
             return json.readValue(response.getBody(), OvernightAutomationState.class);
         } catch (ProviderContractException error) {

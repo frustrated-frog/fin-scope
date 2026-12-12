@@ -81,6 +81,39 @@ def test_summary_keeps_latest_windows_per_mode_without_reading_diagnostics(flow,
     assert jobs['2026-09-21|TAIL|14:30']['results'][0]['instrumentCode'] == '605058.SH'
 
 
+def test_performance_skips_archive_diagnostics_and_shares_only_past_comparisons(flow, monkeypatch, tmp_path):
+    auto, now, _, _ = flow
+    auto.factor_directory = tmp_path
+    auto.service.daily_inputs = SimpleNamespace(directories=[tmp_path])
+    calls = []
+
+    def audit(store, directories, through):
+        calls.append(through)
+        return {'through': through.isoformat()}
+
+    def unused(*args, **kwargs):
+        pytest.fail('performance request scanned unrelated diagnostics')
+
+    monkeypatch.setattr('finscope_market_data.overnight.automation.pool_dashboard', audit)
+    with monkeypatch.context() as isolated:
+        isolated.setattr(auto.service.store, 'coverage', unused)
+        isolated.setattr(auto.service.store, 'archive_summary', unused)
+        isolated.setattr(auto.store, 'jobs', unused)
+        result = auto.status(performance=True)
+    assert result['jobs'] == []
+    assert set(result['history']) == {'quantFactorComparison'}
+    full = auto.status()['history']
+    assert 'coverage' in full and 'archive' in full
+    assert result['history']['quantFactorComparison'] == full['quantFactorComparison']
+    assert calls == [now[0]]
+    now[0] -= timedelta(seconds=1)
+    earlier = auto.status(performance=True)['history']['quantFactorComparison']
+    assert earlier['poolAudit']['through'] == now[0].isoformat()
+    now[0] += timedelta(seconds=65)
+    assert auto.status(performance=True)['history']['quantFactorComparison'] != earlier
+    assert len(calls) == 3
+
+
 def test_expanded_pool_does_not_generate_after_window_deadline(flow):
     auto, now, calls, _ = flow
     from finscope_market_data.overnight.models import OvernightRequest
@@ -352,6 +385,10 @@ def test_automation_routes_are_read_only_until_worker_runs(tmp_path):
     initial = client.get('/v1/quant/overnight/automation').json()
     assert initial['enabled'] and initial['jobs'] == []
     assert not initial['ledgerFresh']
+    light = client.get('/v1/quant/overnight/automation?performance=true').json()
+    assert light['history'] == {'quantFactorComparison': initial['history']['quantFactorComparison']}
+    assert light['joint'] == initial['joint']
+    assert 'history' not in client.get('/v1/quant/overnight/automation?summary=true&performance=true').json()
     response = client.post('/v1/quant/overnight/automation/context', json=context().model_dump(mode='json', by_alias=True))
     assert response.status_code == 200
     assert client.get('/v1/quant/overnight/automation').json()['positionCount'] == 1

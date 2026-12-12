@@ -42,6 +42,26 @@ class OvernightResearchControllerTest {
     private final ObjectMapper json = new ObjectMapper();
 
     @Test
+    void forwardsPerformanceOnlyAndKeepsSummaryLightWhenBothFlagsAreSet() throws Exception {
+        when(http.get(anyString(), argThat(uri -> uri != null && "performance=true".equals(uri.getQuery())),
+                anyMap(), anyInt(), anyInt())).thenReturn(response("""
+                {"jobs":[],"history":{"quantFactorComparison":{"poolAudit":{"groups":[
+                    {"risk":{"fusion":{"groups":[{"scope":"UPDATED","paired":2}]}}}
+                ]}}}}
+                """));
+        when(http.get(anyString(), argThat(uri -> uri != null && "summary=true".equals(uri.getQuery())),
+                anyMap(), anyInt(), anyInt())).thenReturn(response("{\"jobs\":[],\"enabled\":true}"));
+        mvc.perform(get("/api/quant/overnight/automation").param("performance", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.history.quantFactorComparison.poolAudit.groups[0].risk.fusion.groups[0].paired").value(2))
+                .andExpect(jsonPath("$.data.history.coverage").doesNotExist());
+        mvc.perform(get("/api/quant/overnight/automation").param("summary", "true").param("performance", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.enabled").value(true))
+                .andExpect(jsonPath("$.data.history").doesNotExist());
+    }
+
+    @Test
     void readsAndSettlesMixedPythonArchivesThroughTheRealClientAndService() throws Exception {
         ArrayNode reports = fixture();
         ObjectNode legacy = ((ObjectNode) reports.get(1)).deepCopy();

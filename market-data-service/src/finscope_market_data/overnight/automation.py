@@ -43,6 +43,7 @@ class OvernightAutomation:
         self.factor_directory = factor_directory
         self._evaluation_lock = Lock()
         self._evaluation = None
+        self._evaluation_through = None
         self._evaluated_at = 0.
 
     def sync_context(self, context: AutomationContext):
@@ -50,7 +51,7 @@ class OvernightAutomation:
         self.store.put('context', value)
         return {'receivedAt': value['receivedAt']}
 
-    def status(self, *, summary=False):
+    def status(self, *, summary=False, performance=False):
         now = self.clock()
         context = self.store.get('context') or AutomationContext().model_dump(mode='json', by_alias=True)
         received = context.get('receivedAt')
@@ -73,7 +74,8 @@ class OvernightAutomation:
             holding_status = 'WINDOW_CLOSED'
         elif now.strftime('%H:%M') >= '15:10':
             holding_status = 'ACTIVE'
-        jobs = self.store.jobs()
+        # The performance panel reads forecasts independently of the live jobs and backfill report.
+        jobs = self.store.jobs() if summary or not performance else []
         if summary:
             # Each mode can have a different latest session, particularly before the close.
             latest_by_mode = {}
@@ -105,29 +107,38 @@ class OvernightAutomation:
                 self._source_view(job, jobs)
         if not summary:
             state['joint'] = self.service.joint.status(now) if getattr(self.service, 'joint', None) is not None else None
-            state['history'] = {'archive': self.service.store.archive_summary(), 'desiredDays': DESIRED_DAYS,
-                                'coverage': self.service.store.coverage(now)[:200],
-                                'jobs': [{k: v for k, v in job.items() if k != 'token'} for job in self.store.jobs(history=True)]}
+            state['history'] = {} if performance else {
+                'archive': self.service.store.archive_summary(), 'desiredDays': DESIRED_DAYS,
+                'coverage': self.service.store.coverage(now)[:200],
+                'jobs': [{k: v for k, v in job.items() if k != 'token'} for job in self.store.jobs(history=True)]}
             if self.factor_directory is not None:
-                with self._evaluation_lock:
-                    if self._evaluation is None or monotonic() - self._evaluated_at >= 60:
-                        self._evaluation = evaluate_windows(self.factor_directory, self.service.store, now)
-                        self._evaluation['sourceHistory'] = source_history(self.service.store, now)
-                        try:
-                            self._evaluation['shadow'] = dashboard(self.service.store, now)
-                        except Exception as error:
-                            logger.exception('Could not summarize overnight shadow research')
-                            self._evaluation['shadowError'] = type(error).__name__
-                        directories = self._package_directories()
-                        if directories:
-                            try:
-                                self._evaluation['poolAudit'] = pool_dashboard(self.service.store, directories, now)
-                            except Exception as error:
-                                logger.exception('Could not review the original overnight candidate pool')
-                                self._evaluation['poolAuditError'] = type(error).__name__
-                        self._evaluated_at = monotonic()
-                    state['history']['quantFactorComparison'] = self._evaluation
+                state['history']['quantFactorComparison'] = self._comparison(now)
         return state
+
+    def _comparison(self, now):
+        with self._evaluation_lock:
+            through = self._evaluation_through
+            if (through is not None and through.date() == now.date() and through <= now < through + timedelta(seconds=60)
+                    and monotonic() - self._evaluated_at < 60):
+                return self._evaluation
+            report = evaluate_windows(self.factor_directory, self.service.store, now)
+            report['sourceHistory'] = source_history(self.service.store, now)
+            try:
+                report['shadow'] = dashboard(self.service.store, now)
+            except Exception as error:
+                logger.exception('Could not summarize overnight shadow research')
+                report['shadowError'] = type(error).__name__
+            directories = self._package_directories()
+            if directories:
+                try:
+                    report['poolAudit'] = pool_dashboard(self.service.store, directories, now)
+                except Exception as error:
+                    logger.exception('Could not review the original overnight candidate pool')
+                    report['poolAuditError'] = type(error).__name__
+            self._evaluation = report
+            self._evaluation_through = now
+            self._evaluated_at = monotonic()
+            return report
 
     @lru_cache(maxsize=128)
     def _archived_daily(self, code, mode, decision):
