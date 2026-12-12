@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import type { VariantStudy } from './VariantComparison';
 import { CrossSectionResearch, ManagedComparisons, type CrossCampaign } from './CrossSectionResearch';
 
 function campaign(): CrossCampaign {
@@ -217,7 +218,7 @@ it('择时对照把市场、规则、次日成交与累计收益定位到同一�
     flow: { candidates: 900, reported: 900, candidateDays: 3 },
     market: [{ day: first, regime: '偏弱' as const, index5: .01, index20: -.03, breadth: .32, covered: 301, universe: 422 },
       { day: second }, { day: last, regime: '分化' as const, index5: .02, index20: .03, breadth: .41 }],
-    rows: [row, { ...row, rule: 'TRAIL', label: '移动止盈', signals: { [first]: [sell] } },
+    rows: [row, { ...row, rule: 'TRAIL', label: '移动止盈', series: [0, .01, .03], signals: { [first]: [sell] } },
       { ...row, rule: 'CONFIRM', label: '相对强度止盈', signals: {
         [first]: [{ kind: 'DEFER' as const, code: sell.code, retreat: .04, stock5: .08 }],
         [last]: [{ ...sell, outcome: 'SAMPLE_END' as const }] } },
@@ -253,4 +254,53 @@ it('择时对照把市场、规则、次日成交与累计收益定位到同一�
   fireEvent.click(panel.getByRole('button', { name: '开发段' }));
   expect(review().getByRole('slider')).toHaveAttribute('aria-valuetext', '2026-09-01');
   expect(review().queryByText('暂缓止盈')).toBeNull();
+});
+
+it('逐日区分反弹和实际放行，分开显示止盈门槛与换仓两侧成交', () => {
+  const batch = campaign();
+  const row = { rule: 'ORIGINAL', label: '原策略', description: '按原版运行', net: .03, maximumDrawdown: .01,
+    meanExposure: .8, changedDays: 0, fills: 1, requested: 1, fees: 5, staleMarks: 0, unresolvedActionDays: 0,
+    series: [0, .02, .03] };
+  const first = '2026-12-09', second = '2026-12-10', last = '2026-12-11';
+  const held = { code: '600001', name: '原持仓', stock5: -.03 };
+  const pair = { ...held, rank: 4, candidateRank: 2, candidate: '600002', candidateName: '新候选', candidate5: .02 };
+  const sample: VariantStudy['phases']['holdout'] = {
+    start: first, end: last, days: 3, benchmark: .015, flow: { candidates: 900, reported: 900 },
+    market: [{ day: first, regime: '偏弱', index1: .015, breadth1: .66, rebound: true },
+      { day: second, regime: '偏弱', rebound: true }, { day: last, regime: '分化' }],
+    rows: [row, { ...row, rule: 'VOL_TRAIL', label: '波动止盈', signals: {
+      [first]: [{ ...held, kind: 'DEFER', retreat: .04, limit: .06, volatility20: .045 }],
+      [last]: [{ ...held, kind: 'EXIT', retreat: .04, limit: .03, volatility20: null, outcome: 'SAMPLE_END' }] } },
+      { ...row, rule: 'REBOUND', label: '弱市反弹入场', signals: {
+        [second]: [{ code: '600002', kind: 'RELEASE', weight: .3, outcome: 'FILLED', executionDay: last, shares: 100 }] } },
+      { ...row, rule: 'ROTATE', label: '强弱换仓', signals: {
+        [first]: [{ ...pair, kind: 'KEEP', hurdle: null }],
+        [second]: [{ ...pair, kind: 'ROTATE', hurdle: .005, executionDay: last, outcome: 'PARTIAL', shares: 100,
+          purchase: { executionDay: last, outcome: 'UNFILLED' } }] } }],
+  };
+  batch.studies[0].variantStudy = { capital: 10000, asOf: last, created: last, phases: { holdout: sample, development: sample } };
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  const panel = within(screen.getByLabelText('单项改进对照'));
+  const review = () => within(panel.getByLabelText('市场与持仓时机'));
+  expect(review().getByText('锁定日波动 4.50%')).toBeVisible();
+  expect(review().getByText('回落线 6.00%')).toBeVisible();
+  fireEvent.click(review().getByRole('button', { name: /下一信号日/ }));
+  expect(review().getByText('缺波动数据 · 回退')).toBeVisible();
+  expect(review().getByText('回落线 3.00%')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: /弱市反弹入场/ }));
+  expect(review().getByText('弱市反弹 2 日')).toBeVisible();
+  expect(review().getByText('1 日额外放行')).toBeVisible();
+  expect(review().getByText('12-11 买入 100 股')).toBeVisible();
+  fireEvent.click(review().getByRole('button', { name: /2026-12-09 · 弱市反弹/ }));
+  expect(review().getByText('66.0%')).toBeVisible();
+  expect(review().getByText(/没有需要额外放行的新仓/)).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: /强弱换仓/ }));
+  expect(review().getByRole('slider')).toHaveAttribute('aria-valuetext', second);
+  expect(review().getByText('2 日比较 · 1 日拟换仓')).toBeVisible();
+  expect(review().getByText('5 日差 +5.00 个百分点')).toBeVisible();
+  expect(review().getByText('成本门槛 0.50%')).toBeVisible();
+  expect(review().getByText('12-11 部分卖出 100 股')).toBeVisible();
+  expect(review().getByText('12-11 买入未成交')).toBeVisible();
+  fireEvent.click(review().getByRole('button', { name: /上一信号日/ }));
+  expect(review().getByText('保留 · 整手预算不足')).toBeVisible();
 });

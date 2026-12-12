@@ -156,7 +156,7 @@
 .vc-panel [data-group="环境"] button span {
   color: var(--st-warn);
 }
-.vc-panel [data-group="组合"] button span {
+.vc-panel :is([data-group="组合"], [data-group="换仓"]) button span {
   color: var(--st-cyan);
 }
 .vc-timing {
@@ -214,6 +214,9 @@
 .vc-context [data-regime="偏强"] {
   --mark: var(--st-up);
 }
+.vc-context [data-regime="弱市反弹"] {
+  --mark: var(--st-cyan);
+}
 .vc-context [data-regime="分化"] {
   --mark: var(--st-warn);
 }
@@ -245,8 +248,8 @@
   outline-offset: 1px;
 }
 .vc-readings {
-  display: grid;
-  grid-template-columns: repeat(4, auto);
+  display: flex;
+  gap: 6px;
   justify-content: space-between;
   color: var(--st-muted);
   font-size: 11px;
@@ -278,7 +281,7 @@
 }
 .vc-events {
   margin-top: 6px;
-  height: 68px;
+  height: 80px;
   overflow: auto;
 }
 .vc-signal {
@@ -302,4 +305,64 @@
 }
 .vc-signal span:is([data-kind="SKIP"], [data-kind="EXIT"]) {
   color: var(--st-warn);
+}
+
+.vc-signal em, .vc-rotation em {
+  font-style: normal;
+  color: var(--st-cyan);
+}
+.vc-rotation > div {
+  display: grid;
+  grid-template-columns: 32px minmax(72px, 1fr) 56px 68px minmax(120px, 1.2fr);
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+.vc-rotation strong, .vc-rotation b {
+  color: var(--st-ink);
+}
+.vc-rotation b {
+  font-family: var(--st-mono);
+}
+.vc-rotation em {
+  text-align: right;
+}
+.vc-rotation > div:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin-top: 3px;
+  border-top: 1px solid var(--st-line);
+  padding-top: 3px;
+}
+.vc-stop {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 0 100%;
+}
+.vc-stop > i {
+  height: 5px;
+  background: var(--st-panel-3);
+  flex: 1;
+  border-right: 2px solid var(--st-warn);
+}
+.vc-stop i i {
+  display: block;
+  height: 100%;
+  background: var(--st-cyan);
+}
+@container (max-width: 1130px) {
+  .vc-context {
+    padding-inline: 10px;
+  }
+  .vc-bar, .vc-regimes, .vc-context-title {
+    column-gap: 8px;
+  }
+  .dr-desk .vc-bar .dr-phase button {
+    padding-inline: 6px;
+  }
+  .vc-readings b {
+    font-size: 12px;
+  }
 }

@@ -19,11 +19,18 @@ export type VariantStudy = {
 };
 
 const groups: Record<string, string> = {
+  REBOUND: '环境', VOL_TRAIL: '退出', ROTATE: '换仓', FLEX: '组合',
   MARKET: '环境', CONFIRM: '退出', DELAY: '退出', ADAPTIVE: '组合',
   ORIGINAL: '基线', CHASE: '入场', STABLE: '入场', PULLBACK: '入场',
   TRAIL: '退出', FADE: '退出', LOSS: '退出', QUALITY: '选股',
 };
-const timingRules = ['ORIGINAL', 'TRAIL', 'MARKET', 'CONFIRM', 'DELAY', 'ADAPTIVE'];
+const filters = {
+  adjustments: { title: '反弹与换仓', defaultRule: 'VOL_TRAIL',
+    rules: ['ORIGINAL', 'MARKET', 'REBOUND', 'TRAIL', 'VOL_TRAIL', 'ROTATE', 'FLEX'] },
+  timing: { title: '择时与退出', defaultRule: 'CONFIRM',
+    rules: ['ORIGINAL', 'TRAIL', 'MARKET', 'CONFIRM', 'DELAY', 'ADAPTIVE'] },
+};
+type Filter = keyof typeof filters | 'all';
 const signed = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, minimumFractionDigits: 2, signDisplay: 'exceptZero' });
 
 const exact = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4, minimumFractionDigits: 4, signDisplay: 'exceptZero' });
@@ -41,10 +48,12 @@ export function VariantComparison({ study, phase, onPhase, job }: {
 }) {
   const sample = study.phases[phase];
   const { flow, market } = sample;
-  const hasTiming = !!market?.length && sample.rows.some(row => row.rule === 'CONFIRM');
-  const [selected, select] = useState(hasTiming ? 'CONFIRM' : 'ORIGINAL');
-  const [showAll, setShowAll] = useState(false);
-  const rows = hasTiming && !showAll ? sample.rows.filter(row => timingRules.includes(row.rule)) : sample.rows;
+  const available = (['adjustments', 'timing'] as const).filter(key => market?.length &&
+    sample.rows.some(row => row.rule === filters[key].defaultRule));
+  const [selected, select] = useState(available.length ? filters[available[0]].defaultRule : 'ORIGINAL');
+  const [filter, setFilter] = useState<Filter>(available[0] ?? 'all');
+  const group = filter !== 'all' && available.includes(filter) ? filters[filter] : null;
+  const rows = group ? group.rules.flatMap(rule => sample.rows.filter(row => row.rule === rule)) : sample.rows;
   const base = rows.find(row => row.rule === 'ORIGINAL');
   if (!base) {
     return null;
@@ -58,14 +67,14 @@ export function VariantComparison({ study, phase, onPhase, job }: {
         {flow.candidateDays != null && flow.candidateDays < sample.days && ' · 有候选 ' + flow.candidateDays + ' 日'}</span>
       <span>本金 {study.capital.toLocaleString('zh-CN')} 元</span>
       <span>沪深 300 {change(sample.benchmark, '%', signed)}</span>
-      {hasTiming && <div className="dr-phase" role="group" aria-label="改进方向">
-        <button type="button" aria-pressed={!showAll} onClick={() => {
-          if (!timingRules.includes(selected)) {
-            select('CONFIRM');
+      {!!available.length && <div className="dr-phase" role="group" aria-label="改进方向">
+        {available.map(key => <button key={key} type="button" aria-pressed={group === filters[key]} onClick={() => {
+          if (!filters[key].rules.includes(selected)) {
+            select(filters[key].defaultRule);
           }
-          setShowAll(false);
-        }}>择时与退出</button>
-        <button type="button" aria-pressed={showAll} onClick={() => setShowAll(true)}>全部 {sample.rows.length} 组</button>
+          setFilter(key);
+        }}>{filters[key].title}</button>)}
+        <button type="button" aria-pressed={!group} onClick={() => setFilter('all')}>全部 {sample.rows.length} 组</button>
       </div>}
       <div className="dr-phase" role="group" aria-label="改进对照区间">
         {(['development', 'holdout'] as const).map(key => <button key={key} type="button"
@@ -112,7 +121,8 @@ export function VariantComparison({ study, phase, onPhase, job }: {
     </div>
     {!!market?.length && current.series?.length === market.length && (current.rule !== 'QUALITY' || flow.reported > 0) &&
       <TimingReview key={phase + current.rule} market={market} current={current} base={base}
-        trail={rows.find(row => row.rule === 'TRAIL')} benchmark={sample.benchmarkSeries} />}
+        trail={rows.find(row => row.rule === 'TRAIL')} benchmark={sample.benchmarkSeries}
+        weak={rows.find(row => row.rule === 'MARKET')} />}
     <footer>
       <span>历史复算 · 次日开盘价近似 · 整手交易 · 现金分红税前 · 未改动模拟账户</span>
       <span>综合选股 {flow.reported.toLocaleString('zh-CN')} / {flow.candidates.toLocaleString('zh-CN')} 股日 · 新浪资金流事后补取，滞后一交易日</span>
