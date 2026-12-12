@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { horizonLabels, percent } from './OvernightHorizons';
 import { ShadowAccounts } from './OvernightShadowAccounts';
-import type { DistributionGroup, DistributionRow, DistributionStudy, ShadowSummary } from './overnightShadowTypes';
+import type { DistributionGroup, DistributionRow, DistributionStudy, ShadowSummary, TimingRank } from './overnightShadowTypes';
 import type { ExitHorizon, OvernightAutomationJob } from './overnightTypes';
 
 const labels = { direction: '原方向榜', expected: '期望净收益', score: '风险调整' };
@@ -75,7 +75,46 @@ export function HoldingDistribution({ job, code, reportId }: {
   </section>;
 }
 
-function RankComparison({ group, k, select }: { group: DistributionGroup; k: number; select: (n: number) => void }) {
+function TimingComparison({ rank }: { rank: TimingRank }) {
+  return <details className="on-continuation-audit">
+    <summary>14:30 与 14:45 同日对照 · 前 {rank.k} 名 · 配对 {rank.paired} / {rank.windows} 日 · 可拆分 {rank.splitDays} 日</summary>
+    {rank.paired ? <>
+      <p>{rank.start} — {rank.end} · 同一退出时点和费率，六份名单均完整核验。差额按 14:45 减 14:30 计算。</p>
+      <table aria-label="同日两次尾盘排名"><thead><tr><th>日均净收益</th><th>14:30</th><th>14:45</th><th>差额 / 百分点</th>
+        <th>14:45 领先</th><th>去最佳日差额 / 百分点</th><th>日均重合 / 只</th></tr></thead>
+        <tbody>{arms.map(key => {
+          const m = rank[key];
+          if (!m) {
+            return null;
+          }
+          return <tr key={key}><th>{labels[key]}</th>
+            <td data-change={Math.sign(m.early)}>{percent(m.early)}</td><td data-change={Math.sign(m.late)}>{percent(m.late)}</td>
+            <td data-change={Math.sign(m.late - m.early)}>{delta(m.late - m.early)}</td><td>{m.wins} / {rank.paired} 日</td>
+            <td>{m.withoutBest == null ? '样本不足' : delta(m.withoutBest)}</td><td>{m.overlap.toFixed(2)}</td></tr>;
+        })}</tbody></table>
+      {rank.splitDays ? <>
+        <p>以下 {rank.splitDays} 日可按相同名单拆分。将 14:30 名单的入场时间从 14:35 推迟到 14:50，再换成 14:45 名单，退出时间不变。</p>
+        <table aria-label="入场时间与换股差额"><thead><tr><th>固定名单对照</th><th>原名单原时点</th><th>原名单推迟</th>
+          <th>新名单新时点</th><th>推迟 / 百分点</th><th>换股 / 百分点</th><th>分钟重建 / 总条数</th><th>价格修订 / 条</th></tr></thead>
+          <tbody>{arms.map(key => {
+            const m = rank[key]?.split;
+            if (!m) {
+              return null;
+            }
+            return <tr key={key}><th>{labels[key]}</th>
+              {[m.early, m.delayed, m.late].map((n, i) => <td key={i} data-change={Math.sign(n)}>{percent(n)}</td>)}
+              {[m.delayed - m.early, m.late - m.delayed].map((n, i) => <td key={i} data-change={Math.sign(n)}>{delta(n)}</td>)}
+              <td>{m.fromBars} / {rank.splitDays * rank.k}</td><td>{m.revised}</td></tr>;
+          })}</tbody></table>
+        <p>价格以首次结算为准。修订条数表示当前分钟开盘价与首次结算不同。无后一次结算时用本地五分钟线重建，缺价、一字价或退出价不一致的日期不拆分。仅作事后归因，未模拟成交。</p>
+      </> : <p>缺少可核对的推迟入场价，暂不能拆分。</p>}
+    </> : <p>暂无两个时点都能完整核验的交易日。</p>}
+  </details>;
+}
+
+function RankComparison({ group, k, select, timing }: {
+  group: DistributionGroup; k: number; select: (n: number) => void; timing?: TimingRank;
+}) {
   const rank = group.ranks?.find(r => r.k === k);
   const base = rank?.direction;
   return <>
@@ -100,6 +139,7 @@ function RankComparison({ group, k, select }: { group: DistributionGroup; k: num
           </>}</tr>;
       })}</tbody></table> : <p>暂无三份榜单都能完整核验的交易日。</p>}
     <p>原方向榜按次日收盘相对决策价的上涨概率排序。{rule} 各组按决策后 5 分钟开盘价代理入场，逐日等权。</p>
+    {timing && <TimingComparison rank={timing} />}
     {k === 3 && group.target === '10:00' && !!group.accounts?.length &&
       <ShadowAccounts books={group.accounts} labels={labels} />}
   </>;
@@ -132,7 +172,8 @@ export function DistributionPerformance({ study, cutoff }: { study: ShadowSummar
       {group && <span>{group.start} — {group.end} · 核验 {group.days} / {group.windows} 日，{group.samples} / {group.predictions} 条</span>}
     </div>
     {group ? <>
-      {tail && <RankComparison group={group} k={k} select={setK} />}
+      {tail && <RankComparison group={group} k={k} select={setK}
+        timing={study.distribution?.timing?.find(t => t.target === target && t.costBps === group.costBps)?.ranks.find(r => r.k === k)} />}
       {!tail && <p>仅核验当时持仓，相对当日收盘价扣除卖出成本。各证券独立计算，不作买入排名。</p>}
       <Calibration group={group} />
       <details key={study.origin + cutoff} open={!tail} className="on-continuation-audit">

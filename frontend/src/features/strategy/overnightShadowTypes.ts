@@ -145,6 +145,16 @@ export interface DistributionGroup {
   accounts?: Array<ShadowAccount & { method: 'direction' | 'expected' | 'score' }>;
 }
 
+interface TimingArm {
+  early: number; late: number; overlap: number; wins: number; withoutBest: number | null;
+  split?: { early: number; delayed: number; late: number; fromBars: number; revised: number };
+}
+
+export interface TimingRank {
+  k: number; windows: number; paired: number; splitDays: number; start?: string; end?: string;
+  direction?: TimingArm; expected?: TimingArm; score?: TimingArm;
+}
+
 export interface ShadowStudy {
   distribution?: DistributionStudy; distributionError?: string;
   environment?: EnvironmentStudy; environmentError?: string;
@@ -159,7 +169,11 @@ export interface ShadowStudy {
 }
 
 export interface ShadowSummary {
-  distribution?: { version: string; groups: DistributionGroup[] }; distributionError?: string;
+  distribution?: {
+    version: string; groups: DistributionGroup[];
+    timing?: Array<{ costBps: number; target: ExitHorizon; ranks: TimingRank[] }>;
+  };
+  distributionError?: string;
   environmentVersion?: string; environments?: Record<string, EnvironmentSummary>;
   scanPath?: ScanSummary;
   origin: 'FORWARD' | 'REPLAY'; start: string | null; end: string | null; through: string;

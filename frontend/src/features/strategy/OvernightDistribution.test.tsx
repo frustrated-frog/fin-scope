@@ -88,3 +88,23 @@ test('never reveals the realized outcome in a frozen prediction or crosses holdi
   expect(screen.getByText(/超时回看/)).toBeVisible();
   expect(screen.queryByText('-8.90%')).toBeNull();
 });
+
+test('splits only matched days and removes timing evidence for another cost or size', async () => {
+  const method = { early: -.01, late: -.005, wins: 1, overlap: .5, withoutBest: null,
+    split: { early: -.011, delayed: -.013, late: -.004, fromBars: 2, revised: 1 } };
+  const timing = [{ target: group.target, costBps: 20, ranks: [{ k: 3, windows: 3, paired: 2, splitDays: 1,
+    start: group.start, end: group.end, direction: method, expected: method, score: method }] }];
+  const study = { ...replay, distribution: { version: 'v1', groups: replay.distribution!.groups, timing } };
+  render(<ShadowPerformance mode="TAIL_ENTRY" data={{ ...data, shadow: { forward, replay: study } }} />);
+  await click('收益分布');
+  await userEvent.click(screen.getByText(/同日对照.*配对 2 \/ 3 日.*可拆分 1 日/));
+  const split = within(screen.getByRole('table', { name: '入场时间与换股差额' }));
+  expect(split.getAllByText('-0.200')).toHaveLength(3);
+  expect(split.getAllByText('+0.900')).toHaveLength(3);
+  expect(split.getAllByText('2 / 3')).toHaveLength(3);
+  await click('前 6 名');
+  expect(screen.queryByText(/同日对照/)).toBeNull();
+  await click('前 3 名');
+  await click('往返 25 bp');
+  expect(screen.queryByText(/同日对照/)).toBeNull();
+});

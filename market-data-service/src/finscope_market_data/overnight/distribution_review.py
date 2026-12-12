@@ -2,7 +2,7 @@
 from collections import defaultdict
 from statistics import fmean
 
-from finscope_market_data.overnight import return_distribution as model
+from finscope_market_data.overnight import distribution_timing, return_distribution as model
 from finscope_market_data.overnight.engine import TARGETS
 from finscope_market_data.overnight.joint_learning import LOSS_THRESHOLD
 from finscope_market_data.overnight.v2_execution import simulate
@@ -63,7 +63,8 @@ def review(rows, target, fits, holding):
     outcomes, errors, records = {}, [], []
     for key, (r, prior) in matched.items():
         label = accepted[key]['labels'].get(target)
-        records.append({**r, 'actual': label[1] if label else None})
+        records.append({**r, 'actual': label[1] if label else None,
+                        'proxyEntry': accepted[key].get('entryPrices', {}).get(target) if label else None})
         if label:
             outcomes[r['code']] = label[1]
             errors.append({'model': losses(r, label[1]), 'prior': losses(prior, label[1])})
@@ -142,4 +143,5 @@ def summarize(db, daily, through):
                 books.extend(data)
                 info['accounts'] = [{k: v for k, v in b.items() if k not in ('events', 'flags', 'curve')} for b in data]
         groups.append(info)
-    return {'version': model.VERSION, 'groups': groups}, books
+    timing = distribution_timing.compare(db, series, through, ARMS, LIMITS)
+    return {'version': model.VERSION, 'groups': groups, 'timing': timing}, books
