@@ -297,7 +297,7 @@ public class NewsWindowService {
         query.setSource(blank(query.getSource()) ? "ALL" : clean(query.getSource(), 60));
         query.setCategory(blank(query.getCategory()) ? "ALL" : clean(query.getCategory(), 60));
         query.setKind(blank(query.getKind()) ? "ALL" : clean(query.getKind(), 20));
-        if (query.getHours() < 1 || query.getHours() > 36 || query.getPage() < 0 || query.getPage() > 10000
+        if (query.getChannel() == null || query.getHours() < 1 || query.getHours() > 36 || query.getPage() < 0 || query.getPage() > 10000
                 || query.getSize() < 1 || query.getSize() > 100 || query.getAsOfSequence() < 0
                 || !List.of("ALL", "FLASH", "ARTICLE").contains(query.getKind())) {
             throw invalid("筛选范围无效：时间为1至36小时，每页1至100条");

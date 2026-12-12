@@ -1,6 +1,7 @@
 package com.finscope.dao.news;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.finscope.common.enums.news.NewsWindowChannel;
 import com.finscope.domain.news.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
@@ -377,6 +378,80 @@ class NewsReportRepositoryTest {
         jdbc.update("DELETE FROM news_report WHERE id='old'");
         var after = repository.query(query, now.minusHours(1), now).getItems();
         assertEquals(1, after.getLast().getCoverageSources());
+    }
+
+    @Test
+    void keepsMediaArticlesWhileRoutingDisclosuresAndScoringAcrossTheWholeWindow() {
+        var fresh = report("flash", "新快讯");
+        var article = report("article", "央行宣布下调准备金率");
+        article.setKind("ARTICLE");
+        article.setPublishedAt(now.minusHours(2));
+        var disclosure = report("doc", "公司业绩预告");
+        disclosure.setKind("ARTICLE");
+        disclosure.setProviderCode("EASTMONEY_ANNOUNCEMENT");
+        repository.ingest(List.of(fresh, article, disclosure));
+        var query = query();
+        query.setSize(1);
+        query.setChannel(NewsWindowChannel.WIRE);
+        query.setIncludeHighlights(true);
+        var start = now.minusHours(6);
+        var wire = repository.query(query, start, now);
+        assertEquals(2, wire.getTotal());
+        assertEquals(2, repository.count(query, start, now));
+        assertEquals(Map.of("WIRE", 2, "ALL", 3, "ANNOUNCEMENTS", 1), wire.getChannelCounts());
+        assertEquals("flash", wire.getItems().getFirst().getId());
+        var lead = wire.getHighlights().getFirst();
+        assertEquals("article", lead.getId());
+        assertEquals(95, lead.getPriorityBase());
+        assertEquals(4, lead.getAgePenalty());
+        assertEquals(91, lead.getEventPriority());
+        query.setPriorityOrder(true);
+        var ranked = repository.query(query, start, now);
+        assertEquals("article", ranked.getItems().getFirst().getId());
+        assertEquals("flash", ranked.getHighlights().getFirst().getId());
+        query.setChannel(NewsWindowChannel.ANNOUNCEMENTS);
+        assertEquals("doc", repository.query(query, start, now).getItems().getFirst().getId());
+        assertEquals(1, repository.count(query, start, now));
+    }
+
+    @Test
+    void groupsExactLongHeadlinesWithoutMergingNewFiguresConflictsOrProgress() {
+        String headline = "某地公布本年度新建充电设施共计12345座";
+        var first = report("first", headline);
+        first.setPublishedAt(now.minusMinutes(40));
+        var second = report("second", headline);
+        second.setSourceName("东方财富");
+        var different = report("different", headline.replace("12345", "12346"));
+        var progress = report("progress", headline);
+        var conflict = report("conflict", headline);
+        repository.ingest(List.of(first, second, different, progress, conflict));
+        link("progress", "other", "PROGRESS");
+        link("conflict", "another", "CONFLICT");
+        var query = query();
+        query.setIncludeHighlights(true);
+        var start = now.minusHours(4);
+        var page = repository.query(query, start, now);
+        assertEquals(4, page.getTotal());
+        assertEquals(4, repository.count(query, start, now));
+        var group = page.getItems().stream().filter(NewsReport::isSameHeadline).findFirst().orElseThrow();
+        assertEquals(List.of("first", "second"), group.getMembers().stream().map(NewsWindowMember::id).toList());
+        assertEquals("first", group.getId());
+        assertEquals(0, group.getCoverageBonus());
+        query.setGroupEvents(false);
+        var raw = repository.query(query, start, now);
+        assertEquals(5, raw.getItems().size());
+        assertTrue(raw.getItems().stream().allMatch(item -> item.getMergedReportCount() == 1));
+        assertEquals(4, raw.getHighlights().size());
+        query.setGroupEvents(true);
+        query.setSource("东方财富");
+        assertEquals(1, repository.query(query, start, now).getTotal());
+        query.setSource("ALL");
+        var older = report("older", headline);
+        older.setPublishedAt(now.minusHours(3));
+        repository.ingest(List.of(older));
+        assertEquals(4, repository.query(query, start, now).getTotal());
+        query.setAsOfSequence(repository.latestSequence());
+        assertEquals(6, repository.query(query, start, now).getTotal());
     }
 
     private void link(String id, String event, String relation) {

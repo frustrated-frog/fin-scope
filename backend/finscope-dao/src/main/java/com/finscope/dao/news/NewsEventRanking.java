@@ -96,7 +96,7 @@ final class NewsEventRanking {
     }
 
     /** 对越过翻页水位的事件按可见成员重算；普通读取直接用持久投影。 */
-    static String page(String candidates, boolean priorityOrder) {
+    static String scores(String candidates) {
         return "WITH candidates AS (" + candidates + "), cutoff(seq,at) AS (VALUES(?,?)), "
                 + """
                   clipped AS (SELECT DISTINCT e.event_key FROM candidates c JOIN news_event_rank e ON e.event_key=c.event_key
@@ -119,10 +119,7 @@ final class NewsEventRanking {
                       + coalesce(second_delay_seconds<=60*?,0)*? + evidence*?) coverage_bonus
                     FROM metrics
                   )
-                  SELECT scored.*,max(0,min(100,base_score+coverage_bonus)
-                    - min(60,cast(max(0,julianday(cutoff.at)-julianday(meaningful_at))*12 AS integer))) event_priority
-                  FROM scored CROSS JOIN cutoff ORDER BY
-                  """ + (priorityOrder ? "event_priority DESC,meaningful_at DESC," : "")
-                + "COALESCE(published_at,first_seen_at) DESC,arrival_sequence DESC LIMIT ? OFFSET ?";
+                  SELECT * FROM scored
+                  """;
     }
 }

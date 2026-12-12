@@ -7,6 +7,8 @@ import java.util.Map;
 @Data
 public class NewsWindowPage {
     private List<NewsReport> items;
+    private List<NewsReport> highlights;
+    private Map<String, Integer> channelCounts;
     private long total;
     private long asOfSequence;
     private String asOfTime;

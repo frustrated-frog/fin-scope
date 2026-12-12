@@ -1,5 +1,7 @@
 package com.finscope.dao.news;
 
+import com.finscope.common.enums.news.NewsAiRelation;
+import com.finscope.common.enums.news.NewsWindowChannel;
 import com.finscope.domain.news.*;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -16,6 +18,8 @@ public class NewsReportRepository {
     private static final String FROM = " FROM news_report n LEFT JOIN news_report_read r ON r.report_id=n.id "
             + "LEFT JOIN news_ai_report a ON a.report_id=n.id AND a.content_version=n.content_version ";
     private static final String GROUP_KEY = "CASE WHEN a.event_key IS NULL THEN 'report:'||n.id ELSE 'event:'||a.event_key END";
+    private static final String CANDIDATE = "SELECT n.id,n.title,n.source_name,n.provider_code,n.category_code,"
+            + "n.published_at,n.first_seen_at,n.arrival_sequence,n.content_version,n.content_importance,a.event_key,a.relation" + FROM;
     private static final String SELECT = "SELECT n.*,COALESCE(r.read_version,0) read_version,a.event_key,1 merged_report_count" + FROM;
     @Resource
     private JdbcTemplate jdbc;
@@ -156,8 +160,11 @@ public class NewsReportRepository {
     public long count(NewsWindowQuery query, LocalDateTime since, LocalDateTime until) {
         List<Object> args = new ArrayList<>();
         String where = where(query, since, until, args);
-        String expression = query.isGroupEvents() ? "COUNT(DISTINCT " + GROUP_KEY + ")" : "COUNT(*)";
-        return jdbc.queryForObject("SELECT " + expression + FROM + where, Long.class, args.toArray());
+        if (!query.isGroupEvents()) {
+            return jdbc.queryForObject("SELECT count(*)" + FROM + where, Long.class, args.toArray());
+        }
+        var items = jdbc.query(CANDIDATE + where, candidateRow(false), args.toArray());
+        return NewsWindowSelection.groups(items, true).size();
     }
 
     /** Filter before grouping and page over event representatives without returning full articles. */
@@ -185,42 +192,99 @@ public class NewsReportRepository {
         return NewsSearchPage.builder().items(items).total(total).build();
     }
 
+    @Transactional(readOnly = true)
     public NewsWindowPage query(NewsWindowQuery query, LocalDateTime since, LocalDateTime until) {
-        List<Object> args = new ArrayList<>();
-        String where = where(query, since, until, args);
+        var candidates = candidates(query, since, until);
+        var channel = candidates.stream().filter(item -> NewsWindowSelection.accepts(item, query.getChannel())).toList();
+        var visible = channel.stream().filter(item -> matchesCategory(query, item)).toList();
+        var groups = NewsWindowSelection.groups(visible, query.isGroupEvents());
+        var main = NewsWindowSelection.select(groups, query, until, false);
+        List<NewsWindowGroup> side = List.of();
+        if (query.isIncludeHighlights()) {
+            var events = query.isGroupEvents() ? groups : NewsWindowSelection.groups(visible, true);
+            side = NewsWindowSelection.select(events, query, until, true);
+        }
         NewsWindowPage page = new NewsWindowPage();
-        page.setTotal(count(query, since, until));
-        String candidates = query.isGroupEvents() ? ranked(where) + "SELECT * FROM ranked WHERE event_rank=1" : SELECT + where;
-        args.add(query.getAsOfSequence());
-        args.add(time(until));
-        args.addAll(ranking.parameters());
-        args.add(query.getSize());
-        args.add((long) query.getPage() * query.getSize());
-        var reportRow = row();
-        page.setItems(jdbc.query(NewsEventRanking.page(candidates, query.isPriorityOrder()), (rs, index) -> {
-            NewsReport report = reportRow.mapRow(rs, index);
-            report.setEventPriority(rs.getInt("event_priority"));
-            report.setCoverageBonus(rs.getInt("coverage_bonus"));
-            report.setCoverageSources(rs.getInt("coverage_sources"));
-            return report;
-        }, args.toArray()));
+        page.setTotal(groups.size());
         page.setAsOfSequence(query.getAsOfSequence());
         page.setPage(query.getPage());
         page.setSize(query.getSize());
+        page.setCategoryCounts(categoryCounts(channel, query, groups));
+        page.setChannelCounts(channelCounts(candidates, query, groups));
         page.setSources(jdbc.queryForList("SELECT DISTINCT source_name FROM news_report WHERE COALESCE(published_at,first_seen_at)>=? "
                 + "AND COALESCE(published_at,first_seen_at)<=? AND arrival_sequence<=? ORDER BY source_name", String.class,
                 time(since), time(until), query.getAsOfSequence()));
-        Map<String, Integer> counts = new LinkedHashMap<>();
-        List<Object> countArgs = new ArrayList<>();
-        String categoryWhere = where(query, since, until, countArgs, false);
-        String countSql = query.isGroupEvents() ? ranked(categoryWhere) + "SELECT COALESCE(category_code,'UNCLASSIFIED') category,COUNT(*) total FROM ranked WHERE event_rank=1 GROUP BY category_code"
-                : "SELECT COALESCE(n.category_code,'UNCLASSIFIED') category,COUNT(*) total" + FROM + categoryWhere + " GROUP BY n.category_code";
-        jdbc.query(countSql, rs -> {
-            counts.put(rs.getString("category"), rs.getInt("total"));
-        }, countArgs.toArray());
-        counts.put("ALL", counts.values().stream().mapToInt(Integer::intValue).sum());
-        page.setCategoryCounts(counts);
+        page.setItems(materialize(main, until));
+        page.setHighlights(materialize(side, until));
         return page;
+    }
+
+    private List<NewsWindowCandidate> candidates(NewsWindowQuery query, LocalDateTime since, LocalDateTime until) {
+        List<Object> args = new ArrayList<>();
+        String sql = CANDIDATE + where(query, since, until, args, false);
+        args.add(query.getAsOfSequence());
+        args.add(time(until));
+        args.addAll(ranking.parameters());
+        return jdbc.query(NewsEventRanking.scores(sql), candidateRow(true), args.toArray());
+    }
+
+    private RowMapper<NewsWindowCandidate> candidateRow(boolean scored) {
+        return (rs, index) -> {
+            String relation = rs.getString("relation");
+            String category = rs.getString("category_code");
+            return new NewsWindowCandidate(rs.getString("id"), rs.getString("title"), rs.getString("source_name"),
+                    rs.getString("provider_code"), category == null ? "UNCLASSIFIED" : category,
+                    date(rs.getString("published_at")), date(rs.getString("first_seen_at")), rs.getLong("arrival_sequence"),
+                    rs.getString("event_key"), relation == null ? null : NewsAiRelation.valueOf(relation),
+                    rs.getInt("content_version"), scored ? rs.getInt("base_score") : 0,
+                    scored ? rs.getInt("coverage_sources") : 1, scored ? rs.getInt("coverage_bonus") : 0,
+                    scored ? date(rs.getString("meaningful_at")) : null);
+        };
+    }
+
+    private boolean matchesCategory(NewsWindowQuery query, NewsWindowCandidate item) {
+        return "ALL".equals(query.getCategory()) || query.getCategory().equals(item.category());
+    }
+
+    private Map<String, Integer> categoryCounts(List<NewsWindowCandidate> channel, NewsWindowQuery query,
+                                                 List<NewsWindowGroup> selected) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        var byCategory = channel.stream().collect(java.util.stream.Collectors.groupingBy(NewsWindowCandidate::category));
+        byCategory.forEach((code, items) -> counts.put(code, code.equals(query.getCategory()) ? selected.size()
+                : NewsWindowSelection.groups(items, query.isGroupEvents()).size()));
+        counts.put("ALL", "ALL".equals(query.getCategory()) ? selected.size()
+                : NewsWindowSelection.groups(channel, query.isGroupEvents()).size());
+        return counts;
+    }
+
+    private Map<String, Integer> channelCounts(List<NewsWindowCandidate> candidates, NewsWindowQuery query,
+                                                List<NewsWindowGroup> selected) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (var channel : NewsWindowChannel.values()) {
+            if (channel == query.getChannel()) {
+                counts.put(channel.name(), selected.size());
+                continue;
+            }
+            var items = candidates.stream().filter(item -> matchesCategory(query, item)
+                    && NewsWindowSelection.accepts(item, channel)).toList();
+            counts.put(channel.name(), NewsWindowSelection.groups(items, query.isGroupEvents()).size());
+        }
+        return counts;
+    }
+
+    private List<NewsReport> materialize(List<NewsWindowGroup> groups, LocalDateTime until) {
+        if (groups.isEmpty()) {
+            return List.of();
+        }
+        var ids = groups.stream().map(group -> group.lead().id()).toList();
+        String slots = String.join(",", Collections.nCopies(ids.size(), "?"));
+        var rows = jdbc.query(SELECT + "WHERE n.id IN (" + slots + ")", row(), ids.toArray());
+        var reports = rows.stream().collect(java.util.stream.Collectors.toMap(NewsReport::getId, value -> value));
+        return groups.stream().map(group -> {
+            NewsReport report = reports.get(group.lead().id());
+            group.describe(report, until);
+            return report;
+        }).toList();
     }
 
     /** 筛选与分页快照先于聚合，原文不丢失；优先展示非转载报道的最新进展。 */
@@ -346,6 +410,10 @@ public class NewsReportRepository {
         if (!"ALL".equals(query.getSource())) {
             sql.append("AND n.source_name=? ");
             args.add(query.getSource());
+        }
+        if (includeCategory && query.getChannel() != NewsWindowChannel.ALL) {
+            sql.append(query.getChannel() == NewsWindowChannel.WIRE ? "AND n.provider_code<>? " : "AND n.provider_code=? ");
+            args.add(com.finscope.common.constant.ContentConstants.PROVIDER_EASTMONEY_ANNOUNCEMENT);
         }
         if (includeCategory && !"ALL".equals(query.getCategory())) {
             sql.append("AND COALESCE(n.category_code,'UNCLASSIFIED')=? ");

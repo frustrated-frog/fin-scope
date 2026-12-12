@@ -32,6 +32,11 @@ public class NewsReport {
     private Integer eventPriority;
     private Integer coverageSources;
     private Integer coverageBonus;
+    private Integer priorityBase;
+    private Integer agePenalty;
+    private LocalDateTime meaningfulAt;
+    private boolean sameHeadline;
+    private java.util.List<NewsWindowMember> members;
 
     public boolean isUnread() {
         return readVersion < contentVersion;
