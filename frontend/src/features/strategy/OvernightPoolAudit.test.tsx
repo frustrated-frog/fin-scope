@@ -2,7 +2,8 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { OvernightPoolAudit } from './OvernightPoolAudit';
-import type { PoolAudit, PoolGroup, RiskSummary } from './overnightPoolTypes';
+import { LivePoolRisk } from './OvernightPoolRisk';
+import type { AdaptiveDay, AdaptiveSummary, PoolAudit, PoolGroup, RiskSummary } from './overnightPoolTypes';
 
 const counts = { count: 10, settled: 9, strong: 3, weak: 2, up: 6, mean: .012 };
 const stock = { name: '观察甲', code: '600001.SH', reasons: ['ACQUISITION_LIMIT'], eligible: true, qualified: true,
@@ -131,4 +132,68 @@ test('risk calculation errors leave the original pool review usable', () => {
   render(<OvernightPoolAudit data={{ ...data, riskError: 'ValueError' }} />);
   expect(screen.getByRole('alert')).toHaveTextContent('涨跌风险统计读取失败');
   expect(screen.getByText('观察丙')).toBeVisible();
+});
+
+const environment: AdaptiveDay = {
+  regime: 'BROAD_DOWN', mean: -.02, breadth: .21, quotes: 5400, marketAt: latest.snapshotAt,
+  previous: first.day, flowAt: '2026-12-07T16:21:00', flowReceivedAt: data.through, industries: 90,
+  stages: ['balanced', 'market', 'industry', 'flow'], coverage: { market: { days: 12, count: 84 }, flow: { days: 9, count: 74 } },
+  rows: [{ ...prediction, peer: { industries: ['881001'], peers: 19, universe: 20, mean: .01, breadth: .6, netInflow: -3e8 },
+    estimates: { balanced: { rank: 1, up: .32, down: .27 }, flow: { rank: 1, up: .33, down: .21 } } }],
+};
+const stats = { ...arm, upBrier: .1567, downBrier: .2345, withoutBest: -.0015 };
+const groups: AdaptiveSummary['groups'] = ['ALL', 'BROAD_UP', 'BROAD_DOWN'].map((_, i) => ({
+  regime: i === 0 ? 'ALL' : i === 1 ? 'BROAD_UP' : 'BROAD_DOWN',
+  windows: i === 0 ? 2 : 1, paired: i === 0 ? 2 : 1, count: i === 0 ? 168 : 84, evaluated: i === 0 ? 2 : 1, importedLater: i === 0 ? 2 : 1,
+  arms: { balanced: stats, market: stats, industry: stats, flow: stats },
+}));
+
+test('keeps regime, date, probabilities and prior close flows together and separates late imports', async () => {
+  const earlier: AdaptiveDay = { ...environment, regime: 'BROAD_UP', previous: null, flowAt: null,
+    rows: [{ ...environment.rows[0], peer: null, name: '前日样本' }] };
+  const risk: RiskSummary = { ...study, adaptive: { version: 'test', incomplete: 0, groups },
+    days: [{ ...forecast, adaptive: environment }, { ...study.days[1], adaptive: earlier }] };
+  render(<OvernightPoolAudit data={{ ...data, groups: [{ ...group, risk }] }} />);
+  await click('环境对照');
+  expect(screen.getByText('2 日 / 168 条')).toBeVisible();
+  expect(screen.getByText(/2 日的资金档案在决策后才同步/)).toBeVisible();
+  expect(screen.getByText(/2026-12-07 行业净流入/)).toBeVisible();
+  const rows = within(screen.getByRole('table', { name: '环境模型逐股概率' }));
+  expect(rows.getByText('-3.00')).toBeVisible();
+  expect(rows.getByText('33.0%')).toBeVisible();
+  await click('原风险模型');
+  expect(rows.getByText('32.0%')).toBeVisible();
+  await userEvent.selectOptions(screen.getByLabelText('环境预测日期'), first.day);
+  expect(rows.getByText(/前日样本/)).toBeVisible();
+  expect(screen.getByText(/缺上一交易日行业资金/)).toBeVisible();
+  await click('普跌 · 1 日');
+  expect(screen.getByLabelText('环境预测日期')).toHaveValue(latest.day);
+  expect(screen.getByText('1 日 / 84 条')).toBeVisible();
+  expect(rows.queryByText(/前日样本/)).toBeNull();
+  await click('涨跌风险');
+  expect(screen.queryByRole('group', { name: '市场强弱' })).toBeNull();
+});
+
+test('empty adaptive results never display a zero error or a list from another experiment', async () => {
+  const risk = { ...study, days: [], adaptive: { version: 'test', incomplete: 0,
+    groups: [{ ...groups[0], paired: 0, windows: 0, importedLater: 0, count: 0 }] } };
+  render(<OvernightPoolAudit data={{ ...data, groups: [{ ...group, risk }] }} />);
+  await click('环境对照');
+  expect(screen.getByText(/本组尚无有效风险预测/)).toBeVisible();
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.queryByLabelText('环境预测日期')).toBeNull();
+});
+
+test('live partial experiments expose only available stages and hide all realized prices', async () => {
+  const adaptive: AdaptiveDay = { ...environment, stages: ['balanced', 'market'], previous: null, flowAt: null,
+    flowReceivedAt: null, coverage: { market: { days: 10, count: 83 } },
+    rows: [{ ...environment.rows[0], peer: null, estimates: { market: { rank: 1, up: .29, down: .25 } } }] };
+  render(<LivePoolRisk day={{ ...forecast, adaptive }} cutoff="14:30" />);
+  await userEvent.click(screen.getByText(/前向冻结名单/));
+  await userEvent.click(screen.getByText(/查看市场、行业与上一交易日资金对照/));
+  expect(screen.getByRole('button', { name: '加入市场', pressed: true })).toBeVisible();
+  expect(screen.queryByRole('button', { name: '再加资金' })).toBeNull();
+  expect(screen.getByText('29.0%')).toBeVisible();
+  expect(screen.queryByText('次日实际')).toBeNull();
+  expect(screen.queryByText('+3.10%')).toBeNull();
 });

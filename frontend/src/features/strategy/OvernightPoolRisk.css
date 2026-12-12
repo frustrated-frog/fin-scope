@@ -14,3 +14,5 @@
 .on-risk-rows tr > :first-child { white-space: nowrap; }
 .on-live-risk > summary { cursor: pointer; color: var(--on-focus); font-size: 13px; }
 .on-live-risk[open] > summary { margin-bottom: 12px; }
+.on-pool-audit .on-flow-replay { padding-left: 8px; border-left: 2px solid var(--on-focus); color: var(--on-focus); }
+.on-pool-audit .on-quality + table { margin-top: 10px; }

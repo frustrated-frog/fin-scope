@@ -45,6 +45,7 @@ interface RiskRow {
 }
 
 export interface RiskDay {
+  adaptive?: AdaptiveDay;
   day: string; target: string | null; asOf: string; marketAt: string | null;
   trainingDays: number; trainingThrough: string; samples: number; rows: RiskRow[];
 }
@@ -60,9 +61,35 @@ interface FlagRates {
 }
 
 export interface RiskSummary {
+  adaptive?: AdaptiveSummary;
   version: string; minimumDays: number; minimumNames: number; status: Record<string, number>;
   errors: { days: number; count: number; up: number; down: number; upPrior: number; downPrior: number } | null;
   comparison: { paired: number; windows: number; base?: RiskList; upOnly?: RiskList; balanced?: RiskList;
     withoutBest?: number | null };
   signals: FlagRates[]; days: RiskDay[];
+}
+
+export type RiskStage = 'balanced' | 'market' | 'industry' | 'flow';
+type Regime = 'BROAD_UP' | 'MIXED' | 'BROAD_DOWN';
+
+interface AdaptiveRow {
+  code: string; name: string; fixed: boolean; return: number | null; missing?: string | null;
+  peer: { industries: string[]; peers: number; universe: number; mean: number; breadth: number; netInflow?: number } | null;
+  estimates: Partial<Record<RiskStage, { rank: number; up: number; down: number }>>;
+}
+
+export interface AdaptiveDay {
+  regime: Regime; mean: number; breadth: number; quotes: number; marketAt: string;
+  previous: string | null; flowAt: string | null; flowReceivedAt: string | null; industries: number;
+  stages: RiskStage[]; coverage: Partial<Record<RiskStage, { days: number; count: number }>>;
+  rows: AdaptiveRow[];
+}
+
+interface AdaptiveGroup {
+  regime: Regime | 'ALL'; windows: number; paired: number; importedLater: number; count?: number; evaluated?: number;
+  arms: Record<RiskStage, Partial<RiskList> & { upBrier?: number; downBrier?: number; withoutBest?: number | null }>;
+}
+
+export interface AdaptiveSummary {
+  version: string; incomplete: number; groups: AdaptiveGroup[];
 }

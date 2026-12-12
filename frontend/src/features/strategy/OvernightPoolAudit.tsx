@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { EnvironmentReview } from './OvernightPoolEnvironment';
 import { PoolRiskReview, RiskQuality } from './OvernightPoolRisk';
 import { poolMissing } from './overnightPoolPresentation';
 import { percent } from './OvernightHorizons';
@@ -13,7 +14,7 @@ const reasons: Record<string, string> = {
 const rate = (value: number) => `${(value * 100).toFixed(1)}%`;
 const ratio = (a: number, b: number) => b ? rate(a / b) : '无样本';
 const issues = (counts: Record<string, number>) => Object.entries(counts).map(([k, n]) => `${poolMissing[k] ?? k} ${n}`).join(' · ') || '无';
-const tabs = ['同条件对照', '落选原因', '同名额实验', '涨跌风险'] as const;
+const tabs = ['同条件对照', '落选原因', '同名额实验', '涨跌风险', '环境对照'] as const;
 
 function Matched({ group, threshold }: { group: PoolGroup; threshold: string }) {
   const { days, inside, outside } = group.matched;
@@ -117,10 +118,13 @@ function MissedDays({ group, threshold }: { group: PoolGroup; threshold: string 
 function PoolReview({ group, threshold }: { group: PoolGroup; threshold: string }) {
   const [choice, setChoice] = useState<typeof tabs[number]>('同条件对照');
   const { selected, outside, qualified } = group;
-  const tab = choice === '涨跌风险' && !group.risk ? '同条件对照' : choice;
+  const enabled = tabs.filter(t => (t !== '涨跌风险' || group.risk) && (t !== '环境对照' || group.risk?.adaptive));
+  const tab = enabled.includes(choice) ? choice : '同条件对照';
+  const environment = tab === '环境对照' && group.risk?.adaptive;
+  const key = group.origin + group.cutoff + group.size;
   const risk = tab === '涨跌风险' ? group.risk : undefined;
   return <>
-    {risk ? <RiskQuality study={risk} /> : <div className="on-quality" aria-label="入池覆盖">
+    {environment ? null : risk ? <RiskQuality study={risk} /> : <div className="on-quality" aria-label="入池覆盖">
       <div><small>扫描 {group.days.length} 日 · 已核验 / 总数</small><b>{selected.settled + outside.settled} / {selected.count + outside.count}</b></div>
       <div><small>符合强势条件的落选记录</small><b>{qualified.count} 条</b></div>
       <div><small>其中次日上涨 / 已核验</small><b>{qualified.settled ? `${qualified.up} / ${qualified.settled} 条` : '暂无核验'}</b></div>
@@ -128,10 +132,11 @@ function PoolReview({ group, threshold }: { group: PoolGroup; threshold: string 
         <b>{qualified.settled ? <><span data-change="1">{qualified.strong}</span> <i>/</i> <span data-change="-1">{qualified.weak}</span> 条</> : '暂无核验'}</b></div>
     </div>}
     <div className="overnight-window-filter" role="group" aria-label="候选池分析">
-      {tabs.filter(name => name !== '涨跌风险' || group.risk).map(name => <button type="button" key={name} aria-pressed={tab === name} onClick={() => setChoice(name)}>{name}</button>)}
+      {enabled.map(name => <button type="button" key={name} aria-pressed={tab === name} onClick={() => setChoice(name)}>{name}</button>)}
       <span>当日收盘 → 下一交易日收盘 · 未扣费，未模拟成交</span>
     </div>
-    {risk ? <PoolRiskReview key={group.origin + group.cutoff + group.size} study={risk} threshold={threshold} /> : <>
+    {environment && group.risk ? <EnvironmentReview key={key} data={environment} study={group.risk} threshold={threshold} />
+      : risk ? <PoolRiskReview key={key} study={risk} threshold={threshold} /> : <>
       {tab === '同条件对照' && <Matched group={group} threshold={threshold} />}
       {tab === '落选原因' && <Rejections group={group} threshold={threshold} />}
       {tab === '同名额实验' && <Comparison group={group} threshold={threshold} />}
@@ -142,7 +147,7 @@ function PoolReview({ group, threshold }: { group: PoolGroup; threshold: string 
           强势条件按原扫描的成交额、涨幅、量比和价格位置记录判断。通达信日包缺价、无成交或次日前收与当日收盘不符均不计入结果。</p>
         <p>图中“符合强势条件”仅指未进入原名单且通过上述要求的股票。红绿条各以 100% 为满格。实验仅追踪名单，未替换原策略。</p>
       </details>
-      <MissedDays key={group.origin + group.cutoff + group.size} group={group} threshold={threshold} />
+      <MissedDays key={key} group={group} threshold={threshold} />
     </>}
   </>;
 }
