@@ -30,6 +30,7 @@ class RankedTargets(BaseModel):
     # Supplying same-horizon forecasts opts into comparing the cost of a replacement.
     expectedReturns: dict[str, float] | None = None
     exposurePolicy: ExposurePolicy | None = None
+    bufferWeakAdditions: bool = False
     allocation: Literal["EQUAL", "MIN_VARIANCE", "RISK_PARITY"] = "EQUAL"
     horizon: int = Field(default=1, ge=1, le=10)
 

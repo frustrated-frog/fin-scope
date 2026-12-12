@@ -10,6 +10,8 @@ from ..risk_factors import BENCHMARK
 from . import alpha_forward_prices, cross_allocation, cross_targets, forward_attribution, research_rights
 from .alpha_daily import get
 from .cross_universe import DatedSelection, UniverseScreen
+from .cross_focus import marginal_budget
+from .cross_timing import environment
 from .cross_panel import CrossPanel, period
 from .cross_signals import ClockedPanel, ResearchPanel
 from .engine import MIN_COMMISSION, SHANGHAI, advance, money, one_lot_cost, position_details, unfilled_reason, valid_bar
@@ -240,6 +242,12 @@ def decide_portfolio(book, rows, day, program, capital, end, control, raw, panel
                 weights, policy["sizing"] = cross_allocation.size_exposure(
                     decision, weights, held, state["equity"], panel, day
                 )
+            if decision.bufferWeakAdditions:
+                market = environment(panel, day, panel.rows(day))
+                events = []
+                weights, _ = marginal_budget(weights, book, {day: market}, day, events, carry=False)
+                if events:
+                    policy["marginalBudget"] = events[0]
         return weights, policy
     return decision, None
 
