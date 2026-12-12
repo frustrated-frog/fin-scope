@@ -21,7 +21,9 @@ def run(database, output):
         json.dump(report, file, ensure_ascii=False, allow_nan=False)
     print(path)
     for group in report['summary']['groups']:
-        print(json.dumps({k: v for k, v in group.items() if k not in ('days', 'reasons')}))
+        metrics = {k: v for k, v in group.items() if k not in ('days', 'reasons', 'risk')}
+        metrics['risk'] = {k: v for k, v in group['risk'].items() if k != 'days'}
+        print(json.dumps(metrics, allow_nan=False))
 
 
 if __name__ == '__main__':

@@ -1,11 +1,13 @@
 """Selection coverage, missed winners and equal-capacity trials, separate from trade returns."""
 from collections import Counter, defaultdict
+import logging
 from statistics import fmean
 
-from finscope_market_data.overnight import pool_outcomes
+from finscope_market_data.overnight import pool_outcomes, pool_risk, pool_risk_review
 from finscope_market_data.overnight.pool_trial import VERSION
 
-STRONG = .03
+logger = logging.getLogger(__name__)
+STRONG = pool_risk.THRESHOLD
 EXAMPLES = 10
 
 
@@ -102,7 +104,7 @@ def group_summary(key, windows):
             'comparison': compare(windows), 'days': [day_summary(w) for w in reversed(windows)]}
 
 
-def evaluate(db, directories, through):
+def evaluate(db, directories, through, *, strict=True):
     scans, skipped = pool_outcomes.scans(db, through)
     prices, sources = pool_outcomes.packages(scans, directories, through)
     windows = [pool_outcomes.measure(w, prices, sources, through) for w in scans]
@@ -111,9 +113,19 @@ def evaluate(db, directories, through):
         groups[window['origin'], window['cutoff'], len(window['trial']['base'])].append(window)
     summary = {'version': VERSION, 'through': through.isoformat(), 'strongThreshold': STRONG,
                'skipped': skipped, 'groups': [group_summary(key, group) for key, group in sorted(groups.items())]}
+    try:
+        pool_risk_review.attach(db, scans, windows, sources, through)
+        for group in summary['groups']:
+            key = group['origin'], group['cutoff'], group['size']
+            group['risk'] = pool_risk_review.summary(groups[key])
+    except Exception as error:
+        if strict:
+            raise
+        logger.exception('Could not review large overnight moves')
+        summary['riskError'] = type(error).__name__
     return {'summary': summary, 'windows': windows, 'sources': sources}
 
 
 def dashboard(store, directories, through):
     with store.connect() as db:
-        return evaluate(db, directories, through)['summary']
+        return evaluate(db, directories, through, strict=False)['summary']
