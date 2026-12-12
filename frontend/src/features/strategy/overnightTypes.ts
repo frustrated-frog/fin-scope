@@ -1,4 +1,4 @@
-import type { PoolAudit } from './overnightPoolTypes';
+import type { PoolAudit, RiskDay } from './overnightPoolTypes';
 import type { ShadowStudy, ShadowSummary } from './overnightShadowTypes';
 import type { OvernightJointPrediction, OvernightJointState } from './overnightJointTypes';
 import type { OvernightCloseDirection, OvernightDirectionOutcome } from './overnightDirectionTypes';
@@ -78,6 +78,7 @@ export interface OvernightAutomationJob {
   instrumentCode?: string; instrumentName?: string; snapshotAt?: string; scope?: string;
   observedCount?: number; freshCount?: number; displayLimit?: number; evaluationLimit?: number;
   candidates?: Array<{ instrumentCode: string; instrumentName: string; changePct?: number; volumeRatio?: number; selectionLane?: string }>;
+  poolRisk?: RiskDay;
   sourceStudy?: SourceStudy;
   shadowStudy?: ShadowStudy; shadowError?: string;
   windowDiagnostic?: { previousTickAt?: string; detectedAt?: string; gapSeconds?: number; scanStatus?: string };

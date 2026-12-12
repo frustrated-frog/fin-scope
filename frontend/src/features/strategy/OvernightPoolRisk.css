@@ -1,0 +1,16 @@
+.on-risk-day { display: flex; white-space: nowrap; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+.on-pool-audit .on-risk-day select {
+  width: 142px; flex: none;
+  font: 12px var(--on-num); color: var(--ink); border: 1px solid var(--line);
+  background-color: var(--on-inset); border-radius: 4px; padding: 4px 7px;
+}
+.on-pool-audit .on-risk-day + .overnight-window-filter { margin-top: 8px; border: 0; padding-top: 0; }
+.on-risk-meter {
+  display: inline-block; min-width: 62px; position: relative; padding: 3px 6px;
+  background: var(--on-inset); border-radius: 3px; overflow: hidden; vertical-align: middle;
+}
+.on-risk-meter i { position: absolute; top: 0; bottom: 0; left: 0; background: currentColor; opacity: .24; }
+.on-risk-rows th small { display: inline; margin-left: 6px; font-family: var(--on-num); }
+.on-risk-rows tr > :first-child { white-space: nowrap; }
+.on-live-risk > summary { cursor: pointer; color: var(--on-focus); font-size: 13px; }
+.on-live-risk[open] > summary { margin-bottom: 12px; }

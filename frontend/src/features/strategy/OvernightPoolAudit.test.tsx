@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { OvernightPoolAudit } from './OvernightPoolAudit';
-import type { PoolAudit, PoolGroup } from './overnightPoolTypes';
+import type { PoolAudit, PoolGroup, RiskSummary } from './overnightPoolTypes';
 
 const counts = { count: 10, settled: 9, strong: 3, weak: 2, up: 6, mean: .012 };
 const stock = { name: '观察甲', code: '600001.SH', reasons: ['ACQUISITION_LIMIT'], eligible: true, qualified: true,
@@ -70,4 +70,65 @@ test('pending forward scans have no spurious zero returns and never show replay 
   expect(screen.queryByText('观察丙')).toBeNull();
   await click('同名额实验');
   expect(screen.getByText(/等待两份名单/)).toBeVisible();
+});
+
+const signals = { change: .086, overheated: true, fade: true, stall: null, drawdown: .028,
+  volumeRatio: null, multiple: null, move: null };
+const prediction = { code: stock.code, name: '强势甲', up: .3, down: .14, fixed: false, signals, return: .031 };
+const forecast = { day: latest.day, target: latest.target, asOf: '2026-12-08T14:27:00', marketAt: null, trainingDays: 10,
+  trainingThrough: '2026-12-04', samples: 192, rows: [{ ...prediction, balanced: 1 },
+    { ...prediction, base: 1, name: '原选乙', code: '600002.SH' }, { ...prediction, upOnly: 1, name: '上行丙', code: '600003.SH' }] };
+const arm = { up: 1, down: 0, mean: .031, changed: 1, lostUp: 1, addedUp: 1, avoidedDown: 0, addedDown: 0 };
+const study: RiskSummary = {
+  version: 'test', minimumDays: 8, minimumNames: 18, status: { READY: 2 },
+  errors: { days: 1, count: 3, up: .21, down: .13, upPrior: .22, downPrior: .14 },
+  comparison: { windows: 2, paired: 1, base: arm, upOnly: arm, balanced: arm, withoutBest: null },
+  signals: [{ name: 'fade', known: 7, positive: 2, unknown: 1, days: 2,
+    hit: { up: .38, down: .46 }, other: { up: .24, down: .23 } }],
+  days: [forecast, { ...forecast, day: first.day, target: first.target, asOf: '2026-12-07T14:27:00',
+    rows: [{ ...prediction, base: 1, upOnly: 1, balanced: 1, name: '前日丁', fixed: true, return: null, missing: 'REFERENCE_CHANGED' }] }],
+};
+
+test('separates probability error, complete list comparisons and stock outcomes for the selected day and arm', async () => {
+  render(<OvernightPoolAudit data={{ ...data, groups: [{ ...group, risk: study }, data.groups[1]] }} />);
+  await click('涨跌风险');
+  expect(screen.getByText('1 / 2 日')).toBeVisible();
+  expect(screen.getByText('0.1300')).toBeVisible();
+  expect(screen.getByText(/剩余样本不足/)).toBeVisible();
+  expect(screen.queryByText('观察丙')).toBeNull();
+  const table = within(screen.getByRole('table', { name: '逐股大涨与大跌概率' }));
+  expect(table.getByText(/强势甲/)).toBeVisible();
+  expect(table.getByText('14.0%')).toBeVisible();
+  expect(table.getByText('涨幅偏高 · 冲高回落')).toBeVisible();
+  expect(table.getByText('+3.10%')).toBeVisible();
+  await click('仅看大涨');
+  expect(table.getByText(/上行丙/)).toBeVisible();
+  expect(table.queryByText(/强势甲/)).toBeNull();
+  await click('原名单');
+  expect(table.getByText(/原选乙/)).toBeVisible();
+  await userEvent.selectOptions(screen.getByLabelText('风险预测日期'), first.day);
+  expect(table.getByText(/前日丁/)).toBeVisible();
+  expect(table.getByText('固定观察')).toBeVisible();
+  expect(table.getByText('前收不符')).toBeVisible();
+  expect(table.queryByText('+3.10%')).toBeNull();
+  await click('6 个名额');
+  expect(screen.queryByRole('button', { name: '涨跌风险' })).toBeNull();
+  expect(screen.getByRole('button', { name: '同条件对照', pressed: true })).toBeVisible();
+});
+
+test('displays descriptive signals without inventing fitted probabilities or settled lists', async () => {
+  const risk = { ...study, days: [], errors: null, status: { INSUFFICIENT: 2 }, comparison: { paired: 0, windows: 0 } };
+  render(<OvernightPoolAudit data={{ ...data, groups: [{ ...group, risk }] }} />);
+  await click('涨跌风险');
+  expect(screen.getByText(/未达训练条件 2 日/)).toBeVisible();
+  expect(screen.getByText('46.0% / 23.0%')).toBeVisible();
+  expect(screen.getByText(/本组尚无有效预测/)).toBeVisible();
+  expect(screen.queryByRole('table', { name: '逐股大涨与大跌概率' })).toBeNull();
+  expect(screen.queryByRole('table', { name: '三组名单换股得失' })).toBeNull();
+});
+
+test('risk calculation errors leave the original pool review usable', () => {
+  render(<OvernightPoolAudit data={{ ...data, riskError: 'ValueError' }} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('涨跌风险统计读取失败');
+  expect(screen.getByText('观察丙')).toBeVisible();
 });

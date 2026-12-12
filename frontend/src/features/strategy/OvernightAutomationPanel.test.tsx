@@ -276,3 +276,25 @@ test('displays holding environment estimates only for the matching security and 
   render(<OvernightAutomationPanel mode="AFTER_CLOSE_HOLDING" records={[]} renderReport={() => null} />);
   expect(await screen.findByText(/市场与行业 · 42.0% · 仅市场/)).toBeVisible();
 });
+
+test('shows only the selected same-day frozen risk list and never displays outcomes in live research', async () => {
+  const early = state.jobs[0];
+  const late = { ...early, key: 'late', cutoff: '14:45' };
+  const scans = [early, late].map(job => ({
+    ...job, key: job.key + '-scan', phase: 'DISCOVER', results: [],
+    poolRisk: { day: job.signalDate, asOf: job.signalDate + (job === early ? 'T14:27:00' : 'T14:42:00'),
+      target: '2026-09-22', trainingDays: 12, trainingThrough: '2026-09-18', samples: 500, marketAt: null,
+      rows: [{ name: '风险样本', code: '600001.SH', up: .21, down: .36, fixed: true, base: 1, upOnly: 1, balanced: 1,
+        signals: { change: .018, stall: true, volumeRatio: 2.5, drawdown: null }, return: .08 }] },
+  }));
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse({ ...state, serverTime: '2026-09-21T14:46:00', jobs: [early, late, ...scans] })));
+  render(<OvernightAutomationPanel mode="TAIL_ENTRY" records={[]} renderReport={() => null} />);
+  await userEvent.click(await screen.findByText(/14:45 · 涨跌风险实验/));
+  expect(screen.getByText('36.0%')).toBeVisible();
+  expect(screen.getByText('放量滞涨')).toBeVisible();
+  expect(screen.queryByText('次日实际')).toBeNull();
+  expect(screen.queryByText('+8.00%')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: '14:30' }));
+  expect(screen.getByText(/14:30 · 涨跌风险实验/)).toBeVisible();
+  expect(screen.queryByText(/14:45 · 涨跌风险实验/)).toBeNull();
+});

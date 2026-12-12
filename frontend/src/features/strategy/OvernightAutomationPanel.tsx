@@ -7,6 +7,7 @@ import './OvernightAutomationPanel.css';
 import { DailyReading, HorizonRanking, HorizonReadings, estimatedReturn } from './OvernightHorizons';
 import { HoldingFactorContext, OvernightFactorRanking, OvernightFactorPerformance } from './OvernightQuantFactors';
 import { ShadowPerformance, ShadowRanking } from './OvernightShadow';
+import { LivePoolRisk } from './OvernightPoolRisk';
 import { OvernightPoolAudit } from './OvernightPoolAudit';
 import { OvernightMatrix } from './OvernightMatrix';
 import { OvernightSheet } from './OvernightSheet';
@@ -177,6 +178,9 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
     <div className="on-window"><div className="overnight-auto-section-title"><h5>{mode === 'TAIL_ENTRY' ? '隔夜观察候选' : '持仓研判'} <em>{results.length}</em></h5><span>{latestDay ? `最近窗口 ${latestDay} ${dataThrough ? '· 行情截止 ' + formatTime(dataThrough) : ''}` : '等待首个交易窗口'}</span></div>
     {windows.length > 1 && <div className="overnight-window-filter" role="group" aria-label="判断窗口"><span>判断窗口</span>{windows.map(cutoff => <button type="button" key={cutoff} aria-pressed={cutoff === activeWindow} onClick={() => { setChosenWindow(cutoff); setSelected(undefined); }}>{cutoff}</button>)}</div>}
     </div>
+    {tail && latestDay === state?.serverTime.slice(0, 10) && latest.filter(job => job.phase === 'DISCOVER' && job.poolRisk
+      && job.poolRisk.day === latestDay && (!activeWindow || job.cutoff === activeWindow || !windows.includes(job.cutoff)))
+      .map(job => job.poolRisk && <LivePoolRisk key={job.key} day={job.poolRisk} cutoff={job.cutoff} />)}
     {!results.length && <div className="overnight-quiet-state" data-issue={!!problem}>
       <h4>{!state ? error ? '暂时无法读取研究状态' : '正在读取研究状态' : problem ? states[problem.status] : pool?.candidates?.length ? '候选已准备，等待决策窗口' : latest.some(job => job.status === 'EMPTY') ? '本轮暂无合格候选' : '等待自动研究结果'}</h4>
       <p>{problem ? `${problem.cutoff} · ${problem.reason ?? '请查看运行状态'}` : mode === 'TAIL_ENTRY' ? '14:20 / 14:40 扫描候选，14:30 / 14:45 冻结判断。保持服务运行即可，无需手动选股。' : '交易日 15:10 起自动研判真实持仓，成本与数量来自账本。'}</p>

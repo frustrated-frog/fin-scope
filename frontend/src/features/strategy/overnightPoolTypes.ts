@@ -22,6 +22,7 @@ interface MatchedArm {
 }
 
 export interface PoolGroup {
+  risk?: RiskSummary;
   origin: 'FORWARD' | 'REPLAY'; cutoff: string; size: number; start: string; end: string;
   selected: PoolCount; outside: PoolCount; qualified: PoolCount; eligible: PoolCount;
   unknownEligibility: number; reasons: Array<PoolCount & { name: string }>; missing: Record<string, number>;
@@ -32,5 +33,36 @@ export interface PoolGroup {
 }
 
 export interface PoolAudit {
+  riskError?: string;
   version: string; through: string; strongThreshold: number; skipped: Record<string, number>; groups: PoolGroup[];
+}
+
+interface RiskRow {
+  code: string; name: string; up: number; down: number; fixed: boolean;
+  base?: number; upOnly?: number; balanced?: number; return: number | null; missing?: string | null;
+  signals: { change: number; overheated: boolean; fade: boolean | null; stall: boolean | null;
+    drawdown: number | null; volumeRatio: number | null; multiple: number | null; move: number | null };
+}
+
+export interface RiskDay {
+  day: string; target: string | null; asOf: string; marketAt: string | null;
+  trainingDays: number; trainingThrough: string; samples: number; rows: RiskRow[];
+}
+
+interface RiskList {
+  up: number; down: number; mean: number; changed: number; lostUp: number; addedUp: number;
+  avoidedDown: number; addedDown: number;
+}
+
+interface FlagRates {
+  name: 'overheated' | 'fade' | 'stall'; days: number; positive: number; known: number; unknown: number;
+  hit?: { up: number; down: number }; other?: { up: number; down: number };
+}
+
+export interface RiskSummary {
+  version: string; minimumDays: number; minimumNames: number; status: Record<string, number>;
+  errors: { days: number; count: number; up: number; down: number; upPrior: number; downPrior: number } | null;
+  comparison: { paired: number; windows: number; base?: RiskList; upOnly?: RiskList; balanced?: RiskList;
+    withoutBest?: number | null };
+  signals: FlagRates[]; days: RiskDay[];
 }

@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { PoolRiskReview, RiskQuality } from './OvernightPoolRisk';
+import { poolMissing } from './overnightPoolPresentation';
 import { percent } from './OvernightHorizons';
 import type { PoolAudit, PoolGroup } from './overnightPoolTypes';
 import './OvernightPoolAudit.css';
@@ -8,15 +10,10 @@ const reasons: Record<string, string> = {
   LOW_VOLUME_RATIO: '量比偏低', MISSING_VOLUME_RATIO: '缺量比', WEAK_OR_ONE_PRICE: '价格偏弱或一字价',
   MULTIPLE: '多项条件', UNKNOWN: '原因未记录',
 };
-const missing: Record<string, string> = {
-  NO_SCAN: '无扫描', INCOMPLETE: '扫描未完成', INVALID: '档案无法核对', PENDING: '待次日收盘',
-  NO_TRADE: '缺价或无成交', REFERENCE_CHANGED: '前收不符', NO_CALENDAR: '交易日历未覆盖',
-  NO_PACKAGE: '日线包缺失', INVALID_PACKAGE: '日线包异常',
-};
 const rate = (value: number) => `${(value * 100).toFixed(1)}%`;
 const ratio = (a: number, b: number) => b ? rate(a / b) : '无样本';
-const issues = (counts: Record<string, number>) => Object.entries(counts).map(([k, n]) => `${missing[k] ?? k} ${n}`).join(' · ') || '无';
-const tabs = ['同条件对照', '落选原因', '同名额实验'] as const;
+const issues = (counts: Record<string, number>) => Object.entries(counts).map(([k, n]) => `${poolMissing[k] ?? k} ${n}`).join(' · ') || '无';
+const tabs = ['同条件对照', '落选原因', '同名额实验', '涨跌风险'] as const;
 
 function Matched({ group, threshold }: { group: PoolGroup; threshold: string }) {
   const { days, inside, outside } = group.matched;
@@ -118,31 +115,35 @@ function MissedDays({ group, threshold }: { group: PoolGroup; threshold: string 
 }
 
 function PoolReview({ group, threshold }: { group: PoolGroup; threshold: string }) {
-  const [tab, setTab] = useState<typeof tabs[number]>('同条件对照');
+  const [choice, setChoice] = useState<typeof tabs[number]>('同条件对照');
   const { selected, outside, qualified } = group;
+  const tab = choice === '涨跌风险' && !group.risk ? '同条件对照' : choice;
+  const risk = tab === '涨跌风险' ? group.risk : undefined;
   return <>
-    <div className="on-quality" aria-label="入池覆盖">
+    {risk ? <RiskQuality study={risk} /> : <div className="on-quality" aria-label="入池覆盖">
       <div><small>扫描 {group.days.length} 日 · 已核验 / 总数</small><b>{selected.settled + outside.settled} / {selected.count + outside.count}</b></div>
       <div><small>符合强势条件的落选记录</small><b>{qualified.count} 条</b></div>
       <div><small>其中次日上涨 / 已核验</small><b>{qualified.settled ? `${qualified.up} / ${qualified.settled} 条` : '暂无核验'}</b></div>
       <div><small>其中涨幅 ≥ {threshold} / 跌幅 ≥ {threshold}</small>
         <b>{qualified.settled ? <><span data-change="1">{qualified.strong}</span> <i>/</i> <span data-change="-1">{qualified.weak}</span> 条</> : '暂无核验'}</b></div>
-    </div>
+    </div>}
     <div className="overnight-window-filter" role="group" aria-label="候选池分析">
-      {tabs.map(name => <button type="button" key={name} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}
+      {tabs.filter(name => name !== '涨跌风险' || group.risk).map(name => <button type="button" key={name} aria-pressed={tab === name} onClick={() => setChoice(name)}>{name}</button>)}
       <span>当日收盘 → 下一交易日收盘 · 未扣费，未模拟成交</span>
     </div>
-    {tab === '同条件对照' && <Matched group={group} threshold={threshold} />}
-    {tab === '落选原因' && <Rejections group={group} threshold={threshold} />}
-    {tab === '同名额实验' && <Comparison group={group} threshold={threshold} />}
-    <details className="on-continuation-audit">
-      <summary>扫描范围与数据缺口 · {issues(group.missing)}</summary>
-      <p>仅覆盖当时成交额与涨幅榜中留下的有效报价。每只股票按扫描日、决策时点分别计数。
-        全部未入选 {outside.count} 条，明确符合宽池条件 {group.eligible.count} 条，宽池资格未知 {group.unknownEligibility} 条。
-        强势条件按原扫描的成交额、涨幅、量比和价格位置记录判断。通达信日包缺价、无成交或次日前收与当日收盘不符均不计入结果。</p>
-      <p>图中“符合强势条件”仅指未进入原名单且通过上述要求的股票。红绿条各以 100% 为满格。实验仅追踪名单，未替换原策略。</p>
-    </details>
-    <MissedDays key={group.origin + group.cutoff + group.size} group={group} threshold={threshold} />
+    {risk ? <PoolRiskReview key={group.origin + group.cutoff + group.size} study={risk} threshold={threshold} /> : <>
+      {tab === '同条件对照' && <Matched group={group} threshold={threshold} />}
+      {tab === '落选原因' && <Rejections group={group} threshold={threshold} />}
+      {tab === '同名额实验' && <Comparison group={group} threshold={threshold} />}
+      <details className="on-continuation-audit">
+        <summary>扫描范围与数据缺口 · {issues(group.missing)}</summary>
+        <p>仅覆盖当时成交额与涨幅榜中留下的有效报价。每只股票按扫描日、决策时点分别计数。
+          全部未入选 {outside.count} 条，明确符合宽池条件 {group.eligible.count} 条，宽池资格未知 {group.unknownEligibility} 条。
+          强势条件按原扫描的成交额、涨幅、量比和价格位置记录判断。通达信日包缺价、无成交或次日前收与当日收盘不符均不计入结果。</p>
+        <p>图中“符合强势条件”仅指未进入原名单且通过上述要求的股票。红绿条各以 100% 为满格。实验仅追踪名单，未替换原策略。</p>
+      </details>
+      <MissedDays key={group.origin + group.cutoff + group.size} group={group} threshold={threshold} />
+    </>}
   </>;
 }
 
@@ -162,6 +163,7 @@ export function OvernightPoolAudit({ data }: { data: PoolAudit }) {
       {groups.map(g => <button type="button" key={g.size} aria-pressed={group?.size === g.size} onClick={() => setSize(g.size)}>{g.size} 个名额</button>)}
       <span>全部窗口排除情况 · {issues(data.skipped)}</span>
     </div>
+    {data.riskError && <p role="alert">涨跌风险统计读取失败，保留原候选池复盘。</p>}
     {group ? <PoolReview group={group} threshold={`${data.strongThreshold * 100}%`} />
       : <p>{origin === 'FORWARD' ? `等待 ${slot} 按时冻结的同名额实验。可切换到历史回放查看过往扫描。` : `${slot} 暂无可核对的历史扫描。`}</p>}
   </section>;
