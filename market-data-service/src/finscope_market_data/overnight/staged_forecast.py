@@ -6,16 +6,19 @@ increment, so adding the two predictions charges the round-trip cost only once.
 from datetime import datetime
 import hashlib
 import json
+import logging
 from statistics import fmean
 
 import numpy as np
 
 from finscope_market_data.discovery.daily_matrix import number
+from finscope_market_data.overnight import environment
 from finscope_market_data.overnight.direction_blend import blend
 from finscope_market_data.overnight.engine import TARGETS
 from finscope_market_data.overnight.market_context import PROTOCOL
 from finscope_market_data.overnight.v2_evidence import DIRECTION
 
+logger = logging.getLogger(__name__)
 VERSION = 'overnight-staged-v3'
 # Penalties in units of complete trading days, independent of the daily stock count.
 PRIOR_DAYS = 12
@@ -46,7 +49,7 @@ def market_inputs(db, day, cutoff, rows):
     breadth = fmean(q['return'] > 0 for q in quotes.values())
     for row in rows:
         quote = quotes.get(row['code'])
-        if quote and number(quote.get('drawdown')) is not None:
+        if cutoff != '15:00' and quote and number(quote.get('drawdown')) is not None:
             if cutoff == '14:45':
                 row['scanQuote'] = {'at': quote['observedAt'], 'return': quote['return'],
                                     'source': market.get('source'), 'price': quote.get('price'),
@@ -54,13 +57,20 @@ def market_inputs(db, day, cutoff, rows):
             row['market'] = {'relative': quote['return'] - mean, 'drawdown': quote['drawdown'],
                              'breadth': breadth, 'receivedAt': received}
 
+    try:
+        environment.attach(snapshot, quotes, rows, mean, breadth)
+    except (KeyError, ValueError, TypeError, AttributeError) as error:
+        logger.exception('Invalid industry snapshot on %s', decision)
+        for row in rows:
+            row.pop('tape', None)
+            row['environmentError'] = type(error).__name__
+
 
 def enrich(db, panel):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='overnight_context_snapshot'").fetchone():
         return
     for (day, cutoff), rows in panel.items():
-        if cutoff != '15:00':
-            market_inputs(db, day, cutoff, rows)
+        market_inputs(db, day, cutoff, rows)
 
 
 def inputs(row, target):

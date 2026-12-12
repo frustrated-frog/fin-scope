@@ -4,7 +4,9 @@ from datetime import datetime, timedelta
 import json
 from statistics import fmean
 
-from finscope_market_data.overnight import continuation, continuation_evidence, scan_path, staged_forecast
+from finscope_market_data.overnight import (
+    continuation, continuation_evidence, environment, environment_review, scan_path, staged_forecast,
+)
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, HISTORY_DAYS, read_panel
 from finscope_market_data.overnight.v2_execution import simulate
 from finscope_market_data.overnight.v2_ranking import VERSION, study
@@ -124,9 +126,16 @@ def frozen(db, through):
         if (not continuation_evidence.compatible(extra, key, value.get('costBps'))
                 or not timely_stage(value, key, job['finishedAt'])):
             value.pop('continuation', None)
+        context = value.get('environment')
+        if not environment.valid(context, key, value.get('costBps')) or not timely_stage(value, key, job['finishedAt']):
+            value.pop('environment', None)
         if job['mode'] == 'AFTER_CLOSE_HOLDING':
             combined = studies.setdefault(key, {'direction': {'rows': []}, 'targets': {}})
             combined['direction']['rows'].extend(value.get('direction', {}).get('rows', []))
+            if 'environment' in value:
+                group = combined.setdefault('environment', {**context, 'rows': []})
+                if group['market'] == context['market'] and group['directionFit'] == context['directionFit']:
+                    group['rows'].extend(context['rows'])
             if 'continuation' in value:
                 group = combined.setdefault('continuation', {**extra, 'direction': {'rows': []}})
                 if group['artifactId'] == extra['artifactId']:
@@ -155,22 +164,28 @@ def rankings(target, estimates, staged, extra=None):
 
 def scan_comparison(entry, path, rows, plans):
     """Compare the two fitted arms and original estimates on the exact same windows, including fallbacks."""
-    day, cutoff = entry['day'], entry['cutoff']
     study = {}
     for method in (scan_path.METHOD, scan_path.CONTROL):
         predictions = path[method]['direction']['rows']
         study[method] = {'errors': direction_errors(rows, predictions),
                          'top': top_three_direction(rows, predictions)}
+    entry['scanComparison'] = study
+    paired_rankings(entry, rows, plans, scan_path.TARGET, 'scanBase',
+                    {m: path[m]['ranking'] for m in (scan_path.METHOD, scan_path.CONTROL)})
+
+
+def paired_rankings(entry, rows, plans, target, base_method, rankings):
+    day, cutoff = entry['day'], entry['cutoff']
+    method, control_method = rankings
     for k in (1, 3, 5):
-        full, control = [pair(rows, path[m]['ranking'], scan_path.TARGET, k)
-                         for m in (scan_path.METHOD, scan_path.CONTROL)]
+        full, control = [pair(rows, ranking, target, k) for ranking in rankings.values()]
         if not full or not control or full['base'] != control['base']:
             continue
         if k == 3:
-            plans[cutoff, 'scanBase'][day] = full['base']
-            plans[cutoff, scan_path.METHOD][day] = full['selected']
-            plans[cutoff, scan_path.CONTROL][day] = control['selected']
-        item = {'k': k, 'target': scan_path.TARGET, 'method': scan_path.METHOD,
+            plans[cutoff, base_method][day] = full['base']
+            plans[cutoff, method][day] = full['selected']
+            plans[cutoff, control_method][day] = control['selected']
+        item = {'k': k, 'target': target, 'method': method,
                 'base': full['base'], 'selected': full['selected'], 'control': control['selected']}
         missing = set(full.get('missing', [])) | set(control.get('missing', []))
         if missing:
@@ -178,7 +193,6 @@ def scan_comparison(entry, path, rows, plans):
         else:
             item.update(original=full['original'], shadow=full['shadow'], single=control['shadow'])
         entry['pairs'].append(item)
-    entry['scanComparison'] = study
 
 
 def scan_summary(daily):
@@ -206,8 +220,14 @@ def scan_summary(daily):
     decisions = [r for c in comparisons for r in c[scan_path.METHOD]['errors']]
     dropped = [r for r in decisions if r['originalUp'] and not r['shadowUp']]
     summary.update(dropped=len(dropped), droppedUp=sum(int(r['actualUp']) for r in dropped))
+    summary['groups'] = ranking_summary(windows, scan_path.METHOD)
+    return summary
+
+
+def ranking_summary(windows, method):
+    groups = []
     for k in (1, 3, 5):
-        matches = [p for d in windows for p in d['pairs'] if p['method'] == scan_path.METHOD and p['k'] == k]
+        matches = [p for d in windows for p in d['pairs'] if p['method'] == method and p['k'] == k]
         settled = [p for p in matches if 'shadow' in p]
         group = {'k': k, 'windows': len(matches), 'paired': len(settled)}
         if settled:
@@ -219,8 +239,48 @@ def scan_summary(daily):
                          beatOriginal=sum(x > 0 for x in gains),
                          withoutBestOriginal=(sum(gains) - max(gains)) / (len(gains) - 1) if len(gains) > 1 else None,
                          withoutBest=(sum(gaps) - max(gaps)) / (len(gaps) - 1) if len(gaps) > 1 else None)
-        summary['groups'].append(group)
-    return summary
+        groups.append(group)
+    return groups
+
+
+def environment_comparison(entry, context, rows, plans):
+    cutoff = entry['cutoff']
+    if not environment.valid(context, (entry['day'], cutoff), rows[0]['costBps']):
+        return
+    expected = {(r['code'], r['reportId']): r['up'] for r in rows}
+    forecasts = context['rows']
+    if cutoff == '15:00':
+        forecasts = [r for r in forecasts if (r['code'], r['reportId']) in expected]
+    if (len(forecasts) != len(expected)
+            or {(r['code'], r['reportId']): r['original'] for r in forecasts} != expected):
+        return
+    if cutoff != '15:00':
+        if not environment.ranking_matches(context, rows):
+            return
+        paired_rankings(entry, rows, plans, environment.TARGET, 'envBase',
+                        {'envPool': context['ranking'], 'envIndustry': context['peerRanking']})
+    errors = {}
+    for field in ('marketUp', 'industryUp', 'calibrated'):
+        predictions = [{**r, 'calibrated': r[field]} for r in forecasts]
+        errors[field] = direction_errors(rows, predictions)
+    entry['environmentErrors'] = errors
+    entry['environmentOutcomes'] = environment_review.outcomes({**context, 'rows': forecasts}, rows, errors['calibrated'])
+
+
+def environment_summary(daily):
+    result = {}
+    for cutoff in ('14:30', '14:45', '15:00'):
+        windows = [w for w in daily if w['cutoff'] == cutoff and 'environmentOutcomes' in w]
+        if not windows:
+            continue
+        info = environment_review.summary(windows)
+        for field in ('marketUp', 'industryUp', 'calibrated'):
+            days = [w['environmentErrors'][field] for w in windows if w['environmentErrors'][field]]
+            if days:
+                info[field] = direction_summary(cutoff, days, [])
+        info['groups'] = ranking_summary(windows, 'envPool') if cutoff != '15:00' else []
+        result[cutoff] = info
+    return result
 
 
 def evaluate(db, through, *, replay=False):
@@ -240,6 +300,8 @@ def evaluate(db, through, *, replay=False):
         result = study(panel, decision, rows, rows[0]['costBps']) if replay else stored.get((day, cutoff))
         if not result:
             continue
+        if replay and result.get('environmentError'):
+            raise ValueError(f'Environment replay failed at {decision}: {result["environmentError"]}')
         if replay and result.get('scanPathError'):
             raise ValueError(f'Scan path replay failed at {decision}: {result["scanPathError"]}')
         if replay and result.get('stagedError'):
@@ -282,6 +344,7 @@ def evaluate(db, through, *, replay=False):
         path = result.get('scanPath')
         if scan_path.compatible(path, decision, rows, rows[0]['costBps']):
             scan_comparison(entry, path, rows, plans)
+        environment_comparison(entry, result.get('environment'), rows, plans)
         daily.append(entry)
     staged_directions, continuation_directions = [], []
     for (cutoff, method), days in errors.items():
@@ -306,6 +369,7 @@ def evaluate(db, through, *, replay=False):
                 books.append({'cutoff': cutoff, 'method': method, 'windows': len(schedule), **account})
     summary = {'version': VERSION, 'origin': 'REPLAY' if replay else 'FORWARD', 'through': through.isoformat(),
                'start': min((d['day'] for d in daily), default=None), 'end': max((d['day'] for d in daily), default=None),
+               'environmentVersion': environment.VERSION, 'environments': environment_summary(daily),
                'scanPath': scan_summary(daily),
                'groups': groups, 'directions': directions, 'stagedDirections': staged_directions,
                'stagedVersion': staged_forecast.VERSION, 'continuationVersion': continuation.VERSION,
@@ -323,6 +387,10 @@ def dashboard(store, now):
         replay = json.loads(path.read_bytes())
         if (replay.get('version') == VERSION and replay.get('origin') == 'REPLAY'
                 and replay.get('stagedVersion', staged_forecast.VERSION) == staged_forecast.VERSION):
+            if replay.get('environmentVersion') != environment.VERSION:
+                replay.pop('environmentVersion', None)
+                replay.pop('environments', None)
+                replay['accounts'] = [a for a in replay.get('accounts', []) if not a['method'].startswith('env')]
             if (replay.get('scanPath') or {}).get('version') != scan_path.VERSION:
                 replay.pop('scanPath', None)
                 replay['accounts'] = [a for a in replay.get('accounts', []) if not a['method'].startswith('scan')]

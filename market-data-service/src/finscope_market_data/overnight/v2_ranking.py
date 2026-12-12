@@ -9,7 +9,7 @@ import lightgbm as lgb
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 
-from finscope_market_data.overnight import continuation_evidence, scan_path, staged_forecast
+from finscope_market_data.overnight import continuation_evidence, environment, scan_path, staged_forecast
 from finscope_market_data.overnight.engine import TARGETS
 from finscope_market_data.overnight.joint_learning import TREE_PARAMETERS, LOSS_THRESHOLD
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, observations, read_panel
@@ -149,6 +149,16 @@ def study(panel, decision, live, cost):
     except Exception as error:
         logger.exception('Staged forecasts unavailable at %s', decision)
         result['stagedError'] = type(error).__name__
+    try:
+        if live[0].get('environmentError'):
+            result['environmentError'] = live[0]['environmentError']
+        else:
+            context = environment.predict(training, decision, live, cost, MIN_DAYS, MIN_PEERS)
+            if context:
+                result['environment'] = context
+    except Exception as error:
+        logger.exception('Market and industry comparison unavailable at %s', decision)
+        result['environmentError'] = type(error).__name__
     if decision.strftime('%H:%M') == scan_path.CUTOFF and any('pathReason' in r or 'path' in r for r in live):
         try:
             path = scan_path.predict(training, decision, live, cost, MIN_DAYS, MIN_PEERS)
@@ -196,6 +206,8 @@ def forward_study(store, decision, candidates, results, cost):
         logger.exception('Continuation forecasts unavailable at %s', decision)
         result['continuationError'] = type(error).__name__
     if panel_error:
+        result.pop('environment', None)
+        result['environmentError'] = panel_error
         result.pop('staged', None)
         result['stagedError'] = panel_error
     return result
