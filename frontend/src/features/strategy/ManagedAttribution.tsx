@@ -7,9 +7,11 @@ export type PairedAttribution = { reason: string } | (Parts & {
   stocks: (Parts & { code: string; name?: string | null; days: number })[];
 });
 
+const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+
 function amount(value: number) {
   return <span className={value > 0 ? 'positive' : value < 0 ? 'negative' : undefined}>
-    {value > 0 ? '+' : ''}{value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+    {money.format(value)}
   </span>;
 }
 
