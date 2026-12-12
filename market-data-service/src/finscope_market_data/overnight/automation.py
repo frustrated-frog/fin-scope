@@ -31,6 +31,7 @@ class OvernightAutomation:
         self.store = AutomationStore(service.store)
         self.clock = service.clock
         self._tick_lock = Lock()
+        self._last_error = None
         self.factor_directory = factor_directory
         self._evaluation_lock = Lock()
         self._evaluation = None
@@ -79,6 +80,8 @@ class OvernightAutomation:
             'positionCount': len(context['positions']), 'holdingStatus': holding_status,
             'heartbeat': self.store.get('heartbeat'),
             'jobs': [{k: v for k, v in job.items() if k not in ('token', 'observations')} for job in jobs]}
+        if self._last_error and state['heartbeat']:
+            state['heartbeat']['error'] = self._last_error
         if summary and self.factor_directory is not None:
             for job in state['jobs']:
                 comparison = visible_window(self.factor_directory, job)
@@ -141,19 +144,19 @@ class OvernightAutomation:
         started = monotonic()
         try:
             self._tick(queued_at)
+            heartbeat = self.store.get('heartbeat') or {}
+            self.store.put('heartbeat', {**heartbeat, 'lastFinishedAt': self.clock().isoformat(),
+                                         'processedAt': heartbeat.get('lastTickAt'),
+                                         'durationSeconds': round(monotonic() - started, 3)})
         finally:
-            try:
-                heartbeat = self.store.get('heartbeat') or {}
-                self.store.put('heartbeat', {**heartbeat, 'lastFinishedAt': self.clock().isoformat(),
-                                            'durationSeconds': round(monotonic() - started, 3)})
-            finally:
-                self._tick_lock.release()
+            self._tick_lock.release()
 
     def _tick(self, queued_at):
         now = self.clock()
         old_heartbeat = self.store.get('heartbeat')
         previous = (old_heartbeat or {}).get('lastTickAt')
-        self.store.put('heartbeat', {'lastTickAt': now.isoformat(), 'previousTickAt': previous, 'error': None,
+        processed = (old_heartbeat or {}).get('processedAt') or previous or now.isoformat()
+        self.store.put('heartbeat', {'lastTickAt': now.isoformat(), 'previousTickAt': previous, 'processedAt': processed, 'error': None,
             'gapSeconds': max(0, (now - datetime.fromisoformat(previous)).total_seconds()) if previous else None,
             'queueDelaySeconds': max(0, (now - queued_at).total_seconds()) if queued_at else None})
         context = self.store.get('context') or AutomationContext().model_dump(mode='json', by_alias=True)
@@ -163,12 +166,14 @@ class OvernightAutomation:
             if job['status'] == 'RUNNING' and now - datetime.fromisoformat(job['startedAt']) >= timedelta(minutes=10):
                 self.store.finish(job, now, status='FAILED', reason='任务租约到期；仅在原有效窗口内重试')
         # Materialize downtime once. The UI retains the latest 100 jobs, without inventing signals.
-        start = datetime.fromisoformat(old_heartbeat['lastTickAt']).date() if old_heartbeat else now.date()
-        day = max(start, now.date() - timedelta(days=30))
+        last_processed = datetime.fromisoformat(processed)
+        day = max(last_processed.date(), now.date() - timedelta(days=30))
         while day <= now.date():
             if next_session(day - timedelta(days=1)) == day:
                 for prepare, cutoff in SLOTS:
                     self._tail(day, prepare, cutoff, context)
+                if last_processed <= datetime.fromisoformat(f'{day}T15:10') and now >= datetime.fromisoformat(f'{day}T18:00'):
+                    self.store.miss_holding_window(day, now)
             day += timedelta(days=1)
         if next_session(now.date() - timedelta(days=1)) == now.date():
             self._holdings(context)
@@ -182,6 +187,8 @@ class OvernightAutomation:
             existing = self.store.job(key)
             if existing and existing['status'] == 'RUNNING':
                 self.store.finish(existing, now, status='INTERRUPTED', reason='运行超过尾盘有效窗口，未记作按时预测')
+            if existing:
+                return
             scan = self.store.job(f'{day}|SCAN|{cutoff}')
             heartbeat = self.store.get('heartbeat') or {}
             diagnostic = {'scanStatus': scan.get('status') if scan else 'NOT_STARTED',
@@ -317,9 +324,11 @@ class OvernightAutomation:
             while not stop.is_set():
                 try:
                     await loop.run_in_executor(executor, self.tick, self.clock())
+                    self._last_error = None
                 except Exception as error:
+                    self._last_error = type(error).__name__
+                    # The database itself may be unavailable. Recovery must not depend on a write.
                     logger.exception('Automatic overnight research failed; next tick will retry')
-                    self.store.put('heartbeat', {**(self.store.get('heartbeat') or {}), 'error': type(error).__name__})
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=POLL_SECONDS)
                 except TimeoutError:

@@ -75,3 +75,37 @@ def test_concurrent_ticks_do_not_queue_duplicate_work(flow, monkeypatch):
     finally:
         release.set()
         thread.join(2)
+
+
+def test_persistent_heartbeat_lock_retries_then_processes_the_pending_window(flow, monkeypatch):
+    import sqlite3
+    from finscope_market_data.overnight import automation
+
+    auto, now, _, scans = flow
+    now[0] = datetime(2026, 11, 11, 14, 40)
+    put = auto.store.put
+    failures = []
+
+    def locked(key, value):
+        if key == 'heartbeat' and len(failures) < 3:
+            failures.append(value)
+            raise sqlite3.OperationalError('database is locked')
+        put(key, value)
+
+    monkeypatch.setattr(auto.store, 'put', locked)
+    monkeypatch.setattr(automation, 'POLL_SECONDS', .01)
+
+    async def scenario():
+        stop = asyncio.Event()
+        task = asyncio.create_task(auto.run(stop))
+        try:
+            async with asyncio.timeout(3):
+                while not auto.store.get('heartbeat') or not auto.store.get('heartbeat').get('processedAt'):
+                    await asyncio.sleep(.01)
+        finally:
+            stop.set()
+            await task
+
+    asyncio.run(scenario())
+    assert len(failures) == 3
+    assert len(scans) == 1

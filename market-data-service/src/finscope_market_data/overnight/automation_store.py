@@ -114,3 +114,13 @@ class AutomationStore:
                  'finishedAt': now.isoformat(), 'attempts': 0, 'reason': '服务未在有效窗口内完成；不回填盘后数据'}
         with self.store.connect() as db:
             db.execute('INSERT OR IGNORE INTO overnight_automation_job VALUES(?,?)', (key, json.dumps(value)))
+
+    def miss_holding_window(self, day, now):
+        key = f'{day}|HOLDING|MISSED'
+        value = dict(key=key, phase='PREDICT', mode='AFTER_CLOSE_HOLDING', signalDate=str(day),
+                     cutoff='15:00', status='MISSED', startedAt=now.isoformat(), finishedAt=now.isoformat(),
+                     attempts=0, reason='整个盘后窗口缺少调度记录，无法确认当时持仓')
+        with self.store.connect() as db:
+            db.execute("""INSERT OR IGNORE INTO overnight_automation_job(key,payload)
+                SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM overnight_automation_job WHERE key GLOB ?)""",
+                       (key, json.dumps(value), f'{day}|HOLDING|*'))

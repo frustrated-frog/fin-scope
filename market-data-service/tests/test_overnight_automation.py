@@ -115,9 +115,10 @@ def test_restart_retains_claims_and_records_downtime_without_late_predictions(fl
     restarted = OvernightAutomation(auto.service, auto.scanner)
     restarted.tick()
     assert not calls and len(scans) == 1
-    assert len([j for j in restarted.store.jobs() if j['status'] == 'MISSED']) == 4
+    assert len([j for j in restarted.store.jobs() if j['status'] == 'MISSED']) == 5
+    assert restarted.store.job('2026-09-21|HOLDING|MISSED')['mode'] == 'AFTER_CLOSE_HOLDING'
     restarted.tick()
-    assert len(restarted.store.jobs()) == 5
+    assert len(restarted.store.jobs()) == 6
 
 
 def test_starting_at_cutoff_does_not_use_a_later_market_scan(flow):
