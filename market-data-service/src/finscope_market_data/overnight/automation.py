@@ -17,6 +17,7 @@ from finscope_market_data.overnight.horizon_forecasts import projections
 from finscope_market_data.overnight.source_comparison import comparison, compose, enrich_archived, nominations, on_time, source_history
 from finscope_market_data.overnight.models import OvernightRequest
 from finscope_market_data.overnight.scanner import MAX_QUOTE_AGE
+from finscope_market_data.overnight.pool_audit import dashboard as pool_dashboard
 from finscope_market_data.overnight.pool_trial import freeze as freeze_pool_trial
 from finscope_market_data.overnight.direction_blend import experts
 from finscope_market_data.overnight.v2_ranking import forward_study
@@ -108,6 +109,13 @@ class OvernightAutomation:
                         except Exception as error:
                             logger.exception('Could not summarize overnight shadow research')
                             self._evaluation['shadowError'] = type(error).__name__
+                        directories = getattr(getattr(self.service, 'daily_inputs', None), 'directories', ())
+                        if directories:
+                            try:
+                                self._evaluation['poolAudit'] = pool_dashboard(self.service.store, directories, now)
+                            except Exception as error:
+                                logger.exception('Could not review the original overnight candidate pool')
+                                self._evaluation['poolAuditError'] = type(error).__name__
                         self._evaluated_at = monotonic()
                     state['history']['quantFactorComparison'] = self._evaluation
         return state
