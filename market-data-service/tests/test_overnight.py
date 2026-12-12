@@ -143,3 +143,21 @@ def test_refresh_failure_is_visible_and_batch_is_bounded(tmp_path):
     assert sum(bool((r.get('outcome') or {}).get('warnings')) for r in results) == 3
     service.refresh_outcomes()
     assert len(set(provider.calls)) == 4
+
+
+def test_freeze_is_idempotent_per_cohort_and_preserves_legacy_evidence(tmp_path):
+    import json
+    store = OvernightStore(tmp_path / 'cohorts.db')
+    req = request(date(2026, 9, 21))
+    report = predict(req, [], datetime(2026, 9, 21, 14, 31))
+    key = json.dumps({'request': req.model_dump(mode='json', by_alias=True),
+                      'modelVersion': report['modelVersion']}, sort_keys=True)
+    with store.connect() as db:
+        db.execute('INSERT INTO overnight_prediction VALUES(?,?,?,?,?)',
+                   ('old', key, report['generatedAt'], json.dumps({**report, 'id': 'old'}), '[]'))
+    assert store.freeze(req, report, [])['id'] == 'old'
+    auto = {**report, 'jointResearch': {'cohort': 'AUTOMATIC'}}
+    original = store.freeze(req, auto, [])
+    assert original['id'] != 'old'
+    assert store.freeze(req, {**auto, 'status': 'CHANGED'}, []) == original
+    assert store.freeze(req, {**report, 'jointResearch': {'cohort': 'QUANT_POOL'}}, [])['id'] != original['id']

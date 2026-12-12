@@ -12,6 +12,10 @@ from finscope_market_data.models import StockSymbol
 from finscope_market_data.overnight.source_comparison import compose, nominations
 
 
+MAX_QUOTE_AGE = 180
+SECURITY_FLAG = re.compile(r'^(?:(?:XD|XR|DR)?S?\*?ST|[NC]|退)|退$')
+
+
 def quote_rows(records):
     return [{'f12': row['code'][2:], 'f14': row['name'], 'f2': row['trade'],
              'f3': row['change_pct'], 'f6': row['amount'], 'f15': row['high'],
@@ -79,37 +83,57 @@ class OvernightCandidateScanner:
             result['sourceCohorts'] = compose(result, nominated, verified)
         return result
 
+    def recheck(self, candidates, decision):
+        """One small batch. Use the decision clock for expiry and receipt clock for future data."""
+        symbols = [StockSymbol(market=code[-2:], code=code[:6])
+                   for code in (row['instrumentCode'] for row in candidates)]
+        rows = quote_rows(self.fallback.fetch_batch(symbols, decision.date()))
+        received = self.clock()
+        if received >= decision:
+            raise ValueError('候选复核已超时')
+        checked = self.select(rows, received, len(symbols), allow_missing_ratio=True)
+        return {r['instrumentCode']: r for r in checked['observations']
+                if (decision - datetime.fromisoformat(r['quoteAt'])).total_seconds() <= MAX_QUOTE_AGE}
+
     @staticmethod
     def select(rows, now, limit, allow_missing_ratio=False):
         candidates = {}
         observations = {}
         broad = {}
         fresh = set()
+        # A later quote can invalidate a previous hit on the other leaderboard.
+        latest = {}
         for row in rows:
+            try:
+                observed = datetime.fromtimestamp(float(row['f124']), ZoneInfo('Asia/Shanghai')).replace(tzinfo=None)
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                continue
+            if observed.date() != now.date() or not 0 <= (now - observed).total_seconds() <= MAX_QUOTE_AGE:
+                continue
             code = str(row.get('f12', ''))
-            name = str(row.get('f14', ''))
+            if code not in latest or observed >= latest[code][0]:
+                latest[code] = (observed, row)
+        for observed, row in latest.values():
+            code = str(row.get('f12', ''))
+            name = str(row.get('f14') or '').strip()
             if not re.fullmatch(r'(?:600|601|603|605|000|001|002|003|300|301)\d{3}', code):
                 continue
-            if not name or any(flag in name.upper() for flag in ('ST', '退', 'N', 'C')):
+            if not name or SECURITY_FLAG.search(''.join(name.upper().split())):
                 continue
             try:
                 price, change, amount, high, low, opening = [float(row[key])
                     for key in ('f2', 'f3', 'f6', 'f15', 'f16', 'f17')]
                 ratio = None if allow_missing_ratio and row.get('f10') is None else float(row['f10'])
-                observed = datetime.fromtimestamp(float(row['f124']), ZoneInfo('Asia/Shanghai')).replace(tzinfo=None)
                 if not all(math.isfinite(v) for v in (price, change, amount, high, low, opening)):
                     continue
                 if ratio is not None and not math.isfinite(ratio):
                     continue
             except (KeyError, TypeError, ValueError, OverflowError, OSError):
                 continue
-            # A response receipt timestamp alone cannot prove a quote belongs to today.
-            if observed.date() != now.date() or not 0 <= (now - observed).total_seconds() <= 600:
-                continue
-            fresh.add(code)
             board_limit = 19 if code.startswith(('300', '301')) else 9
             if low <= 0 or high < low or not low <= price <= high or opening <= 0:
                 continue
+            fresh.add(code)
             location = (price - low) / (high - low) if high > low else 0
             reasons = []
             if amount < 100_000_000:
@@ -127,7 +151,8 @@ class OvernightCandidateScanner:
             symbol = code + ('.SH' if code.startswith('6') else '.SZ')
             observation = {'instrumentCode': symbol, 'instrumentName': name,
                 'changePct': change, 'amount': amount, 'volumeRatio': ratio,
-                'quoteAt': observed.isoformat(), 'priorityScore': round(score, 2)}
+                'quoteAt': observed.isoformat(), 'rangePosition': location, 'fromOpen': price / opening - 1,
+                'priorityScore': round(score, 2)}
             observations[symbol] = {**observation, 'rejectionReasons': reasons}
             if not reasons:
                 candidates[symbol] = observation

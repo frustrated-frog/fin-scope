@@ -16,6 +16,7 @@ from finscope_market_data.overnight.quant_factor_evaluation import evaluate_wind
 from finscope_market_data.overnight.horizon_forecasts import projections
 from finscope_market_data.overnight.source_comparison import comparison, compose, enrich_archived, nominations, on_time, source_history
 from finscope_market_data.overnight.models import OvernightRequest
+from finscope_market_data.overnight.scanner import MAX_QUOTE_AGE
 from finscope_market_data.overnight.history_backfill import DESIRED_DAYS
 
 logger = logging.getLogger(__name__)
@@ -172,7 +173,8 @@ class OvernightAutomation:
             if next_session(day - timedelta(days=1)) == day:
                 for prepare, cutoff in SLOTS:
                     self._tail(day, prepare, cutoff, context)
-                if last_processed <= datetime.fromisoformat(f'{day}T15:10') and now >= datetime.fromisoformat(f'{day}T18:00'):
+                if (last_processed < datetime.fromisoformat(f'{day}T18:00') <= now
+                        and self.store.get('lastFreshLedgerDay') != str(day)):
                     self.store.miss_holding_window(day, now)
             day += timedelta(days=1)
         if next_session(now.date() - timedelta(days=1)) == now.date():
@@ -215,15 +217,11 @@ class OvernightAutomation:
                         self.store.finish(job, completed, status='COMPLETED', snapshotAt=completed.isoformat(),
                                           evaluationLimit=evaluation_limit, displayLimit=context['candidateLimit'], **result)
                 except Exception as error:
-                    self.store.finish(job, self.clock(), status='FAILED', reason=f'候选扫描失败：{type(error).__name__}: {error}')
+                    logger.exception('Candidate scan failed for %s', scan_key)
+                    self.store.finish(job, self.clock(), status='FAILED', reason=f'候选扫描失败：{type(error).__name__}')
             scan = self.store.job(scan_key)
-            if scan and scan['status'] == 'COMPLETED' and self.clock() < cutoff_at and hasattr(self.service, 'prewarm'):
-                # One acquisition per minute during the preparation window, durable across restarts.
-                warm_key = f'{day}|PREWARM|{cutoff}|{now:%H:%M}'
-                warm = self.store.claim(warm_key, now, {**metadata, 'phase': 'PREWARM'})
-                if warm:
-                    results = self.service.prewarm([row['instrumentCode'] for row in scan['candidates'] + scan.get('sourceCohorts', {}).get('extra', [])])
-                    self.store.finish(warm, self.clock(), status='COMPLETED', results=results)
+            if scan and scan['status'] == 'COMPLETED':
+                self._prepare(scan, cutoff_at, metadata)
             return
         job = self.store.claim(key, now, metadata)
         if not job:
@@ -236,16 +234,24 @@ class OvernightAutomation:
         requests = [OvernightRequest(instrument_code=row['instrumentCode'], signal_date=day,
             mode='TAIL_ENTRY', cutoff=cutoff, cost_bps=context['tailCostBps']) for row in scan['candidates']]
         extra = (scan.get('sourceCohorts') or {}).get('extra', [])
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            results = list(pool.map(self._generate, requests))
+        checks = self._checks(scan, cutoff_at)
+        def generate(request, cohort='AUTOMATIC'):
+            if request.instrument_code in checks['excluded']:
+                return {'instrumentCode': request.instrument_code, 'status': 'SKIPPED',
+                        'reason': checks['excluded'][request.instrument_code]}
+            return self._generate(request, cohort)
+
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix='overnight-tail') as pool:
+            results = list(pool.map(generate, requests))
             summary = prediction_summary(results)
+            summary['quoteCheck'] = checks
             if self.factor_directory is not None:
                 factors = factor_context(self.factor_directory, cutoff_at, [r.instrument_code for r in requests])
                 comparison = rank_window(factors, scan['candidates'], results, 'FORWARD')
                 summary['quantFactors'] = comparison
             base_completed = self.clock()
             summary['baseCompletedAt'] = base_completed.isoformat()
-            extra_results = list(pool.map(lambda row: self._generate(OvernightRequest(
+            extra_results = list(pool.map(lambda row: generate(OvernightRequest(
                 instrument_code=row['instrumentCode'], signal_date=day, mode='TAIL_ENTRY', cutoff=cutoff,
                 cost_bps=context['tailCostBps']), cohort='QUANT_POOL'), extra))
         if 'sourceCohorts' in scan:
@@ -256,6 +262,58 @@ class OvernightAutomation:
         self.store.finish(job, finished, **summary, candidates=scan['candidates'], results=results,
                           snapshotAt=scan['snapshotAt'], ranking=rank_candidates(results),
                           displayLimit=context['candidateLimit'])
+
+    def _prepare(self, scan, decision, metadata):
+        now = self.clock()
+        remaining = (decision - now).total_seconds()
+        candidates = scan['candidates'] + scan.get('sourceCohorts', {}).get('extra', [])
+        if not candidates or remaining <= 15:
+            return
+        recheck = remaining <= 120
+        if recheck and not hasattr(self.scanner, 'recheck'):
+            return
+        if not recheck and not hasattr(self.service, 'prewarm'):
+            return
+        suffix = 'CHECK' if recheck else now.strftime('%H:%M')
+        if recheck and remaining <= 60:
+            suffix = 'FINAL'
+        key = f"{scan['signalDate']}|PREWARM|{scan['cutoff']}|{suffix}"
+        job = self.store.claim(key, now, {**metadata, 'phase': 'PREWARM'})
+        if not job:
+            return
+        try:
+            if recheck:
+                verified = self.scanner.recheck(candidates, decision)
+                self.store.finish(job, self.clock(), status='COMPLETED', verified=verified)
+            else:
+                results = self.service.prewarm([row['instrumentCode'] for row in candidates])
+                self.store.finish(job, self.clock(), status='COMPLETED', results=results)
+        except Exception as error:
+            logger.exception('Overnight preparation failed for %s', key)
+            self.store.finish(job, self.clock(), status='FAILED', reason=type(error).__name__)
+
+    def _checks(self, scan, decision):
+        candidates = scan['candidates'] + scan.get('sourceCohorts', {}).get('extra', [])
+        verified = {}
+        check = {}
+        for suffix in ('CHECK', 'FINAL'):
+            attempt = self.store.job(f"{scan['signalDate']}|PREWARM|{scan['cutoff']}|{suffix}")
+            if attempt and attempt.get('finishedAt') and attempt['finishedAt'] < decision.isoformat():
+                check = attempt
+                if attempt['status'] == 'COMPLETED':
+                    verified.update(attempt['verified'])
+        excluded = {}
+        for row in candidates:
+            code = row['instrumentCode']
+            current = verified.get(code)
+            if current and not current['broadEligible']:
+                excluded[code] = '复核未通过流动性、涨跌幅或非一字行情要求'
+            elif not current and scan.get('sourceCode'):
+                at = row.get('quoteAt')
+                if not at or not 0 < (decision - datetime.fromisoformat(at)).total_seconds() <= MAX_QUOTE_AGE:
+                    excluded[code] = '决策前三分钟无有效报价'
+        return {'verified': verified, 'excluded': excluded, 'maxAgeSeconds': MAX_QUOTE_AGE,
+                'status': check.get('status', 'NOT_STARTED'), 'finishedAt': check.get('finishedAt')}
 
     def _generate(self, request, cohort='AUTOMATIC'):
         cutoff = datetime.fromisoformat(f'{request.signal_date}T{request.cutoff}')
@@ -276,6 +334,7 @@ class OvernightAutomation:
                 'projections': projections(report), 'dailyInputs': (report.get('jointResearch') or {}).get('dailyInputs'),
                 'acquisition': report.get('acquisition')}
         except Exception as error:
+            logger.exception('Overnight prediction failed for %s at %s', request.instrument_code, cutoff)
             return {'instrumentCode': request.instrument_code, 'status': 'FAILED',
                     'reason': f'研究失败：{type(error).__name__}'}
 
@@ -286,6 +345,8 @@ class OvernightAutomation:
         received = context.get('receivedAt')
         if not received or not 0 <= (now - datetime.fromisoformat(received)).total_seconds() <= 180:
             return
+        if self.store.get('lastFreshLedgerDay') != str(now.date()):
+            self.store.put('lastFreshLedgerDay', str(now.date()))
         processed = 0
         for position in context['positions']:
             # A ledger revision has its own job, while unchanged reports remain immutable.

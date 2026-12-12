@@ -438,3 +438,58 @@ def test_legacy_replay_never_fills_missing_prediction_or_outcome():
         'projections': {'CLOSE': {'JOINT': -.012}}}], 'REPLAY', None)
     assert study['targets']['CLOSE']['base'][0]['expected'] == -.012
     assert not study['targets']['CLOSE']['expanded'] and study['targets']['CLOSE']['settled'] is None
+
+
+def test_latest_quote_invalidates_old_hit_and_only_status_markers_exclude_names():
+    now = datetime(2026, 9, 21, 14, 21)
+    newer = quote()['f124'] + 45
+    rows = [quote(f124=newer, f3=9.99), quote(), quote('600002', f14='华测C科技'),
+            quote('600003', f14='*ST风险'), quote('600004', f14='N发行'),
+            quote('600005', f14='C新股'), quote('600006', f14='正常N'),
+            quote('600007', f124=newer - 166), quote('600008', f14=None)]
+    result = OvernightCandidateScanner.select(rows, now, 6)
+    assert {r['instrumentCode'] for r in result['candidates']} == {'600002.SH', '600006.SH'}
+    assert next(r for r in result['observations'] if r['instrumentCode'] == '605058.SH')['changePct'] == 9.99
+
+
+def test_refresh_keeps_original_cohort_but_skips_limit_and_missing_quotes(flow):
+    auto, now, calls, _ = flow
+    rows = [quote(f'60000{i}') for i in range(1, 4)]
+    auto.scanner.scan = lambda at, limit: OvernightCandidateScanner.select(rows, at, limit)
+    def batch(symbols, day):
+        assert len(symbols) == 3
+        if now[0].minute == 29:
+            raise OSError('offline')
+        return [{'code': f'sh60000{i}', 'name': '测试', 'trade': 23, 'change_pct': change,
+                 'amount': 2e8, 'high': 23.2, 'low': 20, 'open': 21,
+                 'observed_at': now[0].replace(tzinfo=ZoneInfo('Asia/Shanghai'))}
+                for i, change in [(1, 2), (2, 9.9)]]
+    scanner = OvernightCandidateScanner(fallback=SimpleNamespace(fetch_batch=batch), clock=auto.clock)
+    auto.scanner.recheck = scanner.recheck
+    for minute in (20, 28, 28, 29, 30, 30):
+        now[0] = now[0].replace(minute=minute)
+        auto.tick()
+    job = auto.store.job('2026-09-21|TAIL|14:30')
+    assert [req.instrument_code for req in calls] == ['600001.SH']
+    assert len(job['results']) == len(job['candidates']) == 3
+    assert set(job['quoteCheck']['excluded']) == {'600002.SH', '600003.SH'}
+    assert job['quoteCheck']['status'] == 'FAILED'
+
+
+def test_stale_ledger_records_miss_even_when_scheduler_keeps_running(flow):
+    auto, now, calls, _ = flow
+    for hour in (15, 16, 17, 18):
+        now[0] = now[0].replace(hour=hour)
+        auto.tick()
+    assert auto.store.job('2026-09-21|HOLDING|MISSED')['status'] == 'MISSED'
+    assert not calls
+
+
+def test_empty_fresh_ledger_is_not_a_missed_window(flow):
+    auto, now, _, _ = flow
+    now[0] = now[0].replace(hour=16)
+    auto.sync_context(AutomationContext())
+    auto.tick()
+    now[0] = now[0].replace(hour=18)
+    auto.tick()
+    assert not auto.store.job('2026-09-21|HOLDING|MISSED')

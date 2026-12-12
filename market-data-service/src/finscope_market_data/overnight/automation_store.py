@@ -77,7 +77,8 @@ class AutomationStore:
                 age = now - datetime.fromisoformat(old['startedAt'])
                 if not changed_policy and (old['status'] not in {'FAILED', 'RUNNING'} or old['attempts'] >= 3):
                     return None
-                if age < timedelta(seconds=60) or (old['status'] == 'RUNNING' and age < timedelta(minutes=10)):
+                lease = timedelta(minutes=2 if old.get('phase') == 'DISCOVER' else 10)
+                if age < timedelta(seconds=60) or (old['status'] == 'RUNNING' and age < lease):
                     return None
             value = {**metadata, 'key': key, 'status': 'RUNNING', 'startedAt': now.isoformat(),
                      'attempts': 1 if changed_policy else old.get('attempts', 0) + 1, 'token': uuid4().hex}
@@ -119,7 +120,7 @@ class AutomationStore:
         key = f'{day}|HOLDING|MISSED'
         value = dict(key=key, phase='PREDICT', mode='AFTER_CLOSE_HOLDING', signalDate=str(day),
                      cutoff='15:00', status='MISSED', startedAt=now.isoformat(), finishedAt=now.isoformat(),
-                     attempts=0, reason='整个盘后窗口缺少调度记录，无法确认当时持仓')
+                     attempts=0, reason='盘后窗口未收到有效账本或调度中断，无法确认当时持仓')
         with self.store.connect() as db:
             db.execute("""INSERT OR IGNORE INTO overnight_automation_job(key,payload)
                 SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM overnight_automation_job WHERE key GLOB ?)""",

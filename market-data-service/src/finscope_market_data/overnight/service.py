@@ -52,9 +52,10 @@ class OvernightService:
                 logger.exception('Daily inputs unavailable for %s', request.instrument_code)
                 daily = ({'status': 'DAILY_SOURCE_UNAVAILABLE', 'day': None}, None)
         report = predict(request, bars, now, daily)
+        if self.joint is not None or cohort != 'CUSTOM':
+            report['jointResearch'] = {'cohort': cohort}
         if self.joint is not None:
             joint_report = deepcopy(report)
-            joint_report['jointResearch'] = {'cohort': cohort}
             try:
                 self.joint.attach(joint_report, request, bars)
                 report = joint_report

@@ -109,3 +109,16 @@ def test_persistent_heartbeat_lock_retries_then_processes_the_pending_window(flo
     asyncio.run(scenario())
     assert len(failures) == 3
     assert len(scans) == 1
+
+
+def test_restart_recovers_orphan_scan_before_cutoff_but_old_worker_cannot_publish(flow):
+    auto, now, _, scans = flow
+    orphan = auto.store.claim('2026-09-21|SCAN|14:30', now[0], {'phase': 'DISCOVER'})
+    now[0] = now[0].replace(minute=21)
+    auto.tick()
+    assert not scans
+    now[0] = now[0].replace(minute=22)
+    auto.tick()
+    auto.store.finish(orphan, now[0], status='FAILED')
+    assert len(scans) == 1
+    assert auto.store.job(orphan['key'])['status'] == 'COMPLETED'

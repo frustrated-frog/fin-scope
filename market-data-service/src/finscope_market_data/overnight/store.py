@@ -177,11 +177,21 @@ class OvernightStore:
         return json.loads(row[0]) if row else None
 
     def freeze(self, request, report, inputs):
-        key = json.dumps({'request': request.model_dump(mode='json', by_alias=True),
-                          'modelVersion': report['modelVersion']}, sort_keys=True)
-        identifier = hashlib.sha256(key.encode()).hexdigest()
-        report = {**report, 'id': identifier, 'request': request.model_dump(mode='json', by_alias=True)}
+        identity = {'request': request.model_dump(mode='json', by_alias=True),
+                    'modelVersion': report['modelVersion']}
+        legacy = json.dumps(identity, sort_keys=True)
+        cohort = (report.get('jointResearch') or {}).get('cohort', 'CUSTOM')
+        key = json.dumps({**identity, 'cohort': cohort}, sort_keys=True)
         with self.connect() as db:
+            old = db.execute('SELECT payload FROM overnight_prediction WHERE request_key=?', (legacy,)).fetchone()
+            if old:
+                previous = json.loads(old[0])
+                if (previous.get('jointResearch') or {}).get('cohort', 'CUSTOM') == cohort:
+                    return previous
+            elif cohort == 'CUSTOM':
+                key = legacy
+            identifier = hashlib.sha256(key.encode()).hexdigest()
+            report = {**report, 'id': identifier, 'request': request.model_dump(mode='json', by_alias=True)}
             db.execute('INSERT OR IGNORE INTO overnight_prediction VALUES(?,?,?,?,?)',
                 (identifier, key, report['generatedAt'], json.dumps(report), json.dumps(inputs)))
             return json.loads(db.execute('SELECT payload FROM overnight_prediction WHERE id=?', (identifier,)).fetchone()[0])
