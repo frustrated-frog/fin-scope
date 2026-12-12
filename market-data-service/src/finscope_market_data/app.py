@@ -168,7 +168,7 @@ def create_app(
 
     capture = OvernightCapture(overnight)
     automation = OvernightAutomation(overnight, OvernightCandidateScanner(fallback=tencent_market,
-        factor_directory=config.data_dir / 'discovery-research'),
+        factor_directory=config.data_dir / 'discovery-research', package_directories=overnight.daily_inputs.directories),
                                      config.data_dir / 'discovery-research')
     overnight.joint = OvernightJointResearch(overnight.store, automation.store)
     joint_worker = OvernightJointWorker(automation, overnight.joint)

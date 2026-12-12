@@ -47,6 +47,10 @@ export function HorizonReadings({ report, estimates, daily }: { report?: Overnig
   </section>;
 }
 
+const laneNames: Record<string, string> = {
+  STABLE_TREND: '稳健动量', REVERSAL: '超跌回升', PULLBACK: '缩量回踩', BREAKOUT: '放量突破', INDUSTRY: '强行业领涨',
+};
+
 export function HorizonRanking({ job, onSelect }: { job: OvernightAutomationJob; onSelect: (code: string) => void }) {
   const [target, setTarget] = useState<ExitHorizon>('10:00');
   const [arm, setArm] = useState<'base' | 'expanded'>('base');
@@ -72,9 +76,11 @@ export function HorizonRanking({ job, onSelect }: { job: OvernightAutomationJob;
           <td>{percent(f?.relative_momentum_20)}</td><td>{percent(f?.volatility_20)}</td><td>{f?.amount_ratio_20?.toFixed(2) ?? '—'}</td></tr>;
       })}</tbody></table>}
     {rows.length > 6 && <button type="button" onClick={() => setShowAll(!showAll)}>{showAll ? '收起' : `查看全部 ${rows.length} 只`}</button>}
-    {arm === 'expanded' && <><p>研究池 {s.poolDay ?? '尚无可用快照'} · 按 20 日动量与低波动综合排名，经尾盘行情与流动性筛选，替换原名单末尾 {s.extra.length} 只。</p>
-      {s.extra.length > 0 && <table><thead><tr><th>量化池补入</th><th>行情时刻</th><th>20 日动量</th><th>20 日日波动</th></tr></thead><tbody>
-        {s.extra.map(r => <tr key={r.instrumentCode}><th>{r.instrumentName}<small>{r.instrumentCode}</small></th><td>{r.quoteAt.slice(11, 19)}</td>
+    {arm === 'expanded' && <><p>研究池 {s.poolDay ?? '尚无可用快照'} · {s.poolVersion
+      ? `${s.universeSource === 'TDX' ? '日线包' : '发现池'}覆盖 ${s.universeSize} 只，分策略提名 ${s.nominatedCount} 只`
+      : '按 20 日动量与低波动综合排名'}，经尾盘行情与流动性筛选，替换原名单末尾 {s.extra.length} 只。</p>
+      {s.extra.length > 0 && <table><thead><tr><th>量化池补入</th><th>入选依据</th><th>行情时刻</th><th>20 日动量</th><th>20 日日波动</th></tr></thead><tbody>
+        {s.extra.map(r => <tr key={r.instrumentCode}><th>{r.instrumentName}<small>{r.instrumentCode}</small></th><td>{laneNames[r.lane ?? ''] ?? '动量与低波动'}{r.industry && <small>{r.industry}</small>}</td><td>{r.quoteAt.slice(11, 19)}</td>
           <td>{percent(r.momentum)}</td><td>{percent(r.volatility)}</td></tr>)}</tbody></table>}
       {s.origin === 'REPLAY' && <p>补入股票当时没有冻结分时预测。此窗口仅可查看补入名单和原扫描排序。</p>}</>}
     {s.origin === 'FORWARD' && <p>同窗前三等权实际扣费收益　原扫描 {percent(result.settled?.base)}　加入量化池 {percent(result.settled?.quant)}

@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo
 from finscope_market_data.providers.http import ProviderHttpClient
 from finscope_market_data.providers.base import ProviderError
 from finscope_market_data.models import StockSymbol
-from finscope_market_data.overnight.source_comparison import compose, nominations
+from finscope_market_data.overnight.source_comparison import compose
+from finscope_market_data.overnight.pool_expansion import diversified_pool, POOL_VERSION
 
 
 MAX_QUOTE_AGE = 180
@@ -24,7 +25,8 @@ def quote_rows(records):
 
 
 class OvernightCandidateScanner:
-    def __init__(self, fallback=None, clock=None, factor_directory=None):
+    def __init__(self, fallback=None, clock=None, factor_directory=None, package_directories=()):
+        self.package_directories = package_directories
         self.factor_directory = factor_directory
         self.fallback = fallback
         self.clock = clock or (lambda: datetime.now(ZoneInfo('Asia/Shanghai')).replace(tzinfo=None))
@@ -50,7 +52,7 @@ class OvernightCandidateScanner:
             await http.aclose()
 
     def scan(self, now, limit):
-        nominated = nominations(self.factor_directory, now)
+        nominated = diversified_pool(self.factor_directory, self.package_directories, now)
         verification = None
         try:
             rows = asyncio.run(self._quotes())
@@ -80,7 +82,10 @@ class OvernightCandidateScanner:
                     verified.extend(self.select(verification, self.clock(), limit, allow_missing_ratio=True)['observations'])
             except Exception as error:
                 result.setdefault('warnings', []).append(f'量化池独立报价未取得：{type(error).__name__}，仅使用本轮已核验行情')
-            result['sourceCohorts'] = compose(result, nominated, verified)
+            info = next(iter(nominated.values()), {})
+            result['sourceCohorts'] = {**compose(result, nominated, verified), 'poolVersion': POOL_VERSION,
+                'universeSize': info.get('universeSize', 0), 'universeSource': info.get('universeSource'),
+                'nominatedCount': len(nominated)}
         return result
 
     def recheck(self, candidates, decision):

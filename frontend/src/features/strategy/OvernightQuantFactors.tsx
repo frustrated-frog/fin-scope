@@ -58,7 +58,7 @@ export function HoldingFactorContext({ context, stock }: { context: OvernightQua
 export function OvernightFactorPerformance({ study }: { study: OvernightQuantEvaluation }) {
   return <>{study.sourceHistory && <section className="overnight-factor-panel"><header><b>量化池补选后的实际收益</b><span>{study.start} — {study.end}</span></header>
     {study.sourceHistory.length ? <table><thead><tr><th>尾盘 → 次日退出</th><th>完整配对 / 冻结窗口</th><th>原扫描前三</th><th>扩展前三</th></tr></thead>
-      <tbody>{study.sourceHistory.map(g => <tr key={g.cutoff + g.target}><th>{g.cutoff} → {g.target === 'OPEN' ? '开盘' : g.target === 'CLOSE' ? '收盘' : g.target}</th>
+      <tbody>{study.sourceHistory.map(g => <tr key={g.cutoff + g.target + g.poolVersion}><th>{g.poolVersion === 'overnight-diverse-v2' ? '多策略' : '动量低波'} · {g.cutoff} → {g.target === 'OPEN' ? '开盘' : g.target === 'CLOSE' ? '收盘' : g.target}</th>
         <td>{g.paired} / {g.windows}</td><td>{signed(g.base, '%')}</td><td>{signed(g.expanded, '%')}</td></tr>)}</tbody></table>
       : <p>等待首个按新名单冻结的尾盘窗口。两组按同一时点、相同费用和前三等权计算。</p>}</section>}
     <section className="overnight-factor-panel" aria-label="量化因子选股对照"><header><b>量化因子改善了前三名的收益吗？</b>

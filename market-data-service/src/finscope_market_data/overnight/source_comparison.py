@@ -1,4 +1,5 @@
 """Two equal-size lists share one frozen forecast per security and exit."""
+from collections import defaultdict
 from datetime import datetime, timedelta
 import json
 import logging
@@ -6,6 +7,7 @@ import logging
 from finscope_market_data.discovery.daily_matrix import slices
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight.engine import TARGETS
+from finscope_market_data.overnight.pool_expansion import interleave
 from finscope_market_data.overnight.horizon_forecasts import projections
 from finscope_market_data.overnight.quant_factor_evaluation import paired_returns
 from finscope_market_data.paper.classic_components import percentiles
@@ -44,14 +46,23 @@ def compose(scan, nominated, observations):
             reasons = row.get('ruleRejectionReasons')
             tradable = reasons is not None and not set(reasons).intersection(
                 {'LOW_LIQUIDITY', 'WEAK_OR_ONE_PRICE', 'CHANGE_OUTSIDE_RULE'})
+        bare = code.split('.')[0]
+        if bare in eligible and eligible[bare]['quoteAt'] > row['quoteAt']:
+            continue
         if tradable and code not in original:
-            eligible[code.split('.')[0]] = row
-    extra = []
+            eligible[bare] = row
+        else:
+            eligible.pop(bare, None)
+    lanes = defaultdict(list)
     for bare, factors in nominated.items():
         if bare in eligible:
-            row = eligible[bare]
-            extra.append({k: row[k] for k in ('instrumentCode', 'instrumentName', 'quoteAt')} |
-                         {'selectionLane': 'QUANT_POOL', **factors})
+            lanes[factors.get('lane', 'LEGACY')].append(bare)
+    extra = []
+    for bare, _ in interleave(lanes):
+        factors = nominated[bare]
+        row = eligible[bare]
+        extra.append({k: row[k] for k in ('instrumentCode', 'instrumentName', 'quoteAt')} |
+                     {'selectionLane': 'QUANT_POOL', **factors})
     count = min(len(extra), max(1, len(baseline) // 3), len(baseline))
     return {'poolDay': next((r['poolDay'] for r in nominated.values()), None),
             'base': [r['instrumentCode'] for r in baseline],
@@ -110,7 +121,6 @@ def on_time(job, decision, timestamp='finishedAt'):
 
 
 def source_history(store, now):
-    from collections import defaultdict
     from statistics import fmean
     groups = defaultdict(list)
     with store.connect() as db:
@@ -124,11 +134,11 @@ def source_history(store, now):
                 continue
             study = comparison(job['sourceCohorts'], job['candidates'], job['results'] + job['extraResults'], 'FORWARD', db)
             for target, value in study['targets'].items():
-                groups[job['cutoff'], target].append(value['settled'])
+                groups[job['cutoff'], target, study.get('poolVersion', 'LEGACY')].append(value['settled'])
     result = []
-    for (cutoff, target), outcomes in groups.items():
+    for (cutoff, target, version), outcomes in groups.items():
         paired = [o for o in outcomes if o]
-        result.append({'cutoff': cutoff, 'target': target, 'windows': len(outcomes), 'paired': len(paired),
+        result.append({'cutoff': cutoff, 'target': target, 'poolVersion': version, 'windows': len(outcomes), 'paired': len(paired),
                        'base': fmean(o['base'] for o in paired) if paired else None,
                        'expanded': fmean(o['quant'] for o in paired) if paired else None})
     return result

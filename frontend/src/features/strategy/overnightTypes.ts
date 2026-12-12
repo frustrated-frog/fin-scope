@@ -10,8 +10,9 @@ export interface DailyInputs {
 }
 interface RankedName { code: string; name?: string; expected: number; reportId?: string }
 export interface SourceStudy {
+  poolVersion?: string; universeSize?: number; universeSource?: string; nominatedCount?: number;
   base: string[]; expanded: string[]; poolDay?: string; origin: 'FORWARD' | 'REPLAY' | 'LATE';
-  extra: Array<{ instrumentCode: string; instrumentName: string; momentum: number; volatility: number; quoteAt: string }>;
+  extra: Array<{ instrumentCode: string; instrumentName: string; momentum: number; volatility: number; quoteAt: string; lane?: string; industry?: string }>;
   targets: Record<ExitHorizon, { family?: EstimateFamily; base: RankedName[]; expanded: RankedName[];
     settled?: { base: number; quant: number; changed: boolean } }>;
 }
@@ -61,7 +62,7 @@ export interface OvernightQuantFactors {
     probability: number | null; score: number | null; factorScore: number | null; factors: OvernightStockFactors | null }>;
 }
 export interface OvernightQuantEvaluation {
-  sourceHistory?: Array<{ cutoff: string; target: ExitHorizon; windows: number; paired: number; base: number | null; expanded: number | null }>;
+  sourceHistory?: Array<{ poolVersion?: string; cutoff: string; target: ExitHorizon; windows: number; paired: number; base: number | null; expanded: number | null }>;
   start: string; end: string; groups: Array<{ origin: 'REPLAY' | 'FORWARD'; cutoff: string; target: string;
     windows: number; paired: number; changed: number; base: number | null; quant: number | null; delta: number | null }>;
 }

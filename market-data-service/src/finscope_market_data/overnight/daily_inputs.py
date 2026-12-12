@@ -23,20 +23,25 @@ def _package(path, revision):
             for r in records if r.previous_close > 0 and r.volume > 0}
 
 
+def package_files(directories, first, last, as_of):
+    files = {}
+    for directory in directories:
+        for path in directory.glob('????????.zip'):
+            day = date.fromisoformat(path.stem).isoformat()
+            if first <= day <= last:
+                stamp = path.stat().st_mtime_ns
+                if stamp / 1e9 <= local(as_of).timestamp() and (day not in files or stamp < files[day][1]):
+                    files[day] = (path, stamp)
+    return files
+
+
 class OvernightDailyInputs:
     def __init__(self, store, directories):
         self.store = store
         self.directories = directories
 
     def package_prices(self, key, first, last, as_of):
-        files = {}
-        for directory in self.directories:
-            for path in directory.glob('????????.zip'):
-                day = date.fromisoformat(path.stem).isoformat()
-                if first <= day <= last:
-                    stamp = path.stat().st_mtime_ns
-                    if stamp / 1e9 <= local(as_of).timestamp() and (day not in files or stamp < files[day][1]):
-                        files[day] = (path, stamp)
+        files = package_files(self.directories, first, last, as_of)
         prices = {}
         level = 1.
         for day, item in sorted(files.items()):
