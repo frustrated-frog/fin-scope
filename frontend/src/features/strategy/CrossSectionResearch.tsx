@@ -43,9 +43,10 @@ type DailyStudy = {
     start: string; end: string; reproduced: { strategy: boolean; control: boolean };
     strategy: Contribution; control: Contribution;
   };
-  versions: { id: number; capital: number; status?: string; control?: boolean;
+  versions: { id: number; capital: number; status?: string; control?: boolean; lifecycle?: string;
     exposure?: { targetHeld: number; targetCount: number; deviation: number; stale: number };
-    plan?: { day: string; orders: number; targets: number; belowLot: number; missingRaw: number; belowLotWeight?: number } }[];
+    plan?: { day: string; orders: number; targets: number; belowLot: number; missingRaw: number; belowLotWeight?: number;
+      targetExecution?: boolean; consumed?: boolean } }[];
   error?: string;
   notice?: string;
   review?: string;
@@ -150,6 +151,96 @@ function percent(value: number) {
   return (value > 0 ? '+' : '') + (100 * value).toFixed(2) + '%';
 }
 
+function drawdown(value?: number | null) {
+  return value == null ? '—' : percent(-Math.abs(value));
+}
+
+function signed(value?: number | null, points = false) {
+  if (value == null) {
+    return '—';
+  }
+  return <span className={value > 0 ? 'positive' : value < 0 ? 'negative' : undefined}>
+    {points ? percent(value).slice(0, -1) : percent(value)}
+  </span>;
+}
+
+function accountNote(study: DailyStudy) {
+  const primary = study.versions.find(version => !version.control);
+  if (!primary) {
+    return study.review ? '仅回测' : '待评议';
+  }
+  if (primary.lifecycle && primary.lifecycle !== 'RUNNING') {
+    return primary.status;
+  }
+  const plan = primary.plan;
+  if (plan?.targetExecution && !plan.consumed) {
+    return plan.day.slice(5) + ' 计划 · ' + plan.targets + ' 只目标';
+  }
+  const result = study.forward?.find(row => row.id === primary.id);
+  return result ? result.day.slice(5) + ' 主账户 ' + percent(result.net) : '等待首个共同收盘';
+}
+
+export function ManagedComparisons({ campaigns, onAccount }: {
+  campaigns: CrossCampaign[]; onAccount?: (id: number) => void;
+}) {
+  const [phase, setPhase] = useState<'development' | 'holdout'>('holdout');
+  const studies = campaigns.flatMap(batch => batch.studies.filter(study => study.portfolioAware)
+    .map(study => ({ job: batch.id, study, sample: (study.dailyExecution ?? study.execution)?.[phase] })));
+  if (!studies.length) {
+    return null;
+  }
+  const scale = Math.max(0.0001, ...studies.map(({ sample }) => {
+    if (sample?.strategy.net == null || sample.control.net == null) {
+      return 0;
+    }
+    return Math.abs(sample.strategy.net - sample.control.net);
+  }));
+  return <article className="rw-panel al-managed" aria-label="持仓策略整手回测">
+    <header>
+      <strong>持仓策略 · 整手回测</strong>
+      <span>扣费后收益 · 差额单位为百分点</span>
+      <div>{(['development', 'holdout'] as const).map(key =>
+        <button key={key} aria-pressed={phase === key} onClick={() => setPhase(key)}>
+          {key === 'holdout' ? '留出段' : '开发段'}
+        </button>)}</div>
+    </header>
+    <div className="al-scroll"><table aria-label="持仓策略与同条件对照">
+      <thead><tr>{['策略 / 区间', '本金 / 元', '策略收益', '对照收益', '较对照', '沪深 300', '较指数', '最大回撤',
+        '税费 / 元', '成交 / 笔', '独立模拟账户'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+      <tbody>{studies.map(({ job, study, sample }) => {
+        const range = study[phase];
+        const net = sample?.strategy.net;
+        const gap = net != null && sample?.control.net != null ? net - sample.control.net : null;
+        const excess = net != null && sample?.benchmark != null ? net - sample.benchmark : null;
+        const dd = sample?.strategy.maximumDrawdown;
+        return <tr key={job + study.family}>
+          <th scope="row"><a href={'#cross-research-' + job}>#{job} {study.name} ↘</a>
+            {range && <small>{range.start} 至 {range.end} · {range.days} 日 · {study.dailyExecution ? '日线近似' : '五分钟撮合'}</small>}
+          </th>
+          <td>{sample?.capital.toLocaleString('zh-CN') ?? '—'}</td>
+          <td><b>{signed(net)}</b>{net == null && <small>缺少整手估值</small>}</td><td>{signed(sample?.control.net)}</td>
+          <td>{signed(gap, true)}
+            {gap != null && <div className="al-gap" aria-hidden="true">
+              <i style={{ width: Math.abs(gap) / scale * 50 + '%', [gap < 0 ? 'right' : 'left']: '50%',
+                backgroundColor: gap < 0 ? 'var(--st-down)' : 'var(--st-up)' }} />
+            </div>}
+          </td>
+          <td>{signed(sample?.benchmark)}</td><td>{signed(excess, true)}</td>
+          <td>{drawdown(dd)}</td>
+          <td>{sample?.strategy.fees.toFixed(2) ?? '—'}{sample && <small>对照 {sample.control.fees.toFixed(2)}</small>}</td>
+          <td>{sample?.strategy.fills ?? '—'}{sample && <small>对照 {sample.control.fills}</small>}</td>
+          <td>{study.versions.map(version =>
+            <button key={version.id} onClick={() => onAccount?.(version.id)} disabled={!onAccount}>
+              {version.control ? '对照' : '主'} #{version.id} ↗
+            </button>)}
+            <small>{accountNote(study)}</small>
+          </td>
+        </tr>;
+      })}</tbody>
+    </table></div>
+  </article>;
+}
+
 function SignalEvidence({ data }: { data: DiscoveryEvidence }) {
   const rate = (value: number | null) => value == null ? '—' : percent(value);
   const correlation = (value: number | null) => value == null ? '—' : value.toFixed(3);
@@ -221,7 +312,7 @@ function DailyApproximation({ data }: { data: NonNullable<DailyStudy['dailyExecu
         return sample ? (['strategy', 'control'] as const).map(side => {
           const row = sample[side];
           return <tr key={phase + side}><th>{label} · {side === 'strategy' ? '策略' : '对照'}</th>
-            <td>{rate(row.net)}</td><td>{rate(row.maximumDrawdown)}</td><td>0%／{rate(sample.benchmark)}</td>
+            <td>{rate(row.net)}</td><td>{drawdown(row.maximumDrawdown)}</td><td>0%／{rate(sample.benchmark)}</td>
             <td>{rate(row.meanExposure)}</td><td>{row.fills}/{row.observedOpening}/{row.requested}</td>
             <td>{row.fees.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</td>
             <td>{row.staleMarks}/{row.unresolvedActionDays}</td><td>{rate(row.meanDeviation)}</td></tr>;
@@ -292,12 +383,12 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
             : study.labelClock || study.selection ? '信号筛查在次日开盘调整可分割仓位，计入比例成本。'
             : '历史信号筛查采用滞后一日收盘、可分割仓位及比例成本。'}</p>
           <table>
-            <thead><tr>{['区间', '日期', '最大截面', '估算扣费收益', '去掉因子后', '沪深 300', '最大回撤', '日波动率（策略／对照）', '沿用旧价次数'].map(label =>
+            <thead><tr>{['区间', '日期', '最大截面', '估算扣费收益', study.portfolioAware ? '对照收益' : '去掉因子后', '沪深 300', '最大回撤', '日波动率（策略／对照）', '沿用旧价次数'].map(label =>
               <th key={label}>{label}</th>)}</tr></thead>
             <tbody>{([['开发段', study.development], ['留出段', study.holdout]] as const).map(([label, row]) => row && <tr key={label}>
               <th>{label}</th><td>{row.start} 至 {row.end} · {row.days} 日</td><td>{row.maxStocks} 只</td>
               <td>{percent(row.net)}</td><td>{percent(row.baseline)}</td><td>{percent(row.benchmark)}</td>
-              <td>{percent(row.maximumDrawdown)}</td>
+              <td>{drawdown(row.maximumDrawdown)}</td>
               <td>{row.dailyVolatility == null || row.baselineDailyVolatility == null ? '—' :
                 (100 * row.dailyVolatility).toFixed(2) + '%／' + (100 * row.baselineDailyVolatility).toFixed(2) + '%'}</td>
               <td>{row.carriedMarks}</td>
@@ -344,7 +435,9 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
             {version.capital.toLocaleString('zh-CN')} 元{version.control ? '对照' : '模拟'}账户 #{version.id}
           </button>
           {' '}{version.status}
-          {version.plan && <span> · {version.plan.day} 冻结 {version.plan.orders} 笔委托
+          {version.plan?.targetExecution ? <span> · {version.plan.day} 冻结 {version.plan.targets} 只目标
+            · {version.plan.consumed ? '开盘窗口已结束' : '待开盘按整手计算委托'}</span>
+            : version.plan && <span> · {version.plan.day} 冻结 {version.plan.orders} 笔委托
             · {version.plan.belowLot} 只预算不足一手 · {version.plan.missingRaw} 只缺未复权收盘</span>}
           {version.exposure && <span> · 实持目标 {version.exposure.targetHeld}/{version.exposure.targetCount}
             · {version.exposure.stale ? `缺 ${version.exposure.stale} 只估值` : `权重偏离 ${(100 * version.exposure.deviation).toFixed(2)}%`}</span>}

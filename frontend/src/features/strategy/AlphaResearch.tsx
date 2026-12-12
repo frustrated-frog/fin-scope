@@ -3,7 +3,7 @@ import { api } from '../../shared/api/client';
 import { TerminalSeries } from './TerminalSeries';
 import './AlphaResearch.css';
 import { AlphaMechanisms, type MechanismStudy, type AccountFeedback } from './AlphaMechanisms';
-import { CrossSectionResearch, type CrossCampaign } from './CrossSectionResearch';
+import { CrossSectionResearch, ManagedComparisons, type CrossCampaign } from './CrossSectionResearch';
 
 
 type Order = {
@@ -628,6 +628,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
       {error && <p role="alert">{error}</p>}
       {view === 'daily' && (
         <>
+          <ManagedComparisons campaigns={data?.crossResearch ?? []} onAccount={onPaperAccount} />
           {!!data?.existingStudies?.length && <article className="rw-panel" aria-label="既有策略复验">
             <header><strong>既有策略复验</strong><span>历史回放与前向模拟</span></header>
             {data.existingStudies.map(study => <details key={study.key}>

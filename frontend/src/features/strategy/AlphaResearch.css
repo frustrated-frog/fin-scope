@@ -140,6 +140,58 @@
 .alpha-lab summary {
   cursor: pointer;
 }
+.alpha-lab .al-managed header span {
+  margin-right: auto;
+}
+.alpha-lab .al-managed header button[aria-pressed='true'] {
+  color: var(--st-cyan);
+  background: var(--st-accent-soft);
+  border-color: var(--st-accent);
+}
+.alpha-lab .al-managed th[scope='row'] {
+  min-width: 228px;
+  max-width: 340px;
+  white-space: normal;
+}
+.al-managed a {
+  color: var(--st-cyan);
+  text-decoration: none;
+}
+.al-managed a:hover {
+  text-decoration: underline;
+}
+.alpha-lab .al-managed td button {
+  color: var(--st-cyan);
+}
+.alpha-lab .al-managed button + button {
+  margin-left: 8px;
+}
+.al-managed tbody tr:hover {
+  background: var(--st-accent-soft);
+}
+.al-managed small {
+  margin-top: 3px;
+  color: var(--st-ink-soft);
+  font-weight: 400;
+}
+.al-managed .al-gap {
+  position: relative;
+  height: 4px;
+  margin-top: 4px;
+  min-width: 66px;
+  background: var(--st-line);
+}
+.al-managed .al-gap::before {
+  position: absolute;
+  content: '';
+  left: 50%;
+  inset-block: -2px;
+  border-left: 1px solid var(--st-muted);
+}
+.al-managed .al-gap i {
+  position: absolute;
+  height: 100%;
+}
 
 .am-study {
   display: grid;

@@ -1,0 +1,68 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { CrossSectionResearch, ManagedComparisons, type CrossCampaign } from './CrossSectionResearch';
+
+function campaign(): CrossCampaign {
+  const leg = { net: 0.031, fees: 15, fills: 3, observedOpening: 3, requested: 3, staleMarks: 0,
+    unresolvedActionDays: 0, meanDeviation: 0, averageTargetHeld: 3, maximumDrawdown: 0.04 };
+  const period = { start: '2026-11-25', end: '2026-12-11', days: 13, maxStocks: 100, net: 0.25,
+    baseline: 0.1, benchmark: 0.05, maximumDrawdown: 0.07, carriedMarks: 0 };
+  const control = { ...leg, net: 0.041, fees: 20, fills: 4 };
+  return { id: 81, day: period.end, message: '', studies: [{
+    family: 'QUALITY', name: '质量排序', hypothesis: '', originalMethod: '', adaptation: '',
+    falsifier: '', controlDescription: '', portfolioAware: true, holdout: period,
+    dailyExecution: { unavailableDates: {},
+      holdout: { capital: 10000, strategy: leg, control, benchmark: 0.01 },
+      development: { capital: 10000, strategy: { ...leg, net: 0 }, control, benchmark: 0.08 } },
+    versions: [{ id: 12, capital: 10000, control: true }, { id: 11, capital: 10000,
+      plan: { day: '2026-12-14', orders: 2, targets: 2, belowLot: 0, missingRaw: 0, targetExecution: true } }],
+  }] };
+}
+
+it('使用整手收益与同区间基准，切换开发段不混入模拟结果', () => {
+  const open = vi.fn();
+  render(<ManagedComparisons campaigns={[campaign()]} onAccount={open} />);
+  const table = within(screen.getByRole('table'));
+  expect(table.getByText('+3.10%')).toBeVisible();
+  expect(table.queryByText('+25.00%')).toBeNull();
+  expect(table.getByText('-1.00')).toBeVisible();
+  expect(table.getByText('+2.10')).toBeVisible();
+  expect(table.getByText('-4.00%')).toBeVisible();
+  expect(table.getByText('12-14 计划 · 2 只目标')).toBeVisible();
+  expect(table.getByRole('link')).toHaveAttribute('href', '#cross-research-81');
+  fireEvent.click(table.getByRole('button', { name: '主 #11 ↗' }));
+  expect(open).toHaveBeenCalledWith(11);
+  fireEvent.click(table.getByRole('button', { name: '对照 #12 ↗' }));
+  expect(open).toHaveBeenLastCalledWith(12);
+  fireEvent.click(screen.getByRole('button', { name: '开发段' }));
+  expect(table.getByText('0.00%')).toBeVisible();
+  expect(table.getByText('-8.00')).toBeVisible();
+  expect(table.queryByText('+3.10%')).toBeNull();
+});
+
+it('详情区分冻结目标与已生成的委托，回撤和对照口径与总表一致', () => {
+  const batch = campaign();
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  fireEvent.click(screen.getByText('质量排序 · 前向研究'));
+  expect(screen.getByText(/冻结 2 只目标/)).toHaveTextContent('待开盘按整手计算委托');
+  expect(screen.queryByText(/冻结 2 笔委托/)).toBeNull();
+  expect(screen.getByText('对照收益')).toBeVisible();
+  expect(screen.getByText('-7.00%')).toBeVisible();
+  expect(screen.getAllByText('-4.00%')).toHaveLength(4);
+});
+
+it('缺行情不伪造收益，未发布的策略不产生模拟入口，旧研究保持原样', () => {
+  const batch = campaign();
+  const [study] = batch.studies;
+  study.versions = [];
+  study.review = '暂不模拟';
+  study.dailyExecution!.holdout!.strategy.net = null;
+  const view = render(<ManagedComparisons campaigns={[batch]} />);
+  expect(screen.getByText('仅回测')).toBeVisible();
+  expect(screen.getByText('缺少整手估值')).toBeVisible();
+  expect(screen.queryByText('-1.00')).toBeNull();
+  expect(within(screen.getByRole('table')).queryByRole('button')).toBeNull();
+  study.portfolioAware = false;
+  view.rerender(<ManagedComparisons campaigns={[batch]} />);
+  expect(view.container).toBeEmptyDOMElement();
+});
