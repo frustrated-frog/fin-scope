@@ -658,6 +658,7 @@ def selection_day(jobs, job, family, day):
 
 
 def reports(jobs, selected_job=None):
+    from . import cross_comparison
     from .a06_regime import FILE
     from .alpha_daily import get
 
@@ -682,6 +683,10 @@ def reports(jobs, selected_job=None):
                 a06["regime"] = a06_regime
                 a06_regime = None
             for study in studies:
+                if study.get("portfolioAware"):
+                    comparison = cross_comparison.summary(jobs.lab.path.parent, campaign["id"], request)
+                    if comparison:
+                        study["variantStudy"] = comparison
                 selection = study.get("selection")
                 if study.get("portfolioAware") and len(study["versions"]) == 2:
                     study["forwardContributions"] = cross_contributions.compact(

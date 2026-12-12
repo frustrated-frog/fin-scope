@@ -1,0 +1,169 @@
+"""Replay archived Astra jobs without changing their program, result or paper accounts."""
+import asyncio
+from datetime import datetime
+import hashlib
+import json
+from pathlib import Path
+
+from ..snapshot_store import SnapshotStore
+from . import cross_daily_execution, cross_execution, cross_flows, cross_live, cross_variants
+from .alpha_daily import get, save
+from .cross_panel import CrossPanel
+from .cross_protocol import DynamicProgram
+from .cross_universe import DatedSelection
+from .cross_variants import DESCRIPTION, Rule, Variant
+from .engine import SHANGHAI
+from .python_runtime import PythonStrategy
+
+PHASES = ("development", "holdout")
+
+
+def fingerprint(program):
+    return hashlib.sha256(json.dumps(program, sort_keys=True).encode()).hexdigest()
+
+
+def path_for(root, job):
+    return root / "strategy-trials" / f"daily-{int(job)}.json"
+
+
+def summary(root, job, request):
+    programs = request.get("programs", [])
+    if len(programs) != 1:
+        return None
+    try:
+        data = get(path_for(root, job))
+        if (data and data["job"] == job and data["asOf"] == request["researchDate"]
+                and data["fingerprint"] == fingerprint(programs[0]) and data["capital"] == request["capital"]
+                and all("candidates" in data["phases"][p]["flow"] for p in PHASES)):
+            return {k: data[k] for k in ("asOf", "capital", "phases", "created")}
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+    return None
+
+
+def inputs(panel, selection, days, flows, sessions):
+    frames, scores, required = {}, {}, {}
+    for day in days:
+        rows = panel.rows(day)
+        if not rows:
+            if day in sessions:
+                raise ValueError("缺少原始截面 " + day)
+            continue
+        frame = selection.shortlist(rows, day)
+        if day not in sessions or list(frame) != sessions[day]["ready"]:
+            raise ValueError("初筛名单与归档不一致 " + day)
+        frames[day] = frame
+        for code in frame:
+            required.setdefault(code, day)
+        strength = cross_variants.industry_strength(rows)
+        scores[day] = cross_variants.quality_scores(panel, day, frame, strength, flows)
+    if not frames:
+        raise ValueError("研究区间无可用截面")
+    needs = {c: [d for d in days if d >= first] for c, first in required.items()}
+    return frames, scores, needs, dict(reported=sum(map(len, scores.values())), candidates=sum(map(len, frames.values())))
+
+
+def paired_replay(panel, days, capital, tape, frames, pair):
+    sample = dict(curve=[[day] for day in days], decisions={})
+
+    def decide(day, end, books):
+        if day not in frames:
+            return None
+        rows = frames[day]
+        raw = tape.closes(day, rows.keys())
+        targets = []
+        for book, variant in zip(books, pair):
+            weights, policy = cross_live.decide_portfolio(book, rows, day, variant, capital, end, False, raw, panel)
+            cross_live.activate_allocation(book, rows, weights, policy)
+            targets.append(weights)
+        return targets
+
+    replay = cross_execution.replay(panel, sample, tape, capital, on_close=decide,
+                                    target_match=cross_daily_execution.match_targets)
+    return replay, sample["decisions"]
+
+
+def compare_phase(panel, runtime, days, capital, selection, flows, sessions):
+    frames, scores, required, coverage = inputs(panel, selection, days, flows, sessions)
+    tape = cross_daily_execution.DailyTape(selection.root, days, required)
+    if tape.errors:
+        raise ValueError("缺少原始日线包 " + ",".join(sorted(tape.errors)))
+    results, codes = [], set()
+    baseline = None
+    rules = list(Rule)
+    for offset in range(0, len(rules), 2):
+        pair = [Variant(runtime, rule, panel, scores) for rule in rules[offset:offset+2]]
+        replay, decisions = paired_replay(panel, days, capital, tape, frames, pair)
+        for i, variant in enumerate(pair):
+            key, order_key = ("strategy", "orders") if i == 0 else ("control", "controlOrders")
+            targets = [decisions.get(d, (None, None))[i] for d in days[:-1]]
+            if baseline is None:
+                baseline = targets
+            changes = sum(x != y for x, y in zip(targets, baseline))
+            leg = replay[key]
+            orders = replay[order_key]
+            codes.update(event["code"] for event in orders if event["action"] == "成交")
+            results.append(dict(rule=variant.rule.name, label=variant.rule.value, description=DESCRIPTION[variant.rule],
+                                changedDays=changes, **{k: leg[k] for k in (
+                                    "net", "maximumDrawdown", "meanExposure", "fees", "fills",
+                                    "staleMarks", "unresolvedActionDays", "requested"
+                                )}))
+    return dict(start=days[0], end=days[-1], days=len(days), benchmark=replay["benchmark"],
+                flow=coverage, rows=results), codes
+
+
+def run(root, job, *, fill_flows=False):
+    with cross_execution.ArchivedTape.read(root / "paper-trading.db") as db:
+        record = db.execute("""SELECT j.request,w.result FROM paper_job j JOIN paper_walk_result w ON j.id=w.job
+                            WHERE j.state='DONE' AND j.id=?""", (job,)).fetchone()
+    if not record:
+        raise ValueError("研究尚未完成或不存在")
+    request, result = map(json.loads, record)
+    if (not request.get("portfolioAware") or request["direction"]["pool"] != "MARKET_DAILY"
+            or len(request["programs"]) != 1):
+        raise ValueError("需要一套沪深日频持仓策略")
+    raw = request["programs"][0]
+    program = DynamicProgram.model_validate(raw)
+    if program.cadence != "DAILY":
+        raise ValueError("逐日进出比较只适用于日频决策")
+    study = result["studies"][program.family]
+    store = SnapshotStore(root / "market-data-snapshots.db")
+    first, last = request["researchStart"], request["researchDate"]
+    panel = CrossPanel(root, store, first, last)
+    sessions = study["selection"]["sessions"]
+    if fill_flows:
+        asyncio.run(cross_flows.backfill(root, sessions, last))
+    flows = cross_flows.lagged(root, sessions, last, sorted(panel.index))
+    selection = DatedSelection(root, program.screen, "MARKET_DAILY")
+    phases, traded = {}, set()
+    with PythonStrategy(program.code, result["image"]) as runtime:
+        for phase in PHASES:
+            archived = study["dailyExecution"][phase]
+            days = [point[0] for point in archived["curve"]]
+            if not days or not set(days) <= set(panel.days) or archived["capital"] != request["capital"]:
+                raise ValueError("缺少归档日期或本金不一致")
+            row, codes = compare_phase(panel, runtime, days, archived["capital"], selection, flows,
+                                       study["selection"]["sessions"])
+            phases[phase] = row
+            traded.update(codes)
+    data = dict(job=job, asOf=last, created=datetime.now(SHANGHAI).isoformat(), capital=request["capital"],
+                fingerprint=fingerprint(raw), phases=phases, traded=sorted(traded))
+    path = path_for(root, job)
+    path.parent.mkdir(exist_ok=True)
+    save(path, data)
+    return data
+
+
+if __name__ == "__main__":
+    from argparse import ArgumentParser
+
+    parser = ArgumentParser(description="同池、同本金、同撮合，比较日频策略入场、退出和选股方式")
+    parser.add_argument("--data-dir", type=Path, default=Path("data"))
+    parser.add_argument("--job", type=int, required=True)
+    parser.add_argument("--fill-flows", action="store_true", help="补取历史日资金流，仅供事后研究")
+    args = parser.parse_args()
+    report = run(args.data_dir, args.job, fill_flows=args.fill_flows)
+    for name, phase in report["phases"].items():
+        print(name, phase["start"], phase["end"], phase["flow"])
+        for row in phase["rows"]:
+            print(row["label"], row["net"], row["maximumDrawdown"], row["fills"], row["unresolvedActionDays"])
