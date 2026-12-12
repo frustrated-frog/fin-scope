@@ -40,17 +40,19 @@ def training_days(measured, inputs, sources):
     return sorted(days, key=lambda d: (d['day'], d['slot']))
 
 
-def plan(window, rows):
+def ranked(window, rows, score):
     # The exploration sample stays fixed. Only replace the original strength slots.
-    base = window['trial']['base']
     explorers = window['explorers']
     candidates = [r for r in rows if r['code'] not in explorers]
-    capacity = len(base) - len(explorers)
-    result = {'base': base}
-    for name, penalty in (('upOnly', 0.), ('balanced', 1.)):
-        ranked = sorted(candidates, key=lambda r: (-(r['up'] - penalty * r['down']), r['code']))
-        result[name] = [r['code'] for r in ranked[:capacity]] + explorers
-    return result
+    capacity = len(window['trial']['base']) - len(explorers)
+    ordered = sorted(candidates, key=lambda r: (-score(r), r['code']))
+    return [r['code'] for r in ordered[:capacity]] + explorers
+
+
+def plan(window, rows):
+    return {'base': window['trial']['base'],
+            'upOnly': ranked(window, rows, lambda r: r['up']),
+            'balanced': ranked(window, rows, lambda r: r['up'] - r['down'])}
 
 
 def evidence(window, sample):

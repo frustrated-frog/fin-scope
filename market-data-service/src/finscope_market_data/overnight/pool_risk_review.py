@@ -3,12 +3,15 @@ from collections import Counter
 from statistics import fmean
 
 from finscope_market_data.forecast.trading_calendar import next_session
-from finscope_market_data.overnight import pool_adaptive, pool_environment, pool_risk, pool_risk_job, pool_signals, pool_trial
+from finscope_market_data.overnight import (
+    pool_adaptive, pool_environment, pool_fusion, pool_risk, pool_risk_job, pool_signals, pool_trial,
+)
 
 
 def attach(db, scans, measured, sources, through):
     inputs, contexts = pool_environment.inputs(db, scans, through)
     history = pool_risk.training_days(measured, inputs, sources)
+    issued = {}
     for scan, window in zip(scans, measured, strict=True):
         sample = inputs.get((scan['day'], scan['cutoff']))
         if not sample:
@@ -18,6 +21,8 @@ def attach(db, scans, measured, sources, through):
             result = pool_risk_job.frozen(db, scan, sample, through, contexts.get((scan['day'], scan['cutoff'])))
         else:
             result = pool_adaptive.predict(scan, sample, history, contexts)
+            pool_fusion.attach(scan, result, history, issued)
+            pool_fusion.remember(issued, scan, result)
         window['risk'] = result or {'status': 'NOT_FROZEN'}
         for row in window['rows']:
             if row['code'] in sample['rows']:
