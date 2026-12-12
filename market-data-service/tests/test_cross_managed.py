@@ -136,7 +136,8 @@ def test_revision_routes_control_to_original_main_not_its_internal_control():
     calls = []
 
     def decide(rows, day, *, portfolio, capital, control):
-        assert not control
+        if control:
+            return {}
         calls.append(portfolio["equity"])
         return {"600001": .1} if day == DAYS[0] else None
 
@@ -147,3 +148,9 @@ def test_revision_routes_control_to_original_main_not_its_internal_control():
     assert len(calls) == len(DAYS) and calls[1] > 10000
     assert result["strategy"]["fills"] == 0 and result["control"]["fills"] == 1
     assert result["contributions"]["onlyControl"] < 0
+    assert result["matchesOriginalControl"] is True
+
+    revised = SimpleNamespace(decide_cross_section=lambda *args, **kwargs: {"600001": .3})
+    _, different = cross_managed.run_phase(panel, DAYS, SimpleNamespace(), revised, 10000, selection, Tape(),
+                                           dict.fromkeys(DAYS, {"600001": {}}), daily=True, fill=False, baseline=original)
+    assert different["matchesOriginalControl"] is False

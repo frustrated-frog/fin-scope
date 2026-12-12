@@ -104,3 +104,12 @@ it('按研究和阶段切换归因，未共同收盘不显示历史数据代替�
   fireEvent.click(screen.getByRole('button', { name: '开发段' }));
   expect(area().getByText(/尚无可逐日拆分/)).toBeVisible();
 });
+
+it('复现原对照的研究只标为复验', () => {
+  const batch = campaign();
+  batch.studies[0].versions = [];
+  batch.studies[0].replicatesControl = true;
+  render(<ManagedComparisons campaigns={[batch]} />);
+  expect(screen.getByText('复现原对照 · 仅回测')).toBeVisible();
+  expect(screen.queryByText('待评议')).toBeNull();
+});

@@ -344,6 +344,8 @@ def prepare_revision(request, invoke):
 优先解释实际模拟交易与未成交，缺少模拟时明确为历史回测。contributions 为主策略减对照的扣费金额，
 onlyControl 已取负，feeEffect 已包含。不要把个别股票的历史涨跌写入策略。只改一处持仓、买卖或风险规则，
 固定初筛、股票池、频率和本金，直接以原主策略为对照。写出具体改动、原因和反例，注明重用历史日期。
+先看懂 parent.program.code 中 control 分支和 controlDescription。新方案必须区别于原主策略和原对照，禁止简单撤掉
+原条件就回到旧对照，也不能仅交换两组。选择有金融含义且没有试过的一项改动，不按结果调参。
 """ + json.dumps(dict(trigger=trigger, parent=parent), ensure_ascii=False))
     source = dict(id=f"managed-{parent['job']}", kind="模拟反馈" if trigger["kind"] == "FORWARD" else "历史回测",
                   title=parent["program"]["name"], idea=idea.hypothesis)

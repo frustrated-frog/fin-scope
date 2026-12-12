@@ -20,6 +20,7 @@ type DailyStudy = {
   family: string;
   selection?: Selection;
   portfolioAware?: boolean;
+  replicatesControl?: boolean;
   revisionOf?: { job: number; version?: number; through: string; comparison: string;
     trigger?: { kind: 'FORWARD' | 'HISTORY'; through: string } };
   forwardContributions?: PairedAttribution;
@@ -176,6 +177,9 @@ function signed(value?: number | null, points = false) {
 
 function accountNote(study: DailyStudy) {
   const primary = study.versions.find(version => !version.control);
+  if (study.replicatesControl) {
+    return '复现原对照 · 仅回测';
+  }
   if (!primary) {
     return study.review ? '仅回测' : '待评议';
   }
@@ -394,6 +398,7 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
         }
       }}>
         <summary>{study.name} · {study.versions.length ? '前向研究' : study.selection && study.holdout ? '历史回测' : '探索中'}</summary>
+        {study.replicatesControl && <p>两段的决策均与原研究对照组一致。保留为复验，不重复开设模拟账户。</p>}
         {study.revisionOf?.trigger && <p>Astra 根据截至 {study.revisionOf.trigger.through} 的
           {study.revisionOf.trigger.kind === 'FORWARD' ? '模拟账户反馈' : '历史回测'}自动迭代，原主策略独立运行作对照。</p>}
         {study.revisionOf && <p>独立迭代自研究 #{study.revisionOf.job}

@@ -27,8 +27,10 @@ def schedule(panel, days, selection, cadence, *, fill=False):
 def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *, daily, fill, baseline=None):
     sample = dict(curve=[[d] for d in days], decisions={})
     warmed = set()
+    same_as_control = baseline is not None
 
     def on_close(day, end, books):
+        nonlocal same_as_control
         if day not in frames:
             return None
         rows = frames[day]
@@ -39,6 +41,14 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
             weights, policy = cross_live.decide_portfolio(
                 book, rows, day, runner, capital, end, bool(i) and baseline is None, raw, panel
             )
+            if not i and same_as_control:
+                # Ask the old control on the very same book until it makes a different decision.
+                # No third set of orders or cash flows enters either of the measured accounts.
+                old_weights, old_policy = cross_live.decide_portfolio(
+                    book, rows, day, baseline, capital, end, True, raw, panel
+                )
+                same_as_control = (weights == old_weights and
+                                   (policy or {}).get("maxWeight") == (old_policy or {}).get("maxWeight"))
             cross_live.activate_allocation(book, rows, weights, policy)
             pair.append(weights)
             policies.append(policy)
@@ -58,6 +68,8 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
     executed = cross_execution.replay(panel, sample, tape, capital, target_match=matcher, on_close=on_close,
                                      attribution=attribution)
     executed["contributions"] = cross_contributions.compare(attribution.points, capital, executed["indexCurve"])
+    if baseline is not None:
+        executed["matchesOriginalControl"] = same_as_control
     # The fractional chart is a projection of frozen decisions. It never drives the next signal.
     projected = cross_screen.sample(panel, days, program, runtime, capital, aligned=True,
                                     selection=selection, frozen=sample["decisions"])

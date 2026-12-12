@@ -103,6 +103,7 @@ parent 包含冻结源码、初筛、历史结果与可用模拟反馈。它们�
         instruction += """
 系统单独运行父策略原版作为对照。新代码只实现改进后的主策略，始终按 control=False 设计。
 沿用 parent.program 的 family、screen 和 cadence，系统会锁定这三项。只按本轮假设改动一处投资规则。
+检查原 control=True 分支，避免把原对照当成新方案。
 """
     contract = CONTRACT.replace("Research assigns weights after the following day's close and tests later\nclose-to-close returns.",
                                 "Research matches orders at the next open.")
@@ -226,6 +227,7 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
          **({"labelClock": row["labelClock"],
              "dailyExecution": {k: v for k, v in row.get("dailyExecution", {}).get("holdout", {}).items()
                                 if k not in ("curve", "orders", "controlOrders", "indexCurve")}} if iterate else {}),
+         **({"replicatesControl": True} if row.get("replicatesControl") else {}),
          **({"revisionOf": row["revisionOf"]} if row.get("revisionOf") else {}),
          **({"executionMethod": ("未复权日线开盘近似" if row["selection"]["mode"] == "MARKET_DAILY"
                                  else "次日首根未复权五分钟撮合")} if "selection" in row else {}),
@@ -243,7 +245,7 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
 不要求短期扣费收益为正，也不要跨策略用同一收益率阈值。observe=false 要陈述证据不足或证伪的原因。
 若证伪条件是波动率，使用 dailyVolatility 和 baselineDailyVolatility 的日度口径，不以回撤替代。
 若有整手同口径回放，比较它与分数仓位筛查的差异，辨别行情缺口、资金约束与策略本身。
-有 revisionOf 时标明父研究截止日，重叠日期属于重复使用。
+有 revisionOf 时标明父研究截止日，重叠日期属于重复使用。replicatesControl 表示两段目标复现父对照，须注明复验，不得建议新增账户。
 这次评议不能修改冻结代码或调参。若提供因子证据，指出最可能的失败来源及一个值得下一段检验的可证伪修改。逐项返回且每个 family 恰好一次。理由使用中文。\n"""
                     + ("""独立前向评议优先参考日线可交易近似、同组的实际敞口和覆盖，使用本文所列现金及指数收益。
 nextHypothesis 写一条值得留给新市场日期检验的机制与配对基线。若无可辨别的修改，填 null。

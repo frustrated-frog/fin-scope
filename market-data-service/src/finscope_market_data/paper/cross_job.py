@@ -281,6 +281,8 @@ def run(jobs, job, request, invoke, program_type):
                             panel, candidate, runtime, terms["amount"], selection, fill=request.get("fillRaw", False),
                             baseline=baseline
                         )
+                    if original and all(execution[p].get("matchesOriginalControl") for p in ("development", "holdout")):
+                        row["replicatesControl"] = True
                     row["dailyExecution" if daily else "execution"] = execution
                 else:
                     development, holdout = cross_screen.evaluate(panel, candidate, runtime, *amounts, **options)
@@ -345,7 +347,8 @@ def run(jobs, job, request, invoke, program_type):
                                  and row["holdout"]["sessionsWithTargets"] and (not row.get("funding") or executable))
             if dynamic:
                 executable = row.get("dailyExecution" if daily else "execution", {}).get("holdout", {})
-                if (not request.get("researchOnly") and review.observe and row["holdout"]["distinctDecisions"]
+                if (not request.get("researchOnly") and not row.get("replicatesControl")
+                        and review.observe and row["holdout"]["distinctDecisions"]
                         and all(executable.get(arm, {}).get("fills") for arm in ("strategy", "control"))):
                     row["versions"] = publish(jobs, db, job, candidate, pinned_image, row, program_type,
                                               paired=True, original=original)
