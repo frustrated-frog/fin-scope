@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { horizonLabels, percent } from './OvernightHorizons';
+import { HoldingRegime } from './OvernightRegime';
 import { ShadowAccounts } from './OvernightShadowAccounts';
 import type { DistributionGroup, DistributionRow, DistributionStudy, ShadowSummary, TimingRank } from './overnightShadowTypes';
 import type { ExitHorizon, OvernightAutomationJob } from './overnightTypes';
@@ -58,12 +59,14 @@ export function HoldingDistribution({ job, code, reportId }: {
   const data = study?.distribution;
   const direct = study?.lossGuard?.status === 'READY'
     ? study.lossGuard.rows.find(r => r.reportId === reportId && r.code === code) : undefined;
+  const regime = <HoldingRegime job={job} code={code} reportId={reportId} />;
   if (!data) {
-    return study?.distributionError ? <p>该持仓未能计算收益分布。</p> : null;
+    return <>{study?.distributionError && <p>该持仓未能计算收益分布。</p>}{regime}</>;
   }
   return <section className="overnight-factor-panel" aria-label="持仓净收益分布">
     <header><b>持仓净收益分布 · {study.origin === 'LATE' ? '超时回看' : '冻结实验'}</b>
       <span>相对当日收盘 · 卖出成本 {data.costBps} bp</span></header>
+    {regime}
     {direct && <p>次日 10:00 亏损 ≥ 2% · 直接分类 {rate(direct.direct)} · 收益分布 {rate(direct.loss)} · 仅供研究</p>}
     {study.lossGuardError && <p>该持仓未能计算亏损预警。</p>}
     <table><thead><tr><th>次日</th><th>训练日</th><th>期望净收益</th><th>第 10 至 90 分位</th><th>盈利概率</th><th>亏损 ≥ 2% 概率</th></tr></thead>

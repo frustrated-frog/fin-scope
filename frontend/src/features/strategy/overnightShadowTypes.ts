@@ -199,7 +199,42 @@ export interface LossGroup {
   accounts?: Array<ShadowAccount & { method: LossMethod }>;
 }
 
+export type PoolRegime = 'BROAD_UP' | 'MIXED' | 'BROAD_DOWN';
+export type RegimeTarget = 'up' | 'loss';
+type RegimeArm = 'long' | 'recent' | 'state';
+type RegimeValues = Record<RegimeArm | 'adaptive', number>;
+
+export interface RegimeAudit {
+  days: number; samples: number; start: string; end: string; through: string;
+  choices: Record<PoolRegime, { days: number; trainingDays: number; selected: RegimeArm;
+    weight: number; scores: Record<RegimeArm, number>; fallback?: boolean }>;
+  folds: Array<{ start: string; end: string; trainingThrough: string; labelsThrough: string }>;
+  holdout: { start: string; end: string; days: number; samples: number; brier: RegimeValues };
+}
+
+export interface RegimeStudy {
+  createdAt: string; asOf: string; audit: Partial<Record<RegimeTarget, RegimeAudit>>;
+  market: { date: string; count: number; regime: PoolRegime; breadth: number } | null;
+  rows: Array<{ code: string; reportId: string; missing?: 'FEATURES' | 'CONTEXT';
+    up?: RegimeValues; loss?: RegimeValues }>;
+}
+
+interface RegimeMetric {
+  days: number; samples: number; switched: number; actual?: number; adaptive?: number;
+  brier?: RegimeValues & { original: number };
+}
+
+export interface RegimeProfile {
+  cutoff: string; costBps: number; start: string; end: string; createdAt: string;
+  total: number; available: number; verified: number; covered: number; windows: number;
+  groups: Array<{ regime: PoolRegime | 'ALL'; up: RegimeMetric; loss: RegimeMetric }>;
+  audit: RegimeStudy['audit'];
+  top?: { windows: number; days: number; direction?: number; long?: number; adaptive?: number;
+    betterDays?: number; withoutBest?: number | null };
+}
+
 export interface ShadowStudy {
+  regime?: RegimeStudy; regimeError?: string;
   lossGuard?: LossStudy; lossGuardError?: string;
   distribution?: DistributionStudy; distributionError?: string;
   environment?: EnvironmentStudy; environmentError?: string;
@@ -214,6 +249,7 @@ export interface ShadowStudy {
 }
 
 export interface ShadowSummary {
+  regime?: { version: string; profiles: RegimeProfile[] }; regimeError?: string;
   lossGuard?: { version: string; target: '10:00'; groups: LossGroup[] }; lossGuardError?: string;
   distribution?: {
     version: string; groups: DistributionGroup[];
