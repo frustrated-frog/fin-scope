@@ -5,6 +5,9 @@ type Session = {
   universe: number;
   candidates: string[];
   ready: string[];
+  supplemented?: number;
+  minuteGaps?: Record<string, number>;
+  allocations?: ({ method: string; horizon: number; intervals?: number; reason?: string } | null)[];
   weights?: Record<string, number> | null;
   control?: Record<string, number> | null;
 };
@@ -13,6 +16,8 @@ export type Selection = {
   mode: 'MARKET_DAILY' | 'MARKET_MINUTE';
   rule: {
     rankBy: string;
+    factors?: { field: string; weight: number }[];
+    industryRelative?: boolean;
     descending: boolean;
     count: number;
     filters: { field: string; minimum: number | null; maximum: number | null }[];
@@ -27,6 +32,22 @@ const labels: Record<string, string> = {
   relative_momentum_20: '20 日动量', momentum_60: '60 日动量', volatility_20: '20 日波动',
   drawdown_60: '60 日回撤', avg_amount_20: '20 日均成交额', amount_ratio_20: '成交额比',
 };
+
+const gaps: Record<string, string> = {
+  INCOMPLETE_SESSION: '分钟线不完整', HISTORY_UNAVAILABLE: '行情源不可用', TIMEOUT: '超时',
+  NO_HISTORY: '无历史行情', PRICE_CONFLICT: '价格冲突', FETCH_LIMIT: '本轮补数限额', NO_ARCHIVE: '无完整档案',
+};
+const methods: Record<string, string> = { EQUAL: '等权', MIN_VARIANCE: '最小方差', RISK_PARITY: '风险平价' };
+
+function ranking(rule: Selection['rule']) {
+  const fields = rule.factors?.length
+    ? rule.factors.map(f => (labels[f.field] ?? f.field) + ' × ' + f.weight).join('、')
+    : labels[rule.rankBy] ?? rule.rankBy;
+  if (rule.industryRelative) {
+    return '行业内百分位（' + fields + '）';
+  }
+  return rule.factors?.length ? '标准化组合（' + fields + '）' : fields;
+}
 
 function weight(targets: Session['weights'], code: string) {
   return targets == null ? '沿用' : ((targets[code] ?? 0) * 100).toFixed(1) + '%';
@@ -49,8 +70,16 @@ export function DatedStockSelection({ selection }: { selection: Selection }) {
       <select aria-label="选股日期" value={day} onChange={e => { choose(e.target.value); expand(false); }}>
         {days.map(d => <option key={d}>{d}</option>)}
       </select></header>
-    <p>有效截面 {session.universe.toLocaleString()} 只 · 按{labels[rule.rankBy]}{rule.descending ? '降序' : '升序'}取前 {rule.count} 只 · 初筛入围 {session.candidates.length} 只
-      {minute ? ' · 完整五分钟行情 ' + session.ready.length + ' 只' : ' · 日线直接回测'}</p>
+    <p>有效截面 {session.universe.toLocaleString()} 只 · 按{ranking(rule)}{rule.descending ? '降序' : '升序'}取前 {rule.count} 只 · 初筛入围 {session.candidates.length} 只
+      {minute ? ' · 完整五分钟行情 ' + session.ready.length + ' 只' : ' · 日线直接回测'}
+      {minute && !!session.supplemented && ` · 其中补齐 ${session.supplemented} 只`}
+      {minute && Object.entries(session.minuteGaps ?? {}).map(([reason, count]) =>
+        <span key={reason}> · {gaps[reason] ?? '补数失败'} {count} 只</span>)}</p>
+    {session.allocations?.map((allocation, index) => allocation && <p key={index}>
+      {index ? '对照' : '策略'}配置 · {methods[allocation.method] ?? allocation.method}
+      {allocation.intervals && ` · 每 ${allocation.horizon} 个交易日估计一次收益，共 ${allocation.intervals} 个不重叠区间`}
+      {allocation.reason && ' · ' + allocation.reason}
+    </p>)}
     {rule.filters.length > 0 && <p>{rule.filters.map(f => [labels[f.field],
       f.minimum != null && '≥ ' + f.minimum, f.maximum != null && '≤ ' + f.maximum,
       f.minimum == null && f.maximum == null && '有值'].filter(Boolean).join(' ')).join(' · ')}</p>}

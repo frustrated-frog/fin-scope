@@ -114,3 +114,31 @@ def test_incomplete_conflicting_and_failed_minutes_never_mix_or_fabricate(tmp_pa
     result = selection.apply(rows, day, fill=True)
     assert list(result) == ["600003"]
     assert selection.sessions[day]["minuteGaps"] == {"INCOMPLETE_SESSION": 1, "PRICE_CONFLICT": 1, "TIMEOUT": 1}
+
+
+def test_signed_composite_uses_common_sample_and_code_tie_break(tmp_path):
+    import pytest
+    config = dict(rankBy="cap", filters=[], count=3, descending=True,
+                  factors=[dict(field="roe", weight=2), dict(field="pb", weight=-1)])
+    selection = cross_universe.DatedSelection(tmp_path, cross_universe.UniverseScreen(**config), "MARKET_DAILY")
+    frame = selection.apply({"B": dict(roe=3, pb=1), "A": dict(roe=3, pb=1), "C": dict(roe=1, pb=5),
+                             "D": dict(roe=1000, pb=None)}, "2026-01-05")
+    assert list(frame) == ["A", "B", "C"]
+    assert frame["A"]["screen_score"] == pytest.approx(2**-.5)
+    assert frame["C"]["screen_score"] == pytest.approx(-2**.5)
+    for factors in [[dict(field="roe", weight=0)], config["factors"] * 2]:
+        with pytest.raises(ValueError):
+            cross_universe.UniverseScreen(**{**config, "factors": factors})
+
+
+def test_industry_selection_uses_peers_and_excludes_missing_or_constant_groups():
+    from finscope_market_data.paper.cross_protocol import AuthoredProgram
+
+    rows = {c: dict(industry=group, roe=r) for group, codes, values in [
+        ("甲", "ABC", [10, 11, 12]), ("乙", "DEF", [1, 2, 3]), ("丙", "GH", [1, 2]),
+        (None, "IJK", [1, 2, 3]), ("丁", "LMN", [4, 4, 4])
+    ] for c, r in zip(codes, values)}
+    screen = cross_universe.UniverseScreen(rankBy="roe", count=6, descending=True, filters=[], industryRelative=True)
+    assert screen.select(rows) == list("CFBEAD")
+    schema = AuthoredProgram.model_json_schema()["$defs"]["AuthoredScreen"]
+    assert set(schema["required"]) == schema["properties"].keys()

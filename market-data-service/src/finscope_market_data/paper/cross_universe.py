@@ -4,8 +4,10 @@ from contextlib import closing
 import sqlite3
 from typing import Literal
 
+import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..factor_evaluation import industry_percentiles, scores
 from ..overnight.engine import expected_times
 from ..overnight.store import OvernightStore
 from . import cross_minutes
@@ -30,6 +32,12 @@ class Bounds(BaseModel):
         return self
 
 
+class FactorWeight(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    field: SignalField
+    weight: float = Field(ge=-100, le=100)
+
+
 class UniverseScreen(BaseModel):
     model_config = ConfigDict(extra="forbid")
     filters: list[Bounds] = Field(max_length=12)
@@ -37,21 +45,52 @@ class UniverseScreen(BaseModel):
     descending: bool
     count: int = Field(ge=1, le=6000)
 
-    def select(self, rows):
-        ranked = []
+    factors: list[FactorWeight] = Field(default_factory=list, max_length=8)
+    industryRelative: bool = False
+
+    @model_validator(mode="after")
+    def unique_components(self):
+        if len({f.field for f in self.factors}) != len(self.factors) or any(f.weight == 0 for f in self.factors):
+            raise ValueError("组合因子须互不重复且权重非零")
+        return self
+
+    def ranked(self, rows):
+        eligible = {}
         for code, row in rows.items():
-            rank = row.get(self.rankBy)
-            if rank is None:
-                continue
             for bound in self.filters:
                 value = row.get(bound.field)
                 if (value is None or bound.minimum is not None and value < bound.minimum
                         or bound.maximum is not None and value > bound.maximum):
                     break
             else:
-                ranked.append((-rank if self.descending else rank, code))
-        ranked.sort()
-        return [code for _, code in ranked[:self.count]]
+                eligible[code] = row
+        if self.factors or self.industryRelative:
+            values = self.composite(eligible)
+        else:
+            values = {c: r[self.rankBy] for c, r in eligible.items() if r.get(self.rankBy) is not None}
+        direction = -1 if self.descending else 1
+        return sorted(values.items(), key=lambda pair: (direction * pair[1], pair[0]))[:self.count]
+
+    def select(self, rows):
+        return [code for code, _ in self.ranked(rows)]
+
+    def composite(self, eligible):
+        factors = self.factors or [FactorWeight(field=self.rankBy, weight=1)]
+        keys = [f.field for f in factors]
+        frame = pd.DataFrame.from_dict(eligible, orient="index", columns=[*keys, "industry"]).dropna(subset=keys)
+        if self.industryRelative:
+            frame = frame[frame.industry.notna() & ~frame.industry.isin(["", "未知", "未分类"])]
+        if frame.empty:
+            return {}
+        total = sum(abs(f.weight) for f in factors)
+        combined = pd.Series(0., index=frame.index)
+        for factor in factors:
+            if self.industryRelative:
+                values = industry_percentiles(frame[factor.field], frame.industry)
+            else:
+                values = scores(frame, factor.field, "STANDARD")
+            combined = combined + values * (factor.weight / total)
+        return combined.dropna().to_dict()
 
 
 # A signal uses the same day's completed sessions only. Orders first become eligible next morning.
@@ -96,9 +135,11 @@ class DatedSelection:
         self.sessions = {}
 
     def shortlist(self, rows, day):
-        codes = self.screen.select(rows)
-        self.sessions[day] = dict(universe=len(rows), candidates=codes, ready=[])
-        return {c: rows[c] for c in codes}
+        ranked = self.screen.ranked(rows)
+        self.sessions[day] = dict(universe=len(rows), candidates=[c for c, _ in ranked], ready=[])
+        if self.screen.factors or self.screen.industryRelative:
+            return {c: dict(rows[c], screen_score=value) for c, value in ranked}
+        return {c: rows[c] for c, _ in ranked}
 
     def complete(self, frames, *, fill=False, seconds=300):
         missing = {}

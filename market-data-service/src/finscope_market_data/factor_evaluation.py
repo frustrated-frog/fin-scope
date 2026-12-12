@@ -40,11 +40,15 @@ def turnover(current, previous):
     return 1. - shared / max(len(current), len(previous))
 
 
+def industry_percentiles(values, industries):
+    groups = values.groupby(industries)
+    return groups.rank(pct=True).where((groups.transform("size") >= 3) & (groups.transform("nunique") > 1))
+
+
 def information(scores_by_stock, returns, horizon, industries=None):
     x = scores_by_stock
     if industries is not None:
-        groups = x.groupby(industries)
-        x = groups.rank(pct=True).where((groups.transform("size") >= 3) & (groups.transform("nunique") > 1))
+        x = industry_percentiles(x, industries)
     y = pd.Series({key: r[horizon] for key, r in returns.items() if horizon in r}, dtype=float)
     paired = pd.concat([x.rename("score"), y.rename("outcome")], axis=1).dropna()
     a, b = paired.score, paired.outcome

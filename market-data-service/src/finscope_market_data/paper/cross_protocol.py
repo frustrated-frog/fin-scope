@@ -4,7 +4,7 @@ import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from .cross_universe import UniverseScreen
+from .cross_universe import FactorWeight, UniverseScreen
 from .research_capital import CapitalChoice
 from .cross_signals import FIELDS, MARKET_FIELDS
 
@@ -72,6 +72,16 @@ class DynamicProgram(CrossProgram):
     screen: UniverseScreen
 
 
+# The structured author must explicitly choose a mode. Older stored screens omit both fields.
+class AuthoredScreen(UniverseScreen):
+    factors: list[FactorWeight] = Field(max_length=8)
+    industryRelative: bool
+
+
+class AuthoredProgram(DynamicProgram):
+    screen: AuthoredScreen
+
+
 def author_dynamic(invoke, request, start, holdout):
     minute = request["direction"]["pool"] == "MARKET_MINUTE"
     instruction = ("分钟精筛只向 decide 提供名单内有完整当日 48 根五分钟线的股票。minute_return_30 为收盘前"
@@ -96,9 +106,13 @@ maxWeight 单股上限默认1，rankBuffer 名次缓冲，minimumHold 最短持�
 allocation 取 EQUAL（默认）、MIN_VARIANCE 或 RISK_PARITY。horizon 取预期持有交易日1至10，默认1，
 用约60日内至多20个不重叠区间估计共同风险，样本不足回退等权。策略和对照尽量使用相同的组合规则。
 """
-    candidate = invoke(DynamicProgram, contract + """
+    candidate = invoke(AuthoredProgram, contract + """
 先用 screen 指定逐日沪深初筛规则、排序字段、方向和符合机制的候选数量，再实现 decide(ctx)。
-初筛过滤按闭区间，边界为 null 表示不限，要求所选字段有值。rankBy 相同时按证券代码排序。
+初筛过滤按闭区间，边界为 null 表示不限，要求所选字段有值。同分按代码排序。
+factors 留空则按 rankBy。组合时写一至八个不同字段及有符号非零 weight，此时 rankBy 不参与。
+行业相对 industryRelative=true 时对每个因子取同行业百分位（至少三只有效样本且有差异），
+否则组合因子按全截面1%和99%缩尾后标准化。只用因子齐全的共同样本，按权重绝对值之和归一。
+组合或行业模式可直接读取 rows 中的 screen_score。descending 决定最终排序方向。
 初筛数量和最终持股数可以不同。每个决策日收盘冻结目标，下一交易日开盘执行。研究起点及留出长度已固定。
 """ + instruction + json.dumps(material, ensure_ascii=False))
     return candidate.model_copy(update=dict(start=date.fromisoformat(start), holdoutDays=holdout))
