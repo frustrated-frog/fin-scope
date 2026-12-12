@@ -4,7 +4,7 @@ import './VariantComparison.css';
 
 type Phase = 'development' | 'holdout';
 type Trial = TimingTrace & {
-  description: string;
+  description: string; followUp?: boolean;
   net: number | null; maximumDrawdown: number | null; meanExposure: number | null;
   changedDays: number; fills: number; requested: number; fees: number;
   staleMarks: number; unresolvedActionDays: number;
@@ -19,12 +19,24 @@ export type VariantStudy = {
 };
 
 const groups: Record<string, string> = {
+  PERSIST: '换仓', DECAY_ROTATE: '换仓', QUALIFIED: '换仓', STAGED: '止盈', NO_REFILL: '止盈',
+  TILT: '仓位', TILT_TRAIL: '组合', MANAGED: '组合',
   REBOUND: '环境', VOL_TRAIL: '退出', ROTATE: '换仓', FLEX: '组合',
   MARKET: '环境', CONFIRM: '退出', DELAY: '退出', ADAPTIVE: '组合',
   ORIGINAL: '基线', CHASE: '入场', STABLE: '入场', PULLBACK: '入场',
   TRAIL: '退出', FADE: '退出', LOSS: '退出', QUALITY: '选股',
 };
+const comparison: Record<string, string> = {
+  REBOUND: 'MARKET', FLEX: 'MARKET', CONFIRM: 'TRAIL', ADAPTIVE: 'TRAIL', DELAY: 'TRAIL', VOL_TRAIL: 'TRAIL',
+  PERSIST: 'ROTATE', DECAY_ROTATE: 'ROTATE', QUALIFIED: 'ROTATE', STAGED: 'CONFIRM',
+  NO_REFILL: 'STAGED', TILT_TRAIL: 'VOL_TRAIL', MANAGED: 'STAGED',
+};
+
 const filters = {
+  holdings: { title: '持仓管理', defaultRule: 'STAGED',
+    rules: ['ORIGINAL', 'CONFIRM', 'STAGED', 'NO_REFILL', 'TILT', 'VOL_TRAIL', 'TILT_TRAIL', 'MANAGED'] },
+  rotation: { title: '换仓比较', defaultRule: 'QUALIFIED',
+    rules: ['ORIGINAL', 'ROTATE', 'PERSIST', 'DECAY_ROTATE', 'QUALIFIED', 'MANAGED'] },
   adjustments: { title: '反弹与换仓', defaultRule: 'VOL_TRAIL',
     rules: ['ORIGINAL', 'MARKET', 'REBOUND', 'TRAIL', 'VOL_TRAIL', 'ROTATE', 'FLEX'] },
   timing: { title: '择时与退出', defaultRule: 'CONFIRM',
@@ -48,7 +60,7 @@ export function VariantComparison({ study, phase, onPhase, job }: {
 }) {
   const sample = study.phases[phase];
   const { flow, market } = sample;
-  const available = (['adjustments', 'timing'] as const).filter(key => market?.length &&
+  const available = (['holdings', 'rotation', 'adjustments', 'timing'] as const).filter(key => market?.length &&
     sample.rows.some(row => row.rule === filters[key].defaultRule));
   const [selected, select] = useState(available.length ? filters[available[0]].defaultRule : 'ORIGINAL');
   const [filter, setFilter] = useState<Filter>(available[0] ?? 'all');
@@ -59,6 +71,7 @@ export function VariantComparison({ study, phase, onPhase, job }: {
     return null;
   }
   const current = rows.find(row => row.rule === selected) ?? base;
+  const counterpart = rows.find(row => row.rule === comparison[current.rule]);
   const scale = Math.max(.0001, ...rows.map(row => Math.abs(row.net ?? 0)));
   return <section className="vc-panel" aria-label="单项改进对照">
     <div className="vc-bar">
@@ -94,6 +107,7 @@ export function VariantComparison({ study, phase, onPhase, job }: {
             onClick={() => select(row.rule)}>
             <th scope="row"><button type="button" aria-pressed={current.rule === row.rule} title={row.description}>
               <span>{groups[row.rule]}</span>{row.label}
+              {row.followUp && <small className="vc-follow" title="首次复算后追加，使用相同历史区间">追加</small>}
             </button></th>
             {noData ? <td colSpan={8}>缺少资金流与选股因子的共同样本</td> : <>
               <td><div className="vc-return">
@@ -115,14 +129,18 @@ export function VariantComparison({ study, phase, onPhase, job }: {
         })}</tbody>
       </table>
     </div>
-    <div className="vc-description" aria-live="polite"><strong>{current.label}</strong><span>{current.description}</span>
+    <div className="vc-description" aria-live="polite"><strong>{current.label}</strong>
+      <span>{current.description}{current.followUp && <em> 同区间追加复算。</em>}</span>
       {current !== base && current.net != null && base.net != null && (current.rule !== 'QUALITY' || flow.reported > 0) &&
-        <span className="vc-cash">期末较原版 {change((current.net - base.net) * study.capital, 'CNY')}</span>}
+        <span className="vc-cash">
+          <span>期末较原版 {change((current.net - base.net) * study.capital, 'CNY')}</span>
+          {counterpart?.net != null && counterpart.net !== base.net &&
+            <span>较{counterpart.label} {change((current.net - counterpart.net) * study.capital, 'CNY')}</span>}
+        </span>}
     </div>
     {!!market?.length && current.series?.length === market.length && (current.rule !== 'QUALITY' || flow.reported > 0) &&
       <TimingReview key={phase + current.rule} market={market} current={current} base={base}
-        trail={rows.find(row => row.rule === 'TRAIL')} benchmark={sample.benchmarkSeries}
-        weak={rows.find(row => row.rule === 'MARKET')} />}
+        trail={rows.find(row => row.rule === 'TRAIL')} counterpart={counterpart} benchmark={sample.benchmarkSeries} />}
     <footer>
       <span>历史复算 · 次日开盘价近似 · 整手交易 · 现金分红税前 · 未改动模拟账户</span>
       <span>综合选股 {flow.reported.toLocaleString('zh-CN')} / {flow.candidates.toLocaleString('zh-CN')} 股日 · 新浪资金流事后补取，滞后一交易日</span>

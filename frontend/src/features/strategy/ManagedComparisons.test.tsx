@@ -304,3 +304,53 @@ it('逐日区分反弹和实际放行，分开显示止盈门槛与换仓两侧�
   fireEvent.click(review().getByRole('button', { name: /上一信号日/ }));
   expect(review().getByText('保留 · 整手预算不足')).toBeVisible();
 });
+
+it('逐日核对分批卖出后的实际持股、整手预算和连续达标换仓', () => {
+  const batch = campaign();
+  const first = '2026-12-03', second = '2026-12-04', last = '2026-12-07';
+  const row = { rule: 'ORIGINAL', label: '原策略', description: '按原版运行', net: .03, maximumDrawdown: .01,
+    meanExposure: .8, changedDays: 0, fills: 1, requested: 1, fees: 5, staleMarks: 0, unresolvedActionDays: 0,
+    series: [0, .02, .03] };
+  const held = { code: '600001', name: '原持仓', stock5: .03, retreat: .04 };
+  const pair = { code: '600001', name: '原持仓', stock5: -.02, rank: 4, candidate: '600002',
+    candidateRank: 2, candidate5: .01, lead: 3, required: 3, hurdle: .005 };
+  const sample: VariantStudy['phases']['holdout'] = {
+    start: first, end: last, days: 3, benchmark: .015, flow: { candidates: 900, reported: 900 },
+    market: [{ day: first }, { day: second }, { day: last }],
+    rows: [row,
+      { ...row, rule: 'STAGED', label: '强势分批止盈', signals: {
+        [first]: [{ ...held, kind: 'TRIM', beforeShares: 400, trimShares: 200, outcome: 'PARTIAL', shares: 100,
+          executionDay: second, heldAfter: 320, heldDay: second }],
+        [last]: [{ ...held, kind: 'PROTECT', beforeShares: 100, trimShares: 0 }] } },
+      { ...row, rule: 'TILT', label: '新仓排名倾斜', signals: {
+        [first]: [{ kind: 'SIZE_WAIT', code: '600003', rank: 1, original: .30, reason: 'LOT' }],
+        [second]: [{ kind: 'SIZE', code: '600003', rank: 1, original: .30, weight: .35, estimated: 700,
+          originalShares: 600, outcome: 'FILLED', executionDay: last, shares: 600 }] } },
+      { ...row, rule: 'ROTATE', label: '强弱换仓', net: -.01, series: [0, .02, -.01], signals: {
+        [second]: [{ ...pair, kind: 'ROTATE', outcome: 'NO_ORDER', purchase: { outcome: 'NO_ORDER' } }] } },
+      { ...row, rule: 'QUALIFIED', label: '连续达标换仓', followUp: true, signals: {
+        [first]: [{ ...pair, kind: 'KEEP', qualified: 0, candidate5: -.03 }],
+        [second]: [{ ...pair, kind: 'KEEP', qualified: 1 }] } }],
+  };
+  batch.studies[0].variantStudy = { capital: 10000, asOf: last, created: last, phases: { holdout: sample, development: sample } };
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  const panel = within(screen.getByLabelText('单项改进对照'));
+  const review = () => within(panel.getByLabelText('市场与持仓时机'));
+  expect(review().getByText('计划减持 200 股')).toBeVisible();
+  expect(review().getByText('12-04 部分卖出 100 股')).toBeVisible();
+  expect(review().getByText('次日余 320 股')).toBeVisible();
+  fireEvent.click(review().getByRole('button', { name: /下一信号日/ }));
+  expect(review().getByText('段末无次日行情')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: /新仓排名倾斜/ }));
+  expect(review().getByText('收盘估算 600 → 700 股')).toBeVisible();
+  expect(review().getByText('12-07 买入 600 股')).toBeVisible();
+  fireEvent.click(review().getByRole('button', { name: /上一信号日/ }));
+  expect(review().getByText('调整预算后首位仍无法多买一手')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: '换仓比较' }));
+  expect(review().getByRole('slider')).toHaveAttribute('aria-valuetext', second);
+  expect(panel.getByText('追加')).toBeVisible();
+  expect(panel.getByText('+400.00 元')).toBeVisible();
+  expect(review().getByText('3 / 3 日')).toBeVisible();
+  expect(review().getByText('1 / 3 日')).toBeVisible();
+  expect(review().getByText('保留 · 达标天数不足')).toBeVisible();
+});

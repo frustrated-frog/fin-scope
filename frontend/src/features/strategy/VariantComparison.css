@@ -69,7 +69,7 @@
 .vc-panel [data-group="入场"] button span {
   color: var(--st-cyan);
 }
-.vc-panel [data-group="退出"] button span {
+.vc-panel :is([data-group="止盈"], [data-group="退出"]) button span {
   color: color-mix(in srgb, var(--st-indigo), var(--st-ink) 28%);
 }
 .vc-panel [data-group="选股"] button span, .vc-pending {
@@ -117,8 +117,9 @@
   align-items: baseline;
 }
 .vc-cash {
-  margin-left: auto;
-  white-space: nowrap;
+  display: grid;
+  justify-items: end;
+  font-variant-numeric: tabular-nums;
 }
 .vc-description strong {
   flex: none;
@@ -281,7 +282,8 @@
 }
 .vc-events {
   margin-top: 6px;
-  height: 80px;
+  min-height: 96px;
+  max-height: 146px;
   overflow: auto;
 }
 .vc-signal {
@@ -311,7 +313,7 @@
   font-style: normal;
   color: var(--st-cyan);
 }
-.vc-rotation > div {
+.vc-rotation > div:not(.vc-checks) {
   display: grid;
   grid-template-columns: 32px minmax(72px, 1fr) 56px 68px minmax(120px, 1.2fr);
   align-items: center;
@@ -327,7 +329,7 @@
 .vc-rotation em {
   text-align: right;
 }
-.vc-rotation > div:last-child {
+.vc-rotation > div:last-child:not(.vc-checks) {
   display: flex;
   flex-wrap: wrap;
   gap: 0 12px;
@@ -364,5 +366,85 @@
   }
   .vc-readings b {
     font-size: 12px;
+  }
+}
+
+.vc-panel [data-group="仓位"] button span, .vc-sizing em {
+  color: var(--st-cyan);
+}
+.dr-desk .vc-panel .vc-follow {
+  display: inline-block;
+  font-size: 10px;
+  line-height: 14px;
+  padding: 0 3px;
+  margin-left: -8px;
+  color: var(--st-warn);
+  background: color-mix(in srgb, var(--st-warn) 10%, transparent);
+  border-radius: 2px;
+}
+.vc-description em {
+  color: var(--st-warn);
+  font-style: normal;
+}
+.vc-sizing {
+  display: grid;
+  grid-template-columns: minmax(66px, 1fr) 54px 1.7fr minmax(120px, 1fr);
+  gap: 1px 6px;
+  padding: 3px 0;
+  align-items: baseline;
+  line-height: 19px;
+}
+.vc-sizing + .vc-sizing {
+  border-top: 1px solid var(--st-line-soft);
+}
+.vc-sizing strong, .vc-sizing b {
+  color: var(--st-ink);
+}
+.vc-sizing em {
+  font-style: normal;
+  text-align: right;
+}
+.dr-desk .vc-sizing small {
+  grid-column: 3 / -1;
+  font-size: 11px;
+  color: var(--st-muted);
+}
+.vc-checks, .vc-tranche {
+  display: flex;
+  align-items: center;
+  gap: 0 16px;
+  flex-wrap: wrap;
+  line-height: 22px;
+}
+.vc-checks b {
+  color: var(--st-cyan);
+}
+.vc-tranche {
+  flex: 1 0 100%;
+  border-left: 2px solid var(--st-accent);
+  background: var(--st-accent-soft);
+  padding: 4px 8px;
+}
+.vc-tranche strong {
+  margin-left: auto;
+}
+.dr-desk .vc-bar .dr-phase button {
+  white-space: nowrap;
+}
+@container (max-width: 1210px) {
+  .vc-bar:has(.dr-phase:first-of-type > :nth-child(5)) {
+    display: grid;
+    grid-template-columns: auto auto auto 1fr auto;
+    column-gap: 18px;
+    row-gap: 6px;
+  }
+  .vc-bar:has(.dr-phase:first-of-type > :nth-child(5)) .dr-phase:first-of-type {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    margin: 0;
+    justify-self: start;
+  }
+  .vc-bar:has(.dr-phase:first-of-type > :nth-child(5)) .dr-phase:last-child {
+    justify-self: end;
   }
 }
