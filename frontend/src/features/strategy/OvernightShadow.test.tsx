@@ -178,3 +178,60 @@ test('keeps the frozen relative return ranking separate from the direction watch
   await userEvent.click(screen.getByRole('button', { name: /1\s+B/ }));
   expect(pick).toHaveBeenCalledWith('B');
 });
+
+test('isolates the 14:45 scan comparison, its evaluation dates, exclusions and books', async () => {
+  const scan = { version: 'v2', windows: 0, groups: [] };
+  const metrics = { ...replay.directions[0], cutoff: '14:45', recallDays: 8, addedUp: 1, added: 3,
+    originalRecall: .2, fixedRecall: .15, shadowRecall: .15, originalCallRate: .18, fixedCallRate: .17, shadowCallRate: .17,
+    originalPrecision: .48, fixedPrecision: .34, shadowPrecision: .34, originalPrecisionDays: 6, fixedPrecisionDays: 5,
+    shadowPrecisionDays: 5, originalFalsePositive: .14, fixedFalsePositive: .16, shadowFalsePositive: .16 };
+  const data = { start: '', end: '', groups: [], shadow: {
+    forward: { ...forward, scanPath: scan }, replay: { ...replay, scanPath: {
+      ...scan, windows: 8, count: 32, verified: 29, mixedSources: 15, dropped: 2, droppedUp: 2,
+      start: '2026-11-24', end: '2026-12-10', reasons: { UNPAIRED_QUOTE: 3 }, scanControl: metrics, scanPath: metrics,
+      groups: [{ k: 3, paired: 7, windows: 8, original: -.002, single: -.0025, shadow: -.008,
+        beatOriginal: 2, withoutBestOriginal: -.0078 }],
+    }, accounts: [{ ...replay.accounts[0], method: 'scanPath' as const, cutoff: '14:45', return: -.11 }] },
+  } };
+  render(<ShadowPerformance mode="TAIL_ENTRY" data={data} />);
+  expect(screen.queryByText('尾盘变化')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: '14:45' }));
+  await userEvent.click(screen.getByRole('button', { name: '尾盘变化' }));
+  expect(screen.getByText(/2026-11-24 — 2026-12-10/)).toBeVisible();
+  expect(screen.getByText('29 / 32 条')).toBeVisible();
+  expect(screen.getByText('-0.780')).toBeVisible();
+  expect(screen.getByText('-11.00%')).toBeVisible();
+  await userEvent.click(screen.getByText(/扫描口径与回退/));
+  expect(screen.getByText(/报价或成交额无法配对 3 条/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '前向冻结' }));
+  expect(screen.getByText(/等待 14:45/)).toBeVisible();
+  expect(screen.queryByText('-11.00%')).toBeNull();
+});
+
+test('opens the correct stock when reordering the frozen scan corrections', async () => {
+  const pick = vi.fn();
+  const rows = [
+    { code: 'A', reportId: 'a', original: .39, calibrated: .39, fallback: true, reason: 'NO_MIDPOINT' },
+    { code: 'B', reportId: 'b', original: .48, calibrated: .51, fallback: false, path: {
+      move: .011, lastMove: -.004, vsEarlierHigh: -.025, turnoverRatio: 1.61, sources: ['x', 'y'], observed: [],
+    } },
+  ];
+  const fit = { days: 8, samples: 130, through: '2026-12-08T15:01' };
+  const job: OvernightAutomationJob = {
+    key: 'job', mode: 'TAIL_ENTRY', phase: 'PREDICT', status: 'COMPLETED', startedAt: '', attempts: 1,
+    signalDate: '2026-12-10', cutoff: '14:45', shadowStudy: {
+      origin: 'FORWARD', computedAt: '2026-12-10T14:46', costBps: 20, count: 2,
+      targets: { '10:00': { ...fit, minimumDays: 8, pairedDays: 0 } },
+      scanPath: { scanPath: { ranking: rows, direction: { rows } }, scanControl: { ranking: rows, direction: { rows } },
+        directionFit: fit, rankFit: fit },
+    },
+  };
+  render(<ShadowRanking job={job} onSelect={pick} />);
+  await userEvent.click(screen.getByRole('button', { name: '尾盘变化' }));
+  expect(screen.getByText(/缺少有效中间报价/)).toBeVisible();
+  expect(screen.getByText('跨源')).toBeVisible();
+  expect(screen.getByText('1.61 倍')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '收盘上涨概率' }));
+  await userEvent.click(screen.getByRole('button', { name: /1\s+B/ }));
+  expect(pick).toHaveBeenCalledWith('B');
+});

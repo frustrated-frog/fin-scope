@@ -181,6 +181,7 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
     {windowJob?.quoteCheck && <p className="overnight-auto-detail-note">决策前复核 · 含扩展池 {Object.keys(windowJob.quoteCheck.verified).length} 只取得复核报价 · {Object.keys(windowJob.quoteCheck.excluded).length} 只未通过或报价过期
       {Object.entries(windowJob.quoteCheck.excluded).map(([code, reason]) => <span key={code}>　{code} {reason}</span>)}</p>}
     {windowJob?.shadowError && <p className="overnight-auto-notice">V2 本次计算失败，原预测已独立保留。</p>}
+    {shadowJob?.shadowStudy?.scanPathError && <p className="overnight-auto-notice">尾盘变化实验未完成，保留其他研判结果。</p>}
     {research.some(job => job.cutoff === activeWindow && job.shadowStudy?.continuationError) &&
       <p className="overnight-auto-notice">量价实验未完成，仍保留原预测与其他实验结果。</p>}
     {research.some(job => job.cutoff === activeWindow && job.shadowStudy?.stagedError) &&

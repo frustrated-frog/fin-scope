@@ -48,7 +48,34 @@ type ContinuationMetrics = DirectionMetrics & {
 } & Record<`${'original' | 'fixed' | 'shadow'}${'Precision' | 'Recall' | 'FalsePositive' | 'CallRate'}`, number | null>
   & Record<`${'original' | 'fixed' | 'shadow'}PrecisionDays`, number>;
 
+interface ScanRow {
+  code: string; reportId: string; original: number; calibrated: number; fallback: boolean; reason?: string;
+  path?: { move: number; lastMove: number; turnoverRatio: number; vsEarlierHigh: number;
+    sources: string[]; observed: string[] };
+}
+
+interface ScanFit {
+  days: number; samples: number; through: string;
+}
+
+interface ScanStudy {
+  scanPath: { direction: { rows: ScanRow[] }; ranking: ScanRow[] };
+  scanControl: { direction: { rows: ScanRow[] }; ranking: ScanRow[] };
+  directionFit: ScanFit; rankFit: ScanFit;
+}
+
+export interface ScanSummary {
+  version: string; windows: number; start?: string; end?: string;
+  count?: number; verified?: number; mixedSources?: number; reasons?: Record<string, number>;
+  directionFit?: ScanFit; rankFit?: ScanFit; dropped?: number; droppedUp?: number;
+  scanPath?: ContinuationMetrics; scanControl?: ContinuationMetrics;
+  groups: Array<{ k: number; windows: number; paired: number;
+    original?: number; single?: number; shadow?: number; beatOriginal?: number;
+    changedDays?: number; betterDays?: number; withoutBestOriginal?: number | null }>;
+}
+
 export interface ShadowStudy {
+  scanPath?: ScanStudy; scanPathError?: string;
   continuation?: ContinuationStudy; continuationError?: string;
   staged?: StagedStudy; stagedError?: string;
   origin: 'FORWARD' | 'LATE'; computedAt: string; costBps: number; count: number;
@@ -59,6 +86,7 @@ export interface ShadowStudy {
 }
 
 export interface ShadowSummary {
+  scanPath?: ScanSummary;
   origin: 'FORWARD' | 'REPLAY'; start: string | null; end: string | null; through: string;
   continuationVersion?: string; continuationDirections?: ContinuationMetrics[];
   continuationAudits?: Record<string, ContinuationAudit & { start: string; end: string }>;
@@ -67,7 +95,8 @@ export interface ShadowSummary {
     betterDays?: number; worstLeaveOneOut?: number | null;
     windows: number; paired: number; original: number | null; shadow: number | null;
     winRate: number | null; originalWinRate: number | null }>;
-  accounts: Array<{ cutoff: string; capital: number; end: string; method: 'base' | 'selected' | 'risk' | 'riskBase' | 'staged' | 'stagedBase' | 'gap' | 'gapBase' | 'continuation' | 'continuationBase';
+  accounts: Array<{ cutoff: string; capital: number; end: string; method: 'base' | 'selected' | 'risk' | 'riskBase' | 'staged' | 'stagedBase' | 'gap' | 'gapBase' | 'continuation' | 'continuationBase'
+      | 'scanBase' | 'scanControl' | 'scanPath';
     windows: number; return: number; drawdown: number; fees: number; fills: number;
     unfilled: number; remaining: number; warnings: number }>;
 }
