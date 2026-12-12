@@ -176,3 +176,16 @@ def test_supplement_preserves_baseline_and_does_not_read_live_labels(monkeypatch
         item['labels'] = {DIRECTION: ('2026-12-11', 1)}
     assert evidence.predict(None, datetime(2026, 12, 10, 14, 45), live, 20) == first
     assert json.dumps(first, allow_nan=False)
+
+
+def test_weekly_reader_matches_archive_across_chunk_boundaries_and_checks_trailer():
+    panel = {'tradeRows': [{'target': 'OPEN'}, {'target': '10:00', 'blob': '中' * 45000}, {'target': 'CLOSE'}],
+             'directionRows': [{'features': [0] * 140000, 'nested': {'note': '},{'}}],
+             'contextRows': [{}] * 120000}
+    raw = gzip.compress(json.dumps(panel, separators=(',', ':')).encode())
+    assert evidence.training_panel(raw, False) == {'tradeRows': [panel['tradeRows'][1]],
+                                                  'directionRows': panel['directionRows']}
+    assert evidence.training_panel(raw, True) == {'tradeRows': [], 'directionRows': panel['directionRows']}
+    assert evidence.training_panel(gzip.compress(json.dumps(panel).encode()), False) == panel
+    with pytest.raises(EOFError):
+        evidence.training_panel(raw[:-3], False)

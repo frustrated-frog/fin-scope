@@ -3,6 +3,7 @@ from collections import OrderedDict
 from datetime import date, timedelta
 import gzip
 import hashlib
+import io
 import json
 import math
 from threading import Lock
@@ -18,14 +19,63 @@ _TRAINING = Lock()
 _MODELS = OrderedDict()
 
 
+def training_panel(raw, holding):
+    """Read joint_worker's first two arrays, one JSON object at a time, in joint_store's compact format."""
+    panel = {'tradeRows': [], 'directionRows': []}
+    decoder = json.JSONDecoder()
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+        buffer, offset = '', 0
+
+        def refill():
+            nonlocal buffer, offset
+            # Each object is a single security/session. Bound retries on malformed JSON.
+            chunk = stream.read(256 * 1024)
+            if not chunk or len(buffer) - offset > 1024 * 1024:
+                raise ValueError('Invalid weekly training panel')
+            buffer, offset = buffer[offset:] + chunk.decode('ascii'), 0
+
+        def consume(token):
+            nonlocal offset
+            while len(buffer) - offset < len(token):
+                refill()
+            if not buffer.startswith(token, offset):
+                return False
+            offset += len(token)
+            return True
+
+        for key, prefix in [('tradeRows', '{"tradeRows":['), ('directionRows', ',"directionRows":[')]:
+            if not consume(prefix):
+                # Older archives may have a different key order or JSON whitespace.
+                return json.loads(gzip.decompress(raw))
+            if consume(']'):
+                continue
+            while True:
+                try:
+                    row, offset = decoder.raw_decode(buffer, offset)
+                except json.JSONDecodeError:
+                    refill()
+                    continue
+                if key == 'directionRows' or (not holding and row['target'] == '10:00'):
+                    panel[key].append(row)
+                if consume(']'):
+                    break
+                if not consume(','):
+                    raise ValueError('Missing weekly training row separator')
+        # Check the gzip checksum even though we do not materialize the remaining research arrays.
+        while stream.read(256 * 1024):
+            pass
+    return panel
+
+
 def cached_model(db, identifier, profile, through):
     # Serialize large panel decompressions. Retain only fitted coefficients and summary statistics.
     key = identifier, profile, through
     with _TRAINING:
         if key not in _MODELS:
             raw, = db.execute('SELECT panel FROM overnight_joint_artifact WHERE id=?', (identifier,)).fetchone()
-            panel = json.loads(gzip.decompress(raw))
-            _MODELS[key] = continuation.train(panel, through, profile.startswith('AFTER_CLOSE_HOLDING|'))
+            holding = profile.startswith('AFTER_CLOSE_HOLDING|')
+            panel = training_panel(raw, holding)
+            _MODELS[key] = continuation.train(panel, through, holding)
             if len(_MODELS) > 9:
                 _MODELS.popitem(last=False)
         _MODELS.move_to_end(key)
