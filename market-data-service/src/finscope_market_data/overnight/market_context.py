@@ -5,6 +5,7 @@ import math
 import statistics
 from zoneinfo import ZoneInfo
 from finscope_market_data.providers.tencent_market import TencentMarketSnapshotService
+from finscope_market_data.overnight.industry_peers import active_industries, industry_stats
 from finscope_market_data.overnight.relative_strength import FEATURES as RELATIVE_FEATURES, relative_features
 
 PROTOCOL = 'overnight-market-context-v1'
@@ -46,7 +47,7 @@ def market_snapshot(frame, observed, received):
             'scope': '证券目录有效报价；强弱分布不是交易所涨跌停统计'}
 
 
-def market_groups(code, snapshot):
+def market_groups(code, snapshot, *, industries=None):
     relative = relative_features(code, snapshot)
     result = {'RELATIVE': relative} if relative is not None else {}
     market = snapshot.get('market') or {}
@@ -61,17 +62,9 @@ def market_groups(code, snapshot):
               'SENTIMENT': [sum(v >= .03 for v in returns) / len(returns),
                             sum(v <= -.03 for v in returns) / len(returns),
                             sum(row['return'] >= .03 and row['drawdown'] <= -.02 for row in peers.values()) / len(peers)]})
-    active = {}
-    for item in sorted(snapshot.get('memberships', []), key=lambda value: (value['available_on'], value['industry'])):
-        if item['available_on'] <= snapshot['signalDate']:
-            active[item['industry']] = set(item['codes'])
-    members = set().union(*(values for values in active.values() if code in values)) if active else set()
-    members.discard(code)
-    available = members & peers.keys()
-    if code in quotes and len(available) >= 5 and len(available) / max(len(members), 1) >= .75:
-        values = [peers[peer]['return'] for peer in sorted(available)]
-        mean = statistics.mean(values)
-        result['INDUSTRY'] = [mean, sum(v > 0 for v in values) / len(values), quotes[code]['return'] - mean]
+    industry = industry_stats(code, active_industries(snapshot) if industries is None else industries, quotes)
+    if industry:
+        result['INDUSTRY'] = [industry['mean'], industry['breadth'], industry['relative']]
     return result
 
 
@@ -84,8 +77,9 @@ def paired_market_panels(rows, contexts, cutoff):
         snapshot = contexts.at(day, cutoff, datetime.fromisoformat(f'{day}T{cutoff}:00'))
         if not snapshot:
             continue
+        industries = active_industries(snapshot)
         for row in daily_rows:
-            for group, values in market_groups(row['instrumentCode'], snapshot).items():
+            for group, values in market_groups(row['instrumentCode'], snapshot, industries=industries).items():
                 base, enhanced = panels[group]
                 base.append(row)
                 enhanced.append({**row, 'features': [*row['features'], *values]})

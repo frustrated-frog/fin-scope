@@ -2,7 +2,6 @@
 from collections import defaultdict
 from datetime import datetime
 
-from finscope_market_data.forecast.industry_features import IndustryMembership
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.context_features import context_features, stock_context
 from finscope_market_data.overnight.direction_dataset import close_outcome, direction_features
@@ -30,10 +29,9 @@ def extend_candidate_rows(rows, store, contexts, cohorts, cutoff, through):
             if outcome['status'] != 'SETTLED':
                 continue
             snapshot = snapshots[day]
-            memberships = [IndustryMembership(v['industry'], v['available_on'], tuple(v['codes'])) for v in snapshot.get('memberships', [])]
             local = direction_features(grouped, signal, cutoff, code)
             history = multiscale_features(grouped, signal, cutoff)
-            context = context_features(code, stock_context(grouped, signal, cutoff), snapshot, memberships)
+            context = context_features(code, stock_context(grouped, signal, cutoff), snapshot)
             if local is None or history is None or context is None:
                 continue
             extra.append({'instrumentCode': code, 'signalDate': day, 'features': local + context + history,

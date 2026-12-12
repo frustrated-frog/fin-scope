@@ -129,3 +129,39 @@ def test_ablation_fits_both_sides_only_after_coverage_and_label_maturity(monkeyp
     calls.clear()
     result = evaluate_market_groups(rows, None, '14:30', datetime(2025, 2, 1))
     assert not calls and result['groups'][0]['status'] == 'ACCUMULATING'
+
+
+def test_bare_industry_codes_resolve_exchanges_without_cross_listing_or_lookahead():
+    from finscope_market_data.overnight.industry_peers import active_industries, industry_stats
+    snapshot = {'signalDate': '2026-09-21', 'memberships': [
+        {'industry': '881001', 'available_on': '2026-09-20', 'codes': ['600000', '000999']},
+        {'industry': '881001', 'available_on': '2026-09-21',
+         'codes': ['600000', '600000.SH', '000001', '300001', '600001', '920001', '600002', '600003']},
+        {'industry': '881001', 'available_on': '2026-09-22', 'codes': []},
+        {'industry': '885123', 'available_on': '2026-09-20', 'codes': ['600000', '600055']}]}
+    quotes = {code: {'return': .02} for code in ['000001.SZ', '300001.SZ', '600001.SH', '920001.BJ', '600002.SH']}
+    quotes.update({'600000.SH': {'return': .10}, '000001.SH': {'return': -.50}})
+    active = active_industries(snapshot)
+    stats = industry_stats('600000.SH', active, quotes)
+    assert stats['peers'] == 5 and stats['universe'] == 6 and stats['industries'] == ['881001']
+    assert stats['mean'] == .02 and stats['relative'] == pytest.approx(.08)
+    assert not industry_stats('000001.SH', active, quotes)
+    del quotes['000001.SZ']
+    assert not industry_stats('600000.SH', active, quotes)
+
+
+def test_pool_and_broad_industry_inputs_use_the_same_frozen_vintage():
+    from finscope_market_data.forecast.industry_features import IndustryMembership
+    from finscope_market_data.overnight.context_features import context_features
+    value = snapshot()
+    frame, observed = broad()
+    value['market'] = market_snapshot(frame, observed, observed + timedelta(seconds=30))
+    value['memberships'] = [{'industry': '881001', 'available_on': '2026-09-20',
+                             'codes': [f'60000{i}' for i in range(6)]}]
+    code = '600000.SH'
+    later = [IndustryMembership('881001', '2026-09-21', ('600000',))]
+    assert context_features(code, value['pool'][code], value, later)[8] == pytest.approx(.003)
+    assert market_groups(code, value)['INDUSTRY'][0] == pytest.approx(.008)
+    value['memberships'] = []
+    assert context_features(code, value['pool'][code], value, later)[11] == 0
+    assert 'INDUSTRY' not in market_groups(code, value)

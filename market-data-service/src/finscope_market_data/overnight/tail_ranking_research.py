@@ -4,7 +4,6 @@ from datetime import datetime
 
 import numpy as np
 
-from finscope_market_data.forecast.industry_features import IndustryMembership
 from finscope_market_data.overnight.context_features import context_features, stock_context
 from finscope_market_data.overnight.context_research import MODEL_FEATURES
 from finscope_market_data.overnight.direction_dataset import TARGET, direction_features
@@ -28,10 +27,9 @@ def attach_tail_ranking(report, grouped, request, artifact, contexts):
     if not snapshot or snapshot.get('universeFingerprint') != artifact.get('universeFingerprint'):
         parent['tailRanking'].update(status='MISSING_CONTEXT', reason='判断时点环境不足，保留主预测')
         return
-    memberships = [IndustryMembership(v['industry'], v['available_on'], tuple(v['codes'])) for v in snapshot.get('memberships', [])]
     local = direction_features(grouped, request.signal_date, request.cutoff, request.instrument_code)
     history = multiscale_features(grouped, request.signal_date, request.cutoff)
-    context = context_features(request.instrument_code, stock_context(grouped, request.signal_date, request.cutoff), snapshot, memberships)
+    context = context_features(request.instrument_code, stock_context(grouped, request.signal_date, request.cutoff), snapshot)
     if local is None or history is None or context is None:
         parent['tailRanking'].update(status='MISSING_FEATURES', reason='排序所需分钟历史或环境特征不足')
         return

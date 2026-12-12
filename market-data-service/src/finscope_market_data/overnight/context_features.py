@@ -6,6 +6,7 @@ import json
 import numpy as np
 
 from finscope_market_data.forecast.trading_calendar import previous_session
+from finscope_market_data.overnight.industry_peers import active_industries, sector_members
 from finscope_market_data.overnight.engine import expected_times, features, group_bars
 from finscope_market_data.overnight.direction_dataset import build_direction_panel
 from finscope_market_data.overnight.multiscale_features import multiscale_features
@@ -34,7 +35,7 @@ def stock_context(grouped, day, cutoff):
             'last30': last / bars[times[-7]].close - 1, 'observedAt': stamp.isoformat()}
 
 
-def context_features(code, own, snapshot, memberships=()):
+def context_features(code, own, snapshot, memberships=(), *, industries=None):
     pool = snapshot['pool']
     peers = sorted(set(pool) - {code})
     if (own is None or len(peers) < MIN_PEERS
@@ -46,11 +47,8 @@ def context_features(code, own, snapshot, memberships=()):
     values = [mean, float(np.mean(returns > 0)), float(returns.std()),
               float(np.mean([pool[peer]['intraday'] for peer in peers])), short,
               own['return'] - mean, own['last30'] - short, float(np.mean(returns <= -.03))]
-    active = {}
-    for item in sorted(memberships, key=lambda item: (item.available_on, item.industry)):
-        if item.available_on <= snapshot['signalDate']:
-            active[item.industry] = set(item.codes)
-    industry = set().union(*(members for members in active.values() if code in members)) if active else set()
+    active = active_industries(snapshot, memberships) if industries is None else industries
+    _, industry = sector_members(code, active)
     industry = sorted(industry.intersection(peers))
     if len(industry) >= 2:
         sector = [pool[peer]['return'] for peer in industry]
@@ -80,7 +78,7 @@ def build_context_panel(store, members, cutoff, through, *, contexts=None, membe
                 pool_by_day[day][code] = value
             if include_multiscale:
                 history_by_key[(day, code)] = multiscale_features(grouped, signal_day, cutoff, complete_dates=complete)
-    snapshots = {}
+    snapshots, sectors = {}, {}
     historical_reconstruction = 0
     for day in days:
         decision = datetime.fromisoformat(f'{day}T{cutoff}:00')
@@ -89,11 +87,12 @@ def build_context_panel(store, members, cutoff, through, *, contexts=None, membe
             snapshot = {'signalDate': day, 'pool': pool_by_day[day], 'expectedSymbols': len(members), 'indices': {}}
             historical_reconstruction += 1
         snapshots[day] = snapshot
+        sectors[day] = active_industries(snapshot, memberships)
     rows, missing_history, missing_context = [], 0, 0
     for row in base:
         code, day = row['instrumentCode'], row['signalDate']
         own = pool_by_day[day].get(code)
-        x = context_features(code, own, snapshots[day], memberships)
+        x = context_features(code, own, snapshots[day], industries=sectors[day])
         history = history_by_key.get((day, code)) if include_multiscale else []
         if x is None:
             missing_context += 1

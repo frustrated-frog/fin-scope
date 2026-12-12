@@ -3,7 +3,7 @@ from datetime import datetime
 import hashlib
 import json
 
-from finscope_market_data.forecast.industry_features import IndustryMembership, load_industry_memberships
+from finscope_market_data.forecast.industry_features import load_industry_memberships
 from finscope_market_data.overnight.context_features import FEATURES, build_context_panel, context_features, stock_context
 from finscope_market_data.overnight.context_store import OvernightContextStore
 from finscope_market_data.overnight.direction_dataset import FEATURES as STOCK_FEATURES, TARGET, direction_features
@@ -45,10 +45,8 @@ def attach_context_direction(report, request, grouped, artifact, contexts, meta)
     if not snapshot or snapshot.get('universeFingerprint') != artifact.get('universeFingerprint'):
         parent['challenger'].update(status='MISSING_CONTEXT', reason='预测时点前的环境快照不足；不使用盘后数据补填')
         return
-    memberships = [IndustryMembership(item['industry'], item['available_on'], tuple(item['codes']))
-                   for item in snapshot.get('memberships', [])]
     own = stock_context(grouped, request.signal_date, request.cutoff)
-    contextual = context_features(request.instrument_code, own, snapshot, memberships)
+    contextual = context_features(request.instrument_code, own, snapshot)
     if x is None or contextual is None:
         parent['challenger'].update(status='MISSING_CONTEXT', reason='环境样本覆盖不足；需要至少 19 只其他股票且覆盖率达到 75%')
         return
