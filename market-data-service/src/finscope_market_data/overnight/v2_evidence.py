@@ -7,6 +7,7 @@ from statistics import fmean
 
 from finscope_market_data.discovery.daily_matrix import number
 from finscope_market_data.forecast.trading_calendar import next_session
+from finscope_market_data.overnight.direction_blend import experts
 from finscope_market_data.overnight.direction_dataset import TARGET
 from finscope_market_data.overnight.engine import TARGETS
 from finscope_market_data.overnight.horizon_forecasts import projections
@@ -45,6 +46,7 @@ def observations(candidates, results, cutoff):
         rows[code] = {'code': code, 'reportId': result['reportId'], 'costBps': result.get('costBps'),
                       'features': features, 'up': probability, 'forecasts': forecasts, 'cutoff': cutoff,
                       'priorOnly': direction.get('selectedModel') == 'PRIOR',
+                      'experts': result['directionExperts'] if 'directionExperts' in result else experts(direction),
                       'downside': number(joint.get('downsideProbability'))}
     changes = [r['features'][3] for r in rows.values() if r['features'][3] is not None]
     breadth = fmean(c > 0 for c in changes) if changes else None
@@ -56,7 +58,7 @@ def observations(candidates, results, cutoff):
     return list(rows.values())
 
 
-def first_labels(db, report, through):
+def first_labels(db, report, through, *, entry_prices=None):
     """Outcome refreshes append snapshots. Each label enters the study once, at its first publication."""
     target_day = report.get('targetDate')
     if not target_day:
@@ -75,6 +77,8 @@ def first_labels(db, report, through):
             target, value = item['target'], number(item.get('actualNetReturn'))
             maturity = {'OPEN': '09:35', 'CLOSE': '15:00'}.get(target, target)
             if target in TARGETS and value is not None and stamp >= f'{target_day}T{maturity}':
+                if target not in labels and entry_prices is not None:
+                    entry_prices[target] = number(item.get('proxyEntryPrice'))
                 labels.setdefault(target, (stamp, value))
         if len(labels) == len(TARGETS) + 1:
             break
@@ -92,7 +96,7 @@ def archived_window(db, job, through):
             return []
     elif not on_time(job, decision, 'baseCompletedAt' if job.get('baseCompletedAt') else 'finishedAt'):
         return []
-    results, labels = [], {}
+    results, labels, prices = [], {}, {}
     for result in job.get('results', []):
         if not result.get('reportId') or result.get('evidenceKind') != 'FORWARD':
             continue
@@ -109,9 +113,12 @@ def archived_window(db, job, through):
                 or (not holding and datetime.fromisoformat(report['generatedAt']) >= decision + timedelta(minutes=5))):
             continue
         results.append({**result, 'direction': report.get('closeDirection'), 'costBps': report['costBps'],
+                        'directionExperts': experts(report.get('closeDirection') or {}),
                         'projections': projections(report), 'dailyInputs': report['jointResearch'].get('dailyInputs')})
-        labels[report['id']] = first_labels(db, report, through)
-    return [{**row, 'day': day, 'availableAt': job['finishedAt'], 'labels': labels[row['reportId']]}
+        prices[report['id']] = {}
+        labels[report['id']] = first_labels(db, report, through, entry_prices=prices[report['id']])
+    return [{**row, 'day': day, 'availableAt': job['finishedAt'], 'labels': labels[row['reportId']],
+             'entryPrices': prices[row['reportId']]}
             for row in observations(job.get('candidates', []), results, cutoff)]
 
 

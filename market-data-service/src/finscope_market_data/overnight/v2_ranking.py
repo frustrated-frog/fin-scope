@@ -1,17 +1,21 @@
 """Shadow net-return ranking and probability calibration on *previously published* outcomes."""
+from datetime import datetime
 import hashlib
 import json
+import logging
 from statistics import fmean
 
 import lightgbm as lgb
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 
+from finscope_market_data.overnight import staged_forecast
 from finscope_market_data.overnight.engine import TARGETS
 from finscope_market_data.overnight.joint_learning import TREE_PARAMETERS, LOSS_THRESHOLD
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, observations, read_panel
 from finscope_market_data.paper.classic_components import percentiles
 
+logger = logging.getLogger(__name__)
 VERSION = 'overnight-net-rank-v2.2'
 MIN_DAYS = 8
 MIN_PEERS = 6
@@ -28,8 +32,8 @@ def training_groups(panel, decision, target, cost):
         group = []
         for row in rows:
             label = row['labels'].get(target)
-            if (label and label[0] < decision.isoformat() and row['costBps'] == cost
-                    and row['availableAt'] < decision.isoformat()
+            if (label and datetime.fromisoformat(label[0]) < decision and row['costBps'] == cost
+                    and datetime.fromisoformat(row['availableAt']) < decision
                     and row.get('actionKnownAt', decision.isoformat()) >= decision.isoformat()):
                 group.append((row, label[1], label[0]))
         if len(group) >= minimum:
@@ -134,11 +138,17 @@ def study(panel, decision, live, cost):
               'lossThreshold': LOSS_THRESHOLD, 'count': len(live), 'targets': {}}
     if not live:
         return result
-    result['direction'] = calibrate(training_groups(panel, decision, DIRECTION, cost), live)
+    training = {DIRECTION: training_groups(panel, decision, DIRECTION, cost)}
+    result['direction'] = calibrate(training[DIRECTION], live)
     if decision.strftime('%H:%M') != '15:00':
         for target in TARGETS:
-            groups = training_groups(panel, decision, target, cost)
-            result['targets'][target] = rank_target(groups, target, live)
+            training[target] = training_groups(panel, decision, target, cost)
+            result['targets'][target] = rank_target(training[target], target, live)
+    try:
+        result['staged'] = staged_forecast.predict(training, decision, live, MIN_DAYS, MIN_PEERS)
+    except Exception as error:
+        logger.exception('Staged forecasts unavailable at %s', decision)
+        result['stagedError'] = type(error).__name__
     return result
 
 
@@ -150,4 +160,15 @@ def forward_study(store, decision, candidates, results, cost):
     with store.connect() as db:
         db.execute('BEGIN')
         panel = read_panel(db, decision, cutoff)
-    return study(panel, decision, live, cost)
+        try:
+            staged_forecast.enrich(db, {**panel, (str(decision.date()), cutoff): live})
+        except Exception as error:
+            logger.exception('Staged context unavailable at %s', decision)
+            panel_error = type(error).__name__
+        else:
+            panel_error = None
+    result = study(panel, decision, live, cost)
+    if panel_error:
+        result.pop('staged', None)
+        result['stagedError'] = panel_error
+    return result

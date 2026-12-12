@@ -17,6 +17,7 @@ from finscope_market_data.overnight.horizon_forecasts import projections
 from finscope_market_data.overnight.source_comparison import comparison, compose, enrich_archived, nominations, on_time, source_history
 from finscope_market_data.overnight.models import OvernightRequest
 from finscope_market_data.overnight.scanner import MAX_QUOTE_AGE
+from finscope_market_data.overnight.direction_blend import experts
 from finscope_market_data.overnight.v2_ranking import forward_study
 from finscope_market_data.overnight.v2_evaluation import dashboard
 from finscope_market_data.overnight.history_backfill import DESIRED_DAYS
@@ -349,7 +350,8 @@ class OvernightAutomation:
             direction = report.get('closeDirection') or {}
             return {'instrumentCode': request.instrument_code, 'status': report['status'],
                 'reportId': report['id'], 'costBps': request.cost_bps, 'evidenceKind': report['evidenceKind'], 'warnings': report['warnings'],
-                'joint': primary, 'directionAvailable': direction.get('upProbability') is not None,
+                'joint': primary, 'directionExperts': experts(direction),
+                'directionAvailable': direction.get('upProbability') is not None,
                 'direction': {key: direction[key] for key in (
                     'protocol', 'target', 'status', 'reason', 'selectedModel', 'upProbability',
                     'assessmentStatus', 'validated', 'referenceAt', 'referencePrice') if key in direction},
