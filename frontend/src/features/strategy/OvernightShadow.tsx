@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ContinuationPerformance, ContinuationRanking } from './OvernightContinuation';
+import { EnvironmentPerformance, EnvironmentRanking } from './OvernightEnvironment';
 import { ScanPerformance, ScanRanking } from './OvernightScanPath';
 import { OvernightStagedRanking } from './OvernightStagedRanking';
 import type { ExitHorizon, OvernightAutomationJob, OvernightMode, OvernightQuantEvaluation } from './overnightTypes';
@@ -7,8 +8,9 @@ import { horizonLabels, percent } from './OvernightHorizons';
 
 const probability = (n?: number | null) => n == null ? '样本不足' : `${(100 * n).toFixed(1)}%`;
 const family = { DAILY_MINUTE: '日线＋分钟', JOINT: '联合模型', LOCAL: '个股模型' };
-type Method = 'original' | 'staged' | 'continuation' | 'scan';
+type Method = 'original' | 'staged' | 'continuation' | 'scan' | 'environment';
 const methods = {
+  envBase: '环境同期原榜', envIndustry: '行业修正', envPool: '行业与来源',
   scanBase: '扫描同期原榜', scanControl: '去掉变化特征', scanPath: '扫描修正',
   continuation: '量价延续', continuationBase: '量价同期原榜',
   base: '原榜', selected: '净收益排序', risk: '涨跌风险对照', riskBase: '风险组同期原榜',
@@ -26,21 +28,23 @@ export function ShadowRanking({ job, onSelect }: { job: OvernightAutomationJob; 
   }
   const staged = method === 'staged' && !!study.staged;
   const continuation = method === 'continuation' && !!study.continuation;
+  const env = method === 'environment' && !!study.environment;
   const scan = method === 'scan' && !!study.scanPath;
   const rows = result.rows ?? [];
   const available = rows[0]?.riskScore != null;
   const selected = available && risk ? [...rows].sort((a, b) => (b.riskScore ?? 0) - (a.riskScore ?? 0) || a.code.localeCompare(b.code)) : rows;
   const direction = new Map(study.direction?.rows?.map(r => [r.code, r]));
   return <section className="overnight-factor-panel" aria-label="V2 排序研究">
-    <header><b>{scan ? '14:45 尾盘变化' : continuation ? '量价延续与上涨识别' : staged ? '分段收益与方向融合' : available && risk ? '涨跌风险对照' : '净收益排序'} · 原扫描 {study.count} 只</b>
+    <header><b>{env ? '市场与行业' : scan ? '14:45 尾盘变化' : continuation ? '量价延续与上涨识别' : staged ? '分段收益与方向融合' : available && risk ? '涨跌风险对照' : '净收益排序'} · 原扫描 {study.count} 只</b>
       <span>{study.computedAt.slice(11, 19)} {study.origin === 'LATE' ? '超时，仅供回看' : '冻结'} · 往返 {study.costBps} bp · 验证中</span></header>
-    {(study.staged || study.continuation || study.scanPath) && <div className="overnight-window-filter" role="group" aria-label="预测方法">
-      <button type="button" aria-pressed={!staged && !continuation && !scan} onClick={() => setMethod('original')}>原 V2 排序</button>
+    {(study.staged || study.continuation || study.scanPath || study.environment) && <div className="overnight-window-filter" role="group" aria-label="预测方法">
+      <button type="button" aria-pressed={!staged && !continuation && !scan && !env} onClick={() => setMethod('original')}>原 V2 排序</button>
       {study.staged && <button type="button" aria-pressed={staged} onClick={() => { setMethod('staged'); setRisk(false); }}>分段与融合</button>}
       {study.scanPath && <button type="button" aria-pressed={scan} onClick={() => setMethod('scan')}>尾盘变化</button>}
+      {study.environment && <button type="button" aria-pressed={env} onClick={() => setMethod('environment')}>市场与行业</button>}
       {study.continuation && <button type="button" aria-pressed={continuation} onClick={() => setMethod('continuation')}>上涨识别</button>}
     </div>}
-    {scan ? <ScanRanking job={job} onSelect={onSelect} /> : continuation ? <ContinuationRanking job={job} onSelect={onSelect} /> : <>
+    {env ? <EnvironmentRanking job={job} onSelect={onSelect} /> : scan ? <ScanRanking job={job} onSelect={onSelect} /> : continuation ? <ContinuationRanking job={job} onSelect={onSelect} /> : <>
     {!staged && <p>按次日扣费收益的相对名次训练。预估收益由独立回归模型计算，最高排名也可能亏损。方向校准以次日收盘相对决策价计算。</p>}
     <div className="overnight-window-filter" role="group" aria-label="V2 退出时点">
       {(Object.keys(horizonLabels) as ExitHorizon[]).map(t => <button key={t} type="button" aria-pressed={target === t && !(risk && available)}
@@ -81,11 +85,13 @@ export function ShadowPerformance({ data, mode }: { data: OvernightQuantEvaluati
   const staged = method === 'staged' && !!selected.stagedVersion;
   const continuation = method === 'continuation' && !!selected.continuationVersion;
   const scan = window === '14:45' && method === 'scan' ? selected.scanPath : undefined;
-  const period = scan ?? (continuation ? selected.continuationAudits?.[window] : selected);
+  const supportsEnv = study.forward.environmentVersion || study.replay?.environmentVersion;
+  const env = method === 'environment' && !!supportsEnv;
+  const period = env ? selected.environments?.[window] : scan ?? (continuation ? selected.continuationAudits?.[window] : selected);
   const detailed = staged || continuation;
   const label = staged ? '融合' : '校准';
   const d = (staged ? selected.stagedDirections : selected.directions)?.find(row => row.cutoff === window);
-  const order = scan ? ['scanBase', 'scanControl', 'scanPath'] : continuation ? ['continuationBase', 'continuation'] : staged
+  const order = env ? ['envBase', 'envIndustry', 'envPool'] : scan ? ['scanBase', 'scanControl', 'scanPath'] : continuation ? ['continuationBase', 'continuation'] : staged
     ? ['stagedBase', 'staged', 'gapBase', 'gap'] : ['base', 'selected', 'riskBase', 'risk'];
   const groups = selected.groups.filter(g => g.k === k && g.cutoff === window && order.includes(g.method));
   const maxSpread = Math.max(.0001, ...groups.map(g =>
@@ -104,11 +110,12 @@ export function ShadowPerformance({ data, mode }: { data: OvernightQuantEvaluati
       {selected.continuationVersion && <button type="button" aria-pressed={continuation} onClick={() => setMethod('continuation')}>上涨识别</button>}
       {window === '14:45' && selected.scanPath &&
         <button type="button" aria-pressed={!!scan} onClick={() => setMethod('scan')}>尾盘变化</button>}
-      {(selected.stagedVersion || selected.continuationVersion || scan) &&
-        <button type="button" aria-pressed={!detailed && !scan} onClick={() => setMethod('original')}>原 V2 实验</button>}
-      <span>{selected.origin === 'REPLAY' ? '按历史可得数据重算。方案设计已参考本段结果，仍需新交易日验证。' : '仅统计按时冻结的独立预测。'}</span>
+      {supportsEnv && <button type="button" aria-pressed={env} onClick={() => setMethod('environment')}>市场与行业</button>}
+      {(selected.stagedVersion || selected.continuationVersion || scan || supportsEnv) &&
+        <button type="button" aria-pressed={!detailed && !scan && !env} onClick={() => setMethod('original')}>原 V2 实验</button>}
+      <span>{selected.origin === 'REPLAY' ? '设计已参考回放，待新交易日验证。' : '仅统计按时冻结的独立预测。'}</span>
     </div>
-    {scan ? <ScanPerformance study={scan} /> : continuation ? <ContinuationPerformance study={selected} cutoff={window} /> : d ? <><div className="on-quality" aria-label="次日收盘方向">
+    {env ? <EnvironmentPerformance data={selected.environments?.[window]} cutoff={window} /> : scan ? <ScanPerformance study={scan} /> : continuation ? <ContinuationPerformance study={selected} cutoff={window} /> : d ? <><div className="on-quality" aria-label="次日收盘方向">
       <div><small>次日收盘方向 · {window}</small><b>{d.days} 日 / {d.count} 条</b></div>
       <div><small>实际上涨率</small><b>{probability(d.actualUp)}</b></div>
       <div><small>方向命中率 · 原值 → {label}</small>
@@ -124,7 +131,7 @@ export function ShadowPerformance({ data, mode }: { data: OvernightQuantEvaluati
       </div>}
       <p>交易日等权，涨跌阈值 50%。Brier 越低越好。{staged && '少于两项有效预测时沿用原值并计入统计。识别率仅计有上涨的日子。'}
         {staged && tail && '前三按共同模型样本排名，排除仅有历史比例的股票。'}</p></> : <p>该时点暂无已结算的方向配对。</p>}
-    {tail && !scan && <><div className="overnight-window-filter" role="group" aria-label="排名范围">
+    {tail && !scan && !env && <><div className="overnight-window-filter" role="group" aria-label="排名范围">
       {[1, 3, 5].map(n => <button type="button" key={n} aria-pressed={k === n} onClick={() => setK(n)}>前 {n} 名</button>)}
       <span>同一批候选 · 日均等权 · 未完整结算的组合不补位</span></div>
       {groups.length ? <table><thead><tr><th>次日退出 / 方法</th><th>配对 / 窗口</th><th>原榜扣费</th><th>实验扣费</th><th>差额 / 百分点</th><th>盈利比例 · 原 → 新</th>{detailed && <><th>领先日</th><th>去最佳日差额</th></>}</tr></thead>
@@ -143,7 +150,7 @@ export function ShadowPerformance({ data, mode }: { data: OvernightQuantEvaluati
       <p>原榜按共同候选的分时预计收益排序。上表用决策后 5 分钟的开盘价代理入场，按档案费率扣费。</p>
       {detailed && <p>{staged ? '仅按开盘组使用开盘预测排序，在表中指定时点退出。' : '量价排序仅比较次日 10 点，未核验的股票保留原位。'}去最佳日差额指剔除改善最大的一天后，其余配对日的平均收益差，单位为百分点。</p>}
     </>}
-    {tail && (scan || k === 3) && books.length > 0 && <><div className="overnight-window-filter" role="group" aria-label="模拟本金">
+    {tail && (scan || env || k === 3) && books.length > 0 && <><div className="overnight-window-filter" role="group" aria-label="模拟本金">
         <b>前三整手模拟 · 次日 10:00 退出</b>{[10000, 100000].map(v => <button type="button" key={v} aria-pressed={capital === v} onClick={() => setCapital(v)}>{v / 10000} 万元</button>)}
         {accounts.length > 0 && <span>估值截至 {accounts[0].end} · 含滑点、佣金和印花税</span>}</div>
         {accounts.length > 0 ? <table><thead><tr><th>独立账户</th><th>窗口数</th><th>累计收益</th><th>最大回撤</th><th>费用 / 元</th><th>成交 / 未成交</th><th>余仓 / 告警</th></tr></thead>

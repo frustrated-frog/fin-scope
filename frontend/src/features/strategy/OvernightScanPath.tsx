@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PairedRankings } from './OvernightPairedRankings';
 import { percent } from './OvernightHorizons';
 import type { ScanSummary } from './overnightShadowTypes';
 import type { OvernightAutomationJob } from './overnightTypes';
@@ -8,9 +9,6 @@ const reasons: Record<string, string> = {
   NO_MIDPOINT: '缺少有效中间报价', SMALL_COHORT: '可用候选不足',
 };
 const rate = (value?: number | null) => value == null ? '无样本' : `${(value * 100).toFixed(1)}%`;
-const difference = (value?: number | null) => value == null ? '样本不足'
-  : `${value > 0 ? '+' : ''}${(value * 100).toFixed(3)}`;
-
 export function ScanRanking({ job, onSelect }: {
   job: OvernightAutomationJob; onSelect: (code: string) => void;
 }) {
@@ -84,14 +82,7 @@ export function ScanPerformance({ study }: { study: ScanSummary }) {
       {study.sameSourceCount != null && <p>中间报价至决策前的同源复核另有 {study.sameSourceCount} 条，仅作观察。</p>}
       <p>沿用原概率和原扣费名次 · {Object.entries(study.reasons ?? {}).map(([code, count]) => `${reasons[code] ?? '其他'} ${count} 条`).join(' · ') || '无回退'}</p>
     </details>
-    <table aria-label="扫描修正扣费收益"><thead><tr>
-      <th>次日 10:00 退出</th><th>配对 / 窗口</th><th>原榜</th><th>去掉变化特征</th><th>扫描修正</th><th>胜原榜天数</th><th>去最佳日差额 / 百分点</th>
-    </tr></thead><tbody>{study.groups.map(g => <tr key={g.k}>
-      <th>前 {g.k} 名</th><td>{g.paired} / {g.windows}</td>
-      {[g.original, g.single, g.shadow].map((value, i) => <td key={i} data-change={Math.sign(value ?? 0)}>{value == null ? '待结算' : percent(value)}</td>)}
-      <td>{g.beatOriginal ?? '—'} / {g.paired}</td>
-      <td data-change={Math.sign(g.withoutBestOriginal ?? 0)}>{difference(g.withoutBestOriginal)}</td>
-    </tr>)}</tbody></table>
+    <PairedRankings groups={study.groups} label="扫描修正扣费收益" control="去掉变化特征" full="扫描修正" />
     <p>按 14:50 开盘价代理入场，收益扣费后按日等权。三组有缺失时整日不计，不补位。末列为剔除改善最大的一天后，相对原榜的日均差额。</p>
   </>;
 }

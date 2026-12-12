@@ -239,3 +239,70 @@ test('opens the correct stock when reordering the frozen scan corrections', asyn
   await userEvent.click(screen.getByRole('button', { name: /1\s+B/ }));
   expect(pick).toHaveBeenCalledWith('B');
 });
+
+const market = { regime: 'BROAD_UP', breadth: .708, quotes: 3010, receivedAt: '2026-12-10T14:23:30', mean: .012 };
+const directionFit = { days: 9, samples: 160, through: '2026-12-09T15:01' };
+
+test('keeps market evidence, lane results and books scoped to the active origin, cutoff and mode', async () => {
+  const metric = { ...replay.directions[0], originalFalsePositive: .12, shadowFalsePositive: .15,
+    originalFalsePositiveDays: 4, shadowFalsePositiveDays: 4, recallDays: 3 };
+  const bucket = { count: 4, windows: 3, actualUp: .45, actualUpDays: 2, original: .243, shadow: .25,
+    net: .03, netDays: 1, relativeNet: null, relativeNetDays: 0 };
+  const env = { start: '2026-12-07', end: '2026-12-10', windows: 4, count: 30, covered: 22, latest: market,
+    marketUp: metric, industryUp: metric, calibrated: metric, directionFit, rankFit: directionFit,
+    groups: [{ k: 3, paired: 2, windows: 4, original: -.003, single: -.005, shadow: .01 }],
+    regimes: [{ ...bucket, name: 'BROAD_UP' }], industries: [{ ...bucket, name: 'UNKNOWN' }],
+    lanes: [{ ...bucket, name: 'BROAD_RESEARCH' }] };
+  const data = { start: '', end: '', groups: [], shadow: {
+    forward: { ...forward, environmentVersion: 'v1', environments: {} },
+    replay: { ...replay, environmentVersion: 'v1', environments: { '14:30': env, '15:00': { ...env, groups: [], lanes: [] } },
+      accounts: [...replay.accounts, { ...replay.accounts[0], method: 'envPool' as const, return: -.031 }] },
+  } };
+  const view = render(<ShadowPerformance mode="TAIL_ENTRY" data={data} />);
+  await userEvent.click(screen.getByRole('button', { name: '市场与行业' }));
+  expect(screen.getByText(/2026-12-07 — 2026-12-10/)).toBeVisible();
+  expect(screen.getByText('22 / 30 条')).toBeVisible();
+  expect(screen.getByText('-3.10%')).toBeVisible();
+  expect(screen.queryByText('-10.00%')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: '行业联动' }));
+  expect(screen.getByText('同行覆盖不足')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '候选来源' }));
+  expect(screen.getByText('分散观察')).toBeVisible();
+  expect(screen.getByText('无完整日')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '14:45' }));
+  expect(screen.getByText(/等待 14:45 的市场/)).toBeVisible();
+  expect(screen.queryByText('-3.10%')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: '14:30' }));
+  await userEvent.click(screen.getByRole('button', { name: '前向冻结' }));
+  expect(screen.getByText(/等待 14:30 的市场/)).toBeVisible();
+  expect(screen.queryByText('22 / 30 条')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: '历史回放' }));
+  view.rerender(<ShadowPerformance mode="AFTER_CLOSE_HOLDING" data={data} />);
+  expect(screen.getByText('再加行业')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '候选来源' })).toBeNull();
+  expect(screen.queryByRole('group', { name: '模拟本金' })).toBeNull();
+  expect(screen.queryByText('再加来源')).toBeNull();
+});
+
+test('switches from industry-adjusted ranks to frozen close probability without losing the selected stock', async () => {
+  const pick = vi.fn();
+  const row = { code: 'A', reportId: 'r1', industry: null, lane: null, original: .3, marketUp: .4, industryUp: .4, calibrated: .4 };
+  const rows = [row, { ...row, code: 'B', reportId: 'r2', calibrated: .52, lane: 'PRICE_STRENGTH',
+    industry: { tone: 'LEADING', industries: ['881111'], peers: 12, universe: 14, mean: .02, breadth: .9 } }];
+  const job: OvernightAutomationJob = {
+    key: 'job', mode: 'TAIL_ENTRY', phase: 'PREDICT', status: 'COMPLETED', startedAt: '', attempts: 1,
+    signalDate: '2026-12-10', cutoff: '14:30', shadowStudy: {
+      origin: 'FORWARD', computedAt: '2026-12-10T14:31', costBps: 20, count: 2,
+      targets: { '10:00': { ...directionFit, minimumDays: 8, pairedDays: 0 } },
+      environment: { market, rows, directionFit, peerRanking: rows, ranking: rows },
+    },
+  };
+  render(<ShadowRanking job={job} onSelect={pick} />);
+  await userEvent.click(screen.getByRole('button', { name: '市场与行业' }));
+  expect(screen.getByRole('button', { name: /1\s+A/ })).toBeVisible();
+  expect(screen.getByText('行业领先 · 12 / 14')).toBeVisible();
+  expect(screen.getByText('同行覆盖不足')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '收盘上涨概率' }));
+  await userEvent.click(screen.getByRole('button', { name: /1\s+B/ }));
+  expect(pick).toHaveBeenCalledWith('B');
+});

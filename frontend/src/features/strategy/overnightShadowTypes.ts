@@ -70,12 +70,50 @@ export interface ScanSummary {
   count?: number; verified?: number; mixedSources?: number; sameSourceCount?: number; reasons?: Record<string, number>;
   directionFit?: ScanFit; rankFit?: ScanFit; dropped?: number; droppedUp?: number;
   scanPath?: ContinuationMetrics; scanControl?: ContinuationMetrics;
-  groups: Array<{ k: number; windows: number; paired: number;
-    original?: number; single?: number; shadow?: number; beatOriginal?: number;
-    changedDays?: number; betterDays?: number; withoutBestOriginal?: number | null }>;
+  groups: PairedGroup[];
+}
+
+export interface PairedGroup {
+  k: number; windows: number; paired: number;
+  original?: number; single?: number; shadow?: number; beatOriginal?: number;
+  changedDays?: number; betterDays?: number; withoutBestOriginal?: number | null;
+}
+
+interface MarketTape {
+  regime: string; breadth: number; mean: number; quotes: number; receivedAt: string;
+}
+
+interface EnvironmentRow {
+  code: string; reportId: string; lane: string | null;
+  industry: { tone: string; peers: number; universe: number; industries: string[]; mean: number; breadth: number } | null;
+  original: number; marketUp: number; industryUp: number; calibrated: number;
+}
+
+interface EnvironmentStudy {
+  market: MarketTape; directionFit: ScanFit; rows: EnvironmentRow[];
+  ranking?: EnvironmentRow[]; peerRanking?: EnvironmentRow[];
+}
+
+interface EnvironmentBucket {
+  name: string; count: number; windows: number; actualUp: number | null; actualUpDays: number;
+  original: number | null; shadow: number | null; net: number | null; netDays: number;
+  relativeNet: number | null; relativeNetDays: number;
+}
+
+type EnvironmentMetrics = DirectionMetrics & {
+  originalFalsePositive: number | null; shadowFalsePositive: number | null;
+  originalFalsePositiveDays: number; shadowFalsePositiveDays: number;
+};
+
+export interface EnvironmentSummary {
+  start: string; end: string; windows: number; count: number; covered: number; latest: MarketTape;
+  directionFit: ScanFit; rankFit: Partial<ScanFit>; groups: PairedGroup[];
+  regimes: EnvironmentBucket[]; industries: EnvironmentBucket[]; lanes: EnvironmentBucket[];
+  marketUp?: EnvironmentMetrics; industryUp?: EnvironmentMetrics; calibrated?: EnvironmentMetrics;
 }
 
 export interface ShadowStudy {
+  environment?: EnvironmentStudy; environmentError?: string;
   scanPath?: ScanStudy; scanPathError?: string;
   continuation?: ContinuationStudy; continuationError?: string;
   staged?: StagedStudy; stagedError?: string;
@@ -87,6 +125,7 @@ export interface ShadowStudy {
 }
 
 export interface ShadowSummary {
+  environmentVersion?: string; environments?: Record<string, EnvironmentSummary>;
   scanPath?: ScanSummary;
   origin: 'FORWARD' | 'REPLAY'; start: string | null; end: string | null; through: string;
   continuationVersion?: string; continuationDirections?: ContinuationMetrics[];
@@ -97,7 +136,7 @@ export interface ShadowSummary {
     windows: number; paired: number; original: number | null; shadow: number | null;
     winRate: number | null; originalWinRate: number | null }>;
   accounts: Array<{ cutoff: string; capital: number; end: string; method: 'base' | 'selected' | 'risk' | 'riskBase' | 'staged' | 'stagedBase' | 'gap' | 'gapBase' | 'continuation' | 'continuationBase'
-      | 'scanBase' | 'scanControl' | 'scanPath';
+      | 'scanBase' | 'scanControl' | 'scanPath' | 'envBase' | 'envIndustry' | 'envPool';
     windows: number; return: number; drawdown: number; fees: number; fills: number;
     unfilled: number; remaining: number; warnings: number }>;
 }

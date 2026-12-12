@@ -261,3 +261,18 @@ test('does not display a completed trading window on a non-trading day', async (
   expect(await screen.findByText('非交易日')).toBeVisible();
   expect(screen.queryByText(/今日盘后窗口已结束/)).not.toBeInTheDocument();
 });
+
+test('displays holding environment estimates only for the matching security and report', async () => {
+  const row = { code: '605058.SH', reportId: 'current', industry: null, lane: null, original: .31, marketUp: .42,
+    industryUp: .42, calibrated: .42 };
+  const holding: OvernightAutomationState = { ...state, jobs: [{ ...state.jobs[0], mode: 'AFTER_CLOSE_HOLDING',
+    key: 'holding', cutoff: '15:00', results: [{ instrumentCode: row.code, reportId: 'current', status: 'COMPLETED' }],
+    shadowStudy: { origin: 'FORWARD', computedAt: '2026-09-21T15:11', costBps: 10, count: 1, targets: {},
+      environment: { directionFit: { days: 10, samples: 30, through: '2026-09-20T15:01' },
+        market: { regime: 'MIXED', breadth: .5, mean: 0, quotes: 2000, receivedAt: '2026-09-21T14:50' },
+        rows: [{ ...row, reportId: 'old', calibrated: .6 }, { ...row, code: 'B', calibrated: .8 }, row] } },
+  }] };
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse(holding)));
+  render(<OvernightAutomationPanel mode="AFTER_CLOSE_HOLDING" records={[]} renderReport={() => null} />);
+  expect(await screen.findByText(/市场与行业 · 42.0% · 仅市场/)).toBeVisible();
+});
