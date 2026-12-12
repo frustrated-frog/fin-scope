@@ -27,17 +27,23 @@ def persistence(panel, frames):
             for day, rows in frames.items()}
 
 
-def prioritize(plan, held, history):
+def prioritize(plan, held, history, *, valuation=False):
     # Freeze incumbents, unobserved names and the tail. Ties keep the parent order.
     head = [c for c in plan.ranked if c not in held][:2 * plan.slots]
     ranked = plan.ranked.copy()
     positions = {c: i for i, c in enumerate(ranked) if c in head and c in history}
     promoted = {}
-    ordered = sorted(positions, key=lambda c: history[c]["growing"] + history[c]["streak"], reverse=True)
+
+    def score(code):
+        item = history[code]
+        return item["score"] if valuation else item["growing"] + item["streak"]
+
+    ordered = sorted(positions, key=score, reverse=True)
     for i, code in zip(positions.values(), ordered):
         ranked[i] = code
         if positions[code] > i:
-            promoted[code] = dict(kind="DURABLE_PICK", code=code, before=positions[code] + 1, after=i + 1,
+            promoted[code] = dict(kind="VALUE_PICK" if valuation else "DURABLE_PICK",
+                                  code=code, before=positions[code] + 1, after=i + 1,
                                   **history[code])
     return plan.model_copy(update={"ranked": ranked}), promoted
 

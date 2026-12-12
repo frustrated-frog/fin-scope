@@ -9,6 +9,7 @@ import pandas as pd
 from ..research_panel import stock_key, valid_bar
 from .cross_allocation import RankedTargets, _index_move
 from .cross_cycle import RepeatEntry, prioritize, scale_budget
+from .cross_focus import marginal_budget, tilt_winner, value_scores
 from .cross_opportunity import adjust, reorder as rerank
 from .cross_position import StagedProfit, tilt_entries
 from .cross_rotation import RankHistory, compare
@@ -56,6 +57,14 @@ class Rule(StrEnum):
     DURABLE_REGIME = "持续盈利与动态仓位"
     REENTRY_REGIME = "再入场与动态仓位"
     CYCLE = "三项联合"
+    PEER_VALUE = "同行相对估值"
+    FAIR_GROWTH = "盈利持续性与估值"
+    BUFFER = "弱市只减新增预算"
+    RECOVERY = "反弹后延续预算"
+    TWO = "两只集中持仓"
+    FOUR = "四只分散持仓"
+    WINNER = "优势持仓加仓"
+    FOCUS = "估值、反弹与加仓"
 
 
 ENTRY = (Rule.CHASE, Rule.PULLBACK, Rule.STABLE)
@@ -76,7 +85,19 @@ EARNINGS = (Rule.DURABLE, Rule.DURABLE_REENTRY, Rule.DURABLE_REGIME, Rule.CYCLE)
 REPEAT = (Rule.REENTRY, Rule.DURABLE_REENTRY, Rule.REENTRY_REGIME, Rule.CYCLE)
 BUDGET = (Rule.REGIME, Rule.REGIME_NEW, Rule.DURABLE_REGIME, Rule.REENTRY_REGIME, Rule.CYCLE)
 CYCLES = frozenset((*EARNINGS, *REPEAT, *BUDGET))
+PRICED = (Rule.PEER_VALUE, Rule.FAIR_GROWTH, Rule.FOCUS)
+MARGINAL = (Rule.BUFFER, Rule.RECOVERY, Rule.FOCUS)
+SEATS = {Rule.TWO: 2, Rule.FOUR: 4}
+FOCUS_RULES = frozenset((*PRICED, *MARGINAL, *SEATS, Rule.WINNER))
 DESCRIPTION = {
+    Rule.PEER_VALUE: "前两倍席位的新候选按市盈率相对同行中位数从低到高排。剔除自身后至少 8 家正市盈率同行。非正或缺数时保留原位。",
+    Rule.FAIR_GROWTH: "在近三季净利增长季数与连续增长季数之和上，加两倍同行估值分（同行市盈率中位数除以自身与同行中位数之和）。只调整前两倍席位的新候选，缺数不动。",
+    Rule.BUFFER: "弱市仅保留新开仓、加仓增量的 75%，持平和减仓沿用原目标。反弹当日或非弱市恢复原预算。仍按次日开盘整手成交。",
+    Rule.RECOVERY: "弱市只缩减新增预算。指数收涨且过半个股上涨时恢复原预算，随后两个连续弱市交易日维持，行情中断或离开弱市即重置。",
+    Rule.TWO: "将分配上限改为两只，沿用原候选名单、准入预算、总仓位、单股上限和分配方式。实际持股数以收盘为准。",
+    Rule.FOUR: "将分配上限改为四只，不放宽原候选准入。仍按原仓位上限和分配方式撮合，整手不足时可能少于四只。",
+    Rule.WINNER: "目标中首位持仓含费浮盈且 20 日上涨、跑赢指数时，从末位转移至多 10 个百分点。首位不超过 45% 和原上限，末位至少留一手，保护最低持有期。",
+    Rule.FOCUS: "先按盈利持续性和同行估值选股，弱市缩减新增资金，反弹后延续两日。未缩减预算时再检查优势持仓加仓。沿用原席位数。",
     Rule.DURABLE: "只排前两倍席位的新候选。近三季单季净利润同比增长季数加最近连续增长季数，去年同期须盈利。缺数、原持仓和同分顺序不动。",
     Rule.REENTRY: "清仓日起 10 个交易日内，20 日涨幅须为正且跑赢沪深 300，离场后曾收低于清仓日收盘、随后当日收涨才可再买。未通过留现金。",
     Rule.REGIME: "按沪深 300 和全市场 20 日上涨占比调整原目标。偏强保留 100%，分化或弱市反弹保留 75%，偏弱保留 50%，样本不足沿用原目标。",
@@ -166,13 +187,14 @@ def quality_scores(panel, day, rows, strength, flows):
 class Variant:
     """One independent book per rule and sample. Only completed closes can update the peak."""
 
-    def __init__(self, parent, rule, panel, scores, market=None, opportunities=None, histories=None):
+    def __init__(self, parent, rule, panel, scores, market=None, opportunities=None, histories=None, valuations=None):
         self.parent = parent
         self.rule = rule
         self.panel = panel
         self.scores = scores
         self.opportunities = opportunities or {}
         self.histories = histories or {}
+        self.valuations = valuations or {}
         self.promoted = {}
         self.repeat = RepeatEntry() if rule in REPEAT else None
         self.peaks = {}
@@ -183,7 +205,21 @@ class Variant:
         self.history = RankHistory() if rule in PERSISTENT else None
         self.profit = StagedProfit() if rule in STAGED else None
 
+    def manage_focus(self, day, weights, policy, book, rows, raw):
+        if not weights or self.rule in SEATS:
+            return weights
+        events = self.signals[day]
+        scale = None
+        if self.rule in MARGINAL:
+            weights, scale = marginal_budget(weights, book, self.market, day, events, carry=self.rule != Rule.BUFFER)
+        if self.rule == Rule.WINNER or (self.rule == Rule.FOCUS and scale == 1):
+            weights = tilt_winner(self.plan, weights, policy, book, rows, raw, day, self.market[day], events)
+        events.extend(self.promoted[c] for c in weights if c in self.promoted)
+        return weights
+
     def manage(self, day, weights, policy, book, rows, raw):
+        if self.rule in FOCUS_RULES:
+            return self.manage_focus(day, weights, policy, book, rows, raw), policy
         if self.rule in CYCLES:
             if not weights:
                 return weights, policy
@@ -298,6 +334,15 @@ class Variant:
     def decide_cross_section(self, rows, day, *, capital, control, portfolio):
         plan = self.parent.decide_cross_section(rows, day, capital=capital, control=False, portfolio=portfolio)
         self.plan = plan if isinstance(plan, RankedTargets) else None
+        if self.rule in FOCUS_RULES:
+            self.promoted = {}
+            if self.plan and self.rule in SEATS:
+                self.plan = plan.model_copy(update={"slots": SEATS[self.rule]})
+            if self.plan and self.rule in PRICED:
+                history = None if self.rule == Rule.PEER_VALUE else self.histories.get(day, {})
+                values = value_scores(self.valuations.get(day, {}), history)
+                self.plan, self.promoted = prioritize(plan, portfolio["positionDetails"], values, valuation=True)
+            return self.plan if self.plan else plan
         if self.rule in CYCLES:
             self.promoted = {}
             if self.plan and self.rule in EARNINGS:

@@ -89,7 +89,7 @@ def execution_outcomes(days, signals, orders):
                 event.update(result(next_day, "SELL", event["code"]))
             if kind == "ROTATE":
                 event["purchase"] = result(next_day, "BUY", event["candidate"])
-            elif kind in ("RELEASE", "SIZE", "PICK", "REENTER", "DURABLE_PICK"):
+            elif kind in ("RELEASE", "SIZE", "PICK", "REENTER", "DURABLE_PICK", "VALUE_PICK", "WINNER"):
                 event.update(result(next_day, "BUY", event["code"]))
 
 

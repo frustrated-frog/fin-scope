@@ -11,6 +11,7 @@ from ..snapshot_store import SnapshotStore
 from . import cross_daily_execution, cross_execution, cross_flows, cross_live, cross_variants
 from .alpha_daily import get, save
 from .cross_cycle import CycleProgram, persistence, record_exposure
+from .cross_focus import concentration, valuations
 from .cross_opportunity import entry_metrics, quality_inputs
 from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
@@ -73,7 +74,7 @@ def development_reference(root, parent, axis, cutoff):
     return dict(start=dev["start"], end=dev["end"], rows=rows)
 
 
-def inputs(panel, selection, days, flows, sessions, *, quality=None):
+def inputs(panel, selection, days, flows, sessions, *, quality=None, prices=None):
     frames, scores, required, market, opportunities = {}, {}, {}, {}, {}
     for day in days:
         rows = panel.rows(day)
@@ -85,6 +86,8 @@ def inputs(panel, selection, days, flows, sessions, *, quality=None):
         if day not in sessions or list(frame) != sessions[day]["ready"]:
             raise ValueError("初筛名单与归档不一致 " + day)
         market[day] = environment(panel, day, rows)
+        if prices is not None:
+            prices[day] = valuations(rows, frame)
         frames[day] = frame
         for code in frame:
             required.setdefault(code, day)
@@ -102,18 +105,20 @@ def inputs(panel, selection, days, flows, sessions, *, quality=None):
     return frames, scores, needs, coverage, market, opportunities
 
 
-def paired_replay(panel, days, capital, tape, frames, pair):
+def paired_replay(panel, days, capital, tape, frames, pair, positions):
     sample = dict(curve=[[day] for day in days], decisions={})
     decisions = {}
     previous = dict(zip(days[1:], days))
 
     def decide(day, end, books):
         for book, variant in zip(books, pair):
+            if variant.rule.name in positions:
+                positions[variant.rule.name][day] = concentration(panel, day, book)
             if isinstance(variant.parent, CycleProgram):
                 variant.parent.settle(day, book["positions"])
             if variant.repeat:
                 variant.repeat.settle(day, book["positions"], panel.features.dates)
-            if variant.rule in cross_variants.BUDGET:
+            if variant.rule in (*cross_variants.BUDGET, *cross_variants.MARGINAL):
                 record_exposure(book, variant.signals.get(previous.get(day), []), day)
             if variant.profit:
                 variant.profit.record_close(book, variant.signals.get(previous.get(day), []), day)
@@ -145,8 +150,9 @@ def paired_replay(panel, days, capital, tape, frames, pair):
 def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, timing=False, daily_quality=False,
                   daily_cycle=None):
     quality = {} if daily_quality else None
+    prices = {}
     frames, scores, required, coverage, market, opportunities = inputs(
-        panel, selection, days, flows, sessions, quality=quality
+        panel, selection, days, flows, sessions, quality=quality, prices=prices
     )
     histories = persistence(panel, frames)
     if timing:
@@ -156,7 +162,7 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
         runner = runtime
         if daily_cycle:
             runner = CycleProgram(runtime, panel, daily_cycle, histories)
-        return Variant(runner, rule, panel, scores, market, opportunities, histories)
+        return Variant(runner, rule, panel, scores, market, opportunities, histories, prices)
 
     tape = cross_daily_execution.DailyTape(selection.root, days, required)
     if tape.errors:
@@ -164,11 +170,13 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
     results, codes = [], set()
     baseline = None
     rules = list(Rule)
+    positions = {r.name: {} for r in rules if r in cross_variants.FOCUS_RULES or r in (
+        Rule.ORIGINAL, Rule.DURABLE, Rule.REGIME_NEW)}
     for offset in range(0, len(rules), 2):
         pair = [variant_for(rule) for rule in rules[offset:offset+2]]
         if len(pair) == 1:
             pair.append(variant_for(Rule.ORIGINAL))
-        replay, decisions = paired_replay(panel, days, capital, tape, frames, pair)
+        replay, decisions = paired_replay(panel, days, capital, tape, frames, pair, positions)
         for i, variant in enumerate(pair[:len(rules) - offset]):
             key, order_key = ("strategy", "orders") if i == 0 else ("control", "controlOrders")
             targets = [decisions.get(d, (None, None))[i] for d in days[:-1]]
@@ -185,12 +193,17 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
                         continue
                     members = panel.members.get(day, {})
                     event["name"] = members.get(stock_key(event["code"]), {}).get("name")
+                    if "donor" in event:
+                        event["donorName"] = members.get(stock_key(event["donor"]), {}).get("name")
                     if "candidate" in event:
                         event["candidateName"] = members.get(stock_key(event["candidate"]), {}).get("name")
             series = [point[i + 1] - 1 for point in replay["curve"]] if leg["net"] is not None else []
             metadata = {"followUp": True} if variant.rule in cross_variants.FOLLOW_UP else {}
             if variant.rule in cross_variants.EARNINGS:
                 metadata["covered"] = sum(map(len, histories.values()))
+            if variant.rule in cross_variants.PRICED:
+                metadata["covered"] = sum(len(values) if variant.rule == Rule.PEER_VALUE else
+                                          len(values.keys() & histories[day].keys()) for day, values in prices.items())
             if variant.rule in (*cross_variants.SELECTION, Rule.OPPORTUNITY):
                 factor = "BLEND" if variant.rule == Rule.OPPORTUNITY else variant.rule.name
                 metadata["covered"] = sum(len(s[factor]) for s, _ in opportunities.values())
@@ -201,7 +214,7 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
                                     "net", "maximumDrawdown", "meanExposure", "fees", "fills",
                                     "staleMarks", "unresolvedActionDays", "requested"
                                 )}))
-    return dict(start=days[0], end=days[-1], days=len(days), benchmark=replay["benchmark"],
+    return dict(start=days[0], end=days[-1], days=len(days), benchmark=replay["benchmark"], positions=positions,
                 benchmarkSeries=[replay["indexCurve"][d] - 1 for d in days],
                 market=[asdict(market[d]) if d in market else dict(day=d) for d in days],
                 flow=coverage, rows=results), codes
