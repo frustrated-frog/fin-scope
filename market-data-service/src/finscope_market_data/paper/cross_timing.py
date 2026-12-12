@@ -85,11 +85,11 @@ def execution_outcomes(days, signals, orders):
         next_day = upcoming.get(day)
         for event in events:
             kind = event["kind"]
-            if kind in ("EXIT", "ROTATE", "TRIM"):
+            if kind in ("EXIT", "ROTATE", "TRIM", "SHORTEN"):
                 event.update(result(next_day, "SELL", event["code"]))
             if kind == "ROTATE":
                 event["purchase"] = result(next_day, "BUY", event["candidate"])
-            elif kind in ("RELEASE", "SIZE"):
+            elif kind in ("RELEASE", "SIZE", "PICK"):
                 event.update(result(next_day, "BUY", event["code"]))
 
 

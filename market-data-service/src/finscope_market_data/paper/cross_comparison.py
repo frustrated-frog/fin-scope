@@ -10,6 +10,7 @@ from ..research_panel import stock_key
 from ..snapshot_store import SnapshotStore
 from . import cross_daily_execution, cross_execution, cross_flows, cross_live, cross_variants
 from .alpha_daily import get, save
+from .cross_opportunity import entry_metrics
 from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
 from .cross_timing import TimingProgram, environment, execution_outcomes
@@ -66,7 +67,7 @@ def development_reference(root, parent, axis, cutoff):
 
 
 def inputs(panel, selection, days, flows, sessions):
-    frames, scores, required, market = {}, {}, {}, {}
+    frames, scores, required, market, opportunities = {}, {}, {}, {}, {}
     for day in days:
         rows = panel.rows(day)
         if not rows:
@@ -80,6 +81,7 @@ def inputs(panel, selection, days, flows, sessions):
         frames[day] = frame
         for code in frame:
             required.setdefault(code, day)
+        opportunities[day] = entry_metrics(panel, day, rows, frame, flows)
         strength = cross_variants.industry_strength(rows)
         scores[day] = cross_variants.quality_scores(panel, day, frame, strength, flows)
     if not frames:
@@ -87,7 +89,7 @@ def inputs(panel, selection, days, flows, sessions):
     needs = {c: [d for d in days if d >= first] for c, first in required.items()}
     coverage = dict(reported=sum(map(len, scores.values())), candidates=sum(map(len, frames.values())),
                     candidateDays=sum(bool(frame) for frame in frames.values()))
-    return frames, scores, needs, coverage, market
+    return frames, scores, needs, coverage, market, opportunities
 
 
 def paired_replay(panel, days, capital, tape, frames, pair):
@@ -125,7 +127,7 @@ def paired_replay(panel, days, capital, tape, frames, pair):
 
 
 def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, timing=False):
-    frames, scores, required, coverage, market = inputs(panel, selection, days, flows, sessions)
+    frames, scores, required, coverage, market, opportunities = inputs(panel, selection, days, flows, sessions)
     if timing:
         runtime = TimingProgram(runtime, panel, market)
     tape = cross_daily_execution.DailyTape(selection.root, days, required)
@@ -135,7 +137,7 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
     baseline = None
     rules = list(Rule)
     for offset in range(0, len(rules), 2):
-        pair = [Variant(runtime, rule, panel, scores, market) for rule in rules[offset:offset+2]]
+        pair = [Variant(runtime, rule, panel, scores, market, opportunities) for rule in rules[offset:offset+2]]
         if len(pair) == 1:
             pair.append(Variant(runtime, Rule.ORIGINAL, panel, scores, market))
         replay, decisions = paired_replay(panel, days, capital, tape, frames, pair)
@@ -157,6 +159,9 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
                         event["candidateName"] = members.get(stock_key(event["candidate"]), {}).get("name")
             series = [point[i + 1] - 1 for point in replay["curve"]] if leg["net"] is not None else []
             metadata = {"followUp": True} if variant.rule in cross_variants.FOLLOW_UP else {}
+            if variant.rule in (*cross_variants.SELECTION, Rule.OPPORTUNITY):
+                factor = "BLEND" if variant.rule == Rule.OPPORTUNITY else variant.rule.name
+                metadata["covered"] = sum(len(s[factor]) for s, _ in opportunities.values())
             results.append(dict(rule=variant.rule.name, label=variant.rule.value, description=DESCRIPTION[variant.rule],
                                 **metadata,
                                 series=series, signals={d: v for d, v in variant.signals.items() if v},

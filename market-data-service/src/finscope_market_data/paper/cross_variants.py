@@ -8,6 +8,7 @@ import pandas as pd
 
 from ..research_panel import stock_key, valid_bar
 from .cross_allocation import RankedTargets, _index_move
+from .cross_opportunity import adjust, reorder as rerank
 from .cross_position import StagedProfit, tilt_entries
 from .cross_rotation import RankHistory, compare
 from .cross_timing import ReentryDelay, Regime, holding_indicators
@@ -38,6 +39,14 @@ class Rule(StrEnum):
     MANAGED = "换仓、分批与倾斜"
     QUALIFIED = "连续达标换仓"
     NO_REFILL = "分批后不回补"
+    GROWTH = "盈利与现金改善"
+    INDUSTRY = "行业景气"
+    INFLOW = "持续净流入"
+    BLEND = "三项联合选股"
+    EXTEND = "强势续持"
+    SHORTEN = "弱势早退"
+    DURATION = "强留弱退"
+    OPPORTUNITY = "联合选股与持有"
 
 
 ENTRY = (Rule.CHASE, Rule.PULLBACK, Rule.STABLE)
@@ -51,7 +60,18 @@ TRAILING = (Rule.TRAIL, Rule.CONFIRM, Rule.DELAY, Rule.ADAPTIVE, *VARIABLE, *STA
 MARKET_FILTER = (Rule.MARKET, Rule.ADAPTIVE, *REBOUND_FILTER)
 CONFIRMATION = (Rule.CONFIRM, Rule.ADAPTIVE, *STAGED)
 FOLLOW_UP = (Rule.QUALIFIED, Rule.NO_REFILL)
+SELECTION = (Rule.GROWTH, Rule.INDUSTRY, Rule.INFLOW, Rule.BLEND)
+HOLDING = (Rule.EXTEND, Rule.SHORTEN, Rule.DURATION)
+OPPORTUNITIES = (*SELECTION, *HOLDING, Rule.OPPORTUNITY)
 DESCRIPTION = {
+    Rule.GROWTH: "按已披露的净利润同比增速与近四季经营现金流占平均资产比重的环比变化，等权调整新仓排名。金融行业不计现金指标。",
+    Rule.INDUSTRY: "在初筛前剔除自身，至少 8 家可比同行。按同行盈利同比增长占比与二十日上涨占比等权调整新仓排名。",
+    Rule.INFLOW: "按此前五个连续交易日主力净流入天数、累计净流入占同期成交额的比重等权调整新仓排名。资金为事后补取。",
+    Rule.BLEND: "盈利与现金改善、行业景气、持续净流入三项等权。只调整资料完整的新仓排名，资金为事后补取。",
+    Rule.EXTEND: "原策略因排名准备卖出时，含费浮盈、二十日上涨且五日涨幅为正并跑赢沪深 300 的股票优先续持。原策略剔除仍退出。",
+    Rule.SHORTEN: "所有在仓批次满足最低持有期后，含费浮亏且五日下跌并跑输沪深 300 时提前退出。",
+    Rule.DURATION: "同时采用强势续持和弱势早退。保留原策略的最低持有期、强制退出和整手限制。",
+    Rule.OPPORTUNITY: "先按强留弱退调整原持仓，再以三项联合选股补足新仓。原策略剔除仍退出，资金为事后补取。",
     Rule.QUALIFIED: "同一候选对同一持仓连续三个交易日均可换仓，且每天都满足排名、正涨幅、领先幅度和成本要求，才发出换仓目标。",
     Rule.NO_REFILL: "沿用强势分批止盈，首次回落后直至卖清不再加仓。持仓不足两手时保留原股数上限，原策略仍可减仓或退出。",
     Rule.PERSIST: "在强弱换仓基础上，同一候选须连续三个交易日排名领先同一持仓，缺报价或缺排名重新计数。",
@@ -122,24 +142,15 @@ def quality_scores(panel, day, rows, strength, flows):
     return ranks.dot(weights).to_dict()
 
 
-def rerank(ranked, held, scores):
-    # Preserve occupied slots in the parent ranking, including names lacking a full observation.
-    places = [i for i, code in enumerate(ranked) if code not in held and code in scores]
-    order = sorted(places, key=lambda i: (i / len(ranked) - scores[ranked[i]], i))
-    updated = ranked.copy()
-    for target, source in zip(places, order):
-        updated[target] = ranked[source]
-    return updated
-
-
 class Variant:
     """One independent book per rule and sample. Only completed closes can update the peak."""
 
-    def __init__(self, parent, rule, panel, scores, market=None):
+    def __init__(self, parent, rule, panel, scores, market=None, opportunities=None):
         self.parent = parent
         self.rule = rule
         self.panel = panel
         self.scores = scores
+        self.opportunities = opportunities or {}
         self.peaks = {}
         self.market = market or {}
         self.signals = defaultdict(list)
@@ -149,6 +160,15 @@ class Variant:
         self.profit = StagedProfit() if rule in STAGED else None
 
     def manage(self, day, weights, policy, book, rows, raw):
+        if self.plan and self.rule in OPPORTUNITIES:
+            state = self.market.get(day)
+            component = self.rule.name if self.rule in SELECTION else None
+            return adjust(self.plan, weights, policy, book, rows, raw, self.panel, day, self.signals[day],
+                          metrics=self.opportunities.get(day),
+                          component="BLEND" if self.rule == Rule.OPPORTUNITY else component,
+                          extend=self.rule in (Rule.EXTEND, Rule.DURATION, Rule.OPPORTUNITY),
+                          shorten=self.rule in (Rule.SHORTEN, Rule.DURATION, Rule.OPPORTUNITY),
+                          index5=state.index5 if state else None)
         if self.history:
             self.history.record(day, self.plan, rows, raw)
         if self.profit:
@@ -236,7 +256,8 @@ class Variant:
     def decide_cross_section(self, rows, day, *, capital, control, portfolio):
         plan = self.parent.decide_cross_section(rows, day, capital=capital, control=False, portfolio=portfolio)
         self.plan = plan if isinstance(plan, RankedTargets) else None
-        if self.rule in (Rule.ORIGINAL, Rule.ROTATE, Rule.PERSIST, Rule.DECAY_ROTATE, Rule.QUALIFIED, Rule.TILT):
+        if self.rule in (Rule.ORIGINAL, Rule.ROTATE, Rule.PERSIST, Rule.DECAY_ROTATE, Rule.QUALIFIED,
+                         Rule.TILT, *OPPORTUNITIES):
             return plan
         held = portfolio["positionDetails"]
         if self.rule == Rule.DELAY:

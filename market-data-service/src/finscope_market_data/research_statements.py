@@ -89,7 +89,7 @@ class StatementHistory:
             self.quality_cache[code] = prior
         return prior[2]
 
-    def quarters(self, code, cutoff):
+    def quarters(self, code, cutoff, *, count=4):
         available = {}
         for period, fields in self.versions.get(code, {}).items():
             period_values = {}
@@ -103,7 +103,7 @@ class StatementHistory:
             return []
         period = max(available)
         result = []
-        for _ in range(4):
+        for _ in range(count):
             current = available.get(period, {})
             prior_period = previous_quarter(period)
             prior = available.get(prior_period, {})
