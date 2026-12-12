@@ -236,6 +236,10 @@ def decide_portfolio(book, rows, day, program, capital, end, control, raw, panel
         if weights:
             for code in weights.keys() & outside:
                 weights[code] = min(weights[code], held[code]["weight"])
+            if decision.exposurePolicy:
+                weights, policy["sizing"] = cross_allocation.size_exposure(
+                    decision, weights, held, state["equity"], panel, day
+                )
         return weights, policy
     return decision, None
 

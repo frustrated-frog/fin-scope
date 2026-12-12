@@ -112,6 +112,12 @@ rawCloses 是当日已知的未复权收盘价，缺失则无该代码。rows �
 "exposure": 目标总仓位0至1}。仅列仍可买入或保留的股票，包含整手不足时可替补的候选。以下键均可选：
 maxWeight 单股上限默认1，rankBuffer 名次缓冲，minimumHold 最短持有交易日，rebalanceBand 权重偏离容忍度，后三项默认0。
 仅在有同期限可解释的预测时提供 expectedReturns（每只候选预期收益小数）比较替换成本，不把排序分当收益。
+可选 exposurePolicy 对已选组合动态缩放仓位。启用时必须提供三个小数：
+annualVolatility（年化波动目标，大于0至2），weakMarketScale（沪深300近20日收益为负时的仓位比例0至1），
+incompleteScale（风险或指数样本不足时的仓位比例0至1）。系统分别用当前持仓和目标组合20个连续收益的
+年化波动计算目标波动与各自波动的比值，连同市场、缺数和1取最小值。可选 fullNetEdge（大于0至1）要求
+expectedReturns，按配置金额估算扣往返成本后预期收益除以 fullNetEdge 再限制仓位，非正时清仓。
+禁止用分位、排名或主观常数冒充预期收益。对照动态仓位时，对照组不填 exposurePolicy，保持其他规则一致。
 allocation 取 EQUAL（默认）、MIN_VARIANCE 或 RISK_PARITY。horizon 取预期持有交易日1至10，默认1，
 用约60日内至多20个不重叠区间估计共同风险，样本不足回退等权。策略和对照尽量使用相同的组合规则。
 """

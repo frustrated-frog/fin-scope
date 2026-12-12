@@ -1,6 +1,6 @@
 """Optional ranked daily targets, using only the closing book and that date's quotes."""
 from datetime import date
-from math import isfinite
+from math import isfinite, sqrt
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -8,6 +8,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ..forecast.trading_calendar import consecutive_observed_sessions
 from .engine import COMMISSION_RATE, MIN_COMMISSION, SELL_TAX, SLIPPAGE, minimum_hold_ready, one_lot_cost, trading_lot
 from .portfolio_math import aligned_covariance, optimized_weights
+
+
+class ExposurePolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True)
+    annualVolatility: float = Field(gt=0., le=2.)
+    weakMarketScale: float = Field(ge=0., le=1.)
+    incompleteScale: float = Field(ge=0., le=1.)
+    fullNetEdge: float | None = Field(default=None, gt=0., le=1.)
 
 
 class RankedTargets(BaseModel):
@@ -21,6 +29,7 @@ class RankedTargets(BaseModel):
     rebalanceBand: float = Field(default=0., ge=0., le=1.)
     # Supplying same-horizon forecasts opts into comparing the cost of a replacement.
     expectedReturns: dict[str, float] | None = None
+    exposurePolicy: ExposurePolicy | None = None
     allocation: Literal["EQUAL", "MIN_VARIANCE", "RISK_PARITY"] = "EQUAL"
     horizon: int = Field(default=1, ge=1, le=10)
 
@@ -30,6 +39,8 @@ class RankedTargets(BaseModel):
             raise ValueError("候选排名不能重复")
         if self.expectedReturns is not None and set(self.ranked) != self.expectedReturns.keys():
             raise ValueError("换仓比较需要为每只候选提供同期限预期收益")
+        if self.exposurePolicy and self.exposurePolicy.fullNetEdge and self.expectedReturns is None:
+            raise ValueError("收益调仓必须提供同期限预期收益")
         return self
 
 
@@ -136,3 +147,64 @@ def targets(plan, book, prices, panel, day):
             factor = min(1., (total - sum(fixed.values())) / adjustable) if adjustable else 1.
             result = {c: fixed.get(c, w * factor) for c, w in result.items() if fixed.get(c, w * factor) > 0}
     return result, summary
+
+
+def _volatility(panel, day, weights):
+    if not weights:
+        return 0.
+    if panel is None:
+        return None
+    codes = sorted(weights)
+    covariance, _ = risk_sample(panel, day, codes, 1)
+    if covariance is None:
+        return None
+    variance = sum(weights[a] * weights[b] * covariance[i][j]
+                   for i, a in enumerate(codes) for j, b in enumerate(codes))
+    return sqrt(max(0., variance) * 252)
+
+
+def _index_move(panel, day):
+    if panel is None:
+        return None
+    days = sorted(d for d in panel.index if d <= day)[-21:]
+    if len(days) < 21 or days[-1] != day or not all(
+        isfinite(panel.index[d]) and panel.index[d] > 0 for d in days
+    ):
+        return None
+    dates = list(map(date.fromisoformat, days))
+    if not all(consecutive_observed_sessions(x, y) for x, y in zip(dates, dates[1:])):
+        return None
+    return panel.index[day] / panel.index[days[0]] - 1
+
+
+def size_exposure(plan, weights, held, equity, panel, day):
+    """Apply only downward caps to the eligible, already reduce-only target."""
+    policy = plan.exposurePolicy
+    base = sum(weights.values())
+    market = _index_move(panel, day)
+    actual = None if any(p["stale"] for p in held.values()) else _volatility(
+        panel, day, {code: p["weight"] for code, p in held.items()}
+    )
+    proposed = _volatility(panel, day, weights)
+    caps = {"BASE": 1.}
+    if market is None or actual is None or proposed is None:
+        caps["INCOMPLETE"] = policy.incompleteScale
+    if market is not None and market < 0:
+        caps["MARKET"] = policy.weakMarketScale
+    for kind, risk in (("HELD", actual), ("TARGET", proposed)):
+        if risk and risk > policy.annualVolatility:
+            caps[kind] = policy.annualVolatility / risk
+    edge = None
+    if policy.fullNetEdge:
+        # Round-trip cost on the original notional. This estimate does not debit the book.
+        gross = sum(w * plan.expectedReturns[c] for c, w in weights.items())
+        costs = sum(switch_cost(equity * w) for w in weights.values())
+        edge = (gross - costs / equity) / base
+        caps["EDGE"] = max(0., edge / policy.fullNetEdge)
+    binding = min(caps, key=caps.get)
+    scale = caps[binding]
+    target = {c: w * scale for c, w in weights.items() if w * scale > 1e-10}
+    detail = dict(asOf=day, base=base, target=sum(target.values()), scale=scale, binding=binding,
+                  indexReturn20=market, heldVolatility=actual, targetVolatility=proposed, netEdge=edge,
+                  **policy.model_dump())
+    return target, detail
