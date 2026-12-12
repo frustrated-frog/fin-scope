@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../../shared/api/client';
 import { ReactionChart } from '../investment-observation/ReactionChart';
 import { beforeEventReturn, dateTime, signed, sourceHref, statusLabels, reactionHref, resolutionLabels } from '../investment-observation/reactionTypes';
-import type { NewsDetail, NewsReport } from './newsWindowTypes';
+import type { NewsDetail, NewsReport, NewsSelection } from './newsWindowTypes';
 import { NewsInterpretationPanel, NewsReadingAction } from './NewsInterpretationPanel';
 import { useNewsReportInterpretation } from './useNewsReportInterpretation';
 import { DossierTabs, NewsDossierDialog } from './NewsDossierDialog';
@@ -18,7 +18,7 @@ export function NewsReportDrawer({
   onOpen,
   addToast,
 }: {
-  item: NewsReport;
+  item: NewsSelection;
   categories: Array<{ code: string; name: string }>;
   onClose: () => void;
   onRead: (id: string, version: number) => void;

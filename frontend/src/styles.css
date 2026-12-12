@@ -12826,14 +12826,11 @@ input[type="checkbox"] {
 .news-pagination button { min-height: 32px; padding: 6px 12px; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 8px; font: inherit; cursor: pointer; }
 .news-pagination button:hover:not(:disabled), .news-search-submit:hover { border-color: var(--news-pulse); background: color-mix(in srgb, var(--news-pulse) 8%, transparent); }
 .news-pagination button:disabled { opacity: .4; cursor: default; }
-.news-source-health summary:focus-visible, .news-pagination button:focus-visible, .news-search-submit:focus-visible { outline: 2px solid var(--news-pulse); outline-offset: 3px; }
+.news-pagination button:focus-visible, .news-search-submit:focus-visible { outline: 2px solid var(--news-pulse); outline-offset: 3px; }
 @media (max-width: 760px) {
   .news-filter-rail { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 14px; }
   .news-time-filter { justify-content: space-between; }
   .news-source-filter { padding-top: 12px; }
-  .news-health-grid { grid-template-columns: minmax(0, 1fr); }
-  .news-source-health summary { gap: 10px; padding: 12px; }
-  .news-health-summary { font-size: 11px; }
 }
 
 /* Restore the wire presentation while retaining the current window and drawer features. */
@@ -12841,7 +12838,6 @@ input[type="checkbox"] {
   --nw-text: var(--ink); --nw-muted: var(--muted); --nw-line: var(--line);
   --nw-surface: var(--news-panel); --nw-accent: var(--news-pulse); --nw-tint: var(--surface);
 }
-.news-view .news-window-saved { margin: 0; padding: 0; border: 0; font-size: 12px; }
 .news-story-open { display: block; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
 .news-story-open:focus-visible { outline: 2px solid var(--news-pulse); outline-offset: 4px; }
 .news-view.is-compact .news-story-open > p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

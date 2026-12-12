@@ -1,5 +1,10 @@
 import type { ReactionSample } from '../investment-observation/reactionTypes';
 
+export type NewsChannel = 'ALL' | 'WIRE' | 'ANNOUNCEMENTS';
+export type NewsMember = Pick<NewsReport, 'id' | 'title' | 'sourceName' | 'firstSeenAt' | 'contentVersion' | 'publishedAt'>
+  & { relation?: 'NEW_EVENT' | 'SAME_EVENT' | 'PROGRESS' | 'DUPLICATE' | 'CONFLICT' | 'RELATED' };
+export type NewsSelection = NewsMember & Partial<NewsReport>;
+
 export interface NewsReport {
   id: string;
   title: string;
@@ -27,6 +32,11 @@ export interface NewsReport {
   coverageSources?: number;
   coverageBonus?: number;
   eventPriority?: number;
+  priorityBase?: number;
+  agePenalty?: number;
+  meaningfulAt?: string;
+  members?: NewsMember[];
+  sameHeadline?: boolean;
 }
 export interface NewsQuery {
   query: string;
@@ -35,6 +45,7 @@ export interface NewsQuery {
   category: string;
   kind: string;
   unreadOnly: boolean;
+  channel?: NewsChannel;
   groupEvents?: boolean;
   priorityOrder?: boolean;
   hours: number;
@@ -45,6 +56,8 @@ export interface NewsQuery {
 }
 export interface NewsPage {
   items: NewsReport[];
+  channelCounts?: Record<NewsChannel, number>;
+  highlights?: NewsReport[];
   total: number;
   asOfSequence: number;
   asOfTime?: string;
@@ -88,7 +101,8 @@ export const initialQuery: NewsQuery = {
   kind: 'ALL',
   unreadOnly: false,
   groupEvents: true,
-  priorityOrder: true,
+  priorityOrder: false,
+  channel: 'WIRE',
   hours: 36,
   page: 0,
   size: 50,
@@ -96,7 +110,7 @@ export const initialQuery: NewsQuery = {
 };
 export function queryParams(query: NewsQuery) {
   return new URLSearchParams(
-    Object.entries(query)
+    Object.entries({ ...query, includeHighlights: true })
       .filter(([, value]) => value != null)
       .map(([key, value]) => [key, String(value)]),
   ).toString();

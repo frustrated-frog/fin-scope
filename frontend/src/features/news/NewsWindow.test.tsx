@@ -96,12 +96,15 @@ test('queries the server beyond the rendered page and keeps the pagination water
   );
 });
 
-test('shows market-wide coverage and can switch back to publication order', async () => {
+test('opens on publication time, shows coverage and switches to priority order', async () => {
   latest = { ...page, items: [{ ...report, coverageSources: 3, eventPriority: 87, coverageBonus: 22 }] };
   setup();
   expect(await screen.findByText('3 家媒体报道')).toBeVisible();
   expect(screen.getByText('优先级 87')).toBeVisible();
-  expect(api).toHaveBeenCalledWith(expect.stringContaining('priorityOrder=true'));
+  expect(api).toHaveBeenCalledWith(expect.stringContaining('priorityOrder=false'));
+  fireEvent.change(screen.getByLabelText('资讯排序'), { target: { value: 'priority' } });
+  await waitFor(() => expect(api).toHaveBeenCalledWith(expect.stringContaining('priorityOrder=true')));
+  expect(screen.getByRole('complementary', { name: '最新动态' })).toBeVisible();
   fireEvent.change(screen.getByLabelText('资讯排序'), { target: { value: 'time' } });
   await waitFor(() => expect(api).toHaveBeenCalledWith(expect.stringContaining('priorityOrder=false')));
 });
@@ -266,4 +269,65 @@ test('expired and reordered stories alone do not trigger an update but a new arr
   latest = { ...page, items: [{ ...report, id: 'new', arrivalSequence: 252 }] };
   await act(async () => onRevision());
   expect(screen.getByRole('button', { name: /有新报道或内容更新/ })).toBeVisible();
+});
+
+test('compares raw headlines and grouped highlights independently on refresh', async () => {
+  const group = { ...report, mergedReportCount: 3, arrivalSequence: 100 };
+  latest = { ...page, highlights: [group] };
+  setup();
+  await screen.findByRole('heading', { name: report.title });
+  fireEvent.click(screen.getByRole('checkbox', { name: '合并同事件报道' }));
+  await screen.findByRole('heading', { name: report.title });
+  await act(async () => onRevision());
+  expect(screen.queryByText(/有新报道或内容更新/)).toBeNull();
+  latest = { ...latest, highlights: [{ ...group, mergedReportCount: 4 }] };
+  await act(async () => onRevision());
+  expect(screen.getByRole('button', { name: /有新报道或内容更新/ })).toBeVisible();
+});
+
+test('uses the wire and full-window highlights by default and switches to the announcement channel', async () => {
+  latest = { ...page, highlights: [{ ...report, id: 'A', title: '窗口重点', eventPriority: 85 }],
+    channelCounts: { WIRE: 251, ALL: 275, ANNOUNCEMENTS: 26 } };
+  setup();
+  expect(await screen.findByText('窗口重点')).toBeVisible();
+  expect(api).toHaveBeenCalledWith(expect.stringMatching(/channel=WIRE.*includeHighlights=true/));
+  fireEvent.click(screen.getByRole('button', { name: '公司公告' }));
+  await waitFor(() => expect(api).toHaveBeenCalledWith(expect.stringMatching(/channel=ANNOUNCEMENTS.*page=0/)));
+  expect(screen.getByRole('button', { name: '公司公告' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByText('重置'));
+  expect(screen.getByRole('button', { name: '资讯流' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('clears an incompatible flash filter on entry to announcements and keeps the search', async () => {
+  setup();
+  await screen.findByRole('heading', { name: report.title });
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'test' } });
+  fireEvent.change(screen.getByLabelText('报道类型'), { target: { value: 'FLASH' } });
+  await screen.findByRole('heading', { name: report.title });
+  fireEvent.click(screen.getByRole('button', { name: '公司公告' }));
+  await screen.findByRole('heading', { name: report.title });
+  expect(api).toHaveBeenCalledWith(expect.stringMatching(/query=test.*kind=ALL.*channel=ANNOUNCEMENTS/));
+  expect(screen.getByText('实时快讯')).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '资讯流' }));
+  await screen.findByRole('heading', { name: report.title });
+  expect(screen.getByText('实时快讯')).toBeEnabled();
+});
+
+test('displays each grouped source and opens the correct original rather than the representative', async () => {
+  const copy = { ...report, id: 'THS:2', sourceName: '同花顺', title: '同一事件的另一篇稿件' };
+  latest = { ...page, items: [{ ...report, mergedReportCount: 2, members: [report, copy] }] };
+  setup();
+  fireEvent.click(await screen.findByText('合并 2 条报道'));
+  expect(screen.getByText(copy.title)).toBeVisible();
+  expect(api).not.toHaveBeenCalledWith(expect.stringContaining('/detail?'));
+  fireEvent.click(screen.getByText(copy.title));
+  await waitFor(() => expect(api).toHaveBeenCalledWith('/api/news/window/detail?id=THS%3A2'));
+});
+
+test('opening a stock keyword includes announcements and retains that scope when changing order', async () => {
+  render(<LiveNewsPanel initialSearch="开普检测" setMessage={vi.fn()} addToast={vi.fn()} />);
+  await screen.findByText('共 251 条 · 第 1 / 6 页');
+  expect(screen.getByRole('button', { name: '全部报道' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.change(screen.getByLabelText('资讯排序'), { target: { value: 'priority' } });
+  expect(api).toHaveBeenCalledWith(expect.stringMatching(/priorityOrder=true.*channel=ALL/));
 });
