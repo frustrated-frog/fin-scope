@@ -10,8 +10,9 @@ from sklearn.linear_model import LogisticRegression
 from finscope_market_data.overnight.engine import TARGETS
 from finscope_market_data.overnight.joint_learning import TREE_PARAMETERS, LOSS_THRESHOLD
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, observations, read_panel
+from finscope_market_data.paper.classic_components import percentiles
 
-VERSION = 'overnight-net-rank-v2.1'
+VERSION = 'overnight-net-rank-v2.2'
 MIN_DAYS = 8
 MIN_PEERS = 6
 PARAMS = {**TREE_PARAMETERS, 'n_estimators': 40, 'num_leaves': 5, 'min_child_samples': 18, 'n_jobs': 1}
@@ -115,6 +116,16 @@ def rank_target(groups, target, live):
     rows = [{'code': row['code'], 'reportId': row['reportId'], 'score': float(score),
              'expected': float(net), 'lossProbability': p}
             for row, score, net, p in zip(live, scores, estimates, probabilities)]
+    if info.get('preferred'):
+        for row, original in zip(rows, live):
+            row['referenceEstimate'] = original['forecasts'].get(target, {}).get(info['preferred'])
+    if target == '10:00':
+        # Separate follow-up after the initial replay. Missing probabilities are neutral, never zero risk.
+        gain = percentiles({r['code']: r['up'] for r in live if not r.get('priorOnly')})
+        safety = percentiles({r['code']: -r['downside'] for r in live if r.get('downside') is not None})
+        if min(len(gain), len(safety)) >= 3:
+            for r in rows:
+                r['riskScore'] = (gain.get(r['code'], .5) + safety.get(r['code'], .5)) / 2
     return {**info, 'rows': sorted(rows, key=lambda r: (-r['score'], r['code']))}
 
 

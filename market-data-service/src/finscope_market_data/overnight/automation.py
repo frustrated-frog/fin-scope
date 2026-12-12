@@ -18,6 +18,7 @@ from finscope_market_data.overnight.source_comparison import comparison, compose
 from finscope_market_data.overnight.models import OvernightRequest
 from finscope_market_data.overnight.scanner import MAX_QUOTE_AGE
 from finscope_market_data.overnight.v2_ranking import forward_study
+from finscope_market_data.overnight.v2_evaluation import dashboard
 from finscope_market_data.overnight.history_backfill import DESIRED_DAYS
 
 logger = logging.getLogger(__name__)
@@ -100,6 +101,11 @@ class OvernightAutomation:
                     if self._evaluation is None or monotonic() - self._evaluated_at >= 60:
                         self._evaluation = evaluate_windows(self.factor_directory, self.service.store, now)
                         self._evaluation['sourceHistory'] = source_history(self.service.store, now)
+                        try:
+                            self._evaluation['shadow'] = dashboard(self.service.store, now)
+                        except Exception as error:
+                            logger.exception('Could not summarize overnight shadow research')
+                            self._evaluation['shadowError'] = type(error).__name__
                         self._evaluated_at = monotonic()
                     state['history']['quantFactorComparison'] = self._evaluation
         return state

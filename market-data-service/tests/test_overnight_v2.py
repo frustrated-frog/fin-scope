@@ -98,3 +98,52 @@ def test_shadow_freezes_without_overwriting_incumbent_and_fails_independently(fl
     assert second['shadowError'] == 'ValueError' and second['predictionCount'] == 1
     with auto.service.store.connect() as db:
         assert not read_panel(db, now[0] + timedelta(days=1))
+
+
+def test_pair_does_not_replace_a_missing_top_pick_with_a_known_winner():
+    from finscope_market_data.overnight.v2_evaluation import pair
+    rows = panel()['2026-09-01', '14:30']
+    rows[0]['labels'] = {}
+    ranked = [{'code': r['code'], 'reportId': r['reportId']} for r in rows]
+    comparison = pair(rows, ranked, 'OPEN', 3)
+    assert comparison['selected'] == ['0', '1', '2']
+    assert comparison['missing'] == ['0'] and 'shadow' not in comparison
+    assert not pair(rows, ranked[:2], 'OPEN', 3)
+
+
+def test_book_preserves_unsold_position_and_retries_on_next_session(flow):
+    from finscope_market_data.overnight.v2_execution import simulate
+    from finscope_market_data.overnight.models import MinuteBar
+    auto, _, _, _ = flow
+    code = '600001.SH'
+    def bar(day, stamp, volume=20000):
+        return MinuteBar(ended_at=datetime.fromisoformat(f'2026-09-{day}T{stamp}'), open=10, low=9.9,
+                         high=10.1, close=10, volume=volume, amount=10 * volume)
+    auto.service.store.save_bars(code, [bar(21, '14:40'), bar(21, '15:00'), bar(22, '10:05', 100),
+                                       bar(22, '15:00'), bar(23, '10:05')])
+    with auto.service.store.connect() as db:
+        result = simulate(db, {'2026-09-21': [code], '2026-09-22': [code]}, '14:30', 10000,
+                          datetime(2026, 9, 23, 16))
+    assert result['events'][0]['quantity'] == 300
+    assert result['fills'] == 2 and result['remaining'] == 0
+    assert result['fees'] > 10 and result['return'] < 0
+    assert result['events'][2]['reason'] == '余仓占用'
+    assert [p['holdings'] for p in result['curve']] == [1, 1, 0]
+
+
+def test_dashboard_separates_late_runs_and_versioned_replay(flow):
+    from finscope_market_data.overnight.v2_evaluation import dashboard, frozen
+    from finscope_market_data.overnight.v2_ranking import VERSION
+    auto, now, _, _ = flow
+    folder = auto.service.store.path.parent / 'overnight-v2'
+    folder.mkdir()
+    path = folder / 'summary.json'
+    path.write_text(json.dumps({'origin': 'REPLAY', 'version': 'OLD'}))
+    assert 'replay' not in dashboard(auto.service.store, now[0])
+    path.write_text(json.dumps({'origin': 'REPLAY', 'version': VERSION}))
+    job = auto.store.claim('2026-09-21|TAIL|14:30', now[0], {'phase': 'PREDICT'})
+    auto.store.finish(job, now[0], status='COMPLETED', shadowStudy={'origin': 'LATE', 'version': VERSION})
+    with auto.service.store.connect() as db:
+        assert not frozen(db, now[0] + timedelta(hours=1))
+    summary = dashboard(auto.service.store, now[0] + timedelta(hours=1))
+    assert summary['forward']['groups'] == [] and summary['replay']['origin'] == 'REPLAY'

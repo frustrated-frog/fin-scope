@@ -43,7 +43,9 @@ def observations(candidates, results, cutoff):
                     *[number(daily.get(k)) for k in ('relative_momentum_20', 'volatility_20', 'amount_ratio_20')],
                     *[number(forecasts.get(t, {}).get(f)) for t in TARGETS for f in FAMILIES]]
         rows[code] = {'code': code, 'reportId': result['reportId'], 'costBps': result.get('costBps'),
-                      'features': features, 'up': probability, 'forecasts': forecasts, 'cutoff': cutoff}
+                      'features': features, 'up': probability, 'forecasts': forecasts, 'cutoff': cutoff,
+                      'priorOnly': direction.get('selectedModel') == 'PRIOR',
+                      'downside': number(joint.get('downsideProbability'))}
     changes = [r['features'][3] for r in rows.values() if r['features'][3] is not None]
     breadth = fmean(c > 0 for c in changes) if changes else None
     mean = fmean(changes) if changes else None
