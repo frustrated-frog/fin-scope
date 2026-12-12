@@ -140,6 +140,15 @@ def observed_window(root, cutoff):
     raise ValueError("等待有日期的全市场估值档案")
 
 
+def selection_record(panel, candidate, selection, development, holdout):
+    for phase in (development, holdout):
+        for stamp, (weights, control) in phase["decisions"].items():
+            selection.sessions[stamp].update(weights=weights, control=control)
+    names = {code: panel.members[stamp][stock_key(code)]["name"]
+             for stamp, session in selection.sessions.items() for code in session["candidates"]}
+    return dict(mode=selection.mode, rule=candidate.screen.model_dump(), sessions=selection.sessions, names=names)
+
+
 def run(jobs, job, request, invoke, program_type):
     if request.get("parentDiscovery"):
         if not request.get("programs"):
@@ -295,12 +304,7 @@ def run(jobs, job, request, invoke, program_type):
                 else:
                     development, holdout = cross_screen.evaluate(panel, candidate, runtime, *amounts, **options)
             if dynamic:
-                for phase in (development, holdout):
-                    for stamp, (weights, control) in phase["decisions"].items():
-                        selection.sessions[stamp].update(weights=weights, control=control)
-                names = {code: panel.members[stamp][stock_key(code)]["name"]
-                         for stamp, session in selection.sessions.items() for code in session["candidates"]}
-                row["selection"] = dict(mode=mode, rule=candidate.screen.model_dump(), sessions=selection.sessions, names=names)
+                row["selection"] = selection_record(panel, candidate, selection, development, holdout)
             if daily and terms and not managed:
                 jobs.update(job, "VALIDATING", "按官方日线开盘、整手及费用回放 · " + candidate.name)
                 row["dailyExecution"] = cross_daily_execution.evaluate(
@@ -601,7 +605,8 @@ def observe_discovery(jobs, job, program_type):
         return row["versions"]
 
 
-def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=False, opened_at=None, original=None):
+def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=False, opened_at=None, original=None,
+            origin="Astra · 日频策略研究"):
     # The hash identifies the pinned programme and research result. Prospective inputs are dated separately.
     digest = hashlib.sha256(encoded([candidate.model_dump(mode="json"), evidence]).encode()).hexdigest()
     ids = []
@@ -615,7 +620,7 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
         rule = program_type(name=(leg_program.name + suffix + " · " + capital_title(capital))[:100],
                             code=leg_program.code, hypothesis=leg_program.hypothesis, factor=leg_program.adaptation)
         request = dict(pool="COHORT", source="沪深每日估值证券名单", codes=[], capital=capital,
-                       origin="Astra · 日频策略研究", autoStart=False, crossCadence=candidate.cadence,
+                       origin=origin, autoStart=False, crossCadence=candidate.cadence,
                        strategyCapital=bool(terms))
         if isinstance(candidate, DynamicProgram):
             mode = evidence["selection"]["mode"]
@@ -677,6 +682,9 @@ def reports(jobs, selected_job=None):
             LEFT JOIN paper_walk_result w ON j.id=w.job
             WHERE j.id IN (SELECT id FROM paper_job WHERE json_extract(request,'$.crossSection')=1
                            ORDER BY id DESC LIMIT 5)
+               OR j.id IN (SELECT max(id) FROM paper_job WHERE auto_key GLOB 'daily-candidate:*'
+                           AND state='DONE' GROUP BY json_extract(request,'$.researchSource.id')
+                           ORDER BY max(id) DESC LIMIT 4)
                OR (json_extract(j.request,'$.dynamicUniverse')=1 AND j.id IN
                    (SELECT id FROM paper_job WHERE json_extract(request,'$.dailyPython')=1 ORDER BY id DESC LIMIT 12))
                OR (j.id IN (?,?) AND json_extract(j.request,'$.crossSection')=1)
@@ -691,6 +699,9 @@ def reports(jobs, selected_job=None):
                 a06["regime"] = a06_regime
                 a06_regime = None
             for study in studies:
+                revision = study.get("revisionOf")
+                if revision and revision.get("job") and not revision.get("through"):
+                    revision["through"] = parent_through(db, revision["job"])
                 if study.get("portfolioAware"):
                     comparison = cross_comparison.summary(jobs.lab.path.parent, campaign["id"], request)
                     if comparison:
@@ -744,6 +755,11 @@ def reports(jobs, selected_job=None):
                              discovery=data.get("discovery"),
                              message=(json.loads(campaign["log"]) or ["等待日频研究"])[-1]))
     return rows
+
+
+def parent_through(db, job):
+    row = db.execute("SELECT json_extract(request,'$.researchDate') FROM paper_job WHERE id=?", (job,)).fetchone()
+    return row[0] if row else None
 
 
 def return_series(sample):
