@@ -29,6 +29,38 @@ def _daily(points, capital):
     return days
 
 
+def trade_review(points, capital):
+    """One episode per security from opening to flat. Never treat open P&L as a win."""
+    daily = _daily(points, capital)
+    if not daily or len(daily) != len(points):
+        return {"reason": "需要完整的逐日收盘持仓和成交"}
+    active, closed = {}, []
+    for point in points:
+        day = point["at"][:10]
+        if point.get("unresolvedActions"):
+            return {"reason": "存在未处理权益，暂不归入交易盈亏"}
+        for stock in daily[day]["stocks"]:
+            code = stock["code"]
+            trade = active.setdefault(code, dict(code=code, start=day, days=0, net=0., fees=0.,
+                                                firstClose=stock["net"], peak=0.))
+            trade["days"] += 1
+            trade["net"] = money(trade["net"] + stock["net"])
+            trade["fees"] = money(trade["fees"] + stock["fees"])
+            trade["peak"] = max(trade["peak"], trade["net"])
+            if code not in point["holdings"]:
+                trade.update(end=day, giveback=money(trade["peak"] - trade["net"]))
+                closed.append(active.pop(code))
+    realized = money(sum(t["net"] for t in closed))
+    opened = money(sum(t["net"] for t in active.values()))
+    return dict(closed=len(closed), wins=sum(t["net"] > 0 for t in closed), closedNet=realized,
+                openPositions=len(active), openNet=opened,
+                unallocated=money(points[-1]["equity"] - capital - realized - opened),
+                lossFromEntry=sum(t["net"] < 0 and t["peak"] == 0 for t in closed),
+                turnedLoss=sum(t["net"] < 0 and t["peak"] > 0 for t in closed),
+                feeLoss=sum(t["net"] < 0 <= t["net"] + t["fees"] for t in closed),
+                worst=sorted((t for t in closed if t["net"] < 0), key=lambda t: t["net"])[:3])
+
+
 def _exposure_effect(points, shared, levels):
     """Benchmark equivalent of prior-close invested value differences, not an extra profit component."""
     if not levels:

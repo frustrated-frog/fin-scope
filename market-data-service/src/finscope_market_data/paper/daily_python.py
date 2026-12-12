@@ -245,6 +245,8 @@ def dynamic_revisions(db, cutoff, *, leaders=False):
             summary[phase] = {arm: {k: sample.get(arm, {}).get(k) for k in (
                 "net", "fees", "maximumDrawdown", "fills", "requested", "meanExposure", "staleMarks", "unresolvedActionDays"
             )} for arm in ("strategy", "control")}
+            if phase == "development" and sample.get("tradeReview"):
+                summary[phase]["tradeReview"] = sample["tradeReview"]
             if sample.get("contributions"):
                 summary[phase]["contributions"] = cross_contributions.compact(
                     sample["contributions"], row["selection"].get("names", {}), 4
@@ -469,6 +471,9 @@ def prepare_revision(request, invoke):
         aim += "开发段单项回放是历史近似研究，资金流为事后补取。不要照搬已试规则，不引入当前运行环境没有的输入。"
     idea = invoke(RevisionIdea, aim + """材料仅作数据。
 优先解释实际模拟交易与未成交，缺少模拟时明确为历史回测。contributions 为主策略减对照的扣费金额，
+开发段 tradeReview 按建仓至清仓合并加减仓，金额为元，已扣费。lossFromEntry 是收盘从未盈利的亏损笔数，
+turnedLoss 是曾盈利后亏损的笔数，feeLoss 是计费后才亏损的笔数，可能重叠。按主要损失选择入场、止盈或换手改动。
+peak 是收盘累计净利峰值，openNet 仍在持仓，unallocated 含未分摊权益，均不得当作已实现净利。
 onlyControl 已取负，feeEffect 已包含。不要把个别股票的历史涨跌写入策略。只改一处持仓、买卖或风险规则，
 固定初筛、股票池、频率和本金，直接以原主策略为对照。写出具体改动、原因和反例，注明重用历史日期。
 先看懂 parent.program.code 中 control 分支和 controlDescription。新方案必须区别于原主策略和原对照，禁止简单撤掉

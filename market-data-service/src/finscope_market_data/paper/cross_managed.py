@@ -88,6 +88,8 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
     executed = cross_execution.replay(panel, sample, tape, capital, target_match=matcher, on_close=on_close,
                                      attribution=attribution)
     executed["contributions"] = cross_contributions.compare(attribution.points, capital, executed["indexCurve"])
+    if daily:
+        executed["tradeReview"] = cross_contributions.trade_review(attribution.points[0], capital)
     if baseline is not None:
         executed["matchesOriginalControl"] = same_as_control
     # The fractional chart is a projection of frozen decisions. It never drives the next signal.

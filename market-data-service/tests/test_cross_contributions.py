@@ -16,6 +16,21 @@ def trade(code, price, side="BUY"):
     return dict(action="成交", side=side, code=code, quantity=100, price=price, fee=5.)
 
 
+def test_trade_review_separates_scale_out_reentry_and_unrealized_gains():
+    points = [mark(1, 10095, {"A": 1100}, [trade("A", 10.)]),
+              mark(2, 9990, {"A": 2000}, [trade("A", 10.)]),
+              mark(3, 9985, {"A": 1000}, [trade("A", 10., "SELL")]),
+              mark(4, 9980, {}, [trade("A", 10., "SELL")]),
+              mark(7, 10075, {"A": 1100}, [trade("A", 10.)])]
+    report = cross_contributions.trade_review(points, 10000)
+    assert report["closed"] == report["turnedLoss"] == report["feeLoss"] == 1
+    assert report["worst"][0]["giveback"] == 115
+    assert report["closedNet"] == -20 and report["openNet"] == 95 and report["unallocated"] == 0
+    assert report["wins"] == report["lossFromEntry"] == 0
+    points[-1]["unresolvedActions"] = ["A"]
+    assert "reason" in cross_contributions.trade_review(points, 10000)
+
+
 def test_daily_ownership_changes_sale_and_fees_are_counted_once():
     main = [mark(1, 9995, {"A": 1000}, [trade("A", 10.)], "09:35"), mark(1, 10095, {"A": 1100}),
             mark(2, 10190, {}, [trade("A", 12., "SELL")])]

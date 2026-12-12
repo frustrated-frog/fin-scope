@@ -31,7 +31,7 @@ class DailyTape(ArchivedTape):
         def load_day(item):
             day, codes = item
             source = TdxDailyPackageService(root / "paper-cross-daily-packages", a_shares_only=True,
-                                            max_packages=155, max_cache_bytes=440 * 1024**2)
+                                            max_packages=280, max_cache_bytes=840 * 1024**2)
             try:
                 try:
                     rows = source.fetch(date.fromisoformat(day))
