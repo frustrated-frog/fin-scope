@@ -243,3 +243,36 @@ def test_history_without_overlap_is_source_only_instead_of_claiming_cross_source
     result = store.import_history('605058.SH', [bar('2026-09-22T09:35:00')], 'TEST', datetime(2026, 9, 23, 16))
     assert result['qualityStatus'] == 'SOURCE_ONLY'
     assert result['verifiedMatchingDays'] == 0
+
+
+def test_training_coverage_survives_display_truncation_and_cache_invalidates(tmp_path, monkeypatch):
+    store = OvernightStore(tmp_path / 'coverage.db')
+    now = datetime(2026, 9, 21, 14, 30)
+    with store.connect() as db:
+        db.executemany('INSERT INTO overnight_historical_minute VALUES (?,?,?)',
+                       [(f'600{i:03}.SH', '2026-09-21T14:25:00', '{}') for i in range(201)])
+    calls = []
+    read = store._read_coverage
+    monkeypatch.setattr(store, '_read_coverage', lambda db, end: calls.append(end) or read(db, end))
+    service = SimpleNamespace(store=store, clock=lambda: now + timedelta(seconds=1))
+    screen = OvernightAutomation(service, None).status()['history']['coverage']
+    assert len(screen) == 200
+    screen[0]['barCount'] = 100
+    complete = store.coverage(now + timedelta(seconds=5))
+    assert len(complete) == 201 and complete[0]['barCount'] == 1 and len(calls) == 1
+    store.save_bars('600200.SH', [bar('2026-09-21T14:30:00')])
+    updated = store.coverage(now + timedelta(seconds=10))
+    assert len(calls) == 2 and updated[-1]['barCount'] == 1
+    assert len(store.coverage(now - timedelta(seconds=1))) == 200
+    assert len(store.coverage(now + timedelta(minutes=5))) == 201
+    assert len(calls) == 4
+
+
+def test_backfill_includes_supplementary_candidates_once(flow):
+    task, auto, now, calls = flow
+    job = auto.store.claim('2026-09-23|SCAN|14:30', now[0], {'phase': 'DISCOVER'})
+    auto.store.finish(job, now[0], status='COMPLETED', candidates=[{'instrumentCode': '600000.SH'}],
+                      sourceCohorts={'extra': [{'instrumentCode': '600001.SH'}]})
+    for _ in range(4):
+        task.tick()
+    assert [call[0] for call in calls] == ['605058.SH', '600000.SH', '600001.SH']

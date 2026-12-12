@@ -41,10 +41,11 @@ class OvernightHistoryBackfill:
         latest_session = previous_session(now.date())
         codes = [position['instrumentCode'] for position in context['positions']]
         gaps = set(gap_codes(self.store))
-        codes.extend(sorted(gaps))
         scans = [job for job in self.store.jobs() if job.get('phase') == 'DISCOVER' and job['status'] == 'COMPLETED']
         for job in scans[:2]:
             codes.extend(row['instrumentCode'] for row in job.get('candidates', []))
+            codes.extend(row['instrumentCode'] for row in (job.get('sourceCohorts') or {}).get('extra', []))
+        codes.extend(sorted(gaps))
         codes.extend(pool)
         codes.extend(coverage)
         for code in list(dict.fromkeys(codes))[:200]:

@@ -94,7 +94,7 @@ class OvernightAutomation:
         if not summary:
             state['joint'] = self.service.joint.status(now) if getattr(self.service, 'joint', None) is not None else None
             state['history'] = {'archive': self.service.store.archive_summary(), 'desiredDays': DESIRED_DAYS,
-                                'coverage': self.service.store.coverage(now),
+                                'coverage': self.service.store.coverage(now)[:200],
                                 'jobs': [{k: v for k, v in job.items() if k != 'token'} for job in self.store.jobs(history=True)]}
             if self.factor_directory is not None:
                 with self._evaluation_lock:

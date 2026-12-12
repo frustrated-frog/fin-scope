@@ -4,6 +4,8 @@ from datetime import timedelta
 from contextlib import closing, contextmanager
 from pathlib import Path
 import sqlite3
+from threading import Lock
+from time import monotonic
 
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.history_quality import compare_history, validated_history
@@ -23,6 +25,11 @@ def compatible_volume(old, new):
 class OvernightStore:
     def __init__(self, path: Path):
         self.path = path
+        self._coverage_lock = Lock()
+        self._coverage_key = None
+        self._coverage_rows = ()
+        self._coverage_through = None
+        self._coverage_expires = 0.
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             # Backfill writes and paper-research snapshots share this local archive.
@@ -127,14 +134,45 @@ class OvernightStore:
         return [MinuteBar.model_validate_json(row[0]) for row in rows]
 
     def coverage(self, through):
-        with self.connect() as db:
-            rows = db.execute('''SELECT code, MIN(day), MAX(day), SUM(bars),
-                SUM(CASE WHEN bars=48 THEN 1 ELSE 0 END) FROM (
-                    SELECT code, substr(ended_at,1,10) day, COUNT(*) bars FROM overnight_effective_minute
-                    WHERE ended_at BETWEEN ? AND ? GROUP BY code, day) GROUP BY code ORDER BY MAX(day) DESC, code LIMIT 200''',
-                ((through - timedelta(days=365)).isoformat(), through.isoformat())).fetchall()
+        # Input bars end on five-minute boundaries. A new bar or history repair advances
+        # the database revision. Never serve a later snapshot to an earlier clock.
+        slot = through.replace(minute=through.minute // 5 * 5, second=0, microsecond=0)
+        with self._coverage_lock, self.connect() as db:
+            db.execute('BEGIN')
+            revision = db.execute('SELECT version FROM overnight_data_revision WHERE id=1').fetchone()[0]
+            # The lower bound is inclusive exactly at the slot boundary one year ago.
+            key = revision, slot, through == slot
+            if (self._coverage_key != key or monotonic() >= self._coverage_expires
+                    or self._coverage_through > through):
+                self._coverage_rows = self._read_coverage(db, through)
+                self._coverage_key = key
+                self._coverage_through = through
+                self._coverage_expires = monotonic() + 240
+            rows = self._coverage_rows
         return [{'instrumentCode': row[0], 'firstDate': row[1], 'lastDate': row[2],
                  'barCount': row[3], 'completeDays': row[4]} for row in rows]
+
+    @staticmethod
+    def _read_coverage(db, through):
+        # Match overnight_effective_minute at the day boundary. Check live precedence
+        # once per historical day instead of once for every five-minute row.
+        cursor = db.execute("""WITH daily AS (
+                SELECT code,substr(ended_at,1,10) day,COUNT(*) bars FROM overnight_minute
+                WHERE ended_at BETWEEN ?1 AND ?2 GROUP BY code,day
+                UNION ALL
+                SELECT code,day,bars FROM (
+                    SELECT code,substr(ended_at,1,10) day,COUNT(*) bars FROM overnight_historical_minute
+                    WHERE ended_at BETWEEN ?1 AND ?2 GROUP BY code,day
+                ) h WHERE NOT EXISTS (
+                    SELECT 1 FROM overnight_minute live WHERE live.code=h.code
+                    AND live.ended_at BETWEEN h.day||'T00:00:00' AND h.day||'T23:59:59')
+            ) SELECT code, MIN(day), MAX(day), SUM(bars), SUM(CASE WHEN bars=48 THEN 1 ELSE 0 END)
+              FROM daily GROUP BY code ORDER BY MAX(day) DESC,code""",
+            ((through - timedelta(days=365)).isoformat(), through.isoformat()))
+        rows = []
+        while batch := cursor.fetchmany(256):
+            rows.extend(batch)
+        return tuple(rows)
 
     def import_history(self, code, bars, source, now):
         """Stage history separately; never replace captured days or frozen reports."""
