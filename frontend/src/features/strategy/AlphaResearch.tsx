@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { api } from '../../shared/api/client';
 import { TerminalSeries } from './TerminalSeries';
 import './AlphaResearch.css';
+import { ReplayDesk, AstraDesk, ProposalDesk } from './ResearchPanels';
 import { AlphaMechanisms, type MechanismStudy, type AccountFeedback } from './AlphaMechanisms';
 import { CrossSectionResearch, ManagedComparisons, type CrossCampaign } from './CrossSectionResearch';
 
@@ -18,7 +19,7 @@ type Order = {
   note: string;
   reason?: string;
 };
-type Row = {
+export type Row = {
   key: string;
   capital: number;
   label: string;
@@ -38,7 +39,7 @@ type Book = {
   positions: Record<string, { lots: [string, number][]; mark: number; sector: string; entry: number }>;
 };
 type Opening = Record<'ai' | 'hold', { orders: Order[]; book: Book }>;
-type Daily = Study & {
+export type Daily = Study & {
   executionMethod?: string;
   spec: {
     source?: string;
@@ -66,7 +67,7 @@ type Account = {
   fills: number;
   stocks: { code: string; net: number; min: number; held: boolean; rejected?: string[] }[];
 };
-type PythonResearch = {
+export type PythonResearch = {
   dynamicUniverse?: boolean;
   id: number;
   day: string;
@@ -76,7 +77,7 @@ type PythonResearch = {
   source?: { title: string; url?: string };
   enrollment?: string;
   funding?: { amount: number; reason: string };
-  versions: { id: number; capital: number; started?: string; lifecycle?: string }[];
+  versions: { id: number; capital: number; name?: string; started?: string; lifecycle?: string }[];
   forward?: { id: number; day: string; days: number; net: number; excess: number | null }[];
   pair: { capital: number; net: number | null; excess: number | null; improvement?: number | null; drawdown: number; fees: number; fills: number; closes: number }[];
 };
@@ -125,7 +126,7 @@ type RevisionStudy = {
   accountReplay?: { status: string; matched?: number; points?: number; initialCash?: number; initialEquity?: number;
     initialHoldings?: number; changedBuys?: number; changedFills?: number; arms?: Record<string, RevisionArm> };
 };
-type ExistingStudy = {
+export type ExistingStudy = {
   horizons?: HorizonStudy | null;
   revisions?: RevisionStudy | null;
   key: string;
@@ -629,12 +630,8 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
       {view === 'daily' && (
         <>
           <ManagedComparisons campaigns={data?.crossResearch ?? []} onAccount={onPaperAccount} />
-          {!!data?.existingStudies?.length && <article className="rw-panel" aria-label="既有策略复验">
-            <header><strong>既有策略复验</strong><span>历史回放与前向模拟</span></header>
-            {data.existingStudies.map(study => <details key={study.key}>
-              <summary>{study.title}{study.revisions ? ` · 最近决策 ${study.revisions.start.slice(0, 10)}`
-                : study.horizons ? ` · 检验段 ${study.horizons.start} 至 ${study.horizons.end}`
-                : study.start && ` · ${study.start} 至 ${study.end}`}</summary>
+          {data?.existingStudies && <ReplayDesk studies={data.existingStudies}>
+            {study => <>
               {study.key === '1' && data.momentumForward && <p>
                 <button onClick={() => onPaperAccount?.(data.momentumForward!.id)}>独立模拟 #{data.momentumForward.id}</button>
                 {' · '}{data.momentumForward.commonCloses && data.momentumForward.net != null && data.momentumForward.control != null
@@ -668,26 +665,16 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
               {study.morningExits && <ReversalExits phases={study.morningExits} />}
               {study.qualityAttribution && <QualityAttribution detail={study.qualityAttribution} />}
               {study.roeVariants && <RoeVariants study={study.roeVariants} />}
-            </details>)}
-          </article>}
+            </>}
+          </ReplayDesk>}
           <CrossSectionResearch campaigns={data?.crossResearch ?? []} onAccount={onPaperAccount} />
-          <article className="rw-panel" aria-label="Astra 完整策略研究">
-            <header><strong>Astra 完整策略研究</strong><span>虚拟本金 · 历史留出段</span></header>
-            {!data?.pythonResearch?.length && <p>等待首个完整 Python 研究任务。</p>}
-            {data?.pythonResearch?.map((research, index) => <details key={research.id} open={index === 0 || undefined}>
-              <summary>{research.day} · {research.direction?.hypothesis ?? '正在形成研究假设'}</summary>
-              <p>{research.message}</p>
-              {research.direction && <p>{research.direction.mechanism} · 证伪条件 {research.direction.falsifier} · 对照 {research.direction.comparison}
-                {!!research.direction.baseVersion && <> · 从 #{research.direction.baseVersion} 独立迭代</>}</p>}
-              {research.source?.url && <a href={research.source.url} target="_blank" rel="noreferrer">{research.source.title}</a>}
-              {research.funding && <p>研究本金 {cash(research.funding.amount)} 元 · {research.funding.reason}</p>}
-              {research.dynamicUniverse && <a href={'#cross-research-' + research.id}>查看逐日股票池和回测对照</a>}
-              {research.enrollment && <p>{research.enrollment}。</p>}
+          <AstraDesk jobs={data?.pythonResearch ?? []} campaigns={data?.crossResearch ?? []}>
+            {research => <>
               {!!research.forward?.length && <div aria-label="共同收盘的前向结果">
                 {research.forward.map(row => <p key={row.id}>前向 #{row.id} · 截至 {row.day} · {row.days} 个共同收盘日 ·
                   扣费收益 {percent(row.net)} · {row.excess == null ? '沪深 300 缺共同收盘' : '相对沪深 300 ' + points(row.excess) + ' 个百分点'}</p>)}
               </div>}
-              {!!research.pair.length && <table>
+              {!!research.pair.length && <table aria-label="历史留出段">
                 <thead><tr>{['本金 / 元','扣费收益','相对沪深 300','最大回撤','费用 / 元','成交','收盘日','实验与账户'].map(label => <th key={label}>{label}</th>)}</tr></thead>
                 <tbody>{research.pair.map(row => {
                   const version = research.versions.find(item => item.capital === row.capital);
@@ -701,8 +688,8 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
                   </tr>;
                 })}</tbody>
               </table>}
-            </details>)}
-          </article>
+            </>}
+          </AstraDesk>
           <nav>
             {['开发', '检验', '前向模拟'].map((s) => (
               <button
@@ -909,48 +896,15 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
                   </footer>
                 </article>
               </div>
-              <article>
-                <header>
-                  <strong>{ai ? 'Codex 提案 · ' + daily?.date : '策略规则'}</strong>
-                  <span>{row.stale} 个持仓日沿用旧估值</span>
-                </header>
-                <p>{ai ? daily?.spec.rationale : (notes[row.key] ?? pead)}</p>
-                {ai && daily?.spec.source && (
-                  <p>
-                    {daily.spec.source} · 可检验预测　{daily.spec.prediction}
-                    <br />
-                    失效条件　{daily.spec.falsifier}
-                    <br />
-                    对照　{daily.spec.comparison}
-                  </p>
-                )}
-                {ai && <code>{daily?.spec.formula}</code>}
-                {!ai && !notes[row.key] && (
+              <ProposalDesk daily={ai ? daily ?? undefined : undefined} row={row} sample={sample}>
+                <p>{notes[row.key] ?? pead}</p>
+                {!notes[row.key] && (
                   <footer>
                     本区间 {sum(1)} 个跳空事件 → {sum(2)} 个开盘窗口可核对 → {sum(3)}{' '}
                     个确认。缺失样本可能改变结论。
                   </footer>
                 )}
-                <details>
-                  <summary>选股范围、交易成本与入选规则</summary>
-                  <p>
-                    沪深历史行业成分，连续 21 日行情，前 20 日平均成交额至少 2,000 万元，行业至少 5 只。最多 3
-                    只，各行业 1 只，每只预算 1/3。T+1、整手、单边佣金 0.03% 最低 5 元，卖出印花税
-                    0.05%，计入滑点。
-                    {ai && daily?.executionMethod === 'RAW_FIRST_5M'
-                      ? '本提案按首根五分钟实际未复权行情撮合。'
-                      : '存档日线用复权开盘近似成交，存档财报策略的分钟量按金额估算。'}
-                    期末持仓按收盘估值，未强制卖出。指数自区间前收起算。
-                  </p>
-                  <p>
-                    两档检验均需盈利、跑赢指数和被动对照、回撤不超 10%、估值完整、至少 3 个入场日和 5
-                    次完整交易。补涨另需跑赢领涨和行业抽样。重复使用的历史区间只用于筛选。每日新提案通过后，从后续交易日开始独立记账，最多两套，各
-                    1 万元。盘前冻结委托，09:35 至 09:40 前按首根 5
-                    分钟线开盘价加滑点撮合，日终估值。模拟另设账户回撤达 10%
-                    后停止买入并尝试退出。休眠漏跑不补单。各账户独立记账，已开户的提案可在「模拟执行 → 账户运行」查看。
-                  </p>
-                </details>
-              </article>
+              </ProposalDesk>
               <article>
                 <header>
                   <strong>买卖与风控</strong>
