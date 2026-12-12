@@ -1,15 +1,18 @@
 """Replay archived Astra jobs without changing their program, result or paper accounts."""
 import asyncio
+from dataclasses import asdict
 from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
 
+from ..research_panel import stock_key
 from ..snapshot_store import SnapshotStore
 from . import cross_daily_execution, cross_execution, cross_flows, cross_live, cross_variants
 from .alpha_daily import get, save
 from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
+from .cross_timing import environment, sale_outcomes
 from .cross_universe import DatedSelection
 from .cross_variants import DESCRIPTION, Rule, Variant
 from .engine import SHANGHAI
@@ -52,14 +55,17 @@ def development_reference(root, parent, axis, cutoff):
     study = summary(root, parent["job"], request)
     if not study or study["created"] >= cutoff.isoformat():
         return None
-    rules = {"ENTRY": cross_variants.ENTRY, "EXIT": cross_variants.EXIT, "SELECTION": (Rule.QUALITY,)}
+    rules = {"ENTRY": (*cross_variants.ENTRY, Rule.MARKET),
+             "EXIT": (*cross_variants.EXIT, Rule.CONFIRM, Rule.DELAY), "SELECTION": (Rule.QUALITY,)}
     relevant = {rule.name for rule in (Rule.ORIGINAL, *rules[axis])}
     dev = study["phases"]["development"]
-    return dict(start=dev["start"], end=dev["end"], rows=[r for r in dev["rows"] if r["rule"] in relevant])
+    rows = [{k: v for k, v in r.items() if k not in ("series", "signals")} for r in dev["rows"]
+            if r["rule"] in relevant]
+    return dict(start=dev["start"], end=dev["end"], rows=rows)
 
 
 def inputs(panel, selection, days, flows, sessions):
-    frames, scores, required = {}, {}, {}
+    frames, scores, required, market = {}, {}, {}, {}
     for day in days:
         rows = panel.rows(day)
         if not rows:
@@ -69,6 +75,7 @@ def inputs(panel, selection, days, flows, sessions):
         frame = selection.shortlist(rows, day)
         if day not in sessions or list(frame) != sessions[day]["ready"]:
             raise ValueError("初筛名单与归档不一致 " + day)
+        market[day] = environment(panel, day, rows)
         frames[day] = frame
         for code in frame:
             required.setdefault(code, day)
@@ -79,7 +86,7 @@ def inputs(panel, selection, days, flows, sessions):
     needs = {c: [d for d in days if d >= first] for c, first in required.items()}
     coverage = dict(reported=sum(map(len, scores.values())), candidates=sum(map(len, frames.values())),
                     candidateDays=sum(bool(frame) for frame in frames.values()))
-    return frames, scores, needs, coverage
+    return frames, scores, needs, coverage, market
 
 
 def paired_replay(panel, days, capital, tape, frames, pair):
@@ -87,12 +94,16 @@ def paired_replay(panel, days, capital, tape, frames, pair):
 
     def decide(day, end, books):
         if day not in frames:
+            for book, variant in zip(books, pair):
+                if variant.rule == Rule.DELAY:
+                    variant.delay.settle(book["positions"], panel.features.dates[day])
             return None
         rows = frames[day]
         raw = tape.closes(day, rows.keys())
         targets = []
         for book, variant in zip(books, pair):
             weights, policy = cross_live.decide_portfolio(book, rows, day, variant, capital, end, False, raw, panel)
+            weights = variant.allow_targets(day, weights, book["positions"], rows)
             cross_live.activate_allocation(book, rows, weights, policy)
             targets.append(weights)
         return targets
@@ -103,7 +114,7 @@ def paired_replay(panel, days, capital, tape, frames, pair):
 
 
 def compare_phase(panel, runtime, days, capital, selection, flows, sessions):
-    frames, scores, required, coverage = inputs(panel, selection, days, flows, sessions)
+    frames, scores, required, coverage, market = inputs(panel, selection, days, flows, sessions)
     tape = cross_daily_execution.DailyTape(selection.root, days, required)
     if tape.errors:
         raise ValueError("缺少原始日线包 " + ",".join(sorted(tape.errors)))
@@ -111,9 +122,11 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions):
     baseline = None
     rules = list(Rule)
     for offset in range(0, len(rules), 2):
-        pair = [Variant(runtime, rule, panel, scores) for rule in rules[offset:offset+2]]
+        pair = [Variant(runtime, rule, panel, scores, market) for rule in rules[offset:offset+2]]
+        if len(pair) == 1:
+            pair.append(Variant(runtime, Rule.ORIGINAL, panel, scores, market))
         replay, decisions = paired_replay(panel, days, capital, tape, frames, pair)
-        for i, variant in enumerate(pair):
+        for i, variant in enumerate(pair[:len(rules) - offset]):
             key, order_key = ("strategy", "orders") if i == 0 else ("control", "controlOrders")
             targets = [decisions.get(d, (None, None))[i] for d in days[:-1]]
             if baseline is None:
@@ -122,12 +135,20 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions):
             leg = replay[key]
             orders = replay[order_key]
             codes.update(event["code"] for event in orders if event["action"] == "成交")
+            sale_outcomes(days, variant.signals, orders)
+            for day, events in variant.signals.items():
+                for event in events:
+                    event["name"] = panel.members.get(day, {}).get(stock_key(event["code"]), {}).get("name")
+            series = [point[i + 1] - 1 for point in replay["curve"]] if leg["net"] is not None else []
             results.append(dict(rule=variant.rule.name, label=variant.rule.value, description=DESCRIPTION[variant.rule],
+                                series=series, signals={d: v for d, v in variant.signals.items() if v},
                                 changedDays=changes, **{k: leg[k] for k in (
                                     "net", "maximumDrawdown", "meanExposure", "fees", "fills",
                                     "staleMarks", "unresolvedActionDays", "requested"
                                 )}))
     return dict(start=days[0], end=days[-1], days=len(days), benchmark=replay["benchmark"],
+                benchmarkSeries=[replay["indexCurve"][d] - 1 for d in days],
+                market=[asdict(market[d]) if d in market else dict(day=d) for d in days],
                 flow=coverage, rows=results), codes
 
 

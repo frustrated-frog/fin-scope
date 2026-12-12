@@ -123,4 +123,101 @@ def test_development_reference_is_axis_specific_and_requires_prior_completion(tm
                     fingerprint=cross_comparison.fingerprint(parent_info["program"])))
     assert not cross_comparison.development_reference(tmp_path, parent_info, "EXIT", cutoff)
     data = cross_comparison.development_reference(tmp_path, parent_info, "EXIT", cutoff.replace(hour=1))
-    assert data["end"] == DAYS[2] and [r["rule"] for r in data["rows"]] == ["ORIGINAL", "TRAIL", "FADE", "LOSS"]
+    assert data["end"] == DAYS[2] and [r["rule"] for r in data["rows"]] == ["ORIGINAL", "TRAIL", "FADE", "LOSS", "CONFIRM", "DELAY"]
+
+
+def test_environment_uses_full_market_contemporaneous_breadth_and_consecutive_index_closes():
+    from finscope_market_data.paper.cross_timing import environment, Regime
+    import pandas as pd
+
+    dates = pd.bdate_range("2026-11-02", periods=23).strftime("%Y-%m-%d").tolist()
+    day = dates[20]
+    panel = SimpleNamespace(index={d: 100. for d in dates}, members={day: range(200)})
+    rows = {str(n): {"relative_momentum_20": .1 if n < 49 else -.1} for n in range(100)}
+    panel.index[day] = 99.
+    panel.index[dates[-1]] = 999.
+    state = environment(panel, day, rows)
+    assert state.regime == Regime.WEAK and state.index5 == pytest.approx(-.01) and state.breadth == .49
+    rows["49"]["relative_momentum_20"] = .3
+    assert environment(panel, day, rows).regime == Regime.MIXED
+    rows["50"]["relative_momentum_20"] = .3
+    panel.index[day] = 101.
+    assert environment(panel, day, rows).regime == Regime.STRONG
+    rows["50"]["relative_momentum_20"] = None
+    assert environment(panel, day, rows).regime == Regime.UNKNOWN
+    del panel.index[dates[3]]
+    assert environment(panel, day, rows).index20 is None
+
+
+@pytest.mark.parametrize("rule", [Rule.MARKET, Rule.ADAPTIVE])
+def test_weak_market_reserves_cash_without_redistributing_or_selling_existing_positions(rule):
+    from finscope_market_data.paper.cross_timing import Regime
+
+    state = SimpleNamespace(regime=Regime.WEAK)
+    trial = Variant(parent(), rule, None, {}, {DAYS[0]: state})
+    weights = {A: .2, B: .3, C: .4}
+    rows = {B: dict(return_1=.02, momentum_5=.03), C: dict(return_1=0, momentum_5=-.01)}
+    assert trial.allow_targets(DAYS[0], weights, {A: {}}, rows) == {A: .2, C: .4}
+    assert trial.signals[DAYS[0]] == [dict(kind="SKIP", code=B, weight=.3)]
+    assert trial.allow_targets(DAYS[1], weights, {}, rows) == {A: .2, B: .3, C: .4}
+    assert trial.allow_targets(DAYS[0], None, {}, rows) is None
+
+
+@pytest.mark.parametrize("rule", [Rule.CONFIRM, Rule.ADAPTIVE])
+def test_profit_exit_can_wait_for_relative_weakness_but_has_a_hard_limit(rule):
+    closes = dict(zip(DAYS, [(100, v, "QFQ", 1) for v in [110, 106, 106, 103.4]]))
+    panel = SimpleNamespace(prices={"SH:" + A: closes})
+    trial = Variant(parent(), rule, panel, {}, {d: SimpleNamespace(index5=.01) for d in DAYS})
+    assert not trial.exits(DAYS[0], position(110), {})
+    assert not trial.exits(DAYS[1], position(106), {A: {"momentum_5": .02}})
+    assert trial.signals[DAYS[1]][0]["kind"] == "DEFER"
+    assert trial.exits(DAYS[2], position(106), {A: {"momentum_5": .01}}) == {A}
+    assert trial.exits(DAYS[3], position(103.4), {A: {"momentum_5": .02}}) == {A}
+    trial.market.clear()
+    assert trial.exits(DAYS[1], position(106), {}) == {A}
+
+
+def test_reentry_waits_five_decisions_after_sale_not_signal_or_partial_fill():
+    panel = SimpleNamespace(prices={"SH:" + A: dict(zip(DAYS, [(100, v, "QFQ", 1) for v in [110, 106, 105, 104]]))},
+                            features=SimpleNamespace(dates={d: i for i, d in enumerate(DAYS)}))
+    trial = Variant(parent(), Rule.DELAY, panel, {})
+    for i, held in enumerate((position(110), position(106), position(105), {})):
+        plan = trial.decide_cross_section({A: {}}, DAYS[i], capital=10000, control=False,
+                                          portfolio=dict(positionDetails=held))
+        assert (A in plan.ranked) == (i in (0, 3))
+        if i < 3:
+            assert not trial.delay.resume
+    for session in range(3, 9):
+        trial.delay.settle({}, session)
+        result = trial.allow_targets(str(session), {A: .4, B: .2}, {}, {})
+        assert result == ({B: .2} if session < 8 else {A: .4, B: .2})
+
+
+def test_close_signals_use_only_next_open_outcomes_and_no_invented_exit_at_end():
+    from finscope_market_data.paper.cross_timing import sale_outcomes
+
+    signals = {d: [dict(kind="EXIT", code=A)] for d in DAYS}
+    orders = [dict(side="SELL", code=A, at=DAYS[1], quantity=100, fillStatus="PARTIAL"),
+              dict(side="SELL", code=A, at=DAYS[2], fillStatus="UNFILLED"),
+              dict(side="BUY", code=A, at=DAYS[3], quantity=100, fillStatus="FILLED")]
+    sale_outcomes(DAYS, signals, orders)
+    assert [signals[d][0]["outcome"] for d in DAYS] == ["PARTIAL", "UNFILLED", "NO_ORDER", "SAMPLE_END"]
+    assert signals[DAYS[0]][0]["shares"] == 100
+
+
+def test_held_name_outside_screen_uses_its_own_history_and_yields_to_parent_exit():
+    import pandas as pd
+
+    prices = {"SH:" + A: dict(zip(DAYS, [(10, v, "QFQ", 10) for v in (11., 10.6, 10.6, 10.6)]))}
+    features = SimpleNamespace(technical=lambda day, keys: pd.DataFrame(
+        {"momentum_5": [.05 if day == DAYS[1] else float("nan")]}, index=keys))
+    panel = SimpleNamespace(prices=prices, features=features)
+    trial = Variant(parent(), Rule.CONFIRM, panel, {}, {d: SimpleNamespace(index5=.01) for d in DAYS})
+    assert not trial.exits(DAYS[0], position(110), {})
+    assert not trial.exits(DAYS[1], position(106), {})
+    assert trial.exits(DAYS[2], position(106), {}) == {A}
+    assert trial.signals[DAYS[2]][0]["stock5"] is None
+    trial.parent.decide_cross_section = lambda *a, **kw: {}
+    assert trial.decide_cross_section({}, DAYS[3], capital=10000, control=False,
+                                      portfolio=dict(positionDetails=position(106))) == {}
+    assert not trial.signals[DAYS[3]]

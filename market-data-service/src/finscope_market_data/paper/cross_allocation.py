@@ -163,11 +163,11 @@ def _volatility(panel, day, weights):
     return sqrt(max(0., variance) * 252)
 
 
-def _index_move(panel, day):
+def _index_move(panel, day, sessions=20):
     if panel is None:
         return None
-    days = sorted(d for d in panel.index if d <= day)[-21:]
-    if len(days) < 21 or days[-1] != day or not all(
+    days = sorted(d for d in panel.index if d <= day)[-(sessions + 1):]
+    if len(days) <= sessions or days[-1] != day or not all(
         isfinite(panel.index[d]) and panel.index[d] > 0 for d in days
     ):
         return None
