@@ -23,6 +23,7 @@ def download(code, start, end, mode='minutes'):
                     start_date=start, end_date=end, frequency='5', adjustflag='3')
             else:
                 raise ValueError('Unknown query mode')
+            fields = result.fields
             rows = []
             while result.error_code == '0' and result.next():
                 rows.append(result.get_row_data())
@@ -30,9 +31,31 @@ def download(code, start, end, mode='minutes'):
                     raise ValueError('Historical source exceeded row limit')
             if result.error_code != '0':
                 raise RuntimeError('Historical source query failed')
-            return {'fields': result.fields, 'rows': rows}
+            payload = {'fields': fields, 'rows': rows}
+            if mode == 'actions' and rows:
+                symbol = code[-2:].lower() + '.' + code[:6]
+                payload['dividends'] = dividend_rows(bs, symbol, {r[1][:4] for r in rows})
+            return payload
         finally:
             bs.logout()
+
+
+def dividend_rows(bs, symbol, years):
+    # Missing distribution terms must not invalidate the independent ex-date check.
+    items = []
+    for year in sorted(years, reverse=True)[:3]:
+        try:
+            result = bs.query_dividend_data(symbol, year=year, yearType="operate")
+            yearly = []
+            while result.error_code == "0" and result.next():
+                yearly.append(dict(zip(result.fields, result.get_row_data(), strict=True)))
+                if len(yearly) > 20:
+                    return items
+            if result.error_code == "0":
+                items.extend(yearly)
+        except (OSError, ValueError, TypeError, RuntimeError):
+            continue
+    return items
 
 
 if __name__ == '__main__':

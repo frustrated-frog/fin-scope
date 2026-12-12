@@ -58,3 +58,28 @@ def test_automatic_action_audit_includes_frozen_candidates_outside_public_pool(t
     worker.tick()
     worker.tick()
     assert calls == ['605058.SH', '600000.SH']
+
+
+def test_verified_distribution_is_gross_cash_on_exact_ex_day_only(tmp_path):
+    from finscope_market_data.paper.cross_execution import ArchivedTape
+    from finscope_market_data.providers.baostock_actions import cash_distribution
+
+    code = "600000.SH"
+    ex = "2026-09-30"
+    record = dict(code="sh.600000", dividRegistDate="2026-09-29", dividOperateDate=ex, dividPayDate=ex,
+                  dividCashPsBeforeTax="0.07", dividStocksPs="0.0", dividReserveToStockPs="",
+                  dividCashStock="10派0.7元（含税，扣税后0.63或0.7元）")
+    for change in (dict(code="sh.600001"), dict(dividPayDate=""), dict(dividOperateDate="2026-09-28"),
+                   dict(dividCashPsBeforeTax="0.063"), dict(dividCashStock="10派0.7元转增2股"),
+                   dict(dividStocksPs=".2"), dict(dividReserveToStockPs=".3")):
+        assert cash_distribution(record | change, code, {ex}) is None
+    result = BaostockActionProvider.parse(dict(fields=list(FIELDS), rows=[["sh.600000", ex, "1", "1", "1"]],
+                                               dividends=[record]), code, date(2026, 9, 1), date(2026, 9, 30))
+    store = ActionVerificationStore(OvernightStore(tmp_path / "overnight-research.db"))
+    store.save(result, datetime(2026, 10, 1, 10))
+    tape = ArchivedTape(tmp_path, "2026-09-01", "2026-10-02")
+    tape.warm({"600000": [ex]})
+    assert tape.actions("600000", ex)[0]["dividend_per_share"] == .07
+    assert tape.actions("600000", ex)[0]["pay_date"] == ex
+    assert tape.actions("600000", "2026-09-29") == []
+    assert tape.actions("600000", "2026-10-01") is None

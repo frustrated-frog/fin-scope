@@ -1,5 +1,6 @@
 """Bounded public ex-right-date verification; adjustment is not total return."""
 from datetime import date
+from decimal import Decimal, InvalidOperation
 import json
 import math
 import re
@@ -38,5 +39,31 @@ class BaostockActionProvider:
             if not start <= day <= end or any(not math.isfinite(float(v)) or float(v) <= 0 for v in row[2:]):
                 raise ValueError('公司行为日期或复权因子无效')
             dates.add(str(day))
-        return {'instrumentCode': code, 'fromDate': str(start), 'throughDate': str(end),
-                'exDates': sorted(dates), 'source': 'BAOSTOCK_ADJUST_FACTOR', 'status': 'COVERED'}
+        result = {'instrumentCode': code, 'fromDate': str(start), 'throughDate': str(end),
+                  'exDates': sorted(dates), 'source': 'BAOSTOCK_ADJUST_FACTOR', 'status': 'COVERED'}
+        details = [item for row in payload.get("dividends", []) if (item := cash_distribution(row, code, dates))]
+        if details:
+            result["dividends"] = details
+        return result
+
+
+def cash_distribution(row, code, dates):
+    """Only unambiguous, implemented, gross cash distributions. Never derive cash from a factor."""
+    if not isinstance(row, dict) or row.get("code") != code[-2:].lower() + "." + code[:6]:
+        return None
+    try:
+        ex = row["dividOperateDate"]
+        if ex not in dates or not (date.fromisoformat(row["dividRegistDate"]) < date.fromisoformat(ex)
+                                   <= date.fromisoformat(row["dividPayDate"])):
+            return None
+        text = row["dividCashStock"].strip()
+        amount = re.fullmatch(r"10派([0-9]+(?:[.][0-9]+)?)元(?:[（(][^送转配]*[）)])?", text)
+        cash = Decimal(row["dividCashPsBeforeTax"])
+        if not amount or not cash.is_finite() or cash <= 0 or cash != Decimal(amount[1]) / 10:
+            return None
+        if any(Decimal(row[k] or "0") != 0 for k in ("dividStocksPs", "dividReserveToStockPs")):
+            return None
+        return dict(ex_date=ex, pay_date=row["dividPayDate"], dividend_per_share=float(cash), per_share_bonus=0.,
+                    currency="CNY", source="BAOSTOCK_DIVIDEND_BEFORE_TAX")
+    except (ValueError, KeyError, AttributeError, TypeError, InvalidOperation):
+        return None

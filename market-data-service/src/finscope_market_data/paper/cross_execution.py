@@ -34,7 +34,7 @@ class ArchivedTape:
         return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15))
 
     def load(self, code, *, include_prices=True):
-        prices, rights = {}, []
+        prices, rights, distributions = {}, [], []
         symbol = code + (".SH" if code.startswith("6") else ".SZ")
         if self.archive.is_file():
             with self.read(self.archive) as db:
@@ -54,6 +54,10 @@ class ArchivedTape:
                         row = json.loads(payload)
                         if row.get("status") == "COVERED":
                             rights.append((row["fromDate"], row["throughDate"], None, set(row["exDates"])))
+                            for item in row.get("dividends", []):
+                                ex = item["ex_date"]
+                                if ex in row["exDates"] and row["fromDate"] <= ex <= row["throughDate"]:
+                                    distributions.append(item)
         if self.snapshots.is_file():
             with self.read(self.snapshots) as db:
                 for scope, payload in db.execute("""SELECT request_scope,payload_json FROM market_data_scoped_snapshot
@@ -72,6 +76,9 @@ class ArchivedTape:
                     row = prices.setdefault(date_key, {})
                     for key, value in bar.items():
                         row.setdefault(key, value)
+        # Keep detailed primary snapshots first. A fallback covers only its own verified ex-date.
+        for day in {d["ex_date"] for d in distributions}:
+            rights.append((day, day, [d for d in distributions if d["ex_date"] == day], set()))
         return prices, rights
 
     def warm(self, required, fill=False):
