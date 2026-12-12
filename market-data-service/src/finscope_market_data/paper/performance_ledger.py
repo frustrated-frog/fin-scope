@@ -62,15 +62,20 @@ def forward_inputs(db, version, closes, days, book):
         values, _, rights = account_risk.valuation(db, point, book)
         if values is not None:
             evidence[day] = (values, point["cash"], rights or 0., point.get("stale", []))
+    return evidence, forward_fills(db, version, closes[days[0]]["at"], closes[days[-1]]["at"])
+
+
+def forward_fills(db, version, after, through):
+    """Only trades after the opening valuation and through the closing valuation."""
     fills = []
     rows = db.execute("""SELECT p.at,json_extract(p.point,'$.events') FROM paper_point p
                         WHERE p.id=? AND p.at>? AND p.at<=? ORDER BY p.at""",
-                      (version, closes[days[0]]["at"], closes[days[-1]]["at"]))
+                      (version, after, through))
     for at, events in rows:
         if events is None:
-            return evidence, None
+            return None
         fills.extend(dict(e, at=at) for e in json.loads(events) if e["action"] == "成交")
-    return evidence, fills
+    return fills
 
 
 def closing_point(point, mark):

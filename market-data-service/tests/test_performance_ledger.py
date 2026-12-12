@@ -91,3 +91,57 @@ def test_missing_mark_fees_or_close_is_explicit(books):
     with pytest.raises(HTTPException):
         ledger.analyze(lab, 999, "FORWARD")
     assert ledger.analyze(lab, 1, "FORWARD", end=date(2026, 11, 23))["state"] == "INSUFFICIENT_CLOSES"
+
+
+def test_account_ranking_limits_fees_to_selected_closes_and_excludes_dividends(books, monkeypatch):
+    from finscope_market_data.paper import opportunity_terminal as terminal
+    lab, _ = books
+    curve = [dict(day=f"2026-11-{d}", net=n, weight=0.2, fees=f) for d, n, f in
+             [(23, 0, 5), (24, -.003, 10), (25, -.004, 13)]]
+    account = dict(id="A03/fixed", title="对照", capital=1000, lifecycle="RUNNING", release="v1", curve=curve)
+    monkeypatch.setattr(terminal, "snapshot", lambda root: dict(accounts=[account]))
+    r = terminal.leaderboard(lab, "2026-11-23", "2026-11-24")
+    assert r["benchmark"] == pytest.approx(-.2)
+    paper, alpha = r["rows"]
+    assert paper["equity"] == [1000, 1009] and paper["days"] == 2
+    assert paper["weight"] == pytest.approx(110 / 1009)
+    assert paper["since"] == pytest.approx(.009)
+    assert paper["feeRate"] == .002 and paper["beforeFees"] == .011
+    assert alpha["fees"] == 5 and alpha["beforeFees"] == pytest.approx(.002)
+    assert alpha["excess"] == pytest.approx(.197)
+    r = terminal.leaderboard(lab, "2026-11-24", "2026-11-25")
+    assert [a["fees"] for a in r["rows"]] == [3, 3]
+    assert r["rows"][0]["feeRate"] == pytest.approx(3 / 1009)
+
+
+def test_account_ranking_handles_missing_marks_fees_and_zero_equity(books, monkeypatch):
+    from finscope_market_data.paper import opportunity_terminal as terminal
+    lab, bars = books
+    monkeypatch.setattr(terminal, "snapshot", lambda root: dict(accounts=[]))
+    with lab.db() as db:
+        db.execute("UPDATE paper_point SET point=json_remove(point,'$.events') WHERE at LIKE '2026-11-24T11:%'")
+    row = terminal.leaderboard(lab)["rows"][0]
+    assert row["feeRate"] is None and row["beforeFees"] is None and row["net"] == pytest.approx(.016)
+    bars.clear()
+    row = terminal.leaderboard(lab)["rows"][0]
+    assert row["excess"] is None and row["reason"] == "区间基准不完整"
+    with lab.db() as db:
+        db.execute("UPDATE paper_point SET point=json_set(point,'$.equity',0) WHERE at LIKE '2026-11-23%'")
+    assert terminal.leaderboard(lab)["rows"][0]["reason"] == "期初收盘权益须为正数"
+
+
+def test_ranking_default_is_five_returns_and_detects_market_gaps(books, monkeypatch):
+    from finscope_market_data.paper import opportunity_terminal as terminal
+    lab, bars = books
+    monkeypatch.setattr(terminal, "snapshot", lambda root: dict(accounts=[]))
+    with lab.db() as db:
+        for day in (18, 19, 20, 26):
+            p = tick(day, 1000, 1000, 0)
+            db.execute("INSERT INTO paper_point VALUES(1,?,?)", (p["at"], json.dumps(p)))
+            bars.append(SimpleNamespace(trade_date=p["at"][:10], close=100, is_complete=True, volume=10))
+    r = terminal.leaderboard(lab)
+    assert r["start"] == "2026-11-19" and r["end"] == "2026-11-26" and len(r["days"]) == 6
+    assert r["rows"][0]["fees"] == 5
+    with lab.db() as db:
+        db.execute("DELETE FROM paper_point WHERE at LIKE '2026-11-23%'")
+    assert terminal.leaderboard(lab)["rows"][0]["reason"] == "共同区间有交易日缺口"

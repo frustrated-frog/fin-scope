@@ -8,7 +8,8 @@ from .alpha_daily import get, ZONE
 from .alpha_registry import snapshot
 from .opportunity_accounts import control_state, change, start_release, successor
 from .opportunity_study import FILE
-from .performance_ledger import analyze, benchmark_levels, ledger_closes
+from .engine import money
+from .performance_ledger import benchmark_levels, forward_fills, ledger_closes
 from . import managed_portfolio
 from ..forecast.trading_calendar import consecutive_observed_sessions
 
@@ -84,6 +85,7 @@ def research_accounts(root, accounts):
                 fills=book["fills"],
                 management="固定规则" if family == "A06" else "AI 管理",
                 cash=book["cash"],
+                receivable=book.get("dividendReceivable", 0),
                 equity=book["cash"]
                 + book.get("dividendReceivable", 0)
                 + sum(h["shares"] * h["mark"] for h in holding),
@@ -276,56 +278,22 @@ def leaderboard(lab, start=None, end=None):
         entries.append(
             (a["id"], a["title"], a["lifecycle"], a["capital"], pts, a["release"])
         )
-    for a in lab.catalog():
-        if not a["started"]:
-            continue
-        pts = {}
-        with lab.db() as db:
-            closes = ledger_closes(
-                [
-                    json.loads(s)
-                    for (s,) in db.execute(
-                        "SELECT point FROM paper_point WHERE id=? AND substr(at,12,5)='15:00' ORDER BY at",
-                        (a["id"],),
-                    )
-                ]
-            )
-        for d, p in closes.items():
-            eq = p["equity"]
-            pts[d] = dict(
-                eq=eq,
-                weight=1 - p["cash"] / eq if eq and p.get("cash") is not None else None,
-                fees=None,
-                invalid=bool(p.get("stale")),
-            )
-        if len(closes) >= 2:
-            ledger = analyze(
-                lab,
-                a["id"],
-                "FORWARD",
-                date.fromisoformat(min(closes)),
-                date.fromisoformat(max(closes)),
-            )
-            fee = 0
-            for r in ledger.get("rows", []):
-                if r["fees"] is None:
-                    fee = None
-                elif fee is not None:
-                    fee += r["fees"]
-                if r["start"] == ledger["start"]:
-                    pts[r["start"]]["fees"] = 0
-                pts[r["end"]]["fees"] = fee
-        entries.append(
-            (
-                "paper/" + str(a["id"]),
-                a["spec"]["rule"]["name"],
-                a["lifecycle"],
-                a["spec"]["capital"],
-                pts,
-                "#" + str(a["id"]),
-            )
-        )
     with lab.db() as db:
+        db.execute("BEGIN")
+        for version, title, cap, state in db.execute("""
+            SELECT a.id,json_extract(v.spec,'$.rule.name'),json_extract(v.spec,'$.capital'),a.lifecycle
+            FROM paper_account a JOIN paper_version v USING(id)"""):
+            records = db.execute("""
+                SELECT point FROM paper_point WHERE id=? AND substr(at,12,5)='15:00' ORDER BY at""",
+                (version,))
+            closes = ledger_closes(json.loads(s) for (s,) in records)
+            pts = {}
+            for d, p in closes.items():
+                eq = p["equity"]
+                cash = p.get("cash")
+                weight = (eq - cash - p.get("receivable", 0)) / eq if eq and cash is not None else None
+                pts[d] = dict(at=p["at"], eq=eq, weight=weight, invalid=bool(p.get("stale") or p.get("unverifiedActions")))
+            entries.append((f"paper/{version}", title, state, cap, pts, f"#{version}"))
         for id_, definition, state in db.execute(
             "SELECT p.id,p.definition,a.lifecycle FROM portfolio_policy p JOIN portfolio_account a USING(id)"
         ):
@@ -351,75 +319,67 @@ def leaderboard(lab, start=None, end=None):
                     "组合 #" + str(id_),
                 )
             )
-    dates = sorted({d for _, _, _, _, pts, _ in entries for d in pts})
-    end = end or (dates[-1] if dates else None)
-    days = [d for d in dates if d <= end] if end else []
-    start = start or (days[max(0, len(days) - 5)] if days else None)
-    days = [d for d in days if d >= start]
+        dates = sorted({d for _, _, _, _, pts, _ in entries for d in pts})
+        end = end or (dates[-1] if dates else None)
+        through = [d for d in dates if d <= end]
+        # Five close-to-close returns require six valuations.
+        start = start or (through[-6:][0] if through else None)
+        days = [d for d in through if d >= start]
+        fees = {}
+        for key, _, _, _, pts, _ in entries:
+            if len(days) < 2 or start not in pts or end not in pts:
+                continue
+            if key.startswith("paper/"):
+                fills = forward_fills(db, int(key.split("/")[1]), pts[start]["at"], pts[end]["at"])
+                if fills is not None and all(e.get("fee") is not None for e in fills):
+                    fees[key] = money(sum(e["fee"] for e in fills))
+            elif pts[end]["fees"] is not None and pts[start]["fees"] is not None:
+                fees[key] = money(pts[end]["fees"] - pts[start]["fees"])
     levels = benchmark_levels(lab.index_store, days, 10000) if len(days) >= 2 else {}
+    benchmark = levels[end] / levels[start] - 1 if start in levels and end in levels else None
+    gap = any(not consecutive_observed_sessions(date.fromisoformat(a), date.fromisoformat(b))
+              for a, b in zip(days, days[1:]))
     rows = []
-    for id_, title, state, cap, pts, release in entries:
-        r = dict(
-            id=id_,
-            title=title,
-            state=state,
-            release=release,
-            days=len(pts),
-            start=min(pts, default=None),
-            last=max(pts, default=None),
-            since=(
-                pts[max(pts)]["eq"] / cap - 1
-                if pts and not pts[max(pts)]["invalid"]
-                else None
-            ),
-        )
-        reasons = []
-        if (
-            len(days) < 2
-            or any(d not in pts for d in days)
-            or start not in pts
-            or end not in pts
-        ):
-            reasons.append("缺少共同区间的完整收盘估值")
+    for key, title, state, cap, pts, release in entries:
+        available = sorted(d for d in pts if d <= end)
+        last = available[-1] if available else None
+        r = dict(id=key, title=title, state=state, release=release, days=len(available),
+                 start=next(iter(available), None), last=last,
+                 since=pts[last]["eq"] / cap - 1 if last and cap and not pts[last]["invalid"] else None)
+        reason = ""
+        if len(days) < 2 or start not in pts or end not in pts or any(d not in pts for d in days):
+            reason = "缺少共同区间的完整收盘估值"
+        elif gap:
+            reason = "共同区间有交易日缺口"
         elif any(pts[d]["invalid"] for d in days):
-            reasons.append("行情或公司行为待核对")
-        if start not in levels or end not in levels:
-            reasons.append("区间基准不完整")
-        if any(
-            not consecutive_observed_sessions(
-                date.fromisoformat(a), date.fromisoformat(b)
-            )
-            for a, b in zip(days, days[1:])
-        ):
-            reasons.append("共同区间有交易日缺口")
-        if not reasons:
-            net = pts[end]["eq"] / pts[start]["eq"] - 1
-            peak = pts[start]["eq"]
+            reason = "行情或公司行为待核对"
+        elif pts[start]["eq"] <= 0:
+            reason = "期初收盘权益须为正数"
+        else:
+            opening = pts[start]["eq"]
+            net = pts[end]["eq"] / opening - 1
+            peak = opening
             dd = 0
             for d in days:
                 peak = max(peak, pts[d]["eq"])
                 dd = max(dd, 1 - pts[d]["eq"] / peak)
             weights = [pts[d]["weight"] for d in days[1:]]
-            fee = (
-                pts[end]["fees"] - pts[start]["fees"]
-                if pts[end]["fees"] is not None and pts[start]["fees"] is not None
-                else None
-            )
+            fee = fees.get(key)
+            rate = fee / opening if fee is not None else None
             r.update(
                 net=net,
-                excess=net - (levels[end] / levels[start] - 1),
-                dd=dd,
-                fees=fee,
+                excess=net - benchmark if benchmark is not None else None,
+                dd=dd, fees=fee, feeRate=rate,
+                beforeFees=(pts[end]["eq"] - opening + fee) / opening if fee is not None else None,
                 weight=fmean(weights) if all(w is not None for w in weights) else None,
+                equity=[pts[d]["eq"] for d in days],
             )
-        rows.append(dict(**r, reason="，".join(reasons)))
+            if benchmark is None:
+                reason = "区间基准不完整"
+        rows.append(dict(**r, reason=reason))
     return dict(
-        start=start,
-        end=end,
-        dates=dates,
-        rows=sorted(
-            rows, key=lambda r: (bool(r["reason"]), -r.get("excess", 0), r["id"])
-        ),
+        start=start, end=end, dates=dates, days=days, benchmark=benchmark,
+        rows=sorted(rows, key=lambda r: (bool(r["reason"]), -(r.get("excess") or 0), r["id"])),
     )
 
 
