@@ -45,7 +45,7 @@ def observations(candidates, results, cutoff):
                     *[number(forecasts.get(t, {}).get(f)) for t in TARGETS for f in FAMILIES]]
         rows[code] = {'code': code, 'reportId': result['reportId'], 'costBps': result.get('costBps'),
                       'lane': item.get('selectionLane'), 'features': features, 'up': probability, 'forecasts': forecasts, 'cutoff': cutoff,
-                      'priorOnly': direction.get('selectedModel') == 'PRIOR',
+                      'priorOnly': direction.get('selectedModel') == 'PRIOR' or direction.get('assessmentStatus') == 'BASELINE_ONLY',
                       'experts': result['directionExperts'] if 'directionExperts' in result else experts(direction),
                       'downside': number(joint.get('downsideProbability'))}
     changes = [r['features'][3] for r in rows.values() if r['features'][3] is not None]

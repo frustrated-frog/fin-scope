@@ -9,7 +9,7 @@ import lightgbm as lgb
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 
-from finscope_market_data.overnight import continuation_evidence, environment, scan_path, staged_forecast
+from finscope_market_data.overnight import continuation_evidence, environment, return_distribution, scan_path, staged_forecast
 from finscope_market_data.overnight.engine import TARGETS
 from finscope_market_data.overnight.joint_learning import TREE_PARAMETERS, LOSS_THRESHOLD
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, observations, read_panel
@@ -144,6 +144,13 @@ def study(panel, decision, live, cost):
         for target in TARGETS:
             training[target] = training_groups(panel, decision, target, cost)
             result['targets'][target] = rank_target(training[target], target, live)
+    try:
+        returns = training if decision.strftime('%H:%M') != '15:00' else {
+            target: training_groups(panel, decision, target, cost) for target in TARGETS}
+        result['distribution'] = return_distribution.predict(returns, decision, live, cost, MIN_DAYS, audit)
+    except Exception as error:
+        logger.exception('Net distribution unavailable at %s', decision)
+        result['distributionError'] = type(error).__name__
     try:
         result['staged'] = staged_forecast.predict(training, decision, live, MIN_DAYS, MIN_PEERS)
     except Exception as error:

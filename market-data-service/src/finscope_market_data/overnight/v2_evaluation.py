@@ -2,14 +2,19 @@
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 import json
+import logging
 from statistics import fmean
 
 from finscope_market_data.overnight import (
-    continuation, continuation_evidence, environment, environment_review, scan_path, staged_forecast,
+    continuation, continuation_evidence, distribution_review, environment, environment_review, return_distribution,
+    scan_path, staged_forecast,
 )
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, HISTORY_DAYS, read_panel
 from finscope_market_data.overnight.v2_execution import simulate
 from finscope_market_data.overnight.v2_ranking import VERSION, study
+
+
+logger = logging.getLogger(__name__)
 
 
 def pair(rows, ranking, target, k):
@@ -119,6 +124,8 @@ def frozen(db, through):
         if (key[1] != scan_path.CUTOFF or job.get('mode') != 'TAIL_ENTRY'
                 or not timely_stage(value, key, job['finishedAt'])):
             value.pop('scanPath', None)
+        if not timely_stage(value, key, job['finishedAt']):
+            value.pop('distribution', None)
         staged = value.get('staged') or {}
         if staged.get('version') != staged_forecast.VERSION or not timely_stage(value, key, job['finishedAt']):
             value.pop('staged', None)
@@ -131,6 +138,8 @@ def frozen(db, through):
             value.pop('environment', None)
         if job['mode'] == 'AFTER_CLOSE_HOLDING':
             combined = studies.setdefault(key, {'direction': {'rows': []}, 'targets': {}})
+            if 'distribution' in value:
+                combined.setdefault('holdingDistributions', []).append(value['distribution'])
             combined['direction']['rows'].extend(value.get('direction', {}).get('rows', []))
             if 'environment' in value:
                 group = combined.setdefault('environment', {**context, 'rows': []})
@@ -318,6 +327,15 @@ def evaluate(db, through, *, replay=False):
             audits[cutoff] = {k: v for k, v in extra.items() if k not in ('direction', 'ranking')}
             audits[cutoff].update(start=first, end=day)
         entry = {'day': day, 'cutoff': cutoff, 'study': result, 'pairs': []}
+        if replay and result.get('distributionError'):
+            raise ValueError(f"Distribution replay failed at {decision}: {result['distributionError']}")
+        try:
+            distribution_review.attach(entry, rows)
+        except Exception as error:
+            if replay:
+                raise
+            logger.exception('Invalid frozen distribution at %s', decision)
+            entry['distributionError'] = type(error).__name__
         staged = result.get('staged') or {}
         for method, model in [('direction', result), ('stagedDirection', staged),
                               ('continuationDirection', extra)]:
@@ -375,7 +393,17 @@ def evaluate(db, through, *, replay=False):
                'stagedVersion': staged_forecast.VERSION, 'continuationVersion': continuation.VERSION,
                'continuationDirections': continuation_directions, 'continuationAudits': audits,
                'accounts': [{k: v for k, v in b.items() if k not in ('events', 'flags', 'curve')} for b in books]}
-    return {'summary': summary, 'windows': daily, 'accounts': books}
+    report = {'summary': summary, 'windows': daily, 'accounts': books}
+    if any('distributionError' in w or w['study'].get('distributionError') for w in daily):
+        summary['distributionError'] = 'INCOMPLETE'
+    try:
+        summary['distribution'], report['distributionAccounts'] = distribution_review.summarize(db, daily, through)
+    except Exception as error:
+        if replay:
+            raise
+        logger.exception('Could not summarize overnight return distributions')
+        summary['distributionError'] = type(error).__name__
+    return report
 
 
 def dashboard(store, now):
@@ -387,6 +415,8 @@ def dashboard(store, now):
         replay = json.loads(path.read_bytes())
         if (replay.get('version') == VERSION and replay.get('origin') == 'REPLAY'
                 and replay.get('stagedVersion', staged_forecast.VERSION) == staged_forecast.VERSION):
+            if (replay.get('distribution') or {}).get('version') != return_distribution.VERSION:
+                replay.pop('distribution', None)
             if replay.get('environmentVersion') != environment.VERSION:
                 replay.pop('environmentVersion', None)
                 replay.pop('environments', None)
