@@ -1,0 +1,31 @@
+.overnight-workbench .on-pool-audit { font-variant-numeric: tabular-nums; }
+.on-pool-audit .on-quality { grid-template-columns: 1fr 1.1fr 1fr 1.15fr; }
+.on-pool-audit .on-pool-balance { width: 40%; text-align: center; }
+.on-pool-spectrum {
+  display: grid; align-items: center; grid-template-columns: 54px 1fr 1fr 54px;
+  margin: auto; max-width: 420px;
+}
+.on-pool-spectrum span { text-align: center; }
+.on-pool-spectrum i { height: 8px; background: var(--on-inset); }
+.on-pool-spectrum i + i { border-left: 1px solid var(--muted); }
+.on-pool-spectrum b { display: block; height: 100%; background: var(--st-up); }
+.on-pool-spectrum i:first-of-type b { margin-left: auto; background: var(--st-down); }
+.on-pool-dates {
+  display: flex; gap: 2px; overflow-x: auto; padding: 3px;
+  background: var(--on-inset); border-radius: 5px;
+}
+.on-pool-audit .on-pool-dates button {
+  display: flex; align-items: center; justify-content: end; flex-direction: column; gap: 3px;
+  flex: 1 0 42px; height: 79px; cursor: pointer; padding: 5px 1px;
+  border: 1px solid transparent; color: var(--muted); background: transparent; font: 11px var(--on-num);
+}
+.on-pool-dates button i { background: var(--on-focus); opacity: .55; width: 48%; }
+.on-pool-dates button span:first-child { color: var(--ink); font-size: 12px; }
+.on-pool-dates button[aria-pressed=true] {
+  color: var(--on-focus); background: var(--on-active); border-color: var(--overnight-blue);
+}
+.on-pool-dates button[aria-pressed=true] i { opacity: 1; }
+.on-pool-dates button:focus-visible { outline-offset: -2px; }
+.on-pool-audit .on-blend-stats { padding-bottom: 10px; }
+.on-pool-audit tr th small { display: inline; margin-left: 6px; font-family: var(--on-num); }
+.on-pool-audit .overnight-window-filter .on-pool-peak { margin-left: auto; color: var(--on-focus); }

@@ -1,0 +1,168 @@
+import { useState } from 'react';
+import { percent } from './OvernightHorizons';
+import type { PoolAudit, PoolGroup } from './overnightPoolTypes';
+import './OvernightPoolAudit.css';
+
+const reasons: Record<string, string> = {
+  ACQUISITION_LIMIT: '名额已满', LOW_LIQUIDITY: '成交额不足', CHANGE_OUTSIDE_RULE: '涨幅超出范围',
+  LOW_VOLUME_RATIO: '量比偏低', MISSING_VOLUME_RATIO: '缺量比', WEAK_OR_ONE_PRICE: '价格偏弱或一字价',
+  MULTIPLE: '多项条件', UNKNOWN: '原因未记录',
+};
+const missing: Record<string, string> = {
+  NO_SCAN: '无扫描', INCOMPLETE: '扫描未完成', INVALID: '档案无法核对', PENDING: '待次日收盘',
+  NO_TRADE: '缺价或无成交', REFERENCE_CHANGED: '前收不符', NO_CALENDAR: '交易日历未覆盖',
+  NO_PACKAGE: '日线包缺失', INVALID_PACKAGE: '日线包异常',
+};
+const rate = (value: number) => `${(value * 100).toFixed(1)}%`;
+const ratio = (a: number, b: number) => b ? rate(a / b) : '无样本';
+const issues = (counts: Record<string, number>) => Object.entries(counts).map(([k, n]) => `${missing[k] ?? k} ${n}`).join(' · ') || '无';
+const tabs = ['同条件对照', '落选原因', '同名额实验'] as const;
+
+function Matched({ group, threshold }: { group: PoolGroup; threshold: string }) {
+  const { days, inside, outside } = group.matched;
+  if (!inside || !outside) {
+    return <p>等待入选与未入选强势股在同一天都有可核验结果。</p>;
+  }
+  return <>
+    <table aria-label="同条件涨跌对照"><thead><tr><th>强势条件 · {days} 个共同日</th><th>次日上涨比例</th>
+      <th className="on-pool-balance">跌幅 ≥ {threshold}　　　涨幅 ≥ {threshold}</th><th>平均涨跌幅</th></tr></thead>
+      <tbody>{([['已入选', inside], ['未入选', outside]] as const).map(([name, m]) =>
+        <tr key={name}><th>{name}</th><td>{rate(m.upRate)}</td>
+          <td><div className="on-pool-spectrum">
+            <span data-change="-1">{rate(m.weakRate)}</span>
+            <i aria-hidden="true"><b style={{ width: rate(m.weakRate) }} /></i>
+            <i aria-hidden="true"><b style={{ width: rate(m.strongRate) }} /></i>
+            <span data-change="1">{rate(m.strongRate)}</span>
+          </div></td><td data-change={Math.sign(m.mean)}>{percent(m.mean)}</td></tr>)}</tbody></table>
+    <p>仅比较同日通过强势条件的两组，按交易日等权。腾讯缺量比时按价格强度判断。缺价记录不计入涨跌比例。</p>
+  </>;
+}
+
+function Rejections({ group, threshold }: { group: PoolGroup; threshold: string }) {
+  return <>
+    <table aria-label="落选原因分布"><thead><tr><th>原扫描记录</th><th>核验 / 落选</th><th>上涨比例</th>
+      <th>涨幅 ≥ {threshold} / 条</th><th>跌幅 ≥ {threshold} / 条</th><th>平均涨跌幅</th></tr></thead>
+      <tbody>{[...group.reasons].sort((a, b) => b.count - a.count).map(r =>
+        <tr key={r.name}><th>{reasons[r.name] ?? r.name}</th><td>{r.settled} / {r.count}</td><td>{ratio(r.up, r.settled)}</td>
+          <td>{r.settled ? r.strong : '待核验'}</td><td>{r.settled ? r.weak : '待核验'}</td>
+          <td data-change={Math.sign(r.mean ?? 0)}>{r.mean == null ? '待核验' : percent(r.mean)}</td></tr>)}</tbody></table>
+    <p>按记录等权，每条只归入一组。多条拒绝原因合并为多项条件。仅缺量比时，腾讯来源仍可能符合价格强度要求。</p>
+  </>;
+}
+
+function Comparison({ group, threshold }: { group: PoolGroup; threshold: string }) {
+  const c = group.comparison;
+  if (!c.base || !c.alternate) {
+    return <p>等待两份名单中的所有股票完成同日核验，缺价不补位。</p>;
+  }
+  return <>
+    <table aria-label="同名额实验结果"><thead><tr><th>完整核验 {c.days} / {c.windows} 日</th><th>上涨比例</th>
+      <th>涨幅 ≥ {threshold} / 条</th><th>跌幅 ≥ {threshold} / 条</th><th>日均涨跌幅</th></tr></thead>
+      <tbody>{([['原名单', c.base], ['成交额优先', c.alternate]] as const).map(([name, m]) =>
+        <tr key={name}><th>{name}</th><td>{rate(m.upRate)}</td><td>{m.strong}</td><td>{m.weak}</td>
+          <td data-change={Math.sign(m.mean)}>{percent(m.mean)}</td></tr>)}</tbody></table>
+    <div className="on-blend-stats">
+      <span>名单变化 <b>{c.changed} 日</b></span><span>实验领先 <b>{c.better} / {c.days} 日</b></span>
+      <span>去掉改善最大的一天后 <b>{c.withoutBest == null ? '样本不足' :
+        `${c.withoutBest > 0 ? '+' : ''}${(100 * c.withoutBest).toFixed(3)} 个百分点`}</b></span>
+    </div>
+    <p>保留原强势股，把分散观察名额优先分给成交额靠前的合格股票。两份名单均完整时按日等权，缺价整日排除。</p>
+  </>;
+}
+
+function MissedDays({ group, threshold }: { group: PoolGroup; threshold: string }) {
+  const [date, setDate] = useState('');
+  const [onlyQualified, setOnlyQualified] = useState(true);
+  const day = group.days.find(d => d.day === date) ?? group.days[0];
+  const scope = onlyQualified ? 'qualified' : 'outside';
+  const rows = onlyQualified ? day.qualifiedExamples : day.examples;
+  const peak = group.days.reduce((a, b) => b[scope].strong > a[scope].strong ? b : a);
+  const maximum = Math.max(1, peak[scope].strong);
+  return <>
+    <div className="overnight-window-filter" role="group" aria-label="落选明细范围">
+      <b>每日落选后涨幅 ≥ {threshold} · 条</b>
+      <button type="button" aria-pressed={onlyQualified} onClick={() => setOnlyQualified(true)}>符合强势条件</button>
+      <button type="button" aria-pressed={!onlyQualified} onClick={() => setOnlyQualified(false)}>全部未入选</button>
+      <span>点选日期查看次日涨幅前 10 只</span>
+      {peak[scope].strong > 0 && <span className="on-pool-peak">峰值日 {peak.day.slice(5)} · 占本组 {ratio(peak[scope].strong, group[scope].strong)}</span>}
+    </div>
+    <div className="on-pool-dates" role="group" aria-label="选择扫描日">
+      {group.days.map(d => {
+        const { settled, strong, count } = d[scope];
+        const label = settled ? `${strong} 条` : count ? '未核验' : '无样本';
+        return <button type="button" key={d.day} aria-pressed={d.day === day.day}
+          aria-label={`${d.day} · ${label}`} title={`${d.day} · 核验 ${settled} / ${count} 条`}
+          onClick={() => setDate(d.day)}>
+          <span>{settled ? strong : '—'}</span>
+          <i style={{ height: strong ? Math.max(2, 34 * strong / maximum) : 0 }} />
+          <span>{d.day.slice(5).replace('-', '/')}</span>
+        </button>;
+      })}
+    </div>
+    <div className="on-blend-stats">
+      <span>扫描 <b>{day.day} {day.snapshotAt.slice(11, 19)}</b> · {day.source === 'TENCENT_LIVE' ? '腾讯' : '东方财富'}</span>
+      <span>次日 <b>{day.target ?? '日历未覆盖'}</b></span><span>本组核验 <b>{day[scope].settled} / {day[scope].count} 条</b></span>
+      {!!Object.keys(day.missing).length && <span>当日全池缺口 · {issues(day.missing)}</span>}
+    </div>
+    {rows.length ? <table aria-label="落选股票次日涨幅"><thead><tr><th>股票 / 代码</th><th>原扫描原因</th>
+      <th>扫描时涨幅</th><th>当日收盘 / 元</th><th>次日收盘 / 元</th><th>次日涨幅</th><th>实验入选</th></tr></thead>
+      <tbody>{rows.map(r => <tr key={r.code}>
+        <th>{r.name} <small>{r.code}</small></th>
+        <td>{r.reasons.map(x => reasons[x] ?? x).join('、') || '未记录'}</td>
+        <td data-change={Math.sign(r.changePct)}>{percent(r.changePct / 100)}</td>
+        <td>{r.close.toFixed(2)}</td><td>{r.nextClose.toFixed(2)}</td><td data-change="1">{percent(r.return)}</td>
+        <td>{r.alternate ? '入选' : '未入选'}</td>
+      </tr>)}</tbody></table> : <p>{!day[scope].count ? '当日没有符合该条件的落选股票。'
+        : day[scope].settled ? '已核验股票中没有达到涨幅门槛的记录。' : '当日还没有可核验的收盘价。'}</p>}
+  </>;
+}
+
+function PoolReview({ group, threshold }: { group: PoolGroup; threshold: string }) {
+  const [tab, setTab] = useState<typeof tabs[number]>('同条件对照');
+  const { selected, outside, qualified } = group;
+  return <>
+    <div className="on-quality" aria-label="入池覆盖">
+      <div><small>扫描 {group.days.length} 日 · 已核验 / 总数</small><b>{selected.settled + outside.settled} / {selected.count + outside.count}</b></div>
+      <div><small>符合强势条件的落选记录</small><b>{qualified.count} 条</b></div>
+      <div><small>其中次日上涨 / 已核验</small><b>{qualified.settled ? `${qualified.up} / ${qualified.settled} 条` : '暂无核验'}</b></div>
+      <div><small>其中涨幅 ≥ {threshold} / 跌幅 ≥ {threshold}</small>
+        <b>{qualified.settled ? <><span data-change="1">{qualified.strong}</span> <i>/</i> <span data-change="-1">{qualified.weak}</span> 条</> : '暂无核验'}</b></div>
+    </div>
+    <div className="overnight-window-filter" role="group" aria-label="候选池分析">
+      {tabs.map(name => <button type="button" key={name} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}
+      <span>当日收盘 → 下一交易日收盘 · 未扣费，未模拟成交</span>
+    </div>
+    {tab === '同条件对照' && <Matched group={group} threshold={threshold} />}
+    {tab === '落选原因' && <Rejections group={group} threshold={threshold} />}
+    {tab === '同名额实验' && <Comparison group={group} threshold={threshold} />}
+    <details className="on-continuation-audit">
+      <summary>扫描范围与数据缺口 · {issues(group.missing)}</summary>
+      <p>仅覆盖当时成交额与涨幅榜中留下的有效报价。每只股票按扫描日、决策时点分别计数。
+        全部未入选 {outside.count} 条，明确符合宽池条件 {group.eligible.count} 条，宽池资格未知 {group.unknownEligibility} 条。
+        强势条件按原扫描的成交额、涨幅、量比和价格位置记录判断。通达信日包缺价、无成交或次日前收与当日收盘不符均不计入结果。</p>
+      <p>图中“符合强势条件”仅指未进入原名单且通过上述要求的股票。红绿条各以 100% 为满格。实验仅追踪名单，未替换原策略。</p>
+    </details>
+    <MissedDays key={group.origin + group.cutoff + group.size} group={group} threshold={threshold} />
+  </>;
+}
+
+export function OvernightPoolAudit({ data }: { data: PoolAudit }) {
+  const [origin, setOrigin] = useState<PoolGroup['origin']>(() => data.groups.some(g => g.origin === 'FORWARD') ? 'FORWARD' : 'REPLAY');
+  const [slot, setSlot] = useState('14:30');
+  const [size, setSize] = useState<number>();
+  const groups = data.groups.filter(g => g.origin === origin && g.cutoff === slot).sort((a, b) => b.end.localeCompare(a.end));
+  const group = groups.find(g => g.size === size) ?? groups[0];
+  return <section className="overnight-factor-panel overnight-shadow on-pool-audit" aria-label="候选池漏选复盘">
+    <header><b>候选池漏选复盘 · {origin === 'REPLAY' ? '历史回放' : '前向冻结'}</b>
+      <span>{group && `${group.start} — ${group.end} · `}统计截至 {data.through.slice(0, 16).replace('T', ' ')}</span></header>
+    <div className="overnight-window-filter" role="group" aria-label="候选池样本">
+      <button type="button" aria-pressed={origin === 'FORWARD'} onClick={() => setOrigin('FORWARD')}>前向冻结</button>
+      <button type="button" aria-pressed={origin === 'REPLAY'} onClick={() => setOrigin('REPLAY')}>历史回放</button>
+      {['14:30', '14:45'].map(t => <button type="button" key={t} aria-pressed={slot === t} onClick={() => setSlot(t)}>{t}</button>)}
+      {groups.map(g => <button type="button" key={g.size} aria-pressed={group?.size === g.size} onClick={() => setSize(g.size)}>{g.size} 个名额</button>)}
+      <span>全部窗口排除情况 · {issues(data.skipped)}</span>
+    </div>
+    {group ? <PoolReview group={group} threshold={`${data.strongThreshold * 100}%`} />
+      : <p>{origin === 'FORWARD' ? `等待 ${slot} 按时冻结的同名额实验。可切换到历史回放查看过往扫描。` : `${slot} 暂无可核对的历史扫描。`}</p>}
+  </section>;
+}
