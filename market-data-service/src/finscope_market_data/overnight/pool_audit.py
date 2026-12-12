@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import logging
 from statistics import fmean
 
-from finscope_market_data.overnight import pool_outcomes, pool_risk, pool_risk_review
+from finscope_market_data.overnight import pool_attribution, pool_outcomes, pool_risk, pool_risk_review
 from finscope_market_data.overnight.pool_trial import VERSION
 
 logger = logging.getLogger(__name__)
@@ -101,6 +101,7 @@ def group_summary(key, windows):
             'unknownEligibility': sum(r['eligible'] is None for r in outside),
             'reasons': [{'name': name, **counts(bucket)} for name, bucket in sorted(reasons.items())],
             'missing': dict(Counter(r['missing'] for r in rows if 'missing' in r)),
+            'attribution': pool_attribution.summarize(windows, counts),
             'comparison': compare(windows), 'days': [day_summary(w) for w in reversed(windows)]}
 
 
@@ -108,6 +109,7 @@ def evaluate(db, directories, through, *, strict=True):
     scans, skipped = pool_outcomes.scans(db, through)
     prices, sources = pool_outcomes.packages(scans, directories, through)
     windows = [pool_outcomes.measure(w, prices, sources, through) for w in scans]
+    pool_attribution.attach(db, windows, through)
     groups = defaultdict(list)
     for window in windows:
         groups[window['origin'], window['cutoff'], len(window['trial']['base'])].append(window)
