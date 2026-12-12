@@ -78,3 +78,29 @@ it('缺行情不伪造收益，未发布的策略不产生模拟入口，旧研�
   view.rerender(<ManagedComparisons campaigns={[batch]} />);
   expect(view.container).toBeEmptyDOMElement();
 });
+
+it('按研究和阶段切换归因，未共同收盘不显示历史数据代替模拟', () => {
+  const batch = campaign();
+  const other = campaign();
+  other.id = 82;
+  const report = {
+    start: '2026-11-25', end: '2026-12-11', days: 13, net: -100, onlyStrategy: 20, onlyControl: -125, shared: 5,
+    feeEffect: 5, receivable: 0, residual: 0, remaining: 1, other: -120, exposureEffect: 13,
+    stocks: [{ name: '示例甲', code: '600001', days: 4, onlyStrategy: 20, onlyControl: 0, shared: 0, net: 20 }],
+  };
+  batch.studies[0].dailyExecution!.holdout!.contributions = report;
+  batch.studies[0].forwardContributions = { reason: '等待两个账户共同收盘' };
+  other.studies[0].dailyExecution!.holdout!.contributions = { ...report, stocks: [] };
+  render(<ManagedComparisons campaigns={[batch, other]} />);
+  const area = () => within(screen.getByLabelText('持仓收益差归因'));
+  expect(area().getByText('示例甲')).toBeVisible();
+  expect(area().getByText('-100.00')).toBeVisible();
+  expect(area().getByText('+13.00')).toBeVisible();
+  fireEvent.click(area().getByText('配对模拟'));
+  expect(area().getByText('等待两个账户共同收盘')).toBeVisible();
+  expect(area().queryByText('示例甲')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '查看研究 #82 的收益归因' }));
+  expect(area().getByText(/两组均无持仓/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '开发段' }));
+  expect(area().getByText(/尚无可逐日拆分/)).toBeVisible();
+});

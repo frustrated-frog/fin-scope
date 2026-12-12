@@ -1,3 +1,4 @@
+import { ExposureDecision, type Sizing } from './ExposureDecision';
 import { AllocationObservation, type AllocationCohort } from './AllocationObservation';
 import { ContinuousAllocationComparison, type ContinuousComparisonGroup } from './ContinuousAllocationComparison';
 import type { RuleDecision, DecisionTracking } from './AllocationReview';
@@ -70,6 +71,7 @@ interface Position {
   price: number;
 }
 interface Book {
+  crossAllocation?: { sizing?: Sizing };
   crossPlan?: { day: string; asOf?: string; frozen: string; targetExecution?: boolean; consumed?: boolean;
     remaining?: Record<string, string> | null; retryAttempt?: boolean };
   crossTargets?: Record<string, number>;
@@ -205,6 +207,7 @@ function OpeningTargets({ book, names }: { book: Book; names?: Record<string, st
       <span>组合目标 {(total * 100).toFixed(1)}%</span>
       <span>{plan.asOf} 收盘数据 · {plan.frozen.slice(5, 16).replace('T', ' ')} 冻结</span>
     </div>
+    {book.crossAllocation?.sizing && <ExposureDecision data={book.crossAllocation.sizing} />}
     {codes.length > 0 ? <div className="opening-target-scroll"><table>
       <thead><tr><th>股票</th><th>当前持股</th><th>目标仓位</th><th>按当前权益折算 / 元</th><th>计划</th></tr></thead>
       <tbody>{codes.map(code => {

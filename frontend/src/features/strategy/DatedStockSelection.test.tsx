@@ -13,12 +13,19 @@ it('按冻结规则展示行业组合、补数结果和实际配置方式', () =
       factors: [{ field: 'roe', weight: 2 }, { field: 'pb', weight: -1 }] },
     sessions: { '2026-12-09': { universe: 60, candidates: ['A', 'B'], ready: ['A'], supplemented: 1,
       minuteGaps: { PRICE_CONFLICT: 1 }, weights: { A: .2 },
-      allocations: [{ method: 'RISK_PARITY', horizon: 5, intervals: 12 }, null] } },
+      allocations: [{ method: 'RISK_PARITY', horizon: 5, intervals: 12, sizing: {
+        asOf: '2026-12-09', base: .8, target: .2, binding: 'TARGET', indexReturn20: -.012,
+        heldVolatility: 0, targetVolatility: .6, annualVolatility: .15, netEdge: null,
+      } }, null] } },
   };
   const view = render(<DatedStockSelection selection={selection} />);
   expect(screen.getByText(/行业内百分位/)).toHaveTextContent('ROE × 2、市净率 × -1');
   expect(screen.getByText(/其中补齐/)).toHaveTextContent('价格冲突 1 只');
   expect(screen.getByText(/风险平价/)).toHaveTextContent('12 个不重叠区间');
+  expect(screen.getByLabelText('动态仓位决策')).toHaveTextContent('80.0% → 20.0%');
+  expect(screen.getByLabelText('动态仓位决策')).toHaveTextContent('拟持组合波动偏高');
+  expect(screen.getByLabelText('动态仓位决策')).toHaveTextContent('-1.20%');
+  expect(screen.queryByText(/预计扣费收益/)).toBeNull();
   expect(screen.getByText('20.0%')).toBeInTheDocument();
   view.rerender(<DatedStockSelection selection={{ ...selection, mode: 'MARKET_DAILY',
     rule: { filters: [], count: 2, descending: false, rankBy: 'cap' } }} />);

@@ -149,8 +149,8 @@
   border-color: var(--st-accent);
 }
 .alpha-lab .al-managed th[scope='row'] {
-  min-width: 228px;
-  max-width: 340px;
+  min-width: 279px;
+  max-width: 366px;
   white-space: normal;
 }
 .alpha-lab .al-managed thead th {
@@ -238,4 +238,102 @@
 }
 .am-feedback small {
   display: block;
+}
+
+.alpha-lab .al-studies :is(td, th) {
+  padding: 5px 7px;
+}
+.alpha-lab .al-studies th > a {
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.alpha-lab .al-managed .al-inspect {
+  float: right;
+  margin-top: 2px;
+  padding: 1px 6px;
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--st-ink-soft);
+}
+.al-managed .al-inspect[aria-pressed='true'],
+.al-contribution-title button[aria-pressed='true'] {
+  color: var(--st-cyan);
+  background: var(--st-accent-soft);
+  border-color: var(--st-accent);
+}
+.al-contribution {
+  border-top: 1px solid var(--st-line-strong);
+  font-size: 12px;
+}
+.al-contribution-title {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 7px 12px;
+  background: var(--st-panel-2);
+  border-bottom: 1px solid var(--st-line);
+}
+.al-contribution-title strong {
+  font-size: 13px;
+}
+.al-contribution-title > :last-child {
+  margin-left: auto;
+}
+.al-contribution-grid {
+  display: grid;
+  grid-template-columns: minmax(310px, 31%) minmax(0, 1fr);
+}
+.al-breakdown {
+  padding: 8px 14px;
+  border-right: 1px solid var(--st-line);
+}
+.al-breakdown > div,
+.al-impact {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 24px;
+}
+.al-breakdown > div:first-child {
+  border-bottom: 1px solid var(--st-line-soft);
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+}
+.al-breakdown strong {
+  font: 600 18px ui-monospace, monospace;
+}
+.al-breakdown > div > span:first-child {
+  width: 108px;
+  color: var(--st-ink-soft);
+}
+.al-breakdown b:last-child,
+.al-impact b {
+  min-width: 78px;
+  font: 600 12px ui-monospace, monospace;
+  text-align: right;
+}
+.al-managed .al-contribution .al-gap {
+  flex: 1;
+  margin: 0;
+  height: 6px;
+}
+.al-contribution .al-scroll {
+  max-height: 236px;
+}
+.alpha-lab .al-contribution :is(td, th) {
+  padding: 4px 12px;
+  height: 32px;
+}
+.al-contribution .al-code {
+  color: var(--st-ink-soft);
+  margin-left: 6px;
+  font: 11px ui-monospace, monospace;
+}
+.alpha-lab .al-contribution > p {
+  padding: 5px 12px;
+  border-top: 1px solid var(--st-line-soft);
+  font-size: 11px;
+  color: var(--st-muted);
 }

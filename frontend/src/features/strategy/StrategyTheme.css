@@ -1334,3 +1334,19 @@
     --st-glass-blur: none;
   }
 }
+
+.qt-sizing {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 16px;
+  border-left: 3px solid var(--st-accent);
+  margin: 4px 10px 8px;
+  padding: 7px 10px;
+  color: var(--st-ink-soft);
+  background: var(--st-accent-soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.qt-sizing strong { color: var(--st-cyan); }
+.qt-sizing b { color: var(--st-ink); }

@@ -1,3 +1,4 @@
+import { ExposureDecision, type Sizing } from './ExposureDecision';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import { qualityFields } from './FinancialCrossSection';
@@ -8,7 +9,7 @@ type Session = {
   ready: string[];
   supplemented?: number;
   minuteGaps?: Record<string, number>;
-  allocations?: ({ method?: string; horizon?: number; intervals?: number; reason?: string } | null)[];
+  allocations?: ({ method?: string; horizon?: number; intervals?: number; reason?: string; sizing?: Sizing } | null)[];
   weights?: Record<string, number> | null;
   control?: Record<string, number> | null;
 };
@@ -126,11 +127,13 @@ function SelectionRows({ session, names, rule, minute, all, toggle }: {
       {minute && !!session.supplemented && ` · 其中补齐 ${session.supplemented} 只`}
       {minute && Object.entries(session.minuteGaps ?? {}).map(([reason, count]) =>
         <span key={reason}> · {gaps[reason] ?? '补数失败'} {count} 只</span>)}</p>
-    {session.allocations?.map((allocation, index) => allocation && <p key={index}>
+    {session.allocations?.map((allocation, index) => allocation && <div key={index}><p>
       {index ? '对照' : '策略'}配置 · {allocation.method ? methods[allocation.method] ?? allocation.method : '未分配'}
       {allocation.intervals && ` · 每 ${allocation.horizon} 个交易日估计一次收益，共 ${allocation.intervals} 个不重叠区间`}
       {allocation.reason && ' · ' + allocation.reason}
-    </p>)}
+    </p>
+      {allocation.sizing && <ExposureDecision data={allocation.sizing} />}
+    </div>)}
     {rule.filters.length > 0 && <p>{rule.filters.map(f => [labels[f.field],
       f.minimum != null && '≥ ' + f.minimum, f.maximum != null && '≤ ' + f.maximum,
       f.minimum == null && f.maximum == null && '有值'].filter(Boolean).join(' ')).join(' · ')}</p>}

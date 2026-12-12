@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { DatedStockSelection, type Selection } from './DatedStockSelection';
+import { ManagedAttribution, type PairedAttribution } from './ManagedAttribution';
 import { qualityFields } from './FinancialCrossSection';
 type Sample = {
   start: string;
@@ -19,7 +20,9 @@ type DailyStudy = {
   family: string;
   selection?: Selection;
   portfolioAware?: boolean;
-  revisionOf?: { job: number; version?: number; through: string; comparison: string };
+  revisionOf?: { job: number; version?: number; through: string; comparison: string;
+    trigger?: { kind: 'FORWARD' | 'HISTORY'; through: string } };
+  forwardContributions?: PairedAttribution;
   name: string;
   hypothesis: string;
   originalMethod: string;
@@ -71,6 +74,7 @@ type ExecutionLeg = {
 };
 
 type ExecutionSample = {
+  contributions?: PairedAttribution;
   capital: number;
   benchmark?: number;
   strategy: ExecutionLeg;
@@ -190,11 +194,13 @@ export function ManagedComparisons({ campaigns, onAccount }: {
   campaigns: CrossCampaign[]; onAccount?: (id: number) => void;
 }) {
   const [phase, setPhase] = useState<'development' | 'holdout'>('holdout');
+  const [selected, selectJob] = useState<number>();
   const studies = campaigns.flatMap(batch => batch.studies.filter(study => study.portfolioAware)
     .map(study => ({ job: batch.id, study, sample: (study.dailyExecution ?? study.execution)?.[phase] })));
   if (!studies.length) {
     return null;
   }
+  const active = studies.find(row => row.job === selected) ?? studies[0];
   const scale = Math.max(0.0001, ...studies.map(({ sample }) => {
     if (sample?.strategy.net == null || sample.control.net == null) {
       return 0;
@@ -210,7 +216,7 @@ export function ManagedComparisons({ campaigns, onAccount }: {
           {key === 'holdout' ? '留出段' : '开发段'}
         </button>)}</div>
     </header>
-    <div className="al-scroll"><table aria-label="持仓策略与同条件对照">
+    <div className="al-scroll al-studies"><table aria-label="持仓策略与同条件对照">
       <thead><tr>{['策略 / 区间', '本金 / 元', '策略收益', '对照收益', '较对照', '沪深 300', '较指数', '最大回撤',
         '平均仓位 / 实持目标数', '税费 / 元', '成交 / 笔', '独立模拟账户'].map(label => <th key={label}>{label}</th>)}</tr></thead>
       <tbody>{studies.map(({ job, study, sample }) => {
@@ -219,10 +225,20 @@ export function ManagedComparisons({ campaigns, onAccount }: {
         const gap = net != null && sample?.control.net != null ? net - sample.control.net : null;
         const excess = net != null && sample?.benchmark != null ? net - sample.benchmark : null;
         const dd = sample?.strategy.maximumDrawdown;
-        return <tr key={job + study.family}>
-          <th scope="row"><a href={'#cross-research-' + job}>#{job} {study.name} ↘</a>
+        const available = !!(sample?.contributions || study.forwardContributions);
+        return <tr key={job + study.family} data-chosen={available ? active.job === job : undefined}
+          onClick={event => {
+            if (available && !(event.target as HTMLElement).closest('button, a')) {
+              selectJob(job);
+            }
+          }}>
+          <th scope="row">
+            <a href={'#cross-research-' + job} title={study.name}>#{job} {study.name} ↘</a>
+            {available && <button className="al-inspect" aria-pressed={active.job === job}
+              aria-label={'查看研究 #' + job + ' 的收益归因'} onClick={() => selectJob(job)}>归因</button>}
             {range && <small>{range.start} 至 {range.end} · {range.days} 日 · {study.dailyExecution ? '日线近似' : '五分钟撮合'}</small>}
-            {study.revisionOf && <small>源自 #{study.revisionOf.job}
+            {study.revisionOf && <small>{study.revisionOf.trigger &&
+              (study.revisionOf.trigger.kind === 'FORWARD' ? '模拟反馈迭代 · ' : '历史回测迭代 · ')}源自 #{study.revisionOf.job}
               {range && range.start <= study.revisionOf.through && ' · 与原研究区间重叠'}</small>}
           </th>
           <td>{sample?.capital.toLocaleString('zh-CN') ?? '—'}</td>
@@ -247,6 +263,11 @@ export function ManagedComparisons({ campaigns, onAccount }: {
         </tr>;
       })}</tbody>
     </table></div>
+    {(active.sample?.contributions || active.study.forwardContributions || selected === active.job) &&
+      <ManagedAttribution key={active.job + phase} job={active.job} name={active.study.name}
+        phase={phase === 'holdout' ? '留出段' : '开发段'} history={active.sample?.contributions}
+        forward={active.study.forwardContributions}
+        unresolved={(active.sample?.strategy.unresolvedActionDays ?? 0) + (active.sample?.control.unresolvedActionDays ?? 0)} />}
   </article>;
 }
 
@@ -373,13 +394,15 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
         }
       }}>
         <summary>{study.name} · {study.versions.length ? '前向研究' : study.selection && study.holdout ? '历史回测' : '探索中'}</summary>
+        {study.revisionOf?.trigger && <p>Astra 根据截至 {study.revisionOf.trigger.through} 的
+          {study.revisionOf.trigger.kind === 'FORWARD' ? '模拟账户反馈' : '历史回测'}自动迭代，原主策略独立运行作对照。</p>}
         {study.revisionOf && <p>独立迭代自研究 #{study.revisionOf.job}
           {study.revisionOf.version && ` · 版本 #${study.revisionOf.version}`} · {study.revisionOf.comparison}
           {' · 原研究截至 '}{study.revisionOf.through}
           {study.holdout && study.holdout.start <= study.revisionOf.through && '，留出段与原研究有重叠'}</p>}
         <p>{study.hypothesis}。证伪条件 {study.falsifier}</p>
         <p>{study.originalMethod} {study.source && <a href={study.source} target="_blank" rel="noreferrer">原始论文</a>}</p>
-        <p>{study.adaptation}。对照 {study.controlDescription}</p>
+        <p>{study.adaptation.replace(/。$/, '')}。对照 {study.controlDescription}</p>
         {study.funding && <p>虚拟研究本金 {study.funding.amount.toLocaleString('zh-CN')} 元 · {study.funding.reason}</p>}
         {study.selection && opened[batch.id + '/' + study.family] &&
           <DatedStockSelection selection={study.selection} job={batch.id} family={study.family} />}
