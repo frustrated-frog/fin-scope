@@ -354,3 +354,38 @@ it('逐日核对分批卖出后的实际持股、整手预算和连续达标换�
   expect(review().getByText('1 / 3 日')).toBeVisible();
   expect(review().getByText('保留 · 达标天数不足')).toBeVisible();
 });
+
+it('选股与持有用同一日的因子、排名、持仓及次日成交，缺共同样本时说明原因', () => {
+  const batch = campaign();
+  const first = '2026-12-10', last = '2026-12-11';
+  const row = { rule: 'ORIGINAL', label: '原策略', description: '按原版运行', net: .03, maximumDrawdown: .01,
+    meanExposure: .8, changedDays: 0, fills: 1, requested: 1, fees: 5, staleMarks: 0, unresolvedActionDays: 0,
+    series: [0, .03] };
+  const sample: VariantStudy['phases']['holdout'] = {
+    start: first, end: last, days: 2, benchmark: .015, flow: { candidates: 600, reported: 599 },
+    market: [{ day: first }, { day: last }],
+    rows: [row,
+      { ...row, rule: 'GROWTH', label: '盈利与现金改善', covered: 591, signals: {
+        [first]: [{ kind: 'PICK', code: '600001', beforeRank: 12, afterRank: 1, earnings: .04, cashChange: -.01,
+          outcome: 'FILLED', executionDay: last, shares: 200 }] } },
+      { ...row, rule: 'INFLOW', label: '持续净流入', covered: 0 },
+      { ...row, rule: 'DURATION', label: '强留弱退', signals: {
+        [first]: [{ kind: 'EXTEND', code: '600002', gain: .2, stock5: .04, index5: .03 }],
+        [last]: [{ kind: 'SHORTEN', code: '600003', gain: -.05, stock5: -.06, index5: 0, outcome: 'SAMPLE_END' }] } }],
+  };
+  batch.studies[0].variantStudy = { capital: 10000, asOf: last, created: last, phases: { holdout: sample, development: sample } };
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  const panel = within(screen.getByLabelText('单项改进对照'));
+  expect(panel.getByRole('button', { name: '选股与持有' })).toHaveAttribute('aria-pressed', 'true');
+  expect(panel.getByText(/591 \/ 600 股日/)).toBeVisible();
+  expect(panel.getByText('第 12 → 1 名')).toBeVisible();
+  expect(panel.getByText('-1.00 个百分点')).toBeVisible();
+  expect(panel.getByText('12-11 买入 200 股')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: /强留弱退/ }));
+  expect(panel.getByText('保留持仓目标')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: /下一信号日/ }));
+  expect(panel.getByText('段末无次日行情')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: /持续净流入/ }));
+  expect(panel.getByText('本段缺少该规则所需的完整因子数据')).toBeVisible();
+  expect(panel.queryByLabelText('市场与持仓时机')).toBeNull();
+});

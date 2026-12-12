@@ -4,7 +4,7 @@ import './VariantComparison.css';
 
 type Phase = 'development' | 'holdout';
 type Trial = TimingTrace & {
-  description: string; followUp?: boolean;
+  description: string; followUp?: boolean; covered?: number;
   net: number | null; maximumDrawdown: number | null; meanExposure: number | null;
   changedDays: number; fills: number; requested: number; fees: number;
   staleMarks: number; unresolvedActionDays: number;
@@ -19,6 +19,8 @@ export type VariantStudy = {
 };
 
 const groups: Record<string, string> = {
+  GROWTH: '选股', INDUSTRY: '选股', INFLOW: '选股', BLEND: '选股',
+  EXTEND: '持有', SHORTEN: '持有', DURATION: '持有', OPPORTUNITY: '组合',
   PERSIST: '换仓', DECAY_ROTATE: '换仓', QUALIFIED: '换仓', STAGED: '止盈', NO_REFILL: '止盈',
   TILT: '仓位', TILT_TRAIL: '组合', MANAGED: '组合',
   REBOUND: '环境', VOL_TRAIL: '退出', ROTATE: '换仓', FLEX: '组合',
@@ -27,12 +29,15 @@ const groups: Record<string, string> = {
   TRAIL: '退出', FADE: '退出', LOSS: '退出', QUALITY: '选股',
 };
 const comparison: Record<string, string> = {
+  OPPORTUNITY: 'BLEND', DURATION: 'SHORTEN',
   REBOUND: 'MARKET', FLEX: 'MARKET', CONFIRM: 'TRAIL', ADAPTIVE: 'TRAIL', DELAY: 'TRAIL', VOL_TRAIL: 'TRAIL',
   PERSIST: 'ROTATE', DECAY_ROTATE: 'ROTATE', QUALIFIED: 'ROTATE', STAGED: 'CONFIRM',
   NO_REFILL: 'STAGED', TILT_TRAIL: 'VOL_TRAIL', MANAGED: 'STAGED',
 };
 
 const filters = {
+  quality: { title: '选股与持有', defaultRule: 'GROWTH',
+    rules: ['ORIGINAL', 'GROWTH', 'INDUSTRY', 'INFLOW', 'BLEND', 'EXTEND', 'SHORTEN', 'DURATION', 'OPPORTUNITY'] },
   holdings: { title: '持仓管理', defaultRule: 'STAGED',
     rules: ['ORIGINAL', 'CONFIRM', 'STAGED', 'NO_REFILL', 'TILT', 'VOL_TRAIL', 'TILT_TRAIL', 'MANAGED'] },
   rotation: { title: '换仓比较', defaultRule: 'QUALIFIED',
@@ -60,7 +65,7 @@ export function VariantComparison({ study, phase, onPhase, job }: {
 }) {
   const sample = study.phases[phase];
   const { flow, market } = sample;
-  const available = (['holdings', 'rotation', 'adjustments', 'timing'] as const).filter(key => market?.length &&
+  const available = (['quality', 'holdings', 'rotation', 'adjustments', 'timing'] as const).filter(key => market?.length &&
     sample.rows.some(row => row.rule === filters[key].defaultRule));
   const [selected, select] = useState(available.length ? filters[available[0]].defaultRule : 'ORIGINAL');
   const [filter, setFilter] = useState<Filter>(available[0] ?? 'all');
@@ -71,7 +76,9 @@ export function VariantComparison({ study, phase, onPhase, job }: {
     return null;
   }
   const current = rows.find(row => row.rule === selected) ?? base;
-  const counterpart = rows.find(row => row.rule === comparison[current.rule]);
+  const missing = (row: Trial) => row.rule === 'QUALITY' && !flow.reported ||
+    row.covered === 0 && row.rule !== 'OPPORTUNITY';
+  const counterpart = rows.find(row => row.rule === comparison[current.rule] && !missing(row));
   const scale = Math.max(.0001, ...rows.map(row => Math.abs(row.net ?? 0)));
   return <section className="vc-panel" aria-label="单项改进对照">
     <div className="vc-bar">
@@ -99,7 +106,7 @@ export function VariantComparison({ study, phase, onPhase, job }: {
         <thead><tr>{['改动 / 规则', '扣费收益', '较原版 / 百分点', '最大回撤', '平均仓位',
           '目标不同 / 日', '成交 / 委托', '税费 / 元', '待核验 / 股日'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
         <tbody>{rows.map(row => {
-          const noData = row.rule === 'QUALITY' && !flow.reported;
+          const noData = missing(row);
           const net = row.net;
           const size = Math.abs(net ?? 0) / scale * 50;
           const delta = net != null && base.net != null ? net - base.net : null;
@@ -109,7 +116,8 @@ export function VariantComparison({ study, phase, onPhase, job }: {
               <span>{groups[row.rule]}</span>{row.label}
               {row.followUp && <small className="vc-follow" title="首次复算后追加，使用相同历史区间">追加</small>}
             </button></th>
-            {noData ? <td colSpan={8}>缺少资金流与选股因子的共同样本</td> : <>
+            {noData ? <td colSpan={8}>{row.rule === 'QUALITY' ?
+              '缺少资金流与选股因子的共同样本' : '本段缺少该规则所需的完整因子数据'}</td> : <>
               <td><div className="vc-return">
                 <i aria-hidden="true"><i style={{ left: (net && net < 0 ? 50 - size : 50) + '%', width: size + '%',
                   background: net && net < 0 ? 'var(--st-down)' : 'var(--st-up)' }} /></i>
@@ -131,19 +139,24 @@ export function VariantComparison({ study, phase, onPhase, job }: {
     </div>
     <div className="vc-description" aria-live="polite"><strong>{current.label}</strong>
       <span>{current.description}{current.followUp && <em> 同区间追加复算。</em>}</span>
-      {current !== base && current.net != null && base.net != null && (current.rule !== 'QUALITY' || flow.reported > 0) &&
+      {current !== base && current.net != null && base.net != null && !missing(current) &&
         <span className="vc-cash">
           <span>期末较原版 {change((current.net - base.net) * study.capital, 'CNY')}</span>
           {counterpart?.net != null && counterpart.net !== base.net &&
             <span>较{counterpart.label} {change((current.net - counterpart.net) * study.capital, 'CNY')}</span>}
         </span>}
     </div>
-    {!!market?.length && current.series?.length === market.length && (current.rule !== 'QUALITY' || flow.reported > 0) &&
+    {!!market?.length && current.series?.length === market.length && !missing(current) &&
       <TimingReview key={phase + current.rule} market={market} current={current} base={base}
         trail={rows.find(row => row.rule === 'TRAIL')} counterpart={counterpart} benchmark={sample.benchmarkSeries} />}
     <footer>
       <span>历史复算 · 次日开盘价近似 · 整手交易 · 现金分红税前 · 未改动模拟账户</span>
-      <span>综合选股 {flow.reported.toLocaleString('zh-CN')} / {flow.candidates.toLocaleString('zh-CN')} 股日 · 新浪资金流事后补取，滞后一交易日</span>
+      {groups[current.rule] === '持有' ? <span>按实际持仓成本计算浮盈亏 · 最低持有期逐批检查</span>
+        : current.covered != null ? <span>
+        {current.covered ? '新仓因子覆盖 ' + current.covered.toLocaleString('zh-CN') + ' / ' +
+          flow.candidates.toLocaleString('zh-CN') + ' 股日 · 原排名和因子各占一半，缺项保留原位' :
+          current.rule === 'OPPORTUNITY' ? '缺少完整选股因子，仅调整持有期' : '缺少完整选股因子'}
+      </span> : <span>综合选股 {flow.reported.toLocaleString('zh-CN')} / {flow.candidates.toLocaleString('zh-CN')} 股日 · 新浪资金流事后补取，滞后一交易日</span>}
     </footer>
   </section>;
 }

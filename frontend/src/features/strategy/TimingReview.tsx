@@ -31,8 +31,17 @@ function Reading({ label, value }: { label: string; value?: number | null }) {
 }
 
 const rotationRules = ['ROTATE', 'PERSIST', 'DECAY_ROTATE', 'QUALIFIED'];
+const entryRules = ['GROWTH', 'INDUSTRY', 'INFLOW', 'BLEND'];
+const durationRules = ['EXTEND', 'SHORTEN', 'DURATION'];
 const stagedRules = ['STAGED', 'NO_REFILL'];
 function noSignal(rule: string, hasSignals: boolean, rebound?: boolean) {
+  if (entryRules.includes(rule)) {
+    return hasSignals ? '当日没有因排名提升而新增的目标。' : '本段没有因排名提升而新增的目标。';
+  }
+  if (durationRules.includes(rule) || rule === 'OPPORTUNITY') {
+    return hasSignals ? '当日未触发，可切换信号日查看。' : '本段没有触发' +
+      (rule === 'OPPORTUNITY' ? '选股或持有期调整。' : '持有期调整。');
+  }
   if (rule === 'TILT') {
     return hasSignals ? '当日无新仓预算调整。' : '本段没有可同时调整预算的新仓组合。';
   }
@@ -56,6 +65,8 @@ export function TimingReview({ market, current, base, trail, benchmark, counterp
   const states = market.map(stateOf);
   const days = labels.flatMap((day, i) => current.signals?.[day]?.length ? [i] : []);
   const rotation = rotationRules.includes(current.rule);
+  const signalTitle = entryRules.includes(current.rule) ? '新仓排名变动' : durationRules.includes(current.rule)
+    ? '持有期调整' : current.rule === 'OPPORTUNITY' ? '选股与持有信号' : rotation ? '持仓与候选' : '规则信号';
   const staged = stagedRules.includes(current.rule);
   const recovery = ['REBOUND', 'FLEX'].includes(current.rule);
   const focus = rotation ? 'ROTATE' : staged ? 'TRIM' : recovery ? 'RELEASE' : current.rule === 'MANAGED' ? 'ROTATE' : 'SIZE';
@@ -118,7 +129,7 @@ export function TimingReview({ market, current, base, trail, benchmark, counterp
         <div title="20 日涨跌有效股数 / 当日股票名单总数">有效 / 名单（只）<b>{covered == null ? '缺少截面' : covered + ' / ' + universe}</b></div>
       </div>
       <div className="vc-context-title">
-        <strong>{rotation ? '持仓与候选' : '规则信号'}</strong>
+        <strong>{signalTitle}</strong>
         <span>{rotation ? days.length + ' 日比较 · ' + trades.length + ' 日拟换仓' :
           recovery ? trades.length + ' 日额外放行' : staged ? trades.length + ' 日拟减仓' :
             current.rule === 'TILT' ? trades.length + ' 日调整' : days.length + ' 个触发日'}

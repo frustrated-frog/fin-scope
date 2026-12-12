@@ -14,6 +14,9 @@ export type Signal = {
   code: string;
   name?: string | null;
 } & (
+  | ({ kind: 'PICK'; beforeRank: number; afterRank: number; earnings?: number; cashChange?: number;
+       peers?: number; peerGrowth?: number; peerRise?: number; inflowDays?: number; flowShare?: number } & Execution)
+  | ({ gain: number; stock5: number; index5: number } & ({ kind: 'EXTEND' } | ({ kind: 'SHORTEN' } & Execution)))
   | Rotation
   | ({ kind: 'SIZE'; rank: number; original: number; weight: number; estimated: number; originalShares: number } & Execution)
   | { kind: 'SIZE_WAIT'; rank: number; original: number; reason: 'CAP' | 'BUDGET' | 'SEATS' | 'LOT' }
@@ -82,6 +85,40 @@ function RotationRow({ signal }: { signal: Signal & Rotation }) {
 }
 
 export function SignalRow({ signal, reference }: { signal: Signal; reference?: Signal }) {
+  if (signal.kind === 'PICK') {
+    return <div className="vc-pick">
+      <div><strong>{signal.name ?? signal.code}</strong>
+        <span title="原策略可选名单中的名次变化">第 {signal.beforeRank} → {signal.afterRank} 名</span>
+        <em>{outcome(signal, '买入')}</em>
+      </div>
+      {signal.earnings != null && signal.cashChange != null && <div>
+        <span>净利润同比 <b className={sign(signal.earnings)}>{returns(signal.earnings)}</b></span>
+        <span title="近四季经营现金流占平均资产比重，相比上一季末的变化">现金流资产比环比
+          <b className={sign(signal.cashChange)}> {returns(signal.cashChange).slice(0, -1)} 个百分点</b></span>
+      </div>}
+      {signal.peerGrowth != null && signal.peerRise != null && <div>
+        <span>同行 {signal.peers} 家</span>
+        <span>盈利增长 <b>{percent(signal.peerGrowth, 1)}</b></span>
+        <span>20 日上涨 <b>{percent(signal.peerRise, 1)}</b></span>
+      </div>}
+      {signal.inflowDays != null && signal.flowShare != null && <div>
+        <span>前 5 日净流入 <b>{signal.inflowDays} 天</b></span>
+        <span>净额占成交额 <b className={sign(signal.flowShare)}>{returns(signal.flowShare)}</b></span>
+      </div>}
+    </div>;
+  }
+  if ('gain' in signal) {
+    return <div className="vc-pick">
+      <div><strong>{signal.name ?? signal.code}</strong>
+        <span>{signal.kind === 'EXTEND' ? '强势续持' : '弱势早退'}</span>
+        <em>{signal.kind === 'EXTEND' ? '保留持仓目标' : outcome(signal)}</em>
+      </div>
+      <div><span>含费浮盈亏 <b className={sign(signal.gain)}>{returns(signal.gain)}</b></span>
+        <span>个股 5 日 <b className={sign(signal.stock5)}>{returns(signal.stock5)}</b></span>
+        <span>沪深 300 同期 <b className={sign(signal.index5)}>{returns(signal.index5)}</b></span>
+      </div>
+    </div>;
+  }
   if ('candidate' in signal) {
     return <RotationRow signal={signal} />;
   }
