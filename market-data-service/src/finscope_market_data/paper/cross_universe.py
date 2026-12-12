@@ -1,4 +1,5 @@
 """Strategy-specific, dated daily shortlists and optional completed five-minute inputs."""
+from collections import Counter
 from contextlib import closing
 import sqlite3
 from typing import Literal
@@ -7,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..overnight.engine import expected_times
 from ..overnight.store import OvernightStore
+from . import cross_minutes
 
 SignalField = Literal["cap", "pe", "pb", "roe", "revenue", "earnings_yoy", "filing_age",
                       "return_1", "momentum_5", "relative_momentum_20", "momentum_60", "volatility_20",
@@ -70,7 +72,7 @@ def minute_features(bars):
                 minute_close_location=(close - low) / (high - low) if high > low else None)
 
 
-def minute_rows(root, day, codes):
+def minute_rows(root, day, codes, *, partials=None):
     path = root / "overnight-research.db"
     result = {}
     if not codes or not path.is_file():
@@ -83,6 +85,8 @@ def minute_rows(root, day, codes):
             facts = minute_features(bars)
             if facts is not None:
                 result[code] = facts
+            elif partials is not None and bars:
+                partials[day, code] = bars
     return result
 
 
@@ -91,12 +95,41 @@ class DatedSelection:
         self.root, self.screen, self.mode = root, screen, mode
         self.sessions = {}
 
-    def apply(self, rows, day):
+    def shortlist(self, rows, day):
         codes = self.screen.select(rows)
-        if self.mode == "MARKET_MINUTE":
-            minutes = minute_rows(self.root, day, codes)
-            selected = {c: {**rows[c], **minutes[c]} for c in codes if c in minutes}
-        else:
-            selected = {c: rows[c] for c in codes}
-        self.sessions[day] = dict(universe=len(rows), candidates=codes, ready=list(selected))
-        return selected
+        self.sessions[day] = dict(universe=len(rows), candidates=codes, ready=[])
+        return {c: rows[c] for c in codes}
+
+    def complete(self, frames, *, fill=False, seconds=300):
+        missing = {}
+        for day, rows in frames.items():
+            if self.mode != "MARKET_MINUTE":
+                self.sessions[day]["ready"] = list(rows)
+                continue
+            options = {"partials": missing} if fill else {}
+            minutes = minute_rows(self.root, day, list(rows), **options)
+            for code in rows:
+                if code in minutes:
+                    rows[code] = {**rows[code], **minutes[code]}
+                elif fill:
+                    missing.setdefault((day, code), [])
+        if self.mode != "MARKET_MINUTE":
+            return
+        additions, errors = cross_minutes.supplement(self.root, missing, minute_features, seconds=seconds)
+        for day, rows in frames.items():
+            counts = Counter()
+            added = 0
+            for code in list(rows):
+                key = day, code
+                if key in additions:
+                    rows[code] = {**rows[code], **additions[key]}
+                    added += 1
+                elif "minute_return_30" not in rows[code]:
+                    rows.pop(code)
+                    counts[errors.get(key, "NO_ARCHIVE")] += 1
+            self.sessions[day].update(ready=list(rows), supplemented=added, minuteGaps=dict(counts))
+
+    def apply(self, rows, day, *, fill=False):
+        frame = self.shortlist(rows, day)
+        self.complete({day: frame}, fill=fill, seconds=180)
+        return frame

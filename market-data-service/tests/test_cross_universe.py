@@ -58,3 +58,59 @@ def test_minute_window_requires_the_full_clock_and_only_uses_last_six_amounts():
                                                                minute_close_location=1))
     assert cross_universe.minute_features(bars[1:]) is None
     assert cross_universe.minute_features([bars[1], *bars[1:]]) is None
+
+
+def day_bars(day, price=10.):
+    return [MinuteBar(ended_at=datetime.fromisoformat(day + "T" + clock), open=price, high=price, low=price,
+                      close=price, amount=100, volume=10) for clock in cross_universe.CLOCKS]
+
+
+def test_prefetch_is_after_shortlist_scoped_grouped_and_cached(tmp_path, monkeypatch):
+    from finscope_market_data.overnight.store import OvernightStore
+    from finscope_market_data.paper import cross_minutes, cross_managed
+
+    days = ["2026-01-05", "2026-01-06"]
+    store = OvernightStore(tmp_path / "overnight-research.db")
+    store.save_bars("600000.SH", day_bars(days[0]) + day_bars(days[1]))
+    calls = []
+
+    def fetch(provider, code, through, *, start):
+        calls.append((code, str(start), through.isoformat()))
+        return day_bars(days[0]) + day_bars(days[1]) + day_bars("2026-01-07")
+
+    monkeypatch.setattr(cross_minutes.BaostockMinuteHistoryProvider, "fetch", fetch)
+    rows = {c: dict(pb=i, roe=1) for i, c in enumerate(["600000", "000002", "600003"])}
+    panel = SimpleNamespace(rows=lambda d: rows)
+    for _ in range(2):
+        selection = cross_universe.DatedSelection(tmp_path, rule(2), "MARKET_MINUTE")
+        result = cross_managed.schedule(panel, days, selection, "DAILY", fill=True)
+        assert list(result[days[0]]) == ["600000", "000002"]
+        assert len(result[days[1]]["000002"]["minute_amounts"]) == 48
+        assert selection.sessions[days[1]]["supplemented"] == 1
+    assert calls == [("000002.SZ", days[0], days[1] + "T15:00:00")]
+    assert "minute_amounts" not in rows["600000"]
+    assert not cross_universe.minute_rows(tmp_path, days[0], ["000002"])
+
+
+def test_incomplete_conflicting_and_failed_minutes_never_mix_or_fabricate(tmp_path, monkeypatch):
+    from finscope_market_data.overnight.store import OvernightStore
+    from finscope_market_data.paper import cross_minutes
+
+    day = "2026-01-05"
+    store = OvernightStore(tmp_path / "overnight-research.db")
+    store.save_bars("600000.SH", day_bars(day)[:2])
+    store.save_bars("600003.SH", day_bars(day))
+
+    def fetch(provider, code, through, *, start):
+        if code == "600000.SH":
+            return day_bars(day, 15.)
+        if code == "000002.SZ":
+            return day_bars(day)[:-1]
+        raise cross_minutes.ProviderError("TIMEOUT", "超时")
+
+    monkeypatch.setattr(cross_minutes.BaostockMinuteHistoryProvider, "fetch", fetch)
+    selection = cross_universe.DatedSelection(tmp_path, rule(4), "MARKET_MINUTE")
+    rows = {c: dict(pb=i, roe=1) for i, c in enumerate(["600000", "000002", "600003", "600004"])}
+    result = selection.apply(rows, day, fill=True)
+    assert list(result) == ["600003"]
+    assert selection.sessions[day]["minuteGaps"] == {"INCOMPLETE_SESSION": 1, "PRICE_CONFLICT": 1, "TIMEOUT": 1}

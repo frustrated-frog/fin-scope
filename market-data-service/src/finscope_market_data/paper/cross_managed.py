@@ -3,20 +3,23 @@ from . import cross_daily_execution, cross_execution, cross_live, cross_screen
 from .cross_panel import period
 
 
-def schedule(panel, days, selection, cadence):
+def schedule(panel, days, selection, cadence, *, fill=False):
     frames = {}
     prior = None
     for day in days:
         rows = panel.rows(day)
         if not rows:
             continue
-        selected = selection.apply(rows, day)
+        frames[day] = selection.shortlist(rows, day)
+    selection.complete(frames, fill=fill)
+    scheduled = {}
+    for day, selected in frames.items():
         key = period(day, cadence)
         if key == prior or (not selected and selection.sessions[day]["candidates"]):
             continue
         prior = key
-        frames[day] = selected
-    return frames
+        scheduled[day] = selected
+    return scheduled
 
 
 def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *, daily, fill):
@@ -59,7 +62,7 @@ def evaluate(panel, program, runtime, capital, selection, *, fill=False):
     samples, execution = {}, {}
     errors = {}
     for phase, dates in phases.items():
-        frames = schedule(panel, dates, selection, program.cadence)
+        frames = schedule(panel, dates, selection, program.cadence, fill=fill)
         if daily:
             first_seen = {}
             for day, rows in frames.items():

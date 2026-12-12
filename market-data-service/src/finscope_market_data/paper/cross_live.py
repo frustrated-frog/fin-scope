@@ -327,7 +327,7 @@ def evening(paper, rows, stamp, *, refreshed=None):
     raw = alpha_forward_prices.equity_closes(root, as_of)
     recent = paper.index_store.daily_history_as_of(BENCHMARK, as_of, 1)
     benchmark = next((b.close for b in recent if b.trade_date == as_of and b.is_complete and b.close > 0), None)
-    markets, panels = {}, {}
+    markets, panels, shortlists = {}, {}, {}
     pending_signal_sets = {spec["rule"].get("crossSignalSet") for _, spec, book, due in selected if due or book["pending"]}
     if pending_signal_sets:
         prices = validation_additions(root, as_of)
@@ -352,9 +352,13 @@ def evening(paper, rows, stamp, *, refreshed=None):
         selection_missing = False
         has_market = bool(market)
         if due and has_market and rule.get("crossUniverse"):
-            selection = DatedSelection(root, UniverseScreen.model_validate(rule["crossUniverse"]), rule["crossUniverseMode"])
-            market = selection.apply(market, as_of)
-            selection_missing = bool(selection.sessions[as_of]["candidates"] and not market)
+            key = (rule.get("crossSignalSet"), rule["crossUniverseMode"], rule.get("crossPortfolioAware", False),
+                   json.dumps(rule["crossUniverse"], sort_keys=True))
+            if key not in shortlists:
+                selection = DatedSelection(root, UniverseScreen.model_validate(rule["crossUniverse"]), rule["crossUniverseMode"])
+                frame = selection.apply(market, as_of, fill=rule.get("crossPortfolioAware", False))
+                shortlists[key] = frame, bool(selection.sessions[as_of]["candidates"] and not frame)
+            market, selection_missing = shortlists[key]
         if due and has_market and not selection_missing:
             # Start the benchmark at the preceding close even before the first marked portfolio day.
             if benchmark:
