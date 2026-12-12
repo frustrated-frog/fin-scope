@@ -119,3 +119,54 @@ def test_forward_only_accepts_matching_challenger_and_never_refits(flow, monkeyp
         record['checksum'] = pool_risk.digest(record['risk'])
         db.execute('UPDATE overnight_automation_job SET payload=? WHERE key=?', (json.dumps(record), key))
         assert 'adaptive' not in read(db, window, sample, THROUGH, contexts[DAY, SLOT])
+
+
+def test_comparison_pairs_all_four_lists_and_keeps_missing_or_unfinished_days_visible(monkeypatch):
+    from finscope_market_data.overnight import pool_risk_review
+    from test_overnight_pool_risk_review import measured
+
+    window, sample, days, contexts = fixture(monkeypatch)
+    w = measured()
+    w['risk'] = pool_adaptive.predict(window, sample, days, contexts)
+    study = w['risk']['adaptive']
+    a, b, c, d = sample['rows']
+    w['risk']['lists']['balanced'] = [a, b]
+    study['lists'] = {'market': [c, b], 'industry': [c, b], 'flow': [d, b]}
+    other = deepcopy(w)
+    other['risk']['adaptive']['context']['regime'] = 'BROAD_UP'
+    other['risk']['adaptive']['context']['flowReceivedAt'] = '2026-12-13T00:01:12'
+    other['rows'][3].pop('return')
+    other['rows'][3]['missing'] = 'NO_TRADE'
+    partial = deepcopy(w)
+    partial['risk']['adaptive']['lists'].pop('flow')
+    result = pool_risk_review.summary([w, other, partial])
+    all_days, up, down = result['adaptive']['groups']
+    assert result['adaptive']['incomplete'] == 1
+    assert all_days['paired'] == 1 and all_days['windows'] == 2 and all_days['importedLater'] == 1
+    assert all_days['evaluated'] == 2 and all_days['count'] == 7
+    assert all_days['arms']['balanced']['down'] == 1
+    assert all_days['arms']['flow']['up'] == all_days['arms']['flow']['avoidedDown'] == 1
+    assert all_days['arms']['flow']['mean'] == pytest.approx(.05)
+    assert all_days['arms']['flow']['withoutBest'] is None
+    assert up['paired'] == 0 and 'mean' not in up['arms']['flow']
+    assert down['paired'] == 1 and down['regime'] == 'BROAD_DOWN'
+    shown = next(r for r in result['days'][1]['adaptive']['rows'] if r['code'] == d)
+    assert shown['estimates']['flow']['rank'] == 1 and shown['missing'] == 'NO_TRADE'
+    assert shown['return'] is None and 'balanced' not in shown['estimates']
+
+
+def test_no_best_day_stat_drops_largest_paired_difference_instead_of_highest_gross_move(monkeypatch):
+    from finscope_market_data.overnight import pool_risk_review
+    from test_overnight_pool_risk_review import measured
+
+    window, sample, days, contexts = fixture(monkeypatch)
+    w = measured()
+    w['risk'] = pool_adaptive.predict(window, sample, days, contexts)
+    a, b, c, d = sample['rows']
+    w['risk']['lists']['balanced'] = [a, b]
+    w['risk']['adaptive']['lists']['flow'] = [c, b]
+    second = deepcopy(w)
+    second['rows'][0]['return'] = .12
+    second['rows'][2]['return'] = .1
+    arm = pool_risk_review.adaptive_group([w, second], 'ALL')['arms']['flow']
+    assert arm['withoutBest'] == pytest.approx(-.01)
