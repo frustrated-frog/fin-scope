@@ -243,16 +243,19 @@
 .alpha-lab .al-studies :is(td, th) {
   padding: 5px 7px;
 }
-.alpha-lab .al-studies th > a {
-  display: block;
+.al-study-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.alpha-lab .al-study-name a {
   font-size: 12px;
   line-height: 1.5;
 }
 .alpha-lab .al-managed .al-inspect {
-  float: right;
-  margin-top: 2px;
+  flex: none;
   padding: 1px 6px;
-  margin-left: 6px;
   font-size: 11px;
   color: var(--st-ink-soft);
 }

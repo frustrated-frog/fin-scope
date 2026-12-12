@@ -237,9 +237,11 @@ export function ManagedComparisons({ campaigns, onAccount }: {
             }
           }}>
           <th scope="row">
-            <a href={'#cross-research-' + job} title={study.name}>#{job} {study.name} ↘</a>
-            {available && <button className="al-inspect" aria-pressed={active.job === job}
-              aria-label={'查看研究 #' + job + ' 的收益归因'} onClick={() => selectJob(job)}>归因</button>}
+            <div className="al-study-name">
+              <a href={'#cross-research-' + job} title={study.name}>#{job} {study.name} ↘</a>
+              {available && <button className="al-inspect" aria-pressed={active.job === job}
+                aria-label={'查看研究 #' + job + ' 的收益归因'} onClick={() => selectJob(job)}>归因</button>}
+            </div>
             {range && <small>{range.start} 至 {range.end} · {range.days} 日 · {study.dailyExecution ? '日线近似' : '五分钟撮合'}</small>}
             {study.revisionOf && <small>{study.revisionOf.trigger &&
               (study.revisionOf.trigger.kind === 'FORWARD' ? '模拟反馈迭代 · ' : '历史回测迭代 · ')}源自 #{study.revisionOf.job}
