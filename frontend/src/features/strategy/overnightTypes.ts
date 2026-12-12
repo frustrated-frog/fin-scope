@@ -1,3 +1,4 @@
+import type { ShadowStudy, ShadowSummary } from './overnightShadowTypes';
 import type { OvernightJointPrediction, OvernightJointState } from './overnightJointTypes';
 import type { OvernightCloseDirection, OvernightDirectionOutcome } from './overnightDirectionTypes';
 
@@ -62,6 +63,8 @@ export interface OvernightQuantFactors {
     probability: number | null; score: number | null; factorScore: number | null; factors: OvernightStockFactors | null }>;
 }
 export interface OvernightQuantEvaluation {
+  shadow?: { forward: ShadowSummary; replay?: ShadowSummary };
+  shadowError?: string;
   sourceHistory?: Array<{ poolVersion?: string; cutoff: string; target: ExitHorizon; windows: number; paired: number; base: number | null; expanded: number | null }>;
   start: string; end: string; groups: Array<{ origin: 'REPLAY' | 'FORWARD'; cutoff: string; target: string;
     windows: number; paired: number; changed: number; base: number | null; quant: number | null; delta: number | null }>;
@@ -74,6 +77,9 @@ export interface OvernightAutomationJob {
   observedCount?: number; freshCount?: number; displayLimit?: number; evaluationLimit?: number;
   candidates?: Array<{ instrumentCode: string; instrumentName: string; changePct?: number; volumeRatio?: number; selectionLane?: string }>;
   sourceStudy?: SourceStudy;
+  shadowStudy?: ShadowStudy; shadowError?: string;
+  windowDiagnostic?: { previousTickAt?: string; detectedAt?: string; gapSeconds?: number; scanStatus?: string };
+  quoteCheck?: { verified: Record<string, unknown>; excluded: Record<string, string>; maxAgeSeconds: number };
   extraResults?: OvernightAutomationJob['results'];
   quantFactors?: OvernightQuantFactors;
   ranking?: { status: string; target: string; opportunityStatus: string; evaluatedCount: number;

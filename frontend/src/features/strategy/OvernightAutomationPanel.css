@@ -70,3 +70,8 @@
 .overnight-factor-panel th button:hover { text-decoration: underline; }
 .overnight-factor-panel [data-change="1"] { color: var(--qd-up, #f39991); }
 .overnight-factor-panel [data-change="-1"] { color: var(--qd-down, #71ccae); }
+.overnight-shadow header, .overnight-shadow table + .overnight-window-filter { margin-bottom: 12px; }
+.overnight-shadow .overnight-window-filter { margin-block: 12px 8px; }
+.overnight-shadow .overnight-window-filter > button { min-height: 30px; padding: 4px 12px; }
+.overnight-shadow .overnight-window-filter > b { font-size: 13px; margin-right: 8px; }
+.overnight-shadow p { margin: 8px 0; }
