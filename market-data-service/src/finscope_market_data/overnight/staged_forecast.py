@@ -25,9 +25,8 @@ PRIOR_DAYS = 12
 MAX_MOVE = .06
 
 
-def market_inputs(db, day, cutoff, rows):
-    """Attach only the frozen broad-market observations for the selected names."""
-    decision = f'{day}T{cutoff}:00'
+def verified_market(db, day, cutoff, decision):
+    """Return the original market tape and valid quotes available at the requested instant."""
     record = db.execute('''SELECT received_at, payload FROM overnight_context_snapshot
         WHERE signal_date=? AND cutoff=? AND received_at<=?''', (day, cutoff, decision)).fetchone()
     if not record:
@@ -45,6 +44,15 @@ def market_inputs(db, day, cutoff, rows):
               and quote.get('observedAt', '') < decision and number(quote.get('return')) is not None}
     if len(quotes) < .8 * max(1000, market['expectedSymbols']):
         return
+    return snapshot, quotes
+
+
+def market_inputs(db, day, cutoff, rows):
+    tape = verified_market(db, day, cutoff, f'{day}T{cutoff}:00')
+    if not tape:
+        return
+    snapshot, quotes = tape
+    received = snapshot['receivedAt']
     mean = fmean(q['return'] for q in quotes.values())
     breadth = fmean(q['return'] > 0 for q in quotes.values())
     for row in rows:
@@ -60,7 +68,7 @@ def market_inputs(db, day, cutoff, rows):
     try:
         environment.attach(snapshot, quotes, rows, mean, breadth)
     except (KeyError, ValueError, TypeError, AttributeError) as error:
-        logger.exception('Invalid industry snapshot on %s', decision)
+        logger.exception('Invalid industry snapshot on %s %s', day, cutoff)
         for row in rows:
             row.pop('tape', None)
             row['environmentError'] = type(error).__name__

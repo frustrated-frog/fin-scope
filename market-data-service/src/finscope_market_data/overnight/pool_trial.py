@@ -63,5 +63,6 @@ def read_window(job, day, slot, through):
     forward = 'poolTrial' in job
     if forward and trial != job['poolTrial']:
         return None
-    return {'day': day, 'cutoff': slot, 'source': checked['source'], 'snapshotAt': job['snapshotAt'],
+    return {'day': day, 'cutoff': slot, 'source': checked['source'], 'snapshotAt': job['snapshotAt'], 'finishedAt': checked['through'],
+            'explorers': [r['instrumentCode'] for r in job['candidates'] if r['selectionLane'] == EXPLORATION],
             'origin': 'FORWARD' if forward else 'REPLAY', 'trial': trial, 'rows': checked['rows']}

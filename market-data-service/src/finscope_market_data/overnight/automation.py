@@ -18,6 +18,7 @@ from finscope_market_data.overnight.source_comparison import comparison, compose
 from finscope_market_data.overnight.models import OvernightRequest
 from finscope_market_data.overnight.scanner import MAX_QUOTE_AGE
 from finscope_market_data.overnight.pool_audit import dashboard as pool_dashboard
+from finscope_market_data.overnight.pool_risk_job import prepare as prepare_pool_risk
 from finscope_market_data.overnight.pool_trial import freeze as freeze_pool_trial
 from finscope_market_data.overnight.direction_blend import experts
 from finscope_market_data.overnight.v2_ranking import forward_study
@@ -109,7 +110,7 @@ class OvernightAutomation:
                         except Exception as error:
                             logger.exception('Could not summarize overnight shadow research')
                             self._evaluation['shadowError'] = type(error).__name__
-                        directories = getattr(getattr(self.service, 'daily_inputs', None), 'directories', ())
+                        directories = self._package_directories()
                         if directories:
                             try:
                                 self._evaluation['poolAudit'] = pool_dashboard(self.service.store, directories, now)
@@ -245,6 +246,7 @@ class OvernightAutomation:
             scan = self.store.job(scan_key)
             if scan and scan['status'] == 'COMPLETED':
                 self._prepare(scan, cutoff_at, metadata)
+                prepare_pool_risk(self.store, self._package_directories(), scan, cutoff_at, self.clock)
             return
         job = self.store.claim(key, now, metadata)
         if not job:
@@ -300,6 +302,9 @@ class OvernightAutomation:
         except Exception as error:
             logger.exception('Shadow ranking failed at %s', decision)
             summary['shadowError'] = type(error).__name__
+
+    def _package_directories(self):
+        return getattr(getattr(self.service, 'daily_inputs', None), 'directories', ())
 
     def _prepare(self, scan, decision, metadata):
         now = self.clock()
