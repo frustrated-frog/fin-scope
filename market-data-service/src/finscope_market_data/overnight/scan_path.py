@@ -26,7 +26,11 @@ def scan(db, day, slot):
     record = db.execute('SELECT payload FROM overnight_automation_job WHERE key=?', (key,)).fetchone()
     if not record:
         return None
-    job = json.loads(record[0])
+    return checked_scan(json.loads(record[0]), day, slot)
+
+
+def checked_scan(job, day, slot):
+    key = f'{day}|SCAN|{slot}'
     at = job.get('snapshotAt', '')
     start = '14:20' if slot == '14:30' else '14:40'
     if (job.get('key') != key or job.get('signalDate') != day or job.get('cutoff') != slot

@@ -17,6 +17,7 @@ from finscope_market_data.overnight.horizon_forecasts import projections
 from finscope_market_data.overnight.source_comparison import comparison, compose, enrich_archived, nominations, on_time, source_history
 from finscope_market_data.overnight.models import OvernightRequest
 from finscope_market_data.overnight.scanner import MAX_QUOTE_AGE
+from finscope_market_data.overnight.pool_trial import freeze as freeze_pool_trial
 from finscope_market_data.overnight.direction_blend import experts
 from finscope_market_data.overnight.v2_ranking import forward_study
 from finscope_market_data.overnight.v2_evaluation import dashboard
@@ -218,6 +219,12 @@ class OvernightAutomation:
                     # Keep the original display preference and three-worker limit.
                     evaluation_limit = min(MAX_EVALUATION_CANDIDATES, context['candidateLimit'] * 3)
                     result = self.scanner.scan(now, evaluation_limit)
+                    if result.get('observations') and result.get('candidates'):
+                        try:
+                            result['poolTrial'] = freeze_pool_trial(result, str(day), cutoff)
+                        except (KeyError, TypeError, ValueError) as error:
+                            logger.exception('Could not freeze the pool trial for %s', scan_key)
+                            result['poolTrialError'] = type(error).__name__
                     completed = self.clock()
                     if completed >= cutoff_at:
                         self.store.finish(job, completed, status='MISSED', reason='候选扫描完成时已过决策时点')
