@@ -1,0 +1,222 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { AccountTrend } from './AccountTrend';
+import type { CrossCampaign } from './CrossSectionResearch';
+import { TerminalSeries } from './TerminalSeries';
+import './DailyResearchDesk.css';
+
+type Study = CrossCampaign['studies'][number];
+type Phase = 'development' | 'holdout';
+type Sample = NonNullable<NonNullable<Study['execution']>[Phase]>;
+type Entry = { key: string; batch: CrossCampaign; study?: Study };
+const phases = { development: '开发段', holdout: '留出段' } as const;
+const filters = ['全部', '历史回测', '前向研究'] as const;
+const rate = new Intl.NumberFormat('zh-CN', {
+  style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero',
+});
+
+function result(value: number | null | undefined, points = false) {
+  if (value == null) {
+    return '—';
+  }
+  const text = rate.format(value);
+  return <span className={value > 0 ? 'positive' : value < 0 ? 'negative' : undefined}>
+    {points ? text.slice(0, -1) : text}
+  </span>;
+}
+
+function status({ batch, study }: Entry) {
+  if (study?.error || batch.state === 'FAILED') {
+    return '执行失败';
+  }
+  if (study?.versions.length) {
+    return '前向研究';
+  }
+  if (study?.replicatesControl) {
+    return '对照复验';
+  }
+  if (study?.holdout) {
+    return '历史回测';
+  }
+  return batch.state === 'WAITING_DATA' ? '等待数据' : '探索中';
+}
+
+function sampleOf(study: Study | undefined, phase: Phase) {
+  return (study?.dailyExecution ?? study?.execution)?.[phase];
+}
+
+function entryKey(batch: CrossCampaign, study?: Study) {
+  return batch.id + '/' + (study?.family ?? '');
+}
+
+function StudyTrend({ sample }: { sample?: Sample }) {
+  const points = sample?.returnSeries;
+  if (!points || points.length < 2 || points.some(point => point[1] == null)) {
+    return <span title="缺少可对比的整手净值">—</span>;
+  }
+  return <AccountTrend values={points.map(([at, value]) => ({ at, equity: 1 + value! }))} />;
+}
+
+function StudyChart({ sample }: { sample: Sample }) {
+  const [cursor, setCursor] = useState<number>();
+  const series = sample.returnSeries;
+  if (!series?.length || sample.strategy.net == null) {
+    return <p className="dr-unavailable">{sample.strategy.net == null ? '缺少可用的整手估值' : '未归档逐日净值'}</p>;
+  }
+  return <div className="dr-curve" onMouseLeave={() => setCursor(undefined)}>
+    <TerminalSeries title="累计收益" labels={series.map(row => row[0])}
+      selected={cursor ?? series.length - 1} onPick={setCursor} baseline={0} height={186}
+      format={value => rate.format(value)}
+      lines={[
+        { name: '策略', color: 'var(--st-cyan)', values: series.map(row => row[1]), area: true },
+        { name: '对照', color: 'var(--st-indigo)', values: series.map(row => row[2]) },
+        { name: '沪深 300', color: 'var(--st-ink-soft)', values: series.map(row => row[3]), dashed: true },
+      ]} />
+  </div>;
+}
+
+function StudyPreview({ entry, phase, expanded, toggle }: {
+  entry: Entry; phase: Phase; expanded: boolean; toggle: () => void;
+}) {
+  const { batch, study } = entry;
+  const sample = sampleOf(study, phase);
+  const range = sample?.start ? sample : study?.[phase];
+  const net = sample?.strategy.net;
+  const control = sample?.control.net;
+  const dd = sample?.strategy.maximumDrawdown;
+  return <section className="dr-preview" aria-label="选中研究概览">
+    <div className="dr-title">
+      <h4><span>#{batch.id}</span> {study?.name ?? '研究进度'}</h4>
+      <button type="button" aria-expanded={expanded} onClick={toggle}>{expanded ? '收起详情 ↑' : '查看详情 ↓'}</button>
+    </div>
+    <div className="dr-context">
+      {phases[phase]}{range && ` · ${range.start} 至 ${range.end} · ${range.days} 日`}
+      {sample && ` · ${study?.dailyExecution ? '日线近似' : '五分钟撮合'} · 整手 ${sample.capital.toLocaleString('zh-CN')} 元`}
+    </div>
+    {sample ? <>
+      <div className="dr-metrics">
+        <div>扣费收益<b>{result(net)}</b></div>
+        <div>较对照 / 百分点<b>{result(net != null && control != null ? net - control : null, true)}</b></div>
+        <div>最大回撤<b>{dd == null ? '—' : rate.format(-Math.abs(dd))}</b></div>
+        <div>成交 / 笔<b>{sample.strategy.fills}</b></div>
+      </div>
+      <StudyChart sample={sample} key={entry.key + phase} />
+    </> : <p className="dr-unavailable">{study?.error || study?.notice ||
+      (study ? phases[phase] + '暂无整手回放，已有的研究结果可在详情中查看。' : batch.message)}</p>}
+    {study?.hypothesis && <div className="dr-hypothesis">
+      <b>研究假设</b><p title={study.hypothesis}>{study.hypothesis}</p>
+    </div>}
+  </section>;
+}
+
+export function DailyResearchDesk({ campaigns, children }: {
+  campaigns: CrossCampaign[]; children: (batch: CrossCampaign, study?: Study) => ReactNode;
+}) {
+  const [phase, setPhase] = useState<Phase>('holdout');
+  const [filter, setFilter] = useState<typeof filters[number]>('全部');
+  const [query, setQuery] = useState('');
+  const [selection, select] = useState<string>();
+  const [expanded, expand] = useState(false);
+  const desk = useRef<HTMLElement>(null);
+  const detail = useRef<HTMLElement>(null);
+  const entries: Entry[] = campaigns.flatMap(batch => (batch.studies.length ? batch.studies : [undefined])
+    .map(study => ({ batch, study, key: entryKey(batch, study) })));
+  const matches = (entry: Entry, group: string) => group === '全部' || status(entry) === group ||
+    (group === '历史回测' && entry.study?.replicatesControl);
+  const keyword = query.trim().toLowerCase();
+  const rows = entries.filter(entry => matches(entry, filter) &&
+    ('#' + entry.batch.id + ' ' + entry.batch.day + ' ' + (entry.study?.name ?? '')).toLowerCase().includes(keyword));
+  const active = rows.find(row => row.key === selection) ?? rows[0];
+
+  useEffect(() => {
+    function openLinkedStudy() {
+      const match = /^#cross-research-(\d+)$/.exec(window.location.hash);
+      const batch = match && campaigns.find(item => item.id === Number(match[1]));
+      if (!batch) {
+        return;
+      }
+      setQuery('');
+      setFilter('全部');
+      select(entryKey(batch, batch.studies[0]));
+      expand(true);
+    }
+    // Following the same anchor after closing its report doesn't fire hashchange.
+    const lab = desk.current?.closest<HTMLElement>('.alpha-lab');
+    function reopen(event: MouseEvent) {
+      const href = event.target instanceof Element && event.target.closest('a')?.getAttribute('href');
+      if (href && href === window.location.hash && !event.defaultPrevented &&
+        !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+        openLinkedStudy();
+      }
+    }
+    openLinkedStudy();
+    lab?.addEventListener('click', reopen);
+    window.addEventListener('hashchange', openLinkedStudy);
+    return () => {
+      lab?.removeEventListener('click', reopen);
+      window.removeEventListener('hashchange', openLinkedStudy);
+    };
+  }, [campaigns]);
+
+  useEffect(() => {
+    if (expanded) {
+      detail.current?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [expanded, active?.key]);
+
+  if (!entries.length) {
+    return null;
+  }
+  return <article ref={desk} className="rw-panel dr-desk" aria-label="沪深日频策略研究">
+    <header>
+      <h4>沪深日频策略研究</h4>
+      <div className="dr-filter" role="group" aria-label="研究状态">
+        {filters.map(group => <button key={group} type="button" aria-pressed={filter === group}
+          onClick={() => { setFilter(group); expand(false); }}>
+          {group}<b>{entries.filter(entry => matches(entry, group)).length}</b>
+        </button>)}
+      </div>
+      <label className="dr-search">
+        <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+          <circle cx="8" cy="8" r="6" /><path d="m12.5 12.5 5 5" />
+        </svg>
+        <input type="search" value={query} onChange={event => { setQuery(event.target.value); expand(false); }}
+          aria-label="搜索日频研究" placeholder="策略名称、编号或日期" />
+      </label>
+      <div className="dr-phase" role="group" aria-label="日频回测阶段">
+        {(['development', 'holdout'] as const).map(key => <button type="button" key={key}
+          aria-pressed={phase === key} onClick={() => setPhase(key)}>{phases[key]}</button>)}
+      </div>
+    </header>
+    {active ? <div className="dr-workspace" data-compact={rows.length <= 5}>
+      <div className="dr-list" role="group" aria-label="日频策略列表">
+        <div className="dr-head dr-row"><span>编号</span><span>研究日</span><span>策略名称</span>
+          <span>状态</span><span>回测走势</span><span>扣费收益</span></div>
+        {rows.map(row => {
+          const { batch, study, key } = row;
+          const sample = sampleOf(study, phase);
+          const state = status(row);
+          return <button type="button" className="dr-row" key={key} aria-pressed={active.key === key}
+            aria-label={`研究 #${batch.id} ${study?.name ?? '研究进度'} · ${state}`}
+            onClick={() => { select(key); expand(false); }}>
+            <span>#{batch.id}</span><time dateTime={batch.day} title={batch.day}>{batch.day.slice(5)}</time>
+            <strong title={study?.name ?? batch.message}>{study?.name ?? batch.message}</strong>
+            <span data-status={state}>{state}</span>
+            <StudyTrend sample={sample} />
+            <b>{sample?.strategy.net == null ? (sample ? '缺估值' : '无回放') : result(sample.strategy.net)}</b>
+          </button>;
+        })}
+      </div>
+      <StudyPreview entry={active} phase={phase} expanded={expanded} toggle={() => expand(!expanded)} />
+    </div> : <div className="dr-empty" role="status">没有匹配的研究
+      <button type="button" onClick={() => { setQuery(''); setFilter('全部'); }}>重置筛选</button>
+    </div>}
+    {active && expanded && <section className="dr-detail" ref={detail} key={active.key}
+      id={'cross-research-' + active.batch.id} aria-label="日频研究详情">
+      <div className="dr-title">
+        <h4>#{active.batch.id} {active.study?.name ?? '研究进度'} · {status(active)}</h4>
+        <button type="button" onClick={() => { expand(false); desk.current?.scrollIntoView?.({ block: 'start' }); }}>返回列表 ↑</button>
+      </div>
+      {children(active.batch, active.study)}
+    </section>}
+  </article>;
+}

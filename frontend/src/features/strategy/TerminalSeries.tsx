@@ -5,6 +5,7 @@ export interface TerminalLine {
   color: string;
   values: (number | null)[];
   dashed?: boolean;
+  area?: boolean;
 }
 
 export function TerminalSeries({
@@ -134,8 +135,19 @@ export function TerminalSeries({
               return segment;
             })
             .join(' ');
+          const gradient = id + '-area-' + lineIndex;
           return (
             <g key={l.name}>
+              {l.area && l.values.length > 1 && l.values.every(v => v != null) && <>
+                <defs>
+                  <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
+                    <stop stopColor={l.color} stopOpacity=".22" />
+                    <stop offset="1" stopColor={l.color} stopOpacity=".01" />
+                  </linearGradient>
+                </defs>
+                <path d={path + ' L' + x(l.values.length - 1) + ' ' + bottom + ' L' + x(0) + ' ' + bottom + ' Z'}
+                  fill={'url(#' + gradient + ')'} />
+              </>}
               <path
                 d={path}
                 fill="none"

@@ -66,7 +66,7 @@ it('展开后按日期请求冻结名单，忽略迟到的响应并支持重试'
       rule: { rankBy: 'roe', filters: [], count: 1, descending: true } } };
   render(<CrossSectionResearch campaigns={[{ id: 34, day: '2026-12-11', message: '', studies: [study] }]} />);
   expect(request).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText(/日频研究 · 探索中/));
+  fireEvent.click(screen.getByRole('button', { name: '查看详情 ↓' }));
   const select = await screen.findByLabelText('选股日期');
   await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
   expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toMatchObject({

@@ -43,12 +43,12 @@ it('使用整手收益与同区间基准，切换开发段不混入模拟结果'
 it('详情区分冻结目标与已生成的委托，回撤和对照口径与总表一致', () => {
   const batch = campaign();
   render(<CrossSectionResearch campaigns={[batch]} />);
-  fireEvent.click(screen.getByText('质量排序 · 前向研究'));
+  fireEvent.click(screen.getByRole('button', { name: '查看详情 ↓' }));
   expect(screen.getByText(/冻结 2 只目标/)).toHaveTextContent('待开盘按整手计算委托');
   expect(screen.queryByText(/冻结 2 笔委托/)).toBeNull();
   expect(screen.getByText('对照收益')).toBeVisible();
   expect(screen.getByText('-7.00%')).toBeVisible();
-  expect(screen.getAllByText('-4.00%')).toHaveLength(4);
+  expect(within(screen.getByLabelText('日频研究详情')).getAllByText('-4.00%')).toHaveLength(4);
 });
 
 it('分列实际股票仓位和持有的目标股数量，标出复用历史日期的迭代', () => {
@@ -113,4 +113,69 @@ it('复现原对照的研究只标为复验', () => {
   render(<ManagedComparisons campaigns={[batch]} />);
   expect(screen.getByText('复现原对照 · 仅回测')).toBeVisible();
   expect(screen.queryByText('待评议')).toBeNull();
+});
+
+it('联动日频列表、扣费收益和真实交易日曲线，切换阶段时重置读数', () => {
+  const batch = campaign();
+  const exec = batch.studies[0].dailyExecution!;
+  exec.holdout!.returnSeries = [['2026-12-10', -.001, 0, null], ['2026-12-11', .031, .041, .01]];
+  exec.development!.returnSeries = [['2026-11-24', 0, .041, .08]];
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  const list = within(screen.getByLabelText('日频策略列表'));
+  const overview = within(screen.getByLabelText('选中研究概览'));
+  expect(list.getByText('+3.10%')).toBeVisible();
+  expect(overview.queryByText('+25.00%')).toBeNull();
+  expect(overview.getByText('-1.00')).toBeVisible();
+  fireEvent.keyDown(overview.getByRole('slider'), { key: 'Home' });
+  expect(overview.getByRole('slider')).toHaveAttribute('aria-valuetext', '2026-12-10');
+  expect(overview.getByText('-0.10%', { selector: 'b' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '开发段' }));
+  expect(overview.getByRole('slider')).toHaveAttribute('aria-valuetext', '2026-11-24');
+  expect(list.getByText('0.00%')).toBeVisible();
+  expect(overview.getByText('+8.00%', { selector: 'b' })).toBeVisible();
+});
+
+it('同批次多策略可单独筛选，复验归入历史回测，缺值不借用分数仓位收益', () => {
+  const batch = campaign();
+  const other = campaign().studies[0];
+  Object.assign(other, { family: 'OTHER', name: '风险对照', versions: [], replicatesControl: true });
+  other.dailyExecution!.holdout!.strategy.net = null;
+  batch.studies.push(other);
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  const list = within(screen.getByLabelText('日频策略列表'));
+  fireEvent.click(list.getByText('风险对照'));
+  const overview = within(screen.getByLabelText('选中研究概览'));
+  expect(overview.getByText('缺少可用的整手估值')).toBeVisible();
+  expect(overview.queryByRole('slider')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /历史回测\s*1/ }));
+  expect(list.getAllByRole('button')).toHaveLength(1);
+  expect(list.getByText('对照复验')).toBeVisible();
+  const search = screen.getByRole('searchbox');
+  fireEvent.change(search, { target: { value: '质量' } });
+  expect(screen.getByRole('status')).toHaveTextContent('没有匹配的研究');
+  expect(screen.queryByLabelText('选中研究概览')).toBeNull();
+  fireEvent.click(screen.getByText('重置筛选'));
+  expect(within(screen.getByLabelText('日频策略列表')).getAllByRole('button')).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: /前向研究\s*1/ }));
+  expect(screen.getByLabelText('日频策略列表')).not.toHaveTextContent('风险对照');
+  expect(screen.getByLabelText('选中研究概览')).toHaveTextContent('质量排序');
+});
+
+it('失败任务没有策略时仍可打开原因，重复跳转到同一编号可再次展开', () => {
+  const failed = { id: 82, day: '2026-12-10', state: 'FAILED', studies: [], message: '行情未就绪' };
+  const original = window.location.href;
+  try {
+    window.history.replaceState(null, '', '#cross-research-82');
+    render(<div className="alpha-lab"><a href="#cross-research-82">跳至研究</a>
+      <CrossSectionResearch campaigns={[campaign(), failed]} /></div>);
+    expect(screen.getByLabelText('日频研究详情')).toHaveTextContent('行情未就绪');
+    fireEvent.click(screen.getByText(/返回列表/));
+    expect(screen.queryByLabelText('日频研究详情')).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '#81' } });
+    fireEvent.click(screen.getByText('跳至研究'));
+    expect(screen.getByLabelText('日频研究详情')).toHaveTextContent('执行失败');
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+  } finally {
+    window.history.replaceState(null, '', original);
+  }
 });
