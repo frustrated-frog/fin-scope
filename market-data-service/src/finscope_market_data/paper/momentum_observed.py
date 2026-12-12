@@ -8,7 +8,7 @@ from math import isfinite
 from statistics import fmean, median
 
 from . import cross_targets, decision_inputs, minute_archive_audit, return_targets, signal_diagnostics
-from .engine import EntryAllocation, INTERVAL, advance, money, new_book, score, unfilled_reason
+from .engine import ENGINE, EntryAllocation, INTERVAL, advance, money, new_book, score, unfilled_reason
 
 
 def frames(panel, points):
@@ -50,14 +50,15 @@ def replay(panel, points, rule, capital, *, recorded_scores=True, snapshots=None
         if snapshot:
             histories, announced, universe = snapshot
             visible = set(histories)
+        ranked_engine = observed.get("rankedEngine", ENGINE)
         if recorded_scores and not snapshot:
             # The rule's score is independent of holdings. Both exit variants can use the same stored rankings.
             observed_scores = {code: observed["scores"].get(code) if code in histories else None for code in panel}
             current = advance(book, rule, histories, at, announced, capital, universe=list(panel),
-                              decide=lambda *_: (None, observed_scores), classic_exit=exit_policy, entry_allocation=allocation)
+                              decide=lambda *_: (None, observed_scores), classic_exit=exit_policy, entry_allocation=allocation, ranked_engine=ranked_engine)
         else:
             current = advance(book, rule, histories, at, announced, capital, universe=universe,
-                              classic_exit=exit_policy, entry_allocation=allocation)
+                              classic_exit=exit_policy, entry_allocation=allocation, ranked_engine=ranked_engine)
         matching["missingQuotes"] += len(visible - histories.keys())
         matching["scoreFrames"] += current["scores"] == observed["scores"]
         matching["equityFrames"] += current["equity"] == observed["equity"]

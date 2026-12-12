@@ -12,7 +12,7 @@ from .alpha_daily import get
 from .cross_universe import DatedSelection, UniverseScreen
 from .cross_panel import CrossPanel, period
 from .cross_signals import ClockedPanel, ResearchPanel
-from .engine import COMMISSION_RATE, MIN_COMMISSION, SHANGHAI, SLIPPAGE, advance, money, unfilled_reason, valid_bar
+from .engine import MIN_COMMISSION, SHANGHAI, advance, money, one_lot_cost, unfilled_reason, valid_bar
 from .opening_feed import attach_quote_audit, opening_window, ready_to_match
 from .python_runtime import PythonStrategy
 
@@ -142,11 +142,6 @@ def match_weight_open(book, bars, end, published, capital):
                  reason="按开盘价格分配整手及跟踪未完成目标")
     forward_attribution.record_marks(book, point)
     return point
-
-
-def one_lot_cost(code, close):
-    gross = close * (1 + SLIPPAGE) * (200 if code.startswith(("688", "689")) else 100)
-    return gross + max(MIN_COMMISSION, gross * COMMISSION_RATE)
 
 
 def target_deviation(book):

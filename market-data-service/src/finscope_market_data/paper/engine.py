@@ -16,6 +16,7 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 INTERVAL = timedelta(minutes=5)
 LEGACY_ENGINE = "cn-paper-5m-v1"
 ENGINE = "cn-paper-5m-v2"
+RANKED_ENGINE = "cn-paper-ranked-5m-v3"
 
 
 class Term(BaseModel):
@@ -102,6 +103,15 @@ SELL_TAX = 0.0005
 SLIPPAGE = 0.0005
 
 
+def trading_lot(code):
+    return 200 if code.startswith(("688", "689")) else 100
+
+
+def one_lot_cost(code, close):
+    gross = close * (1 + SLIPPAGE) * trading_lot(code)
+    return gross + max(MIN_COMMISSION, gross * COMMISSION_RATE)
+
+
 def sellable_shares(position, day):
     return sum(q for bought, q in position.get("lots", []) if bought < day)
 
@@ -144,7 +154,7 @@ def execute(book, order, bar, end, *, participation=0.05, extra_slippage=0., liq
 
 def execute_priced(book, order, opening, price, end, capacity, *, capacity_reason, liquidity_left=None, approve=None):
     code, side = order["code"], order["side"]
-    lot = 200 if code.startswith(("688", "689")) else 100
+    lot = trading_lot(code)
     pos = book["positions"].get(code, {})
     capacity = capacity // lot * lot
     if liquidity_left is not None:
@@ -241,7 +251,7 @@ def mark_portfolio(book, histories, end, universe):
 
 
 def advance(book, rule, histories, end, available, capital, *, universe=None, decide=None, legacy=False, decision_clock=None,
-            check_sellable=True, classic_exit=None, entry_allocation=None):
+            check_sellable=True, classic_exit=None, entry_allocation=None, ranked_engine=RANKED_ENGINE):
     """Only histories with a fresh closed bar may signal or fill."""
     universe = universe or list(histories)
     waiting = []
@@ -273,7 +283,11 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
     pending_codes = {o["code"] for o in waiting}
     ranked = list(enumerate(ranking, 1))
     free = rank_limit = budget = 0
+    check_entry_cash = targets is None and not legacy and ranked_engine == RANKED_ENGINE
+    cash_blocks = {}
     if targets is None:
+        if check_entry_cash:
+            remaining_cash = money(book["cash"] - sum(o["budget"] for o in waiting if o["side"] == "BUY"))
         holding_limit = entry_allocation.holdings if entry_allocation is not None else rule.slots
         rank_limit = entry_allocation.candidate_limit if entry_allocation is not None else rule.slots
         budget = equity * entry_allocation.budget_weight if entry_allocation is not None else equity / rule.slots
@@ -286,14 +300,16 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
         if code in pending_codes:
             continue
         value = scores[code]
+        order_budget = budget
         if targets is not None:
             if code not in targets:
                 continue
             delta = equity * targets[code] - values.get(code, 0)
             price = histories[code][-1].close
-            lot = 200 if code.startswith(("688","689")) else 100
+            lot = trading_lot(code)
             if abs(delta) < price * lot and not (targets[code] == 0 and code in values):
                 continue
+            order_budget = abs(delta)
             side = "BUY" if delta > 0 else "SELL"
             reason = explanations.get(code, f"策略目标仓位 {targets[code]:.1%}")
         elif code in values and value <= rule.exit:
@@ -305,12 +321,19 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
             if reason is None:
                 continue
         elif code not in values and free > 0 and value >= rule.entry and rank <= rank_limit:
+            if check_entry_cash:
+                order_budget = money(max(0, min(budget, remaining_cash)))
+                minimum = money(one_lot_cost(code, histories[code][-1].close))
+                if order_budget < minimum:
+                    cash_blocks[code] = dict(budget=order_budget, minimum=minimum)
+                    continue
+                remaining_cash = money(remaining_cash - order_budget)
             side, reason = "BUY", "排名进入目标范围并达到买入阈值"
             free -= 1
         else:
             continue
         order = dict(code=code, side=side, reason=reason, score=value, rank=rank,
-                     available=available.isoformat(), budget=money(abs(delta) if targets is not None else budget))
+                     available=available.isoformat(), budget=money(order_budget))
         if code in explanations:
             order["signalReason"] = explanations[code]
         if targets is not None and side == "SELL" and targets[code] > 0:
@@ -323,10 +346,16 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
         book["pending"].append(order)
         events.append(dict(**order, action="信号"))
     book.update(equity=equity, last=end.isoformat())
-    return dict(at=end.isoformat(), equity=equity, benchmark=money(benchmark * capital),
+    point = dict(at=end.isoformat(), equity=equity, benchmark=money(benchmark * capital),
                 cash=book["cash"], scores=scores, events=events, stale=book["stale"],
                 holdings={c:sum(q for _,q in pos["lots"]) for c,pos in book["positions"].items()},
                 reason="已检查持仓和入场条件" if ranking else "因子窗口数据不足")
+    if check_entry_cash:
+        point["rankedEngine"] = ranked_engine
+    if cash_blocks:
+        point["entryCashBlocks"] = cash_blocks
+        point["reason"] += f"，{len(cash_blocks)} 只候选的可用预算不足一手"
+    return point
 
 
 def valid_bar(bar):

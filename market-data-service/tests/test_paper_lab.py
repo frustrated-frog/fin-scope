@@ -380,3 +380,35 @@ async def test_close_poll_preserves_valuation_and_restart_requires_real_close_po
         statuses = dict(db.execute("SELECT id,status FROM paper_account"))
         assert statuses == {1: minute_poll.CLOSED, 2: minute_poll.CLOSED_STALE, 3: minute_poll.WAITING_QUOTES}
         assert db.execute("SELECT count(*) FROM paper_point").fetchone()[0] == 2
+
+
+def test_ranked_order_checks_minimum_before_using_slot_and_keeps_original_rank_limit():
+    from finscope_market_data.paper.engine import ENGINE, EntryAllocation, RANKED_ENGINE
+
+    quotes = {code: bars(prices)["600000"] for code, prices in [
+        ("688001", [8, 9, 10]), ("600002", [9, 9.5, 10]), ("600003", [9, 9.1, 9.2])]}
+    allocation = EntryAllocation(1, 2, 1.)
+    # A 200-share order is just beyond budget after slippage and minimum commission.
+    book = new_book(2005)
+    point = advance(book, RULE, quotes, START, START, 2005, entry_allocation=allocation)
+    assert point["entryCashBlocks"] == {"688001": {"budget": 2005., "minimum": 2006.}}
+    assert point["rankedEngine"] == RANKED_ENGINE
+    assert [(order["code"], order["rank"]) for order in book["pending"]] == [("600002", 2)]
+    restricted = new_book(2005)
+    advance(restricted, RULE, quotes, START, START, 2005)
+    assert not restricted["pending"]
+    original = new_book(2005)
+    advance(original, RULE, quotes, START, START, 2005, ranked_engine=ENGINE)
+    assert original["pending"][0]["code"] == "688001"
+
+
+def test_ranked_buys_reserve_cash_for_waiting_and_new_orders():
+    from finscope_market_data.paper.engine import EntryAllocation
+
+    quotes = {code: bars([9, 9.5, 10])["600000"] for code in ("600001", "600002", "600003")}
+    book = new_book(3600)
+    book["pending"] = [dict(code="600009", side="BUY", available=START.isoformat(), budget=1600)]
+    point = advance(book, RULE, quotes, START, START, 3600, entry_allocation=EntryAllocation(4, 3, .4))
+    assert [(e["code"], e["budget"]) for e in point["events"]] == [("600001", 1440.)]
+    assert point["entryCashBlocks"]["600002"] == {"budget": 560., "minimum": 1005.5}
+    assert book["cash"] == 3600

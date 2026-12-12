@@ -5,7 +5,7 @@ from datetime import datetime
 import json
 
 from . import decision_inputs
-from .engine import advance, money, new_book, score, sellable_shares, settle_fill
+from .engine import ENGINE, advance, money, new_book, score, sellable_shares, settle_fill
 
 
 def latest_inputs(db, version, cutoff):
@@ -77,10 +77,12 @@ def compare(rule, capital, frames, *, opening=None):
     counts = Counter(dict(scorePairs=0, changedScores=0, recordedMatches=0, changedRanks=0, changedMembers=0,
                           changedBuys=0, changedFills=0, ledgerMatches=0))
     for at, quotes, ready, universe, recorded in frames:
-        left = advance(original, rule, quotes, at, ready, capital, universe=universe)
+        ranked_engine = recorded.get("rankedEngine", ENGINE)
+        left = advance(original, rule, quotes, at, ready, capital, universe=universe, ranked_engine=ranked_engine)
         scores = {code: score(rule, [final[code, bar.observed_at] for bar in quotes[code]]) if code in quotes else None
                   for code in universe}
-        right = advance(revised, rule, quotes, at, ready, capital, universe=universe, decide=lambda *_: (None, scores))
+        right = advance(revised, rule, quotes, at, ready, capital, universe=universe, decide=lambda *_: (None, scores),
+                        ranked_engine=ranked_engine)
         counts["recordedMatches"] += left["scores"] == recorded["scores"]
         for code, old_score in left["scores"].items():
             if old_score is not None or scores[code] is not None:

@@ -30,7 +30,7 @@ from .timeframes import ForwardFeatures
 from .datasets import ResearchDatasets
 from . import attribution, cross_targets, decision_inputs, forward_attribution, ledger_factor_risk, minute_poll, performance_ledger
 from .actions import read_actions, verified_dates
-from .engine import ENGINE, INTERVAL, SHANGHAI, Rule, advance, money, new_book, valid_bar
+from .engine import RANKED_ENGINE, INTERVAL, SHANGHAI, Rule, advance, money, new_book, valid_bar
 
 from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.overnight.engine import expected_times
@@ -161,7 +161,7 @@ class PaperLab:
         payload = spec.model_dump(mode="json")
         if payload["rule"].get("minimumHoldSessions") is None:
             payload["rule"].pop("minimumHoldSessions", None)
-        fingerprint = hashlib.sha256(dumps([ENGINE, payload]).encode()).hexdigest()
+        fingerprint = hashlib.sha256(dumps([RANKED_ENGINE, payload]).encode()).hexdigest()
         parent = None
         with self.db() as db:
             row = db.execute("SELECT id FROM paper_version WHERE fingerprint=?", (fingerprint,)).fetchone()
@@ -193,7 +193,7 @@ class PaperLab:
             curve.append(sample)
         if len(curve) <= max(t.window for t in spec.rule.terms):
             raise HTTPException(422, "股票池共同的历史五分钟行情不足，无法验证此版本")
-        summary = dict(curve=curve, trades=fills, fills=book["fills"], fees=book["fees"], engine=ENGINE)
+        summary = dict(curve=curve, trades=fills, fills=book["fills"], fees=book["fees"], engine=RANKED_ENGINE)
         with self.db() as db:
             db.execute("INSERT INTO paper_version(fingerprint,spec,history,created) VALUES(?,?,?,?) ON CONFLICT(fingerprint) DO NOTHING",
                        (fingerprint, dumps(payload), dumps(summary), now.isoformat()))
