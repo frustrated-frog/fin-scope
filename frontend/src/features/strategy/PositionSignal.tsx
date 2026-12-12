@@ -14,6 +14,11 @@ export type Signal = {
   code: string;
   name?: string | null;
 } & (
+  | { kind: 'BUDGET'; scale: number; newOnly: boolean; base: number; target: number;
+      nextDay?: string; nextExposure?: number }
+  | ({ kind: 'DURABLE_PICK'; before: number; after: number; growing: number; streak: number; period: string } & Execution)
+  | ({ soldAt: string; momentum: number | null; index20: number | null; reason: string; pullback?: number; today?: number }
+    & ({ kind: 'WAIT' } | ({ kind: 'REENTER' } & Execution)))
   | ({ kind: 'PICK'; beforeRank: number; afterRank: number; earnings?: number; cashChange?: number;
        peers?: number; peerGrowth?: number; peerRise?: number; inflowDays?: number; flowShare?: number } & Execution)
   | ({ gain: number; stock5: number; index5: number } & ({ kind: 'EXTEND' } | ({ kind: 'SHORTEN' } & Execution)))
@@ -84,7 +89,45 @@ function RotationRow({ signal }: { signal: Signal & Rotation }) {
   </div>;
 }
 
-export function SignalRow({ signal, reference }: { signal: Signal; reference?: Signal }) {
+function BudgetBar({ label, value, missing }: { label: string; value?: number; missing?: string }) {
+  return <div><span>{label}</span><b>{value == null ? missing : percent(value)}</b>
+    {value != null && <i aria-hidden="true"><i style={{ width: percent(Math.min(1, Math.max(value, 0))) }} /></i>}
+  </div>;
+}
+
+export function SignalRow({ signal, reference, last }: { signal: Signal; reference?: Signal; last?: boolean }) {
+  if (signal.kind === 'BUDGET') {
+    return <div className="vc-budget">
+      <div><strong>{signal.newOnly ? '新开仓' : '全部目标'} × {percent(signal.scale, 0)}</strong>
+        <span>{signal.base === signal.target ? '目标未变' :
+          '少配 ' + ((signal.base - signal.target) * 100).toFixed(2) + ' 个百分点'}</span></div>
+      <div className="vc-budget-bars">
+        <BudgetBar label="调整前" value={signal.base} />
+        <BudgetBar label="调整后" value={signal.target} />
+        <BudgetBar label={(signal.nextDay?.slice(5) ?? '次日') + ' 收盘实际'} value={signal.nextExposure}
+          missing={last ? '段末无次日' : '估值不足'} />
+      </div>
+    </div>;
+  }
+  if (signal.kind === 'DURABLE_PICK') {
+    return <div className="vc-pick">
+      <div><strong>{signal.name ?? signal.code}</strong><span>第 {signal.before} → {signal.after} 名</span>
+        <em>{outcome(signal, '买入')}</em></div>
+      <div><span>截至 {signal.period}</span><span>单季净利同比增长 <b>{signal.growing} / 3 季</b></span>
+        <span>最近连续 <b>{signal.streak} 季</b></span></div>
+    </div>;
+  }
+  if (signal.kind === 'WAIT' || signal.kind === 'REENTER') {
+    return <div className="vc-pick">
+      <div><strong>{signal.name ?? signal.code}</strong><span>{signal.soldAt} 清仓</span>
+        <em>{signal.kind === 'WAIT' ? '暂缓买回' : outcome(signal, '买入')}</em></div>
+      <div><span>{signal.reason}</span>
+        {signal.momentum != null && <span>个股 20 日 <b className={sign(signal.momentum)}>{returns(signal.momentum)}</b></span>}
+        {signal.pullback != null && <span>离场后回调 <b>{returns(signal.pullback)}</b></span>}
+        {signal.today != null && <span>当日 <b className={sign(signal.today)}>{returns(signal.today)}</b></span>}
+      </div>
+    </div>;
+  }
   if (signal.kind === 'PICK') {
     return <div className="vc-pick">
       <div><strong>{signal.name ?? signal.code}</strong>

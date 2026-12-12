@@ -31,10 +31,21 @@ function Reading({ label, value }: { label: string; value?: number | null }) {
 }
 
 const rotationRules = ['ROTATE', 'PERSIST', 'DECAY_ROTATE', 'QUALIFIED'];
-const entryRules = ['GROWTH', 'INDUSTRY', 'INFLOW', 'BLEND'];
+const entryRules = ['GROWTH', 'INDUSTRY', 'INFLOW', 'BLEND', 'DURABLE'];
+const budgetRules = ['REGIME', 'REGIME_NEW', 'DURABLE_REGIME', 'REENTRY_REGIME', 'CYCLE'];
+const repeatRules = ['REENTRY', 'DURABLE_REENTRY'];
 const durationRules = ['EXTEND', 'SHORTEN', 'DURATION'];
 const stagedRules = ['STAGED', 'NO_REFILL'];
 function noSignal(rule: string, hasSignals: boolean, rebound?: boolean) {
+  if (repeatRules.includes(rule)) {
+    return hasSignals ? '当日无再入场检查或新仓提名。' : '本段未出现清仓后十个交易日内再次入选的目标。';
+  }
+  if (budgetRules.includes(rule)) {
+    return '当日没有可调整的持仓目标。';
+  }
+  if (rule === 'ORIGINAL') {
+    return '原策略作为对照，未加改进规则。';
+  }
   if (entryRules.includes(rule)) {
     return hasSignals ? '当日没有因排名提升而新增的目标。' : '本段没有因排名提升而新增的目标。';
   }
@@ -65,15 +76,21 @@ export function TimingReview({ market, current, base, trail, benchmark, counterp
   const states = market.map(stateOf);
   const days = labels.flatMap((day, i) => current.signals?.[day]?.length ? [i] : []);
   const rotation = rotationRules.includes(current.rule);
-  const signalTitle = entryRules.includes(current.rule) ? '新仓排名变动' : durationRules.includes(current.rule)
+  const budget = budgetRules.includes(current.rule);
+  const repeat = repeatRules.includes(current.rule);
+  const signalTitle = budget ? '组合仓位' : repeat ? '二次入场' :
+    entryRules.includes(current.rule) ? '新仓排名变动' : durationRules.includes(current.rule)
     ? '持有期调整' : current.rule === 'OPPORTUNITY' ? '选股与持有信号' : rotation ? '持仓与候选' : '规则信号';
   const staged = stagedRules.includes(current.rule);
   const recovery = ['REBOUND', 'FLEX'].includes(current.rule);
   const focus = rotation ? 'ROTATE' : staged ? 'TRIM' : recovery ? 'RELEASE' : current.rule === 'MANAGED' ? 'ROTATE' : 'SIZE';
   const trades = days.filter(i => current.signals?.[labels[i]]?.some(s => s.kind === focus));
+  const adjusted = days.filter(i => current.signals?.[labels[i]]?.some(s => s.kind === 'BUDGET' && s.base !== s.target));
+  const checked = days.filter(i => current.signals?.[labels[i]]?.some(s => s.kind === 'WAIT' || s.kind === 'REENTER'));
   const firstRebound = recovery ? market.findIndex(item => item.rebound) : -1;
   const firstDifference = rotation ? days.find(i => counterpart?.signals?.[labels[i]]?.some(s => s.kind === 'ROTATE')) : null;
-  const [cursor, pick] = useState(trades[0] ?? firstDifference ?? (firstRebound >= 0 ? firstRebound : days[0] ?? labels.length - 1));
+  const [cursor, pick] = useState(adjusted[0] ?? checked[0] ?? trades[0] ?? firstDifference ??
+    (firstRebound >= 0 ? firstRebound : days[0] ?? labels.length - 1));
   const index = Math.min(cursor, labels.length - 1);
   const { day, index1, index5, index20, breadth1, breadth, covered, universe, rebound } = market[index];
   const events = current.signals?.[day] ?? [];
@@ -130,7 +147,8 @@ export function TimingReview({ market, current, base, trail, benchmark, counterp
       </div>
       <div className="vc-context-title">
         <strong>{signalTitle}</strong>
-        <span>{rotation ? days.length + ' 日比较 · ' + trades.length + ' 日拟换仓' :
+        <span>{budget ? days.length + ' 日有目标 · ' + adjusted.length + ' 日调整' :
+          repeat ? checked.length + ' 日检查再入场' : rotation ? days.length + ' 日比较 · ' + trades.length + ' 日拟换仓' :
           recovery ? trades.length + ' 日额外放行' : staged ? trades.length + ' 日拟减仓' :
             current.rule === 'TILT' ? trades.length + ' 日调整' : days.length + ' 个触发日'}
           {index === market.length - 1 && ' · 区间末日'}</span>
@@ -140,7 +158,7 @@ export function TimingReview({ market, current, base, trail, benchmark, counterp
         </div>
       </div>
       <div className="vc-events" key={day}>
-        {events.map(signal => <SignalRow key={signal.code + signal.kind} signal={signal}
+        {events.map(signal => <SignalRow key={signal.code + signal.kind} signal={signal} last={index === market.length - 1}
           reference={trail?.signals?.[day]?.find(item => item.code === signal.code)} />)}
         {!events.length && <span className="vc-muted">{noSignal(current.rule, days.length > 0, rebound)}</span>}
       </div>

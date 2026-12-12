@@ -389,3 +389,41 @@ it('选股与持有用同一日的因子、排名、持仓及次日成交，缺�
   expect(panel.getByText('本段缺少该规则所需的完整因子数据')).toBeVisible();
   expect(panel.queryByLabelText('市场与持仓时机')).toBeNull();
 });
+
+it('盈利、再入场和动态仓位共用同一收盘日，区分实际仓位、无触发和样本末日', () => {
+  const batch = campaign();
+  const first = '2026-12-10', last = '2026-12-11';
+  const row = { rule: 'ORIGINAL', label: '原策略', description: '按原版运行', net: .03, maximumDrawdown: .01,
+    meanExposure: .8, changedDays: 0, fills: 1, requested: 1, fees: 5, staleMarks: 0, unresolvedActionDays: 0,
+    series: [0, .03] };
+  const budget = { kind: 'BUDGET', code: '', base: .8, target: .4, scale: .5, newOnly: false } as const;
+  const sample: VariantStudy['phases']['holdout'] = {
+    start: first, end: last, days: 2, benchmark: .015, flow: { candidates: 600, reported: 599 },
+    market: [{ day: first }, { day: last }],
+    rows: [row, { ...row, rule: 'REENTRY', label: '回调后二次入场' },
+      { ...row, rule: 'CYCLE', label: '三项联合', covered: 400, signals: {
+        [first]: [{ ...budget, nextDay: last, nextExposure: .35 },
+          { kind: 'DURABLE_PICK', code: '600001', growing: 2, streak: 1, period: '2026-09-30', before: 4,
+            after: 1, outcome: 'FILLED', executionDay: last, shares: 100 },
+          { kind: 'WAIT', code: '600002', soldAt: '2026-12-08', momentum: .07, index20: .05, reason: '未企稳' }],
+        [last]: [budget, { kind: 'REENTER', code: '600002', soldAt: '2026-12-08', momentum: .09, index20: .06,
+          pullback: -.02, today: .01, reason: '收涨', outcome: 'SAMPLE_END' }] } }],
+  };
+  batch.studies[0].variantStudy = { capital: 10000, asOf: last, created: last, phases: { holdout: sample, development: sample } };
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  const panel = within(screen.getByLabelText('单项改进对照'));
+  expect(panel.getByRole('button', { name: '盈利、再入场与仓位' })).toHaveAttribute('aria-pressed', 'true');
+  expect(panel.getByText(/三季盈利覆盖 400/)).toBeVisible();
+  expect(panel.getByText('第 4 → 1 名')).toBeVisible();
+  expect(panel.getByText('2 / 3 季')).toBeVisible();
+  expect(panel.getByText('12-11 买入 100 股')).toBeVisible();
+  expect(panel.getByText('暂缓买回')).toBeVisible();
+  expect(panel.getByText('少配 40.00 个百分点')).toBeVisible();
+  expect(panel.getByText('35.00%')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: /下一信号日/ }));
+  expect(panel.getByText('段末无次日')).toBeVisible();
+  expect(panel.getByText('段末无次日行情')).toBeVisible();
+  expect(panel.getByText('-2.00%')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: /回调后二次入场/ }));
+  expect(panel.getByText(/本段未出现清仓后/)).toBeVisible();
+});

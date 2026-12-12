@@ -431,7 +431,7 @@
 .dr-desk .vc-bar .dr-phase button {
   white-space: nowrap;
 }
-@container (max-width: 1240px) {
+@container (max-width: 1390px) {
   .vc-bar:has(.dr-phase:first-of-type > :nth-child(5)) {
     display: grid;
     grid-template-columns: auto auto auto 1fr auto;
@@ -481,4 +481,46 @@
   margin-left: auto;
   font-style: normal;
   color: var(--st-ink);
+}
+.vc-events:has(.vc-budget) {
+  display: flex;
+  flex-direction: column;
+  max-height: 216px;
+}
+.vc-budget {
+  order: -1;
+  padding: 6px 0 10px;
+}
+.vc-budget > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  color: var(--st-ink-soft);
+}
+.vc-budget strong {
+  color: var(--st-cyan);
+}
+.vc-budget-bars {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  padding-top: 8px;
+}
+.vc-budget-bars b {
+  display: block;
+  font: 600 14px/24px var(--st-mono);
+  color: var(--st-ink);
+}
+.vc-budget-bars i {
+  display: block;
+  height: 4px;
+  background: var(--st-line);
+}
+.vc-budget-bars i i {
+  background: var(--st-ink-soft);
+}
+.vc-budget-bars div:nth-child(2) i i {
+  background: var(--st-cyan);
+}
+.vc-budget-bars div:last-child i i {
+  background: var(--st-indigo);
 }

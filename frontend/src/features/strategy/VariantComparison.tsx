@@ -19,6 +19,8 @@ export type VariantStudy = {
 };
 
 const groups: Record<string, string> = {
+  DURABLE: '选股', REENTRY: '入场', REGIME: '仓位', REGIME_NEW: '仓位',
+  DURABLE_REENTRY: '组合', DURABLE_REGIME: '组合', REENTRY_REGIME: '组合', CYCLE: '组合',
   GROWTH: '选股', INDUSTRY: '选股', INFLOW: '选股', BLEND: '选股',
   EXTEND: '持有', SHORTEN: '持有', DURATION: '持有', OPPORTUNITY: '组合',
   PERSIST: '换仓', DECAY_ROTATE: '换仓', QUALIFIED: '换仓', STAGED: '止盈', NO_REFILL: '止盈',
@@ -29,6 +31,8 @@ const groups: Record<string, string> = {
   TRAIL: '退出', FADE: '退出', LOSS: '退出', QUALITY: '选股',
 };
 const comparison: Record<string, string> = {
+  REGIME_NEW: 'REGIME', REGIME: 'REGIME_NEW', DURABLE_REENTRY: 'DURABLE', DURABLE_REGIME: 'DURABLE',
+  REENTRY_REGIME: 'REGIME', CYCLE: 'DURABLE_REENTRY',
   OPPORTUNITY: 'BLEND', DURATION: 'SHORTEN',
   REBOUND: 'MARKET', FLEX: 'MARKET', CONFIRM: 'TRAIL', ADAPTIVE: 'TRAIL', DELAY: 'TRAIL', VOL_TRAIL: 'TRAIL',
   PERSIST: 'ROTATE', DECAY_ROTATE: 'ROTATE', QUALIFIED: 'ROTATE', STAGED: 'CONFIRM',
@@ -36,6 +40,9 @@ const comparison: Record<string, string> = {
 };
 
 const filters = {
+  cycle: { title: '盈利、再入场与仓位', defaultRule: 'CYCLE',
+    rules: ['ORIGINAL', 'DURABLE', 'REENTRY', 'REGIME_NEW', 'REGIME',
+      'DURABLE_REENTRY', 'DURABLE_REGIME', 'REENTRY_REGIME', 'CYCLE'] },
   quality: { title: '选股与持有', defaultRule: 'GROWTH',
     rules: ['ORIGINAL', 'GROWTH', 'INDUSTRY', 'INFLOW', 'BLEND', 'EXTEND', 'SHORTEN', 'DURATION', 'OPPORTUNITY'] },
   holdings: { title: '持仓管理', defaultRule: 'STAGED',
@@ -65,7 +72,7 @@ export function VariantComparison({ study, phase, onPhase, job }: {
 }) {
   const sample = study.phases[phase];
   const { flow, market } = sample;
-  const available = (['quality', 'holdings', 'rotation', 'adjustments', 'timing'] as const).filter(key => market?.length &&
+  const available = (Object.keys(filters) as (keyof typeof filters)[]).filter(key => market?.length &&
     sample.rows.some(row => row.rule === filters[key].defaultRule));
   const [selected, select] = useState(available.length ? filters[available[0]].defaultRule : 'ORIGINAL');
   const [filter, setFilter] = useState<Filter>(available[0] ?? 'all');
@@ -77,7 +84,7 @@ export function VariantComparison({ study, phase, onPhase, job }: {
   }
   const current = rows.find(row => row.rule === selected) ?? base;
   const missing = (row: Trial) => row.rule === 'QUALITY' && !flow.reported ||
-    row.covered === 0 && row.rule !== 'OPPORTUNITY';
+    row.covered === 0 && (row.rule === 'DURABLE' || (row.rule !== 'OPPORTUNITY' && !filters.cycle.rules.includes(row.rule)));
   const counterpart = rows.find(row => row.rule === comparison[current.rule] && !missing(row));
   const scale = Math.max(.0001, ...rows.map(row => Math.abs(row.net ?? 0)));
   return <section className="vc-panel" aria-label="单项改进对照">
@@ -151,7 +158,11 @@ export function VariantComparison({ study, phase, onPhase, job }: {
         trail={rows.find(row => row.rule === 'TRAIL')} counterpart={counterpart} benchmark={sample.benchmarkSeries} />}
     <footer>
       <span>历史复算 · 次日开盘价近似 · 整手交易 · 现金分红税前 · 未改动模拟账户</span>
-      {groups[current.rule] === '持有' ? <span>按实际持仓成本计算浮盈亏 · 最低持有期逐批检查</span>
+      {(group === filters.cycle || (current !== base && filters.cycle.rules.includes(current.rule))) ? <span>
+        {current.covered != null ? '三季盈利覆盖 ' + current.covered.toLocaleString('zh-CN') + ' / ' +
+          flow.candidates.toLocaleString('zh-CN') + ' 股日 · 缺数保留原名次' :
+          '按实际清仓日计算再入场间隔 · 目标仓位与成交后仓位可能不同'}
+      </span> : groups[current.rule] === '持有' ? <span>按实际持仓成本计算浮盈亏 · 最低持有期逐批检查</span>
         : current.covered != null ? <span>
         {current.covered ? '新仓因子覆盖 ' + current.covered.toLocaleString('zh-CN') + ' / ' +
           flow.candidates.toLocaleString('zh-CN') + ' 股日 · 原排名和因子各占一半，缺项保留原位' :
