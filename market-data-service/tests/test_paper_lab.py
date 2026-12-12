@@ -61,6 +61,20 @@ def test_deployment_is_idempotent_and_starts_in_cash(tmp_path):
     assert lab.detail(1,"")["points"] == []
 
 
+def test_account_resolves_pending_target_names_before_any_trade(tmp_path):
+    lab = PaperLab(tmp_path/"lab.db", lambda: None, name_lookup=lambda codes: {c: "目标股" for c in codes})
+    spec = Research(rule=RULE, pool="COHORT", source="snapshot", capital=10000, codes=["600000"], origin="test")
+    with lab.db() as db:
+        db.execute("INSERT INTO paper_version VALUES(1,'x',?,'{}','now')", (spec.model_dump_json(),))
+    lab.deploy(1)
+    with lab.db() as db:
+        db.execute("""UPDATE paper_account SET book=json_set(book,'$.crossTargets',json_object('600001',0.3))
+                      WHERE id=1""")
+    detail = lab.detail(1, "")
+    assert detail["stockNames"]["600001"] == "目标股"
+    assert detail["book"]["positions"] == {} and not detail["points"]
+
+
 def test_invalid_thresholds():
     with pytest.raises(ValueError):
         Rule.model_validate({**RULE.model_dump(),"exit":2})

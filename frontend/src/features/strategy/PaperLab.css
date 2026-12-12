@@ -282,6 +282,26 @@
 .paper-execution-health strong { color:var(--research-accent); }
 .paper-lab .paper-execution-health details { margin:0; }
 
+.paper-lab .opening-targets {
+  margin: 10px 0;
+  padding: 10px 12px;
+  background: var(--st-panel);
+  border: 1px solid var(--st-line);
+  border-radius: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.opening-targets > div:first-child { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
+.opening-targets > div:first-child strong { color: var(--st-cyan); font-size: 14px; }
+.opening-targets > div:first-child span:last-child { margin-left: auto; color: var(--st-ink-soft); }
+.opening-targets .opening-target-scroll { max-height: 220px; overflow: auto; margin-bottom: 6px; }
+.opening-target-scroll table { width: 100%; border-collapse: collapse; }
+.opening-target-scroll :is(td, th) { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--st-line); }
+.opening-target-scroll th:first-child { text-align: left; }
+.opening-target-scroll thead th { position: sticky; top: 0; background: var(--st-panel); color: var(--st-ink-soft); }
+.opening-target-scroll i { display: inline-block; height: 5px; margin-right: 8px; background: var(--st-accent); }
+.opening-targets small { color: var(--st-ink-soft); font-weight: 400; font-size: 11px; }
+
 .paper-account-detail {
   display: grid;
   min-width: 0;

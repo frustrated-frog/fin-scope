@@ -40,6 +40,7 @@ interface BasicRule {
   slots: number;
 }
 interface PythonRule {
+  crossUniverseMode?: 'MARKET_DAILY' | 'MARKET_MINUTE' | null;
   studyMode?: 'ORIGINAL' | 'LOTS' | 'LOTS_GATE' | null;
   kind: 'python';
   recipe?: ClassicRecipe;
@@ -69,6 +70,10 @@ interface Position {
   price: number;
 }
 interface Book {
+  crossPlan?: { day: string; asOf?: string; frozen: string; targetExecution?: boolean; consumed?: boolean;
+    remaining?: Record<string, string> | null; retryAttempt?: boolean };
+  crossTargets?: Record<string, number>;
+  crossReduceOnly?: string[];
   executionCosts?:ExecutionCosts;
   rebalancePlan?:RebalancePlan;
   equity: number;
@@ -185,6 +190,39 @@ const currency = (n: number) =>
     maximumFractionDigits: 2,
   });
 const pct = (n: number) => (n > 0 ? '+' : '') + (n * 100).toFixed(2) + '%';
+
+function OpeningTargets({ book, names }: { book: Book; names?: Record<string, string> }) {
+  const plan = book.crossPlan;
+  const weights = book.crossTargets;
+  if (!plan?.targetExecution || plan.consumed || !weights) {
+    return null;
+  }
+  const codes = plan.remaining ? Object.keys(plan.remaining) : [...new Set([...Object.keys(weights), ...Object.keys(book.positions)])];
+  const total = Object.values(weights).reduce((sum, w) => sum + w, 0);
+  return <section className="opening-targets" aria-label="模拟开盘计划">
+    <div>
+      <strong>{plan.day} · 模拟开盘{plan.retryAttempt ? '重试' : '计划'}</strong>
+      <span>组合目标 {(total * 100).toFixed(1)}%</span>
+      <span>{plan.asOf} 收盘数据 · {plan.frozen.slice(5, 16).replace('T', ' ')} 冻结</span>
+    </div>
+    {codes.length > 0 ? <div className="opening-target-scroll"><table>
+      <thead><tr><th>股票</th><th>当前持股</th><th>目标仓位</th><th>按当前权益折算 / 元</th><th>计划</th></tr></thead>
+      <tbody>{codes.map(code => {
+        const shares = book.positions[code]?.lots.reduce((sum, [, n]) => sum + n, 0) ?? 0;
+        const weight = weights[code] ?? 0;
+        return <tr key={code}>
+          <th scope="row">{names?.[code] ?? '名称待补'} <small>{code}</small></th>
+          <td>{shares} 股</td>
+          <td><i style={{ width: weight * 72 }} />{(100 * weight).toFixed(2)}%</td>
+          <td>{currency(weight * book.equity)}</td>
+          <td>{!weight ? '退出' : !shares ? '建仓' : book.crossReduceOnly?.includes(code) ? '仅保留或减仓' : '按目标调整'}</td>
+        </tr>;
+      })}</tbody>
+    </table></div> : <span>空仓，无待执行目标</span>}
+    <small>目标金额按当前权益估算。开盘后按首根五分钟行情、整手和费用模拟撮合，实际成交见执行记录。</small>
+  </section>;
+}
+
 const features: Record<string, string> = {
   momentum: '区间涨跌幅',
   volatility: '收益波动率',
@@ -779,6 +817,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                   <p className="classic-ai-pending">等待首个盘中观察。09:35 读取上一交易日已收盘的日线。{classic.rebalance === 'DAILY' ? '10:15、14:45' : '调仓日 14:45'} 评估仓位，比较维持原仓、部分调仓和目标调仓。盘中每五分钟检查风控与模拟成交。</p>}
                 {classic && spec.origin && spec.origin!==spec.rule.name && <p>本次研究问题 · {spec.origin}</p>}
                 {accountsOnly && book && detail && <>
+                  {active.lifecycle === 'RUNNING' && <OpeningTargets book={book} names={detail.stockNames}/>}
                   <ExecutionSession key={active.id+':'+detail.day} day={detail.day} days={detail.days} points={detail.points}
                     onDay={setDay} opening={detail.daySummary?.openingEquity} capital={spec.capital} name={stockName}
                     replay={at=>{
@@ -800,7 +839,9 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                 {accountsOnly && detail && <PerformanceLedger key={'forward-ledger-' + active.id}
                   version={active.id} source="FORWARD" stockNames={detail.stockNames}
                   latestClose={detail.daily?.filter(p => p.at.slice(11,16) === '15:00').slice(-1)[0]?.at}/>}
-                {!accountsOnly && <p>初始本金 ¥{currency(spec.capital)} · 五分钟撮合 · {classic ? '快照末期股票池 ' : ''}{spec.codes.length} 只</p>}
+                {!accountsOnly && <p>初始本金 ¥{currency(spec.capital)} · {spec.rule.kind === 'python' && spec.rule.crossUniverseMode
+                  ? (spec.rule.crossUniverseMode === 'MARKET_DAILY' ? '日线开盘近似 · 逐日股票池' : '五分钟撮合 · 逐日股票池')
+                  : <>五分钟撮合 · {classic ? '快照末期股票池 ' : ''}{spec.codes.length} 只</>}</p>}
                 {accountsOnly && <div className="paper-account-detail">
                   {book && <AccountPortfolioRisk key={active.id} version={active.id}
                     day={day || detail?.day || book.last?.slice(0,10) || ''} days={detail?.days ?? []}

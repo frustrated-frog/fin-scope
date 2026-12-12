@@ -46,6 +46,33 @@ test('research freezes the requested pool and leaves deployment to the user', as
   expect(posts).toEqual([endpoint]);
 });
 
+test('模拟开盘计划按未成交目标估算金额，处理后隐藏计划', async () => {
+  const rule = { name: '小本金组合', hypothesis: '检验单席预算', terms: [], entry: .01, exit: 0, slots: 3 };
+  const spec = { capital: 10000, codes: [], source: '逐日股票池', pool: 'COHORT', origin: '', rule };
+  const detail = { stockNames: { '600000': '目标甲' }, history: { curve: [], fills: 0, fees: 0 },
+    daily: [], days: [], day: '', points: [] };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => apiResponse(url.includes('/performance-ledger?')
+    ? { state: 'INSUFFICIENT_CLOSES', dates: [] } : detail)));
+  const account = (consumed: boolean) => {
+    const book = { equity: 10000, cash: 10000, realized: 0, fees: 0, fills: 0, positions: {},
+      crossTargets: { '600000': .95 / 3 }, crossPlan: { day: '2026-12-14', asOf: '2026-12-11',
+        frozen: '2026-12-12T15:20:13+08:00', targetExecution: true, consumed } };
+    const catalog = { rows: [{ id: 47, spec, book, started: '2026-12-12', lifecycle: 'RUNNING' as const }],
+      error: '', loading: false, refresh: vi.fn() };
+    return <PaperLab accountsOnly catalog={catalog} onExperiment={vi.fn()} onAccount={vi.fn()}
+      onBrowse={vi.fn()} onCompare={vi.fn()} />;
+  };
+  const view = render(account(false));
+  const plan = within(await screen.findByRole('region', { name: '模拟开盘计划' }));
+  expect(plan.getByText(/目标甲/)).toBeVisible();
+  expect(plan.getByText('0 股')).toBeVisible();
+  expect(plan.getByText('31.67%')).toBeVisible();
+  expect(plan.getByText('3,166.67')).toBeVisible();
+  expect(plan.getByText('建仓')).toBeVisible();
+  view.rerender(account(true));
+  expect(screen.queryByRole('region', { name: '模拟开盘计划' })).toBeNull();
+});
+
 test('account holdings, replay and a saved review display names for an existing experiment', async () => {
   const code = '000823';
   const at = '2026-11-25T10:30:00';

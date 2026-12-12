@@ -422,8 +422,9 @@ class PaperLab:
             codes.update(point.get("entryCashBlocks", {}))
             codes.update(point.get("orderWindowBlocks", []))
             codes.update(e["code"] for e in point.get("events", []))
-        if account:
-            codes.update(json.loads(account["book"]).get("positions", {}))
+        if book:
+            codes.update(book.get("positions", {}))
+            codes.update(book.get("crossTargets", {}))
         study = self.alpha.for_version(version) if recipe and recipe.family in RESEARCH_FAMILIES else None
         codes.update(r["code"] for r in journal)
         if quality:
