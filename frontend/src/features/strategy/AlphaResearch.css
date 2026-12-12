@@ -153,6 +153,12 @@
   max-width: 340px;
   white-space: normal;
 }
+.alpha-lab .al-managed thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--st-panel);
+}
 .al-managed a {
   color: var(--st-cyan);
   text-decoration: none;

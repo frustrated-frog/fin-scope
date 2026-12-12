@@ -26,6 +26,26 @@ it('按冻结规则展示行业组合、补数结果和实际配置方式', () =
   expect(screen.queryByText(/其中补齐/)).toBeNull();
 });
 
+it('收起时保留双方排名靠后的目标和池外持仓，不更改初筛名次', () => {
+  const codes = Array.from({length: 15}, (_, i) => String(i + 1));
+  render(<DatedStockSelection selection={{ mode: 'MARKET_DAILY',
+    rule: { filters: [], count: 15, descending: true, rankBy: 'cap' },
+    sessions: { '2026-12-09': { universe: 100, candidates: codes, ready: codes,
+      weights: { '14': .24, '16': .05 }, control: { '15': .21 } } },
+    names: { '11': '候选甲', '14': '策略乙', '15': '对照丙' } }} />);
+  expect(screen.queryByText('候选甲')).toBeNull();
+  const row = screen.getByText('策略乙').closest('tr');
+  expect(row?.cells[0]).toHaveTextContent(/^14$/);
+  expect(row?.cells[2]).toHaveTextContent('24.0%');
+  expect(screen.getByText('对照丙').closest('tr')).toHaveTextContent('21.0%');
+  expect(screen.getByText('池外持仓').closest('tr')).toHaveTextContent('5.0%');
+  fireEvent.click(screen.getByRole('button', { name: '查看全部 15 只' }));
+  expect(screen.getByText('候选甲')).toBeVisible();
+  expect(screen.getAllByText('池外持仓')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: '收起名单' }));
+  expect(screen.queryByText('候选甲')).toBeNull();
+});
+
 it('展开后按日期请求冻结名单，忽略迟到的响应并支持重试', async () => {
   const request = vi.mocked(api);
   let resolveFirst!: (data: unknown) => void;

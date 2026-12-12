@@ -155,6 +155,12 @@ function drawdown(value?: number | null) {
   return value == null ? '—' : percent(-Math.abs(value));
 }
 
+function holdings(leg: ExecutionLeg) {
+  const exposure = leg.meanExposure == null ? '缺估值' : (100 * leg.meanExposure).toFixed(1) + '%';
+  const held = leg.averageTargetHeld == null ? '无可比目标' : leg.averageTargetHeld.toFixed(2);
+  return exposure + ' / ' + held;
+}
+
 function signed(value?: number | null, points = false) {
   if (value == null) {
     return '—';
@@ -206,7 +212,7 @@ export function ManagedComparisons({ campaigns, onAccount }: {
     </header>
     <div className="al-scroll"><table aria-label="持仓策略与同条件对照">
       <thead><tr>{['策略 / 区间', '本金 / 元', '策略收益', '对照收益', '较对照', '沪深 300', '较指数', '最大回撤',
-        '税费 / 元', '成交 / 笔', '独立模拟账户'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+        '平均仓位 / 实持目标数', '税费 / 元', '成交 / 笔', '独立模拟账户'].map(label => <th key={label}>{label}</th>)}</tr></thead>
       <tbody>{studies.map(({ job, study, sample }) => {
         const range = study[phase];
         const net = sample?.strategy.net;
@@ -216,6 +222,8 @@ export function ManagedComparisons({ campaigns, onAccount }: {
         return <tr key={job + study.family}>
           <th scope="row"><a href={'#cross-research-' + job}>#{job} {study.name} ↘</a>
             {range && <small>{range.start} 至 {range.end} · {range.days} 日 · {study.dailyExecution ? '日线近似' : '五分钟撮合'}</small>}
+            {study.revisionOf && <small>源自 #{study.revisionOf.job}
+              {range && range.start <= study.revisionOf.through && ' · 与原研究区间重叠'}</small>}
           </th>
           <td>{sample?.capital.toLocaleString('zh-CN') ?? '—'}</td>
           <td><b>{signed(net)}</b>{net == null && <small>缺少整手估值</small>}</td><td>{signed(sample?.control.net)}</td>
@@ -226,7 +234,8 @@ export function ManagedComparisons({ campaigns, onAccount }: {
             </div>}
           </td>
           <td>{signed(sample?.benchmark)}</td><td>{signed(excess, true)}</td>
-          <td>{drawdown(dd)}</td>
+          <td>{drawdown(dd)}{sample && <small>对照 {drawdown(sample.control.maximumDrawdown)}</small>}</td>
+          <td>{sample ? <>{holdings(sample.strategy)}<small>对照 {holdings(sample.control)}</small></> : '—'}</td>
           <td>{sample?.strategy.fees.toFixed(2) ?? '—'}{sample && <small>对照 {sample.control.fees.toFixed(2)}</small>}</td>
           <td>{sample?.strategy.fills ?? '—'}{sample && <small>对照 {sample.control.fills}</small>}</td>
           <td>{study.versions.map(version =>

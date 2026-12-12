@@ -51,6 +51,18 @@ it('详情区分冻结目标与已生成的委托，回撤和对照口径与总�
   expect(screen.getAllByText('-4.00%')).toHaveLength(4);
 });
 
+it('分列实际股票仓位和持有的目标股数量，标出复用历史日期的迭代', () => {
+  const batch = campaign();
+  const [study] = batch.studies;
+  study.revisionOf = { job: 80, through: '2026-11-25', comparison: '只改预算' };
+  Object.assign(study.dailyExecution!.holdout!.strategy, { meanExposure: .634, averageTargetHeld: 2 });
+  Object.assign(study.dailyExecution!.holdout!.control, { meanExposure: 0, averageTargetHeld: null });
+  render(<ManagedComparisons campaigns={[batch]} />);
+  expect(screen.getByText(/源自 #80/)).toHaveTextContent('与原研究区间重叠');
+  expect(screen.getByText('63.4% / 2.00')).toBeVisible();
+  expect(screen.getByText('对照 0.0% / 无可比目标')).toBeVisible();
+});
+
 it('缺行情不伪造收益，未发布的策略不产生模拟入口，旧研究保持原样', () => {
   const batch = campaign();
   const [study] = batch.studies;

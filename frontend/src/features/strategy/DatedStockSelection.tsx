@@ -114,6 +114,12 @@ function SelectionRows({ session, names, rule, minute, all, toggle }: {
   session: Session; names: Record<string, string>; rule: Selection['rule']; minute: boolean; all: boolean; toggle: () => void;
 }) {
   const confirmed = new Set(session.ready);
+  const ranked = session.candidates.map((code, index) => ({ code, rank: index + 1 }));
+  const visible = all ? ranked : ranked.filter(({ code, rank }) =>
+    rank <= 10 || (session.weights?.[code] ?? 0) > 0 || (session.control?.[code] ?? 0) > 0);
+  const targets = new Set([...Object.keys(session.weights ?? {}), ...Object.keys(session.control ?? {})]);
+  const outside = [...targets].filter(code => !session.candidates.includes(code) &&
+    ((session.weights?.[code] ?? 0) > 0 || (session.control?.[code] ?? 0) > 0));
   return <>
     <p>有效截面 {session.universe.toLocaleString()} 只 · 按{ranking(rule)}{rule.descending ? '降序' : '升序'}取前 {rule.count} 只 · 初筛入围 {session.candidates.length} 只
       {minute ? ' · 完整五分钟行情 ' + session.ready.length + ' 只' : ' · 日线直接回测'}
@@ -128,14 +134,15 @@ function SelectionRows({ session, names, rule, minute, all, toggle }: {
     {rule.filters.length > 0 && <p>{rule.filters.map(f => [labels[f.field],
       f.minimum != null && '≥ ' + f.minimum, f.maximum != null && '≤ ' + f.maximum,
       f.minimum == null && f.maximum == null && '有值'].filter(Boolean).join(' ')).join(' · ')}</p>}
-    {session.candidates.length > 0 ? <table><thead><tr>
+    {visible.length < ranked.length && <p>显示前 10 名及策略、对照的其余目标。仓位为收盘计划，实际持仓以成交为准。</p>}
+    {visible.length > 0 || outside.length > 0 ? <table><thead><tr>
       <th>初筛名次</th><th>股票</th>{minute && <th>分钟数据</th>}<th>策略目标仓位</th><th>对照目标仓位</th>
     </tr></thead><tbody>
-      {(all ? session.candidates : session.candidates.slice(0, 10)).map((code, i) => <tr key={code}>
-        <td>{i + 1}</td><th>{names[code] ?? code} <small>{names[code] ? code : ''}</small></th>
-        {minute && <td>{confirmed.has(code) ? '48 根齐全' : '缺完整窗口'}</td>}
+      {[...visible, ...outside.map(code => ({ code, rank: 0 }))].map(({ code, rank }) => <tr key={code}>
+        <td>{rank || '池外持仓'}</td><th>{names[code] ?? code} <small>{names[code] ? code : ''}</small></th>
+        {minute && <td>{!rank ? '未参与初筛' : confirmed.has(code) ? '48 根齐全' : '缺完整窗口'}</td>}
         <td>{weight(session.weights, code)}</td><td>{weight(session.control, code)}</td>
       </tr>)}</tbody></table> : <p>当日没有股票符合初筛条件。</p>}
-    {session.candidates.length > 10 && <button onClick={toggle}>{all ? '收起名单' : '查看全部 ' + session.candidates.length + ' 只'}</button>}
+    {(all || visible.length < ranked.length) && <button onClick={toggle}>{all ? '收起名单' : '查看全部 ' + session.candidates.length + ' 只'}</button>}
   </>;
 }
