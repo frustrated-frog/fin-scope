@@ -3,12 +3,13 @@ from types import SimpleNamespace
 
 from . import cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_screen
 from .cross_cycle import CycleProgram, persistence
+from .cross_focus import valuations
 from .cross_opportunity import quality_inputs
 from .cross_panel import period
 from .cross_timing import TimingProgram, environment
 
 
-def schedule(panel, days, selection, cadence, *, fill=False, market=None, quality=None):
+def schedule(panel, days, selection, cadence, *, fill=False, market=None, quality=None, prices=None):
     frames = {}
     prior = None
     for day in days:
@@ -18,6 +19,8 @@ def schedule(panel, days, selection, cadence, *, fill=False, market=None, qualit
         if market is not None:
             market[day] = environment(panel, day, rows)
         frames[day] = selection.shortlist(rows, day)
+        if prices is not None:
+            prices[day] = valuations(rows, frames[day])
         if quality is not None:
             quality[day] = quality_inputs(panel, day, rows, frames[day])
     selection.complete(frames, fill=fill)
@@ -32,16 +35,16 @@ def schedule(panel, days, selection, cadence, *, fill=False, market=None, qualit
 
 
 def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *, daily, fill, baseline=None,
-              daily_cycle=None):
+              daily_cycle=None, prices=None):
     sample = dict(curve=[[d] for d in days], decisions={})
     warmed = set()
     same_as_control = baseline is not None
     runners = [runtime, baseline if baseline is not None else runtime]
     if daily_cycle:
-        histories = persistence(panel, frames) if daily_cycle == "DURABLE" else None
+        histories = persistence(panel, frames) if daily_cycle in ("DURABLE", "FAIR_GROWTH") else None
         # A frozen parent must receive its original contract, even on the child's book.
         for i in range(1 if baseline is not None else 2):
-            runners[i] = CycleProgram(runtime, panel, daily_cycle, histories)
+            runners[i] = CycleProgram(runtime, panel, daily_cycle, histories, prices=prices)
 
     def on_close(day, end, books):
         nonlocal same_as_control
@@ -106,7 +109,9 @@ def evaluate(panel, program, runtime, capital, selection, *, fill=False, baselin
     for phase, dates in phases.items():
         market = {} if timing else None
         quality = {} if daily_quality else None
-        frames = schedule(panel, dates, selection, program.cadence, fill=fill, market=market, quality=quality)
+        prices = {} if daily_cycle == "FAIR_GROWTH" else None
+        frames = schedule(panel, dates, selection, program.cadence, fill=fill, market=market, quality=quality,
+                          prices=prices)
         runner = TimingProgram(runtime, panel, market, quality=quality) if timing else runtime
         if daily:
             first_seen = {}
@@ -119,7 +124,7 @@ def evaluate(panel, program, runtime, capital, selection, *, fill=False, baselin
             tape = cross_execution.ArchivedTape(selection.root, dates[0], dates[-1])
         samples[phase], execution[phase] = run_phase(panel, dates, program, runner, capital, selection,
                                                      tape, frames, daily=daily, fill=fill, baseline=baseline,
-                                                     daily_cycle=daily_cycle)
+                                                     daily_cycle=daily_cycle, prices=prices)
         errors.update(tape.errors)
     if daily:
         execution.update(method="TDX_DAILY_OPEN_TARGET_V2", participation=cross_daily_execution.PARTICIPATION,

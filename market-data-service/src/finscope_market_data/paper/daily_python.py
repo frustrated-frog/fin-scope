@@ -343,9 +343,15 @@ LEADER_AXES = {
                 "企稳程度研究何时买回。不改变首次入场、原持仓排序和卖出规则，未触发时不宣称改进。"),
     "BUDGET": ("市场环境与仓位", "只改目标仓位。结合指数强弱、市场上涨占比与反弹状态，"
                "研究如何减少无效减仓和反复交易。缺数据沿用原仓位，不超过原预算，保持原排序、入场和退出约束。"),
+    "FAIR_GROWTH": ("持续盈利与相对估值", "只改新仓排序，研究同行估值溢价是否得到连续盈利增长的支持。"
+                    "单独比较持续盈利相近的候选，检查新增估值信息是否改变排名。保持原持仓位置、预算及退出规则。"),
+    "MARGINAL": ("弱市新增预算", "只研究新增资金在弱市和反弹时的分配。用实际持仓权重区分新开仓、加仓和减仓，"
+                 "已有减仓与风险退出不可延后，不为缩减新增资金主动卖出。不超过原预算，缺数沿用原目标。"),
+    "CONCENTRATION": ("持仓集中度", "只修改席位上限或向优势持仓分配预算的方式，二选一。查看实际持股数、"
+                      "最大单股占比和未加仓原因，用未复权收盘价估算整手。保持原排序、总预算、单股上限、最低持有期与退出规则。"),
 }
 QUALITY_AXES = ("CASH_QUALITY", "PEER_TREND")
-DAILY_AXES = (*QUALITY_AXES, "DURATION", "DURABLE", "REENTRY", "BUDGET")
+DAILY_AXES = (*QUALITY_AXES, "DURATION", "DURABLE", "REENTRY", "BUDGET", "FAIR_GROWTH", "MARGINAL", "CONCENTRATION")
 
 
 def leader_candidate(db, cutoff):
@@ -416,7 +422,7 @@ def queue_revision(jobs, cutoff, *, research_only=False, leader=False):
             extra["dailyTiming"] = True
         if axis in QUALITY_AXES:
             extra["dailyQuality"] = True
-        if axis in ("DURABLE", "REENTRY"):
+        if axis in ("DURABLE", "REENTRY", "FAIR_GROWTH"):
             extra["dailyCycle"] = axis
         extra["priorRevisions"] = siblings
         from .cross_comparison import development_reference

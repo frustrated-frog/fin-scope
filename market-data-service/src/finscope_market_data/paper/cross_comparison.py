@@ -1,5 +1,6 @@
 """Replay archived Astra jobs without changing their program, result or paper accounts."""
 import asyncio
+from collections import Counter
 from dataclasses import asdict
 from datetime import datetime
 import hashlib
@@ -53,6 +54,24 @@ def summary(root, job, request):
     return None
 
 
+def _focus_summary(dev, trial):
+    """Describe feasibility in the development sample without giving Astra the order tape."""
+    samples = dev.get("positions", {}).get(trial["rule"], {})
+    valid = [s for s in samples.values() if s is not None]
+    result = {}
+    if valid:
+        result.update(valuedDays=len(valid), meanStocks=sum(s["count"] for s in valid) / len(valid),
+                      peakStockWeight=max(s["largest"] for s in valid))
+    events = [event for signals in trial.get("signals", {}).values() for event in signals]
+    if trial["rule"] == Rule.WINNER.name:
+        waits = Counter(e["reason"] for e in events if e["kind"] == "WINNER_WAIT")
+        result.update(skippedTopUps=dict(waits), proposedTopUps=sum(e["kind"] == "WINNER" for e in events),
+                      filledTopUps=sum(e["kind"] == "WINNER" and e.get("shares", 0) > 0 for e in events))
+    if trial["rule"] in (Rule.REGIME_NEW.name, Rule.BUFFER.name, Rule.RECOVERY.name):
+        result["reducedBudgetDays"] = sum(e["kind"] == "BUDGET" and e["base"] > e["target"] for e in events)
+    return result
+
+
 def development_reference(root, parent, axis, cutoff):
     request = dict(programs=[parent["program"]], capital=parent["capital"], researchDate=parent["through"])
     study = summary(root, parent["job"], request)
@@ -66,11 +85,20 @@ def development_reference(root, parent, axis, cutoff):
              "DURABLE": (Rule.DURABLE,),
              "REENTRY": (Rule.REENTRY,),
              "BUDGET": (Rule.REGIME, Rule.REGIME_NEW),
+             "FAIR_GROWTH": (Rule.DURABLE, Rule.PEER_VALUE, Rule.FAIR_GROWTH),
+             "MARGINAL": (Rule.REGIME_NEW, Rule.BUFFER, Rule.RECOVERY),
+             "CONCENTRATION": (Rule.TWO, Rule.FOUR, Rule.WINNER),
              "SELECTION": (Rule.QUALITY, Rule.ROTATE, Rule.PERSIST, Rule.DECAY_ROTATE, Rule.TILT, Rule.QUALIFIED)}
     relevant = {rule.name for rule in (Rule.ORIGINAL, *rules[axis])}
     dev = study["phases"]["development"]
-    rows = [{k: v for k, v in r.items() if k not in ("series", "signals")} for r in dev["rows"]
-            if r["rule"] in relevant]
+    rows = []
+    for trial in dev["rows"]:
+        if trial["rule"] not in relevant:
+            continue
+        row = {k: v for k, v in trial.items() if k not in ("series", "signals")}
+        if axis in ("FAIR_GROWTH", "MARGINAL", "CONCENTRATION"):
+            row.update(_focus_summary(dev, trial))
+        rows.append(row)
     return dict(start=dev["start"], end=dev["end"], rows=rows)
 
 
@@ -161,7 +189,7 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
     def variant_for(rule):
         runner = runtime
         if daily_cycle:
-            runner = CycleProgram(runtime, panel, daily_cycle, histories)
+            runner = CycleProgram(runtime, panel, daily_cycle, histories, prices=prices)
         return Variant(runner, rule, panel, scores, market, opportunities, histories, prices)
 
     tape = cross_daily_execution.DailyTape(selection.root, days, required)

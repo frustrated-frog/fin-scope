@@ -105,6 +105,12 @@ peerRise 是二十日收益为正的比例。少于 8 家则三项均为 None。
 
 
 CYCLE_INPUTS = {
+    "FAIR_GROWTH": """
+ctx["earningsHistory"] 和 ctx["peerValuation"] 均按当日入选代码索引。前者仅用截至当日 15 时已披露的三组单季净利润同比，
+period 是最近季末日期，growing 是超过上年同期且上年同期盈利的季数，streak 是从最近一季向前连续符合的季数。
+后者含 industry、当日正市盈率 pe、当日初筛前同业剔除自身后的正市盈率中位数 medianPe 和有效同行数 peers。
+至少 8 家同行才提供。仅在两项均可比的新候选之间重排，缺少任一项保留原位。禁止把估值差当成收益预测。
+""",
     "DURABLE": """
 ctx["earningsHistory"] 仅包含当日初筛名单中有完整三组单季净利润同比数据的代码。使用当日 15 时已披露的版本，
 period 为最近季末日期，growing 为近三季中单季净利润超过上年同期且上年同期盈利的季数，

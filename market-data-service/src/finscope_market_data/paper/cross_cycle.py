@@ -93,12 +93,14 @@ class RepeatEntry:
 class CycleProgram:
     """Optional Astra context. One instance per book, including in comparison replays."""
 
-    def __init__(self, runtime, panel, mode, histories):
-        if mode not in ("DURABLE", "REENTRY") or (mode == "DURABLE" and histories is None):
+    def __init__(self, runtime, panel, mode, histories, *, prices=None):
+        if (mode not in ("DURABLE", "REENTRY", "FAIR_GROWTH") or (mode != "REENTRY" and histories is None)
+                or (mode == "FAIR_GROWTH" and prices is None)):
             raise ValueError("日频策略研究输入无效")
         self.runtime = runtime
         self.panel = panel
         self.histories = histories
+        self.prices = prices if mode == "FAIR_GROWTH" else None
         self.repeat = RepeatEntry() if mode == "REENTRY" else None
 
     def settle(self, day, positions):
@@ -111,6 +113,8 @@ class CycleProgram:
             inputs = dict(portfolio, recentExits=recent)
         else:
             inputs = dict(portfolio, earningsHistory=self.histories[day])
+            if self.prices is not None:
+                inputs["peerValuation"] = self.prices[day]
         return self.runtime.decide_cross_section(rows, day, capital=capital, control=control, portfolio=inputs)
 
 

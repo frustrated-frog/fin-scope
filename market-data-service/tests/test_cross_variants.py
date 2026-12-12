@@ -133,6 +133,9 @@ def test_development_reference_is_axis_specific_and_requires_prior_completion(tm
                            ("DURABLE", ["ORIGINAL", "DURABLE"]),
                            ("REENTRY", ["ORIGINAL", "REENTRY"]),
                            ("BUDGET", ["ORIGINAL", "REGIME", "REGIME_NEW"]),
+                           ("FAIR_GROWTH", ["ORIGINAL", "DURABLE", "PEER_VALUE", "FAIR_GROWTH"]),
+                           ("MARGINAL", ["ORIGINAL", "REGIME_NEW", "BUFFER", "RECOVERY"]),
+                           ("CONCENTRATION", ["ORIGINAL", "TWO", "FOUR", "WINNER"]),
                            ("PEER_TREND", ["ORIGINAL", "INDUSTRY"]),
                            ("DURATION", ["ORIGINAL", "EXTEND", "SHORTEN", "DURATION"])):
         sample = cross_comparison.development_reference(tmp_path, parent_info, axis, cutoff.replace(hour=1))

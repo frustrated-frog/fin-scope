@@ -216,8 +216,8 @@ def test_leader_plan_is_daily_idempotent_independent_and_does_not_repeat_code(tm
     monkeypatch.setattr(cross_job, "observed_window", lambda _, day: ("2026-03-02", day))
     previous = []
     axes = ("ENTRY", "EXIT", "SELECTION", "CASH_QUALITY", "PEER_TREND", "DURATION",
-            "DURABLE", "REENTRY", "BUDGET", None)
-    for day, axis in zip(("10", "11", "14", "15", "16", "17", "18", "21", "22", "23"), axes):
+            "DURABLE", "REENTRY", "BUDGET", "FAIR_GROWTH", "MARGINAL", "CONCENTRATION", None)
+    for day, axis in zip(("10", "11", "14", "15", "16", "17", "18", "21", "22", "23", "24", "25", "28"), axes):
         at = datetime.fromisoformat(f"2026-12-{day}T20:01:00+08:00")
         regular = daily_python.queue(lab.jobs, at)
         with lab.db() as db:
@@ -235,7 +235,7 @@ def test_leader_plan_is_daily_idempotent_independent_and_does_not_repeat_code(tm
             assert request["dailyTiming"] is True
             use_quality = axis in ("CASH_QUALITY", "PEER_TREND")
             assert bool(request.get("dailyQuality")) == use_quality
-            assert request.get("dailyCycle") == (axis if axis in ("DURABLE", "REENTRY") else None)
+            assert request.get("dailyCycle") == (axis if axis in ("DURABLE", "REENTRY", "FAIR_GROWTH") else None)
             assert [r["job"] for r in request["priorRevisions"]] == previous[::-1]
 
             def invoke(schema, prompt):
@@ -257,7 +257,7 @@ def test_leader_plan_is_daily_idempotent_independent_and_does_not_repeat_code(tm
                        (at.isoformat(), json.dumps(request), job["jobId"]))
             previous.append(job["jobId"])
         assert daily_python.queue(lab.jobs, at) == job
-    assert len(set(previous)) == 9
+    assert len(set(previous)) == 12
 
 
 @pytest.mark.parametrize("pool,cadence", [("MARKET_MINUTE", "DAILY"), ("MARKET_DAILY", "WEEKLY")])

@@ -2,9 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from finscope_market_data.paper import cross_focus as focus
+from finscope_market_data.paper import cross_comparison, cross_focus as focus
 from finscope_market_data.paper.cross_allocation import RankedTargets
-from finscope_market_data.paper.cross_cycle import record_exposure
+from finscope_market_data.paper.cross_cycle import CycleProgram, record_exposure
 from finscope_market_data.paper.cross_targets import allocations
 from finscope_market_data.paper.cross_timing import Regime, execution_outcomes
 from finscope_market_data.paper.cross_variants import Rule, Variant
@@ -21,6 +21,35 @@ def test_pe_uses_all_other_valid_sector_members_before_screening():
     assert focus.valuations(rows, frame) == {A: dict(industry="银行", pe=60, medianPe=4.5, peers=8)}
     del rows["1"]
     assert not focus.valuations(rows, frame)
+
+
+def test_only_opted_in_program_sees_current_peers_and_growth():
+    histories = {DAYS[0]: {A: dict(growing=2, streak=1)}}
+    prices = {DAYS[0]: {A: dict(pe=10)}, DAYS[1]: {A: dict(pe=20)}}
+    runtime = SimpleNamespace(decide_cross_section=lambda *args, **kw: kw["portfolio"])
+    with pytest.raises(ValueError, match="日频策略研究输入"):
+        CycleProgram(runtime, None, "FAIR_GROWTH", histories)
+    original = {}
+    for mode in ("FAIR_GROWTH", "DURABLE"):
+        runner = CycleProgram(runtime, None, mode, histories, prices=prices)
+        result = runner.decide_cross_section({A: {}}, DAYS[0], capital=10000, control=False, portfolio=original)
+        assert result["earningsHistory"] == histories[DAYS[0]]
+        assert result.get("peerValuation") == (prices[DAYS[0]] if mode == "FAIR_GROWTH" else None)
+        assert not original
+
+
+def test_development_reference_separates_filled_top_ups_and_valid_closes():
+    dev = dict(positions={"WINNER": {DAYS[0]: dict(count=0, largest=0.), DAYS[1]: None,
+                                     DAYS[2]: dict(count=2, largest=.41)}})
+    trial = dict(rule="WINNER", signals={DAYS[0]: [dict(kind="WINNER_WAIT", reason="不足一手")],
+                                         DAYS[1]: [dict(kind="WINNER", shares=100)],
+                                         DAYS[2]: [dict(kind="WINNER", outcome="SAMPLE_END")]})
+    assert cross_comparison._focus_summary(dev, trial) == dict(
+        valuedDays=2, meanStocks=1., peakStockWeight=.41, skippedTopUps={"不足一手": 1},
+        proposedTopUps=2, filledTopUps=1)
+    budget = dict(rule="BUFFER", signals={DAYS[0]: [dict(kind="BUDGET", base=.4, target=.3)],
+                                          DAYS[1]: [dict(kind="BUDGET", base=.5, target=.5)]})
+    assert cross_comparison._focus_summary(dev, budget) == {"reducedBudgetDays": 1}
 
 
 def test_valuation_preserves_incumbents_missing_and_tail_and_breaks_growth_ties():

@@ -15,8 +15,8 @@ from .engine import SHANGHAI
 from . import cross_alpha_evidence, cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_managed, cross_screen, daily_python
 from .cross_panel import CrossPanel
 from .cross_protocol import (
-    BRIEFS, ClockedProgram, CrossBatch, CrossProgram, DynamicProgram, author_dynamic, author_aligned, author_batch, author_discovery,
-    choose_funding, review_batch,
+    BRIEFS, CYCLE_INPUTS, ClockedProgram, CrossBatch, CrossProgram, DynamicProgram, author_dynamic,
+    author_aligned, author_batch, author_discovery, choose_funding, review_batch,
 )
 from .cross_universe import DatedSelection
 from .cross_signals import ClockedPanel, ResearchPanel
@@ -153,9 +153,9 @@ def run(jobs, job, request, invoke, program_type):
     daily = request.get("dailyApprox") or mode == "MARKET_DAILY"
     if request.get("dailyQuality") and not request.get("dailyTiming"):
         raise ValueError("选股质量输入仅供启用收盘择时的日频持仓研究")
-    if request.get("dailyCycle") is not None and (
-            request["dailyCycle"] not in ("DURABLE", "REENTRY") or not request.get("dailyTiming")):
-        raise ValueError("盈利持续性与再入场输入仅供启用收盘择时的日频持仓研究")
+    cycle = request.get("dailyCycle")
+    if cycle is not None and (not isinstance(cycle, str) or cycle not in CYCLE_INPUTS or not request.get("dailyTiming")):
+        raise ValueError("盈利、估值与再入场输入仅供启用收盘择时的日频持仓研究")
     if request.get("dailyTiming") and not (managed and mode == "MARKET_DAILY" and request.get("researchOnly")):
         raise ValueError("收盘择时输入仅供沪深日频持仓研究")
     discovery = request.get("alphaDiscovery")
