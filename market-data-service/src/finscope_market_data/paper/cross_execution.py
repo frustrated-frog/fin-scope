@@ -201,7 +201,7 @@ def losses(book, day, tape):
     research_rights.apply(book, day)
 
 
-def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None, target_match=None):
+def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None, target_match=None, on_close=None):
     days = [p[0] for p in sample["curve"]]
     books = [new_book(capital), new_book(capital)]
     diagnostics = [Counter(), Counter()]
@@ -265,6 +265,10 @@ def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None
             if day != days[-1] and consecutive_observed_sessions(today, date.fromisoformat(days[len(curve)])):
                 retry_day = days[len(curve)]
         plan_day = None
+        if on_close:
+            pair = on_close(day, close_at, books)
+            if pair is not None:
+                sample["decisions"][day] = pair
         decisions = sample["decisions"].get(day)
         if not decisions or day == days[-1]:
             continue

@@ -63,6 +63,7 @@ class PythonRule(Program):
     crossUniverseMode: Mode | None = None
     crossControl: bool = False
     crossTargetExecution: bool = False
+    crossPortfolioAware: bool = False
     exDateAccounting: bool = False
     factorDiagnostics: bool = False
     image: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
@@ -1297,7 +1298,7 @@ class ResearchJobs:
             **({"recipe": request["recipe"], "executionVersion": request.get("executionVersion", 1)} if request.get("recipe") else {}),
             **({"crossCadence": request["crossCadence"]} if request.get("crossCadence") else {}),
             **({"crossCapitalAware": True} if request.get("strategyCapital") and request.get("crossCadence") else {}),
-            **({k: request[k] for k in ("crossSignalSet", "crossControl", "crossTargetExecution", "crossUniverse", "crossUniverseMode") if k in request}),
+            **({k: request[k] for k in ("crossSignalSet", "crossControl", "crossTargetExecution", "crossPortfolioAware", "crossUniverse", "crossUniverseMode") if k in request}),
             exDateAccounting=True,
             factorDiagnostics=not bool(request.get("recipe")),
             **program.model_dump(),

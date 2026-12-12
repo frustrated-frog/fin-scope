@@ -262,7 +262,7 @@ baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCa
         if plan.baseVersion:
             raise ValueError("更换为动态全市场池时须建立新研究版本")
         return dict(**{**request, "capital": plan.funding.selected(), "funding": plan.funding.terms()},
-                    crossSection=True, dynamicUniverse=True, fillRaw=plan.pool == "MARKET_MINUTE", researchStart=selected["start"],
+                    crossSection=True, dynamicUniverse=True, portfolioAware=True, fillRaw=plan.pool == "MARKET_MINUTE", researchStart=selected["start"],
                     direction=plan.model_dump(), researchSource=source, feedbackThrough=cutoff.isoformat(),
                     researchFeedback=findings)
     pool = plan.pool if plan.pool in ("COHORT", "DISCOVERY") else "COHORT"

@@ -311,8 +311,11 @@ class PythonStrategy:
             raise ValueError(str(reply["error"])[:1600])
         return reply
 
-    def decide_cross_section(self, rows, day, *, control=False, capital=None):
-        reply = self.exchange(dict(_crossSection=True, day=day, rows=rows, control=control, capital=capital))
+    def decide_cross_section(self, rows, day, *, control=False, capital=None, portfolio=None):
+        context = dict(_crossSection=True, day=day, rows=rows, control=control, capital=capital)
+        if portfolio is not None:
+            context.update(portfolio)
+        reply = self.exchange(context)
         weights = reply["result"]
         if weights is not None and (
             not isinstance(weights, dict) or (capital is None and len(weights) > 40) or not weights.keys() <= rows.keys()

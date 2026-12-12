@@ -68,7 +68,7 @@ def evaluate(panel, program, runtime, capital=None, *, aligned=False, selection=
     return [sample(panel, part, program, runtime, capital, aligned=aligned, selection=selection) for part in (days[:split], days[split:])]
 
 
-def sample(panel, days, program, runtime, capital=None, *, aligned=False, selection=None):
+def sample(panel, days, program, runtime, capital=None, *, aligned=False, selection=None, frozen=None):
     arms = Screen(), Screen()
     prior = None
     curve, sizes = [], []
@@ -80,24 +80,31 @@ def sample(panel, days, program, runtime, capital=None, *, aligned=False, select
             curve.append(open_close(panel, arms, day, curve[-1][0] if curve else None))
         else:
             curve.append([day, *(arm.mark(panel.close, day) for arm in arms)])
-        key = period(day, program.cadence)
-        if key == prior and selection is None:
-            continue
-        rows = panel.rows(day)
-        if not rows:
-            continue
-        if selection is not None:
-            rows = selection.apply(rows, day)
-            if key == prior:
+        if frozen is not None:
+            if day not in frozen:
                 continue
-            if not rows and selection.sessions[day]["candidates"]:
-                # No confirmable minute observations. Keep the last portfolio target.
+            sizes.append(len(selection.sessions[day]["ready"]))
+            for arm, weights in zip(arms, frozen[day]):
+                arm.pending = weights
+        else:
+            key = period(day, program.cadence)
+            if key == prior and selection is None:
                 continue
-        prior = key
-        sizes.append(len(rows))
-        for control, arm in enumerate(arms):
-            arm.pending = {} if not rows else runtime.decide_cross_section(rows, day, control=bool(control),
-                                                       **({"capital": capital} if capital is not None else {}))
+            rows = panel.rows(day)
+            if not rows:
+                continue
+            if selection is not None:
+                rows = selection.apply(rows, day)
+                if key == prior:
+                    continue
+                if not rows and selection.sessions[day]["candidates"]:
+                    # No confirmable minute observations. Keep the last portfolio target.
+                    continue
+            prior = key
+            sizes.append(len(rows))
+            for control, arm in enumerate(arms):
+                arm.pending = {} if not rows else runtime.decide_cross_section(rows, day, control=bool(control),
+                                                           **({"capital": capital} if capital is not None else {}))
         if capital is not None:
             decisions[day] = [arm.pending for arm in arms]
         if day != days[-1]:

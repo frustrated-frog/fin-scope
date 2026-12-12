@@ -80,7 +80,17 @@ def author_dynamic(invoke, request, start, holdout):
                    if minute else "直接用初筛后的日线截面，策略和对照共用同一名单，无分钟输入。")
     material = dict(direction=request["direction"], source=request["researchSource"], capital=request["capital"],
                     start=start, holdoutDays=holdout)
-    candidate = invoke(DynamicProgram, CONTRACT + """
+    contract = CONTRACT.replace("Research assigns weights after the following day's close and tests later\nclose-to-close returns.",
+                                "Research matches orders at the next open.")
+    if request.get("portfolioAware"):
+        contract += """
+ctx 另含当前收盘估值 equity、现金 cash、应收股息 dividendReceivable、累计费用 fees、已实现损益 realized、
+positions（代码到实际持股数）、previousTargets（上次目标权重）和 positionDetails（每只持仓的 shares、
+sellable、frozen、averageCost、oldestLotDate、holdingCalendarDays、price、marketValue、weight、stale）。
+依据实际持仓、成本和持有期限自主设计进出。两组账本各自连续，开发和检验分别从现金开始。
+直接返回代码到绝对权重的字典，不嵌套。rows 可能为空，返回 None 不发新计划，{} 明确清仓。
+"""
+    candidate = invoke(DynamicProgram, contract + """
 先用 screen 指定逐日沪深初筛规则、排序字段、方向和符合机制的候选数量，再实现 decide(ctx)。
 初筛过滤按闭区间，边界为 null 表示不限，要求所选字段有值。rankBy 相同时按证券代码排序。
 初筛数量和最终持股数可以不同。每个决策日收盘冻结目标，下一交易日开盘执行。研究起点及留出长度已固定。

@@ -1,0 +1,82 @@
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
+
+from finscope_market_data.paper import cross_live, cross_managed
+from finscope_market_data.paper.engine import SHANGHAI, new_book
+from finscope_market_data.paper.python_runtime import PythonStrategy
+
+
+DAYS = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]
+
+
+class Tape:
+    def warm(self, required, fill):
+        assert required == {"600001": DAYS[1:]}
+
+    def actions(self, code, day):
+        return []
+
+    def openings(self, day, codes):
+        quote = SimpleNamespace(name="甲", low=9., high=11., open=10., reference=10.,
+                                prior_volume=10000, volume=2000)
+        return dict.fromkeys(codes, quote)
+
+    def closes(self, day, codes):
+        return dict.fromkeys(codes, SimpleNamespace(close=11.))
+
+
+@pytest.mark.parametrize("daily", [True, False])
+def test_next_decision_receives_fills_not_fractional_targets_and_matches_forward_book(daily):
+    states = {}
+    rows = {"600001": {}}
+
+    def decide(frame, day, *, portfolio, capital, control):
+        assert capital == 10000
+        states[day, control] = portfolio
+        if control:
+            return {}
+        if day == DAYS[0]:
+            return {"600001": .6}
+        if day == DAYS[1]:
+            return None
+        return {}
+
+    runtime = SimpleNamespace(decide_cross_section=decide)
+    panel = SimpleNamespace(index=dict.fromkeys(DAYS, 100), opening=lambda *_: 10., close=lambda *_: 11.)
+    selection = SimpleNamespace(sessions={d: dict(ready=list(rows)) for d in DAYS})
+    screen, actual = cross_managed.run_phase(panel, DAYS, SimpleNamespace(), runtime, 10000,
+                                             selection, Tape(), dict.fromkeys(DAYS, rows), daily=daily, fill=False)
+    assert len(states) == 8
+    assert screen["decisions"][DAYS[1]] == [None, {}]
+    assert actual["curve"][1][1] != screen["curve"][1][1]
+    assert actual["control"]["fills"] == 0
+    state = states[DAYS[1], False]
+    assert state["cash"] == 8994.5 and state["equity"] == 10094.5 and state["fees"] == 5
+    assert state["positions"] == {"600001": 100}
+    assert state["previousTargets"] == {"600001": .6}
+    assert state["positionDetails"]["600001"]["sellable"] == 0
+    after_retry = states[DAYS[2], False]["positionDetails"]["600001"]
+    assert after_retry["shares"] == 200 and after_retry["sellable"] == 100
+    assert after_retry["holdingCalendarDays"] == 1
+    assert states[DAYS[3], True]["cash"] == 10000
+    assert states[DAYS[3], False]["previousTargets"] == {}
+
+    book = new_book(10000)
+    end = datetime(2026, 12, 2, 9, 35, tzinfo=SHANGHAI)
+    close = end.replace(hour=15, minute=0)
+    cross_live.freeze_weights(book, {"600001": .6}, DAYS[0], end.date(), end)
+    cross_live.match_weight_open(book, Tape().openings(DAYS[1], rows), end, end, 10000)
+    cross_live.settle(book, Tape().closes(DAYS[1], rows), close, 10000, 100)
+    assert cross_live.portfolio_state(book, close) == state
+
+
+def test_portfolio_context_is_opt_in_and_forbids_out_of_pool_entries():
+    seen = []
+    runtime = SimpleNamespace(exchange=lambda ctx: seen.append(ctx) or {"result": {"600001": .3}})
+    PythonStrategy.decide_cross_section(runtime, {"600001": {}}, DAYS[0])
+    assert "equity" not in seen[0]
+    with pytest.raises(ValueError):
+        PythonStrategy.decide_cross_section(runtime, {}, DAYS[0], capital=10000, portfolio=dict(equity=9000))
+    assert seen[-1]["equity"] == 9000

@@ -12,7 +12,7 @@ from .alpha_daily import get
 from .cross_universe import DatedSelection, UniverseScreen
 from .cross_panel import CrossPanel, period
 from .cross_signals import ClockedPanel, ResearchPanel
-from .engine import MIN_COMMISSION, SHANGHAI, advance, money, one_lot_cost, unfilled_reason, valid_bar
+from .engine import MIN_COMMISSION, SHANGHAI, advance, money, one_lot_cost, position_details, unfilled_reason, valid_bar
 from .opening_feed import attach_quote_audit, opening_window, ready_to_match
 from .python_runtime import PythonStrategy
 
@@ -116,18 +116,21 @@ def freeze_weights(book, weights, day, target, published, *, remaining=None, ret
     book["crossPlan"]["orders"] = len(requested_codes(book))
 
 
+def match_targets(book, weights, bars, end, retry):
+    return cross_targets.trade(
+        book, weights, bars, end.replace(minute=30), quote=lambda bar: bar.open,
+        capacity=lambda bar: (int(bar.volume * .05), "首根五分钟成交量的 5% 不足一个交易单位"),
+        reject=lambda order, bar, _: unfilled_reason(order, bar, end), retry=retry,
+        bounds=lambda bar: (bar.low, bar.high),
+    )
+
+
 def match_weight_open(book, bars, end, published, capital):
     plan = book["crossPlan"]
     day = end.date().isoformat()
-    opening = end.replace(minute=30)
     plan["consumed"] = True
     prices = {c: bars[c] for c in bars.keys() & (book["crossTargets"].keys() | book["positions"].keys())}
-    trades, remaining = cross_targets.trade(
-        book, book["crossTargets"], prices, opening, quote=lambda bar: bar.open,
-        capacity=lambda bar: (int(bar.volume * .05), "首根五分钟成交量的 5% 不足一个交易单位"),
-        reject=lambda order, bar, _: unfilled_reason(order, bar, end), retry=plan.get("remaining"),
-        bounds=lambda bar: (bar.low, bar.high),
-    )
+    trades, remaining = match_targets(book, book["crossTargets"], prices, end, plan.get("remaining"))
     next_day = next_session(end.date())
     if remaining and plan.get("remaining") is None and not plan.get("retryAttempt") and next_day:
         freeze_weights(book, book["crossTargets"], day, next_day, published, remaining=remaining, retry_attempt=True)
@@ -198,11 +201,33 @@ def settle(book, raw, end, capital, index):
     return point
 
 
-def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *, capital_aware=False, control=False, target_aware=False):
-    options = {"capital": capital} if capital_aware else {}
-    if control:
-        options["control"] = True
-    weights = program.decide_cross_section(rows, day, **options) if rows else {}
+def portfolio_state(book, end):
+    details = position_details(book, end)
+    equity = book["equity"]
+    for code, entry in details.items():
+        price = book["positions"][code]["price"]
+        value = money(entry["shares"] * price)
+        entry.update(price=price, marketValue=value, weight=value / equity if equity else 0.,
+                     stale=code in book.get("stale", ()))
+    return dict(cash=book["cash"], equity=equity, dividendReceivable=book.get("dividendReceivable", 0.),
+                positions={code: entry["shares"] for code, entry in details.items()}, positionDetails=details,
+                previousTargets=dict(book.get("crossTargets", {})), fees=book["fees"], realized=book["realized"])
+
+
+def decide_portfolio(book, rows, day, program, capital, end, control):
+    return program.decide_cross_section(rows, day, capital=capital, control=control,
+                                        portfolio=portfolio_state(book, end))
+
+
+def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *, capital_aware=False,
+                   control=False, target_aware=False, portfolio_aware=False):
+    if portfolio_aware:
+        weights = decide_portfolio(book, rows, day, program, capital, end, control)
+    else:
+        options = {"capital": capital} if capital_aware else {}
+        if control:
+            options["control"] = True
+        weights = program.decide_cross_section(rows, day, **options) if rows else {}
     published = clock()
     if published >= datetime.combine(target, time(9, 30), SHANGHAI):
         return False
@@ -323,7 +348,8 @@ def evening(paper, rows, stamp, *, refreshed=None):
                 planned = prepare_orders(book, market, raw, as_of, next_day, runtime, spec["capital"], now, end,
                                          capital_aware=rule.get("crossCapitalAware", False),
                                          control=rule.get("crossControl", False),
-                                         target_aware=rule.get("crossTargetExecution", False))
+                                         target_aware=rule.get("crossTargetExecution", False),
+                                         portfolio_aware=rule.get("crossPortfolioAware", False))
             if planned:
                 book["crossPeriod"] = repr(period(as_of, rule["crossCadence"]))
                 book.pop("crossRetry", None)

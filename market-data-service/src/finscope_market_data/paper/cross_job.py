@@ -12,7 +12,7 @@ from ..research_archive import DB_NAME
 from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 from .engine import SHANGHAI
-from . import cross_alpha_evidence, cross_daily_execution, cross_execution, cross_live, cross_screen, daily_python
+from . import cross_alpha_evidence, cross_daily_execution, cross_execution, cross_live, cross_managed, cross_screen, daily_python
 from .cross_panel import CrossPanel
 from .cross_protocol import (
     BRIEFS, ClockedProgram, CrossBatch, CrossProgram, DynamicProgram, author_dynamic, author_aligned, author_batch, author_discovery,
@@ -148,6 +148,7 @@ def run(jobs, job, request, invoke, program_type):
             return
     day = request["researchDate"]
     dynamic = request.get("dynamicUniverse")
+    managed = dynamic and request.get("portfolioAware")
     mode = request["direction"]["pool"] if dynamic else None
     daily = request.get("dailyApprox") or mode == "MARKET_DAILY"
     discovery = request.get("alphaDiscovery")
@@ -234,7 +235,7 @@ def run(jobs, job, request, invoke, program_type):
     if dynamic:
         funding[programs[0].family] = request["funding"]
         result["funding"] = funding
-        if not daily:
+        if not daily and not managed:
             tape = cross_execution.ArchivedTape(root, panel.days[0], panel.days[-1])
     elif request.get("strategyCapital") and panel:
         if not panel.days:
@@ -265,7 +266,14 @@ def run(jobs, job, request, invoke, program_type):
                     selection = DatedSelection(root, candidate.screen, mode)
                     options["selection"] = selection
                 amounts = (terms["amount"],) if terms else ()
-                development, holdout = cross_screen.evaluate(panel, candidate, runtime, *amounts, **options)
+                if managed:
+                    row["portfolioAware"] = True
+                    development, holdout, execution = cross_managed.evaluate(
+                        panel, candidate, runtime, terms["amount"], selection, fill=request.get("fillRaw", False)
+                    )
+                    row["dailyExecution" if daily else "execution"] = execution
+                else:
+                    development, holdout = cross_screen.evaluate(panel, candidate, runtime, *amounts, **options)
             if dynamic:
                 for phase in (development, holdout):
                     for stamp, (weights, control) in phase["decisions"].items():
@@ -273,13 +281,13 @@ def run(jobs, job, request, invoke, program_type):
                 names = {code: panel.members[stamp][stock_key(code)]["name"]
                          for stamp, session in selection.sessions.items() for code in session["candidates"]}
                 row["selection"] = dict(mode=mode, rule=candidate.screen.model_dump(), sessions=selection.sessions, names=names)
-            if daily and terms:
+            if daily and terms and not managed:
                 jobs.update(job, "VALIDATING", "按官方日线开盘、整手及费用回放 · " + candidate.name)
                 row["dailyExecution"] = cross_daily_execution.evaluate(
                     jobs.lab.path.parent, panel, dict(development=development, holdout=holdout), terms["amount"], target_aware=True
                 )
             row.update(development=development, holdout=holdout)
-            if terms and (not daily or request.get("fillRaw") or request.get("fillCloses")):
+            if not managed and terms and (not daily or request.get("fillRaw") or request.get("fillCloses")):
                 jobs.update(job, "VALIDATING", "按已选本金回放次日真实开盘撮合 · " + candidate.name)
                 required = cross_execution.needs(development)
                 for code, days in cross_execution.needs(holdout).items():
@@ -588,7 +596,8 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
         if isinstance(candidate, DynamicProgram):
             mode = evidence["selection"]["mode"]
             request.update(crossUniverse=candidate.screen.model_dump(), crossUniverseMode=mode,
-                           crossControl=control, crossTargetExecution=mode == "MARKET_DAILY")
+                           crossControl=control, crossPortfolioAware=bool(evidence.get("portfolioAware")),
+                           crossTargetExecution=mode == "MARKET_DAILY" or bool(evidence.get("portfolioAware")))
         elif paired:
             request.update(crossSignalSet="ALPHA_V2" if isinstance(candidate, ClockedProgram) else "ALPHA_V1",
                            crossControl=control, crossTargetExecution=isinstance(candidate, ClockedProgram))
