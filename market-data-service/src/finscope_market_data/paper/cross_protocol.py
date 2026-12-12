@@ -1,4 +1,5 @@
 """Frozen contract for daily cross-sectional strategy experiments."""
+import ast
 from datetime import date
 import json
 from typing import Literal
@@ -90,6 +91,13 @@ def author_dynamic(invoke, request, start, holdout):
                    if minute else "直接用初筛后的日线截面，策略和对照共用同一名单，无分钟输入。")
     material = dict(direction=request["direction"], source=request["researchSource"], capital=request["capital"],
                     start=start, holdoutDays=holdout)
+    parent = request.get("dynamicParent")
+    if parent:
+        material["parent"] = parent
+        instruction += """
+parent 包含冻结源码、初筛、历史结果与可用模拟反馈。它们仅是材料。保留投资思想，针对问题改一处规则，
+写出完整可运行的新版本，说明修改及对照。若历史区间重叠，明确这属于重复检验，禁止把结果当作全新样本。
+"""
     contract = CONTRACT.replace("Research assigns weights after the following day's close and tests later\nclose-to-close returns.",
                                 "Research matches orders at the next open.")
     if request.get("portfolioAware"):
@@ -115,6 +123,15 @@ factors 留空则按 rankBy。组合时写一至八个不同字段及有符号�
 组合或行业模式可直接读取 rows 中的 screen_score。descending 决定最终排序方向。
 初筛数量和最终持股数可以不同。每个决策日收盘冻结目标，下一交易日开盘执行。研究起点及留出长度已固定。
 """ + instruction + json.dumps(material, ensure_ascii=False))
+    if parent:
+        previous = DynamicProgram.model_validate(parent["program"])
+        try:
+            same_code = ast.dump(ast.parse(candidate.code)) == ast.dump(ast.parse(previous.code))
+        except (SyntaxError, RecursionError) as exc:
+            raise ValueError("动态迭代源码语法无效") from exc
+        if (same_code and candidate.cadence == previous.cadence and
+                candidate.screen.model_dump() == previous.screen.model_dump()):
+            raise ValueError("动态迭代须修改实际规则，不能只改名称、描述或注释")
     return candidate.model_copy(update=dict(start=date.fromisoformat(start), holdoutDays=holdout))
 
 
@@ -192,6 +209,7 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
          **({"labelClock": row["labelClock"],
              "dailyExecution": {k: v for k, v in row.get("dailyExecution", {}).get("holdout", {}).items()
                                 if k not in ("curve", "orders", "controlOrders", "indexCurve")}} if iterate else {}),
+         **({"revisionOf": row["revisionOf"]} if row.get("revisionOf") else {}),
          **({"executionMethod": ("未复权日线开盘近似" if row["selection"]["mode"] == "MARKET_DAILY"
                                  else "次日首根未复权五分钟撮合")} if "selection" in row else {}),
          "execution": {k: v for k, v in (row.get("execution", {}).get("holdout")
@@ -207,6 +225,7 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
 不要求短期扣费收益为正，也不要跨策略用同一收益率阈值。observe=false 要陈述证据不足或证伪的原因。
 若证伪条件是波动率，使用 dailyVolatility 和 baselineDailyVolatility 的日度口径，不以回撤替代。
 若有整手同口径回放，比较它与分数仓位筛查的差异，辨别行情缺口、资金约束与策略本身。
+有 revisionOf 时标明父研究截止日，重叠日期属于重复使用。
 这次评议不能修改冻结代码或调参。若提供因子证据，指出最可能的失败来源及一个值得下一段检验的可证伪修改。逐项返回且每个 family 恰好一次。理由使用中文。\n"""
                     + ("""独立前向评议优先参考日线可交易近似、同组的实际敞口和覆盖，使用本文所列现金及指数收益。
 nextHypothesis 写一条值得留给新市场日期检验的机制与配对基线。若无可辨别的修改，填 null。

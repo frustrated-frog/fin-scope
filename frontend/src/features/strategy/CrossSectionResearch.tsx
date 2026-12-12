@@ -18,6 +18,8 @@ type Sample = {
 type DailyStudy = {
   family: string;
   selection?: Selection;
+  portfolioAware?: boolean;
+  revisionOf?: { job: number; version?: number; through: string; comparison: string };
   name: string;
   hypothesis: string;
   originalMethod: string;
@@ -265,6 +267,10 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
       {batch.discovery && <SignalEvidence data={batch.discovery} />}
       {batch.studies.map(study => <details key={study.family}>
         <summary>{study.name} · {study.versions.length ? '前向研究' : study.selection && study.holdout ? '历史回测' : '探索中'}</summary>
+        {study.revisionOf && <p>独立迭代自研究 #{study.revisionOf.job}
+          {study.revisionOf.version && ` · 版本 #${study.revisionOf.version}`} · {study.revisionOf.comparison}
+          {' · 原研究截至 '}{study.revisionOf.through}
+          {study.holdout && study.holdout.start <= study.revisionOf.through && '，留出段与原研究有重叠'}</p>}
         <p>{study.hypothesis}。证伪条件 {study.falsifier}</p>
         <p>{study.originalMethod} {study.source && <a href={study.source} target="_blank" rel="noreferrer">原始论文</a>}</p>
         <p>{study.adaptation}。对照 {study.controlDescription}</p>
@@ -275,7 +281,8 @@ export function CrossSectionResearch({ campaigns, onAccount }: {
         {study.review && <p>留出评议 · {study.review}</p>}
         {study.supplementalReview && <p>补充评议 · {study.supplementalReview}</p>}
         {study.holdout && <>
-          <p>{study.labelClock || study.selection ? '信号筛查在次日开盘调整可分割仓位，计入比例成本。'
+          <p>{study.portfolioAware ? '决策使用整手成交后的现金和持仓。下表按同一批决策估算可分割仓位收益，整手扣费结果见下方回放。'
+            : study.labelClock || study.selection ? '信号筛查在次日开盘调整可分割仓位，计入比例成本。'
             : '历史信号筛查采用滞后一日收盘、可分割仓位及比例成本。'}</p>
           <table>
             <thead><tr>{['区间', '日期', '最大截面', '估算扣费收益', '去掉因子后', '沪深 300', '最大回撤', '日波动率（策略／对照）', '沿用旧价次数'].map(label =>

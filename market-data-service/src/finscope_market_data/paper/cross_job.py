@@ -254,6 +254,10 @@ def run(jobs, job, request, invoke, program_type):
         row = {k: v for k, v in candidate.model_dump(mode="json").items() if k != "code"}
         if dynamic:
             row["source"] = request.get("researchSource", {}).get("url")
+            if request.get("dynamicParent"):
+                parent = request["dynamicParent"]
+                row["revisionOf"] = {k: parent[k] for k in ("job", "version", "through") if k in parent}
+                row["revisionOf"]["comparison"] = request["direction"]["comparison"]
         elif not discovery:
             row["source"] = BRIEFS[candidate.family][0]
         terms = funding.get(candidate.family)
@@ -595,6 +599,9 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
                        strategyCapital=bool(terms))
         if isinstance(candidate, DynamicProgram):
             mode = evidence["selection"]["mode"]
+            parent = evidence.get("revisionOf", {}).get("version")
+            if parent:
+                request["parent"] = parent
             request.update(crossUniverse=candidate.screen.model_dump(), crossUniverseMode=mode,
                            crossControl=control, crossPortfolioAware=bool(evidence.get("portfolioAware")),
                            crossTargetExecution=mode == "MARKET_DAILY" or bool(evidence.get("portfolioAware")))

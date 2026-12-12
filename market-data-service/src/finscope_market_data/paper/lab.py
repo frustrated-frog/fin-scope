@@ -217,7 +217,9 @@ class PaperLab:
             history = json.loads(db.execute("SELECT history FROM paper_version WHERE id=?", (version,)).fetchone()[0])
             book["ridgeAllocation"] = history["ridgeAllocation"]
             book["control"] = new_book(spec.capital)
-        baseline = self.spec(db, spec.parent).rule.model_dump() if spec.parent else None
+        # Daily cross-sectional revisions already publish a separate matched control account.
+        inline_parent = spec.parent and not getattr(spec.rule, "crossCadence", None)
+        baseline = self.spec(db, spec.parent).rule.model_dump() if inline_parent else None
         if spec.pool == "COHORT" and not baseline and "control" not in book:
             row = db.execute("SELECT json_extract(history,'$.baselineRule') FROM paper_version WHERE id=?", (version,)).fetchone()
             baseline = json.loads(row[0]) if row and row[0] else None
