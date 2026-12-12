@@ -57,6 +57,7 @@ def author(request, *, changed):
         original = request["dynamicParent"]["program"]
         assert original["code"] in prompt and "换手过高" in prompt and "positionDetails" in prompt
         assert (cross_protocol.TIMING_INPUTS in prompt) == bool(request.get("dailyTiming"))
+        assert (cross_protocol.QUALITY_INPUTS in prompt) == bool(request.get("dailyQuality"))
         code = "def decide(ctx): return None" if changed else "# 仅改注释\n" + original["code"]
         return schema(**{**original, "code": code, "screen": dict(original["screen"], factors=[], industryRelative=False)})
     return cross_protocol.author_dynamic(invoke, request, "2026-08-03", 12)
@@ -212,7 +213,8 @@ def test_leader_plan_is_daily_idempotent_independent_and_does_not_repeat_code(tm
     leading_fixture(lab)
     monkeypatch.setattr(cross_job, "observed_window", lambda _, day: ("2026-03-02", day))
     previous = []
-    for day, axis in zip(("10", "11", "14", "15"), ("ENTRY", "EXIT", "SELECTION", None)):
+    axes = ("ENTRY", "EXIT", "SELECTION", "CASH_QUALITY", "PEER_TREND", "DURATION", None)
+    for day, axis in zip(("10", "11", "14", "15", "16", "17", "18"), axes):
         at = datetime.fromisoformat(f"2026-12-{day}T20:01:00+08:00")
         regular = daily_python.queue(lab.jobs, at)
         with lab.db() as db:
@@ -228,10 +230,13 @@ def test_leader_plan_is_daily_idempotent_independent_and_does_not_repeat_code(tm
             assert request["dynamicParent"]["job"] == 1 and request["researchOnly"] and not request["autoStart"]
             assert request["revisionTrigger"]["axis"] == axis and request["revisionTrigger"]["kind"] == "LEADER"
             assert request["dailyTiming"] is True
+            use_quality = axis in ("CASH_QUALITY", "PEER_TREND")
+            assert bool(request.get("dailyQuality")) == use_quality
             assert [r["job"] for r in request["priorRevisions"]] == previous[::-1]
 
             def invoke(schema, prompt):
                 assert daily_python.LEADER_AXES[axis][1] in prompt
+                assert (cross_protocol.QUALITY_INPUTS in prompt) == use_quality
                 assert cross_protocol.TIMING_INPUTS in prompt and "volatility20" in prompt and "rebound" in prompt
                 return schema(mechanism="行为偏差", hypothesis="反弹形成之后再入场可减少亏损", falsifier="若组合回撤扩大则放弃",
                               comparison="与原主策略比较最大回撤和收益")
@@ -246,7 +251,26 @@ def test_leader_plan_is_daily_idempotent_independent_and_does_not_repeat_code(tm
                        (at.isoformat(), json.dumps(request), job["jobId"]))
             previous.append(job["jobId"])
         assert daily_python.queue(lab.jobs, at) == job
-    assert len(set(previous)) == 3
+    assert len(set(previous)) == 6
+
+
+@pytest.mark.parametrize("pool,cadence", [("MARKET_MINUTE", "DAILY"), ("MARKET_DAILY", "WEEKLY")])
+def test_extra_leader_directions_only_run_on_daily_close_studies(tmp_path, pool, cadence):
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    leading_fixture(lab)
+    with lab.db() as db:
+        data = json.loads(db.execute("SELECT result FROM paper_walk_result WHERE job=1").fetchone()[0])
+        data["studies"]["QUALITY"]["selection"]["mode"] = pool
+        cross_job.save(db, 1, data)
+        db.execute("UPDATE paper_job SET request=json_set(request,'$.direction.pool',?,'$.programs[0].cadence',?)",
+                   (pool, cadence))
+        cutoff = datetime.fromisoformat(CUTOFF)
+        for axis in ("ENTRY", "EXIT", "SELECTION"):
+            assert daily_python.leader_candidate(db, cutoff)[1] == axis
+            req = dict(revisionTrigger=dict(kind="LEADER", axis=axis), dynamicParent=dict(job=1))
+            db.execute("INSERT INTO paper_job(state,request,created) VALUES('DONE',?,'2026-12-09')",
+                       (json.dumps(req),))
+        assert daily_python.leader_candidate(db, cutoff) is None
 
 
 @pytest.mark.parametrize("phase,leg,change", [

@@ -255,6 +255,8 @@ def dynamic_revisions(db, cutoff, *, leaders=False):
                      researchOnly=bool(request.get("researchOnly")), source=request.get("researchSource"))
         if request.get("dailyTiming"):
             entry["dailyTiming"] = True
+        if request.get("dailyQuality"):
+            entry["dailyQuality"] = True
         if not row.get("versions"):
             studies[f"dynamic-study-{job}"] = entry
             continue
@@ -327,7 +329,15 @@ LEADER_AXES = {
     "ENTRY": ("入场", "只改新开仓时点，考虑追涨、回调或企稳。保留原持仓的退出和排序逻辑。"),
     "EXIT": ("退出", "只改退出规则，研究已持有股票的趋势衰减、盈利回撤或成本损失，保持选股和新仓规则。"),
     "SELECTION": ("选股", "只在初筛后改选股顺序，可比较行业内相对强度、盈利质量，或已有持仓与候选的换仓成本。不编造资金流或不可见字段。"),
+    "CASH_QUALITY": ("盈利兑现", "只研究新仓盈利增长与经营现金流能否相互印证。使用已披露盈利、现金流资产比的变化，"
+                     "可用应计利润识别低现金支撑的增长。区别于两项简单等权，保留原持仓规则。"),
+    "PEER_TREND": ("行业扩散", "只改新仓排序。研究同业盈利增长占比与二十日上涨占比的背离，"
+                   "区分行业内普涨与孤立上涨，不把两项简单平均。保持原持仓与退出条件。"),
+    "DURATION": ("持有期限", "只调整已持有股票的续持期限。结合持仓相对沪深 300 的五日强弱与买入后回撤，"
+                 "研究排名转弱时是否继续持有。保留原入场排名、最低持有期、整手、止损和风险退出。"),
 }
+QUALITY_AXES = ("CASH_QUALITY", "PEER_TREND")
+DAILY_AXES = (*QUALITY_AXES, "DURATION")
 
 
 def leader_candidate(db, cutoff):
@@ -354,7 +364,9 @@ def leader_candidate(db, cutoff):
         """, (parent["job"], cutoff.isoformat())).fetchall()
         completed = {axis for _, state, axis, _, _ in prior if state != "FAILED"}
         failed = Counter(axis for _, state, axis, _, _ in prior if state == "FAILED")
-        axis = next((a for a in LEADER_AXES if a not in completed and failed[a] < 2), None)
+        daily = parent["pool"] == "MARKET_DAILY" and parent["program"]["cadence"] == "DAILY"
+        axis = next((a for a in LEADER_AXES if a not in completed and failed[a] < 2
+                     and (daily or a not in DAILY_AXES)), None)
         if not axis:
             continue
         siblings = [dict(job=j, name=name, code=code) for j, state, _, name, code in prior
@@ -394,6 +406,8 @@ def queue_revision(jobs, cutoff, *, research_only=False, leader=False):
         trigger = dict(kind="LEADER", job=parent["job"], axis=axis, label=label, through=parent["through"])
         if parent["pool"] == "MARKET_DAILY" and parent["program"]["cadence"] == "DAILY":
             extra["dailyTiming"] = True
+        if axis in QUALITY_AXES:
+            extra["dailyQuality"] = True
         extra["priorRevisions"] = siblings
         from .cross_comparison import development_reference
         extra["developmentReference"] = development_reference(jobs.lab.path.parent, parent, axis, cutoff)
@@ -428,6 +442,9 @@ def prepare_revision(request, invoke):
     if request.get("dailyTiming"):
         from .cross_protocol import TIMING_INPUTS
         aim += TIMING_INPUTS
+    if request.get("dailyQuality"):
+        from .cross_protocol import QUALITY_INPUTS
+        aim += QUALITY_INPUTS
     if request.get("developmentReference"):
         reference["developmentReference"] = request["developmentReference"]
         aim += "开发段单项回放是历史近似研究，资金流为事后补取。不要照搬已试规则，不引入当前运行环境没有的输入。"
@@ -538,6 +555,8 @@ baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCa
             extra = dict(dynamicParent=revision, researchOnly=bool(request.get("researchOnly") or revision["researchOnly"]))
             if revision.get("dailyTiming"):
                 extra["dailyTiming"] = True
+            if revision.get("dailyQuality"):
+                extra["dailyQuality"] = True
         return dict(**{**request, **extra, "capital": terms.selected(), "funding": terms.terms()},
                     crossSection=True, dynamicUniverse=True, portfolioAware=True, fillRaw=plan.pool == "MARKET_MINUTE", researchStart=selected["start"],
                     direction=plan.model_dump(), researchSource=source, feedbackThrough=cutoff.isoformat(),

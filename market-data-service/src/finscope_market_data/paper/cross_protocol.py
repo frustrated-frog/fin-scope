@@ -95,6 +95,15 @@ ctx["holdingTiming"] 以实际持仓代码为键。momentum5 是个股近五日�
 """
 
 
+QUALITY_INPUTS = """
+ctx["entryQuality"] 仅含当日初筛候选，键为股票代码。cashChange 是两个相邻季末的近四季经营现金流占平均资产比重之差，
+用当日 15 点前已生效报表重算。净利润同比增速从 rows 的 earnings_yoy 读取。
+peers 是初筛前同业中同时有可用净利润同比和二十日涨幅的其他股票家数。peerGrowth 是其中净利润同比为正的比例，
+peerRise 是二十日收益为正的比例。少于 8 家则三项均为 None。所有比率为小数。缺项保留原排名，不能填零。
+禁止使用事后补取的资金流。只在初筛后的新仓排序中使用这些数据，保留原持仓的排名位置与退出逻辑。
+"""
+
+
 def author_dynamic(invoke, request, start, holdout):
     minute = request["direction"]["pool"] == "MARKET_MINUTE"
     instruction = ("分钟精筛只向 decide 提供名单内有完整当日 48 根五分钟线的股票。minute_return_30 为收盘前"
@@ -143,6 +152,8 @@ allocation 取 EQUAL（默认）、MIN_VARIANCE 或 RISK_PARITY。horizon 取预
 """
     if request.get("dailyTiming"):
         contract += TIMING_INPUTS
+    if request.get("dailyQuality"):
+        contract += QUALITY_INPUTS
     candidate = invoke(AuthoredProgram, contract + """
 先用 screen 指定逐日沪深初筛规则、排序字段、方向和符合机制的候选数量，再实现 decide(ctx)。
 初筛过滤按闭区间，边界为 null 表示不限，要求所选字段有值。同分按代码排序。

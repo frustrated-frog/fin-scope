@@ -53,7 +53,9 @@ def test_flow_uses_exact_previous_five_sessions_and_never_fills_missing_days():
 
 def test_incomplete_entries_do_not_move_in_joint_selection():
     frame = {A: dict(industry="未知")}
-    scores, _ = opportunity.entry_metrics(SimpleNamespace(prices={}), DAY, frame, frame, {})
+    panel = SimpleNamespace(prices={})
+    snapshot = opportunity.quality_inputs(panel, DAY, frame, frame)
+    scores, _ = opportunity.entry_metrics(panel, DAY, frame, {}, snapshot)
     assert scores == dict(GROWTH={}, INDUSTRY={}, INFLOW={}, BLEND={})
     assert opportunity.reorder([A, B, C], {}, {A: .1, C: .9}) == [C, B, A]
     assert opportunity.reorder([A, B, C], {A: {}}, {A: .1, C: .9}) == [A, B, C]

@@ -156,7 +156,8 @@ def test_revision_routes_control_to_original_main_not_its_internal_control():
     assert different["matchesOriginalControl"] is False
 
 
-def test_timing_uses_market_before_screen_and_current_lots_without_altering_original():
+@pytest.mark.parametrize("with_quality", [False, True])
+def test_timing_uses_market_before_screen_and_current_lots_without_altering_original(with_quality):
     from finscope_market_data.paper.cross_timing import TimingProgram
 
     code = "600001"
@@ -169,7 +170,10 @@ def test_timing_uses_market_before_screen_and_current_lots_without_altering_orig
     selection = SimpleNamespace(sessions={d: dict(ready=[code]) for d in DAYS},
                                 shortlist=lambda full, day: {code: full[code]}, complete=lambda *_a, **_kw: None)
     market = {}
-    frames = cross_managed.schedule(panel, DAYS, selection, "DAILY", market=market)
+    for row in rows.values():
+        row.update(industry="家电", earnings_yoy=.05)
+    quality = {} if with_quality else None
+    frames = cross_managed.schedule(panel, DAYS, selection, "DAILY", market=market, quality=quality)
     states = {}
 
     def decide(frame, day, *, portfolio, capital, control):
@@ -178,13 +182,20 @@ def test_timing_uses_market_before_screen_and_current_lots_without_altering_orig
 
     def unchanged(frame, day, *, portfolio, capital, control):
         assert "marketClose" not in portfolio and "holdingTiming" not in portfolio
+        assert "entryQuality" not in portfolio and "cashChange" not in frame[code]
         return {}
 
-    revised = TimingProgram(SimpleNamespace(decide_cross_section=decide), panel, market)
+    revised = TimingProgram(SimpleNamespace(decide_cross_section=decide), panel, market, quality=quality)
     baseline = SimpleNamespace(decide_cross_section=unchanged)
     cross_managed.run_phase(panel, DAYS, SimpleNamespace(), revised, 10000, selection, Tape(), frames,
                             daily=True, fill=False, baseline=baseline)
     assert states[DAYS[0]]["marketClose"]["breadth"] == pytest.approx(1 / 101)
+    if with_quality:
+        assert states[DAYS[0]]["entryQuality"] == {
+            code: dict(cashChange=None, peers=100, peerRise=0., peerGrowth=1.)
+        }
+    else:
+        assert "entryQuality" not in states[DAYS[0]]
     assert states[DAYS[0]]["holdingTiming"] == {}
     assert states[DAYS[1]]["holdingTiming"][code]["drawdown"] == 0.
     assert states[DAYS[2]]["holdingTiming"][code]["drawdown"] == pytest.approx(10 / 11 - 1)

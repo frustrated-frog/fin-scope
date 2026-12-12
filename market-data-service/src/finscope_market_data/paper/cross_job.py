@@ -151,6 +151,8 @@ def run(jobs, job, request, invoke, program_type):
     managed = dynamic and request.get("portfolioAware")
     mode = request["direction"]["pool"] if dynamic else None
     daily = request.get("dailyApprox") or mode == "MARKET_DAILY"
+    if request.get("dailyQuality") and not request.get("dailyTiming"):
+        raise ValueError("选股质量输入仅供启用收盘择时的日频持仓研究")
     if request.get("dailyTiming") and not (managed and mode == "MARKET_DAILY" and request.get("researchOnly")):
         raise ValueError("收盘择时输入仅供沪深日频持仓研究")
     discovery = request.get("alphaDiscovery")
@@ -281,7 +283,8 @@ def run(jobs, job, request, invoke, program_type):
                     with context as baseline:
                         development, holdout, execution = cross_managed.evaluate(
                             panel, candidate, runtime, terms["amount"], selection, fill=request.get("fillRaw", False),
-                            baseline=baseline, timing=request.get("dailyTiming", False)
+                            baseline=baseline, timing=request.get("dailyTiming", False),
+                            daily_quality=request.get("dailyQuality", False)
                         )
                     if original and all(execution[p].get("matchesOriginalControl") for p in ("development", "holdout")):
                         row["replicatesControl"] = True

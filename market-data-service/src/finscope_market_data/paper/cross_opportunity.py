@@ -75,15 +75,26 @@ COMPONENTS = {
 }
 
 
-def entry_metrics(panel, day, rows, frame, flows):
+def quality_inputs(panel, day, rows, frame):
+    """Close-time inputs only. Do not attach reconstructed flows to the strategy context."""
     peers = peer_breadth(rows, frame)
+    snapshot = {}
+    for code, row in frame.items():
+        change = None
+        if row.get("cash_roa_ttm") is not None:
+            change = cash_change(panel.features.statements, code, day + "T15:00:00", row.get("industry"))
+        values = dict(peers=None, peerGrowth=None, peerRise=None, cashChange=change)
+        values.update(peers.get(code, {}))
+        snapshot[code] = values
+    return snapshot
+
+
+def entry_metrics(panel, day, frame, flows, snapshot):
     records = {}
     for code, row in frame.items():
-        values = dict(peers.get(code, {}))
-        if row.get("earnings_yoy") is not None and row.get("cash_roa_ttm") is not None:
-            change = cash_change(panel.features.statements, code, day + "T15:00:00", row.get("industry"))
-            if change is not None:
-                values.update(earnings=row["earnings_yoy"], cashChange=change)
+        values = dict(snapshot[code], earnings=row.get("earnings_yoy"))
+        if values["cashChange"] is None or values["earnings"] is None:
+            values["earnings"] = values["cashChange"] = None
         values.update(sustained_flow(panel, day, code, flows) or {})
         records[code] = values
     # Rank each complete pair in the original shortlist, independent of a given book's holdings.

@@ -10,7 +10,7 @@ from ..research_panel import stock_key
 from ..snapshot_store import SnapshotStore
 from . import cross_daily_execution, cross_execution, cross_flows, cross_live, cross_variants
 from .alpha_daily import get, save
-from .cross_opportunity import entry_metrics
+from .cross_opportunity import entry_metrics, quality_inputs
 from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
 from .cross_timing import TimingProgram, environment, execution_outcomes
@@ -58,6 +58,9 @@ def development_reference(root, parent, axis, cutoff):
         return None
     rules = {"ENTRY": (*cross_variants.ENTRY, Rule.MARKET, Rule.REBOUND),
              "EXIT": (*cross_variants.EXIT, Rule.CONFIRM, Rule.DELAY, Rule.VOL_TRAIL, Rule.STAGED, Rule.NO_REFILL),
+             "CASH_QUALITY": (Rule.GROWTH, Rule.QUALITY),
+             "PEER_TREND": (Rule.INDUSTRY,),
+             "DURATION": cross_variants.HOLDING,
              "SELECTION": (Rule.QUALITY, Rule.ROTATE, Rule.PERSIST, Rule.DECAY_ROTATE, Rule.TILT, Rule.QUALIFIED)}
     relevant = {rule.name for rule in (Rule.ORIGINAL, *rules[axis])}
     dev = study["phases"]["development"]
@@ -66,7 +69,7 @@ def development_reference(root, parent, axis, cutoff):
     return dict(start=dev["start"], end=dev["end"], rows=rows)
 
 
-def inputs(panel, selection, days, flows, sessions):
+def inputs(panel, selection, days, flows, sessions, *, quality=None):
     frames, scores, required, market, opportunities = {}, {}, {}, {}, {}
     for day in days:
         rows = panel.rows(day)
@@ -81,7 +84,10 @@ def inputs(panel, selection, days, flows, sessions):
         frames[day] = frame
         for code in frame:
             required.setdefault(code, day)
-        opportunities[day] = entry_metrics(panel, day, rows, frame, flows)
+        snapshot = quality_inputs(panel, day, rows, frame)
+        if quality is not None:
+            quality[day] = snapshot
+        opportunities[day] = entry_metrics(panel, day, frame, flows, snapshot)
         strength = cross_variants.industry_strength(rows)
         scores[day] = cross_variants.quality_scores(panel, day, frame, strength, flows)
     if not frames:
@@ -126,10 +132,13 @@ def paired_replay(panel, days, capital, tape, frames, pair):
     return replay, decisions
 
 
-def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, timing=False):
-    frames, scores, required, coverage, market, opportunities = inputs(panel, selection, days, flows, sessions)
+def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, timing=False, daily_quality=False):
+    quality = {} if daily_quality else None
+    frames, scores, required, coverage, market, opportunities = inputs(
+        panel, selection, days, flows, sessions, quality=quality
+    )
     if timing:
-        runtime = TimingProgram(runtime, panel, market)
+        runtime = TimingProgram(runtime, panel, market, quality=quality)
     tape = cross_daily_execution.DailyTape(selection.root, days, required)
     if tape.errors:
         raise ValueError("缺少原始日线包 " + ",".join(sorted(tape.errors)))
@@ -206,7 +215,8 @@ def run(root, job, *, fill_flows=False):
             if not days or not set(days) <= set(panel.days) or archived["capital"] != request["capital"]:
                 raise ValueError("缺少归档日期或本金不一致")
             row, codes = compare_phase(panel, runtime, days, archived["capital"], selection, flows,
-                                       sessions, timing=request.get("dailyTiming", False))
+                                       sessions, timing=request.get("dailyTiming", False),
+                                       daily_quality=request.get("dailyQuality", False))
             phases[phase] = row
             traded.update(codes)
     data = dict(job=job, asOf=last, created=datetime.now(SHANGHAI).isoformat(), capital=request["capital"],

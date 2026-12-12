@@ -121,10 +121,11 @@ def lot_drawdown(panel, code, first, day):
 class TimingProgram:
     """Supply only the current day's context to an opted-in research script, never the frozen parent."""
 
-    def __init__(self, runtime, panel, market):
+    def __init__(self, runtime, panel, market, *, quality=None):
         self.runtime = runtime
         self.panel = panel
         self.market = market
+        self.quality = quality
 
     def decide_cross_section(self, rows, day, *, capital, control, portfolio):
         holdings = {}
@@ -136,4 +137,6 @@ class TimingProgram:
                 momentum5=week, volatility20=volatility,
             )
         inputs = dict(portfolio, marketClose=asdict(self.market[day]), holdingTiming=holdings)
+        if self.quality is not None:
+            inputs["entryQuality"] = self.quality[day]
         return self.runtime.decide_cross_section(rows, day, capital=capital, control=control, portfolio=inputs)

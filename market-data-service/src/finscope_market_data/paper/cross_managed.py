@@ -2,11 +2,12 @@
 from types import SimpleNamespace
 
 from . import cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_screen
+from .cross_opportunity import quality_inputs
 from .cross_panel import period
 from .cross_timing import TimingProgram, environment
 
 
-def schedule(panel, days, selection, cadence, *, fill=False, market=None):
+def schedule(panel, days, selection, cadence, *, fill=False, market=None, quality=None):
     frames = {}
     prior = None
     for day in days:
@@ -16,6 +17,8 @@ def schedule(panel, days, selection, cadence, *, fill=False, market=None):
         if market is not None:
             market[day] = environment(panel, day, rows)
         frames[day] = selection.shortlist(rows, day)
+        if quality is not None:
+            quality[day] = quality_inputs(panel, day, rows, frames[day])
     selection.complete(frames, fill=fill)
     scheduled = {}
     for day, selected in frames.items():
@@ -79,7 +82,8 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
     return projected, executed
 
 
-def evaluate(panel, program, runtime, capital, selection, *, fill=False, baseline=None, timing=False):
+def evaluate(panel, program, runtime, capital, selection, *, fill=False, baseline=None, timing=False,
+             daily_quality=False):
     days = [d for d in panel.days if d >= str(program.start)]
     split = len(days) - program.holdoutDays
     if split < 12:
@@ -90,8 +94,9 @@ def evaluate(panel, program, runtime, capital, selection, *, fill=False, baselin
     errors = {}
     for phase, dates in phases.items():
         market = {} if timing else None
-        frames = schedule(panel, dates, selection, program.cadence, fill=fill, market=market)
-        runner = TimingProgram(runtime, panel, market) if timing else runtime
+        quality = {} if daily_quality else None
+        frames = schedule(panel, dates, selection, program.cadence, fill=fill, market=market, quality=quality)
+        runner = TimingProgram(runtime, panel, market, quality=quality) if timing else runtime
         if daily:
             first_seen = {}
             for day, rows in frames.items():
