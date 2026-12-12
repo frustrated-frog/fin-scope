@@ -412,3 +412,33 @@ def test_ranked_buys_reserve_cash_for_waiting_and_new_orders():
     assert [(e["code"], e["budget"]) for e in point["events"]] == [("600001", 1440.)]
     assert point["entryCashBlocks"]["600002"] == {"budget": 560., "minimum": 1005.5}
     assert book["cash"] == 3600
+
+
+@pytest.mark.parametrize("hour,minute,second,valid", [
+    (11, 25, 0, True), (11, 25, 1, False), (11, 30, 0, False),
+    (12, 54, 59, False), (12, 55, 0, True), (14, 55, 0, True),
+    (14, 55, 1, False), (15, 0, 0, False),
+])
+def test_ranked_orders_need_a_full_matching_bar_before_expiry(hour, minute, second, valid):
+    at = START.replace(hour=hour, minute=minute, second=second)
+    book = new_book(10000)
+    point = advance(book, RULE, bars([9, 9.5, 10]), START, at, 10000)
+    assert bool(book["pending"]) is valid
+    assert bool(point["events"]) is valid
+    if not valid:
+        assert point["orderWindowBlocks"] == ["600000"]
+        assert "没有完整的五分钟" in point["reason"]
+
+
+def test_paired_publication_crossing_lunch_deadline_removes_only_new_orders():
+    from finscope_market_data.paper.engine import synchronize_signals
+
+    book = new_book(10000)
+    at = START.replace(hour=11, minute=25)
+    point = advance(book, RULE, bars([9, 9.5, 10]), at, at, 10000)
+    assert book["pending"]
+    point["events"].insert(0, {"action": "成交", "code": "600900"})
+    synchronize_signals(book, point, at + timedelta(seconds=1))
+    assert book["pending"] == []
+    assert point["events"] == [{"action": "成交", "code": "600900"}]
+    assert point["orderWindowBlocks"] == ["600000"]

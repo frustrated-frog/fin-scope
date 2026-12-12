@@ -30,7 +30,7 @@ from .timeframes import ForwardFeatures
 from .datasets import ResearchDatasets
 from . import attribution, cross_targets, decision_inputs, forward_attribution, ledger_factor_risk, minute_poll, performance_ledger
 from .actions import read_actions, verified_dates
-from .engine import RANKED_ENGINE, INTERVAL, SHANGHAI, Rule, advance, money, new_book, valid_bar
+from .engine import RANKED_ENGINE, INTERVAL, SHANGHAI, Rule, advance, money, new_book, synchronize_signals, valid_bar
 
 from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.overnight.engine import expected_times
@@ -777,15 +777,9 @@ class PaperLab:
                 control_rule = PythonRule.model_validate(rule) if rule.get("kind") == "python" else Rule.model_validate(rule)
                 control = await self.forward(book["control"], control_rule, spec, history, end, seen, decision_clock=stamp)
                 # Both legs may trade only after the slower decision was available.
-                announced = decision_clock().isoformat()
+                announced = decision_clock()
                 for ledger, tick in ((book, point), (book["control"], control)):
-                    new_signals = {e["code"] for e in tick["events"] if e["action"] == "信号"}
-                    for order in ledger["pending"]:
-                        if order["code"] in new_signals:
-                            order["available"] = announced
-                    for event in tick["events"]:
-                        if event["action"] == "信号":
-                            event["available"] = announced
+                    synchronize_signals(ledger, tick, announced)
                 point["control"] = control["equity"]
                 point["controlEvents"] = control["events"]
         except Exception as error:

@@ -1,6 +1,6 @@
 """Deterministic five-minute rules shared by historical replay and forward accounts."""
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from math import isfinite
 from statistics import fmean, pstdev
@@ -16,7 +16,8 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 INTERVAL = timedelta(minutes=5)
 LEGACY_ENGINE = "cn-paper-5m-v1"
 ENGINE = "cn-paper-5m-v2"
-RANKED_ENGINE = "cn-paper-ranked-5m-v3"
+RANKED_CASH_ENGINE = "cn-paper-ranked-5m-v3"
+RANKED_ENGINE = "cn-paper-ranked-5m-v4"
 
 
 class Term(BaseModel):
@@ -84,6 +85,13 @@ def money(x):
 def new_book(capital):
     return dict(cash=capital, positions={}, pending=[], anchors={}, equity=capital,
                 fills=0, fees=0.0, realized=0.0, last=None)
+
+
+def has_matching_window(available):
+    # Matching needs an entire five-minute bar after publication, closing within ten minutes.
+    clock = available.astimezone(SHANGHAI).time()
+    # First bar ends at 09:35 / 13:05. Last bar opens at 11:25 / 14:55.
+    return time(9, 25) <= clock <= time(11, 25) or time(12, 55) <= clock <= time(14, 55)
 
 
 def unfilled_reason(order, bar, end):
@@ -283,7 +291,9 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
     pending_codes = {o["code"] for o in waiting}
     ranked = list(enumerate(ranking, 1))
     free = rank_limit = budget = 0
-    check_entry_cash = targets is None and not legacy and ranked_engine == RANKED_ENGINE
+    check_entry_cash = targets is None and not legacy and ranked_engine in (RANKED_CASH_ENGINE, RANKED_ENGINE)
+    window_open = not check_entry_cash or ranked_engine == RANKED_CASH_ENGINE or has_matching_window(available)
+    window_blocks = []
     cash_blocks = {}
     if targets is None:
         if check_entry_cash:
@@ -321,15 +331,7 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
             if reason is None:
                 continue
         elif code not in values and free > 0 and value >= rule.entry and rank <= rank_limit:
-            if check_entry_cash:
-                order_budget = money(max(0, min(budget, remaining_cash)))
-                minimum = money(one_lot_cost(code, histories[code][-1].close))
-                if order_budget < minimum:
-                    cash_blocks[code] = dict(budget=order_budget, minimum=minimum)
-                    continue
-                remaining_cash = money(remaining_cash - order_budget)
             side, reason = "BUY", "排名进入目标范围并达到买入阈值"
-            free -= 1
         else:
             continue
         order = dict(code=code, side=side, reason=reason, score=value, rank=rank,
@@ -343,6 +345,18 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
             if not sellable:
                 continue
             order["maxShares"] = min(order.get("maxShares", sellable), sellable)
+        if not window_open:
+            window_blocks.append(code)
+            continue
+        if targets is None and side == "BUY":
+            if check_entry_cash:
+                order["budget"] = money(max(0, min(budget, remaining_cash)))
+                minimum = money(one_lot_cost(code, histories[code][-1].close))
+                if order["budget"] < minimum:
+                    cash_blocks[code] = dict(budget=order["budget"], minimum=minimum)
+                    continue
+                remaining_cash = money(remaining_cash - order["budget"])
+            free -= 1
         book["pending"].append(order)
         events.append(dict(**order, action="信号"))
     book.update(equity=equity, last=end.isoformat())
@@ -352,10 +366,31 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
                 reason="已检查持仓和入场条件" if ranking else "因子窗口数据不足")
     if check_entry_cash:
         point["rankedEngine"] = ranked_engine
+    if window_blocks:
+        point["orderWindowBlocks"] = window_blocks
+        point["reason"] += "，委托有效期内没有完整的五分钟撮合窗口"
     if cash_blocks:
         point["entryCashBlocks"] = cash_blocks
         point["reason"] += f"，{len(cash_blocks)} 只候选的可用预算不足一手"
     return point
+
+
+def synchronize_signals(book, point, available):
+    signals = [event for event in point["events"] if event["action"] == "信号"]
+    if not signals:
+        return
+    codes = {event["code"] for event in signals}
+    if point.get("rankedEngine") == RANKED_ENGINE and not has_matching_window(available):
+        book["pending"] = [order for order in book["pending"] if order["code"] not in codes]
+        point["events"] = [event for event in point["events"] if event["action"] != "信号"]
+        point["orderWindowBlocks"] = [event["code"] for event in signals]
+        point["reason"] += "，委托有效期内没有完整的五分钟撮合窗口"
+        return
+    for order in book["pending"]:
+        if order["code"] in codes:
+            order["available"] = available.isoformat()
+    for event in signals:
+        event["available"] = available.isoformat()
 
 
 def valid_bar(bar):
