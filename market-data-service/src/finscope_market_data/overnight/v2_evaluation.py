@@ -1,10 +1,10 @@
 """Chronological shadow comparisons. Rank before joining outcomes, never promote a substitute."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 import json
 from statistics import fmean
 
-from finscope_market_data.overnight import continuation, continuation_evidence, staged_forecast
+from finscope_market_data.overnight import continuation, continuation_evidence, scan_path, staged_forecast
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, HISTORY_DAYS, read_panel
 from finscope_market_data.overnight.v2_execution import simulate
 from finscope_market_data.overnight.v2_ranking import VERSION, study
@@ -114,6 +114,9 @@ def frozen(db, through):
                 or job['finishedAt'] >= through.isoformat()):
             continue
         key = job['signalDate'], job['cutoff']
+        if (key[1] != scan_path.CUTOFF or job.get('mode') != 'TAIL_ENTRY'
+                or not timely_stage(value, key, job['finishedAt'])):
+            value.pop('scanPath', None)
         staged = value.get('staged') or {}
         if staged.get('version') != staged_forecast.VERSION or not timely_stage(value, key, job['finishedAt']):
             value.pop('staged', None)
@@ -150,11 +153,79 @@ def rankings(target, estimates, staged, extra=None):
     return variants
 
 
+def scan_comparison(entry, path, rows, plans):
+    """Compare the two fitted arms and original estimates on the exact same windows, including fallbacks."""
+    day, cutoff = entry['day'], entry['cutoff']
+    study = {}
+    for method in (scan_path.METHOD, scan_path.CONTROL):
+        predictions = path[method]['direction']['rows']
+        study[method] = {'errors': direction_errors(rows, predictions),
+                         'top': top_three_direction(rows, predictions)}
+    for k in (1, 3, 5):
+        full, control = [pair(rows, path[m]['ranking'], scan_path.TARGET, k)
+                         for m in (scan_path.METHOD, scan_path.CONTROL)]
+        if not full or not control or full['base'] != control['base']:
+            continue
+        if k == 3:
+            plans[cutoff, 'scanBase'][day] = full['base']
+            plans[cutoff, scan_path.METHOD][day] = full['selected']
+            plans[cutoff, scan_path.CONTROL][day] = control['selected']
+        item = {'k': k, 'target': scan_path.TARGET, 'method': scan_path.METHOD,
+                'base': full['base'], 'selected': full['selected'], 'control': control['selected']}
+        missing = set(full.get('missing', [])) | set(control.get('missing', []))
+        if missing:
+            item['missing'] = sorted(missing)
+        else:
+            item.update(original=full['original'], shadow=full['shadow'], single=control['shadow'])
+        entry['pairs'].append(item)
+    entry['scanComparison'] = study
+
+
+def scan_summary(daily):
+    windows = [d for d in daily if d.get('scanComparison')]
+    summary = {'version': scan_path.VERSION, 'windows': len(windows), 'groups': []}
+    if not windows:
+        return summary
+    latest = windows[-1]['study']['scanPath']
+    rows = [row for d in windows for row in d['study']['scanPath'][scan_path.METHOD]['direction']['rows']]
+    reasons = Counter(r['reason'] for r in rows if r['fallback'])
+    summary.update(start=windows[0]['day'], end=windows[-1]['day'], count=len(rows),
+                   verified=len(rows) - sum(reasons.values()), reasons=dict(reasons),
+                   mixedSources=sum(len(set(r['path']['sources'])) > 1 for r in rows if not r['fallback']),
+                   directionFit=latest['directionFit'], rankFit=latest['rankFit'])
+    comparisons = [d['scanComparison'] for d in windows]
+    for method in (scan_path.METHOD, scan_path.CONTROL):
+        days = [c[method]['errors'] for c in comparisons if c[method]['errors']]
+        picks = [c[method]['top'] for c in comparisons
+                 if all(c[m]['top'] and 'selectedUp' in c[m]['top'] for m in (scan_path.METHOD, scan_path.CONTROL))]
+        if days:
+            summary[method] = direction_summary(scan_path.CUTOFF, days, picks)
+    decisions = [r for c in comparisons for r in c[scan_path.METHOD]['errors']]
+    dropped = [r for r in decisions if r['originalUp'] and not r['shadowUp']]
+    summary.update(dropped=len(dropped), droppedUp=sum(int(r['actualUp']) for r in dropped))
+    for k in (1, 3, 5):
+        matches = [p for d in windows for p in d['pairs'] if p['method'] == scan_path.METHOD and p['k'] == k]
+        settled = [p for p in matches if 'shadow' in p]
+        group = {'k': k, 'windows': len(matches), 'paired': len(settled)}
+        if settled:
+            gaps = [p['shadow'] - p['single'] for p in settled]
+            group.update({field: fmean(p[field] for p in settled) for field in ('original', 'single', 'shadow')})
+            gains = [p['shadow'] - p['original'] for p in settled]
+            group.update(betterDays=sum(x > 0 for x in gaps),
+                         changedDays=sum(set(p['selected']) != set(p['control']) for p in settled),
+                         beatOriginal=sum(x > 0 for x in gains),
+                         withoutBestOriginal=(sum(gains) - max(gains)) / (len(gains) - 1) if len(gains) > 1 else None,
+                         withoutBest=(sum(gaps) - max(gaps)) / (len(gaps) - 1) if len(gaps) > 1 else None)
+        summary['groups'].append(group)
+    return summary
+
+
 def evaluate(db, through, *, replay=False):
     stored = {} if replay else frozen(db, through)
     panel = read_panel(db, through) if replay or stored else {}
     if replay:
         staged_forecast.enrich(db, panel)
+        scan_path.enrich(db, panel)
     daily, directions, books = [], [], []
     picks = defaultdict(list)
     audits = {}
@@ -166,6 +237,8 @@ def evaluate(db, through, *, replay=False):
         result = study(panel, decision, rows, rows[0]['costBps']) if replay else stored.get((day, cutoff))
         if not result:
             continue
+        if replay and result.get('scanPathError'):
+            raise ValueError(f'Scan path replay failed at {decision}: {result["scanPathError"]}')
         if replay and result.get('stagedError'):
             raise ValueError(f'Staged replay failed at {decision}: {result["stagedError"]}')
         if replay:
@@ -203,6 +276,9 @@ def evaluate(db, through, *, replay=False):
                             plans[cutoff, method][day] = item['selected']
                             base_method = 'base' if method == 'selected' else method + 'Base'
                             plans[cutoff, base_method][day] = item['base']
+        path = result.get('scanPath')
+        if scan_path.compatible(path, decision, rows, rows[0]['costBps']):
+            scan_comparison(entry, path, rows, plans)
         daily.append(entry)
     staged_directions, continuation_directions = [], []
     for (cutoff, method), days in errors.items():
@@ -227,6 +303,7 @@ def evaluate(db, through, *, replay=False):
                 books.append({'cutoff': cutoff, 'method': method, 'windows': len(schedule), **account})
     summary = {'version': VERSION, 'origin': 'REPLAY' if replay else 'FORWARD', 'through': through.isoformat(),
                'start': min((d['day'] for d in daily), default=None), 'end': max((d['day'] for d in daily), default=None),
+               'scanPath': scan_summary(daily),
                'groups': groups, 'directions': directions, 'stagedDirections': staged_directions,
                'stagedVersion': staged_forecast.VERSION, 'continuationVersion': continuation.VERSION,
                'continuationDirections': continuation_directions, 'continuationAudits': audits,
@@ -243,6 +320,9 @@ def dashboard(store, now):
         replay = json.loads(path.read_bytes())
         if (replay.get('version') == VERSION and replay.get('origin') == 'REPLAY'
                 and replay.get('stagedVersion', staged_forecast.VERSION) == staged_forecast.VERSION):
+            if (replay.get('scanPath') or {}).get('version') != scan_path.VERSION:
+                replay.pop('scanPath', None)
+                replay['accounts'] = [a for a in replay.get('accounts', []) if not a['method'].startswith('scan')]
             if replay.get('continuationVersion') != continuation.VERSION:
                 replay.pop('continuationDirections', None)
                 replay.pop('continuationAudits', None)

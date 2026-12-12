@@ -9,7 +9,7 @@ import lightgbm as lgb
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 
-from finscope_market_data.overnight import continuation_evidence, staged_forecast
+from finscope_market_data.overnight import continuation_evidence, scan_path, staged_forecast
 from finscope_market_data.overnight.engine import TARGETS
 from finscope_market_data.overnight.joint_learning import TREE_PARAMETERS, LOSS_THRESHOLD
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, observations, read_panel
@@ -149,6 +149,14 @@ def study(panel, decision, live, cost):
     except Exception as error:
         logger.exception('Staged forecasts unavailable at %s', decision)
         result['stagedError'] = type(error).__name__
+    if decision.strftime('%H:%M') == scan_path.CUTOFF and any('pathReason' in r or 'path' in r for r in live):
+        try:
+            path = scan_path.predict(training, decision, live, cost, MIN_DAYS, MIN_PEERS)
+            if path:
+                result['scanPath'] = path
+        except Exception as error:
+            logger.exception('Scan path estimates unavailable at %s', decision)
+            result['scanPathError'] = type(error).__name__
     return result
 
 
@@ -160,14 +168,25 @@ def forward_study(store, decision, candidates, results, cost):
     with store.connect() as db:
         db.execute('BEGIN')
         panel = read_panel(db, decision, cutoff)
+        windows = {**panel, (str(decision.date()), cutoff): live}
         try:
-            staged_forecast.enrich(db, {**panel, (str(decision.date()), cutoff): live})
+            staged_forecast.enrich(db, windows)
         except Exception as error:
             logger.exception('Staged context unavailable at %s', decision)
             panel_error = type(error).__name__
         else:
             panel_error = None
+        path_error = panel_error
+        if cutoff == scan_path.CUTOFF and not panel_error:
+            try:
+                scan_path.enrich(db, windows)
+            except Exception as error:
+                logger.exception('Scan evidence unavailable at %s', decision)
+                path_error = type(error).__name__
     result = study(panel, decision, live, cost)
+    if path_error and cutoff == scan_path.CUTOFF:
+        result.pop('scanPath', None)
+        result['scanPathError'] = path_error
     try:
         with store.connect() as db:
             extra = continuation_evidence.predict(db, decision, live, cost)

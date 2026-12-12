@@ -47,6 +47,8 @@ def market_inputs(db, day, cutoff, rows):
     for row in rows:
         quote = quotes.get(row['code'])
         if quote and number(quote.get('drawdown')) is not None:
+            if cutoff == '14:45':
+                row['scanQuote'] = {'at': quote['observedAt'], 'return': quote['return']}
             row['market'] = {'relative': quote['return'] - mean, 'drawdown': quote['drawdown'],
                              'breadth': breadth, 'receivedAt': received}
 
