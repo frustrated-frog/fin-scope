@@ -3,7 +3,7 @@ from datetime import datetime
 import json
 import logging
 
-from finscope_market_data.overnight import pool_outcomes, pool_risk, pool_signals, pool_trial
+from finscope_market_data.overnight import pool_adaptive, pool_environment, pool_outcomes, pool_risk, pool_signals, pool_trial
 
 logger = logging.getLogger(__name__)
 
@@ -22,11 +22,11 @@ def forecast(db, directories, scan, decision):
     scans, _ = pool_outcomes.scans(db, at)
     history = [w for w in scans if w['cutoff'] == slot and w['day'] < day]
     earlier = [w for w in scans if w['cutoff'] == '14:30' and slot == '14:45']
-    samples = pool_signals.inputs(db, history + earlier + [current])
+    samples, contexts = pool_environment.inputs(db, history + earlier + [current], at)
     prices, sources = pool_outcomes.packages(history, directories, at)
     measured = [pool_outcomes.measure(w, prices, sources, at) for w in history]
     training = pool_risk.training_days(measured, samples, sources)
-    return pool_risk.predict(current, samples[day, slot], training)
+    return pool_adaptive.predict(current, samples[day, slot], training, contexts)
 
 
 def prepare(store, directories, scan, decision, clock):
@@ -54,7 +54,7 @@ def prepare(store, directories, scan, decision, clock):
             store.finish(job, clock(), status='FAILED', reason=type(error).__name__)
 
 
-def frozen(db, window, sample, through):
+def frozen(db, window, sample, through, context=None):
     day, slot = window['day'], window['cutoff']
     key = job_key(day, slot)
     record = db.execute('SELECT payload FROM overnight_automation_job WHERE key=?', (key,)).fetchone()
@@ -71,6 +71,13 @@ def frozen(db, window, sample, through):
             return None
         value = job['risk']
         if job['checksum'] == pool_risk.digest(value) and pool_risk.compatible(value, window, sample):
+            if 'adaptive' in value:
+                try:
+                    if not pool_adaptive.compatible(value, window, context):
+                        value.pop('adaptive')
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    logger.exception('Invalid frozen risk challenger for %s', key)
+                    value.pop('adaptive')
             return value
     except (KeyError, TypeError, ValueError, AttributeError):
         logger.exception('Invalid frozen pool risk job %s', key)

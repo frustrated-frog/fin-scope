@@ -57,22 +57,31 @@ def evidence(window, sample):
     return digest([window['trial']['fingerprint'], window['explorers'], sample])
 
 
+def eligible_history(window, days):
+    stamp = int(local(input_time(window)).timestamp()) * 1_000_000_000
+    return [d for d in days if d['slot'] == window['cutoff'] and d['target'] < window['day']
+            and d['known'] < stamp]
+
+
+def probabilities(history, live):
+    rows = [row for d in history for row in d['rows']]
+    weights = [1 / len(d['rows']) for d in history for _ in d['rows']]
+    model = LogisticRegression(C=1., solver='lbfgs', max_iter=300)
+    model.fit([r[1] for r in rows], [r[2] for r in rows], sample_weight=weights)
+    predictions = model.predict_proba(list(live.values()))
+    return [{'code': code, 'down': float(p[0]), 'up': float(p[2])}
+            for code, p in zip(live, predictions, strict=True)]
+
+
 def predict(window, sample, days):
     """No outcomes from the forecast window or its still-open predecessor enter the fit."""
-    stamp = int(local(input_time(window)).timestamp()) * 1_000_000_000
-    history = [d for d in days if d['slot'] == window['cutoff'] and d['target'] < window['day']
-               and d['known'] < stamp]
+    history = eligible_history(window, days)
     rows = [row for d in history for row in d['rows']]
     info = {'version': VERSION, 'asOf': sample['asOf'], 'inputs': evidence(window, sample),
             'trainingDays': len(history), 'samples': len(rows)}
     if len(history) < MIN_DAYS or {r[2] for r in rows} != {-1, 0, 1}:
         return {**info, 'status': 'INSUFFICIENT'}
-    weights = [1 / len(d['rows']) for d in history for _ in d['rows']]
-    model = LogisticRegression(C=1., solver='lbfgs', max_iter=300)
-    model.fit([r[1] for r in rows], [r[2] for r in rows], sample_weight=weights)
-    predictions = model.predict_proba([features(r) for r in sample['rows'].values()])
-    scored = [{'code': code, 'down': float(p[0]), 'up': float(p[2])}
-              for code, p in zip(sample['rows'], predictions, strict=True)]
+    scored = probabilities(history, {code: features(r) for code, r in sample['rows'].items()})
     priors = {name: fmean(fmean(r[2] == label for r in d['rows']) for d in history)
               for name, label in (('up', 1), ('down', -1))}
     return {**info, 'status': 'READY', 'trainingThrough': max(d['target'] for d in history),

@@ -3,11 +3,11 @@ from collections import Counter
 from statistics import fmean
 
 from finscope_market_data.forecast.trading_calendar import next_session
-from finscope_market_data.overnight import pool_risk, pool_risk_job, pool_signals, pool_trial
+from finscope_market_data.overnight import pool_adaptive, pool_environment, pool_risk, pool_risk_job, pool_signals, pool_trial
 
 
 def attach(db, scans, measured, sources, through):
-    inputs = pool_signals.inputs(db, scans)
+    inputs, contexts = pool_environment.inputs(db, scans, through)
     history = pool_risk.training_days(measured, inputs, sources)
     for scan, window in zip(scans, measured, strict=True):
         sample = inputs.get((scan['day'], scan['cutoff']))
@@ -15,9 +15,9 @@ def attach(db, scans, measured, sources, through):
             window['risk'] = {'status': 'LATE_INPUT'}
             continue
         if scan['origin'] == 'FORWARD':
-            result = pool_risk_job.frozen(db, scan, sample, through)
+            result = pool_risk_job.frozen(db, scan, sample, through, contexts.get((scan['day'], scan['cutoff'])))
         else:
-            result = pool_risk.predict(scan, sample, history)
+            result = pool_adaptive.predict(scan, sample, history, contexts)
         window['risk'] = result or {'status': 'NOT_FROZEN'}
         for row in window['rows']:
             if row['code'] in sample['rows']:
@@ -145,10 +145,11 @@ def today(store, scan, through):
             if first:
                 windows.append(first)
     with store.store.connect() as db:
-        sample = pool_signals.inputs(db, windows).get((day, slot))
+        samples, contexts = pool_environment.inputs(db, windows, through)
+        sample = samples.get((day, slot))
         if not sample:
             return None
-        risk = pool_risk_job.frozen(db, window, sample, through)
+        risk = pool_risk_job.frozen(db, window, sample, through, contexts.get((day, slot)))
     if not risk or risk['status'] != 'READY':
         return None
     rows = [{'code': c, 'name': window['rows'][c].get('instrumentName') or c, 'signals': signals,

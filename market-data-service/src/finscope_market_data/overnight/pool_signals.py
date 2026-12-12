@@ -75,7 +75,7 @@ def features(r):
             int(r['move'] is None), int(bool(r['stall'])), int(r['stall'] is None)]
 
 
-def inputs(db, windows):
+def inputs(db, windows, *, on_sample=None):
     available = db.execute("SELECT 1 FROM sqlite_master WHERE name='overnight_context_snapshot'").fetchone()
     first = {w['day']: w for w in windows if w['cutoff'] == '14:30'}
     result = {}
@@ -91,5 +91,7 @@ def inputs(db, windows):
         for code, row in sorted(window['rows'].items()):
             if row['selected'] or passes_strength(row, window['source']):
                 rows[code] = reading(row, quotes.get(code, {}), flows.get(code))
+        if on_sample is not None and tape:
+            on_sample(window, rows, tape)
         result[day, slot] = {'asOf': at, 'rows': rows, 'marketAt': tape[0]['receivedAt'] if tape else None}
     return result

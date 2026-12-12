@@ -16,10 +16,14 @@ PRIOR_DAYS = 12
 LANES = ('MOMENTUM', 'PRICE_STRENGTH', 'BROAD_RESEARCH')
 
 
+def regime_for(breadth):
+    return 'BROAD_UP' if breadth >= .6 else 'BROAD_DOWN' if breadth <= .4 else 'MIXED'
+
+
 def attach(snapshot, quotes, rows, mean, breadth):
     """All candidates share the same pre-decision tape. Peer readings always exclude the stock."""
     active = active_industries(snapshot)
-    regime = 'BROAD_UP' if breadth >= .6 else 'BROAD_DOWN' if breadth <= .4 else 'MIXED'
+    regime = regime_for(breadth)
     market = {'regime': regime, 'breadth': breadth, 'mean': mean, 'quotes': len(quotes),
               'receivedAt': snapshot['receivedAt'], 'fingerprint': snapshot.get('fingerprint')}
     family = max(FAMILIES, key=lambda f: sum(f in r.get('forecasts', {}).get(TARGET, {}) for r in rows))
