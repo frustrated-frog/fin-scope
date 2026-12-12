@@ -5,6 +5,7 @@ import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from . import cross_contributions
 from .cross_universe import FactorWeight, UniverseScreen
 from .research_capital import CapitalChoice
 from .cross_signals import FIELDS, MARKET_FIELDS
@@ -212,7 +213,8 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
          **({"revisionOf": row["revisionOf"]} if row.get("revisionOf") else {}),
          **({"executionMethod": ("未复权日线开盘近似" if row["selection"]["mode"] == "MARKET_DAILY"
                                  else "次日首根未复权五分钟撮合")} if "selection" in row else {}),
-         "execution": {k: v for k, v in (row.get("execution", {}).get("holdout")
+         "execution": {k: cross_contributions.compact(v, {}, 5) if k == "contributions" else v
+                       for k, v in (row.get("execution", {}).get("holdout")
                                          or (row.get("dailyExecution", {}).get("holdout") if "selection" in row else {})
                                          or {}).items()
                        if k not in ("curve", "orders", "controlOrders", "indexCurve")}}

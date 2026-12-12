@@ -12,7 +12,7 @@ from ..research_archive import DB_NAME
 from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 from .engine import SHANGHAI
-from . import cross_alpha_evidence, cross_daily_execution, cross_execution, cross_live, cross_managed, cross_screen, daily_python
+from . import cross_alpha_evidence, cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_managed, cross_screen, daily_python
 from .cross_panel import CrossPanel
 from .cross_protocol import (
     BRIEFS, ClockedProgram, CrossBatch, CrossProgram, DynamicProgram, author_dynamic, author_aligned, author_batch, author_discovery,
@@ -669,6 +669,10 @@ def reports(jobs, selected_job=None):
                 a06_regime = None
             for study in studies:
                 selection = study.get("selection")
+                if study.get("portfolioAware") and len(study["versions"]) == 2:
+                    study["forwardContributions"] = cross_contributions.compact(
+                        cross_contributions.forward(db, study["versions"]), selection["names"]
+                    )
                 if selection:
                     # Full-market lists span thousands of stocks per day. Keep only the index here.
                     study["selection"] = dict(mode=selection["mode"], rule=selection["rule"],
@@ -687,6 +691,10 @@ def reports(jobs, selected_job=None):
                             executable = study.get(kind, {}).get(phase)
                             if executable:
                                 trim_execution(executable)
+                                if selection and "contributions" in executable:
+                                    executable["contributions"] = cross_contributions.compact(
+                                        executable["contributions"], selection["names"]
+                                    )
                             aligned = study.get(kind, {}).get("alignedSignal", {}).get(phase)
                             if aligned:
                                 aligned.pop("curve", None)

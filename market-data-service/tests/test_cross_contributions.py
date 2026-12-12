@@ -1,0 +1,60 @@
+import json
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+
+from finscope_market_data.paper import cross_contributions, cross_managed
+
+
+def mark(day, equity, holdings, events=None, hour="15:00"):
+    return dict(at=f"2026-12-{day:02}T{hour}:00+08:00", equity=equity, events=events or [],
+                positionValues=holdings, holdings=dict.fromkeys(holdings, 100), receivable=0.)
+
+
+def trade(code, price, side="BUY"):
+    return dict(action="成交", side=side, code=code, quantity=100, price=price, fee=5.)
+
+
+def test_daily_ownership_changes_sale_and_fees_are_counted_once():
+    main = [mark(1, 9995, {"A": 1000}, [trade("A", 10.)], "09:35"), mark(1, 10095, {"A": 1100}),
+            mark(2, 10190, {}, [trade("A", 12., "SELL")])]
+    control = [mark(1, 9895, {"B": 900}, [trade("B", 10.)]),
+               mark(2, 9990, {"A": 1200, "B": 900}, [trade("A", 11.)])]
+    report = cross_contributions.compare([main, control], 10000, {"2026-12-01": 1., "2026-12-02": 1.05})
+    assert report["exposureEffect"] == 10.
+    assert (report["onlyStrategy"], report["onlyControl"], report["shared"]) == (95., 105., 0.)
+    assert report["net"] == 200 and report["residual"] == report["feeEffect"] == 0
+    assert report["stocks"][0]["code"] == "B"
+    compact = cross_contributions.compact(report, {"B": "乙"}, 1)
+    assert compact["stocks"][0]["name"] == "乙" and compact["other"] == 95 and compact["remaining"] == 1
+    assert len(report["stocks"]) == 2
+
+
+def test_forward_cutoff_common_close_and_incomplete_marks():
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE paper_point(id,at,point)")
+    legs = [dict(id=i, control=i == 2, capital=10000) for i in (2, 1)]
+    assert "等待" in cross_contributions.forward(db, legs)["reason"]
+    for i, row in [(1, mark(1, 10095, {"A": 1100}, [trade("A", 10.)])), (2, mark(1, 10000, {})),
+                   (1, mark(2, 10195, {"A": 1200})), (1, mark(3, 10295, {"A": 1300})), (2, mark(3, 10000, {}))]:
+        db.execute("INSERT INTO paper_point VALUES(?,?,?)", (i, row["at"], json.dumps(row)))
+    partial = cross_contributions.forward(db, legs, "2026-12-02T15:00:00+08:00")
+    assert partial["net"] == 95 and partial["feeEffect"] == -5 and partial["end"] == "2026-12-01"
+    assert "日期不一致" in cross_contributions.forward(db, legs)["reason"]
+    for change in (dict(stale=["A"]), dict(positionValues={}), dict(events=[dict(action="成交", fee=1)])):
+        point = mark(1, 10000, {"A": 100})
+        point.update(change)
+        assert "不完整" in cross_contributions.compare([[point], [mark(1, 10000, {})]], 10000)["reason"]
+
+
+def test_supplement_requires_identical_orders_and_equity(monkeypatch):
+    sample = dict(curve=[["2026-12-01"]], decisions={})
+    archive = dict(indexCurve={}, curve=[], orders=[{}], controlOrders=[], strategy={}, control={}, capital=10000)
+    study = dict(portfolioAware=True, development=sample,
+                 dailyExecution=dict(method="TDX_DAILY_OPEN_TARGET_V2", development=archive))
+    monkeypatch.setattr(cross_managed.cross_daily_execution, "DailyTape", lambda *a: SimpleNamespace())
+    monkeypatch.setattr(cross_managed.cross_execution, "replay", lambda *a, **kw: dict(archive, orders=[]))
+    with pytest.raises(ValueError, match="不一致"):
+        cross_managed.supplement(None, study)
+    assert "contributions" not in archive

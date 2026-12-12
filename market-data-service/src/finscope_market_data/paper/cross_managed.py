@@ -1,5 +1,7 @@
 """Run the dynamic strategy on the book settled by the actual research matcher."""
-from . import cross_daily_execution, cross_execution, cross_live, cross_screen
+from types import SimpleNamespace
+
+from . import cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_screen
 from .cross_panel import period
 
 
@@ -49,7 +51,10 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
         return pair
 
     matcher = cross_daily_execution.match_targets if daily else cross_live.match_targets
-    executed = cross_execution.replay(panel, sample, tape, capital, target_match=matcher, on_close=on_close)
+    attribution = cross_contributions.Recorder()
+    executed = cross_execution.replay(panel, sample, tape, capital, target_match=matcher, on_close=on_close,
+                                     attribution=attribution)
+    executed["contributions"] = cross_contributions.compare(attribution.points, capital, executed["indexCurve"])
     # The fractional chart is a projection of frozen decisions. It never drives the next signal.
     projected = cross_screen.sample(panel, days, program, runtime, capital, aligned=True,
                                     selection=selection, frozen=sample["decisions"])
@@ -85,3 +90,32 @@ def evaluate(panel, program, runtime, capital, selection, *, fill=False):
     else:
         execution.update(dataErrors=errors)
     return samples["development"], samples["holdout"], execution
+
+
+def supplement(root, study):
+    """Replay frozen targets without regenerating signals or replacing any archived measurements."""
+    if not study.get("portfolioAware") or study.get("dailyExecution", {}).get("method") != "TDX_DAILY_OPEN_TARGET_V2":
+        raise ValueError("仅支持已归档的整手日线持仓研究")
+    additions = {}
+    for phase in ("development", "holdout"):
+        archived = study["dailyExecution"][phase]
+        sample = study[phase]
+        dates = [row[0] for row in sample["curve"]]
+        tape = cross_daily_execution.DailyTape(root, dates, cross_execution.needs(sample))
+        recorder = cross_contributions.Recorder()
+        panel = SimpleNamespace(index=archived["indexCurve"])
+        def restore(day, end, books):
+            pair = sample["decisions"].get(day)
+            if pair:
+                session = study["selection"]["sessions"][day]
+                ready = dict.fromkeys(session["ready"])
+                for book, weights, policy in zip(books, pair, session.get("allocations", [None, None])):
+                    cross_live.activate_allocation(book, ready, weights, policy)
+            return pair
+
+        result = cross_execution.replay(panel, sample, tape, archived["capital"], attribution=recorder, on_close=restore,
+                                        target_match=cross_daily_execution.match_targets)
+        if any(result[key] != archived[key] for key in ("curve", "orders", "controlOrders", "strategy", "control")):
+            raise ValueError(f"{phase} 复算与归档不一致，未补写归因")
+        additions[phase] = cross_contributions.compare(recorder.points, archived["capital"], archived["indexCurve"])
+    return additions
