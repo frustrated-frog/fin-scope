@@ -61,3 +61,59 @@ test('keeps the frozen score order, switches the 10:00 comparator and opens the 
   await userEvent.click(screen.getByText('开盘'));
   expect(screen.getByText(/收益无区分度/)).toBeVisible();
 });
+
+test('keeps the staged comparison, recall, same-day benchmarks and original experiments distinct', async () => {
+  const data = { start: '', end: '', groups: [], shadow: { forward, replay: { ...replay,
+    stagedVersion: 'overnight-staged-v3',
+    stagedDirections: [{ ...replay.directions[0], cutoff: '14:30', fallback: 4, recallDays: 7, originalRecall: .3,
+      shadowRecall: .1, topDays: 6, topWindows: 8, originalTop: .44, shadowTop: .47 }],
+    groups: [...replay.groups, { ...replay.groups[0], method: 'staged' as const, betterDays: 4, worstLeaveOneOut: -.002 }],
+    accounts: [...replay.accounts, { ...replay.accounts[0], method: 'staged' as const, return: -.05 }],
+  } } };
+  render(<ShadowPerformance mode="TAIL_ENTRY" data={data} />);
+  expect(screen.getByText('4 / 32 条')).toBeVisible();
+  expect(screen.getByText('全判不涨命中率')).toHaveTextContent('40.0%');
+  expect(screen.getByText('30.0% → 10.0%')).toBeVisible();
+  expect(screen.getByText('44.0% → 47.0%')).toBeVisible();
+  expect(screen.getByText('-0.200')).toBeVisible();
+  expect(screen.getByText('-5.00%')).toBeVisible();
+  expect(screen.queryByText('-10.00%')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: '原 V2 实验' }));
+  expect(screen.getByText('-10.00%')).toBeVisible();
+  expect(screen.queryByText('-0.200')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: '前向冻结' }));
+  expect(screen.queryByText('-5.00%')).toBeNull();
+  expect(screen.getByText(/等待首个窗口/)).toBeVisible();
+});
+
+test('shows both return legs and keeps fallback votes out of the blended direction order', async () => {
+  const pick = vi.fn();
+  const training = { days: 10, samples: 104, minimumDays: 8, through: '2026-12-09T15:10' };
+  const job: OvernightAutomationJob = {
+    key: 'tail', mode: 'TAIL_ENTRY', phase: 'PREDICT', status: 'COMPLETED', startedAt: '', attempts: 1,
+    signalDate: '2026-12-10', cutoff: '14:30', shadowStudy: {
+      origin: 'FORWARD', computedAt: '2026-12-10T14:31:00', costBps: 20, count: 3,
+      targets: { '10:00': { ...training, pairedDays: 0 } },
+      staged: { version: 'v3', marketCount: 2,
+        direction: { ...training, rows: [
+          { code: 'A', reportId: '1', calibrated: .9, fallback: true, sources: ['index'] },
+          { code: 'B', reportId: '2', calibrated: .51, sources: ['index', 'context'] },
+        ] },
+        targets: { OPEN: training, '10:00': { ...training, rows: [
+          { code: 'A', reportId: '1', opening: -.01, increment: .03, expected: .02 },
+          { code: 'B', reportId: '2', opening: .02, increment: -.04, expected: -.02 },
+        ] } },
+      },
+    },
+  };
+  render(<ShadowRanking job={job} onSelect={pick} />);
+  await userEvent.click(screen.getByRole('button', { name: '分段与融合' }));
+  expect(screen.getByText('+3.00%')).toBeVisible();
+  expect(screen.getByRole('button', { name: /1\s+A/ })).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '收盘上涨概率' }));
+  expect(screen.getByRole('button', { name: /—\s+A/ })).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: /1\s+B/ }));
+  expect(pick).toHaveBeenCalledWith('B');
+  await userEvent.click(screen.getByRole('button', { name: '仅按开盘' }));
+  expect(screen.getByRole('button', { name: /1\s+B/ })).toBeVisible();
+});

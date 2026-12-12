@@ -211,3 +211,6 @@
 .on-delta span::before { content: ""; position: absolute; left: 50%; width: 1px; height: 100%; background: var(--muted); }
 .on-delta i { position: absolute; left: 50%; top: 3px; height: 6px; background: currentColor; opacity: .8; }
 .on-delta[data-change="-1"] i { left: auto; right: 50%; }
+
+.on-blend-stats { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--muted); padding-top: 10px; font-size: 12px; }
+.on-blend-stats b { color: var(--ink); font: 550 12px var(--on-num); }
