@@ -1,5 +1,7 @@
 package com.finscope.service.quant.overnight;
 
+import com.finscope.dao.marketpulse.MarketPulseRepository;
+import com.finscope.domain.marketpulse.IndustryFlowSnapshot;
 import com.finscope.domain.quant.overnight.OvernightAutomationContext;
 import com.finscope.domain.strategy.holding.StockAccountSnapshot;
 import com.finscope.domain.strategy.holding.StockPosition;
@@ -15,6 +17,26 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class OvernightAutomationSchedulerTest {
+    @Test
+    void failedIndustrySyncRetriesSeparatelyAndSuccessfulSyncIsDaily() {
+        var repository = mock(MarketPulseRepository.class);
+        var client = mock(PythonOvernightClient.class);
+        var scheduler = new OvernightAutomationScheduler();
+        ReflectionTestUtils.setField(scheduler, "marketPulseRepository", repository);
+        ReflectionTestUtils.setField(scheduler, "client", client);
+        scheduler.synchronizeIndustryFlows();
+        verifyNoInteractions(repository);
+        ReflectionTestUtils.setField(scheduler, "enabled", true);
+        var snapshots = List.of(new IndustryFlowSnapshot());
+        when(repository.closingIndustryFlows(any(), any())).thenReturn(snapshots);
+        doThrow(new IllegalStateException("offline")).doNothing().when(client).syncIndustryFlows(snapshots);
+        scheduler.synchronizeIndustryFlows();
+        scheduler.synchronizeIndustryFlows();
+        scheduler.synchronizeIndustryFlows();
+        verify(client, times(2)).syncIndustryFlows(snapshots);
+        verify(client, never()).syncAutomationContext(any());
+    }
+
     @Test
     void automaticallySynchronizesOnlyRealOpenPositionsWithoutFetchingValuationQuotes() {
         StockTransactionService transactions = mock(StockTransactionService.class);

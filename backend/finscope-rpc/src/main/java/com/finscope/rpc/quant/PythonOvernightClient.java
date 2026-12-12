@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.finscope.domain.marketpulse.IndustryFlowSnapshot;
 import com.finscope.domain.quant.overnight.OvernightCapturePlan;
 import com.finscope.domain.quant.overnight.OvernightAutomationContext;
 import com.finscope.domain.quant.overnight.OvernightAutomationState;
@@ -103,6 +104,21 @@ public class PythonOvernightClient {
             throw error;
         } catch (Exception error) {
             throw new ProviderContractException("SCHEMA_DRIFT", "隔夜账本同步响应不符合契约", false, error);
+        }
+    }
+
+    public void syncIndustryFlows(List<IndustryFlowSnapshot> snapshots) {
+        try {
+            FinanceHttpResponse response = http.postJson("PYTHON_OVERNIGHT", endpoint("automation/industry-flows"),
+                    json.writeValueAsString(snapshots), Collections.emptyMap(), ledgerSyncTimeoutMs);
+            if (response.getStatus() != 200
+                    || json.readTree(response.getBody()).path("processed").asInt(-1) != snapshots.size()) {
+                throw new ProviderContractException("UPSTREAM_UNAVAILABLE", "行业资金快照同步未确认", true);
+            }
+        } catch (ProviderContractException error) {
+            throw error;
+        } catch (Exception error) {
+            throw new ProviderContractException("SCHEMA_DRIFT", "行业资金快照同步响应不符合契约", false, error);
         }
     }
 

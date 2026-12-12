@@ -3,6 +3,7 @@ package com.finscope.dao.marketpulse;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finscope.common.util.TimeUtil;
+import com.finscope.domain.marketpulse.IndustryFlowSnapshot;
 import com.finscope.domain.marketpulse.MarketPulseWorkspace;
 import com.finscope.domain.marketpulse.SectorRotationItem;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -71,6 +72,37 @@ public class MarketPulseRepository {
                     workspace.getDailyReview().getSourceFingerprint(), json(workspace.getDailyReview()),
                     TimeUtil.text(workspace.getDailyReview().getGeneratedAt()));
         }
+    }
+
+    /** 只取交易日当天发布的收盘快照，隔离跨日回填与未确认的行业值。 */
+    public List<IndustryFlowSnapshot> closingIndustryFlows(LocalDate first, LocalDate last) {
+        return jdbcTemplate.query("""
+                SELECT s.business_date,s.calculated_at,i.sector_code,json_extract(i.item_json,'$.mainNetInflow') AS flow
+                FROM sector_rotation_snapshot s JOIN sector_rotation_item i ON i.snapshot_id=s.id
+                WHERE s.business_date BETWEEN ? AND ? AND s.quality_status='READY'
+                  AND substr(s.calculated_at,1,10)=s.business_date AND substr(s.calculated_at,12,5)>='15:00'
+                  AND i.sector_code GLOB '881[0-9][0-9][0-9]'
+                  AND json_type(i.item_json,'$.mainNetInflow') IN ('real','integer')
+                ORDER BY s.business_date,i.sector_code
+                """, rs -> {
+            Map<LocalDate, IndustryFlowSnapshot> result = new LinkedHashMap<>();
+            while (rs.next()) {
+                double flow = rs.getDouble("flow");
+                if (!Double.isFinite(flow)) {
+                    continue;
+                }
+                LocalDate date = TimeUtil.localDate(rs, "business_date");
+                IndustryFlowSnapshot snapshot = result.get(date);
+                if (snapshot == null) {
+                    snapshot = new IndustryFlowSnapshot();
+                    snapshot.setBusinessDate(date);
+                    snapshot.setCalculatedAt(TimeUtil.localDateTime(rs, "calculated_at"));
+                    result.put(date, snapshot);
+                }
+                snapshot.getNetInflow().put(rs.getString("sector_code"), flow);
+            }
+            return List.copyOf(result.values());
+        }, first.toString(), last.toString());
     }
 
     public Optional<MarketPulseWorkspace> findWorkspace(LocalDate businessDate) {

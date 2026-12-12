@@ -23,6 +23,7 @@ from finscope_market_data.overnight.models import OvernightRequest, CapturePlan
 from finscope_market_data.overnight.capture import OvernightCapture
 from finscope_market_data.overnight.automation import OvernightAutomation
 from finscope_market_data.overnight.automation_models import AutomationContext
+from finscope_market_data.overnight import industry_flow
 from finscope_market_data.overnight.scanner import OvernightCandidateScanner
 from finscope_market_data.overnight.validation import summarize as summarize_overnight
 from finscope_market_data.overnight.provider import OvernightMinuteProvider
@@ -517,6 +518,13 @@ def create_app(
     @application.post("/v1/quant/overnight/automation/context")
     async def automation_context(context: AutomationContext):
         return await asyncio.to_thread(automation.sync_context, context)
+
+    @application.post("/v1/quant/overnight/automation/industry-flows")
+    async def sync_industry_flows(archive: industry_flow.FlowArchive):
+        try:
+            return await asyncio.to_thread(industry_flow.sync, automation, archive)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
 
     @application.get("/v1/quant/overnight/capture")
     async def capture_status():

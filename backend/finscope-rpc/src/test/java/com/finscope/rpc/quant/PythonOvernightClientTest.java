@@ -2,6 +2,7 @@ package com.finscope.rpc.quant;
 
 import com.finscope.common.enums.overnight.OvernightMode;
 import com.finscope.common.enums.overnight.OvernightStatus;
+import com.finscope.domain.marketpulse.IndustryFlowSnapshot;
 import com.finscope.domain.quant.overnight.OvernightResearchInput;
 import com.finscope.domain.quant.overnight.OvernightAutomationContext;
 import com.finscope.domain.quant.overnight.OvernightLedgerPosition;
@@ -22,6 +23,27 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class PythonOvernightClientTest {
+    @Test
+    void sendsDatedIndustrySnapshotsAndRequiresAnAcknowledgementForEveryDate() throws Exception {
+        var snapshot = new IndustryFlowSnapshot();
+        snapshot.setBusinessDate(LocalDate.of(2026, 9, 18));
+        snapshot.setCalculatedAt(snapshot.getBusinessDate().atTime(16, 21));
+        snapshot.getNetInflow().put("881123", -300D);
+        var http = mock(FinanceHttpClient.class);
+        var client = new PythonOvernightClient();
+        ReflectionTestUtils.setField(client, "http", http);
+        ReflectionTestUtils.setField(client, "baseUrl", "http://localhost:8000");
+        when(http.postJson(anyString(), any(), anyString(), anyMap(), eq(10000))).thenAnswer(call -> {
+            assertTrue(call.getArgument(1).toString().endsWith("/automation/industry-flows"));
+            var body = new ObjectMapper().readTree((String) call.getArgument(2)).get(0);
+            assertEquals("2026-09-18", body.get("businessDate").asText());
+            assertEquals(-300D, body.get("netInflow").get("881123").asDouble());
+            return new FinanceHttpResponse(200, "{\"processed\":1}", Instant.now(), "test");
+        }).thenReturn(new FinanceHttpResponse(200, "{}", Instant.now(), "test"));
+        client.syncIndustryFlows(List.of(snapshot));
+        assertThrows(ProviderContractException.class, () -> client.syncIndustryFlows(List.of(snapshot)));
+    }
+
     @Test
     void readsAndSettlesArchivesLargerThanDefaultHttpLimit() throws Exception {
         var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);

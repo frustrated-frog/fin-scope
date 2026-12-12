@@ -46,6 +46,28 @@ class MarketPulseRepositoryTest {
     }
 
     @Test
+    void onlyExportsReadySameDayClosingFlowsAndKeepsTheSign() {
+        LocalDate day = LocalDate.of(2026, 9, 18);
+        var snapshot = workspace(day, 68);
+        snapshot.getSectors().get(0).setMainNetInflow(-123.5);
+        repository.saveWorkspace(snapshot);
+        assertTrue(repository.closingIndustryFlows(day, day).isEmpty());
+        snapshot.setQualityStatus(MarketPulseQualityStatus.READY);
+        for (LocalDateTime invalid : Arrays.asList(day.atTime(14, 58), day.plusDays(1).atTime(9, 30))) {
+            snapshot.setGeneratedAt(invalid);
+            repository.saveWorkspace(snapshot);
+            assertTrue(repository.closingIndustryFlows(day, day).isEmpty());
+        }
+        snapshot.setGeneratedAt(day.atTime(15, 31));
+        repository.saveWorkspace(snapshot);
+        var flows = repository.closingIndustryFlows(day, day);
+        assertEquals(1, flows.size());
+        assertEquals(day.atTime(15, 31), flows.get(0).getCalculatedAt());
+        assertEquals(-123.5, flows.get(0).getNetInflow().get("881144"));
+        assertTrue(repository.closingIndustryFlows(day.minusDays(2), day.minusDays(1)).isEmpty());
+    }
+
+    @Test
     void replacesTheSameBusinessDateWithoutDuplicatingSnapshots() {
         repository.saveWorkspace(workspace(LocalDate.of(2026, 8, 21), 71));
         repository.saveWorkspace(workspace(LocalDate.of(2026, 8, 21), 82));
