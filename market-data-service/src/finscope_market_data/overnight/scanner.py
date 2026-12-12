@@ -97,7 +97,8 @@ class OvernightCandidateScanner:
         if received >= decision:
             raise ValueError('候选复核已超时')
         checked = self.select(rows, received, len(symbols), allow_missing_ratio=True)
-        return {r['instrumentCode']: r for r in checked['observations']
+        return {r['instrumentCode']: {**r, 'source': getattr(self.fallback, 'source_code', None),
+                                      'receivedAt': received.isoformat()} for r in checked['observations']
                 if (decision - datetime.fromisoformat(r['quoteAt'])).total_seconds() <= MAX_QUOTE_AGE}
 
     @staticmethod
@@ -158,7 +159,7 @@ class OvernightCandidateScanner:
                 'changePct': change, 'amount': amount, 'volumeRatio': ratio,
                 'quoteAt': observed.isoformat(), 'rangePosition': location, 'fromOpen': price / opening - 1,
                 'priorityScore': round(score, 2)}
-            observations[symbol] = {**observation, 'rejectionReasons': reasons}
+            observations[symbol] = {**observation, 'price': price, 'rejectionReasons': reasons}
             if not reasons:
                 candidates[symbol] = observation
             if amount >= 100_000_000 and -board_limit < change < board_limit and high > low:

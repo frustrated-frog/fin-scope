@@ -19,6 +19,8 @@ from finscope_market_data.providers.tencent import TencentQuoteProvider
 
 
 class TencentMarketSnapshotService:
+    source_code = 'TENCENT_BATCH_A_SPOT'
+
     def __init__(self, directory_cache, *, transport=None, now=None, minimum_coverage=0.8, universe_loader=None):
         self.directory_cache = Path(directory_cache)
         self.transport = transport

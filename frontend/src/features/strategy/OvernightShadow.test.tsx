@@ -212,7 +212,9 @@ test('opens the correct stock when reordering the frozen scan corrections', asyn
   const pick = vi.fn();
   const rows = [
     { code: 'A', reportId: 'a', original: .39, calibrated: .39, fallback: true, reason: 'NO_MIDPOINT' },
-    { code: 'B', reportId: 'b', original: .48, calibrated: .51, fallback: false, path: {
+    { code: 'B', reportId: 'b', original: .48, calibrated: .51, fallback: false,
+      sameSource: { move: -.015, turnoverShare: .04, start: '2026-12-10T14:35:25', end: '2026-12-10T14:44:05' },
+      path: {
       move: .011, lastMove: -.004, vsEarlierHigh: -.025, turnoverRatio: 1.61, sources: ['x', 'y'], observed: [],
     } },
   ];
@@ -230,6 +232,8 @@ test('opens the correct stock when reordering the frozen scan corrections', asyn
   await userEvent.click(screen.getByRole('button', { name: '尾盘变化' }));
   expect(screen.getByText(/缺少有效中间报价/)).toBeVisible();
   expect(screen.getByText('跨源')).toBeVisible();
+  expect(screen.getByText('14:35:25 — 14:44:05')).toBeVisible();
+  expect(screen.getByText('未取得同源报价')).toBeVisible();
   expect(screen.getByText('1.61 倍')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '收盘上涨概率' }));
   await userEvent.click(screen.getByRole('button', { name: /1\s+B/ }));

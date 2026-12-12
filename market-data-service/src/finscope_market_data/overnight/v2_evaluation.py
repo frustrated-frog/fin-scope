@@ -193,6 +193,9 @@ def scan_summary(daily):
                    verified=len(rows) - sum(reasons.values()), reasons=dict(reasons),
                    mixedSources=sum(len(set(r['path']['sources'])) > 1 for r in rows if not r['fallback']),
                    directionFit=latest['directionFit'], rankFit=latest['rankFit'])
+    same_source = [r['sameSource'] for r in rows if r.get('sameSource')]
+    if same_source:
+        summary['sameSourceCount'] = len(same_source)
     comparisons = [d['scanComparison'] for d in windows]
     for method in (scan_path.METHOD, scan_path.CONTROL):
         days = [c[method]['errors'] for c in comparisons if c[method]['errors']]

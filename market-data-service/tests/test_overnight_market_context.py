@@ -43,6 +43,9 @@ def test_freeze_survives_restart_excludes_quotes_from_status_and_rejects_future(
     store = OvernightContextStore(OvernightStore(path))
     frozen = store.freeze(value)
     assert 'quotes' not in store.recent()[0]['market']
+    row = frozen['market']['quotes']['600000.SH']
+    assert row['price'] == 10 and row['amount'] == 100
+    assert frozen['market']['source'] == 'TENCENT_BATCH_A_SPOT'
     store = OvernightContextStore(OvernightStore(path))
     assert store.at('2026-09-21', '14:30', observed + timedelta(minutes=10)) == frozen
     value['market']['quotes']['600000.SH']['observedAt'] = '2026-09-21T15:00:00'

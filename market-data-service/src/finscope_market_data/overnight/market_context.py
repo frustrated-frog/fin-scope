@@ -4,6 +4,7 @@ from itertools import groupby
 import math
 import statistics
 from zoneinfo import ZoneInfo
+from finscope_market_data.providers.tencent_market import TencentMarketSnapshotService
 from finscope_market_data.overnight.relative_strength import FEATURES as RELATIVE_FEATURES, relative_features
 
 PROTOCOL = 'overnight-market-context-v1'
@@ -32,13 +33,13 @@ def market_snapshot(frame, observed, received):
                     or price <= 0 or amount <= 0 or high < price or change <= -100):
                 continue
             quotes[code[2:] + '.' + code[:2].upper()] = {
-                'return': change / 100, 'drawdown': price / high - 1,
+                'return': change / 100, 'drawdown': price / high - 1, 'price': price, 'amount': amount,
                 'observedAt': stamp.isoformat(), 'receivedAt': received.isoformat()}
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
     coverage = len(quotes) / expected if expected > 0 else 0
     sufficient = expected >= 1000 and .8 <= coverage <= 1
-    return {'protocol': PROTOCOL, 'source': 'TENCENT_BATCH_A_SPOT',
+    return {'protocol': PROTOCOL, 'source': TencentMarketSnapshotService.source_code,
             'observedAt': observed.isoformat(), 'receivedAt': received.isoformat(),
             'expectedSymbols': expected, 'capturedSymbols': len(quotes), 'coverage': coverage,
             'quality': 'SUFFICIENT' if sufficient else 'INSUFFICIENT_COVERAGE', 'quotes': quotes,

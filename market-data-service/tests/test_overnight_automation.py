@@ -464,7 +464,7 @@ def test_refresh_keeps_original_cohort_but_skips_limit_and_missing_quotes(flow):
                  'amount': 2e8, 'high': 23.2, 'low': 20, 'open': 21,
                  'observed_at': now[0].replace(tzinfo=ZoneInfo('Asia/Shanghai'))}
                 for i, change in [(1, 2), (2, 9.9)]]
-    scanner = OvernightCandidateScanner(fallback=SimpleNamespace(fetch_batch=batch), clock=auto.clock)
+    scanner = OvernightCandidateScanner(fallback=SimpleNamespace(fetch_batch=batch, source_code='TENCENT_BATCH_A_SPOT'), clock=auto.clock)
     auto.scanner.recheck = scanner.recheck
     for minute in (20, 28, 28, 29, 30, 30):
         now[0] = now[0].replace(minute=minute)
@@ -474,6 +474,9 @@ def test_refresh_keeps_original_cohort_but_skips_limit_and_missing_quotes(flow):
     assert len(job['results']) == len(job['candidates']) == 3
     assert set(job['quoteCheck']['excluded']) == {'600002.SH', '600003.SH'}
     assert job['quoteCheck']['status'] == 'FAILED'
+    verified = job['quoteCheck']['verified']['600001.SH']
+    assert verified['price'] == 23 and verified['amount'] == 2e8
+    assert verified['source'] == 'TENCENT_BATCH_A_SPOT' and verified['receivedAt'] == verified['quoteAt']
 
 
 def test_stale_ledger_records_miss_even_when_scheduler_keeps_running(flow):

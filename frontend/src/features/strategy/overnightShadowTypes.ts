@@ -50,6 +50,7 @@ type ContinuationMetrics = DirectionMetrics & {
 
 interface ScanRow {
   code: string; reportId: string; original: number; calibrated: number; fallback: boolean; reason?: string;
+  sameSource?: { move: number; turnoverShare: number; start: string; end: string };
   path?: { move: number; lastMove: number; turnoverRatio: number; vsEarlierHigh: number;
     sources: string[]; observed: string[] };
 }
@@ -66,7 +67,7 @@ interface ScanStudy {
 
 export interface ScanSummary {
   version: string; windows: number; start?: string; end?: string;
-  count?: number; verified?: number; mixedSources?: number; reasons?: Record<string, number>;
+  count?: number; verified?: number; mixedSources?: number; sameSourceCount?: number; reasons?: Record<string, number>;
   directionFit?: ScanFit; rankFit?: ScanFit; dropped?: number; droppedUp?: number;
   scanPath?: ContinuationMetrics; scanControl?: ContinuationMetrics;
   groups: Array<{ k: number; windows: number; paired: number;

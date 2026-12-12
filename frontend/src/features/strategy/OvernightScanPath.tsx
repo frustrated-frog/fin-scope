@@ -21,6 +21,7 @@ export function ScanRanking({ job, onSelect }: {
   }
   const { ranking, direction: estimates } = study.scanPath;
   const rows = direction ? [...estimates.rows].sort((a, b) => b.calibrated - a.calibrated || a.code.localeCompare(b.code)) : ranking;
+  const checked = rows.filter(r => r.sameSource).length;
   const controlRank = new Map(study.scanControl.ranking.map((r, i) => [r.reportId, i + 1]));
   return <>
     <div className="overnight-window-filter" role="group" aria-label="尾盘变化排序">
@@ -29,8 +30,10 @@ export function ScanRanking({ job, onSelect }: {
       <span>已配对 {estimates.rows.filter(r => !r.fallback).length} / {estimates.rows.length} 只 · 方向训练 {study.directionFit.days} 日 · 排序训练 {study.rankFit.days} 日</span>
     </div>
     <p>用两轮扫描间的成交额增量占比除以同期共同证券的中位数，得到相对放量倍数。高点取中间报价时已知的日高。资料不足时沿用原概率与原扣费名次。</p>
+    {checked > 0 && <p>同源复核覆盖 {checked} 只。复核涨跌及新增成交额占比从中间快照算至最后有效复核，仅作观察，不参与排序。</p>}
     {rows.length ? <table aria-label="尾盘变化明细"><thead><tr>
       <th>排名 / 股票</th><th>上涨概率 · 原 → 修正</th><th>两轮涨跌</th><th>中段后涨跌</th><th>相对前高</th><th>相对放量</th><th>扫描来源</th>
+      {checked > 0 && <th>复核涨跌 / 新增额占比</th>}
     </tr></thead><tbody>{rows.map((row, index) => {
       const path = row.path;
       return <tr key={row.reportId}><th><button type="button" onClick={() => onSelect(row.code)}>
@@ -44,6 +47,10 @@ export function ScanRanking({ job, onSelect }: {
           <td>{path.turnoverRatio.toFixed(2)} 倍</td>
           <td title={path.observed.map(at => at.slice(11, 19)).join(' → ')}>{new Set(path.sources).size > 1 ? '跨源' : '同源'}</td>
         </> : <td colSpan={5}>{reasons[row.reason ?? ''] ?? '资料不足'} · 沿用原值</td>}
+        {checked > 0 && <td>{row.sameSource ? <>
+          <span data-change={Math.sign(row.sameSource.move)}>{percent(row.sameSource.move)}</span> / {rate(row.sameSource.turnoverShare)}
+          <small>{row.sameSource.start.slice(11, 19)} — {row.sameSource.end.slice(11, 19)}</small>
+        </> : '未取得同源报价'}</td>}
       </tr>;
     })}</tbody></table> : <p>当前没有可比较的扣费排名。</p>}
   </>;
@@ -74,6 +81,7 @@ export function ScanPerformance({ study }: { study: ScanSummary }) {
     <details className="on-continuation-audit"><summary>扫描口径与回退 · 方向训练 {study.directionFit?.days} 日 / {study.directionFit?.samples} 条 · 排序训练 {study.rankFit?.days} 日 / {study.rankFit?.samples} 条</summary>
       <p>14:20 和 14:40 两轮扫描配合中间市场报价，衡量相对涨跌、放量和回撤。跨来源成交额可能存在口径差异。
         对照组使用相同样本、模型和原预测，只移除尾盘变化特征。每轮至少 50 只共同证券，两个模型分别至少 8 个训练日，每日 6 条。</p>
+      {study.sameSourceCount != null && <p>中间报价至决策前的同源复核另有 {study.sameSourceCount} 条，仅作观察。</p>}
       <p>沿用原概率和原扣费名次 · {Object.entries(study.reasons ?? {}).map(([code, count]) => `${reasons[code] ?? '其他'} ${count} 条`).join(' · ') || '无回退'}</p>
     </details>
     <table aria-label="扫描修正扣费收益"><thead><tr>

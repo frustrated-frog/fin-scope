@@ -156,3 +156,40 @@ def test_failure_is_local_to_the_scan_experiment(scans, monkeypatch):
     result = v2_ranking.study(windows, DECISION, windows[KEY], 20)
     assert result['scanPathError'] == 'ValueError'
     assert result['targets']['10:00']['rows'] and result['staged']['direction']
+
+
+def test_same_feed_recheck_is_auditable_but_never_used_in_either_prediction(scans):
+    db, windows = scans
+    before = compute(windows)
+    day, _ = KEY
+    row = windows[KEY][1]
+    assert 'sameSource' not in row
+    row['scanQuote'].update(price=10., amount=1e8, source='TENCENT_BATCH_A_SPOT', receivedAt=day + 'T14:35:40')
+    for suffix, minute in [('CHECK', '43'), ('FINAL', '44')]:
+        key = day + '|PREWARM|14:45|' + suffix
+        at = day + 'T14:' + minute
+        quote = {'instrumentCode': row['code'], 'source': 'TENCENT_BATCH_A_SPOT', 'price': 10.2,
+                 'amount': 1.25e8, 'quoteAt': at + ':05', 'receivedAt': at + ':10'}
+        job = {'phase': 'PREWARM', 'key': key, 'mode': 'TAIL_ENTRY', 'status': 'COMPLETED',
+               'startedAt': at + ':02', 'finishedAt': at + ':11', 'signalDate': day, 'cutoff': '14:45',
+               'verified': {row['code']: quote}}
+        db.execute('INSERT INTO overnight_automation_job VALUES (?,?)', (key, json.dumps(job)))
+    scan_path.enrich(db, windows)
+    check = row['sameSource']
+    assert check['move'] == pytest.approx(.02) and check['turnoverShare'] == pytest.approx(.2)
+    assert check['end'] == day + 'T14:44:05'
+    after = compute(windows)
+    assert after['scanControl'] == before['scanControl']
+    for r in after['scanPath']['direction']['rows']:
+        r.pop('sameSource', None)
+    assert after == before
+    db.execute("""UPDATE overnight_automation_job SET payload=json_set(payload,'$.finishedAt',?)
+                  WHERE key LIKE '%|FINAL'""", (day + 'T14:45:00',))
+    scan_path.enrich(db, windows)
+    assert row['sameSource']['end'] == day + 'T14:43:05'
+    row['scanQuote']['source'] = 'OTHER'
+    scan_path.enrich(db, windows)
+    assert 'sameSource' not in row
+    row['scanQuote'].update(source='TENCENT_BATCH_A_SPOT', amount=2e8)
+    scan_path.enrich(db, windows)
+    assert 'sameSource' not in row

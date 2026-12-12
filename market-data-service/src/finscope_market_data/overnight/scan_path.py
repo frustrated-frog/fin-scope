@@ -51,11 +51,52 @@ def scan(db, day, slot):
     return {'source': job['sourceCode'], 'through': job['finishedAt'], 'rows': rows}
 
 
+def same_source_checks(db, day, rows):
+    """Collect same-feed changes separately. These observations must not enter the frozen model."""
+    decision = datetime.fromisoformat(day + 'T14:45')
+    for row in rows:
+        row.pop('sameSource', None)
+    if not any((row.get('scanQuote') or {}).get('price') for row in rows):
+        return
+    for suffix in ('CHECK', 'FINAL'):
+        key = f'{day}|PREWARM|14:45|{suffix}'
+        record = db.execute('SELECT payload FROM overnight_automation_job WHERE key=?', (key,)).fetchone()
+        if not record:
+            continue
+        job = json.loads(record[0])
+        if (job.get('key') != key or job.get('mode') != 'TAIL_ENTRY' or job.get('signalDate') != day
+                or job.get('cutoff') != CUTOFF or job.get('phase') != 'PREWARM' or job.get('status') != 'COMPLETED'
+                or not day + 'T14:43' <= job.get('startedAt', '') <= job.get('finishedAt', '') < decision.isoformat()):
+            continue
+        for row in rows:
+            first = row.get('scanQuote') or {}
+            last = (job.get('verified') or {}).get(row['code']) or {}
+            if (not first.get('source') or first['source'] != last.get('source')
+                    or last.get('instrumentCode') != row['code']):
+                continue
+            prices = [number(q.get(k)) for q in (first, last) for k in ('price', 'amount')]
+            if any(v is None or v <= 0 for v in prices) or last['amount'] <= first['amount']:
+                continue
+            try:
+                age = (decision - datetime.fromisoformat(last['quoteAt'])).total_seconds()
+                if (not 0 < age <= MAX_QUOTE_AGE or not day < first['at'] <= first['receivedAt']
+                        <= row['market']['receivedAt'] < last['quoteAt'] <= last['receivedAt'] <= job['finishedAt']
+                        or last['receivedAt'] < job['startedAt']
+                        or last['quoteAt'] <= row.get('sameSource', {}).get('end', '')):
+                    continue
+            except (KeyError, TypeError, ValueError):
+                continue
+            row['sameSource'] = {'source': first['source'], 'start': first['at'], 'end': last['quoteAt'],
+                                 'through': job['finishedAt'], 'move': last['price'] / first['price'] - 1,
+                                 'turnoverShare': 1 - first['amount'] / last['amount']}
+
+
 def enrich(db, panel):
     """Join by instrument, including rejected names in the peer benchmark. Never read revised bars."""
     for (day, cutoff), rows in panel.items():
         if cutoff != CUTOFF:
             continue
+        same_source_checks(db, day, rows)
         first, last = scan(db, day, '14:30'), scan(db, day, CUTOFF)
         common = {}
         if first and last:
@@ -166,6 +207,8 @@ def predict(groups, decision, live, cost, minimum_days, minimum_peers):
         for row in live:
             item = {'reportId': row['reportId'], 'code': row['code'], 'fallback': row['reportId'] not in changes,
                     'original': row['up'], 'calibrated': row['up']}
+            if paths and row.get('sameSource'):
+                item['sameSource'] = row['sameSource']
             if not item['fallback']:
                 delta, net_delta = changes[row['reportId']]
                 item['calibrated'] = min(1., max(0., row['up'] + delta))
