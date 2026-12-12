@@ -100,7 +100,10 @@ def test_replay_rejects_changed_shortlist_and_foreign_archives(tmp_path):
     data = dict(job=2, asOf=DAYS[-1], created="today", capital=10000,
                 phases={k: dict(flow=dict(candidates=3)) for k in cross_comparison.PHASES},
                 fingerprint=cross_comparison.fingerprint(request["programs"][0]))
+    assert cross_comparison.latest_job(tmp_path) is None
     save(path, data)
+    save(path.with_name("daily-tmp.json"), {})
+    assert cross_comparison.latest_job(tmp_path) == 2
     assert cross_comparison.summary(tmp_path, 2, request)["capital"] == 10000
     for change in (dict(programs=[dict(code="b")]), dict(capital=20000), dict(researchDate=DAYS[0])):
         assert cross_comparison.summary(tmp_path, 2, request | change) is None

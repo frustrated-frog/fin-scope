@@ -1,0 +1,148 @@
+.dr-desk .vc-panel {
+  border-block: 1px solid var(--st-line-strong);
+  background: var(--st-panel);
+  color: var(--st-ink);
+  font-size: 12px;
+}
+.vc-bar, .vc-panel footer, .vc-description {
+  display: flex;
+  align-items: center;
+  gap: 10px 20px;
+  padding: 8px 14px;
+  color: var(--st-ink-soft);
+}
+.vc-bar {
+  background: var(--st-head-grad);
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--st-line);
+}
+.vc-bar h4 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--st-ink);
+}
+.vc-bar h4 span, .vc-cash {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.vc-description strong {
+  font-family: var(--st-mono);
+  color: var(--st-cyan);
+}
+.vc-bar .dr-phase {
+  margin-left: auto;
+}
+.vc-scroll {
+  overflow-x: auto;
+}
+.dr-desk .vc-panel :is(th, td) {
+  padding: 7px 12px;
+  border-bottom-color: var(--st-line-soft);
+  font-size: 12px;
+}
+.dr-desk .vc-panel thead th {
+  color: var(--st-ink-soft);
+  background: var(--st-bg);
+  font-weight: 500;
+  font-size: 11px;
+}
+.dr-desk .vc-panel td, .vc-bar b {
+  font: 500 12px var(--st-mono);
+}
+.dr-desk .vc-panel th button {
+  border: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 19px;
+  color: var(--st-ink);
+  background: transparent;
+}
+.vc-panel th button span {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--st-muted);
+}
+.vc-panel [data-group="入场"] button span {
+  color: var(--st-cyan);
+}
+.vc-panel [data-group="退出"] button span {
+  color: color-mix(in srgb, var(--st-indigo), var(--st-ink) 28%);
+}
+.vc-panel [data-group="选股"] button span, .vc-pending {
+  color: var(--st-warn);
+}
+.dr-desk .vc-panel tr[data-chosen="true"] {
+  background: var(--st-accent-soft);
+  box-shadow: inset 3px 0 var(--st-accent);
+}
+.vc-panel .vc-muted {
+  color: var(--st-muted);
+}
+.vc-return {
+  display: grid;
+  grid-template-columns: minmax(64px, 1fr) 80px;
+  align-items: center;
+  gap: 8px;
+}
+.vc-return > i {
+  position: relative;
+  height: 6px;
+  background: var(--st-panel-3);
+}
+.vc-return > i::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -3px;
+  height: 12px;
+  border-left: 1px solid var(--st-muted);
+}
+.vc-return i i {
+  position: absolute;
+  inset-block: 0;
+}
+.vc-panel .positive {
+  color: var(--st-up);
+}
+.vc-panel .negative {
+  color: var(--st-down);
+}
+.vc-description {
+  background: var(--st-cyan-soft);
+  line-height: 1.7;
+  align-items: baseline;
+}
+.vc-cash {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.vc-description strong {
+  flex: none;
+}
+.vc-panel footer {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--st-muted);
+}
+.alpha-lab .vc-link {
+  color: var(--st-cyan);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.alpha-lab .vc-link:hover {
+  text-decoration: underline;
+}
+@container (max-width: 1090px) {
+  .dr-desk .vc-panel :is(th, td) {
+    padding-inline: 7px;
+  }
+  .vc-bar {
+    gap: 8px 12px;
+  }
+}

@@ -179,3 +179,28 @@ it('失败任务没有策略时仍可打开原因，重复跳转到同一编号�
     window.history.replaceState(null, '', original);
   }
 });
+
+it('单项对照跟随选中策略和阶段，明确小额差异、数据覆盖与规则', () => {
+  const batch = campaign();
+  const row = { rule: 'ORIGINAL', label: '原策略', description: '冻结原版', net: .126025, maximumDrawdown: .026,
+    meanExposure: .5, changedDays: 0, fills: 3, requested: 4, fees: 15, staleMarks: 0, unresolvedActionDays: 0 };
+  const sample = { start: '2026-11-25', end: '2026-12-11', days: 13, benchmark: .0235,
+    flow: { candidates: 3900, reported: 3900, candidateDays: 13 },
+    rows: [row, { ...row, rule: 'TRAIL', label: '移动止盈', description: '从峰值回落时退出', net: .12597 },
+      { ...row, rule: 'QUALITY', label: '综合选股', description: '完整样本重排' }] };
+  batch.studies[0].variantStudy = { capital: 10000, asOf: sample.end, created: '2026-12-12',
+    phases: { holdout: sample, development: { ...sample, flow: { candidates: 20, reported: 0, candidateDays: 5 } } } };
+  const second = { ...campaign(), id: 82 };
+  render(<CrossSectionResearch campaigns={[batch, second]} />);
+  const area = within(screen.getByLabelText('单项改进对照'));
+  expect(area.getByText('-0.0055')).toBeVisible();
+  fireEvent.click(area.getByText('移动止盈'));
+  expect(area.getByText('从峰值回落时退出')).toBeVisible();
+  expect(area.getByText('-0.55 元')).toBeVisible();
+  fireEvent.click(area.getByRole('button', { name: '开发段' }));
+  expect(area.getByText(/缺少资金流/)).toBeVisible();
+  expect(area.getByText(/有候选 5 日/)).toBeVisible();
+  expect(within(screen.getByLabelText('日频回测阶段')).getByText('开发段')).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: /研究 #82 / }));
+  expect(screen.queryByLabelText('单项改进对照')).toBeNull();
+});

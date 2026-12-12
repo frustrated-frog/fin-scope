@@ -671,8 +671,8 @@ def reports(jobs, selected_job=None):
                            ORDER BY id DESC LIMIT 5)
                OR (json_extract(j.request,'$.dynamicUniverse')=1 AND j.id IN
                    (SELECT id FROM paper_job WHERE json_extract(request,'$.dailyPython')=1 ORDER BY id DESC LIMIT 12))
-               OR (j.id=? AND json_extract(j.request,'$.crossSection')=1)
-            ORDER BY j.id DESC""", (selected_job,)).fetchall()
+               OR (j.id IN (?,?) AND json_extract(j.request,'$.crossSection')=1)
+            ORDER BY j.id DESC""", (selected_job, cross_comparison.latest_job(jobs.lab.path.parent))).fetchall()
         rows = []
         for campaign in campaigns:
             data = json.loads(campaign["result"] or "{}")

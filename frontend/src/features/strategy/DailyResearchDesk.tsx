@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccountTrend } from './AccountTrend';
 import type { CrossCampaign } from './CrossSectionResearch';
+import { VariantComparison } from './VariantComparison';
 import { TerminalSeries } from './TerminalSeries';
 import './DailyResearchDesk.css';
 
@@ -166,6 +167,8 @@ export function DailyResearchDesk({ campaigns, children }: {
   if (!entries.length) {
     return null;
   }
+  const comparison = active?.study?.variantStudy && <VariantComparison key={active.key} job={active.batch.id}
+    study={active.study.variantStudy} phase={phase} onPhase={setPhase} />;
   return <article ref={desk} className="rw-panel dr-desk" aria-label="沪深日频策略研究">
     <header>
       <h4>沪深日频策略研究</h4>
@@ -210,12 +213,14 @@ export function DailyResearchDesk({ campaigns, children }: {
     </div> : <div className="dr-empty" role="status">没有匹配的研究
       <button type="button" onClick={() => { setQuery(''); setFilter('全部'); }}>重置筛选</button>
     </div>}
+    {!expanded && comparison}
     {active && expanded && <section className="dr-detail" ref={detail} key={active.key}
       id={'cross-research-' + active.batch.id} aria-label="日频研究详情">
       <div className="dr-title">
         <h4>#{active.batch.id} {active.study?.name ?? '研究进度'} · {status(active)}</h4>
         <button type="button" onClick={() => { expand(false); desk.current?.scrollIntoView?.({ block: 'start' }); }}>返回列表 ↑</button>
       </div>
+      {comparison}
       {children(active.batch, active.study)}
     </section>}
   </article>;

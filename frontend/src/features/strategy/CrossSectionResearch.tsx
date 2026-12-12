@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { DatedStockSelection, type Selection } from './DatedStockSelection';
 import { ManagedAttribution, type PairedAttribution } from './ManagedAttribution';
+import type { VariantStudy } from './VariantComparison';
 import { DailyResearchDesk } from './DailyResearchDesk';
 import { qualityFields } from './FinancialCrossSection';
 type Sample = {
@@ -21,9 +22,10 @@ type DailyStudy = {
   family: string;
   selection?: Selection;
   portfolioAware?: boolean;
+  variantStudy?: VariantStudy;
   replicatesControl?: boolean;
   revisionOf?: { job: number; version?: number; through: string; comparison: string;
-    trigger?: { kind: 'FORWARD' | 'HISTORY'; through: string } };
+    trigger?: { kind: 'FORWARD' | 'HISTORY' | 'LEADER'; label?: string; through: string } };
   forwardContributions?: PairedAttribution;
   name: string;
   hypothesis: string;
@@ -221,6 +223,8 @@ export function ManagedComparisons({ campaigns, onAccount }: {
     <header>
       <strong>持仓策略 · 整手回测</strong>
       <span>扣费后收益 · 差额单位为百分点</span>
+      {studies.filter(({ study }) => study.variantStudy).map(({ job }) =>
+        <a className="vc-link" key={job} href={'#cross-research-' + job}>单项改进对照 #{job} ↘</a>)}
       <div>{(['development', 'holdout'] as const).map(key =>
         <button key={key} aria-pressed={phase === key} onClick={() => setPhase(key)}>
           {key === 'holdout' ? '留出段' : '开发段'}
@@ -250,7 +254,8 @@ export function ManagedComparisons({ campaigns, onAccount }: {
             </div>
             {range && <small>{range.start} 至 {range.end} · {range.days} 日 · {study.dailyExecution ? '日线近似' : '五分钟撮合'}</small>}
             {study.revisionOf && <small>{study.revisionOf.trigger &&
-              (study.revisionOf.trigger.kind === 'FORWARD' ? '模拟反馈迭代 · ' : '历史回测迭代 · ')}源自 #{study.revisionOf.job}
+              (study.revisionOf.trigger.kind === 'LEADER' ? study.revisionOf.trigger.label + '改进 · ' :
+                study.revisionOf.trigger.kind === 'FORWARD' ? '模拟反馈迭代 · ' : '历史回测迭代 · ')}源自 #{study.revisionOf.job}
               {range && range.start <= study.revisionOf.through && ' · 与原研究区间重叠'}</small>}
           </th>
           <td>{sample?.capital.toLocaleString('zh-CN') ?? '—'}</td>
@@ -388,7 +393,8 @@ function StudyReport({ batch, study, onAccount }: {
   return <>
     {study.replicatesControl && <p>两段的决策均与原研究对照组一致。保留为复验，不重复开设模拟账户。</p>}
     {study.revisionOf?.trigger && <p>Astra 根据截至 {study.revisionOf.trigger.through} 的
-      {study.revisionOf.trigger.kind === 'FORWARD' ? '模拟账户反馈' : '历史回测'}自动迭代，原主策略独立运行作对照。</p>}
+      {study.revisionOf.trigger.kind === 'LEADER' ? '两段回测表现进行' + study.revisionOf.trigger.label + '改进，仅作研究' :
+        study.revisionOf.trigger.kind === 'FORWARD' ? '模拟账户反馈自动迭代' : '历史回测自动迭代'}，原主策略独立运行作对照。</p>}
     {study.revisionOf && <p>独立迭代自研究 #{study.revisionOf.job}
       {study.revisionOf.version && ` · 版本 #${study.revisionOf.version}`} · {study.revisionOf.comparison}
       {' · 原研究截至 '}{study.revisionOf.through}

@@ -26,6 +26,12 @@ def path_for(root, job):
     return root / "strategy-trials" / f"daily-{int(job)}.json"
 
 
+def latest_job(root):
+    """Keep the latest comparison reachable after its parent leaves the rolling job list."""
+    ids = (item.stem.removeprefix("daily-") for item in (root / "strategy-trials").glob("daily-*.json"))
+    return max((int(key) for key in ids if key.isascii() and key.isdecimal() and len(key) < 19), default=None)
+
+
 def summary(root, job, request):
     programs = request.get("programs", [])
     if len(programs) != 1:
@@ -71,7 +77,9 @@ def inputs(panel, selection, days, flows, sessions):
     if not frames:
         raise ValueError("研究区间无可用截面")
     needs = {c: [d for d in days if d >= first] for c, first in required.items()}
-    return frames, scores, needs, dict(reported=sum(map(len, scores.values())), candidates=sum(map(len, frames.values())))
+    coverage = dict(reported=sum(map(len, scores.values())), candidates=sum(map(len, frames.values())),
+                    candidateDays=sum(bool(frame) for frame in frames.values()))
+    return frames, scores, needs, coverage
 
 
 def paired_replay(panel, days, capital, tape, frames, pair):
