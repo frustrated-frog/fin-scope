@@ -8,6 +8,8 @@ import pandas as pd
 
 from ..research_panel import stock_key, valid_bar
 from .cross_allocation import RankedTargets, _index_move
+from .cross_position import StagedProfit, tilt_entries
+from .cross_rotation import RankHistory, compare
 from .cross_timing import ReentryDelay, Regime, holding_indicators
 
 
@@ -28,16 +30,36 @@ class Rule(StrEnum):
     VOL_TRAIL = "波动止盈"
     ROTATE = "强弱换仓"
     FLEX = "反弹与波动止盈"
+    PERSIST = "连续领先换仓"
+    DECAY_ROTATE = "转弱再换仓"
+    STAGED = "强势分批止盈"
+    TILT = "新仓排名倾斜"
+    TILT_TRAIL = "倾斜与波动止盈"
+    MANAGED = "换仓、分批与倾斜"
+    QUALIFIED = "连续达标换仓"
+    NO_REFILL = "分批后不回补"
 
 
 ENTRY = (Rule.CHASE, Rule.PULLBACK, Rule.STABLE)
 EXIT = (Rule.TRAIL, Rule.FADE, Rule.LOSS)
-VARIABLE = (Rule.VOL_TRAIL, Rule.FLEX)
+PERSISTENT = (Rule.PERSIST, Rule.DECAY_ROTATE, Rule.MANAGED, Rule.QUALIFIED)
+STAGED = (Rule.STAGED, Rule.MANAGED, Rule.NO_REFILL)
+TILTED = (Rule.TILT, Rule.TILT_TRAIL, Rule.MANAGED)
+VARIABLE = (Rule.VOL_TRAIL, Rule.FLEX, Rule.TILT_TRAIL)
 REBOUND_FILTER = (Rule.REBOUND, Rule.FLEX)
-TRAILING = (Rule.TRAIL, Rule.CONFIRM, Rule.DELAY, Rule.ADAPTIVE, *VARIABLE)
+TRAILING = (Rule.TRAIL, Rule.CONFIRM, Rule.DELAY, Rule.ADAPTIVE, *VARIABLE, *STAGED)
 MARKET_FILTER = (Rule.MARKET, Rule.ADAPTIVE, *REBOUND_FILTER)
-CONFIRMATION = (Rule.CONFIRM, Rule.ADAPTIVE)
+CONFIRMATION = (Rule.CONFIRM, Rule.ADAPTIVE, *STAGED)
+FOLLOW_UP = (Rule.QUALIFIED, Rule.NO_REFILL)
 DESCRIPTION = {
+    Rule.QUALIFIED: "同一候选对同一持仓连续三个交易日均可换仓，且每天都满足排名、正涨幅、领先幅度和成本要求，才发出换仓目标。",
+    Rule.NO_REFILL: "沿用强势分批止盈，首次回落后直至卖清不再加仓。持仓不足两手时保留原股数上限，原策略仍可减仓或退出。",
+    Rule.PERSIST: "在强弱换仓基础上，同一候选须连续三个交易日排名领先同一持仓，缺报价或缺排名重新计数。",
+    Rule.DECAY_ROTATE: "候选连续三日领先并过成本门槛后，原持仓近五日收益还须非正且不高于沪深 300 同期收益。",
+    Rule.STAGED: "浮盈达 6% 后回落 3%，近五日强于沪深 300 时先卖一半，按整手向下取整，创收盘新高前不回补。回落达 6% 或回落仍达 3% 且不再领先时退出。",
+    Rule.TILT: "同日新仓中从末位向首位转移至多 5 个百分点，首位不超过 40% 和原上限。按收盘估算须能多买整手，保留其他席位，次日开盘重新计算。",
+    Rule.TILT_TRAIL: "新仓按排名倾斜，同时在浮盈达到 6% 后使用波动止盈。可分别与单独倾斜及波动止盈比较。",
+    Rule.MANAGED: "连续领先且持仓转弱才换仓，盈利回落时按相对强度分批止盈，同日新仓按排名倾斜。分批保护仅限制对应持仓，原策略退出优先。",
     Rule.REBOUND: "弱市中，沪深 300 当日上涨且超过半数有效股票收涨时，恢复原版新仓准入。其余弱市日仍要求个股回调企稳。",
     Rule.VOL_TRAIL: "浮盈达 6% 后，在启动或创收盘新高时按近 20 个交易日的日波动率 × 1.5 设回落线，限定 2% 至 6%。缺波动数据时用 3%。",
     Rule.ROTATE: "原版持股数达上限且保留全部持股时，比较排名靠后的可换持仓与更高排名候选。候选近五日上涨且涨幅差超过整手调仓成本率才换，每日最多一只。",
@@ -122,7 +144,24 @@ class Variant:
         self.market = market or {}
         self.signals = defaultdict(list)
         self.delay = ReentryDelay()
-        self.rotation_plan = None
+        self.plan = None
+        self.history = RankHistory() if rule in PERSISTENT else None
+        self.profit = StagedProfit() if rule in STAGED else None
+
+    def manage(self, day, weights, policy, book, rows, raw):
+        if self.history:
+            self.history.record(day, self.plan, rows, raw)
+        if self.profit:
+            self.profit.apply(weights, policy, book, self.signals[day])
+        if self.plan and (self.rule == Rule.ROTATE or self.history):
+            market = self.market.get(day)
+            weights, policy = compare(self.plan, weights, policy, book, rows, raw, self.panel, day,
+                                      self.signals[day], history=self.history, index5=market.index5 if market else None,
+                                      require_decay=self.rule in (Rule.DECAY_ROTATE, Rule.MANAGED),
+                                      confirm_all=self.rule == Rule.QUALIFIED)
+        if self.rule in TILTED:
+            weights = tilt_entries(self.plan, weights, policy, book, raw, self.signals[day])
+        return self.allow_targets(day, weights, book["positions"], rows), policy
 
     def allow_targets(self, day, weights, held, rows):
         # Apply after allocation. Never redistribute skipped budgets to the remaining positions.
@@ -156,6 +195,8 @@ class Variant:
             _, volatility = holding_indicators(self.panel, day, code, row)
             sigma = volatility if volatility is not None and volatility >= 0 else None
             limit = .03 if sigma is None else round(min(.06, max(.02, 1.5 * sigma)), 12)
+        if self.profit and self.rule != Rule.NO_REFILL and bar[1] > high:
+            self.profit.reset(code)
         high = max(high, bar[1])
         armed = armed or start
         self.peaks[code] = high, armed, limit, sigma
@@ -194,10 +235,8 @@ class Variant:
 
     def decide_cross_section(self, rows, day, *, capital, control, portfolio):
         plan = self.parent.decide_cross_section(rows, day, capital=capital, control=False, portfolio=portfolio)
-        if self.rule == Rule.ROTATE:
-            self.rotation_plan = plan if isinstance(plan, RankedTargets) else None
-            return plan
-        if self.rule == Rule.ORIGINAL:
+        self.plan = plan if isinstance(plan, RankedTargets) else None
+        if self.rule in (Rule.ORIGINAL, Rule.ROTATE, Rule.PERSIST, Rule.DECAY_ROTATE, Rule.QUALIFIED, Rule.TILT):
             return plan
         held = portfolio["positionDetails"]
         if self.rule == Rule.DELAY:
@@ -231,4 +270,5 @@ class Variant:
         if ranked == plan.ranked:
             return plan
         forecasts = {c: plan.expectedReturns[c] for c in ranked} if plan.expectedReturns is not None else None
-        return plan.model_copy(update={"ranked": ranked, "expectedReturns": forecasts})
+        self.plan = plan.model_copy(update={"ranked": ranked, "expectedReturns": forecasts})
+        return self.plan

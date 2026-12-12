@@ -124,7 +124,11 @@ def test_development_reference_is_axis_specific_and_requires_prior_completion(tm
     assert not cross_comparison.development_reference(tmp_path, parent_info, "EXIT", cutoff)
     data = cross_comparison.development_reference(tmp_path, parent_info, "EXIT", cutoff.replace(hour=1))
     assert data["end"] == DAYS[2]
-    assert [r["rule"] for r in data["rows"]] == ["ORIGINAL", "TRAIL", "FADE", "LOSS", "CONFIRM", "DELAY", "VOL_TRAIL"]
+    assert [r["rule"] for r in data["rows"]] == [
+        "ORIGINAL", "TRAIL", "FADE", "LOSS", "CONFIRM", "DELAY", "VOL_TRAIL", "STAGED", "NO_REFILL"]
+    selection = cross_comparison.development_reference(tmp_path, parent_info, "SELECTION", cutoff.replace(hour=1))
+    assert [r["rule"] for r in selection["rows"]] == [
+        "ORIGINAL", "QUALITY", "ROTATE", "PERSIST", "DECAY_ROTATE", "TILT", "QUALIFIED"]
 
 
 def test_environment_uses_full_market_contemporaneous_breadth_and_consecutive_index_closes():

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..research_panel import stock_key
 from ..snapshot_store import SnapshotStore
-from . import cross_daily_execution, cross_execution, cross_flows, cross_live, cross_rotation, cross_variants
+from . import cross_daily_execution, cross_execution, cross_flows, cross_live, cross_variants
 from .alpha_daily import get, save
 from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
@@ -56,8 +56,8 @@ def development_reference(root, parent, axis, cutoff):
     if not study or study["created"] >= cutoff.isoformat():
         return None
     rules = {"ENTRY": (*cross_variants.ENTRY, Rule.MARKET, Rule.REBOUND),
-             "EXIT": (*cross_variants.EXIT, Rule.CONFIRM, Rule.DELAY, Rule.VOL_TRAIL),
-             "SELECTION": (Rule.QUALITY, Rule.ROTATE)}
+             "EXIT": (*cross_variants.EXIT, Rule.CONFIRM, Rule.DELAY, Rule.VOL_TRAIL, Rule.STAGED, Rule.NO_REFILL),
+             "SELECTION": (Rule.QUALITY, Rule.ROTATE, Rule.PERSIST, Rule.DECAY_ROTATE, Rule.TILT, Rule.QUALIFIED)}
     relevant = {rule.name for rule in (Rule.ORIGINAL, *rules[axis])}
     dev = study["phases"]["development"]
     rows = [{k: v for k, v in r.items() if k not in ("series", "signals")} for r in dev["rows"]
@@ -92,8 +92,13 @@ def inputs(panel, selection, days, flows, sessions):
 
 def paired_replay(panel, days, capital, tape, frames, pair):
     sample = dict(curve=[[day] for day in days], decisions={})
+    decisions = {}
+    previous = dict(zip(days[1:], days))
 
     def decide(day, end, books):
+        for book, variant in zip(books, pair):
+            if variant.profit:
+                variant.profit.record_close(book, variant.signals.get(previous.get(day), []), day)
         if day not in frames:
             for book, variant in zip(books, pair):
                 if variant.rule == Rule.DELAY:
@@ -104,17 +109,19 @@ def paired_replay(panel, days, capital, tape, frames, pair):
         targets = []
         for book, variant in zip(books, pair):
             weights, policy = cross_live.decide_portfolio(book, rows, day, variant, capital, end, False, raw, panel)
-            if variant.rotation_plan:
-                weights, policy = cross_rotation.compare(variant.rotation_plan, weights, policy, book, rows, raw,
-                                                         panel, day, variant.signals[day])
-            weights = variant.allow_targets(day, weights, book["positions"], rows)
+            weights, policy = variant.manage(day, weights, policy, book, rows, raw)
             cross_live.activate_allocation(book, rows, weights, policy)
             targets.append(weights)
+        # Record quantity constraints at decision time, before the matcher consumes them.
+        decisions[day] = []
+        for book, target in zip(books, targets):
+            limits = (book.get("crossAllocation") or {}).get("profitReductions", {})
+            decisions[day].append((target, {c: n for c, n in limits.items() if target and c in target}))
         return targets
 
     replay = cross_execution.replay(panel, sample, tape, capital, on_close=decide,
                                     target_match=cross_daily_execution.match_targets)
-    return replay, sample["decisions"]
+    return replay, decisions
 
 
 def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, timing=False):
@@ -149,7 +156,9 @@ def compare_phase(panel, runtime, days, capital, selection, flows, sessions, *, 
                     if "candidate" in event:
                         event["candidateName"] = members.get(stock_key(event["candidate"]), {}).get("name")
             series = [point[i + 1] - 1 for point in replay["curve"]] if leg["net"] is not None else []
+            metadata = {"followUp": True} if variant.rule in cross_variants.FOLLOW_UP else {}
             results.append(dict(rule=variant.rule.name, label=variant.rule.value, description=DESCRIPTION[variant.rule],
+                                **metadata,
                                 series=series, signals={d: v for d, v in variant.signals.items() if v},
                                 changedDays=changes, **{k: leg[k] for k in (
                                     "net", "maximumDrawdown", "meanExposure", "fees", "fills",

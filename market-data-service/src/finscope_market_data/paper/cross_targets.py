@@ -76,6 +76,17 @@ def allocations(book, weights, openings):
     for code in book.get("crossReduceOnly", ()):
         if code in requested:
             requested[code] = min(quantities.get(code, 0), requested[code])
+    if policy and "entryCap" in policy:
+        code, cap = policy["entryCap"]
+        if code in requested:
+            unit = trading_lot(code)
+            limit = floor((cap * equity + 1e-8) / (openings[code] * unit)) * unit
+            requested[code] = min(limit, requested[code])
+    # A staged take-profit is a quantity constraint. A gap or a stock distribution
+    # must not turn a sale into a purchase. Leave the freed budget in cash.
+    for code, reduction in (policy or {}).get("profitReductions", {}).items():
+        if code in requested:
+            requested[code] = min(requested[code], max(0, quantities.get(code, 0) - reduction))
     return quantities, requested
 
 
@@ -135,4 +146,9 @@ def trade(book, weights, bars, day, *, quote, capacity, reject, retry=None, boun
         trades.append(event)
     for code in openings.keys() & book["positions"].keys():
         book["positions"][code].update(price=openings[code], pricedAt=day.isoformat())
+    reductions = (book.get("crossAllocation") or {}).get("profitReductions", {})
+    for event in trades:
+        code = event["code"]
+        if code in reductions and event["side"] == "SELL":
+            reductions[code] = max(0, reductions[code] - event.get("quantity", 0))
     return trades, retained
