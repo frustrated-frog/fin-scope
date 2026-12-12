@@ -22,6 +22,8 @@ import java.util.Map;
 
 @Component
 public class PythonPaperClient {
+    private static final int ALPHA_RESEARCH_MAX_BYTES = 8 * 1024 * 1024;
+
     @Resource
     private FinanceHttpClient http;
     @Resource
@@ -248,6 +250,10 @@ public class PythonPaperClient {
             FinanceHttpResponse response;
             if (payload == null) {
                 response = http.get("PYTHON_PAPER", uri, Map.of(), 8 * 1024 * 1024, timeoutMs);
+            } else if ("/desk-studies".equals(suffix) && "alphaResearch".equals(payload.path("mode").asText())) {
+                // Includes daily curves and decision details for multiple archived studies.
+                response = http.postJson("PYTHON_PAPER", uri, payload.toString(), Map.of(),
+                        timeoutMs, ALPHA_RESEARCH_MAX_BYTES);
             } else if ("/financial-research".equals(suffix) || "/asset-pricing".equals(suffix)) {
                 response = http.postJson("PYTHON_PAPER", uri, payload.toString(), Map.of(),
                         Math.max(timeoutMs, 120_000), 16 * 1024 * 1024);
