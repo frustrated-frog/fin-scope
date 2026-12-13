@@ -17,7 +17,7 @@ export function ReactionExtended({ sample }: { sample: ReactionSample }) {
     setError('');
     void api<ReactionCalculation>(`/api/investment-reactions/${sample.id}/extended`, { signal: controller.signal })
       .then(value => {
-        if (value.baselineDate !== sample.calculation?.baselineDate || value.points?.length !== 26
+        if (value.baselineDate !== sample.calculation?.baselineDate || ![11, 16, 21, 26].includes(value.points?.length)
             || ![10, 20].every(day => value.windows?.some(item => item.sessions === day))) {
           throw new Error('时间区间与原记录不符');
         }
@@ -37,7 +37,7 @@ export function ReactionExtended({ sample }: { sample: ReactionSample }) {
     {error ? <p role="alert">{error} <button onClick={() => setAttempt(value => value + 1)}>重试</button></p>
       : !result ? <p role="status">正在核验交易日历与日线…</p> : <>
         <div className="reaction-window-grid">{result.windows.filter(item => item.sessions > 5).map(item => <article key={item.sessions}>
-          <span>T+{item.sessions} · {item.endDate}</span>
+          <span>T+{item.sessions} · {item.endDate || '到期日待核验'}</span>
           <strong>{item.status === 'READY' ? signed(item.relativeReturnPp, ' pp') : statusLabels[item.status]}</strong>
           <small>个股 {signed(item.stockReturnPct, '%')} / 沪深300 {signed(item.benchmarkReturnPct, '%')}</small>
         </article>)}</div>

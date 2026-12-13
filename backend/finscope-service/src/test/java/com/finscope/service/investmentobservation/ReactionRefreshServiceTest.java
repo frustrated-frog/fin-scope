@@ -122,6 +122,13 @@ class ReactionRefreshServiceTest {
         when(calendar.eventWindow(any())).thenReturn(dates.subList(0, 11), dates.subList(5, 16),
                 dates.subList(10, 21), dates.subList(15, 26));
         var preview = service.extended(1);
+        assertEquals(16, preview.getPoints().size());
+        assertNull(preview.getWindows().getLast().getEndDate());
+        when(calendar.eventWindow(any())).thenReturn(dates.subList(0, 11), dates.subList(5, 16),
+                dates.subList(10, 21), dates.subList(15, 26));
+        ReflectionTestUtils.setField(service, "clock", Clock.fixed(dates.get(21).atStartOfDay(ZoneId.of("Asia/Shanghai"))
+                .toInstant(), ZoneId.of("Asia/Shanghai")));
+        preview = service.extended(1);
         assertEquals(26, preview.getPoints().size());
         assertEquals(10, preview.getWindows().get(3).getSessions());
         assertEquals(dates.get(25), preview.getWindows().getLast().getEndDate());

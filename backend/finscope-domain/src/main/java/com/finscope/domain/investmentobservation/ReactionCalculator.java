@@ -30,8 +30,9 @@ public class ReactionCalculator {
 
     public ReactionCalculation extended(LocalDateTime publishedAt, List<LocalDate> sessions,
                                         List<QuantDailyBar> stock, List<QuantDailyBar> benchmark, LocalDateTime now) {
-        if (sessions.size() != 26) {
-            throw new IllegalArgumentException("延伸观察必须包含 -5 至 +20 的交易日");
+        if (!List.of(11, 16, 21, 26).contains(sessions.size())
+                || sessions.size() < 26 && sessions.getLast().atTime(15, 0).isBefore(now)) {
+            throw new IllegalArgumentException("已到期区间缺少核验日历");
         }
         for (int i = 1; i < sessions.size(); i++) {
             if (!sessions.get(i).isAfter(sessions.get(i - 1))) {
@@ -39,8 +40,16 @@ public class ReactionCalculator {
             }
         }
         ReactionCalculation result = calculatePath(publishedAt, sessions, stock, benchmark, now);
-        result.getWindows().add(window(10, result.getPoints()));
-        result.getWindows().add(window(20, result.getPoints()));
+        for (int size : List.of(10, 20)) {
+            if (sessions.size() > size + 5) {
+                result.getWindows().add(window(size, result.getPoints()));
+            } else {
+                ReactionWindow pending = new ReactionWindow();
+                pending.setSessions(size);
+                pending.setStatus(ReactionWindowStatus.NOT_DUE);
+                result.getWindows().add(pending);
+            }
+        }
         return result;
     }
 

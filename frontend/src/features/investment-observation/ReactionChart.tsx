@@ -45,7 +45,7 @@ export function ReactionChart({ series, relative = false }: { series: ReactionSe
             <text x="48" y={y(value) + 4} textAnchor="end">{signed(value)}</text>
           </g>)}
           <line x1={x(0)} x2={x(0)} y1="24" y2="226" stroke="var(--reaction-muted)" strokeDasharray="4 4" />
-          {(horizon > 5 ? [-5, 0, 5, 10, 15, 20] : [-5, -3, 0, 1, 3, 5]).map(value => <text key={value} x={x(value)} y="246" textAnchor="middle">{value === 0 ? '基准日' : `${value > 0 ? '+' : ''}${value}日`}</text>)}
+          {(horizon > 5 ? [-5, 0, 5, 10, 15, 20].filter(day => day <= horizon) : [-5, -3, 0, 1, 3, 5]).map(value => <text key={value} x={x(value)} y="246" textAnchor="middle">{value === 0 ? '基准日' : `${value > 0 ? '+' : ''}${value}日`}</text>)}
           {series.map(line => <g key={line.label}>
             <path d={reactionPath(line.points, line.metric, x, y)} stroke={line.color} fill="none" strokeWidth="2.3" />
             {line.points.map(point => {

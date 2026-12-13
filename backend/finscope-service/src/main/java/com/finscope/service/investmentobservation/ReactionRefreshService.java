@@ -131,7 +131,7 @@ public class ReactionRefreshService {
                     || !sessions.get(6).equals(sample.getCalculation().getFirstSession())) {
                 throw new BusinessException(ErrorCode.DATA_INTEGRITY_ERROR, "当前日历与原观察起点不一致");
             }
-            while (sessions.size() < 26) {
+            while (sessions.size() < 26 && sessions.getLast().atTime(15, 0).isBefore(now)) {
                 List<LocalDate> next = calendar.eventWindow(sessions.getLast().plusDays(1));
                 if (!sessions.subList(sessions.size() - 6, sessions.size()).equals(next.subList(0, 6))) {
                     throw new BusinessException(ErrorCode.DATA_INTEGRITY_ERROR, "交易日历在窗口边界不一致");
