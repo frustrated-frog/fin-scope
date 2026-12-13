@@ -55,10 +55,10 @@ export function buildFrames(history: PanoramaFrame[], workspace: MarketPulseWork
     }
     return frames.get(date)!;
   };
-  for (const point of workspace.breadth?.history ?? []) {
+  for (const point of workspace.historyPoints ?? []) {
     const date = isoDate(point.businessDate);
     if (date && date <= maximum) {
-      Object.assign(ensure(date), { advanceRatio: point.advanceRatio, ma20Ratio: point.ma20Ratio, totalAmount: point.totalAmount });
+      Object.assign(ensure(date), { advanceRatio: point.advanceRatio, totalAmount: point.totalAmount });
     }
   }
   const current: PanoramaFrame = { businessDate: maximum, headline: workspace.dailyReview?.headline,

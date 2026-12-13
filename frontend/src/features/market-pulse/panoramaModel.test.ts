@@ -36,3 +36,12 @@ test('turnover map areas preserve actual amounts and omit missing weights', () =
   expect(tiles[0].width * tiles[0].height).toBeCloseTo(7500);
   expect(tiles[1].width * tiles[1].height).toBeCloseTo(2500);
 });
+
+test('never fills a missing market total with a daily bar sample', () => {
+  const frames = buildFrames([], {
+    businessDate: '2026-12-11', qualityStatus: 'READY',
+    historyPoints: [{ businessDate: '2026-12-10', totalAmount: 1.68e12 }],
+    breadth: { history: [{ businessDate: '2026-12-11', totalAmount: 4.42e12 }] }
+  });
+  expect(frames.map(frame => frame.totalAmount)).toEqual([1.68e12, undefined]);
+});

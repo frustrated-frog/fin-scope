@@ -225,8 +225,10 @@ public class MarketStructureScoring {
         }
         return b;
     }
-    private boolean comparable(MarketBreadthSnapshot a, MarketBreadthSnapshot b) {
-        return a != null && b != null && Math.abs(a.getValidCount() - b.getValidCount()) <= a.getValidCount() * .02;
+    static boolean comparable(MarketBreadthSnapshot a, MarketBreadthSnapshot b) {
+        return a != null && b != null && a.getValidCount() != null && b.getValidCount() != null
+                && a.getValidCount() >= MIN_MARKET_SAMPLE && b.getValidCount() >= MIN_MARKET_SAMPLE
+                && Math.abs(a.getValidCount() - b.getValidCount()) <= a.getValidCount() * .02;
     }
     private boolean coverage(Integer sample, Integer total) {
         return sample != null && total != null && sample >= MIN_MARKET_SAMPLE && sample <= total && sample >= total * MIN_TREND_COVERAGE;

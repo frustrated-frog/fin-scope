@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { breadthChanges, bucketRatio, deltaText, difference, directionalParticipation, highLowRows, indexDivergence, participationGap, shareText, tailShare, trendRows } from './breadthAnalysis';
+import { breadthChanges, comparisonIssue, bucketRatio, deltaText, difference, directionalParticipation, highLowRows, indexDivergence, participationGap, shareText, tailShare, trendRows } from './breadthAnalysis';
 
 test('compares participation with the same denominator, excluding flat stocks', () => {
   const breadth = { advanceCount: 40, declineCount: 10, flatCount: 50, advanceRatio: .4, volumePressure: { advanceAmountRatio: .8 } };
@@ -35,8 +35,8 @@ test('calculates distribution tails only with both bins, including zero and real
 
 test('ranks comparable changes by magnitude and preserves rising new-low share', () => {
   const rows = breadthChanges(
-    { advanceRatio: .5, trendBreadth: { ma20Ratio: .2 }, newHighLow: { high20Count: 2, low20Count: 5, valid20Count: 10 } },
-    { advanceRatio: .4, trendBreadth: { ma20Ratio: .5 }, newHighLow: { high20Count: 1, low20Count: 1, valid20Count: 10 } }
+    { advanceRatio: .5, trendBreadth: { ma20Ratio: .2, ma20ValidCount: 10 }, newHighLow: { high20Count: 2, low20Count: 5, valid20Count: 10 } },
+    { advanceRatio: .4, trendBreadth: { ma20Ratio: .5, ma20ValidCount: 10 }, newHighLow: { high20Count: 1, low20Count: 1, valid20Count: 10 } }
   );
   expect(rows[0]).toMatchObject({ label: '20日新低占比', change: .4 });
   expect(rows[1]).toMatchObject({ label: 'MA20 参与度', change: -.3 });
@@ -50,4 +50,14 @@ test('keeps return percentages distinct from ratio differences and never turns m
   expect(indexDivergence(.3, -.1)).toBe('指数上涨，中位数下跌');
   expect(indexDivergence(-.3, .1)).toBe('指数下跌，中位数上涨');
   expect(indexDivergence(undefined, 0)).toBe('等待指数与个股数据');
+});
+
+test('separates benchmark universes and skips unequal trend and breakout samples', () => {
+  expect(comparisonIssue({ validCount: 5580 }, { validCount: 5582 })).toBe('');
+  expect(comparisonIssue({ validCount: 5580 }, { validCount: 281 })).toContain('暂停比较');
+  expect(comparisonIssue({ validCount: 5580 }, { validCount: 5580, qualityStatus: 'STALE' })).toContain('过期');
+  expect(breadthChanges(
+    { trendBreadth: { ma20Ratio: .68, ma20ValidCount: 4705 }, newHighLow: { high20Count: 100, valid20Count: 4705 } },
+    { trendBreadth: { ma20Ratio: .22, ma20ValidCount: 281 }, newHighLow: { high20Count: 10, valid20Count: 281 } }
+  )).toEqual([]);
 });

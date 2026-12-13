@@ -274,6 +274,18 @@ public class MarketPulseService {
             }
             history.add(historyPoint(recentWorkspace));
         }
+        var current = workspace.getBreadth();
+        if (current != null) {
+            var previousDate = tradingDates.stream().filter(date -> date.isBefore(workspace.getBusinessDate()))
+                    .max(LocalDate::compareTo);
+            var previous = recentWorkspaces.stream()
+                    .filter(item -> previousDate.isPresent() && previousDate.get().equals(item.getBusinessDate()))
+                    .map(MarketPulseWorkspace::getBreadth)
+                    .filter(item -> item != null && previousDate.get().equals(item.getBusinessDate()))
+                    .findFirst().orElse(null);
+            current.setChangeSummary(workspace.getBusinessDate().equals(current.getBusinessDate())
+                    ? breadthService.compare(current, previous) : null);
+        }
         // 只修正返回给页面的规则解读，沿用冻结的行情、分类和生成时间。
         var review = workspace.getDailyReview();
         if (review != null) {

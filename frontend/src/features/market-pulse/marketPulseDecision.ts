@@ -223,13 +223,13 @@ function historyTrajectoryPoint(point: MarketPulseHistoryPoint): MarketStateTraj
 }
 
 function buildTrajectory(workspace: MarketPulseWorkspace) {
-  const internalTrajectory = (workspace.breadth?.history ?? []).slice(-10).map(trajectoryPoint)
-    .filter((point): point is MarketStateTrajectoryPoint => Boolean(point));
-  if (internalTrajectory.length >= 2) {
-    return internalTrajectory;
-  }
-  return [...(workspace.historyPoints ?? [])].sort((left, right) => (left.businessDate ?? '').localeCompare(right.businessDate ?? ''))
+  const market = [...(workspace.historyPoints ?? [])].sort((left, right) => (left.businessDate ?? '').localeCompare(right.businessDate ?? ''))
     .slice(-10).map(historyTrajectoryPoint)
+    .filter((point): point is MarketStateTrajectoryPoint => Boolean(point));
+  if (market.length >= 2) {
+    return market;
+  }
+  return (workspace.breadth?.history ?? []).slice(-10).map(trajectoryPoint)
     .filter((point): point is MarketStateTrajectoryPoint => Boolean(point));
 }
 

@@ -1,6 +1,6 @@
 import type { MarketBreadth, MarketPulseWorkspace } from './marketPulseTypes';
 import { amount } from './panoramaModel';
-import { numberText, shareText } from './breadthAnalysis';
+import { comparisonIssue, numberText, shareText } from './breadthAnalysis';
 import { useBreadthComparison } from './useBreadthComparison';
 import { BreadthParticipation } from './BreadthParticipation';
 import { BreadthDistribution } from './BreadthDistribution';
@@ -41,7 +41,8 @@ export function BreadthWorkspace({ workspace, dates, refreshing, loading, onLoad
   const comparison = useBreadthComparison(workspace, dates);
   const breadth = workspace.breadth;
   const currentDates = [...new Set([workspace.businessDate ?? '', ...dates])].filter(Boolean).sort().reverse();
-  const previous = comparison.previous;
+  const issue = comparisonIssue(breadth, comparison.previous);
+  const previous = issue ? undefined : comparison.previous;
   return <div className="mbw-workspace" aria-busy={loading || false}>
     <header className="mbw-masthead">
       <div><span className="mbw-eyebrow">MARKET INTERNALS / 市场内部结构</span><h2>市场宽度</h2><p>有多少股票参与，成交是否跟上，强弱向哪里扩散。</p></div>
@@ -52,7 +53,8 @@ export function BreadthWorkspace({ workspace, dates, refreshing, loading, onLoad
       <div className="mbw-quick-dates"><button type="button" disabled={!comparison.options.length} aria-pressed={!!comparison.date && comparison.date === comparison.options[0]} onClick={() => comparison.choose(comparison.options[0])}>上一观测日</button><button type="button" disabled={comparison.options.length < 5} aria-pressed={!!comparison.date && comparison.date === comparison.options[4]} onClick={() => comparison.choose(comparison.options[4])}>前5个观测日</button></div>
       <div className="mbw-comparison-state" role="status">{comparison.status === 'loading' ? '正在加载对照…' : comparison.status === 'error' ? <><span>对照日暂不可用</span><button type="button" onClick={comparison.retry}>重试对照</button></> : comparison.status === 'ready' ? <><i />{workspace.businessDate} <span>对照</span> {comparison.date}</> : '仅显示所选日'}</div>
     </div>
-    <div className="mbw-scope"><span>有效行情 <strong>{numberText(breadth?.validCount, 0)}</strong> 只{previous && <> / 对照 <strong>{numberText(previous.validCount, 0)}</strong> 只</>}</span><span>趋势与新高新低按各自样本统计</span><span>{breadth?.sourceFamily ?? '行情来源待更新'}</span></div>
+    <div className="mbw-scope"><span>有效行情 <strong>{numberText(breadth?.validCount, 0)}</strong> 只{previous && <> / 对照 <strong>{numberText(previous.validCount, 0)}</strong> 只</>}</span><span>{issue || '均线与新高新低仅比较相同样本数'}</span>
+      {previous && previous.sourceCode !== breadth?.sourceCode && <span>来源切换 {previous.sourceCode} → {breadth?.sourceCode}</span>}<span>{breadth?.sourceFamily ?? '行情来源待更新'}</span></div>
     <BreadthParticipation breadth={breadth} previous={previous} businessDate={workspace.businessDate ?? ''} />
     <div className="mbw-pair mbw-pair-structure"><BreadthDistribution breadth={breadth} previous={previous} /><BreadthTrend breadth={breadth} previous={previous} /></div>
     <div className="mbw-pair mbw-pair-structure"><BreadthExtremes breadth={breadth} previous={previous} /><BreadthChanges breadth={breadth} previous={previous} /></div>

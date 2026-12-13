@@ -4,7 +4,7 @@ import com.finscope.domain.marketpulse.MarketBreadthSnapshot;
 import com.finscope.domain.marketpulse.MarketBreadthChangeSummary;
 import com.finscope.domain.marketpulse.MarketIndexPerformance;
 import com.finscope.domain.marketpulse.MarketIndexHistoryPoint;
-import com.finscope.domain.marketpulse.MarketInternalHistoryPoint;
+import com.finscope.domain.marketpulse.MarketNewHighLow;
 import com.finscope.domain.quant.data.QuantDailyBar;
 import com.finscope.rpc.marketpulse.MarketBreadthSource;
 import com.finscope.rpc.quant.QuantDailyBarBatch;
@@ -51,31 +51,39 @@ public class MarketBreadthService {
                 breadth.getWarnings().add(definition.name + "行情不可用：" + safe(error));
             }
         }
-        breadth.setChangeSummary(changeSummary(breadth.getHistory()));
         breadth.setInterpretation(interpretation(breadth));
         return breadth;
     }
 
-    private MarketBreadthChangeSummary changeSummary(List<MarketInternalHistoryPoint> history) {
-        if (history == null || history.size() < 2) {
+    /** 全市场变化只取相邻交易日的有效全市场快照，日 K 样本轨迹不补全缺失的全市场数据。 */
+    MarketBreadthChangeSummary compare(MarketBreadthSnapshot current, MarketBreadthSnapshot previous) {
+        if (!MarketStructureScoring.comparable(current, previous) || current.getSourceCode() == null || previous.getSourceCode() == null
+                || !fresh(current) || !fresh(previous)
+                || !previous.getBusinessDate().isBefore(current.getBusinessDate())) {
             return null;
         }
-        MarketInternalHistoryPoint previous = history.get(history.size() - 2);
-        MarketInternalHistoryPoint current = history.get(history.size() - 1);
-        MarketBreadthChangeSummary value = new MarketBreadthChangeSummary();
+        var value = new MarketBreadthChangeSummary();
         value.setPreviousBusinessDate(previous.getBusinessDate());
         value.setAdvanceRatioChange(difference(current.getAdvanceRatio(), previous.getAdvanceRatio()));
-        value.setMedianChangePctChange(difference(
-                current.getMedianChangePct(), previous.getMedianChangePct()));
-        value.setMa20RatioChange(difference(current.getMa20Ratio(), previous.getMa20Ratio()));
+        value.setMedianChangePctChange(difference(current.getMedianChangePct(), previous.getMedianChangePct()));
         value.setTotalAmountChangeRatio(amountChange(current.getTotalAmount(), previous.getTotalAmount()));
-        value.setNewHighLowBalanceChange(balanceChange(current, previous));
         value.setNetAdvancesChange(integerDifference(
-                current.getNetAdvances(), previous.getNetAdvances()));
-        value.setAdvanceAmountRatioChange(difference(
-                current.getAdvanceAmountRatio(), previous.getAdvanceAmountRatio()));
-        value.setMcclellanOscillatorChange(difference(
-                current.getMcclellanOscillator(), previous.getMcclellanOscillator()));
+                integerDifference(current.getAdvanceCount(), current.getDeclineCount()),
+                integerDifference(previous.getAdvanceCount(), previous.getDeclineCount())));
+        if (current.getVolumePressure() != null && previous.getVolumePressure() != null) {
+            value.setAdvanceAmountRatioChange(difference(current.getVolumePressure().getAdvanceAmountRatio(),
+                    previous.getVolumePressure().getAdvanceAmountRatio()));
+        }
+        var trend = current.getTrendBreadth();
+        var priorTrend = previous.getTrendBreadth();
+        if (trend != null && priorTrend != null && sameSample(trend.getMa20ValidCount(), priorTrend.getMa20ValidCount())) {
+            value.setMa20RatioChange(difference(trend.getMa20Ratio(), priorTrend.getMa20Ratio()));
+        }
+        var extremes = current.getNewHighLow();
+        var priorExtremes = previous.getNewHighLow();
+        if (extremes != null && priorExtremes != null && sameSample(extremes.getValid20Count(), priorExtremes.getValid20Count())) {
+            value.setNewHighLowBalanceChange(balanceChange(extremes, priorExtremes));
+        }
         value.setHeadline(changeHeadline(value.getAdvanceRatioChange()));
         appendRatioChange(value.getChanges(), "上涨比例", value.getAdvanceRatioChange());
         appendRatioChange(value.getChanges(), "MA20 趋势宽度", value.getMa20RatioChange());
@@ -84,7 +92,9 @@ public class MarketBreadthService {
         appendCountChange(value.getChanges(), "净上涨家数", value.getNetAdvancesChange());
         appendRatioChange(value.getChanges(), "上涨成交额占比",
                 value.getAdvanceAmountRatioChange());
-        appendMomentumChange(value.getChanges(), value.getMcclellanOscillatorChange());
+        if (!current.getSourceCode().equals(previous.getSourceCode())) {
+            value.getChanges().add("行情来源切换 " + previous.getSourceCode() + " → " + current.getSourceCode());
+        }
         return value;
     }
 
@@ -127,12 +137,13 @@ public class MarketBreadthService {
         changes.add(label + direction + " " + Math.abs(change) + " 家");
     }
 
-    private void appendMomentumChange(List<String> changes, Double change) {
-        if (change == null) {
-            return;
-        }
-        String direction = change >= 0D ? "增强" : "减弱";
-        changes.add(String.format(Locale.ROOT, "宽度动量%s %.1f", direction, Math.abs(change)));
+    private boolean fresh(MarketBreadthSnapshot snapshot) {
+        return snapshot.getBusinessDate() != null && ("FRESH_PRIMARY".equals(snapshot.getQualityStatus())
+                || "FRESH_FALLBACK".equals(snapshot.getQualityStatus()));
+    }
+
+    private boolean sameSample(Integer current, Integer previous) {
+        return current != null && current > 0 && current.equals(previous);
     }
 
     private Double difference(Double current, Double previous) {
@@ -143,20 +154,20 @@ public class MarketBreadthService {
     }
 
     private Double amountChange(Double current, Double previous) {
-        if (current == null || previous == null || previous <= 0D) {
+        if (current == null || previous == null || current <= 0D || previous <= 0D) {
             return null;
         }
         return current / previous - 1D;
     }
 
-    private Integer balanceChange(MarketInternalHistoryPoint current,
-                                  MarketInternalHistoryPoint previous) {
-        if (current.getNewHigh20Count() == null || current.getNewLow20Count() == null
-                || previous.getNewHigh20Count() == null || previous.getNewLow20Count() == null) {
+    private Integer balanceChange(MarketNewHighLow current,
+                                  MarketNewHighLow previous) {
+        if (current.getHigh20Count() == null || current.getLow20Count() == null
+                || previous.getHigh20Count() == null || previous.getLow20Count() == null) {
             return null;
         }
-        int currentBalance = current.getNewHigh20Count() - current.getNewLow20Count();
-        int previousBalance = previous.getNewHigh20Count() - previous.getNewLow20Count();
+        int currentBalance = current.getHigh20Count() - current.getLow20Count();
+        int previousBalance = previous.getHigh20Count() - previous.getLow20Count();
         return currentBalance - previousBalance;
     }
 

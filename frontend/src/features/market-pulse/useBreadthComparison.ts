@@ -7,7 +7,7 @@ export function useBreadthComparison(workspace: MarketPulseWorkspace, dates: str
   const [choice, setChoice] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Result>();
-  const options = [...new Set([...dates, ...(workspace.breadth?.history ?? []).map(point => point.businessDate ?? '')])]
+  const options = [...new Set([...dates, ...(workspace.historyPoints ?? []).map(point => point.businessDate ?? '')])]
     .filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date) && date < (workspace.businessDate ?? '')).sort().reverse().slice(0, 60);
   const date = choice === 'none' ? '' : choice && options.includes(choice) ? choice : options[0] ?? '';
   useEffect(() => {

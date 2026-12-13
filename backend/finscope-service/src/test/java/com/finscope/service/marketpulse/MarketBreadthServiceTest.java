@@ -2,6 +2,9 @@ package com.finscope.service.marketpulse;
 
 import com.finscope.domain.marketpulse.MarketBreadthSnapshot;
 import com.finscope.domain.marketpulse.MarketInternalHistoryPoint;
+import com.finscope.domain.marketpulse.MarketTrendBreadth;
+import com.finscope.domain.marketpulse.MarketVolumePressure;
+import com.finscope.domain.marketpulse.MarketNewHighLow;
 import com.finscope.domain.marketpulse.MarketIndexPerformance;
 import com.finscope.domain.quant.data.QuantDailyBar;
 import com.finscope.rpc.marketpulse.MarketBreadthSource;
@@ -18,6 +21,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -87,38 +91,55 @@ class MarketBreadthServiceTest {
     }
 
     @Test
-    void generatesChangeSummaryFromAdjacentMarketInternalPoints() {
+    void comparesOnlyMatchingFrozenMarketSnapshotsAndChecksTrendSamples() {
         LocalDate date = LocalDate.of(2026, 8, 21);
-        MarketBreadthSource breadthSource = mock(MarketBreadthSource.class);
-        QuantDailyBarSource bars = mock(QuantDailyBarSource.class);
-        MarketBreadthSnapshot breadth = breadth(date, 0.63D);
-        breadth.getHistory().add(internal(date.minusDays(1), 0.45D, 0.48D,
-                2_000_000_000_000D, 30, 40, -500, 0.42D, -18D));
-        breadth.getHistory().add(internal(date, 0.63D, 0.61D,
-                2_300_000_000_000D, 88, 23, 1400, 0.67D, 42.5D));
-        when(breadthSource.fetch(date)).thenReturn(breadth);
-        when(bars.fetch(anyString(), anyInt())).thenReturn(batch(date));
-        MarketBreadthService service = new MarketBreadthService();
-        ReflectionTestUtils.setField(service, "breadthSource", breadthSource);
-        ReflectionTestUtils.setField(service, "dailyBarSource", bars);
+        var service = new MarketBreadthService();
+        var current = breadth(date, 0.63D);
+        var previous = breadth(date.minusDays(1), 0.45D);
+        previous.setTotalAmount(2e12);
+        var internal = new MarketInternalHistoryPoint();
+        internal.setTotalAmount(4.42e12);
+        current.getHistory().add(internal);
+        current.setTrendBreadth(new MarketTrendBreadth());
+        previous.setTrendBreadth(new MarketTrendBreadth());
+        current.getTrendBreadth().setMa20Ratio(0.61D);
+        previous.getTrendBreadth().setMa20Ratio(0.48D);
+        current.getTrendBreadth().setMa20ValidCount(4705);
+        previous.getTrendBreadth().setMa20ValidCount(281);
+        current.setVolumePressure(new MarketVolumePressure());
+        previous.setVolumePressure(new MarketVolumePressure());
+        current.getVolumePressure().setAdvanceAmountRatio(0.67D);
+        previous.getVolumePressure().setAdvanceAmountRatio(0.42D);
+        current.setNewHighLow(new MarketNewHighLow());
+        previous.setNewHighLow(new MarketNewHighLow());
+        current.getNewHighLow().setValid20Count(4705);
+        previous.getNewHighLow().setValid20Count(4705);
+        current.getNewHighLow().setHigh20Count(88);
+        current.getNewHighLow().setLow20Count(23);
+        previous.getNewHighLow().setHigh20Count(30);
+        previous.getNewHighLow().setLow20Count(40);
 
-        MarketBreadthSnapshot result = service.calculate(date);
-
-        assertEquals(date.minusDays(1), result.getChangeSummary().getPreviousBusinessDate());
-        assertEquals(0.18D, result.getChangeSummary().getAdvanceRatioChange(), 0.000001D);
-        assertEquals(0.13D, result.getChangeSummary().getMa20RatioChange(), 0.000001D);
-        assertEquals(0.15D, result.getChangeSummary().getTotalAmountChangeRatio(), 0.000001D);
-        assertEquals(75, result.getChangeSummary().getNewHighLowBalanceChange());
-        assertEquals(1900, result.getChangeSummary().getNetAdvancesChange());
-        assertEquals(0.25D, result.getChangeSummary().getAdvanceAmountRatioChange(), 0.000001D);
-        assertEquals(60.5D, result.getChangeSummary().getMcclellanOscillatorChange(), 0.000001D);
-        assertTrue(result.getChangeSummary().getHeadline().contains("扩散"));
-        assertTrue(result.getChangeSummary().getChanges().stream()
-                .anyMatch(value -> value.contains("MA20")));
-        assertTrue(result.getChangeSummary().getChanges().stream()
-                .anyMatch(value -> value.contains("上涨成交额占比")));
-        assertTrue(result.getChangeSummary().getChanges().stream()
-                .anyMatch(value -> value.contains("宽度动量")));
+        var result = service.compare(current, previous);
+        assertEquals(date.minusDays(1), result.getPreviousBusinessDate());
+        assertEquals(0.18D, result.getAdvanceRatioChange(), 0.000001D);
+        assertEquals(0.15D, result.getTotalAmountChangeRatio(), 0.000001D);
+        assertEquals(75, result.getNewHighLowBalanceChange());
+        assertEquals(1800, result.getNetAdvancesChange());
+        assertEquals(0.25D, result.getAdvanceAmountRatioChange(), 0.000001D);
+        assertTrue(result.getHeadline().contains("扩散"));
+        assertTrue(result.getChanges().stream().anyMatch(value -> value.contains("上涨成交额占比")));
+        assertNull(result.getMa20RatioChange());
+        previous.getTrendBreadth().setMa20ValidCount(4705);
+        assertEquals(0.13D, service.compare(current, previous).getMa20RatioChange(), 0.000001D);
+        previous.setValidCount(200);
+        assertNull(service.compare(current, previous));
+        previous.setValidCount(5000);
+        previous.setSourceCode("OTHER");
+        assertTrue(service.compare(current, previous).getChanges().stream().anyMatch(text -> text.contains("来源切换")));
+        previous.setSourceCode("TEST");
+        previous.setQualityStatus("STALE");
+        assertNull(service.compare(current, previous));
+        assertNull(service.compare(current, null));
     }
 
     private MarketBreadthSnapshot breadth(LocalDate date, double ratio) {
@@ -154,24 +175,5 @@ class MarketBreadthServiceTest {
         }
         return new QuantDailyBarBatch(values, "TEST", "TEST", "FRESH_PRIMARY", date,
                 Collections.emptyList());
-    }
-
-    private MarketInternalHistoryPoint internal(LocalDate date, double advanceRatio,
-                                                double ma20Ratio, double totalAmount,
-                                                int high20, int low20, int netAdvances,
-                                                double advanceAmountRatio,
-                                                double mcclellanOscillator) {
-        MarketInternalHistoryPoint value = new MarketInternalHistoryPoint();
-        value.setBusinessDate(date);
-        value.setAdvanceRatio(advanceRatio);
-        value.setMa20Ratio(ma20Ratio);
-        value.setTotalAmount(totalAmount);
-        value.setMedianChangePct(advanceRatio - 0.5D);
-        value.setNewHigh20Count(high20);
-        value.setNewLow20Count(low20);
-        value.setNetAdvances(netAdvances);
-        value.setAdvanceAmountRatio(advanceAmountRatio);
-        value.setMcclellanOscillator(mcclellanOscillator);
-        return value;
     }
 }

@@ -70,6 +70,24 @@ export function tailShare(breadth: MarketBreadth | undefined, direction: 'UP' | 
   return shares.every(validRatio) && shares[0]! + shares[1]! <= 1 ? shares[0]! + shares[1]! : undefined;
 }
 export type BreadthChange = { label: string; current: number; previous: number; change: number };
+export function sameSample(a?: number, b?: number) {
+  return validCount(a) && a > 0 && a === b;
+}
+
+export function comparisonIssue(current?: MarketBreadth, previous?: MarketBreadth) {
+  if (!previous) {
+    return '';
+  }
+  if ([current, previous].some(item => ['STALE', 'UNAVAILABLE'].includes(item?.qualityStatus ?? ''))) {
+    return '行情过期或缺失，暂停比较';
+  }
+  const size = current?.validCount;
+  if (!validCount(size) || size < 100 || !validCount(previous.validCount) || previous.validCount < 100) {
+    return '有效家数不足，暂停比较';
+  }
+  return Math.abs(size - previous.validCount) > size * 0.02 ? '有效家数相差超过 2%，暂停比较' : '';
+}
+
 export function breadthChanges(current?: MarketBreadth, previous?: MarketBreadth): BreadthChange[] {
   const trends = trendRows(current);
   const priorTrends = trendRows(previous);
@@ -78,9 +96,9 @@ export function breadthChanges(current?: MarketBreadth, previous?: MarketBreadth
   const rows = [
     { label: '上涨家数占比', current: current?.advanceRatio, previous: previous?.advanceRatio },
     { label: '上涨成交额占比', current: current?.volumePressure?.advanceAmountRatio, previous: previous?.volumePressure?.advanceAmountRatio },
-    ...trends.map((row, i) => ({ label: `MA${row.window} 参与度`, current: row.ratio, previous: priorTrends[i].ratio })),
-    ...highs.map((row, i) => ({ label: `${row.window}日新高占比`, current: row.highRatio, previous: priorHighs[i].highRatio })),
-    ...highs.map((row, i) => ({ label: `${row.window}日新低占比`, current: row.lowRatio, previous: priorHighs[i].lowRatio })),
+    ...trends.map((row, i) => ({ label: `MA${row.window} 参与度`, current: row.ratio, previous: sameSample(row.count, priorTrends[i].count) ? priorTrends[i].ratio : undefined })),
+    ...highs.map((row, i) => ({ label: `${row.window}日新高占比`, current: row.highRatio, previous: sameSample(row.count, priorHighs[i].count) ? priorHighs[i].highRatio : undefined })),
+    ...highs.map((row, i) => ({ label: `${row.window}日新低占比`, current: row.lowRatio, previous: sameSample(row.count, priorHighs[i].count) ? priorHighs[i].lowRatio : undefined })),
   ];
   return rows.filter((row): row is { label: string; current: number; previous: number } => validRatio(row.current) && validRatio(row.previous))
     .map(row => ({ ...row, change: row.current - row.previous })).sort((a, b) => Math.abs(b.change) - Math.abs(a.change));

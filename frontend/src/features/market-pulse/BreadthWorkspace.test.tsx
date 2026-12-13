@@ -36,7 +36,7 @@ function show(workspace = snapshot(dates[0]), available = dates) {
 }
 beforeEach(() => {
   vi.mocked(api).mockReset();
-  vi.mocked(api).mockImplementation(async path => snapshot(path.split('/').pop()!, 200));
+  vi.mocked(api).mockImplementation(async path => snapshot(path.split('/').pop()!));
 });
 
 test('loads one shared comparison and keeps price and participation denominators correct', async () => {
@@ -131,4 +131,12 @@ test('delegates current-date navigation and refresh, resetting comparison after 
   rerender(<BreadthWorkspace key={dates[1]} workspace={snapshot(dates[1])} dates={dates} refreshing={false} onLoad={onLoad} onRefresh={onRefresh} />);
   expect(screen.getByLabelText('对照日期')).toHaveValue(dates[2]);
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('2026-09-29 对照 2026-09-28'));
+});
+
+test('suppresses comparison overlays when the market sample doubles', async () => {
+  vi.mocked(api).mockResolvedValueOnce(snapshot(dates[1], 200));
+  show();
+  expect(await screen.findByText(/有效家数相差超过/)).toBeInTheDocument();
+  expect(document.querySelectorAll('.mbw-prior-tick')).toHaveLength(0);
+  expect(screen.queryByText(/彩色为所选日/)).not.toBeInTheDocument();
 });
