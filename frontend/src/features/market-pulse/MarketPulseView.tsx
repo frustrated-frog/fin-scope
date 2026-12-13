@@ -10,6 +10,7 @@ import { MarketPanorama } from './MarketPanorama';
 import { MarketDailyReading } from './MarketDailyReading';
 import { PersonalMarketPanel } from './PersonalMarketPanel';
 import type { PersonalChange } from './personalMarket';
+import { confirmationLabels } from './sectorObservation';
 import { RadarOverview } from './RadarOverview';
 import { BreadthWorkspace } from './BreadthWorkspace';
 import './MarketPulseTerminal.css';
@@ -32,7 +33,7 @@ const stateLabels: Record<string, string> = {
   FAST: '快速', SLOW: '缓慢',
   EMERGING: '萌芽', ACCELERATING: '加速', PERSISTENT: '持续', OVERHEATED: '过热',
   FADING: '退潮', REVERSING: '反转试探', WEAK: '弱势', INSUFFICIENT_DATA: '数据不足',
-  CONFIRMED: '同向确认', UNCONFIRMED: '事件未获确认', MARKET_LEADING: '行情先行', QUIET: '低响应'
+  ...confirmationLabels
 };
 
 type ViewProps = {
@@ -271,7 +272,7 @@ function DailyReviewPanel({ review, breadth }: { review?: DailyMarketReview; bre
         <div className="mp-catalyst-quiet">
           <span className="mp-tone-dot is-catalyst" aria-hidden="true" />
           <strong>行业催化</strong>
-          <span>当前没有新增确认事件</span>
+          <span>暂无事件与行情分均较高的线索</span>
         </div>
       )}
 
@@ -428,7 +429,7 @@ function HistoryPanel({ date, latest, points, internalPoints, backfilling, onBac
       <div className="market-pulse-history-head"><span>日期 / 状态</span><span>当日结论</span><span>市场宽度</span><span>成交额</span><span>轮动分最高</span><span>操作</span></div>
       {points?.length ? points.map(point => (
         <article className="market-pulse-history-row" key={point.businessDate}>
-          <div><time>{point.businessDate ?? '—'}</time><strong>{stageLabels[point.marketStage ?? ''] ?? '待判断'}</strong><small>置信度 {point.confidenceScore ?? '—'}</small></div>
+          <div><time>{point.businessDate ?? '—'}</time><strong>{stageLabels[point.marketStage ?? ''] ?? '待判断'}</strong><small>规则分 {point.confidenceScore ?? '—'}</small></div>
           <p>{point.headline ?? '该日尚无复盘文案'}</p>
           <div className="market-pulse-history-breadth"><strong>{point.advanceRatio == null ? '—' : percent(point.advanceRatio)}</strong><i><b style={{ width: `${Math.max(0, Math.min(100, (point.advanceRatio ?? 0) * 100))}%` }} /></i><small>中位数 {percent(point.medianChangePct, true)}</small></div>
           <strong>{marketAmount(point.totalAmount)}</strong>
@@ -618,12 +619,12 @@ export function MarketPulseView({ entry, addToast, setMessage, onOpenStockDiscov
           </div>
           <div className="mp-intel-status-row">
             <strong className="mp-intel-stage">{currentStage}</strong>
-            <span className="mp-intel-conf" title={`规则置信度 ${confidence ?? '—'}/100，非收益概率`}>
+            <span className="mp-intel-conf" title={`市场状态规则分 ${confidence ?? '—'}/100，反映数据完整程度`}>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <circle className="mp-conf-track" cx="12" cy="12" r="9" />
                 <circle className="mp-conf-arc" cx="12" cy="12" r="9" pathLength="100" strokeDasharray={`${confidence ?? 0} 100`} />
               </svg>
-              <b>{confidence ?? '—'}</b>
+              <b>规则分 {confidence ?? '—'}</b>
             </span>
             <span className={`mp-intel-quality quality-${workspace.qualityStatus.toLowerCase()}`}>{qualityLabels[workspace.qualityStatus]}</span>
           </div>
@@ -668,7 +669,7 @@ export function MarketPulseView({ entry, addToast, setMessage, onOpenStockDiscov
             </svg>
             <strong>{regime?.confidenceScore ?? '—'}</strong>
           </div>
-          <small>判断置信度 / 100</small>
+          <small>市场状态规则分 / 100</small>
         </div>
         <div className="market-pulse-controls">
           <div className="market-pulse-auto-refresh" aria-label="自动刷新计划">

@@ -11,8 +11,11 @@ type Props = {
 export function PanoramaCatalysts({ workspace, businessDate, hasSnapshot, sectors, selectedCode, onSelect }: Props) {
   const { status, events, retry } = usePanoramaCatalysts(workspace, businessDate, hasSnapshot);
   const selected = sectors.find(sector => sector.sectorCode === selectedCode);
+  // Older snapshots may be in ascending score order. Keep their evidence and ids intact.
   const rows = events.map(event => ({ event, sector: eventSector(event, sectors) }))
-    .filter(row => !selectedCode || row.sector?.sectorCode === selectedCode);
+    .filter(row => !selectedCode || row.sector?.sectorCode === selectedCode)
+    .sort(({ event: a }, { event: b }) =>
+      (b.eventScore ?? -1) - (a.eventScore ?? -1) || (b.marketReactionScore ?? -1) - (a.marketReactionScore ?? -1));
   const grouped = new Map<string, typeof rows>();
   for (const row of rows) {
     const title = row.event.title.trim().replace(/\s+/g, ' ');
@@ -46,7 +49,7 @@ export function PanoramaCatalysts({ workspace, businessDate, hasSnapshot, sector
     </article>
   ));
   return <section className="mpa-panel mpa-catalysts" aria-label="行业催化">
-    <header className="mpa-section-head"><div><span className="mpa-eyebrow">事件与行情 · 关联线索仅供核查</span><h3>行业催化 <small>{selected ? `聚焦 ${selected.sectorName}` : selectedCode ? '所选行业' : '全市场'}</small></h3></div>
+    <header className="mpa-section-head"><div><span className="mpa-eyebrow">按行业名称匹配 · 事件与行情同时出现不代表因果关系</span><h3>行业催化 <small>{selected ? `聚焦 ${selected.sectorName}` : selectedCode ? '所选行业' : '全市场'}</small></h3></div>
       <div className="mpa-catalyst-scope"><span>观察截面 <time>{businessDate}</time></span>{selectedCode && <button type="button" onClick={() => onSelect('')}>查看全部行业</button>}</div>
     </header>
     {status === 'loading' && <p className="mpa-note" role="status">正在读取当日催化…</p>}

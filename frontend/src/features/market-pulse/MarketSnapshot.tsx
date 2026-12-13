@@ -214,6 +214,7 @@ export function MarketSnapshot({ workspace, dates, onLoad, onOpenSector, onOpenB
       <details><summary>数据来源与口径</summary>
         <div><p>行情采集于 {stamp(current?.retrievedAt)} · {current?.sourceCode ?? '来源未提供'}</p>
           <p>全市场对照要求两日有效家数均至少 100 只，数量差不超过所选日的 2%。上涨成交额占比剔除平盘。均线宽度按日 K 样本统计，仅比较相同样本数，成分可能不同。</p>
+          <p>市场状态规则分反映输入数据的完整程度。关键特征不足为 30 分，缺少市场宽度为 72 分，数据齐全为 84 分。该分数不代表预测准确率。</p>
           {(current?.indices ?? []).map(index => <p key={index.code}>{index.name} · {index.businessDate} · {index.sourceCode ?? '来源缺失'} · {index.qualityStatus}</p>)}
           {warnings.map(note => <p key={note}>{note}</p>)}
         </div>

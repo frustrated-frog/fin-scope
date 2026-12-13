@@ -230,7 +230,8 @@ export function DashboardIntelligenceDeck({ refreshRevision = 0, onChangeView }:
   const breadth = pulse?.breadth;
   const regime = pulse?.regime;
   const stageLabel = STAGE_LABELS[regime?.marketStage ?? ''] ?? '待校准';
-  const confidence = Math.max(0, Math.min(100, regime?.confidenceScore ?? 0));
+  const confidence = regime?.confidenceScore != null && Number.isFinite(regime.confidenceScore)
+    ? Math.max(0, Math.min(100, regime.confidenceScore)) : undefined;
 
   const { leadingSectors, coolingSectors, maxSectorAbs } = useMemo(() => {
     const valid = (pulse?.sectors ?? []).filter((s): s is SectorRotation & { return1d: number } =>
@@ -335,7 +336,7 @@ export function DashboardIntelligenceDeck({ refreshRevision = 0, onChangeView }:
             <>
               <div className="di-pulse-telemetry">
                 <div className="di-regime-box">
-                  <div className="di-conf-ring" title={`判断置信度 ${confidence}/100`}>
+                  <div className="di-conf-ring" title={`市场状态规则分 ${confidence ?? '—'}/100，反映数据完整程度`}>
                     <svg viewBox="0 0 48 48" aria-hidden="true">
                       <circle className="di-ring-track" cx="24" cy="24" r="19" />
                       <circle
@@ -344,10 +345,10 @@ export function DashboardIntelligenceDeck({ refreshRevision = 0, onChangeView }:
                         cy="24"
                         r="19"
                         pathLength="100"
-                        strokeDasharray={`${confidence} 100`}
+                        strokeDasharray={`${confidence ?? 0} 100`}
                       />
                     </svg>
-                    <b>{confidence}</b>
+                    <b>{confidence ?? '—'}</b>
                   </div>
                   <div className="di-regime-copy">
                     <strong>{stageLabel}</strong>

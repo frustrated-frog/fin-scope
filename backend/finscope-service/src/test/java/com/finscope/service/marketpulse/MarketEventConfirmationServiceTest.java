@@ -30,6 +30,25 @@ class MarketEventConfirmationServiceTest {
     }
 
     @Test
+    void ranksHigherEventScoresFirstThenStrongerSectorResponses() {
+        RadarEvent first = event(89, "银行发布数据");
+        RadarEvent second = event(99, "银行与电子行业发布数据");
+        second.setId(8L);
+        SectorRotationItem electronics = sector("电子", 53, 1D);
+        electronics.setSectorCode("881145");
+
+        List<MarketEventConfirmation> values = service.confirm(
+                List.of(first, second), List.of(electronics, sector("银行", 82, 1D)));
+
+        assertEquals(3, values.size());
+        assertEquals(99, values.get(0).getEventScore());
+        assertEquals("银行", values.get(0).getSectorName());
+        assertEquals(99, values.get(1).getEventScore());
+        assertEquals("电子", values.get(1).getSectorName());
+        assertEquals(89, values.get(2).getEventScore());
+    }
+
+    @Test
     void doesNotInventSemanticLinksWhenSectorNameIsAbsent() {
         RadarEvent event = event(88, "海外临床研究出现积极进展");
 

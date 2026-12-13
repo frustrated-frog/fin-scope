@@ -30,7 +30,7 @@ public class MarketEventConfirmationService {
             }
         }
         values.sort(Comparator.comparingInt(MarketEventConfirmation::getEventScore).reversed()
-                .thenComparingInt(MarketEventConfirmation::getMarketReactionScore).reversed()
+                .thenComparing(Comparator.comparingInt(MarketEventConfirmation::getMarketReactionScore).reversed())
                 .thenComparing(MarketEventConfirmation::getSectorCode));
         return values;
     }

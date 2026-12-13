@@ -69,7 +69,7 @@ export function RadarOverview({ workspace, stage, dimensions, dates, refreshing,
         <h3>{stage}<span className="mpr-title-dot" aria-hidden="true">.</span></h3>
         <p>{workspace.regime?.explanation ?? '正在等待足够行情数据形成判断。'}</p>
         <div className="mpr-dimensions" aria-label="市场状态维度">{dimensions.map(dimension => <div key={dimension.name}><span>{dimension.name}</span><strong>{dimension.value}</strong></div>)}</div>
-        <div className="mpr-confidence"><span>判断置信度</span><div aria-hidden="true"><i style={{ transform: `scaleX(${finite(confidence) ? Math.max(0, Math.min(100, confidence)) / 100 : 0})` }} /></div><strong>{finite(confidence) ? confidence : '—'}<small>/100</small></strong></div>
+        <div className="mpr-confidence"><span>状态规则分</span><div aria-hidden="true"><i style={{ transform: `scaleX(${finite(confidence) ? Math.max(0, Math.min(100, confidence)) / 100 : 0})` }} /></div><strong>{finite(confidence) ? confidence : '—'}<small>/100</small></strong></div>
       </div>
       <ParticipationRadar breadth={breadth} />
     </div>

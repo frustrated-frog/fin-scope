@@ -6,7 +6,7 @@ export const sectorStageLabels: Record<string, string> = {
   FADING: '退潮', REVERSING: '反转试探', WEAK: '弱势', INSUFFICIENT_DATA: '数据不足',
 };
 export const confirmationLabels: Record<string, string> = {
-  CONFIRMED: '同向确认', UNCONFIRMED: '事件未获确认', MARKET_LEADING: '行情先行', QUIET: '低响应',
+  CONFIRMED: '两项分数均高', UNCONFIRMED: '仅事件分高', MARKET_LEADING: '仅行情分高', QUIET: '两项分数均低',
 };
 
 export function sectorTrail(sector: SectorRotation, businessDate: string) {

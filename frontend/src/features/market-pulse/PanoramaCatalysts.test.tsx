@@ -19,6 +19,14 @@ test('reuses current confirmations and keeps additional catalysts behind a discl
   expect(fetch).not.toHaveBeenCalled();
 });
 
+test('ranks archived catalysts by event score then sector response without changing the snapshot', () => {
+  const [low, mid, high] = workspace.eventConfirmations!;
+  const events = [low, { ...mid, eventScore: 90 }, { ...high, eventScore: 90, marketReactionScore: 88 }];
+  render(<PanoramaCatalysts {...props} workspace={{ ...workspace, eventConfirmations: events }} />);
+  expect(screen.getAllByRole('heading', { level: 4 }).map(node => node.textContent)).toEqual(['催化2', '催化1', '催化0']);
+  expect(events[0]).toBe(low);
+});
+
 test('keeps an unrelated sector empty and returns to all industries without another request', () => {
   const onSelect = vi.fn();
   render(<PanoramaCatalysts {...props} selectedCode="B" onSelect={onSelect} />);
