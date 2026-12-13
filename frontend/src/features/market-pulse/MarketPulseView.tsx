@@ -696,7 +696,7 @@ export function MarketPulseView({ entry, addToast, setMessage, onOpenStockDiscov
         </DailyResearchPanel>}
       </>}
 
-      {view === 'transition' && transitionDecision && <MarketTransitionPanel decision={transitionDecision}
+      {view === 'transition' && transitionDecision && <MarketTransitionPanel decision={transitionDecision} reading={transitionReading}
         onOpenStockDiscovery={context => onOpenStockDiscovery?.(context)} />}
 
       {view === 'history' && <><MarketTape regimes={workspace.recentRegimes ?? []} /><HistoryPanel key={workspace.businessDate} date={workspace.businessDate ?? ''} latest={dates[0] ?? workspace.businessDate ?? ''} points={workspace.historyPoints} internalPoints={workspace.breadth?.history} backfilling={backfilling || refreshing || loading} onBackfill={backfill} onSelect={(date) => void openHistoricalReview(date)} /></>}

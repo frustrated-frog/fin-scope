@@ -55,3 +55,20 @@ test('hands the market context to stock discovery without rendering stock candid
   fireEvent.click(screen.getByRole('button', { name: '带着当前环境进入股票发现' }));
   expect(onOpenStockDiscovery).toHaveBeenCalledWith(decision.discoveryContext);
 });
+
+test('separates prior conditions from future scenarios and shows missing evidence explicitly', () => {
+  const point = { title: '观察扩散', detail: '核对参与度', factIds: ['F1'] };
+  const prior = { title: '昨日观察', sourceDate: '2026-08-20', confirmation: 'MET' as const, invalidation: 'UNAVAILABLE' as const,
+    confirmationDetail: '上涨占比 40% → 50%', invalidationDetail: 'MA20 样本不可比' };
+  render(<MarketTransitionPanel decision={decision} reading={{
+    businessDate: '2026-08-21', status: 'READY', facts: [], sectorNames: {},
+    previousScenarios: [prior, { ...prior, sourceDate: '2026-08-22', title: '未来信息' }],
+    report: { stateLabel: '扩散', summary: '', headline: '', drivers: [], contradictions: [], change: point, sectors: [], conditions: [],
+      scenarios: [{ thesis: point, confirmation: { metric: 'ADVANCE_RATIO', direction: 'RISE', explanation: point },
+        invalidation: { metric: 'MEDIAN_RETURN', direction: 'FALL', explanation: point } }] }
+  }} />);
+  expect(screen.getByText('支持条件 · 已触发')).toBeVisible();
+  expect(screen.getByText('失效条件 · 不可比')).toBeVisible();
+  expect(screen.getByText('失效 · 涨跌中位数下降')).toBeVisible();
+  expect(screen.queryByText(/未来信息/)).not.toBeInTheDocument();
+});

@@ -5,10 +5,13 @@ import type {
   MarketTransitionDecision,
   StockDiscoveryMarketContext
 } from './marketPulseTypes';
+import { ScenarioReview } from './ScenarioReview';
+import type { MarketReading } from './useMarketReading';
 import './MarketPulseTerminal.css';
 
 type Props = {
   decision: MarketTransitionDecision;
+  reading?: MarketReading;
   onOpenStockDiscovery?: (context: StockDiscoveryMarketContext) => void;
 };
 
@@ -52,7 +55,7 @@ function TransitionTrajectory({ points }: { points: MarketStateTrajectoryPoint[]
     <figure className="market-transition-trajectory">
       <figcaption>
         <div><span>10D STATE PATH</span><h3>十日状态迁移</h3></div>
-        <p>横轴观察参与度，纵轴观察风险偏好；方向比单日位置更重要。</p>
+        <p>横轴为参与度，纵轴为估算的风险偏好。分界为 55 分和 50 分。</p>
       </figcaption>
       {points.length ? <>
         <div className="market-transition-chart">
@@ -67,11 +70,11 @@ function TransitionTrajectory({ points }: { points: MarketStateTrajectoryPoint[]
                 <path d="M0,0 L0,7 L6,3.5 z" className="market-transition-arrow" />
               </marker>
             </defs>
-            <rect x="72" y="48" width="322" height="153" className="quadrant repair" />
-            <rect x="394" y="48" width="322" height="153" className="quadrant expansion" />
-            <rect x="72" y="201" width="322" height="153" className="quadrant release" />
-            <rect x="394" y="201" width="322" height="153" className="quadrant rotation" />
-            <line x1="394" x2="394" y1="48" y2="354" className="axis" />
+            <rect x="72" y="48" width="354.2" height="153" className="quadrant repair" />
+            <rect x="426.2" y="48" width="289.8" height="153" className="quadrant expansion" />
+            <rect x="72" y="201" width="354.2" height="153" className="quadrant release" />
+            <rect x="426.2" y="201" width="289.8" height="153" className="quadrant rotation" />
+            <line x1="426.2" x2="426.2" y1="48" y2="354" className="axis" />
             <line x1="72" x2="716" y1="201" y2="201" className="axis" />
             <text x="90" y="76" className="quadrant-label repair">修复试探</text>
             <text x="698" y="76" textAnchor="end" className="quadrant-label expansion">扩散进攻</text>
@@ -104,34 +107,36 @@ function TransitionTrajectory({ points }: { points: MarketStateTrajectoryPoint[]
   );
 }
 
-export function MarketTransitionPanel({ decision, onOpenStockDiscovery }: Props) {
+export function MarketTransitionPanel({ decision, reading, onOpenStockDiscovery }: Props) {
   const context = decision.discoveryContext;
+  const current = reading?.businessDate === context.businessDate ? reading : undefined;
+  const scored = decision.transition.code !== 'INSUFFICIENT_DATA' && decision.transition.hasStrength !== false;
   const preferred = context.preferredSectors.join(' · ') || '等待行业轮动确认';
   const avoided = context.avoidSectors.join(' · ') || '当前没有强制回避方向';
   return (
     <section className="market-transition-cockpit" data-transition={decision.transition.code}>
       <header className="market-transition-thesis">
         <div className="market-transition-title">
-          <span>MARKET STRUCTURE / DECISION LAYER</span>
+          <span>{current?.report && current.status === 'READY' ? 'AI 研判 · 规则基准与模型调整' : '规则研判'}</span>
           <h3>市场转折雷达</h3>
           <h2>{decision.transition.label}</h2>
           <p>{decision.transition.summary}</p>
         </div>
-        <div className="market-transition-strength" aria-label={`转折强度 ${decision.transition.strength} 分`}>
+        <div className="market-transition-strength" aria-label={scored ? `转折强度 ${decision.transition.strength} 分` : '转折证据不足'}>
           <div className="mt-strength-ring" aria-hidden="true">
             <svg viewBox="0 0 96 96">
               <circle className="mt-ring-track" cx="48" cy="48" r="39" />
               <circle className="mt-ring-arc" cx="48" cy="48" r="39" pathLength="100" strokeDasharray={`${Math.max(0, Math.min(100, decision.transition.strength))} 100`} />
             </svg>
             <div className="mt-ring-center">
-              <strong>{decision.transition.strength}</strong>
+              <strong>{scored ? decision.transition.strength : '—'}</strong>
               <small>/ 100</small>
             </div>
           </div>
           <div className="mt-strength-meta">
             <span>转折强度</span>
             <i><b style={{ width: `${decision.transition.strength}%` }} /></i>
-            <em>{decision.transition.code.replace(/_/g, ' ')}</em>
+            <em>{scored ? '规则分值' : '证据不足'}</em>
           </div>
         </div>
         <ul className="market-transition-drivers">
@@ -148,21 +153,23 @@ export function MarketTransitionPanel({ decision, onOpenStockDiscovery }: Props)
         </article>)}
       </div>
 
+      {current && <ScenarioReview reading={current} />}
+
       <div className="market-transition-main">
         <TransitionTrajectory points={decision.trajectory} />
         <section className="market-transition-scenarios">
-          <header><span>NEXT SESSION PLAYBOOK</span><h3>下一交易日情景</h3><p>不是预测唯一结果，而是提前写清盘面走向与对应动作。</p></header>
+          <header><span>规则情景</span><h3>下一交易日情景</h3><p>规则匹配分衡量当前结构与情景的相似程度，不表示发生概率。</p></header>
           <div>{decision.scenarios.map((scenario, index) => <article key={scenario.code} data-testid="market-scenario" data-emphasis={scenario.emphasis}>
             <div className="scenario-rank"><span>0{index + 1}</span><i /></div>
             <div className="scenario-body">
               <header>
-                <div>{scenario.emphasis === 'PRIMARY' && <em>当前主路径</em>}<h4>{scenario.title}</h4></div>
+                <div>{decision.transition.code !== 'INSUFFICIENT_DATA' && scenario.emphasis === 'PRIMARY' && <em>当前主路径</em>}<h4>{scenario.title}</h4></div>
                 <div className="mt-scenario-score">
                   <svg viewBox="0 0 40 40" aria-hidden="true">
                     <circle className="mt-ring-track" cx="20" cy="20" r="16" />
                     <circle className="mt-ring-arc" cx="20" cy="20" r="16" pathLength="100" strokeDasharray={`${Math.max(0, Math.min(100, scenario.matchScore))} 100`} />
                   </svg>
-                  <strong>{scenario.matchScore}<small>/100</small></strong>
+                  <strong>{decision.transition.code === 'INSUFFICIENT_DATA' ? '—' : scenario.matchScore}<small>/100</small></strong>
                 </div>
               </header>
               <ul>{scenario.triggers.map(item => <li key={item}>{item}</li>)}</ul>

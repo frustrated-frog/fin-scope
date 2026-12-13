@@ -313,6 +313,7 @@ export type MarketTransitionDecision = {
     code: MarketTransitionCode;
     label: string;
     strength: number;
+    hasStrength?: boolean;
     summary: string;
     drivers: string[];
   };

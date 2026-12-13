@@ -194,9 +194,9 @@ function trajectoryPoint(point: MarketInternalHistoryPoint): MarketStateTrajecto
   if (!finite(participation) || !finite(appetite)) {
     return undefined;
   }
-  const state = participation >= 55
-    ? (appetite >= 55 ? 'EXPANSION' : 'ROTATION')
-    : (appetite >= 50 ? 'REPAIR' : 'RISK_RELEASE');
+  const state = clamp(participation) >= 55
+    ? (clamp(appetite) >= 50 ? 'EXPANSION' : 'ROTATION')
+    : (clamp(appetite) >= 50 ? 'REPAIR' : 'RISK_RELEASE');
   return { businessDate: point.businessDate, participation: clamp(participation), riskAppetite: clamp(appetite), state };
 }
 
@@ -217,8 +217,8 @@ function historyTrajectoryPoint(point: MarketPulseHistoryPoint): MarketStateTraj
   }
   const participation = clamp(point.advanceRatio * 100);
   const state = participation >= 55
-    ? (riskAppetite >= 55 ? 'EXPANSION' : 'ROTATION')
-    : (riskAppetite >= 50 ? 'REPAIR' : 'RISK_RELEASE');
+    ? (clamp(riskAppetite) >= 50 ? 'EXPANSION' : 'ROTATION')
+    : (clamp(riskAppetite) >= 50 ? 'REPAIR' : 'RISK_RELEASE');
   return { businessDate: point.businessDate, participation, riskAppetite: clamp(riskAppetite), state };
 }
 
@@ -335,13 +335,14 @@ export function buildMarketTransitionDecision(workspace: MarketPulseWorkspace, r
       code,
       label: report?.stateLabel ?? transitionLabels[code],
       strength,
+      hasStrength: !structure || finite(impulse),
       summary: report?.summary ?? transitionSummary(code),
       drivers: report?.drivers.map(item => item.detail) ?? transitionDrivers(workspace, code, participation, momentum, fragility)
     },
     gauges: [
-      gauge('PARTICIPATION', '市场参与度', participation, '参与扩散', '参与收缩', assessmentDetail('EXPANSION', '综合上涨家数、MA20 与 MA60 趋势宽度')),
-      gauge('BREADTH_MOMENTUM', '宽度动量', momentum, '动量改善', '动量偏弱', assessmentDetail('REPAIR_QUALITY', '综合 McClellan、参与率 EMA 与上涨成交额占比')),
-      gauge('LEADERSHIP_HEALTH', '主线健康度', leadership, '内部健康', '少数领涨', assessmentDetail('LEADERSHIP', '观察强势行业内部宽度、持续性与轮动得分')),
+      gauge('PARTICIPATION', structure ? '扩散程度' : '市场参与度', participation, '参与偏强', '参与偏弱', assessmentDetail('EXPANSION', '综合上涨家数、MA20 与 MA60 趋势宽度')),
+      gauge('BREADTH_MOMENTUM', structure ? '修复质量' : '宽度动量', momentum, '评分偏强', '评分偏弱', assessmentDetail('REPAIR_QUALITY', '综合 McClellan、参与率 EMA 与上涨成交额占比')),
+      gauge('LEADERSHIP_HEALTH', structure ? '主线持续性' : '主线健康度', leadership, '内部健康', '少数领涨', assessmentDetail('LEADERSHIP', '观察强势行业内部宽度、持续性与轮动得分')),
       gauge('FRAGILITY', '结构脆弱度', fragility, '结构稳定', '容易分化', assessmentDetail('FRAGILITY', '综合资金集中、行业离散与拥挤水平'), true)
     ],
     trajectory: buildTrajectory(workspace),
