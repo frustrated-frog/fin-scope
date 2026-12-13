@@ -15,14 +15,14 @@
    ============================================================================ */
 
 .market-pulse-page {
-  --mp-bg: #0a0f14;
-  --mp-panel: #111a22;
+  --mp-bg: #0d151d;
+  --mp-panel: #14212b;
   --mp-panel-head: #15212c;
   --mp-panel-alt: #131e28;
   --mp-inset: #0b1219;
   --mp-control: #0e1720;
   --mp-hover: #1a2836;
-  --mp-line: #233342;
+  --mp-line: #2d3e4b;
   --mp-line-soft: #1a2733;
   --mp-line-strong: #354e66;
 
@@ -811,14 +811,6 @@
   cursor: wait;
 }
 
-/* Hero 2-column grid: Flash Wire + 2x2 Telemetry Matrix */
-.mdr-hero-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(360px, 0.95fr);
-  gap: var(--mp-gap);
-  align-items: stretch;
-}
-
 .mdr-thesis {
   display: flex;
   flex-direction: column;
@@ -906,170 +898,6 @@
   background: var(--mp-cyan-soft);
 }
 
-/* 2x2 Precision Telemetry Grid */
-.mdr-telemetry-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  border: 1px solid var(--mp-line);
-  border-radius: var(--mp-radius);
-  background: var(--mp-line);
-  overflow: hidden;
-}
-
-.mdr-metric-tile {
-  display: grid;
-  align-content: space-between;
-  gap: 8px;
-  padding: 12px 14px;
-  background: var(--mp-panel);
-}
-
-.mdr-metric-tile header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.mdr-metric-tile header span {
-  color: var(--mp-muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.mdr-metric-tile header small {
-  color: var(--mp-faint);
-  font: 700 11px/1 var(--mp-mono);
-}
-
-.mdr-metric-tile strong {
-  color: var(--mp-ink);
-  font: 700 22px/1.05 var(--mp-mono);
-  letter-spacing: -0.02em;
-}
-
-.mdr-metric-visual {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.mdr-gauge-arc {
-  width: 68px;
-  height: 36px;
-  flex: 0 0 auto;
-}
-
-.mdr-gauge-arc svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.mdr-arc-track {
-  fill: none;
-  stroke: var(--mp-line);
-  stroke-width: 7;
-}
-
-.mdr-arc-mid {
-  stroke: var(--mp-faint);
-  stroke-width: 1.5;
-}
-
-.mdr-arc-fill {
-  fill: none;
-  stroke: var(--mp-cyan);
-  stroke-width: 7;
-}
-
-.mdr-gauge-arc.is-up .mdr-arc-fill {
-  stroke: var(--mp-up);
-}
-
-.mdr-gauge-arc.is-down .mdr-arc-fill {
-  stroke: var(--mp-down);
-}
-
-.mdr-vector-meter {
-  position: relative;
-  height: 7px;
-  border-radius: 2px;
-  background: var(--mp-inset);
-  border: 1px solid var(--mp-line-soft);
-  overflow: hidden;
-}
-
-.mdr-vector-zero {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: 1px;
-  background: var(--mp-line-strong);
-}
-
-.mdr-vector-fill {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-}
-
-.mdr-vector-fill.is-up {
-  background: var(--mp-up);
-}
-
-.mdr-vector-fill.is-down {
-  background: var(--mp-down);
-}
-
-.mdr-liq-segments {
-  display: grid;
-  grid-template-columns: repeat(12, 1fr);
-  gap: 2px;
-  height: 10px;
-}
-
-.mdr-liq-segments i {
-  display: block;
-  border-radius: 1px;
-  background: var(--mp-inset);
-  border: 1px solid var(--mp-line-soft);
-}
-
-.mdr-liq-segments i.is-lit {
-  background: var(--mp-amber);
-  border-color: var(--mp-amber);
-}
-
-.mdr-depth-bar {
-  position: relative;
-  height: 7px;
-  border-radius: 2px;
-  background: var(--mp-inset);
-  border: 1px solid var(--mp-line-soft);
-  overflow: hidden;
-}
-
-.mdr-depth-mid {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: 1px;
-  background: var(--mp-line-strong);
-  z-index: 2;
-}
-
-.mdr-depth-fill {
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, var(--mp-blue), var(--mp-cyan));
-}
-
-/* Status banner & Delta strip */
 .mdr-status {
   display: flex;
   align-items: center;
@@ -6298,7 +6126,6 @@
   .market-pulse-controls {
     grid-column: 1 / -1;
   }
-  .mdr-hero-grid,
   .mpa-map-body,
   .mpa-evolution,
   .mpr-overview-body,

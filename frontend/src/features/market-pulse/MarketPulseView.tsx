@@ -14,6 +14,8 @@ import { RadarOverview } from './RadarOverview';
 import { BreadthWorkspace } from './BreadthWorkspace';
 import './MarketPulseTerminal.css';
 
+const qualityLabels = { READY: '行情就绪', PARTIAL: '部分缺失', STALE: '行情过期', UNAVAILABLE: '暂无行情' };
+
 const stageLabels: Record<string, string> = {
   RISK_ON: '放量进攻',
   HIGH_LEVEL_DIVERGENCE: '高位分歧',
@@ -466,6 +468,10 @@ export function MarketPulseView({ entry, addToast, setMessage, onOpenStockDiscov
       if (requestId !== loadRequest.current) {
         return;
       }
+      if (!nextWorkspace || !(nextWorkspace.qualityStatus in qualityLabels) || !Array.isArray(nextDates)
+          || (nextWorkspace.qualityStatus !== 'UNAVAILABLE' && !nextWorkspace.businessDate)) {
+        throw new Error('市场快照不完整');
+      }
       if (date && nextWorkspace.businessDate !== date) {
         throw new Error('返回的行情与所选交易日不符');
       }
@@ -473,7 +479,7 @@ export function MarketPulseView({ entry, addToast, setMessage, onOpenStockDiscov
         throw new Error('市场宽度与交易日不符');
       }
       setWorkspace(nextWorkspace);
-      setDates([...new Set(nextDates)].sort().reverse());
+      setDates([...new Set(nextDates)].filter(item => /^\d{4}-\d{2}-\d{2}$/.test(item)).sort().reverse());
       return nextWorkspace;
     } catch (error) {
       if (requestId === loadRequest.current) {
@@ -603,11 +609,11 @@ export function MarketPulseView({ entry, addToast, setMessage, onOpenStockDiscov
       onPointerDownCapture={event => { event.currentTarget.dataset.interaction = 'pointer'; }}>
       {loadError && <div role="alert">{loadError} · 仍显示 {workspace.businessDate} 的快照</div>}
       {loading && <div role="status">正在切换市场快照…</div>}
-      <header className="mp-intel-rail" aria-label="市场情报指挥栏">
+      <header className="mp-intel-rail" aria-label="市场观察导航">
         <div className="mp-intel-brand">
           <div className="mp-intel-id">
             <span className="mp-intel-beacon" aria-hidden="true" />
-            <span className="mp-intel-code">MP // TERMINAL</span>
+            <span className="mp-intel-code">市场观察</span>
             <time className="mp-intel-date">{workspace.businessDate ?? 'LATEST'}</time>
           </div>
           <div className="mp-intel-status-row">
@@ -619,14 +625,14 @@ export function MarketPulseView({ entry, addToast, setMessage, onOpenStockDiscov
               </svg>
               <b>{confidence ?? '—'}</b>
             </span>
-            <span className={`mp-intel-quality quality-${workspace.qualityStatus.toLowerCase()}`}>{workspace.qualityStatus}</span>
+            <span className={`mp-intel-quality quality-${workspace.qualityStatus.toLowerCase()}`}>{qualityLabels[workspace.qualityStatus]}</span>
           </div>
         </div>
-        <div className="mp-intel-ticker" aria-hidden="true">
-          <span><small>TRD</small><b>{label(regime?.trendState)}</b></span>
-          <span><small>LIQ</small><b>{label(regime?.liquidityState)}</b></span>
-          <span><small>RSK</small><b>{label(regime?.riskAppetiteState)}</b></span>
-          <span><small>ROT</small><b>{label(regime?.rotationState)}</b></span>
+        <div className="mp-intel-ticker">
+          <span><small>趋势</small><b>{label(regime?.trendState)}</b></span>
+          <span><small>量能</small><b>{label(regime?.liquidityState)}</b></span>
+          <span><small>风险偏好</small><b>{label(regime?.riskAppetiteState)}</b></span>
+          <span><small>轮动</small><b>{label(regime?.rotationState)}</b></span>
         </div>
         <nav className="market-pulse-tabs" role="tablist" aria-label="市场机会视图">
           <button type="button" role="tab" data-ch="01" aria-selected={view === 'reading'} onClick={() => setView('reading')}>今日速读</button>
@@ -639,7 +645,7 @@ export function MarketPulseView({ entry, addToast, setMessage, onOpenStockDiscov
       </header>
       {view === 'review' && <RadarOverview workspace={workspace} stage={stageLabels[regime?.marketStage ?? ''] ?? '等待判断'}
         dimensions={[{ name: '趋势', value: label(regime?.trendState) }, { name: '流动性', value: label(regime?.liquidityState) }, { name: '风险偏好', value: label(regime?.riskAppetiteState) }, { name: '轮动速度', value: label(regime?.rotationState) }]}
-        dates={dates} refreshing={refreshing} onLoad={date => void load(date)} onRefresh={() => void refresh()} />}
+        dates={dates} refreshing={refreshing || backfilling || loading} onLoad={date => void load(date)} onRefresh={() => void refresh()} />}
       {view !== 'reading' && view !== 'panorama' && view !== 'review' && view !== 'breadth' && <header className="market-pulse-hero">
         <div className="market-pulse-hero-main">
           <p className="market-pulse-kicker">MARKET REGIME · {workspace.businessDate ?? 'LATEST'}</p>
@@ -653,7 +659,7 @@ export function MarketPulseView({ entry, addToast, setMessage, onOpenStockDiscov
           </div>
         </div>
         <div className="market-pulse-confidence">
-          <span className={`quality-${workspace.qualityStatus.toLowerCase()}`}>{workspace.qualityStatus}</span>
+          <span className={`quality-${workspace.qualityStatus.toLowerCase()}`}>{qualityLabels[workspace.qualityStatus]}</span>
           <div className="market-pulse-confidence-dial">
             <svg viewBox="0 0 120 120" aria-hidden="true">
               <circle className="dial-track" cx="60" cy="60" r="49" />
@@ -676,9 +682,9 @@ export function MarketPulseView({ entry, addToast, setMessage, onOpenStockDiscov
         </div>
       </header>}
 
-      {view === 'reading' && <MarketDailyReading key={workspace.businessDate} workspace={workspace} dates={dates} onRefresh={() => void refresh()} refreshing={refreshing} onLoad={date => void load(date)} onOpenPanorama={() => openSector()} onOpenSector={openSector} onOpenBreadth={() => setView('breadth')} />}
+      {view === 'reading' && <MarketDailyReading key={workspace.businessDate} workspace={workspace} dates={dates} onRefresh={() => void refresh()} refreshing={refreshing || backfilling || loading} onLoad={date => void load(date)} onOpenPanorama={() => openSector()} onOpenSector={openSector} onOpenBreadth={() => setView('breadth')} />}
 
-      {view === 'panorama' && <MarketPanorama initialSector={focusSector} workspace={workspace} dates={dates} refreshing={refreshing}
+      {view === 'panorama' && <MarketPanorama initialSector={focusSector} workspace={workspace} dates={dates} refreshing={refreshing || backfilling || loading}
         onLoad={date => void load(date)} onRefresh={() => void refresh()} onOpenStock={onOpenStock} onOpenStockDiscovery={onOpenStockDiscovery} />}
 
       {view === 'review' && <>
@@ -695,7 +701,7 @@ export function MarketPulseView({ entry, addToast, setMessage, onOpenStockDiscov
 
       {view === 'history' && <><MarketTape regimes={workspace.recentRegimes ?? []} /><HistoryPanel key={workspace.businessDate} date={workspace.businessDate ?? ''} latest={dates[0] ?? workspace.businessDate ?? ''} points={workspace.historyPoints} internalPoints={workspace.breadth?.history} backfilling={backfilling || refreshing || loading} onBackfill={backfill} onSelect={(date) => void openHistoricalReview(date)} /></>}
 
-      {view === 'breadth' && <BreadthWorkspace key={workspace.businessDate} workspace={workspace} dates={dates} refreshing={refreshing}
+      {view === 'breadth' && <BreadthWorkspace key={workspace.businessDate} workspace={workspace} dates={dates} refreshing={refreshing || backfilling || loading}
         loading={loading} onLoad={date => void load(date)} onRefresh={() => void refresh()} />}
     </section>
   );

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
-import type { MarketBreadth, MarketPulseWorkspace } from './marketPulseTypes';
+import type { MarketBreadth, MarketPulseWorkspace, SectorRotation } from './marketPulseTypes';
 
-type Result = { date: string; revision?: string; status: 'loading' | 'ready' | 'error'; breadth?: MarketBreadth };
+type Result = { date: string; revision?: string; status: 'loading' | 'ready' | 'error'; breadth?: MarketBreadth; sectors?: SectorRotation[] };
 export function useBreadthComparison(workspace: MarketPulseWorkspace, dates: string[]) {
   const [choice, setChoice] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -20,10 +20,10 @@ export function useBreadthComparison(workspace: MarketPulseWorkspace, dates: str
     const timer = window.setTimeout(() => {
       void api<MarketPulseWorkspace>(`/api/market-pulse/${date}`, { signal: abort.signal }).then(value => {
         if (!abort.signal.aborted) {
-          if (value.businessDate !== date || !value.breadth || value.breadth.businessDate !== date) {
+          if (['STALE', 'UNAVAILABLE'].includes(value.qualityStatus) || value.businessDate !== date || !value.breadth || value.breadth.businessDate !== date) {
             throw new Error('对照日期没有有效宽度截面');
           }
-          setResult({ ...base, status: 'ready', breadth: value.breadth });
+          setResult({ ...base, status: 'ready', breadth: value.breadth, sectors: value.sectors });
         }
       }).catch(() => {
         if (!abort.signal.aborted) {
@@ -36,5 +36,6 @@ export function useBreadthComparison(workspace: MarketPulseWorkspace, dates: str
   const matching = !!date && result?.date === date && result.revision === workspace.generatedAt;
   return { date, options, choose: setChoice, retry: () => setAttempt(value => value + 1),
     status: !date ? 'off' : matching ? result.status : 'loading',
+    sectors: matching && result.status === 'ready' ? result.sectors : undefined,
     previous: matching && result.status === 'ready' ? result.breadth : undefined };
 }
