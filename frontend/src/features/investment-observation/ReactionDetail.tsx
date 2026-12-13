@@ -1,6 +1,8 @@
+import { useState } from 'react';
+import { reactionQuestion } from './reactionQuestion';
 import { ReactionExtended } from './ReactionExtended';
 import { ReactionOverlaps } from './ReactionOverlaps';
-import type { ReactionSample } from './reactionTypes';
+import type { ReactionSample, RelatedEvent } from './reactionTypes';
 import { dateTime, eventLabels, pathLabels, signed, sourceHref, statusLabels } from './reactionTypes';
 import { ReactionEventContext } from './ReactionEventContext';
 import { ReactionChart } from './ReactionChart';
@@ -16,12 +18,13 @@ export function ReactionDetail({ sample, busy, onRefresh, onArchive, onCompare, 
   onOpen: (id: number) => void;
   onResearch?: (question: string) => void;
 }) {
+  const [overlaps, setOverlaps] = useState<RelatedEvent[]>();
   const calculation = sample.calculation;
   const profile = calculation?.profile;
   const href = sourceHref(sample.sourceUrl);
   return <div className="reaction-detail">
     <div className="reaction-detail-head">
-      <div><span>{sample.eventType && eventLabels[sample.eventType]} · {sample.instrumentCode}</span><h4>{sample.title}</h4></div>
+      <div><span>{sample.eventType && eventLabels[sample.eventType]} · {sample.instrumentName} {sample.instrumentCode}</span><h4>{sample.title}</h4></div>
       <div className="reaction-actions">
         <button disabled={busy} aria-pressed={Boolean(sample.followed)} onClick={onFollow}>{sample.followed ? '取消关注' : '关注事件'}</button>
         {sample.state === 'OBSERVING' && <button disabled={busy} onClick={onRefresh}>更新此样本</button>}
@@ -37,12 +40,15 @@ export function ReactionDetail({ sample, busy, onRefresh, onArchive, onCompare, 
       <div><span>系统首次捕获</span><strong>{dateTime(sample.firstCapturedAt)}</strong></div>
       <div><span>登记观察</span><strong>{dateTime(sample.registeredAt)}</strong></div>
     </div>
+    {sample.eventType === 'POLICY' && <p className="reaction-warning">仅确认公司业务与政策方向相关。是否符合具体条件、是否获得支持，仍需查证。</p>}
     <p className="reaction-note">{sample.relationNote}{sample.historicalBackfill && ' · 历史补录：公开日期早于登记日期。'}</p>
     {href && <a href={href} target="_blank" rel="noreferrer">查看原始来源 ↗</a>}
     {!href && <p className="reaction-note">原始来源链接不可用，已保留登记时的文字快照。</p>}
     {sample.refreshError && <p className="reaction-warning" role="status">{sample.refreshError} 最近尝试：{dateTime(sample.lastAttemptAt)}</p>}
-    {!calculation ? <p className="reaction-empty">事件已登记，尚无成功计算的行情结果。系统会自动补齐事件前行情并持续更新后续窗口。</p> : <>
-      <ReactionOverlaps key={'overlap-' + sample.id} sample={sample} onOpen={onOpen} />
+    {!calculation ? <p className="reaction-empty">尚无可核验的行情结果。缺少交易日历或基准日价格时不计算收益。</p> : <>
+      <ReactionOverlaps rows={overlaps} setRows={setOverlaps} sample={sample} onOpen={onOpen} />
+      {calculation.warnings.filter(item => item.includes('盘中') || item.includes('备用来源')).map(warning =>
+        <p key={warning} className="reaction-warning">{warning}</p>)}
       {profile && <section className="reaction-profile" aria-label="三阶段反应画像">
         <header className="reaction-profile-header">
           <div><span className="reaction-profile-eyebrow">EVENT RESPONSE · 交易日观察</span>
@@ -103,12 +109,10 @@ export function ReactionDetail({ sample, busy, onRefresh, onArchive, onCompare, 
         <small>个股 {signed(window.stockReturnPct, '%')} / 沪深300 {signed(window.benchmarkReturnPct, '%')}</small>
       </article>)}</div>
       {!sample.excluded && <ReactionExtended key={'extended-' + sample.id} sample={sample} />}
-      {onResearch && <button className="reaction-research" onClick={() => onResearch(
-        `请研究 ${sample.instrumentName}（${sample.instrumentCode}）在 ${sample.publishedAt} 公开的“${sample.title}”之后的市场反应。` +
-        `观察起点为 ${calculation.baselineDate} 收盘，基准为沪深300。` + calculation.windows.map(window =>
-          `事件后${window.sessions}个交易日：${window.status === 'READY' ? `个股${signed(window.stockReturnPct, '%')}，相对基准${signed(window.relativeReturnPp, '个百分点')}` : statusLabels[window.status]}`).join('；') +
-        '。请比较可能解释与其他同期信息，区分事实、推断及无法确认的因果关系。'
-      )}>把这个差异带入研究 →</button>}
+      {onResearch && !sample.excluded && <div className="io-research">
+        <button className="reaction-research" onClick={() => onResearch(reactionQuestion(sample, overlaps))}>把这个差异带入研究 →</button>
+        <small>带入来源角色、同期披露和已收盘窗口，确认问题后再启动研究。</small>
+      </div>}
       <details className="reaction-method"><summary>逐日数据与计算口径</summary>
         <p>所有时间为北京时间。股票使用同批前复权收盘价；相对表现 = 个股累计收益 − 沪深300同期累计收益（百分点）。窗口按交易所交易日固定，不随个股停牌顺延。</p>
         <p>“优势保留／回吐／后续走强”等标签仅在五日窗口完整后生成。阶段最高相对表现 ≥ 2pp、至五日回落 ≥ 2pp 标记回吐；收盘最大回撤 ≥ 5%、低点早于当前且从低点回升 ≥ 2%，在数据无缺口时标记下探后修复；否则保留首日一半以上优势标记优势保留。首日绝对相对表现 &lt; 1pp、五日 ≥ 2pp 标记后续走强；其余五日 ≤ −2pp 标记相对走弱。</p>

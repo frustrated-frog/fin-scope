@@ -149,3 +149,5 @@
 .io-notice button { color: var(--io-accent); padding: 2px 8px; min-height: 22px; margin-left: 6px; }
 .io-desk:has(.io-notice) .io-columns .io-list { max-height: max(370px,calc(100vh - 396px)); }
 .io-desk .io-date label { font-size: 11px; color: var(--rw-muted); }
+.io-research { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.io-research small { color: var(--rw-muted); font-size: 12px; }

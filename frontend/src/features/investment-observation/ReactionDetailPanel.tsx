@@ -166,7 +166,7 @@ export function ReactionDetailPanel({
                   </details>
                 </section>
               ) : (
-                <ReactionDetail
+                <ReactionDetail key={sample.id}
                   sample={sample}
                   busy={busy}
                   onOpen={onOpen}

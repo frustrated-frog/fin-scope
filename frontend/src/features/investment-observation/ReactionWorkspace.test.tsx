@@ -27,7 +27,7 @@ test('daily changes retain correction labels and open the original sample', asyn
 
 test('automatic history exposes full denominators and changes the comparison window', async () => {
   const fetch = vi.fn(async (input: RequestInfo | URL) => apiResponse(String(input).includes('/comparables')
-    ? { sessions: 5, sameCompany: group, otherCompanies: { ...group, eventCount: 0, sampleCount: 0, completeCount: 0 } } : []));
+    ? { sessions: Number(new URL(String(input), 'http://localhost').searchParams.get('sessions')), sameCompany: group, otherCompanies: { ...group, eventCount: 0, sampleCount: 0, completeCount: 0 } } : []));
   vi.stubGlobal('fetch', fetch);
   render(<ReactionEventContext sample={{ ...reactionSample, eventSubtype: 'CONTRACT_SIGNED' }} onOpen={vi.fn()} />);
   expect(await screen.findByText('12 个事件 / 15 个股票样本')).toBeInTheDocument();
@@ -35,6 +35,8 @@ test('automatic history exposes full denominators and changes the comparison win
   expect(screen.getByText('-1.50 pp')).toBeInTheDocument();
   await userEvent.selectOptions(screen.getByLabelText('比较窗口'), '1');
   await waitFor(() => expect(fetch.mock.calls.some(([path]) => String(path).endsWith('/comparables?sessions=1'))).toBe(true));
+  expect(fetch.mock.calls.filter(([path]) => String(path).endsWith('/peers'))).toHaveLength(1);
+  expect(fetch.mock.calls.filter(([path]) => String(path).endsWith('/sources'))).toHaveLength(1);
 });
 
 test('repurchase disclosure opens related progress with its own publication time', async () => {
@@ -49,4 +51,16 @@ test('repurchase disclosure opens related progress with its own publication time
   expect(screen.getByText(/回购股东披露 · 2026-11-13 16:21/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '杭电股份：关于回购股份事项前十名股东持股情况的公告' }));
   expect(onOpen).toHaveBeenCalledWith(2);
+});
+
+test('research drafts carry attribution context, unclosed windows and concurrent disclosures', async () => {
+  const { reactionQuestion } = await import('./reactionQuestion');
+  const question = reactionQuestion({ ...reactionSample, relationNote: '保荐机构；新闻原文：“公司只是保荐机构”', refreshError: '暂不可用' },
+    [{ sampleId: 11, subtype: 'CONTRACT_SIGNED', title: '同期披露的订单', publishedAt: '2026-09-19T12:00:00' }]);
+  expect(question).toContain('保荐机构');
+  expect(question).toContain('同期披露的订单');
+  expect(question).toContain('T+5（2026-09-24）尚未到期');
+  expect(question).toContain('可能过时');
+  expect(question).toContain('盘中公开');
+  expect(reactionQuestion(reactionSample)).toContain('同期事件未核实');
 });

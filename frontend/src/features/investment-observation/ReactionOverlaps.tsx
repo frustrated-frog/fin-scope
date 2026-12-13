@@ -2,8 +2,12 @@ import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import { dateTime, type ReactionSample, type RelatedEvent } from './reactionTypes';
 
-export function ReactionOverlaps({ sample, onOpen }: { sample: ReactionSample; onOpen: (id: number) => void }) {
-  const [rows, setRows] = useState<RelatedEvent[]>();
+export function ReactionOverlaps({ sample, onOpen, rows, setRows }: {
+  sample: ReactionSample;
+  onOpen: (id: number) => void;
+  rows?: RelatedEvent[];
+  setRows: (rows?: RelatedEvent[]) => void;
+}) {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const start = sample.calculation?.baselineDate;
@@ -29,7 +33,7 @@ export function ReactionOverlaps({ sample, onOpen }: { sample: ReactionSample; o
         }
       });
     return () => controller.abort();
-  }, [start, end, sample.id, sample.revision, retry]);
+  }, [start, end, sample.id, sample.revision, retry, setRows]);
   if (!start || !end) {
     return <p>缺少完整观察区间，暂无法检查同期事件。</p>;
   }
