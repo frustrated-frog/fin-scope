@@ -168,7 +168,6 @@ export function ReactionDetailPanel({
               ) : (
                 <ReactionDetail
                   sample={sample}
-                  samples={[]}
                   busy={busy}
                   onOpen={onOpen}
                   onResearch={onResearch}

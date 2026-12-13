@@ -63,7 +63,7 @@ class ReactionWorkspaceServiceTest {
         assertEquals(1, result.getNotDueCount());
         assertEquals(0, result.getMedian().compareTo(new BigDecimal("-50.5")));
         assertEquals(4, result.getCases().size());
-        assertEquals(102L, result.getCases().get(0).getSampleId());
+        assertEquals(100L, result.getCases().get(0).getSampleId());
         assertFalse(result.isRelaxed());
     }
 
@@ -143,7 +143,38 @@ class ReactionWorkspaceServiceTest {
         var result = service.compare(999, 5).getSameCompany();
         assertEquals(1, result.getCompleteCount());
         assertEquals(1L, result.getCases().get(0).getSampleId());
-        assertEquals(0, result.getMedian().compareTo(BigDecimal.valueOf(-1)));
+        assertNull(result.getMedian());
+    }
+
+    @Test
+    void cutsOffUnfinishedReturnsLateCapturesAndChartPointsAtPublication() {
+        var repo = mock(ReactionSampleRepository.class);
+        var registration = mock(ReactionRegistrationService.class);
+        var service = new ReactionWorkspaceService();
+        ReflectionTestUtils.setField(service, "repository", repo);
+        ReflectionTestUtils.setField(service, "registration", registration);
+        var target = sample(999);
+        var cutoff = target.getPublishedAt().withHour(15);
+        target.setPublishedAt(cutoff);
+        var future = sample(2);
+        future.getCalculation().getWindows().get(0).setEndDate(cutoff.toLocalDate());
+        var late = sample(3);
+        late.setFirstCapturedAt(cutoff.plusMinutes(1));
+        var valid = sample(1);
+        var point = new ReactionPoint();
+        point.setTradeDate(cutoff.toLocalDate().plusDays(1));
+        point.setSession(5);
+        valid.getCalculation().getPoints().add(point);
+        when(registration.require(999)).thenReturn(target);
+        when(repo.comparableCandidates(ReactionEventSubtype.CONTRACT_SIGNED, 0)).thenReturn(List.of(valid, future, late));
+        var group = service.compare(999, 5).getSameCompany();
+        assertEquals(2, group.getSampleCount());
+        assertEquals(1, group.getCompleteCount());
+        assertEquals(1, group.getNotDueCount());
+        assertNull(group.getMedian());
+        assertEquals(1, group.getCases().size());
+        assertTrue(group.getCases().get(0).getCalculation().getPoints().isEmpty());
+        assertNull(group.getCases().get(0).getCalculation().getProfile());
     }
 
     private ReactionSample sample(long id) {
@@ -160,6 +191,8 @@ class ReactionWorkspaceServiceTest {
         profile.setBeforeRelativePp(BigDecimal.ZERO);
         calculation.setProfile(profile);
         ReactionWindow window = new ReactionWindow();
+        sample.setFirstCapturedAt(sample.getPublishedAt());
+        window.setEndDate(sample.getPublishedAt().toLocalDate().plusDays(7));
         window.setSessions(5);
         window.setStatus(ReactionWindowStatus.READY);
         window.setRelativeReturnPp(BigDecimal.valueOf(-id));

@@ -14,6 +14,8 @@ public class ReactionComparisonGroup {
     private int unknownComparabilityCount;
     private int sampleCount;
     private int completeCount;
+    private int completeEventCount;
+    private int positiveCount;
     private int notDueCount;
     private int missingCount;
     private BigDecimal median;

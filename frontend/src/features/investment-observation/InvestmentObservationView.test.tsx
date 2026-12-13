@@ -312,3 +312,19 @@ test('follow and archive keep optimistic revisions and can be undone from the sa
       .map(([, init]) => JSON.parse(String(init?.body)).revision),
   ).toEqual([3, 4]);
 });
+
+test('reads overlapping events from the full stock window and opens the related evidence', async () => {
+  const { fetch } = setup(path => {
+    if (path.endsWith('/1/overlaps')) {
+      return [{ sampleId: 7, title: '同日董事会公告', publishedAt: '2026-09-18T15:12:00' }];
+    }
+    if (path.endsWith('/7')) {
+      return { ...sample, id: 7, title: '同日董事会公告' };
+    }
+  });
+  await open();
+  await userEvent.click(await screen.findByText(/同期另有 1 件同股事件/));
+  await userEvent.click(screen.getByRole('button', { name: /同日董事会公告/ }));
+  expect(await screen.findByRole('heading', { name: '同日董事会公告' })).toBeInTheDocument();
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/7/overlaps'))).toBe(true);
+});

@@ -92,6 +92,11 @@ public class InvestmentReactionController {
         return ApiResponses.success(workspace.sources(id));
     }
 
+    @GetMapping("/{id}/overlaps")
+    public ApiResponse<List<com.finscope.domain.investmentobservation.ReactionRelatedStage>> overlaps(@PathVariable long id) {
+        return ApiResponses.success(workspace.overlaps(id));
+    }
+
     @GetMapping("/{id}/comparables")
     public ApiResponse<ReactionHistoryComparison> comparables(@PathVariable long id,
             @RequestParam(defaultValue = "5") int sessions) {

@@ -131,6 +131,18 @@ public class ReactionWorkspaceService {
         return repository.changes(date == null ? LocalDate.now(ZoneId.of("Asia/Shanghai")) : date, beforeId, 100);
     }
 
+    public List<ReactionRelatedStage> overlaps(long id) {
+        ReactionSample sample = registration.require(id);
+        ReactionCalculation calculation = sample.getCalculation();
+        if (calculation == null || calculation.getBaselineDate() == null || sample.getInstrumentCode().isBlank()) {
+            return List.of();
+        }
+        return calculation.getWindows().stream()
+                .filter(window -> window.getSessions() == 5 && window.getEndDate() != null)
+                .findFirst().map(window -> repository.overlaps(sample, calculation.getBaselineDate(), window.getEndDate()))
+                .orElseGet(List::of);
+    }
+
     public ReactionHistoryComparison compare(long id, int sessions) {
         if (sessions != 1 && sessions != 3 && sessions != 5) {
             throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID);
@@ -138,7 +150,15 @@ public class ReactionWorkspaceService {
         ReactionSample target = registration.require(id);
         var distinct = new HashMap<String, ReactionSample>();
         ReactionEventSubtype subtype = subtype(target);
-        if (!target.isExcluded() && target.getPublishedAt() != null && target.getCalculation() != null && subtype.isSpecific()) {
+        ReactionHistoryComparison result = new ReactionHistoryComparison();
+        result.setAsOf(target.getPublishedAt());
+        if (target.isExcluded()) {
+            result.setUnavailableReason("该样本已排除统计");
+        } else if (subtype == null || !subtype.isSpecific()) {
+            result.setUnavailableReason("此类关联包含不同性质的事项，缺少可比子类，暂不汇总收益");
+        } else if (target.getPublishedAt() == null || target.getCalculation() == null) {
+            result.setUnavailableReason("缺少公开时间或行情基准，暂不能匹配");
+        } else {
             long cursor = 0;
             while (true) {
                 List<ReactionSample> page = repository.comparableCandidates(subtype, cursor);
@@ -155,7 +175,6 @@ public class ReactionWorkspaceService {
             }
         }
         var eligible = distinct.values();
-        ReactionHistoryComparison result = new ReactionHistoryComparison();
         result.setSessions(sessions);
         if (!target.isExcluded() && target.getHistoricalCase() != null && target.getHistoricalCase().topicKey() != null) {
             result.setRelatedStages(repository.relatedStages(target.getHistoricalCase(), target.getId()));
@@ -170,9 +189,15 @@ public class ReactionWorkspaceService {
                 && !sameRepurchasePlan(target, candidate)
                 && !caseIdentity(target).equals(caseIdentity(candidate))
                 && candidate.getPublishedAt() != null && candidate.getPublishedAt().isBefore(target.getPublishedAt())
+                && knownAt(candidate, target.getPublishedAt())
                 && subtype(candidate) == subtype(target)
                 && (candidate.getCalculation() == null || target.getCalculation().getBenchmarkCode().equals(candidate.getCalculation().getBenchmarkCode())
                 && target.getCalculation().getMethodVersion().equals(candidate.getCalculation().getMethodVersion()));
+    }
+
+    private boolean knownAt(ReactionSample sample, java.time.LocalDateTime cutoff) {
+        var known = sample.getFirstCapturedAt() == null ? sample.getRegisteredAt() : sample.getFirstCapturedAt();
+        return known != null && !known.isAfter(cutoff);
     }
 
     private boolean sameRepurchasePlan(ReactionSample target, ReactionSample candidate) {
@@ -209,27 +234,37 @@ public class ReactionWorkspaceService {
         result.setUnknownComparabilityCount((int) eligible.stream().filter(value -> beforeBand(value) == null).count());
         result.setSampleCount(selected.size());
         HashSet<String> events = new HashSet<>();
+        HashSet<String> completeEvents = new HashSet<>();
         List<BigDecimal> returns = new ArrayList<>();
+        List<ReactionSample> complete = new ArrayList<>();
         for (ReactionSample value : selected) {
             events.add(caseIdentity(value));
-            ReactionWindow window = value.getCalculation() == null ? null : value.getCalculation().getWindows().stream().filter(item -> item.getSessions() == sessions).findFirst().orElse(null);
-            if (window != null && window.getStatus() == ReactionWindowStatus.READY && window.getRelativeReturnPp() != null) {
-                result.setCompleteCount(result.getCompleteCount() + 1);
-                returns.add(window.getRelativeReturnPp());
-            } else if (window != null && window.getStatus() == ReactionWindowStatus.NOT_DUE) {
+            ReactionWindow window = value.getCalculation() == null ? null : value.getCalculation().getWindows().stream()
+                    .filter(item -> item.getSessions() == sessions).findFirst().orElse(null);
+            if (window == null || window.getEndDate() == null) {
+                result.setMissingCount(result.getMissingCount() + 1);
+            } else if (!window.getEndDate().atTime(15, 0).isBefore(target.getPublishedAt())
+                    || window.getStatus() == ReactionWindowStatus.NOT_DUE) {
                 result.setNotDueCount(result.getNotDueCount() + 1);
+            } else if (window.getStatus() == ReactionWindowStatus.READY && window.getRelativeReturnPp() != null) {
+                complete.add(value);
+                completeEvents.add(caseIdentity(value));
+                returns.add(window.getRelativeReturnPp());
             } else {
                 result.setMissingCount(result.getMissingCount() + 1);
             }
         }
         result.setEventCount(events.size());
+        result.setCompleteEventCount(completeEvents.size());
+        result.setCompleteCount(complete.size());
+        result.setPositiveCount((int) returns.stream().filter(value -> value.signum() > 0).count());
         returns.sort(Comparator.naturalOrder());
-        if (!returns.isEmpty()) {
+        if (completeEvents.size() >= 3) {
             result.setMedian(quantile(returns, 0.5));
             result.setLowerQuartile(quantile(returns, 0.25));
             result.setUpperQuartile(quantile(returns, 0.75));
         }
-        for (ReactionSample value : selected.stream().filter(value -> value.getCalculation() != null).sorted(Comparator.comparing(ReactionSample::getPublishedAt).reversed()
+        for (ReactionSample value : complete.stream().sorted(Comparator.comparing(ReactionSample::getPublishedAt).reversed()
                 .thenComparing(ReactionSample::getId)).limit(4).toList()) {
             ReactionComparableCase item = new ReactionComparableCase();
             item.setSampleId(value.getId());
@@ -239,10 +274,26 @@ public class ReactionWorkspaceService {
             item.setInstrumentName(value.getInstrumentName());
             item.setPublishedAt(value.getPublishedAt());
             item.setMatchReason(criteria);
-            item.setCalculation(value.getCalculation());
+            item.setCalculation(pathUntil(value.getCalculation(), sessions, target.getPublishedAt()));
             result.getCases().add(item);
         }
         return result;
+    }
+
+    // 仅返回选定窗口内的路径，避免短窗口图表夹带后续价格、五日画像或结论。
+    private ReactionCalculation pathUntil(ReactionCalculation source, int sessions, java.time.LocalDateTime cutoff) {
+        var path = new ReactionCalculation();
+        path.setAdjustment(source.getAdjustment());
+        path.setMethodVersion(source.getMethodVersion());
+        path.setBenchmarkCode(source.getBenchmarkCode());
+        path.setBenchmarkName(source.getBenchmarkName());
+        path.setBaselineDate(source.getBaselineDate());
+        path.setFirstSession(source.getFirstSession());
+        path.setPoints(source.getPoints().stream().filter(point -> point.getSession() <= sessions
+                && point.getTradeDate() != null && point.getTradeDate().atTime(15, 0).isBefore(cutoff)).toList());
+        path.setWindows(source.getWindows().stream().filter(window -> window.getSessions() <= sessions
+                && window.getEndDate() != null && window.getEndDate().atTime(15, 0).isBefore(cutoff)).toList());
+        return path;
     }
 
     private BigDecimal quantile(List<BigDecimal> values, double fraction) {

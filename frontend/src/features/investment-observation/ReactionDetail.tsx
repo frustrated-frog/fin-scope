@@ -1,12 +1,12 @@
+import { ReactionOverlaps } from './ReactionOverlaps';
 import type { ReactionSample } from './reactionTypes';
 import { dateTime, eventLabels, pathLabels, signed, sourceHref, statusLabels } from './reactionTypes';
 import { ReactionEventContext } from './ReactionEventContext';
 import { ReactionChart } from './ReactionChart';
 
-export function ReactionDetail({ sample, samples, busy, onRefresh, onArchive, onCompare, onResearch, onFollow, onOpen, hideContext }: {
+export function ReactionDetail({ sample, busy, onRefresh, onArchive, onCompare, onResearch, onFollow, onOpen, hideContext }: {
   hideContext?: boolean;
   sample: ReactionSample;
-  samples: ReactionSample[];
   busy: boolean;
   onRefresh: () => void;
   onArchive: () => void;
@@ -18,17 +18,13 @@ export function ReactionDetail({ sample, samples, busy, onRefresh, onArchive, on
   const calculation = sample.calculation;
   const profile = calculation?.profile;
   const href = sourceHref(sample.sourceUrl);
-  const overlaps = calculation ? samples.filter(other => other.id !== sample.id && (other.sourceIdentity || other.majorEventId) !== (sample.sourceIdentity || sample.majorEventId)
-    && other.instrumentCode === sample.instrumentCode && other.publishedAt
-    && other.publishedAt.slice(0, 10) >= calculation.baselineDate
-    && other.publishedAt.slice(0, 10) <= (calculation.windows[calculation.windows.length - 1]?.endDate || '')) : [];
   return <div className="reaction-detail">
     <div className="reaction-detail-head">
       <div><span>{sample.eventType && eventLabels[sample.eventType]} · {sample.instrumentCode}</span><h4>{sample.title}</h4></div>
       <div className="reaction-actions">
         <button disabled={busy} aria-pressed={Boolean(sample.followed)} onClick={onFollow}>{sample.followed ? '取消关注' : '关注事件'}</button>
         {sample.state === 'OBSERVING' && <button disabled={busy} onClick={onRefresh}>更新此样本</button>}
-        {calculation && <button onClick={onCompare}>加入同类对照</button>}
+        {calculation && <button onClick={onCompare}>查看历史对照</button>}
         <button disabled={busy} onClick={onArchive}>{sample.state === 'ARCHIVED' ? '恢复观察' : '归档样本'}</button>
       </div>
     </div>
@@ -43,6 +39,7 @@ export function ReactionDetail({ sample, samples, busy, onRefresh, onArchive, on
     {!href && <p className="reaction-note">原始来源链接不可用，已保留登记时的文字快照。</p>}
     {sample.refreshError && <p className="reaction-warning" role="status">{sample.refreshError} 最近尝试：{dateTime(sample.lastAttemptAt)}</p>}
     {!calculation ? <p className="reaction-empty">事件已登记，尚无成功计算的行情结果。系统会自动补齐事件前行情并持续更新后续窗口。</p> : <>
+      <ReactionOverlaps key={sample.id} sample={sample} onOpen={onOpen} />
       {profile && <section className="reaction-profile" aria-label="三阶段反应画像">
         <header className="reaction-profile-header">
           <div><span className="reaction-profile-eyebrow">EVENT RESPONSE · 交易日观察</span>
@@ -118,10 +115,6 @@ export function ReactionDetail({ sample, samples, busy, onRefresh, onArchive, on
           {calculation.points.map(point => <tr key={point.session}><td>{point.tradeDate}</td><td>{point.session > 0 ? '+' : ''}{point.session}</td><td>{point.close ?? '—'}</td><td>{point.adjustedClose ?? '—'}</td><td>{point.volume?.toLocaleString() ?? '—'}</td><td>{point.amount?.toLocaleString() ?? '—'}</td><td>{signed(point.stockReturnPct)}</td><td>{signed(point.benchmarkReturnPct)}</td><td>{signed(point.relativeReturnPp)}</td><td>{statusLabels[point.status]}</td></tr>)}
         </tbody></table></div>
       </details>
-      <aside className="reaction-overlaps"><h5>期间其他已登记事件</h5>
-        {overlaps.length ? <ul>{overlaps.map(other => <li key={other.id}>{dateTime(other.publishedAt)} · {other.title}</li>)}</ul>
-          : <p>当前已加载样本中没有同股票的其他重叠事件。这不代表期间没有其他重要信息。</p>}
-      </aside>
     </>}
     {!hideContext && <ReactionEventContext sample={sample} onOpen={onOpen} />}
   </div>;

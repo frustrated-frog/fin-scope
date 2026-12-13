@@ -307,6 +307,27 @@ public class ReactionSampleRepository {
                 mapper, state.name(), afterId, bounded);
     }
 
+    public List<ReactionRelatedStage> overlaps(ReactionSample target, LocalDate start, LocalDate end) {
+        String key = target.getHistoricalCase() == null ? null : target.getHistoricalCase().key();
+        return jdbcTemplate.query("""
+                WITH grouped AS (
+                    SELECT id,case_subtype,json_extract(snapshot_json,'$.title') AS title,
+                        json_extract(snapshot_json,'$.publishedAt') AS published_at,
+                        ROW_NUMBER() OVER (PARTITION BY COALESCE(case_key,source_identity)
+                            ORDER BY json_extract(snapshot_json,'$.publishedAt'),id) AS rank
+                    FROM investment_reaction_sample
+                    WHERE instrument_code=? AND source_identity<>? AND excluded=0 AND state<>'DRAFT'
+                        AND (? IS NULL OR case_key IS NULL OR case_key<>?)
+                        AND json_extract(snapshot_json,'$.publishedAt')>=?
+                        AND json_extract(snapshot_json,'$.publishedAt')<?
+                )
+                SELECT * FROM grouped WHERE rank=1 ORDER BY published_at,id LIMIT 100
+                """, (rs, n) -> new ReactionRelatedStage(rs.getLong("id"), rs.getString("title"),
+                rs.getString("case_subtype") == null ? ReactionEventSubtype.UNCLASSIFIED
+                        : ReactionEventSubtype.valueOf(rs.getString("case_subtype")), TimeUtil.localDateTime(rs, "published_at")),
+                target.getInstrumentCode(), target.getSourceIdentity(), key, key, start.toString(), end.plusDays(1).toString());
+    }
+
     public List<ReactionSample> comparableCandidates(ReactionEventSubtype subtype, long afterId) {
         return jdbcTemplate.query("SELECT * FROM investment_reaction_sample WHERE case_subtype=? "
                         + "AND id>? AND state<>'DRAFT' AND excluded=0 ORDER BY id LIMIT 100",

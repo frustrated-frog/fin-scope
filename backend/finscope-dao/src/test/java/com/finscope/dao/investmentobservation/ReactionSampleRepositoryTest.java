@@ -368,6 +368,21 @@ class ReactionSampleRepositoryTest {
         assertEquals("600519.SH", queries.query(events).getItems().get(0).getInstrumentCode());
     }
 
+    @Test
+    void overlapsUseTheWholeWindowAndIgnoreOtherStocksDuplicatesAndExcludedCases() {
+        var target = historicalReport("own", "行云科技公告", now);
+        historicalReport("first", "行云科技收到问询", now.minusDays(1));
+        historicalReport("last", "行云科技发布回购进展", now.plusDays(5));
+        historicalReport("outside", "行云科技公布股东大会结果", now.plusDays(6));
+        historicalReport("excluded", "已排除", now);
+        historicalReport("other", "其他股票", now);
+        jdbc.update("UPDATE investment_reaction_sample SET excluded=1 WHERE source_identity='EVENT:excluded'");
+        jdbc.update("UPDATE investment_reaction_sample SET instrument_code='000001.SZ' WHERE source_identity='EVENT:other'");
+        var rows = repository.overlaps(target, now.toLocalDate().minusDays(1), now.toLocalDate().plusDays(5));
+        assertEquals(java.util.List.of("行云科技收到问询", "行云科技发布回购进展"),
+                rows.stream().map(item -> item.title()).toList());
+    }
+
     private ReactionSample historicalReport(String key, String title, LocalDateTime publishedAt) {
         var report = sample();
         report.setSourceIdentity("EVENT:" + key);

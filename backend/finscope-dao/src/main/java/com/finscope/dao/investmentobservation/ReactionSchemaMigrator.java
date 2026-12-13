@@ -49,6 +49,7 @@ public class ReactionSchemaMigrator implements InitializingBean {
         migrateWorkspace();
         migrateHistoricalCases();
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_reaction_stock_sample ON investment_reaction_sample(instrument_code,id)");
             jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS investment_news_checked(report_id TEXT PRIMARY KEY,signature TEXT NOT NULL)");
             if (jdbcTemplate.queryForList("PRAGMA table_info(investment_news_checked)").stream()
                     .noneMatch(row -> "context".equals(row.get("name")))) {

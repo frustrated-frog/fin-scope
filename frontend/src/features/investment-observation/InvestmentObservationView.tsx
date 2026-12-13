@@ -96,7 +96,7 @@ export function InvestmentObservationView({
           <div>
             <span className="reaction-browser-kicker">EVENT STUDY // 投资观察室</span>
             <h3>投资观察</h3>
-            <p>按股票追踪业绩、重大合同与回购事件的五日市场反应路径。</p>
+            <p>跟踪公司动态、政策、业绩、合同与回购后的市场反应。</p>
           </div>
         </div>
         <div className="reaction-browser-tools">
@@ -263,7 +263,7 @@ export function InvestmentObservationView({
                     <option value="">全部事件子类</option>
                     {Object.entries(eventLabels).map(([typeKey, label]) => (
                       <optgroup key={typeKey} label={label}>
-                        {Object.entries(subtypeLabels).filter(([key]) => key.startsWith(typeKey)).map(([key, name]) => (
+                        {Object.entries(subtypeLabels).filter(([key]) => key.startsWith(typeKey === 'COMPANY_EVENT' ? 'DIRECT_COMPANY' : typeKey)).map(([key, name]) => (
                           <option key={key} value={key}>{name}</option>
                         ))}
                       </optgroup>
@@ -367,7 +367,7 @@ export function InvestmentObservationView({
                 <h4>{view === 'TRACKING' ? '当前没有符合条件的跟踪事件' : '没有符合条件的事件'}</h4>
                 <p>
                   {view === 'TRACKING'
-                    ? '核对通过的业绩与合同事件会自动进入这里。'
+                    ? '核对通过的新事件会自动进入这里。'
                     : '调整搜索和筛选条件，可检索完整事件库。'}
                 </p>
               </div>
