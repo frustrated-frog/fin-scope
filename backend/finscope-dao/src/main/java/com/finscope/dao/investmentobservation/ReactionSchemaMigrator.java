@@ -48,6 +48,7 @@ public class ReactionSchemaMigrator implements InitializingBean {
         migrateReactionChanges();
         migrateWorkspace();
         migrateHistoricalCases();
+        migrateReadingIndex();
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_reaction_stock_sample ON investment_reaction_sample(instrument_code,id)");
             jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS investment_news_checked(report_id TEXT PRIMARY KEY,signature TEXT NOT NULL)");
@@ -173,6 +174,58 @@ public class ReactionSchemaMigrator implements InitializingBean {
             jdbcTemplate.execute("CREATE INDEX idx_reaction_case_subtype ON investment_reaction_sample(case_subtype,id)");
             jdbcTemplate.execute("CREATE INDEX idx_reaction_case_topic ON investment_reaction_sample(case_topic) WHERE case_topic IS NOT NULL");
             jdbcTemplate.update("INSERT INTO schema_migration VALUES(415,?,?)", "derived historical event cases", LocalDateTime.now().toString());
+        });
+    }
+
+    /** 原始快照是唯一事实源。查询索引随同一事务维护，无需在每次翻页时解析整份公告和行情。 */
+    private void migrateReadingIndex() {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            if (jdbcTemplate.queryForObject("SELECT COUNT(*) FROM schema_migration WHERE version=416", Integer.class) > 0) {
+                return;
+            }
+            jdbcTemplate.execute("""
+                    CREATE VIEW reaction_projection AS
+                    SELECT id,source_identity,instrument_code,state,registered_at,followed,excluded,case_key,
+                        COALESCE(case_subtype,json_extract(snapshot_json,'$.eventSubtype')) AS case_subtype,
+                        json_extract(snapshot_json,'$.eventType') AS event_type,
+                        json_extract(snapshot_json,'$.automatic') AS automatic,
+                        json_extract(snapshot_json,'$.resolutionStatus') AS resolution_status,
+                        json_extract(snapshot_json,'$.instrumentName') AS stock_name,
+                        json_extract(snapshot_json,'$.title') AS title,
+                        json_extract(snapshot_json,'$.publishedAt') AS published_at,
+                        substr(json_extract(snapshot_json,'$.relationNote'),1,120) AS relation_note,
+                        refresh_error IS NOT NULL AS failed,
+                        completed OR COALESCE(json_extract(calculation_json,'$.profile.windowEnded'),0) AS ended,
+                        json_extract(calculation_json,'$.profile.observedSessions') AS sessions,
+                        json_extract(calculation_json,'$.profile.currentRelativePp') AS relative_pp,
+                        json_extract(calculation_json,'$.profile.maxDrawdownPct') AS drawdown_pct,
+                        json_extract(calculation_json,'$.firstSession') AS first_session,
+                        json_extract(calculation_json,'$.baselineDate') AS baseline,
+                        json_extract(calculation_json,'$.windows[2].endDate') AS fifth_session,
+                        CASE WHEN json_extract(calculation_json,'$.windows[0].status')='READY'
+                            THEN json_extract(calculation_json,'$.windows[0].relativeReturnPp') END AS pp1,
+                        CASE WHEN json_extract(calculation_json,'$.windows[1].status')='READY'
+                            THEN json_extract(calculation_json,'$.windows[1].relativeReturnPp') END AS pp3,
+                        CASE WHEN json_extract(calculation_json,'$.windows[2].status')='READY'
+                            THEN json_extract(calculation_json,'$.windows[2].relativeReturnPp') END AS pp5
+                    FROM investment_reaction_sample
+                    """);
+            jdbcTemplate.execute("CREATE TABLE reaction_read AS SELECT * FROM reaction_projection");
+            jdbcTemplate.execute("CREATE UNIQUE INDEX reaction_read_id ON reaction_read(id)");
+            jdbcTemplate.execute("CREATE INDEX reaction_read_stock ON reaction_read(instrument_code,published_at,id)");
+            jdbcTemplate.execute("CREATE INDEX reaction_read_event ON reaction_read(source_identity,id)");
+            jdbcTemplate.execute("CREATE INDEX reaction_read_time ON reaction_read(published_at DESC,id DESC)");
+            jdbcTemplate.execute("CREATE INDEX reaction_changed_event ON investment_reaction_change(event_key,detected_at)");
+            jdbcTemplate.execute("CREATE TABLE reaction_revision (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL)");
+            jdbcTemplate.update("INSERT INTO reaction_revision VALUES(1,1)");
+            for (String operation : java.util.List.of("INSERT", "UPDATE", "DELETE")) {
+                String remove = operation.equals("INSERT") ? "" : "DELETE FROM reaction_read WHERE id=old.id;";
+                String insert = operation.equals("DELETE") ? "" : "INSERT INTO reaction_read SELECT * FROM reaction_projection WHERE id=new.id;";
+                jdbcTemplate.execute("CREATE TRIGGER reaction_read_" + operation + " AFTER " + operation
+                        + " ON investment_reaction_sample BEGIN " + remove + insert
+                        + " UPDATE reaction_revision SET revision=revision+1 WHERE id=1; END");
+            }
+            jdbcTemplate.update("INSERT INTO schema_migration VALUES(416,?,?)", "indexed event observations", LocalDateTime.now().toString());
         });
     }
 

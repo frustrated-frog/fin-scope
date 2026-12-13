@@ -383,6 +383,28 @@ class ReactionSampleRepositoryTest {
                 rows.stream().map(item -> item.title()).toList());
     }
 
+    @Test
+    void compactIndexTracksWritesAndRollbacksWithTheSourceRecord() {
+        var queries = new ReactionEventQueryRepository();
+        ReflectionTestUtils.setField(queries, "jdbcTemplate", jdbc);
+        long initial = queries.currentRevision();
+        historicalReport("stock", "本次公告", now);
+        long afterInsert = queries.currentRevision();
+        assertTrue(afterInsert > initial);
+        assertEquals(1, queries.queryStocks(new ReactionStockQuery()).getTotal());
+        var tx = new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+        tx.executeWithoutResult(status -> {
+            jdbc.update("UPDATE investment_reaction_sample SET excluded=1");
+            assertEquals(0, queries.queryStocks(new ReactionStockQuery()).getTotal());
+            assertTrue(queries.currentRevision() > afterInsert);
+            status.setRollbackOnly();
+        });
+        assertEquals(afterInsert, queries.currentRevision());
+        assertEquals(1, queries.queryStocks(new ReactionStockQuery()).getTotal());
+        jdbc.update("DELETE FROM investment_reaction_sample");
+        assertEquals(0, queries.queryStocks(new ReactionStockQuery()).getTotal());
+    }
+
     private ReactionSample historicalReport(String key, String title, LocalDateTime publishedAt) {
         var report = sample();
         report.setSourceIdentity("EVENT:" + key);

@@ -35,6 +35,10 @@ public class ReactionWorkspaceService {
     @Resource
     private InstrumentRepository instruments;
 
+    public long revision() {
+        return eventQueries.currentRevision();
+    }
+
     public ReactionEventPage query(ReactionEventQuery query) {
         if (query.getView() == null) {
             throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID);

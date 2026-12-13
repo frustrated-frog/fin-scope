@@ -43,6 +43,11 @@ public class InvestmentReactionController {
     @Resource
     private ReactionWorkspaceService workspace;
 
+    @GetMapping("/revision")
+    public ApiResponse<Long> revision() {
+        return ApiResponses.success(workspace.revision());
+    }
+
     @GetMapping("/events")
     public ApiResponse<com.finscope.web.response.ReactionEventPageResponse> events(
             @ModelAttribute com.finscope.web.request.ReactionEventQueryRequest query) {

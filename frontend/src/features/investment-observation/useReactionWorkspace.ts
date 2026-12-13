@@ -92,7 +92,8 @@ export function useReactionWorkspace(addToast: (message: string, type?: 'success
     let active = true;
     setLoading(true);
     setError('');
-    void loadList(path, isStockDirectory)
+    const controller = new AbortController();
+    void loadList(path, isStockDirectory, controller.signal)
       .then((result) => {
         if (active) {
           setLoaded({ path, data: result });
@@ -112,6 +113,7 @@ export function useReactionWorkspace(addToast: (message: string, type?: 'success
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [path, reload]);
 
@@ -119,22 +121,18 @@ export function useReactionWorkspace(addToast: (message: string, type?: 'success
     let active = true;
     let polling = false;
     async function poll() {
-      if (polling) {
+      if (polling || document.visibilityState === 'hidden') {
         return;
       }
       polling = true;
-      const check = new URLSearchParams(params);
-      check.delete('anchor');
-      check.set('page', '1');
       try {
-        const [status, latest] = await Promise.all([
+        const [status, revision] = await Promise.all([
           api<DiscoveryStatus>('/api/investment-reactions/discovery'),
-          loadList(`${listPath}?${check}`, isStockDirectory),
+          api<number>('/api/investment-reactions/revision'),
         ]);
         if (active) {
           setDiscovery(status);
-          if ((anchor != null && latest.anchor > anchor)
-              || (revisionRef.current != null && latest.revision !== revisionRef.current)) {
+          if (revisionRef.current != null && Number.isSafeInteger(revision) && revision !== revisionRef.current) {
             setPending(true);
           }
         }
@@ -369,8 +367,8 @@ export function useReactionWorkspace(addToast: (message: string, type?: 'success
   };
 }
 
-async function loadList(path: string, isStockDirectory: boolean) {
-  const page = await api<ReactionEventPage | ReactionStockPage>(path);
+async function loadList(path: string, isStockDirectory: boolean, signal: AbortSignal) {
+  const page = await api<ReactionEventPage | ReactionStockPage>(path, { signal });
   if (!page || !Array.isArray(page.items) || typeof page.total !== 'number'
       || isStockDirectory === ('counts' in page)) {
     throw new Error('投资观察未返回有效列表，请确认后端已更新后重试');

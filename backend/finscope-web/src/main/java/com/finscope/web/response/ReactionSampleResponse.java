@@ -80,7 +80,8 @@ public class ReactionSampleResponse {
         result.setRevision(sample.getRevision());
         result.setCalculation(sample.getCalculation());
         result.setLastAttemptAt(sample.getLastAttemptAt());
-        result.setRefreshError(sample.getRefreshError());
+        result.setRefreshError(sample.getCalculation() == null && sample.getRefreshError() != null
+                ? sample.getRefreshError().replace("已保留上次成功结果", "暂无成功结果") : sample.getRefreshError());
         return result;
     }
 }

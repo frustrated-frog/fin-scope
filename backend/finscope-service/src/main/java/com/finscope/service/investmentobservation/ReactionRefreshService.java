@@ -60,7 +60,8 @@ public class ReactionRefreshService {
                 requireUpdated(repository.saveCalculation(id, sample.getRevision(), result, now));
             } catch (ProviderContractException | IllegalArgumentException ex) {
                 log.warn("reaction refresh failed sampleId={} exceptionType={}", id, ex.getClass().getSimpleName(), ex);
-                String message = "行情或交易日历未满足计算口径，请检查行情服务后重试；已保留上次成功结果。";
+                String message = sample.getCalculation() == null ? "行情或交易日历未满足计算口径，暂无成功结果。"
+                        : "行情或交易日历未满足计算口径，保留上次成功结果。";
                 requireUpdated(repository.saveFailure(id, sample.getRevision(), message, now));
             }
             return registration.require(id);

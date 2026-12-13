@@ -69,7 +69,7 @@ class ReactionRefreshServiceTest {
     void failedOrRegressedMarketDataDoesNotOverwriteSuccessfulCalculation() {
         when(bars.fetch("600519.SH", 1000)).thenThrow(new ProviderContractException("UNAVAILABLE", "failed", true));
         service.refresh(1);
-        verify(repository).saveFailure(eq(1L), eq(0), contains("保留"), any());
+        verify(repository).saveFailure(eq(1L), eq(0), contains("暂无成功结果"), any());
         verify(repository, never()).saveCalculation(anyLong(), anyInt(), any(), any());
         reset(repository);
         reset(bars);
@@ -80,7 +80,7 @@ class ReactionRefreshServiceTest {
         when(bars.fetch("600519.SH", 1000)).thenReturn(new QuantDailyBarBatch(List.of(), "P", "P", "FRESH_PRIMARY",
                 LocalDate.parse("2026-09-24"), List.of()));
         service.refresh(1);
-        verify(repository).saveFailure(eq(1L), eq(0), anyString(), any());
+        verify(repository).saveFailure(eq(1L), eq(0), contains("保留"), any());
         verify(repository, never()).saveCalculation(anyLong(), anyInt(), any(), any());
     }
 

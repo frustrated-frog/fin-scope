@@ -174,6 +174,9 @@ test('polling offers updates without replacing rows and refreshes an old selecte
         revision: latest ? 11 : 10,
       };
     }
+    if (path.endsWith('/revision')) {
+      return latest ? 11 : 10;
+    }
     if (path.endsWith('/1')) {
       return { ...sample, summary: latest ? '最新详情材料' : sample.summary };
     }
@@ -184,6 +187,7 @@ test('polling offers updates without replacing rows and refreshes an old selecte
   await act(async () => {
     await vi.advanceTimersByTimeAsync(15000);
   });
+  expect(fetch.mock.calls.filter(([path]) => String(path).includes('/events?'))).toHaveLength(1);
   expect(screen.getByText('最新详情材料')).toBeInTheDocument();
   expect(screen.queryByText('新合同')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /有新事件或反应变化/ })).toBeInTheDocument();

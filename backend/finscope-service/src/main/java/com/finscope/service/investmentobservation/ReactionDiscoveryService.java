@@ -85,7 +85,7 @@ public class ReactionDiscoveryService {
             available = available && ProviderCallDeadline.remainingMillis() > 0
                     && resolutions.values().stream().noneMatch(value -> value.getStatus() == ReactionResolutionStatus.LOOKUP_UNAVAILABLE);
         }
-        result.setLastCompletedAt(now);
+        result.setLastCompletedAt(LocalDateTime.now(clock));
         result.setMessage(available ? "已核对近期公司公告、业绩、合同与回购事件"
                 : "部分来源或公司身份暂未核对，后续会重读近期资讯");
         return result;
