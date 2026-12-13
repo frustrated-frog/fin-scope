@@ -35,6 +35,19 @@ public class ReactionWorkspaceService {
     @Resource
     private InstrumentRepository instruments;
 
+    @Resource
+    private com.finscope.dao.investmentobservation.ReactionBoardRepository board;
+
+    public ReactionBoard board(ReactionBoardQuery query) {
+        validatePage(query.search(), query.page(), query.size(), 0);
+        if (query.view() == null || query.date() == null || query.date().getYear() < 1990
+                || query.date().isAfter(LocalDate.now(ZoneId.of("Asia/Shanghai")))
+                || !List.of(1, 3, 5).contains(query.sessions())) {
+            throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID);
+        }
+        return board.read(query);
+    }
+
     public long revision() {
         return eventQueries.currentRevision();
     }

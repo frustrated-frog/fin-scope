@@ -2,6 +2,11 @@ package com.finscope.web.controller;
 
 import org.springframework.format.annotation.DateTimeFormat;
 import java.time.LocalDate;
+import com.finscope.common.enums.investmentobservation.ReactionBoardView;
+import com.finscope.common.enums.investmentobservation.ReactionEventSubtype;
+import com.finscope.common.enums.investmentobservation.ReactionEventType;
+import com.finscope.domain.investmentobservation.ReactionBoard;
+import com.finscope.domain.investmentobservation.ReactionBoardQuery;
 import com.finscope.web.request.FollowReactionRequest;
 import com.finscope.service.investmentobservation.ReactionWorkspaceService;
 import com.finscope.domain.investmentobservation.ReactionSource;
@@ -42,6 +47,18 @@ public class InvestmentReactionController {
 
     @Resource
     private ReactionWorkspaceService workspace;
+
+    @GetMapping("/board")
+    public ApiResponse<ReactionBoard> board(@RequestParam(defaultValue = "DAY") ReactionBoardView view,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(required = false) ReactionEventType type, @RequestParam(required = false) ReactionEventSubtype subtype,
+            @RequestParam(defaultValue = "") String search, @RequestParam(defaultValue = "false") boolean primaryOnly,
+            @RequestParam(defaultValue = "5") int sessions, @RequestParam(defaultValue = "false") boolean ascending,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
+        LocalDate day = date == null ? LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")) : date;
+        return ApiResponses.success(workspace.board(new ReactionBoardQuery(view, day, type, subtype, search,
+                primaryOnly, sessions, ascending, page, size)));
+    }
 
     @GetMapping("/revision")
     public ApiResponse<Long> revision() {

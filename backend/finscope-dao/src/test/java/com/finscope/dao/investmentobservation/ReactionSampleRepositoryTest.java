@@ -405,6 +405,29 @@ class ReactionSampleRepositoryTest {
         assertEquals(0, queries.queryStocks(new ReactionStockQuery()).getTotal());
     }
 
+    @Test
+    void boardUsesDisclosureDateAndShowsOnlyClosedReturns() {
+        var board = new ReactionBoardRepository();
+        var queries = new ReactionEventQueryRepository();
+        ReflectionTestUtils.setField(queries, "jdbcTemplate", jdbc);
+        ReflectionTestUtils.setField(board, "jdbcTemplate", jdbc);
+        ReflectionTestUtils.setField(board, "eventQueries", queries);
+        historicalReport("current", "行云科技:重大订单", now);
+        historicalReport("previous", "旧公告", now.minusDays(1));
+        var result = board.read(new com.finscope.domain.investmentobservation.ReactionBoardQuery(
+                com.finscope.common.enums.investmentobservation.ReactionBoardView.DAY, now.toLocalDate(),
+                null, null, "", true, 5, false, 1, 10));
+        assertEquals(1, result.total());
+        assertEquals(1, result.totals().dayEvents());
+        assertEquals(2, result.days().size());
+        assertNull(result.rows().get(0).pp5());
+        assertTrue(result.movers().isEmpty());
+        var history = board.read(new com.finscope.domain.investmentobservation.ReactionBoardQuery(
+                com.finscope.common.enums.investmentobservation.ReactionBoardView.HISTORY, now.toLocalDate(),
+                null, null, "", false, 5, false, 1, 10));
+        assertTrue(history.distributions().isEmpty());
+    }
+
     private ReactionSample historicalReport(String key, String title, LocalDateTime publishedAt) {
         var report = sample();
         report.setSourceIdentity("EVENT:" + key);
