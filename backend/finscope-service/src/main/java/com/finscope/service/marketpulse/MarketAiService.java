@@ -38,7 +38,13 @@ public class MarketAiService {
         if (base.getStatus() != MarketAiStatus.NOT_GENERATED) {
             return reviewed(base, input);
         }
-        return reviewed(repository.find(key(input)).orElse(base), input);
+        String key = key(input);
+        var current = repository.find(key).orElse(base);
+        // 读取只在内存复核完整的失败回复。保留原始失败记录，不自动请求或改写历史。
+        if (current.getStatus() == MarketAiStatus.FAILED) {
+            replay(key, input, current, false);
+        }
+        return reviewed(current, input);
     }
 
     public MarketAiView request(LocalDate date, boolean retry) {
@@ -51,7 +57,7 @@ public class MarketAiService {
         repository.recover(now().minusMinutes(5));
         var existing = repository.find(key);
         if (retry) {
-            var replayed = replay(key, input, existing.orElse(null));
+            var replayed = replay(key, input, existing.orElse(null), true);
             if (replayed.isPresent()) {
                 return replayed.get();
             }
@@ -86,10 +92,10 @@ public class MarketAiService {
         }
         String key = key(input);
         var current = repository.find(key);
-        return replay(key, input, current.orElse(null)).orElseGet(() -> current.orElse(base));
+        return replay(key, input, current.orElse(null), true).orElseGet(() -> current.orElse(base));
     }
 
-    private java.util.Optional<MarketAiView> replay(String key, MarketAiInput input, MarketAiView current) {
+    private java.util.Optional<MarketAiView> replay(String key, MarketAiInput input, MarketAiView current, boolean persist) {
         if (current == null || current.getStatus() != MarketAiStatus.FAILED && current.getStatus() != MarketAiStatus.UNKNOWN) {
             return java.util.Optional.empty();
         }
@@ -107,7 +113,10 @@ public class MarketAiService {
         try {
             report = agent.parse(artifact.getResponseText(), artifact.getInput());
         } catch (MarketAiValidationException invalid) {
-            log.info("市场AI本地重放未通过 date={} owner={} code={} path={}", input.getBusinessDate(), artifact.getOwner(), invalid.getCode(), invalid.getPath());
+            if (invalid.getCode() == MarketAiFailureCode.UNSUPPORTED_NUMBER) {
+                current.setMessage("日期、数值或单位与引用的事实不符，已保留规则速读。");
+            }
+            log.debug("市场AI本地重放未通过 date={} owner={} code={} path={}", input.getBusinessDate(), artifact.getOwner(), invalid.getCode(), invalid.getPath());
             return java.util.Optional.empty();
         }
         current.setReport(report);
@@ -117,6 +126,10 @@ public class MarketAiService {
         current.setStatus(MarketAiStatus.READY);
         // 原始回复时间沿用到重放结果，供跨日情景校验判断是否已在当时生成。
         current.setGeneratedAt(artifact.getRespondedAt());
+        if (!persist) {
+            current.setMessage("已用原始快照复核留存回复");
+            return java.util.Optional.of(current);
+        }
         current.setMessage(null);
         repository.finish(key, artifact.getOwner(), current, now());
         log.info("市场AI本地重放完成 date={} owner={} providerCalls=0", input.getBusinessDate(), artifact.getOwner());

@@ -45,7 +45,7 @@ class DailyMarketReviewServiceTest {
 
         assertTrue(review.getHeadline().contains("缩量修复"));
         assertTrue(review.getIndexOverview().contains("创业板指"));
-        assertTrue(review.getBreadthConclusion().contains("62%"));
+        assertTrue(review.getBreadthConclusion().contains("62.00%"));
         assertTrue(review.getLeadingSectors().stream().anyMatch(value -> value.contains("创新药")));
         assertTrue(review.getWeakeningSectors().stream().anyMatch(value -> value.contains("半导体")));
         assertTrue(review.getConfirmedEvents().stream().anyMatch(value -> value.contains("mRNA")));
@@ -81,9 +81,22 @@ class DailyMarketReviewServiceTest {
         setIndexReturns(narrowRecovery, 0.0D, 1.4D, 0.6D);
 
         assertTrue(service.generate(broadAdvance).getHeadline().contains("宽度共振"));
-        assertTrue(service.generate(sellOff).getHeadline().contains("风险偏好快速收缩"));
+        assertTrue(service.generate(sellOff).getHeadline().contains("指数均值下行"));
         assertTrue(service.generate(broadRepair).getHeadline().contains("个股广泛修复"));
         assertTrue(service.generate(narrowRecovery).getHeadline().contains("结构性分化"));
+    }
+
+    @Test
+    void separatesIndexDeclinesFromIndividualParticipationAndUsesActualRotationSpeed() {
+        var value = workspace(0.524D, -0.006D, 0.92D);
+        value.getRegime().setMarketStage(MarketStage.RANGE_ROTATION);
+        value.getRegime().setRotationState(com.finscope.common.enums.marketpulse.MarketRotationState.NORMAL);
+        setIndexReturns(value, -3D, -2D, -4D);
+        var review = service.generate(value);
+        assertEquals("3 个指数平均下跌 3.00%，上涨个股占 52.40%", review.getHeadline());
+        assertTrue(!review.getIndexOverview().contains("领涨"));
+        setIndexReturns(value, 0.2D, 0D, 0.4D);
+        assertTrue(service.generate(value).getHeadline().contains("常态"));
     }
 
     @Test

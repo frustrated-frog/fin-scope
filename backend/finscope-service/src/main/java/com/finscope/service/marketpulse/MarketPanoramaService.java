@@ -14,13 +14,22 @@ public class MarketPanoramaService {
     @Resource
     private MarketPulseRepository repository;
 
+    @Resource
+    private DailyMarketReviewService reviewService;
+
     public List<MarketPulseWorkspace> history(LocalDate businessDate, int limit) {
         if (businessDate == null || limit < 1 || limit > 60) {
             throw new IllegalArgumentException("全景日期必填，观察范围为1至60个交易日");
         }
-        return repository.findRecentWorkspaces(limit, businessDate).stream()
+        var frames = repository.findRecentWorkspaces(limit, businessDate).stream()
                 .filter(value -> value.getBusinessDate() != null && !value.getBusinessDate().isAfter(businessDate))
                 .sorted(Comparator.comparing(MarketPulseWorkspace::getBusinessDate))
                 .toList();
+        for (var frame : frames) {
+            if (frame.getDailyReview() != null) {
+                frame.getDailyReview().setHeadline(reviewService.headline(frame));
+            }
+        }
+        return frames;
     }
 }

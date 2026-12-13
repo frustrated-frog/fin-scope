@@ -274,6 +274,13 @@ public class MarketPulseService {
             }
             history.add(historyPoint(recentWorkspace));
         }
+        // 只修正返回给页面的规则解读，沿用冻结的行情、分类和生成时间。
+        var review = workspace.getDailyReview();
+        if (review != null) {
+            review.setHeadline(reviewService.headline(workspace));
+            review.setIndexOverview(reviewService.indexOverview(workspace.getBreadth()));
+            review.setBreadthConclusion(reviewService.breadthConclusion(workspace.getBreadth()));
+        }
         workspace.setRecentRegimes(recent);
         workspace.setHistoryPoints(history);
         return workspace;
@@ -350,7 +357,7 @@ public class MarketPulseService {
             value.setMedianChangePct(workspace.getBreadth().getMedianChangePct());
         }
         if (workspace.getDailyReview() != null) {
-            value.setHeadline(workspace.getDailyReview().getHeadline());
+            value.setHeadline(reviewService.headline(workspace));
         }
         SectorRotationItem leader = workspace.getSectors().stream()
                 .filter(item -> item.getStage() != SectorRotationStage.INSUFFICIENT_DATA)

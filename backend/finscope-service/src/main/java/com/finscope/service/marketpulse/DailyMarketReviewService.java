@@ -48,7 +48,7 @@ public class DailyMarketReviewService {
         return value;
     }
 
-    private String headline(MarketPulseWorkspace workspace) {
+    String headline(MarketPulseWorkspace workspace) {
         MarketRegimeSnapshot regime = workspace.getRegime();
         MarketBreadthSnapshot breadth = workspace.getBreadth();
         List<MarketIndexPerformance> indices = validIndices(breadth);
@@ -60,10 +60,14 @@ public class DailyMarketReviewService {
                 && averageIndexReturn >= 1D && advanceRatio >= 0.70D) {
             return "指数上行与市场宽度共振，风险偏好明显回升";
         }
-        if (averageIndexReturn != null && (averageIndexReturn <= -2D
-                || advanceRatio != null && advanceRatio <= 0.30D
-                && medianChange != null && medianChange <= -2D)) {
-            return "指数普遍回撤且多数个股承压，风险偏好快速收缩";
+        if (averageIndexReturn != null && averageIndexReturn < 0D && advanceRatio != null) {
+            if (advanceRatio > 0.50D) {
+                return String.format(Locale.ROOT, "%d 个指数平均下跌 %.2f%%，上涨个股占 %.2f%%",
+                        indices.size(), -averageIndexReturn, advanceRatio * 100D);
+            }
+            if (advanceRatio <= 0.30D && medianChange != null && medianChange <= -2D) {
+                return "指数均值下行，不足三分之一个股上涨，涨跌中位数低至 -2% 或以下";
+            }
         }
         if (averageIndexReturn != null && advanceRatio != null
                 && averageIndexReturn >= 0D && advanceRatio >= 0.65D) {
@@ -90,16 +94,28 @@ public class DailyMarketReviewService {
             case POST_SELL_OFF_REPAIR:
                 return "急跌后进入修复，市场尚未完成趋势确认";
             case RANGE_ROTATION:
-                return "指数维持震荡，行业快速轮动压低追高胜率";
+                if (regime.getRotationState() == null) {
+                    return "市场处于震荡区间，轮动速度待确认";
+                }
+                return switch (regime.getRotationState()) {
+                    case FAST -> "市场处于震荡区间，行业轮动较快";
+                    case SLOW -> "市场处于震荡区间，行业轮动较慢";
+                    case NORMAL -> "市场处于震荡区间，行业轮动速度处于常态";
+                    default -> "市场处于震荡区间，轮动速度待确认";
+                };
             default:
                 return "关键市场事实不足，暂不形成方向性结论";
         }
     }
 
-    private String indexOverview(MarketBreadthSnapshot breadth) {
+    String indexOverview(MarketBreadthSnapshot breadth) {
         List<MarketIndexPerformance> indices = validIndices(breadth);
         if (indices.isEmpty()) {
             return "主要指数截面不可用，无法比较大盘与成长风格";
+        }
+        if (indices.size() == 1) {
+            return String.format(Locale.ROOT, "仅有%s（%+.2f%%），无法比较指数表现",
+                    indices.getFirst().getName(), indices.getFirst().getReturn1d());
         }
         MarketIndexPerformance strongest = indices.stream()
                 .max(Comparator.comparingDouble(MarketIndexPerformance::getReturn1d)).orElse(indices.get(0));
@@ -107,15 +123,15 @@ public class DailyMarketReviewService {
                 .min(Comparator.comparingDouble(MarketIndexPerformance::getReturn1d)).orElse(indices.get(0));
         double spread = strongest.getReturn1d() - weakest.getReturn1d();
         String divergence = spread >= 1D ? "，指数风格分化明显" : "，主要指数表现相对同步";
-        return String.format(Locale.ROOT, "%s领涨（%+.2f%%），%s相对偏弱（%+.2f%%）%s",
+        return String.format(Locale.ROOT, "%s相对最强（%+.2f%%），%s相对偏弱（%+.2f%%）%s",
                 strongest.getName(), strongest.getReturn1d(), weakest.getName(), weakest.getReturn1d(), divergence);
     }
 
-    private String breadthConclusion(MarketBreadthSnapshot breadth) {
+    String breadthConclusion(MarketBreadthSnapshot breadth) {
         if (breadth == null || breadth.getAdvanceRatio() == null) {
             return "全市场宽度不可用，不能用指数表现替代个股体感";
         }
-        long ratio = Math.round(breadth.getAdvanceRatio() * 100D);
+        double ratio = breadth.getAdvanceRatio() * 100D;
         String state;
         if (breadth.getAdvanceRatio() >= 0.65D) {
             state = "上涨扩散较强";
@@ -126,7 +142,7 @@ public class DailyMarketReviewService {
         }
         String median = breadth.getMedianChangePct() == null
                 ? "中位数不可用" : String.format(Locale.ROOT, "涨跌中位数 %+.2f%%", breadth.getMedianChangePct());
-        return String.format(Locale.ROOT, "上涨比例 %d%%，%s；%s", ratio, state, median);
+        return String.format(Locale.ROOT, "上涨比例 %.2f%%，%s；%s", ratio, state, median);
     }
 
     private List<String> leadingSectors(List<SectorRotationItem> sectors) {
@@ -299,7 +315,8 @@ public class DailyMarketReviewService {
             return new ArrayList<>();
         }
         return breadth.getIndices().stream()
-                .filter(value -> value.getName() != null && value.getReturn1d() != null
+                .filter(value -> value != null && value.getName() != null && value.getReturn1d() != null
+                        && (value.getBusinessDate() == null || value.getBusinessDate().equals(breadth.getBusinessDate()))
                         && Double.isFinite(value.getReturn1d()))
                 .collect(Collectors.toList());
     }

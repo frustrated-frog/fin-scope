@@ -9,14 +9,11 @@ import com.finscope.domain.marketpulse.ai.*;
 import com.finscope.rpc.llm.LunaResponsesClient;
 import org.springframework.stereotype.Service;
 import javax.annotation.Resource;
-import java.math.BigDecimal;
 import java.util.*;
-import java.util.regex.Pattern;
 
 @Service
 public class MarketAiAgent {
     public static final String VERSION = "market-reading-v2-structure";
-    private static final Pattern NUMBER = Pattern.compile("[-+]?\\d+(?:\\.\\d+)?");
     @Resource
     private LunaResponsesClient client;
     @Resource
@@ -34,7 +31,7 @@ public class MarketAiAgent {
                 + "每项引用真实factIds，最多12个引用。change有历史数据时同时引用当日和历史事实，没历史数据时直说无法比较。"
                 + "sectors按值得研究的顺序排列，最多4个，必须来自sectorNames且引用本行业当日事实，写清选择原因与接下来观察什么。可以为空。"
                 + "conditions写可由后续指标验证的方向性条件，不能自行创造数字阈值。不能给出买卖、仓位或收益保证。"
-                + "缺失指标如实保留，不用0代替。数值和单位必须沿用所引用事实的原写法，不自行换算、取整或编造。"
+                + "缺失指标如实保留，不用0代替。日期沿用引用事实的交易日。逐项核对每个指数、行业和日期的factIds，数值和单位必须沿用所引用事实的原写法，不自行换算、取整或编造。"
                 + "写得像给忙碌读者的市场速读：具体、短句、避免术语堆砌。每项detail最多140字、title最多20字；"
                 + "drivers 2到4项，contradictions 1到3项，conditions 2到3项，summary最多180字，headline最多36字，stateLabel最多12字。"
                 + "即使数据同向也指出尚未确认的环节，不能为了填满列表虚构反向数据。不得输出概率、置信分数或未来必然走势。"
@@ -179,27 +176,7 @@ public class MarketAiAgent {
         }
     }
     private void numbers(String text, Collection<MarketAiFact> facts, String path) {
-        Set<BigDecimal> available = numeric(facts.stream().map(f -> f.getBusinessDate() + " " + f.getLabel() + " " + f.getValue()).reduce("", (a, b) -> a + " " + b));
-        if (!available.containsAll(numeric(text))) {
-            throw new MarketAiValidationException(MarketAiFailureCode.UNSUPPORTED_NUMBER, path);
-        }
-    }
-    private Set<BigDecimal> numeric(String text) {
-        // 中文“下跌0.50%”与“-0.50%”等价；只规范明确的跌幅表达，不放宽正负号校验。
-        var declines = Pattern.compile("(?:分别下跌|下跌|下挫|跌幅为|跌幅达)\\s*(\\d+(?:\\.\\d+)?%(?:[、和及]\\d+(?:\\.\\d+)?%)*)").matcher(text);
-        StringBuffer normalized = new StringBuffer();
-        while (declines.find()) {
-            String signed = declines.group(1).replaceAll("(\\d+(?:\\.\\d+)?%)", "-$1");
-            declines.appendReplacement(normalized, java.util.regex.Matcher.quoteReplacement(signed));
-        }
-        declines.appendTail(normalized);
-        text = normalized.toString();
-        Set<BigDecimal> values = new HashSet<>();
-        var matcher = NUMBER.matcher(text);
-        while (matcher.find()) {
-            values.add(new BigDecimal(matcher.group()).stripTrailingZeros());
-        }
-        return values;
+        MarketEvidenceNumbers.validate(text, facts, path);
     }
     private boolean validText(String value, int max) {
         return value != null && !value.isBlank() && value.length() <= max;

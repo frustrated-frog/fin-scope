@@ -198,6 +198,51 @@ class MarketAiTest {
     }
 
     @Test
+    void requiresCitedDatesAndKeepsAmountsRatesAndDayNumbersSeparate() throws Exception {
+        var report = report();
+        var change = report.getChange();
+        change.setDetail("11月16日和2026年11月17日上涨比例均为63%，与2026-11-17一致（F1）");
+        assertNotNull(agent.parse(mapper.writeValueAsString(report), input));
+        for (String invalid : List.of("11月18日", "2025年11月16日", "2026-11-18", "11月31日",
+                "上涨11%", "上涨17%", "引用F5000", "比例63亿元", "上涨5000%")) {
+            change.setDetail(invalid);
+            var failure = assertThrows(MarketAiValidationException.class, () -> agent.parse(mapper.writeValueAsString(report), input));
+            assertEquals("$.change.detail", failure.getPath());
+        }
+        change.setDetail("11月16日");
+        report.getDrivers().getFirst().setDetail("11月16日");
+        assertThrows(MarketAiValidationException.class, () -> agent.parse(mapper.writeValueAsString(report), input));
+    }
+
+    @Test
+    void acceptsOutflowOnlyForAnEquivalentNegativeInflow() throws Exception {
+        var report = report();
+        input.getFacts().getFirst().setValue("主力净流入 -88.37亿元；20日 -1.00%");
+        var driver = report.getDrivers().getFirst();
+        driver.setDetail("主力净流出 88.37亿元");
+        assertNotNull(agent.parse(mapper.writeValueAsString(report), input));
+        for (String invalid : List.of("主力净流入 88.37亿元", "净流出 88.37万元", "下跌88.37%", "上涨20%")) {
+            driver.setDetail(invalid);
+            assertThrows(MarketAiValidationException.class, () -> agent.parse(mapper.writeValueAsString(report), input));
+        }
+    }
+
+    @Test
+    void readRechecksSavedReplyWithoutPersistingOrResending() throws Exception {
+        when(client.complete(any())).thenReturn(reply(mapper.writeValueAsString(report()), true));
+        agent = spy(agent);
+        doThrow(new MarketAiValidationException(MarketAiFailureCode.UNSUPPORTED_NUMBER, "$.change.detail"))
+                .doCallRealMethod().when(agent).parse(anyString(), any());
+        var service = service();
+        assertEquals(MarketAiStatus.FAILED, service.request(date, false).getStatus());
+        var result = service.read(date);
+        assertEquals(MarketAiStatus.READY, result.getStatus());
+        assertEquals(artifact().getRespondedAt(), result.getGeneratedAt());
+        assertEquals("FAILED", jdbc().queryForObject("SELECT status FROM market_ai_review", String.class));
+        verify(client, times(1)).complete(any());
+    }
+
+    @Test
     void chineseDeclineMagnitudesKeepTheSameMeaningAsSignedFacts() throws Exception {
         var fact = new MarketAiFact();
         fact.setId("Fdecline");
