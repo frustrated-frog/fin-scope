@@ -516,6 +516,7 @@ test('opens investment observation as an independent top-level workspace', async
 
   expect(await screen.findByRole('heading', { name: '投资观察' })).toBeInTheDocument();
   expect(screen.getByText('Investment Observation · 投资观察')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '个股观察' }));
   expect(await screen.findByRole('heading', { name: '没有符合条件的股票' })).toBeInTheDocument();
   await userEvent.type(screen.getByLabelText('搜索股票'), '杭电股份');
   await userEvent.click(screen.getByRole('button', { name: '搜索' }));

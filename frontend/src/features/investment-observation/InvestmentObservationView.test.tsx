@@ -67,6 +67,7 @@ function setup(handler?: (path: string, init?: RequestInit) => unknown) {
     onOpenNews: vi.fn(),
   };
   render(<InvestmentObservationView {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: '个股观察' }));
   return { fetch, ...props };
 }
 afterEach(() => {

@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import { dateTime, subtypeLabels } from './reactionTypes';
+import { dateTime, signed, subtypeLabels } from './reactionTypes';
 import type { ReactionStockPage, ReactionStockSummary } from './reactionTypes';
 
 function eventTone(subtype?: string | null) {
@@ -91,6 +91,10 @@ export function ReactionStockDirectory({
                     {stock.latestPublishedAt && (
                       <time dateTime={stock.latestPublishedAt}>{dateTime(stock.latestPublishedAt)}</time>
                     )}
+                  </span>
+                  <span className="io-role" title={stock.relationNote}>
+                    {stock.latestSubtype === 'POLICY_BUSINESS_SCOPE' ? '业务范围关联' : stock.relationNote?.split('；')[0]}
+                    <b>{stock.failed ? '行情异常' : stock.relativePp != null ? 'T+' + stock.sessions + ' · ' + signed(stock.relativePp, ' pp') : '暂无反应数据'}</b>
                   </span>
                   <strong title={stock.latestTitle}>{stock.latestTitle}</strong>
                 </div>

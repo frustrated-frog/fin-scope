@@ -108,90 +108,6 @@
   box-sizing: border-box;
 }
 
-/* ============================================================================
-   1. Command Masthead (.reaction-browser-header)
-   ============================================================================ */
-
-.reaction-browser-header {
-  position: relative;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 14px 20px;
-  padding: 16px 20px;
-  border: 1px solid var(--rw-line);
-  border-radius: var(--rw-radius);
-  background: var(--rw-panel);
-  backdrop-filter: blur(10px) saturate(125%);
-  -webkit-backdrop-filter: blur(10px) saturate(125%);
-  box-shadow: var(--rw-shadow);
-}
-
-.reaction-browser-header::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 20px;
-  width: 24%;
-  height: 2px;
-  background: linear-gradient(90deg, var(--rw-accent), transparent);
-  opacity: 0.85;
-}
-
-.reaction-browser-heading {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-width: 0;
-}
-
-.reaction-browser-mark {
-  display: grid;
-  place-items: center;
-  flex: 0 0 44px;
-  width: 44px;
-  height: 44px;
-  border: 1px solid color-mix(in srgb, var(--rw-accent) 34%, var(--rw-line));
-  border-radius: 10px;
-  background: var(--rw-accent-soft);
-  color: var(--rw-accent);
-  box-shadow: var(--rw-specular);
-}
-
-.reaction-browser-mark svg {
-  width: 24px;
-  height: 24px;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.reaction-browser-kicker {
-  display: block;
-  margin-bottom: 3px;
-  color: var(--rw-accent);
-  font: 700 11px/1 var(--rw-mono);
-  letter-spacing: 0.09em;
-}
-
-.reaction-browser-header h3 {
-  margin: 0;
-  color: var(--rw-ink);
-  font-size: 21px;
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-}
-
-.reaction-browser-header p {
-  margin: 4px 0 0;
-  color: var(--rw-muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
 .reaction-browser-tools {
   display: flex;
   align-items: center;
@@ -200,27 +116,6 @@
   flex-shrink: 0;
 }
 
-.reaction-browser-status {
-  display: grid;
-  gap: 3px;
-  padding: 6px 12px;
-  border: 1px solid var(--rw-line-soft);
-  border-radius: 8px;
-  background: var(--rw-inset);
-  text-align: right;
-}
-
-.reaction-browser-status > span {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  color: var(--rw-down);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.reaction-browser-status i,
 .reaction-browser-state i,
 .reaction-browser-market-note i {
   width: 6px;
@@ -228,11 +123,6 @@
   border-radius: 50%;
   background: currentColor;
   flex-shrink: 0;
-}
-
-.reaction-browser-status small {
-  color: var(--rw-faint);
-  font: 500 11px/1.1 var(--rw-mono);
 }
 
 .reaction-browser-tools > button,
@@ -1345,7 +1235,6 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .reaction-browser-header,
   .reaction-stock-card,
   .reaction-browser-list,
   .reaction-browser-filters,

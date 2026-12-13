@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../shared/api/client';
 import type {
   DiscoveryStatus,
@@ -13,7 +13,7 @@ import type {
 const PAGE_SIZE = 20;
 
 /** Owns list snapshots and independent detail refresh; polling never reorders a reader's list. */
-export function useReactionWorkspace(addToast: (message: string, type?: 'success' | 'error' | 'info') => void) {
+export function useReactionWorkspace(addToast: (message: string, type?: 'success' | 'error' | 'info') => void, stockView: boolean) {
   const [view, setView] = useState<WorkspaceView>('TRACKING');
   const [stock, setStock] = useState<ReactionStockSummary>();
   const [stockQuery, setStockQuery] = useState('');
@@ -86,9 +86,18 @@ export function useReactionWorkspace(addToast: (message: string, type?: 'success
   const response = loaded?.path === path ? loaded.data : undefined;
   const data = response && 'counts' in response ? response : undefined;
   const stockData = response && !('counts' in response) ? response : undefined;
-  revisionRef.current = response?.revision;
+  const boardRevision = useCallback((value: number) => {
+    revisionRef.current = value;
+    setPending(false);
+  }, []);
+  if (stockView) {
+    revisionRef.current = response?.revision;
+  }
 
   useEffect(() => {
+    if (!stockView) {
+      return;
+    }
     let active = true;
     setLoading(true);
     setError('');
@@ -115,7 +124,7 @@ export function useReactionWorkspace(addToast: (message: string, type?: 'success
       active = false;
       controller.abort();
     };
-  }, [path, reload]);
+  }, [path, reload, stockView]);
 
   useEffect(() => {
     let active = true;
@@ -162,7 +171,7 @@ export function useReactionWorkspace(addToast: (message: string, type?: 'success
       active = false;
       window.clearInterval(timer);
     };
-  }, [path]);
+  }, []);
 
   useEffect(() => {
     if (!detailOpen) {
@@ -359,6 +368,8 @@ export function useReactionWorkspace(addToast: (message: string, type?: 'success
     listRef,
     resetList,
     refreshList,
+    reload,
+    boardRevision,
     openPath,
     closeDetail,
     act,

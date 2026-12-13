@@ -200,6 +200,10 @@ export interface ReactionStockSummary {
   trackingCount: number;
   historyCount: number;
   latestTitle: string;
+  relationNote?: string;
+  relativePp?: number;
+  sessions?: number;
+  failed?: boolean;
   latestPublishedAt?: string | null;
   latestSubtype?: string | null;
 }

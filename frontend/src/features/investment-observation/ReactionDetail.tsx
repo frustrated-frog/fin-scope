@@ -42,7 +42,7 @@ export function ReactionDetail({ sample, busy, onRefresh, onArchive, onCompare, 
     {!href && <p className="reaction-note">原始来源链接不可用，已保留登记时的文字快照。</p>}
     {sample.refreshError && <p className="reaction-warning" role="status">{sample.refreshError} 最近尝试：{dateTime(sample.lastAttemptAt)}</p>}
     {!calculation ? <p className="reaction-empty">事件已登记，尚无成功计算的行情结果。系统会自动补齐事件前行情并持续更新后续窗口。</p> : <>
-      <ReactionOverlaps key={sample.id} sample={sample} onOpen={onOpen} />
+      <ReactionOverlaps key={'overlap-' + sample.id} sample={sample} onOpen={onOpen} />
       {profile && <section className="reaction-profile" aria-label="三阶段反应画像">
         <header className="reaction-profile-header">
           <div><span className="reaction-profile-eyebrow">EVENT RESPONSE · 交易日观察</span>
@@ -102,7 +102,7 @@ export function ReactionDetail({ sample, busy, onRefresh, onArchive, onCompare, 
         <strong>{window.status === 'READY' ? signed(window.relativeReturnPp, ' pp') : statusLabels[window.status]}</strong>
         <small>个股 {signed(window.stockReturnPct, '%')} / 沪深300 {signed(window.benchmarkReturnPct, '%')}</small>
       </article>)}</div>
-      {!sample.excluded && <ReactionExtended key={sample.id} sample={sample} />}
+      {!sample.excluded && <ReactionExtended key={'extended-' + sample.id} sample={sample} />}
       {onResearch && <button className="reaction-research" onClick={() => onResearch(
         `请研究 ${sample.instrumentName}（${sample.instrumentCode}）在 ${sample.publishedAt} 公开的“${sample.title}”之后的市场反应。` +
         `观察起点为 ${calculation.baselineDate} 收盘，基准为沪深300。` + calculation.windows.map(window =>

@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { ReactionBoard } from './ReactionBoard';
+import { boardViews, type DeskView } from './reactionBoardModel';
 import { useReactionWorkspace } from './useReactionWorkspace';
 import { api } from '../../shared/api/client';
 import type { DiscoveryStatus, EventType, ReactionSample, WorkspaceView } from './reactionTypes';
@@ -7,6 +10,7 @@ import { ReactionStockDirectory } from './ReactionStockDirectory';
 import { LegacyObservations } from './LegacyObservations';
 import './investmentReaction.css';
 import './reactionWorkspace.css';
+import './ObservationDesk.css';
 
 const views: Array<{ value: WorkspaceView; label: string }> = [
   { value: 'TRACKING', label: '跟踪中' },
@@ -26,7 +30,10 @@ export function InvestmentObservationView({
   onOpenNews?: (query: string) => void;
   onResearch?: (question: string) => void;
 }) {
+  const [desk, setDesk] = useState<DeskView>('DAY');
   const {
+    reload,
+    boardRevision,
     view,
     setView,
     stock,
@@ -79,31 +86,26 @@ export function InvestmentObservationView({
     act,
     updateSample,
     loadManual,
-  } = useReactionWorkspace(addToast);
+  } = useReactionWorkspace(addToast, desk === 'STOCK');
+  function navigate(next: DeskView) {
+    setDesk(next);
+    setExtra(undefined);
+    if (next === 'STOCK') {
+      returnToStocks();
+    }
+  }
   const listData = isStockDirectory ? stockData : data;
   const total = listData?.total ?? 0;
   const unit = isStockDirectory ? '只股票' : '件事件';
   return (
     <section className="reaction-workspace reaction-browser" aria-label="市场反应观察室">
-      <header className="reaction-browser-header">
-        <div className="reaction-browser-heading">
-          <span className="reaction-browser-mark" aria-hidden="true">
-            <svg viewBox="0 0 28 28" fill="none">
-              <path d="M7 5.5h10l4 4v13H7z" />
-              <path d="M17 5.5v4h4M10 17l3-3 3 2 5-5M10 10h3" />
-            </svg>
-          </span>
-          <div>
-            <span className="reaction-browser-kicker">EVENT STUDY // 投资观察室</span>
-            <h3>投资观察</h3>
-            <p>跟踪公司动态、政策、业绩、合同与回购后的市场反应。</p>
-          </div>
-        </div>
+      <header className="io-head">
+        <div><h3>投资观察</h3><span>事件与市场反应</span></div>
         <div className="reaction-browser-tools">
-          <div className="reaction-browser-status">
-            <span><i aria-hidden="true" />{discovery?.running ? '正在自动识别与更新' : '自动观察'}</span>
-            <small>{discovery?.lastCompletedAt ? `最近同步 ${dateTime(discovery.lastCompletedAt)}` : '正在读取同步状态'}</small>
-          </div>
+          <span className="io-sync" role="status" data-warn={Boolean(discovery?.message?.match(/暂未|失败|不可用/))}>
+            {discovery?.running ? '正在核对事件与行情…' : discovery?.message || '读取同步状态…'}
+            {discovery?.lastCompletedAt && <time title={dateTime(discovery.lastCompletedAt)}> · {dateTime(discovery.lastCompletedAt)}</time>}
+          </span>
           <button
             className="reaction-browser-sync"
             disabled={busy || discovery?.running}
@@ -114,24 +116,37 @@ export function InvestmentObservationView({
                     method: 'POST',
                   }),
                 );
-                addToast('正在同步公司公告，核对业绩、合同与回购事件', 'info');
+                addToast('正在核对公司公告与新闻关联', 'info');
               })
             }
           >
             <svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M16 7a6.5 6.5 0 0 0-11-2L3 7m0 0V3m0 4h4M4 13a6.5 6.5 0 0 0 11 2l2-2m0 0v4m0-4h-4" /></svg>
             {discovery?.running ? '同步中…' : '立即同步'}
           </button>
-          <details>
+          <details onClick={event => {
+            if ((event.target as HTMLElement).closest('button')) {
+              event.currentTarget.open = false;
+            }
+          }}>
             <summary>更多<svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="m4 6 4 4 4-4" /></svg></summary>
             <div>
-              <button onClick={() => void loadManual()}>手动补充</button>
-              <button onClick={() => openAuxiliary('PENDING')}>待补全记录</button>
-              <button onClick={() => setExtra('legacy')}>历史资料</button>
-              <button onClick={() => openAuxiliary('EXCLUDED')}>已排除样本</button>
+              <button onClick={() => { setDesk('STOCK'); void loadManual(); }}>手动补充</button>
+              <button onClick={() => { setDesk('STOCK'); openAuxiliary('PENDING'); }}>待补全记录</button>
+              <button onClick={() => { setDesk('STOCK'); setExtra('legacy'); }}>历史资料</button>
+              <button onClick={() => { setDesk('STOCK'); openAuxiliary('EXCLUDED'); }}>已排除样本</button>
             </div>
           </details>
         </div>
       </header>
+      <nav aria-label="投资观察工作台" className="io-nav">
+        {Object.entries(boardViews).map(([key, label]) => <button type="button" key={key}
+          aria-pressed={desk === key} onClick={() => navigate(key as DeskView)}>{label}</button>)}
+        {desk === 'FAILED' && <button aria-pressed>行情异常</button>}
+        <small>日频 · 前复权 · 北京时间</small>
+      </nav>
+      {pending && <button className="reaction-browser-update" onClick={refreshList}>有新事件或反应变化 · 点击更新列表</button>}
+      {desk !== 'STOCK' ? <ReactionBoard key={desk} view={desk} navigate={navigate} revision={reload}
+        onRevision={boardRevision} onOpen={id => void openPath(`/api/investment-reactions/${id}`)} /> : <>
       {stock && !extra && (
         <div className="reaction-stock-heading">
           <button type="button" className="reaction-stock-back" onClick={returnToStocks}>← 返回股票列表</button>
@@ -344,11 +359,6 @@ export function InvestmentObservationView({
               {error} <button onClick={refreshList}>重新读取</button>
             </p>
           )}
-          {pending && (
-            <button className="reaction-browser-update" onClick={refreshList}>
-              有新事件或反应变化 · 点击更新列表
-            </button>
-          )}
           {isStockDirectory ? (
             <ReactionStockDirectory data={stockData} loading={loading} failed={Boolean(error)}
               trackingOnly={trackingOnly} listRef={listRef} onOpenStock={openStock} onOpenNews={onOpenNews} />
@@ -384,7 +394,7 @@ export function InvestmentObservationView({
                         ? '观察已结束'
                         : '持续跟踪';
                 const names = data.stockNames[sample.sourceIdentity || ''] || sample.instrumentName;
-                const caseType = (view === 'HISTORY' ? sample.caseSubtype : undefined) || sample.eventSubtype || '';
+                const caseType = sample.caseSubtype || sample.eventSubtype || '';
                 const reportCount = data.caseReportCounts?.[sample.sourceIdentity || ''] || 1;
                 const relative = profile?.currentRelativePp;
                 const direction = relative == null || !Number.isFinite(relative) || relative === 0 ? 'neutral' : relative > 0 ? 'up' : 'down';
@@ -403,6 +413,7 @@ export function InvestmentObservationView({
                         </span>
                         <time dateTime={sample.publishedAt}>{dateTime(sample.publishedAt)}</time>
                         {reportCount > 1 && <span className="reaction-browser-reports">合并 {reportCount} 条记录</span>}
+                        {sample.relationNote && <span className="io-relation" title={sample.relationNote}>{sample.relationNote.split('；')[0]}</span>}
                         {sample.followed && <span className="reaction-browser-followed">已关注</span>}
                       </span>
                       <strong title={sample.title}>{sample.title}</strong>
@@ -472,6 +483,7 @@ export function InvestmentObservationView({
           </footer>
         </>
       )}
+      </>}
       {detailOpen && (
         <ReactionDetailPanel
           sample={selected}
