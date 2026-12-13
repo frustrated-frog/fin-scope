@@ -102,16 +102,48 @@ public class ReactionRefreshService {
         }
     }
 
+    /** 独立按需重算，不写回五日样本、状态或变化记录。 */
+    public ReactionCalculation extended(long id) {
+        ReactionSample sample = registration.require(id);
+        if (sample.isExcluded() || sample.getCalculation() == null || sample.getPublishedAt() == null
+                || sample.getState() == ReactionSampleState.DRAFT) {
+            throw new BusinessException(ErrorCode.BUSINESS_CONFLICT, "样本尚无可核对的基准日");
+        }
+        try {
+            return calculate(sample, LocalDateTime.now(clock), true);
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(ErrorCode.DATA_INTEGRITY_ERROR, "延伸行情日期缺失或重复");
+        }
+    }
+
     private ReactionCalculation calculate(ReactionSample sample, LocalDateTime now) {
+        return calculate(sample, now, false);
+    }
+
+    private ReactionCalculation calculate(ReactionSample sample, LocalDateTime now, boolean extended) {
         LocalDate onOrAfter = sample.getPublishedAt().toLocalDate();
         if (!sample.getPublishedAt().toLocalTime().isBefore(LocalTime.of(15, 0))) {
             onOrAfter = onOrAfter.plusDays(1);
         }
-        List<LocalDate> sessions = calendar.eventWindow(onOrAfter);
+        List<LocalDate> sessions = new java.util.ArrayList<>(calendar.eventWindow(onOrAfter));
+        if (extended) {
+            if (!sessions.get(5).equals(sample.getCalculation().getBaselineDate())
+                    || !sessions.get(6).equals(sample.getCalculation().getFirstSession())) {
+                throw new BusinessException(ErrorCode.DATA_INTEGRITY_ERROR, "当前日历与原观察起点不一致");
+            }
+            while (sessions.size() < 26) {
+                List<LocalDate> next = calendar.eventWindow(sessions.getLast().plusDays(1));
+                if (!sessions.subList(sessions.size() - 6, sessions.size()).equals(next.subList(0, 6))) {
+                    throw new BusinessException(ErrorCode.DATA_INTEGRITY_ERROR, "交易日历在窗口边界不一致");
+                }
+                sessions.addAll(next.subList(6, 11));
+            }
+        }
         QuantDailyBarBatch stock = dailyBars.fetch(sample.getInstrumentCode(), 1000);
         QuantDailyBarBatch benchmark = dailyBars.fetch("000300.SH", 1000);
-        ReactionCalculation result = calculator.calculate(sample.getPublishedAt(), sessions,
-                stock.getBars(), benchmark.getBars(), now);
+        ReactionCalculation result = extended
+                ? calculator.extended(sample.getPublishedAt(), sessions, stock.getBars(), benchmark.getBars(), now)
+                : calculator.calculate(sample.getPublishedAt(), sessions, stock.getBars(), benchmark.getBars(), now);
         result.setStockSource(stock.getSourceCode());
         result.setBenchmarkSource(benchmark.getSourceCode());
         result.setStockQuality(stock.getQualityStatus());

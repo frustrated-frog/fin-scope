@@ -114,6 +114,11 @@ public class InvestmentReactionController {
         return ApiResponses.success(workspace.sources(id));
     }
 
+    @GetMapping("/{id}/extended")
+    public ApiResponse<com.finscope.domain.investmentobservation.ReactionCalculation> extended(@PathVariable long id) {
+        return ApiResponses.success(refreshService.extended(id));
+    }
+
     @GetMapping("/{id}/overlaps")
     public ApiResponse<List<com.finscope.domain.investmentobservation.ReactionRelatedStage>> overlaps(@PathVariable long id) {
         return ApiResponses.success(workspace.overlaps(id));

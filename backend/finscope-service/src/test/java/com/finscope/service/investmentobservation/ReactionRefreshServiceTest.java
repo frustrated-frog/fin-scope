@@ -106,6 +106,31 @@ class ReactionRefreshServiceTest {
         assertEquals(1, service.refreshPending().getRefreshed());
     }
 
+    @Test
+    void extendsOnlyAcrossVerifiedCalendarBoundariesAndNeverPersistsThePreview() {
+        sample.setCalculation(new ReactionCalculator().calculate(sample.getPublishedAt(), sessions, batch().getBars(),
+                batch().getBars(), LocalDateTime.parse("2026-09-24T16:00:00")));
+        assertThrows(BusinessException.class, () -> service.extended(1));
+        List<LocalDate> dates = new ArrayList<>(sessions);
+        while (dates.size() < 26) {
+            LocalDate date = dates.getLast().plusDays(1);
+            while (date.getDayOfWeek().getValue() > 5) {
+                date = date.plusDays(1);
+            }
+            dates.add(date);
+        }
+        when(calendar.eventWindow(any())).thenReturn(dates.subList(0, 11), dates.subList(5, 16),
+                dates.subList(10, 21), dates.subList(15, 26));
+        var preview = service.extended(1);
+        assertEquals(26, preview.getPoints().size());
+        assertEquals(10, preview.getWindows().get(3).getSessions());
+        assertEquals(dates.get(25), preview.getWindows().getLast().getEndDate());
+        assertEquals(com.finscope.common.enums.investmentobservation.ReactionWindowStatus.NOT_DUE,
+                preview.getWindows().getLast().getStatus());
+        assertEquals(3, sample.getCalculation().getWindows().size());
+        verify(repository, never()).saveCalculation(anyLong(), anyInt(), any(), any());
+    }
+
     private QuantDailyBarBatch batch() {
         List<QuantDailyBar> values = new ArrayList<>();
         for (LocalDate date : sessions) {

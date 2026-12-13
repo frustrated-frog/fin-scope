@@ -1,3 +1,4 @@
+import { ReactionExtended } from './ReactionExtended';
 import { ReactionOverlaps } from './ReactionOverlaps';
 import type { ReactionSample } from './reactionTypes';
 import { dateTime, eventLabels, pathLabels, signed, sourceHref, statusLabels } from './reactionTypes';
@@ -28,7 +29,9 @@ export function ReactionDetail({ sample, busy, onRefresh, onArchive, onCompare, 
         <button disabled={busy} onClick={onArchive}>{sample.state === 'ARCHIVED' ? '恢复观察' : '归档样本'}</button>
       </div>
     </div>
-    <p>{sample.summary || '来源未提供摘要。'}</p>
+    {(sample.summary?.length ?? 0) > 240
+      ? <details className="io-article"><summary>展开完整材料 · {sample.summary?.length} 字</summary><p>{sample.summary}</p></details>
+      : <p>{sample.summary || '来源未提供摘要。'}</p>}
     <div className="reaction-facts">
       <div><span>信息公开</span><strong>{dateTime(sample.publishedAt)}</strong></div>
       <div><span>系统首次捕获</span><strong>{dateTime(sample.firstCapturedAt)}</strong></div>
@@ -95,14 +98,15 @@ export function ReactionDetail({ sample, busy, onRefresh, onArchive, onCompare, 
       ]} />
       <p className="reaction-path-label">{pathLabels[calculation.pathType]}<span>起点 {calculation.baselineDate} 收盘 · 首个反应交易日 {calculation.firstSession}</span></p>
       <div className="reaction-window-grid">{calculation.windows.map(window => <article key={window.sessions}>
-        <span>前 {window.sessions} 个交易日 · 截至 {window.endDate}</span>
+        <span>事件后 {window.sessions} 个交易日 · 截至 {window.endDate}</span>
         <strong>{window.status === 'READY' ? signed(window.relativeReturnPp, ' pp') : statusLabels[window.status]}</strong>
         <small>个股 {signed(window.stockReturnPct, '%')} / 沪深300 {signed(window.benchmarkReturnPct, '%')}</small>
       </article>)}</div>
+      {!sample.excluded && <ReactionExtended key={sample.id} sample={sample} />}
       {onResearch && <button className="reaction-research" onClick={() => onResearch(
         `请研究 ${sample.instrumentName}（${sample.instrumentCode}）在 ${sample.publishedAt} 公开的“${sample.title}”之后的市场反应。` +
         `观察起点为 ${calculation.baselineDate} 收盘，基准为沪深300。` + calculation.windows.map(window =>
-          `前${window.sessions}个交易日：${window.status === 'READY' ? `个股${signed(window.stockReturnPct, '%')}，相对基准${signed(window.relativeReturnPp, '个百分点')}` : statusLabels[window.status]}`).join('；') +
+          `事件后${window.sessions}个交易日：${window.status === 'READY' ? `个股${signed(window.stockReturnPct, '%')}，相对基准${signed(window.relativeReturnPp, '个百分点')}` : statusLabels[window.status]}`).join('；') +
         '。请比较可能解释与其他同期信息，区分事实、推断及无法确认的因果关系。'
       )}>把这个差异带入研究 →</button>}
       <details className="reaction-method"><summary>逐日数据与计算口径</summary>

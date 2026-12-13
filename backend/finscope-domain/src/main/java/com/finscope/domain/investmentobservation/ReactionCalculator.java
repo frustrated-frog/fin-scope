@@ -23,6 +23,29 @@ public class ReactionCalculator {
         if (sessions.size() != 11) {
             throw new IllegalArgumentException("事件窗口必须包含 -5 至 +5 的交易日");
         }
+        ReactionCalculation result = calculatePath(publishedAt, sessions, stock, benchmark, now);
+        describe(result, now);
+        return result;
+    }
+
+    public ReactionCalculation extended(LocalDateTime publishedAt, List<LocalDate> sessions,
+                                        List<QuantDailyBar> stock, List<QuantDailyBar> benchmark, LocalDateTime now) {
+        if (sessions.size() != 26) {
+            throw new IllegalArgumentException("延伸观察必须包含 -5 至 +20 的交易日");
+        }
+        for (int i = 1; i < sessions.size(); i++) {
+            if (!sessions.get(i).isAfter(sessions.get(i - 1))) {
+                throw new IllegalArgumentException("交易日期不连续或存在重复");
+            }
+        }
+        ReactionCalculation result = calculatePath(publishedAt, sessions, stock, benchmark, now);
+        result.getWindows().add(window(10, result.getPoints()));
+        result.getWindows().add(window(20, result.getPoints()));
+        return result;
+    }
+
+    private ReactionCalculation calculatePath(LocalDateTime publishedAt, List<LocalDate> sessions,
+                                              List<QuantDailyBar> stock, List<QuantDailyBar> benchmark, LocalDateTime now) {
         Map<LocalDate, QuantDailyBar> stockByDate = index(stock);
         Map<LocalDate, QuantDailyBar> benchmarkByDate = index(benchmark);
         ReactionCalculation result = new ReactionCalculation();
@@ -41,7 +64,6 @@ public class ReactionCalculator {
         for (int size : new int[]{1, 3, 5}) {
             result.getWindows().add(window(size, result.getPoints()));
         }
-        describe(result, now);
         return result;
     }
 
