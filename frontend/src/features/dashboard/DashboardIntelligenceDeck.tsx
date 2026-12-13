@@ -9,7 +9,7 @@ import './DashboardIntelligenceDeck.css';
 
 type Props = {
   refreshRevision?: number;
-  onChangeView: (view: View, marketId?: string) => void;
+  onChangeView: (view: View, marketId?: string, date?: string) => void;
 };
 
 type CrossAssetQuote = {
@@ -406,7 +406,7 @@ export function DashboardIntelligenceDeck({ refreshRevision = 0, onChangeView }:
                     <ul className="di-sector-list">
                       {leadingSectors.map((sector, idx) => (
                         <li key={sector.sectorCode}>
-                          <button type="button" onClick={() => onChangeView('marketPulse')}>
+                          <button type="button" onClick={() => onChangeView('marketPulse', sector.sectorCode, pulse?.businessDate)}>
                             <span className="di-rank">0{idx + 1}</span>
                             <span className="di-name">{sector.sectorName}</span>
                             <span className="di-bar-track" aria-hidden="true">
@@ -432,7 +432,7 @@ export function DashboardIntelligenceDeck({ refreshRevision = 0, onChangeView }:
                     <ul className="di-sector-list">
                       {coolingSectors.map((sector, idx) => (
                         <li key={sector.sectorCode}>
-                          <button type="button" onClick={() => onChangeView('marketPulse')}>
+                          <button type="button" onClick={() => onChangeView('marketPulse', sector.sectorCode, pulse?.businessDate)}>
                             <span className="di-rank">0{idx + 1}</span>
                             <span className="di-name">{sector.sectorName}</span>
                             <span className="di-bar-track" aria-hidden="true">

@@ -58,6 +58,7 @@ export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [marketRefreshRevision, setMarketRefreshRevision] = useState(0);
+  const [pulseEntry, setPulseEntry] = useState<{ sector: string; date?: string }>();
   const [globalMarketEntry, setGlobalMarketEntry] = useState<string>();
   const [hotspotRankings, setHotspotRankings] = useState<DashboardHotspotRanking[]>([]);
   const [briefs, setBriefs] = useState<Brief[]>([]);
@@ -427,6 +428,7 @@ export default function App() {
       message={message}
       toasts={toasts}
       onChangeView={(nextView) => {
+        setPulseEntry(undefined);
         if (nextView !== 'globalMarkets' || view !== 'globalMarkets') {
           setGlobalMarketEntry(undefined);
         }
@@ -443,8 +445,9 @@ export default function App() {
           marketRefreshRevision={marketRefreshRevision}
           researchRuns={researchRuns}
           agentRuns={agentRuns}
-          onChangeView={(nextView, marketId) => {
-            setGlobalMarketEntry(marketId);
+          onChangeView={(nextView, marketId, date) => {
+            setPulseEntry(nextView === 'marketPulse' && marketId ? { sector: marketId, date } : undefined);
+            setGlobalMarketEntry(nextView === 'globalMarkets' ? marketId : undefined);
             setView(nextView);
           }}
           onOpenRadarEvent={(eventId) => {
@@ -529,7 +532,7 @@ export default function App() {
         initialTarget={watchlistTarget} onTargetConsumed={() => setWatchlistTarget(undefined)}
         onOpenIndustryChain={(stockCode) => { setIndustryChainStockCode(stockCode); setView('industryChain'); }} />}
       {view === 'globalMarkets' && <GlobalMarketsView initialMarket={globalMarketEntry} refreshRevision={marketRefreshRevision} />}
-      {view === 'marketPulse' && <MarketPulseView addToast={addToast} setMessage={setMessage}
+      {view === 'marketPulse' && <MarketPulseView entry={pulseEntry} addToast={addToast} setMessage={setMessage}
         onOpenWatchlist={(code, reportId) => { setWatchlistTarget(code ? { code, reportId } : undefined); setView('watchlist'); }}
         onOpenEvent={(change) => {
           const url = new URL(window.location.href);

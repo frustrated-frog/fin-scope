@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ResearchStock } from './marketResearchTypes';
 import type { SectorRotation, StockDiscoveryMarketContext } from './marketPulseTypes';
 import { buildResearchContext } from './marketResearch';
@@ -6,13 +6,21 @@ import { sectorStageLabels } from './sectorObservation';
 import { amount, finite, heatLevel, metricLabels, pct, ratio, sectorMembers, turnoverTiles, type PanoramaMetric } from './panoramaModel';
 
 type Props = {
+  focusOnMount?: boolean;
   sectors: SectorRotation[]; selectedCode: string; onSelect: (code: string) => void;
   metric: PanoramaMetric; onMetric: (metric: PanoramaMetric) => void;
   stocks: ResearchStock[]; stocksLoading: boolean; stocksError: boolean; businessDate: string;
   watchedCodes: Set<string>; onOpenStock?: (code: string) => void;
   onOpenStockDiscovery?: (context?: StockDiscoveryMarketContext) => void;
 };
-export function PanoramaMap({ sectors, selectedCode, onSelect, metric, onMetric, stocks, stocksLoading, stocksError, businessDate, watchedCodes, onOpenStock, onOpenStockDiscovery }: Props) {
+export function PanoramaMap({ focusOnMount, sectors, selectedCode, onSelect, metric, onMetric, stocks, stocksLoading, stocksError, businessDate, watchedCodes, onOpenStock, onOpenStockDiscovery }: Props) {
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (focusOnMount) {
+      panel.current?.focus({ preventScroll: true });
+      panel.current?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [focusOnMount]);
   const [query, setQuery] = useState('');
   const [drillCode, setDrillCode] = useState('');
   const [sizing, setSizing] = useState<'equal' | 'amount'>('equal');
@@ -32,7 +40,7 @@ export function PanoramaMap({ sectors, selectedCode, onSelect, metric, onMetric,
   const tiles = turnoverTiles(members);
   const leaders = [...sectors].filter(sector => finite(sector[metric])).sort((a, b) => (b[metric] ?? 0) - (a[metric] ?? 0));
   const clearSelection = () => { setDrillCode(''); setQuery(''); onSelect(''); };
-  return <section className="mpa-panel mpa-map" aria-label="全市场分层地图">
+  return <section ref={panel} tabIndex={-1} className="mpa-panel mpa-map" aria-label="全市场分层地图">
     <header className="mpa-section-head"><div><span className="mpa-eyebrow">市场结构 · {businessDate}</span><h3>{drill ? drill.sectorName : '全行业强弱地图'} <small>{drill ? `${members.length} 只样本` : `${sectors.length} 个行业`}</small></h3></div><label className="mpa-select">颜色<select aria-label="地图颜色指标" value={metric} onChange={event => onMetric(event.target.value as PanoramaMetric)}>{Object.entries(metricLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label></header>
     <div className="mpa-map-toolbar">
       <div className="mpa-breadcrumb"><button type="button" onClick={clearSelection}>全市场</button>{drill && <><span>/</span><strong>{drill.sectorName}</strong></>}</div>

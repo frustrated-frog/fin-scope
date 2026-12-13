@@ -64,9 +64,9 @@ function TrendDepthBar({ ratio }: { ratio?: number }) {
   );
 }
 
-export function MarketDailyReading({ workspace, dates, onLoad, onOpenPanorama, onOpenBreadth, onRefresh, refreshing }: {
+export function MarketDailyReading({ workspace, dates, onLoad, onOpenPanorama, onOpenSector, onOpenBreadth, onRefresh, refreshing }: {
   workspace: MarketPulseWorkspace; dates: string[]; onLoad: (date: string) => void;
-  onOpenPanorama: () => void; onOpenBreadth: () => void; onRefresh?: () => void; refreshing?: boolean;
+  onOpenSector?: (code: string) => void; onOpenPanorama: () => void; onOpenBreadth: () => void; onRefresh?: () => void; refreshing?: boolean;
 }) {
   const date = workspace.businessDate ?? '';
   const { reading, error, sending, generate, reload } = useMarketReading(date, workspace.generatedAt);
@@ -232,6 +232,7 @@ export function MarketDailyReading({ workspace, dates, onLoad, onOpenPanorama, o
                       <span>PRIORITY {String(index + 1).padStart(2, '0')}</span>
                       <h4>{reading?.sectorNames[sector.sectorCode] ?? sector.sectorCode}</h4>
                     </div>
+                    {onOpenSector && <button type="button" onClick={() => onOpenSector(sector.sectorCode)}>核对行业行情 ↗</button>}
                     <p>{sector.reason}</p>
                     <div className="mdr-watch-box">
                       <p className="mdr-watch"><strong>继续观察</strong>{sector.watchCondition}</p>

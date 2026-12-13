@@ -457,19 +457,28 @@ test('opens the full Agent workspace from the primary navigation', async () => {
   expect(document.querySelector('main.workspace')).toHaveClass('workspace--agent');
 });
 
-test('dashboard ends at the news rankings without loading market overview data', async () => {
+test('opens the exact industry and snapshot selected below the news rankings', async () => {
+  const originalFetch = vi.mocked(fetch).getMockImplementation()!;
+  const date = '2026-12-11';
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url === '/api/market-pulse/latest' || url === `/api/market-pulse/${date}`) {
+      return mockApiResponse({ businessDate: date, qualityStatus: 'READY', sectors: [
+        { sectorCode: 'T', sectorName: '小家电', return1d: 4, rotationScore: 60 }
+      ] });
+    }
+    if (url === '/api/market-pulse/dates') {
+      return mockApiResponse([date]);
+    }
+    return originalFetch(input, init);
+  });
   render(<App />);
-
-  expect(await screen.findByRole('heading', { name: '今天的研究脉冲' })).toBeInTheDocument();
-  const news = screen.getByRole('region', { name: '今日热点' });
-  expect(news.parentElement?.lastElementChild).toBe(news);
-
+  expect(await screen.findByRole('region', { name: '今日热点' })).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '刷新' }));
   await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/market-indices?refresh=true', expect.anything()));
-  const requestedOverview = vi.mocked(fetch).mock.calls.some(([path]) =>
-    /^\/api\/(watchlist|sector-market\/|market-pulse\/latest)/.test(String(path))
-  );
-  expect(requestedOverview).toBe(false);
+  await userEvent.click(await screen.findByRole('button', { name: /小家电/ }));
+  expect(await screen.findByRole('button', { name: '选择行业小家电' })).toHaveAttribute('aria-pressed', 'true');
+  expect(fetch).toHaveBeenCalledWith(`/api/market-pulse/${date}`, expect.anything());
 });
 
 test('dashboard opens the market pulse workspace from the A-share index board', async () => {

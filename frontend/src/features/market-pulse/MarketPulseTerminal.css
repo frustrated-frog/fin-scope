@@ -6397,3 +6397,29 @@
     box-shadow: none;
   }
 }
+
+.mp-story {
+  border-bottom: 1px solid var(--mp-line);
+}
+.mp-story h4 {
+  margin: 0;
+  padding: 12px 14px 0;
+  color: var(--mp-ink);
+  font-size: 14px;
+}
+.mp-focus-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--mp-blue-soft);
+  color: var(--mp-cyan);
+}
+.mp-focus-line button, .mdr-sector-card button {
+  margin-left: auto;
+  padding: 5px 8px;
+  color: var(--mp-cyan);
+  border: 1px solid var(--mp-line-strong);
+  background: var(--mp-inset);
+}
+.mpa-map { scroll-margin-top: 12px; }

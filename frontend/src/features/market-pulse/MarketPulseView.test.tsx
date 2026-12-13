@@ -126,7 +126,7 @@ beforeEach(() => {
     const data = path.endsWith('/dates') ? ['2026-08-21', '2026-08-17']
       : path.endsWith('/refresh') && options?.method === 'POST' ? { status: 'SUCCEEDED' }
         : path.includes('/backfill?') && options?.method === 'POST' ? { status: 'SUCCEEDED', results: workspace.historyPoints }
-          : path.endsWith('/2026-08-17') ? { ...workspace, businessDate: '2026-08-17', dailyReview: { ...workspace.dailyReview, businessDate: '2026-08-17', headline: '放量上行，科技主线与市场宽度共振' } }
+          : path.endsWith('/2026-08-17') ? { ...workspace, businessDate: '2026-08-17', breadth: { ...workspace.breadth, businessDate: '2026-08-17' }, dailyReview: { ...workspace.dailyReview, businessDate: '2026-08-17', headline: '放量上行，科技主线与市场宽度共振' } }
         : workspace;
     return Promise.resolve({
       ok: true,
@@ -356,7 +356,11 @@ test('backfills the five requested days and opens one historical review', async 
   render(<MarketPulseView addToast={addToast} setMessage={vi.fn()} />);
 
   fireEvent.click(await screen.findByRole('tab', { name: '历史演变' }));
-  fireEvent.click(screen.getByRole('button', { name: '补全 8.17–8.21 判断' }));
+  expect(screen.getByLabelText('结束日')).toHaveValue('2026-08-21');
+  fireEvent.change(screen.getByLabelText('起始日'), { target: { value: '2026-08-11' } });
+  expect(screen.getByRole('button', { name: '重算区间快照' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('起始日'), { target: { value: '2026-08-17' } });
+  fireEvent.click(screen.getByRole('button', { name: '重算区间快照' }));
 
   await waitFor(() => expect(fetch).toHaveBeenCalledWith(
     '/api/market-pulse/backfill?startDate=2026-08-17&endDate=2026-08-21',

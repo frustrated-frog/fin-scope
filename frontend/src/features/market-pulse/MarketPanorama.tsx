@@ -12,17 +12,18 @@ import { amount, buildFrames, indexColors, pct, ratio, type PanoramaFrame, type 
 import './MarketPulseTerminal.css';
 
 type Props = {
+  initialSector?: string;
   workspace: MarketPulseWorkspace; dates: string[]; refreshing: boolean;
   onLoad: (date: string) => void; onRefresh: () => void;
   onOpenStock?: (code: string) => void; onOpenStockDiscovery?: (context?: StockDiscoveryMarketContext) => void;
 };
-export function MarketPanorama({ workspace, dates, refreshing, onLoad, onRefresh, onOpenStock, onOpenStockDiscovery }: Props) {
+export function MarketPanorama({ initialSector, workspace, dates, refreshing, onLoad, onRefresh, onOpenStock, onOpenStockDiscovery }: Props) {
   const [history, setHistory] = useState<{ date: string; frames: PanoramaFrame[] }>();
   const [historyState, setHistoryState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
   const [windowSize, setWindowSize] = useState(20);
   const [selectedDate, setSelectedDate] = useState(workspace.businessDate ?? '');
-  const [selectedCode, setSelectedCode] = useState('');
+  const [selectedCode, setSelectedCode] = useState(initialSector ?? '');
   const [metric, setMetric] = useState<PanoramaMetric>('return1d');
   const [benchmark, setBenchmark] = useState('');
   const [research, setResearch] = useState<DailyResearch>();
@@ -109,9 +110,14 @@ export function MarketPanorama({ workspace, dates, refreshing, onLoad, onRefresh
     </div>
     {(historyState === 'error' || stockState === 'error') && <div className="mpa-load-error" role="status">{historyState === 'error' ? '历史截面加载失败，当前显示已有指数与宽度数据。' : '个股样本暂未加载，市场总览仍可使用。'}<button type="button" onClick={() => setAttempt(value => value + 1)}>重试</button></div>}
     <div className="mpa-context-strip"><span className="mpa-context-date">{date.slice(5)}</span><p>{active?.headline ?? '沿时间轴观察市场方向与行业强弱变化'}</p><span>上涨占比 <b>{ratio(active?.advanceRatio)}</b></span><span>成交额 <b>{amount(active?.totalAmount)}</b></span></div>
+    {selectedCode && <div className="mp-focus-line">
+      <strong>{active?.sectors.find(item => item.sectorCode === selectedCode)?.sectorName ?? `行业 ${selectedCode} 在该日缺少行情`}</strong>
+      <span>{date}</span>
+      <button type="button" onClick={() => setSelectedCode('')}>取消聚焦</button>
+    </div>}
     <PanoramaTrend frames={frames} selectedDate={date} benchmark={benchmark} onSelect={choose} />
     <div className="mpa-style-strip" aria-label="宽基指数风格对照"><div><strong>宽基表现</strong><span>当日 / 近20日</span></div>{(active?.indices ?? []).map((index, i) => <div key={index.code}><i style={{ background: indexColors[i % indexColors.length] }} /><span>{index.name}</span><strong data-sign={index.return1d == null ? undefined : Math.sign(index.return1d) || undefined}>{pct(index.return1d)}</strong><small data-sign={index.return20d == null ? undefined : Math.sign(index.return20d) || undefined}>{pct(index.return20d)}</small></div>)}</div>
-    <PanoramaMap sectors={active?.sectors ?? []} selectedCode={selectedCode} onSelect={setSelectedCode} metric={metric} onMetric={setMetric} stocks={research && research.businessDate === date ? research.stocks : []} stocksLoading={stockState === 'loading'} stocksError={stockState === 'error'} businessDate={date} watchedCodes={watchedCodes} onOpenStock={onOpenStock} onOpenStockDiscovery={onOpenStockDiscovery} />
+    <PanoramaMap focusOnMount={!!initialSector} sectors={active?.sectors ?? []} selectedCode={selectedCode} onSelect={setSelectedCode} metric={metric} onMetric={setMetric} stocks={research && research.businessDate === date ? research.stocks : []} stocksLoading={stockState === 'loading'} stocksError={stockState === 'error'} businessDate={date} watchedCodes={watchedCodes} onOpenStock={onOpenStock} onOpenStockDiscovery={onOpenStockDiscovery} />
     <div className="mpa-evolution"><PanoramaMatrix frames={frames} selectedDate={date} selectedCode={selectedCode} metric={metric} onSelect={choose} /><PanoramaRotation sectors={active?.sectors ?? []} selectedCode={selectedCode} onSelect={setSelectedCode} businessDate={date} /></div>
     <PanoramaCatalysts workspace={workspace} businessDate={date} sectors={active?.sectors ?? []} selectedCode={selectedCode} onSelect={setSelectedCode}
       hasSnapshot={date === workspace.businessDate || (history?.date === workspace.businessDate && !!history?.frames.some(frame => frame.businessDate === date))} />

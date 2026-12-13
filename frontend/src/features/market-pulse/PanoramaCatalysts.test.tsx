@@ -35,3 +35,15 @@ test('does not substitute current events for an earlier date without a saved sna
   expect(screen.queryByText('催化0')).not.toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalled();
 });
+
+test('shows a shared catalyst once with independently selectable industry evidence', () => {
+  const onSelect = vi.fn();
+  const event = workspace.eventConfirmations![0];
+  render(<PanoramaCatalysts {...props} workspace={{ ...workspace, eventConfirmations: [
+    event, { ...event, sectorCode: 'B', sectorName: '银行', marketReactionScore: 23 }
+  ] }} onSelect={onSelect} />);
+  expect(screen.getAllByText(event.title)).toHaveLength(1);
+  expect(screen.getByText(/行情 23/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '联动行业银行' }));
+  expect(onSelect).toHaveBeenCalledWith('B');
+});
