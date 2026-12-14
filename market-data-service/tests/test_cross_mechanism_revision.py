@@ -149,3 +149,32 @@ def test_order_comparison_preserves_partial_rejected_and_absent_fills_without_pa
     assert diff[1]["control"][0]["quantity"] == 100 and diff[1]["control"][0]["quantityRequested"] == 200
     assert diff[2]["strategy"][0]["reason"] == "停牌" and "price" not in diff[2]["strategy"][0]
     assert order_differences(dict(orders=[sale, buy], controlOrders=[buy, sale])) == []
+
+
+def test_reductions_reconcile_prior_target_and_real_holdings_without_assuming_an_exit():
+    path = [["2026-11-06", 7.9, 200], ["2026-11-09", 18., 100], ["2026-11-10", 24., 0]]
+    fill = dict(code="600001", at=path[1][0] + "T09:30:00", side="SELL", action="成交", quantity=100,
+                executionOpen=11., price=10.99, fee=5.55)
+    report = dict(trades=[dict(code=fill["code"], path=path)])
+    sample = dict(controlReview=report, controlOrders=[fill, dict(fill, at=path[2][0]), dict(fill, quantity=50)])
+    rows = cross_revision_evidence.partial_sales(sample, {path[0][0]: {"control": {"600001": .215}}}, control=True)
+    assert len(rows) == 1
+    assert rows[0]["before"] == 200 and rows[0]["after"] == 100 and rows[0]["target"] == .215
+    assert rows[0]["opening"] == 11. and rows[0]["fee"] == 5.55
+
+
+def test_later_iterations_get_prior_development_failures_but_not_holdout_or_future_children(tmp_path):
+    lab = PaperLab(tmp_path / "test.db", None)
+    parent, study = archive(lab)
+    study.update(name="调整仓位", adaptation="只改变小幅调整")
+    study["validation"]["revision"] = dict(comparison=dict(development={"changed": 0}, holdout={"private": True}))
+    study["review"] = "留出段评议"
+    with lab.db() as db:
+        for day in ("2026-12-14", "2026-12-15"):
+            child = db.execute("INSERT INTO paper_job(state,request,created,auto_key) VALUES('DONE',?,?,?)",
+                               (json.dumps(dict(dynamicParent=dict(job=parent))), day,
+                                "daily-mechanism-revision:" + day)).lastrowid
+            cross_job.save(db, child, dict(studies={study["family"]: study}))
+        _, attempts = cross_revision.previous(db, parent, NOW)
+    assert attempts == [dict(job=parent + 1, name=study["name"], adaptation=study["adaptation"],
+                             differences={"changed": 0}, sameOrders=True)]

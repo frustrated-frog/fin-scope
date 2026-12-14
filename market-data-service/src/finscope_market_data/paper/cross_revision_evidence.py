@@ -17,6 +17,32 @@ def brief(row, fields):
     return {k: row[k] for k in fields if k in row}
 
 
+def partial_sales(sample, sessions, *, control=False):
+    """Match only observed reductions whose prior and remaining shares reconcile to a fill."""
+    report, orders, column = (("controlReview", "controlOrders", "control") if control
+                              else ("tradeReview", "orders", "weights"))
+    paths = {}
+    for trade in sample[report]["trades"]:
+        path = trade.get("path", [])
+        for prior, current in zip(path, path[1:]):
+            if 0 < current[2] < prior[2]:
+                paths[current[0], trade["code"]] = (prior[0], prior[2], current[2])
+    rows = []
+    for event in sample[orders]:
+        if event["action"] != "成交" or event["side"] != "SELL":
+            continue
+        day, code = event["at"][:10], event["code"]
+        position = paths.get((day, code))
+        if not position or position[1] - position[2] != event["quantity"]:
+            continue
+        prior, before, after = position
+        weights = sessions[prior].get(column)
+        target = weights.get(code, 0.) if weights is not None else None
+        rows.append(dict(day=day, code=code, prior=prior, target=target, before=before, after=after,
+                         opening=event.get("executionOpen"), price=event["price"], fee=event["fee"]))
+    return rows
+
+
 def summarize(metrics, review, orders):
     trades = review["trades"]
     rejected = [e for e in orders if e.get("action") == "未成交"]
@@ -37,7 +63,7 @@ def evidence(start, end, days, main, control):
                                  examples=[brief(t, TRADE_FIELDS) for t in examples]))
 
 
-def development(sample):
+def development(sample, sessions):
     if cross_enrollment.incomplete_tape(sample):
         return None
     legs = []
@@ -46,7 +72,10 @@ def development(sample):
         if report.get("reason") or "trades" not in report or abs(report.get("unallocated", 1)) > .01:
             return None
         legs.append((sample[side], report, sample[orders]))
-    return evidence(sample["start"], sample["end"], sample["days"], *legs)
+    summary = evidence(sample["start"], sample["end"], sample["days"], *legs)
+    sales = partial_sales(sample, sessions)
+    summary["partialSales"] = dict(count=len(sales), recent=sales[-6:])
+    return summary
 
 
 def settled_leg(points, capital):

@@ -206,7 +206,10 @@ def report(lab, job, phase, source):
                 raise ValueError("该策略按开盘五分钟撮合，未运行日线近似")
             payload = historical(paired_sample(study, phase), source)
             if study["validation"].get("revision"):
+                from .cross_revision_evidence import partial_sales
                 payload["differences"] = order_differences(study["execution"][phase])
+                payload["partialSales"] = partial_sales(study["execution"][phase],
+                                                        study["selection"]["sessions"], control=True)
         else:
             payload = historical(data["phases"][phase], source)
     codes = {t["code"] for r in payload["rows"] for t in r.get("review", {}).get("trades", [])}

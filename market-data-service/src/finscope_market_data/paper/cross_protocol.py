@@ -152,6 +152,8 @@ parent 包含冻结源码、初筛、历史结果与可用模拟反馈。它们�
 固定原研究的开发、留出日期及次日开盘首根未复权五分钟撮合。保留原策略结构和风险退出，只实现假设指定的改动。
 沿用原代码对这些输入的处理，读取可能缺失的字段用 get。不得按证券代码、日期或事后表现特判。
 parent.diagnosis 仅供解释，运行时不可用。给出的历史交易、只在对照出现的交易不能当成新版本成交。
+持仓权重不变仍可能因开盘价与整手调整而交易。核对 priorDevelopment 中未改变委托的规则，避免重复。
+排名方案中 rebalanceBand 只在当前仓位不高于 maxWeight 时生效，池外保留权重不得高于当前仓位。
 """
         material["priorRevisions"] = [r["name"] for r in request.get("priorRevisions", [])]
     if request.get("revisionTrigger", {}).get("kind") == "LEADER":

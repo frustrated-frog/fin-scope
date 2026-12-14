@@ -40,10 +40,23 @@ def parent_record(db, job):
     return request, study, dict(mechanism=key, image=result["image"], digest=digest)
 
 
-def previous(db, job):
-    rows = db.execute("""SELECT request FROM paper_job WHERE auto_key GLOB 'daily-mechanism-revision:*'
-        AND json_extract(request,'$.dynamicParent.job')=? ORDER BY id DESC""", (job,))
-    return [json.loads(row[0]) for row in rows]
+def previous(db, job, now):
+    rows = db.execute("""SELECT j.id,j.request,w.result FROM paper_job j LEFT JOIN paper_walk_result w ON w.job=j.id
+        WHERE j.auto_key GLOB 'daily-mechanism-revision:*' AND j.created<?
+        AND json_extract(j.request,'$.dynamicParent.job')=? ORDER BY j.id DESC""", (now.isoformat(), job))
+    history, attempts = [], []
+    for child, raw, result in rows:
+        request = json.loads(raw)
+        history.append(request)
+        if not result or len(attempts) >= 4:
+            continue
+        row = next(iter(json.loads(result)["studies"].values()), None)
+        if row and row.get("validation", {}).get("revision"):
+            sample = row["execution"]["development"]
+            attempts.append(dict(job=child, name=row["name"], adaptation=row["adaptation"],
+                                 differences=row["validation"]["revision"]["comparison"]["development"],
+                                 sameOrders=sample["orders"] == sample["controlOrders"]))
+    return history, attempts
 
 
 def new_settlements(current, earlier):
@@ -64,7 +77,7 @@ def choose(db, now, cutoff):
         if not record:
             continue
         request, study, lock = record
-        history = previous(db, job)
+        history, attempts = previous(db, job, now)
         versions = study["versions"]
         live = cross_revision_evidence.forward(db, versions, cutoff)
         if live:
@@ -74,13 +87,14 @@ def choose(db, now, cutoff):
                 continue
             evidence = live
         elif not history:
-            evidence = cross_revision_evidence.development(study["execution"]["development"])
+            evidence = cross_revision_evidence.development(study["execution"]["development"],
+                                                           study["selection"]["sessions"])
         else:
             continue
         if not evidence:
             continue
         parent = dict(job=job, program=request["programs"][0], capital=request["capital"], pool="MARKET_DAILY",
-                      through=request["researchDate"], diagnosis=evidence)
+                      through=request["researchDate"], diagnosis=evidence, priorDevelopment=attempts)
         main = next((v for v in versions if not v["control"]), None)
         if main:
             parent["version"] = main["id"]

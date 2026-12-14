@@ -489,6 +489,10 @@ def prepare_revision(request, invoke):
 仅据 parent.diagnosis 复盘。DEVELOPMENT 仅为历史开发段，FORWARD 为配对模拟共同结算后的数据。
 strategy 与 control 是原实验两组。onlyControl 为对照已清仓、主策略全期未持有的交易，正负均保留，
 只作机会线索，不代表可额外取得的利润。给出具体数字，区分已实现和未实现，说明一个可以证伪的变化。
+partialSales 列出原版已核对的部分卖出，target 是前一收盘目标权重，before、after 是实持股数。
+收盘维持权重不保证次日维持股数，开盘价格、资金和整手约束都可能触发调仓。
+priorDevelopment 只列原研究的既往迭代在开发段较原主策略的差异。sameOrders 表示委托相同，
+不能当成有效改善。对已尝试却没有改变成交的规则，先解释原因再选择其他可实际触发的修改。
 不得推断留出段结果，不得写死日期和证券。"""
     if parent.get("paperTier") == "EXPLORATORY":
         aim += "探索模拟尚未通过核心条件。结合分组原因、主策略和对照的实际成交、费用与持仓差异提出新版本，保留原账户。"
