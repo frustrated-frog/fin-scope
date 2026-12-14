@@ -90,9 +90,15 @@ def allocations(book, weights, openings):
     return quantities, requested
 
 
-def trade(book, weights, bars, day, *, quote, capacity, reject, retry=None, bounds=None):
+def trade(book, weights, bars, day, *, quote, capacity, reject, retry=None, bounds=None,
+          opening_policy=None):
     openings = {code: quote(bar) for code, bar in bars.items()}
     held, targets = allocations(book, weights, openings)
+    book.pop("lotDecisions", None)
+    if opening_policy and retry is None:
+        decisions = opening_policy(book, weights, held, targets, openings, day)
+        if decisions:
+            book["lotDecisions"] = decisions
     orders, retained = [], {}
     codes = weights.keys() | held.keys()
     if retry is not None:

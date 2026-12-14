@@ -239,6 +239,7 @@ def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None
     diagnostics = [Counter(), Counter()]
     deviations = [[], []]
     events = [[], []]
+    lot_decisions = [[], []]
     curve = []
     exposures = [[], []]
     matcher = opening_match or cross_live.match_open
@@ -257,6 +258,7 @@ def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None
                 target = book["crossTargets"]
                 raw = tape.openings(day, target.keys() | book["positions"].keys() | retries[i].keys())
                 trades, retained = target_match(book, target, raw, opening, None if fresh else retries[i])
+                lot_decisions[i].extend(book.pop("lotDecisions", []))
                 retries[i] = retained if fresh else {}
                 if not fresh:
                     diagnostics[i]["retryOrders"] += len(trades)
@@ -345,7 +347,7 @@ def replay(panel, sample, tape, capital, *, attribution=None, opening_match=None
             variation[key] = None
     return dict(start=days[0], end=days[-1], days=len(days), capital=capital, strategy=result[0], control=result[1],
                 benchmark=panel.index[days[-1]] / panel.index[days[0]] - 1, curve=curve, orders=events[0],
-                controlOrders=events[1],
+                controlOrders=events[1], **({"lotDecisions": lot_decisions} if any(lot_decisions) else {}),
                 indexCurve={day: panel.index[day] / panel.index[days[0]] for day in days},
                 **variation)
 

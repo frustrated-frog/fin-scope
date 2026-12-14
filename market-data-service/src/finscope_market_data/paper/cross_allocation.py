@@ -31,6 +31,7 @@ class RankedTargets(BaseModel):
     expectedReturns: dict[str, float] | None = None
     exposurePolicy: ExposurePolicy | None = None
     bufferWeakAdditions: bool = False
+    openingPolicy: Literal["KEEP_LOTS_V1"] | None = None
     allocation: Literal["EQUAL", "MIN_VARIANCE", "RISK_PARITY"] = "EQUAL"
     horizon: int = Field(default=1, ge=1, le=10)
 

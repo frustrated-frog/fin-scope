@@ -11,7 +11,7 @@ from ..providers.baostock_suspensions import BaostockSuspensionProvider
 from ..providers.base import ProviderError
 from ..research_panel import stock_key
 from ..risk_factors import BENCHMARK
-from . import alpha_forward_prices, cross_allocation, cross_targets, forward_attribution, research_rights
+from . import alpha_forward_prices, cross_allocation, cross_lot_retention, cross_targets, forward_attribution, research_rights
 from . import cross_contracts, cross_flows, cross_migration
 from .alpha_daily import get
 from .cross_universe import DatedSelection, UniverseScreen
@@ -131,7 +131,7 @@ def match_targets(book, weights, bars, end, retry):
         book, weights, bars, end.replace(minute=30), quote=lambda bar: bar.open,
         capacity=lambda bar: (int(bar.volume * .05), "首根五分钟成交量的 5% 不足一个交易单位"),
         reject=lambda order, bar, _: unfilled_reason(order, bar, end), retry=retry,
-        bounds=lambda bar: (bar.low, bar.high),
+        bounds=lambda bar: (bar.low, bar.high), opening_policy=cross_lot_retention.apply,
     )
 
 
@@ -153,6 +153,8 @@ def match_weight_open(book, bars, end, published, capital):
                  events=trades, holdings={c: sum(q for _, q in p["lots"]) for c, p in book["positions"].items()},
                  benchmark=book.get("crossBenchmark", capital), scores={}, targetDeviation=book["crossRealized"],
                  reason="按开盘价格分配整手及跟踪未完成目标")
+    if book.get("lotDecisions"):
+        point["lotDecisions"] = book.pop("lotDecisions")
     forward_attribution.record_marks(book, point)
     return point
 
@@ -256,6 +258,7 @@ def decide_portfolio(book, rows, day, program, capital, end, control, raw, panel
                 weights, _ = marginal_budget(weights, book, {day: market}, day, events, carry=False)
                 if events:
                     policy["marginalBudget"] = events[0]
+            cross_lot_retention.freeze(decision, policy, weights, held, day)
         return weights, policy
     return decision, None
 
