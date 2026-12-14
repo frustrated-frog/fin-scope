@@ -3,7 +3,7 @@ import asyncio
 from datetime import date, datetime
 
 from ..forecast.trading_calendar import consecutive_observed_sessions
-from . import cross_flows, cross_managed
+from . import cross_contracts, cross_flows, cross_managed, cross_migration
 from .alpha_daily import save
 from .cross_trial_tape import TrialDailyTape, VerifiedOpeningTape
 from .engine import SHANGHAI
@@ -60,18 +60,30 @@ def run_phase(panel, program, runtime, selection, days, frames, capital, fill):
 
 
 def evaluate(panel, program, runtime, capital, selection, key, end, fill):
-    frames = cross_managed.schedule(panel, panel.days, selection, program.cadence)
-    if set(frames) != set(panel.days) or not all(frames.values()):
-        raise ValueError("缺少当日可用初筛截面")
     diagnostics = dict(mechanism=key)
-    if key == "inflow":
+    if key == "contracts":
+        frames = cross_contracts.schedule(panel, selection)
+        events = [e for s in selection.sessions.values() for e in s["contracts"]["events"]]
+        diagnostics.update(events=len(events), eligible=sum(not e["reason"] for e in events),
+                           eventDays=sum(bool(s["contracts"]["events"]) for s in selection.sessions.values()))
+    else:
+        frames = cross_managed.schedule(panel, panel.days, selection, program.cadence)
+        if set(frames) != set(panel.days) or not all(frames.values()):
+            raise ValueError("缺少当日可用初筛截面")
+    if key in ("inflow", "migration"):
         if fill:
             asyncio.run(cross_flows.backfill(selection.root, selection.sessions, end))
-        coverage = cross_flows.attach_prior(selection.root, frames, sorted(panel.index), end)
+        length = 6 if key == "migration" else 3
+        coverage = cross_flows.attach_prior(selection.root, frames, sorted(panel.index), end, length=length)
         for day, data in coverage.items():
             if not cross_flows.usable(data):
-                raise ValueError(f"{day} 连续三日资金流覆盖不足，需补取历史资金流")
+                raise ValueError(f"{day} 连续 {length} 日资金流覆盖不足，需补取历史资金流")
             selection.sessions[day]["flowCoverage"] = data
+            if key == "migration":
+                sector = cross_migration.attach(frames[day])
+                if not sector:
+                    raise ValueError(f"{day} 缺少可比较行业")
+                selection.sessions[day]["migration"] = sector
         diagnostics.update(complete=sum(c["complete"] for c in coverage.values()),
                            screened=sum(c["screened"] for c in coverage.values()))
     execution = dict(method=METHOD)

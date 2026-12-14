@@ -85,8 +85,10 @@ def lagged(root, sessions, end, days):
     return observations
 
 
-def attach_prior(root, frames, sessions, end, *, live_cutoff=None):
-    """Join a complete prior three-session window to each screened row, never today's flow."""
+def attach_prior(root, frames, sessions, end, *, live_cutoff=None, length=3):
+    """Join a complete prior trading-session window to each screened row, never today's flow."""
+    if length not in (3, 6):
+        raise ValueError("资金流窗口仅支持三个或六个交易日")
     folder = "prospective-flow" if live_cutoff is not None else "daily-flow"
     directory = root / "strategy-trials" / folder / date.fromisoformat(end).isoformat()
     observations = {}
@@ -108,8 +110,8 @@ def attach_prior(root, frames, sessions, end, *, live_cutoff=None):
     coverage = {}
     for day, rows in frames.items():
         i = index.get(day, -1)
-        window = sessions[i - 3:i + 1] if i >= 3 else []
-        valid = len(window) == 4 and all(consecutive_observed_sessions(
+        window = sessions[i - length:i + 1] if i >= length else []
+        valid = len(window) == length + 1 and all(consecutive_observed_sessions(
             date.fromisoformat(a), date.fromisoformat(b)) for a, b in zip(window, window[1:]))
         count = 0
         for code, row in rows.items():
@@ -126,11 +128,11 @@ def usable(coverage):
     return coverage["screened"] > 0 and coverage["complete"] >= .9 * coverage["screened"]
 
 
-async def prospective(root, day, frame, sessions, clock):
+async def prospective(root, day, frame, sessions, clock, *, length=3):
     """One capture shared by both portfolios, with a bounded wait before retrying next cycle."""
     try:
         async with asyncio.timeout(75):
             await backfill(root, {day: {"ready": list(frame)}}, day, prospective=True)
     except (OSError, TimeoutError, ProviderError):
         pass
-    return attach_prior(root, {day: frame}, sessions, day, live_cutoff=clock())[day]
+    return attach_prior(root, {day: frame}, sessions, day, live_cutoff=clock(), length=length)[day]

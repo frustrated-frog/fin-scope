@@ -88,6 +88,48 @@ def _reversal(ctx):
     return _portfolio(ctx, entries, keep)
 
 
+def _migration(ctx):
+    entries = []
+    for code, row in ctx["rows"].items():
+        trend = row.get("migration")
+        week = row["momentum_5"]
+        if not trend or week is None or not -.05 <= week <= .07 or trend["recent"] <= 0:
+            continue
+        if trend["sector"] <= 0 or trend["spread"] <= 0 or trend["breadth"] < .6:
+            continue
+        if not ctx["control"] and not trend["crossed"]:
+            continue
+        entries.append((trend["spread"], trend["recent"], code))
+    ordered = sorted(entries, key=lambda x: (-x[0], -x[1], x[2]))
+    ranks = [(-i, code) for i, (_, _, code) in enumerate(ordered)]
+
+    def keep(pos, row):
+        trend = (row or {}).get("migration")
+        return (pos["holdingCalendarDays"] < 7 and pos["price"] > .93 * pos["averageCost"]
+                and (not trend or trend["spread"] > 0))
+
+    return _portfolio(ctx, ranks, keep, diversify=True)
+
+
+def _contracts(ctx):
+    entries = []
+    for code, row in ctx["rows"].items():
+        if row.get("order_event") != "NEW":
+            continue
+        change, amount = row["return_1"], row["avg_amount_20"]
+        if change is None or not -.04 < change < .06 or not amount:
+            continue
+        if not ctx["control"] and change <= 0:
+            continue
+        entries.append((amount, code))
+
+    def keep(pos, row):
+        return ((row or {}).get("order_event") != "BLOCKED" and pos["holdingCalendarDays"] < 5
+                and .94 * pos["averageCost"] < pos["price"] < 1.10 * pos["averageCost"])
+
+    return _portfolio(ctx, entries, keep)
+
+
 def programs():
     inflow = _program(
         _inflow, "RESIDUAL", "资金持续流入 · 价格滞后",
@@ -96,8 +138,29 @@ def programs():
         "近五日涨跌在 −4% 至 +3%，当日涨跌幅绝对值低于 4%。三日均净流入，最长持有十自然日，亏 7% 或赚 12% 退出。",
         "保留相同累计净流入为正和价格条件，取消逐日均为正的要求。", "2026-01-05", 60)
     inflow.screen.count = 120
+    migration = _program(
+        _migration, "RESIDUAL", "行业资金迁移 · 净流入转强",
+        "相同成分股的资金流由弱转强时，新近领先的行业比已经领先的行业更有延续性。",
+        "日均成交额前 300 只中，按当时已知行业分组。比较决策日前两组三日净流入除以三倍近 20 日均成交额，"
+        "每行业至少四只有效股票，行业与样本整体分别取中位数。",
+        "行业从不高于样本中位数转为领先，近期中位数为正且六成净流入。按行业领先幅度及个股流入强度选股，"
+        "五日涨跌 −5% 至 +7%，每行业一席。最长七自然日，亏 7% 或行业失去领先时退出。",
+        "保留近期正流入、广度及行业领先条件，取消前一窗口不得领先的限制。", "2026-09-28", 20)
+    migration.screen.count = 300
+    contracts = _program(
+        _contracts, "DISCLOSURE", "订单催化 · 首次披露与收涨确认",
+        "有明确主体的中标或卖方签约消息出现后，决策日收涨确认能否改善短期扣费结果？",
+        "按新闻版本首次可用时间匹配发行人。只取相邻收盘间发布且新获知的订单，五个交易日内同一公司只认一次，"
+        "剔除意向、候选和近期撤销或重大不利消息。未假定合同额等于利润。",
+        "近 20 日均成交额至少 5000 万元，按流动性排序，决策日收涨且低于 6%。最长五自然日，"
+        "亏 6%、赚 10% 或出现不利消息时退出。",
+        "同一批订单、相同持仓退出规则，取消收涨确认，仍要求决策日涨跌在 −4% 到 +6% 之间。",
+        "2026-09-28", 20)
+    contracts.screen.count = 6000
     return {
         "inflow": inflow,
+        "migration": migration,
+        "contracts": contracts,
         "rotation": _program(
             _rotation, "RESIDUAL", "行业轮动 · 广度与成交扩张",
             "行业上涨加速且六成成员收涨时，成交扩张可能提高轮动延续性。",
