@@ -3,8 +3,11 @@ import asyncio
 from datetime import datetime, time, timedelta
 import json
 import logging
+from types import SimpleNamespace
 
 from ..forecast.trading_calendar import next_session, previous_session
+from ..providers.baostock_suspensions import BaostockSuspensionProvider
+from ..providers.base import ProviderError
 from ..research_panel import stock_key
 from ..risk_factors import BENCHMARK
 from . import alpha_forward_prices, cross_allocation, cross_flows, cross_targets, forward_attribution, research_rights
@@ -335,6 +338,29 @@ def expire_weight_plan(book, as_of, next_day, published):
     return events
 
 
+def prospective_suspensions(paper, account, book, raw, day, cache):
+    """Only newly enrolled mechanisms opt into raw suspension marks. Never read trial caches."""
+    missing = book["positions"].keys() - raw.keys()
+    if not missing:
+        return {}
+    with paper.db() as db:
+        enabled = db.execute("""SELECT 1 FROM paper_version WHERE id=?
+            AND json_type(history,'$.crossResearch.validation.mechanism')='text'""", (account,)).fetchone()
+    if not enabled:
+        return {}
+    provider = BaostockSuspensionProvider()
+    for code in sorted(missing - cache.keys()):
+        symbol = code + (".SH" if code.startswith("6") else ".SZ")
+        try:
+            response = provider.fetch(symbol, day)
+            price = provider.confirmed_close(response, symbol, day)
+            cache[code] = (dict(close=price, source=provider.source, captured=now().isoformat(), response=response)
+                           if price is not None else None)
+        except (ProviderError, ValueError):
+            cache[code] = None
+    return {c: cache[c] for c in sorted(missing) if cache[c]}
+
+
 def evening(paper, rows, stamp, *, refreshed=None):
     day = previous_session(stamp.date() + timedelta(days=int(stamp.hour >= 17)))
     if not day:
@@ -358,7 +384,7 @@ def evening(paper, rows, stamp, *, refreshed=None):
     raw = alpha_forward_prices.equity_closes(root, as_of)
     recent = paper.index_store.daily_history_as_of(BENCHMARK, as_of, 1)
     benchmark = next((b.close for b in recent if b.trade_date == as_of and b.is_complete and b.close > 0), None)
-    markets, panels, shortlists = {}, {}, {}
+    markets, panels, shortlists, statuses = {}, {}, {}, {}
     pending_signal_sets = {spec["rule"].get("crossSignalSet") for _, spec, book, due in selected if due or book["pending"]}
     if pending_signal_sets:
         prices = validation_additions(root, as_of)
@@ -372,7 +398,11 @@ def evening(paper, rows, stamp, *, refreshed=None):
         point = None
         missed = expire_weight_plan(book, as_of, next_day, stamp)
         if row["started"] < end.isoformat() and book.get("crossMarkDay") != as_of:
-            point = settle(book, raw, end, spec["capital"], benchmark)
+            suspended = prospective_suspensions(paper, row["id"], book, raw, day, statuses)
+            marks = raw | {c: SimpleNamespace(close=item["close"]) for c, item in suspended.items()} if suspended else raw
+            point = settle(book, marks, end, spec["capital"], benchmark)
+            if suspended:
+                point["suspensions"] = suspended
             point["events"].extend(missed)
             if book["pending"] and book.get("crossPlan", {}).get("day", "9999") <= as_of:
                 point["events"] = [dict(o, action="未成交", reason="开盘撮合窗口已过") for o in book["pending"]]

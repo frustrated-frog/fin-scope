@@ -241,3 +241,33 @@ def test_flow_evening_supply_failure_is_neither_exit_nor_consumed_plan(tmp_path,
         book = json.loads(account["book"])
         assert not book.get("crossPeriod") and not book.get("crossPlan")
         assert "资金流" in account["status"] and book["flowCoverage"]["complete"] == 0
+
+
+def test_live_halt_uses_fresh_status_for_new_books_only_and_shares_one_lookup(tmp_path, monkeypatch):
+    from finscope_market_data.paper import cross_live
+    from finscope_market_data.providers.baostock_suspensions import BaostockSuspensionProvider, FIELDS
+
+    lab = PaperLab(tmp_path / "test.db", None)
+    current, archive, _ = flow_fixture()
+    previous, legacy, _ = fixture()
+    study.register(lab, previous, legacy)
+    study.register(lab, current, archive)
+    day = datetime.fromisoformat("2026-12-11").date()
+    cache, requests = {}, []
+    book = {"positions": {"600001": {}}}
+
+    def fetch(provider, symbol, when):
+        requests.append((symbol, when))
+        return dict(fields=list(FIELDS), rows=[[str(when), "sh.600001", "10", "10", "10", "10", "", "", "3", "0"]])
+
+    monkeypatch.setattr(BaostockSuspensionProvider, "fetch", fetch)
+
+    def marks(version):
+        return cross_live.prospective_suspensions(lab, version["id"], book, {}, day, cache)
+
+    assert marks(legacy["studies"]["RESIDUAL"]["versions"][0]) == {}
+    assert not requests
+    for leg in archive["studies"]["RESIDUAL"]["versions"]:
+        assert marks(leg)["600001"]["close"] == 10.
+    assert requests == [("600001.SH", day)]
+    assert marks(legacy["studies"]["RESIDUAL"]["versions"][1]) == {}
