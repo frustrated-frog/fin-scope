@@ -280,7 +280,8 @@ function ReviewBody({ data, source, rule, select, paired }: {
   </>;
 }
 
-export function TradeReview({ job, phase, onPhase, validation, suspensions }: {
+export function TradeReview({ job, phase, onPhase, validation, suspensions, personal = false }: {
+  personal?: boolean;
   job: number; phase: Phase; onPhase: (p: Phase) => void; validation?: Validation;
   suspensions?: Record<string, Record<string, number>>;
 }) {
@@ -288,12 +289,12 @@ export function TradeReview({ job, phase, onPhase, validation, suspensions }: {
   const [rule, select] = useState('BASE');
   const [attempt, retry] = useState(0);
   const [loaded, setLoaded] = useState<{key: string; data?: Report; error?: string}>();
-  const key = [job, phase, source, attempt].join('/');
+  const key = [personal, job, phase, source, attempt].join('/');
   useEffect(() => {
     const ctrl = new AbortController();
     api<Report>('/api/quant/paper/versions/desk-studies', {
       method: 'POST', signal: ctrl.signal,
-      body: JSON.stringify({ mode: 'alphaTrial', version: 1, researchJob: job, trialPhase: phase, trialSource: source }),
+      body: JSON.stringify({ mode: personal ? 'personalTrial' : 'alphaTrial', version: 1, researchJob: job, trialPhase: phase, trialSource: source }),
     }).then(data => {
       if (!ctrl.signal.aborted) {
         setLoaded(data.job === job ? {key, data} : {key, error: '研究编号不匹配，请重新读取'});
@@ -304,10 +305,10 @@ export function TradeReview({ job, phase, onPhase, validation, suspensions }: {
       }
     });
     return () => ctrl.abort();
-  }, [key, job, phase, source]);
+  }, [key, job, phase, source, personal]);
   return <section className="tr-panel" aria-label="策略交易复盘">
-    <div className="tr-line tr-head"><h4>交易复盘 · #{job}</h4>
-      <div className="dr-phase">{(Object.keys(sources) as Source[]).filter(s => !validation || s !== 'daily').map(s =>
+    <div className="tr-line tr-head"><h4>交易复盘 · {personal ? 'R' : '#'}{job}</h4>
+      <div className="dr-phase">{(Object.keys(sources) as Source[]).filter(s => !(validation || personal) || s !== 'daily').map(s =>
         <button key={s} type="button" aria-pressed={source === s} onClick={() => setSource(s)}>{sources[s]}</button>)}</div>
       {source !== 'forward' && <div className="dr-phase">{(['development', 'holdout'] as const).map(p =>
         <button key={p} type="button" aria-pressed={phase === p} onClick={() => onPhase(p)}>
@@ -323,7 +324,7 @@ export function TradeReview({ job, phase, onPhase, validation, suspensions }: {
           <span key={day + code}>{day} · {code} · {price.toFixed(2)} 元</span>))}
       </div>}
     {loaded?.key !== key ? <p role="status">正在读取交易账本…</p> :
-      loaded.data ? <ReviewBody key={key} paired={!!validation} data={loaded.data} source={source} rule={rule} select={select} /> :
+      loaded.data ? <ReviewBody key={key} paired={!!validation || personal} data={loaded.data} source={source} rule={rule} select={select} /> :
         <p role="alert">{loaded.error} <button type="button" onClick={() => retry(x => x + 1)}>重新读取</button></p>}
   </section>;
 }

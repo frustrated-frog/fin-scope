@@ -1,0 +1,126 @@
+.pr-desk {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--st-ink-soft);
+  --muted: var(--st-muted);
+  --ink: var(--st-ink);
+}
+.pr-grid {
+  display: grid;
+  grid-template-columns: minmax(308px, 30%) minmax(0, 1fr);
+  gap: 10px;
+}
+.pr-box {
+  min-width: 0;
+  border: 1px solid var(--st-line);
+  background: var(--st-panel);
+  border-radius: var(--st-radius-xs);
+  overflow-wrap: anywhere;
+}
+.pr-box h4, .pr-box strong {
+  color: var(--st-ink);
+  font-size: 13px;
+  margin: 0;
+}
+.pr-box h4, .pr-line {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--st-line);
+}
+.pr-box h4, .pr-desk > header, .pr-line:first-child { background: var(--st-head-grad); }
+.pr-box > .pr-line:last-child { border-bottom: 0; }
+.pr-line {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+.pr-desk > header small { margin-left: auto; }
+.pr-box small { font-size: 11px; color: var(--st-muted); }
+.pr-box p, .pr-desk > p { margin: 9px 12px; color: var(--st-muted); }
+.pr-desk p[role="alert"] { color: var(--st-warn); }
+.pr-desk p[role="status"] { color: var(--st-cyan); }
+.pr-box .pr-line > button, .pr-box.pr-line > button, .pr-box select, .pr-inputs input {
+  border: 1px solid var(--st-line-strong);
+  background: var(--st-bg);
+  color: var(--st-ink);
+  font: inherit;
+  border-radius: var(--st-radius-xs);
+  padding: 5px 9px;
+}
+.pr-box select { flex: 1; width: 0; min-width: 120px; text-overflow: ellipsis; }
+.pr-box .pr-line > button.pr-primary {
+  color: var(--st-cyan);
+  border-color: var(--st-accent);
+  background: var(--st-accent-soft);
+}
+.pr-box button:disabled { opacity: .55; cursor: default; }
+.pr-box button:enabled:hover, .pr-box .pr-choice:hover {
+  background: var(--st-accent-soft);
+  color: var(--st-ink);
+  cursor: pointer;
+}
+.pr-jobs, .pr-scroll {
+  max-height: 295px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--st-line-strong) transparent;
+}
+.pr-jobs button {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  width: 100%;
+  padding: 9px 12px;
+  font: inherit;
+  color: var(--st-ink);
+  border: 0;
+  border-bottom: 1px solid var(--st-line);
+  border-radius: 0;
+  background: transparent;
+}
+.pr-jobs button[aria-pressed="true"] {
+  box-shadow: inset 3px 0 var(--st-accent);
+  background: var(--st-accent-soft);
+}
+.pr-jobs b { color: var(--st-cyan); font: 600 13px var(--st-mono); }
+.pr-jobs em { color: var(--st-ink-soft); font-size: 11px; font-style: normal; }
+.pr-jobs small { display: block; margin-top: 3px; }
+.pr-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0,1fr));
+  border-bottom: 1px solid var(--st-line);
+}
+.pr-metrics div { padding: 8px 12px; font-size: 11px; color: var(--st-muted); }
+.pr-metrics div + div { border-left: 1px solid var(--st-line); }
+.pr-metrics b { display: block; margin-top: 3px; color: var(--st-ink); font: 600 16px var(--st-mono); }
+.pr-metrics .positive { color: var(--st-up); }
+.pr-metrics .negative { color: var(--st-down); }
+.pr-box .qt-series { padding: 9px 12px 2px; border-bottom: 1px solid var(--st-line); }
+.pr-box .qt-series svg { max-height: 185px; }
+.pr-box label { display: flex; align-items: center; gap: 7px; }
+.pr-box input[type="checkbox"] { accent-color: var(--st-accent); margin: 0; }
+.pr-inputs, .pr-form > label, .pr-choice { padding: 12px; }
+.pr-inputs, .pr-choice { border-bottom: 1px solid var(--st-line); }
+.pr-inputs { display: flex; gap: 22px; }
+.pr-inputs input { width: 135px; font-family: var(--st-mono); }
+.pr-scroll table { width: 100%; border-spacing: 0; white-space: nowrap; }
+.pr-scroll :is(th,td) {
+  font-size: 12px;
+  font-weight: 400;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--st-line);
+  text-align: right;
+}
+.pr-scroll th:first-child { text-align: left; color: var(--st-ink); }
+.pr-scroll thead th { position: sticky; top: 0; background: var(--st-bg); color: var(--st-muted); }
+@container (max-width: 925px) {
+  .pr-grid { grid-template-columns: minmax(0,1fr); }
+  .pr-jobs { max-height: 155px; }
+}
