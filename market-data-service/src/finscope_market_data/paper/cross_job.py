@@ -629,8 +629,9 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
                        strategyCapital=bool(terms))
         if isinstance(candidate, DynamicProgram):
             mode = evidence["selection"]["mode"]
-            if evidence.get("validation", {}).get("mechanism") == "inflow":
-                request["crossSignalSet"] = "FLOW_V1"
+            signal = cross_live.DATED_INPUTS.get(evidence.get("validation", {}).get("mechanism"))
+            if signal:
+                request["crossSignalSet"] = signal
             parent = evidence.get("revisionOf", {}).get("version")
             if parent:
                 request["parent"] = parent
@@ -696,7 +697,7 @@ def reports(jobs, selected_job=None):
                            ORDER BY id DESC LIMIT 5)
                OR j.id IN (SELECT max(id) FROM paper_job WHERE auto_key GLOB 'daily-candidate:*'
                            AND state='DONE' GROUP BY json_extract(request,'$.researchSource.id')
-                           ORDER BY max(id) DESC LIMIT 7)
+                           ORDER BY max(id) DESC LIMIT 9)
                OR (json_extract(j.request,'$.dynamicUniverse')=1 AND j.id IN
                    (SELECT id FROM paper_job WHERE json_extract(request,'$.dailyPython')=1 ORDER BY id DESC LIMIT 12))
                OR (j.id IN (?,?) AND json_extract(j.request,'$.crossSection')=1)
@@ -758,9 +759,14 @@ def reports(jobs, selected_job=None):
                     account = db.execute("SELECT started,lifecycle,status,book FROM paper_account WHERE id=?",
                                          (version["id"],)).fetchone()
                     if account:
+                        book = json.loads(account["book"])
+                        plan = book.get("crossPlan")
                         versions.append(dict(version, started=account["started"], lifecycle=account["lifecycle"],
-                                             status=account["status"], plan=json.loads(account["book"]).get("crossPlan"),
-                                             exposure=json.loads(account["book"]).get("crossRealized")))
+                                             status=account["status"], plan=plan, exposure=book.get("crossRealized")))
+                        current = book.get("signalEvidence")
+                        if (not version.get("control") and study.get("validation") and current and plan
+                                and current["day"] == plan.get("asOf")):
+                            study["validation"]["latest"] = dict(current, version=version["id"], targetDay=plan["day"])
                 if study.get("validation"):
                     study["hasTrial"] = True
                     study["validation"]["forward"] = cross_trial_report.prospective_validation(

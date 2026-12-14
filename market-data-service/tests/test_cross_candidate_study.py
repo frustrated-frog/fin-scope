@@ -163,13 +163,15 @@ def test_latest_candidate_remains_visible_after_new_daily_jobs(tmp_path):
     assert [row["id"] for row in study.cross_job.reports(lab.jobs)] == [7, 6, 5, 4, 3, 2]
 
 
-def flow_fixture():
+def flow_fixture(key="inflow"):
     _, result, row = fixture()
-    program = study.load_candidate(None, "inflow", None)
-    request = study.research_request(program, "inflow", result["asOf"], row["funding"])
+    program = study.load_candidate(None, key, None)
+    request = study.research_request(program, key, result["asOf"], row["funding"])
     row.update({k: v for k, v in request["programs"][0].items() if k != "code"})
     row["selection"].update(rule=program.screen.model_dump(mode="json"), sessions={})
-    row["validation"] = dict(mechanism="inflow", blocks=[])
+    row["validation"] = dict(mechanism=key, blocks=[])
+    result["studies"] = {program.family: row}
+    result["funding"] = {program.family: row["funding"]}
     row["execution"] = row.pop("dailyExecution")
     for sample in row["execution"].values():
         sample.update(openingGaps={}, actionErrors={}, unresolved=[], tradeReview={"trades": [], "switches": []},
@@ -271,3 +273,17 @@ def test_live_halt_uses_fresh_status_for_new_books_only_and_shares_one_lookup(tm
         assert marks(leg)["600001"]["close"] == 10.
     assert requests == [("600001.SH", day)]
     assert marks(legacy["studies"]["RESIDUAL"]["versions"][1]) == {}
+
+
+@pytest.mark.parametrize("key,signal", [("migration", "MIGRATION_V1"), ("contracts", "CONTRACTS_V1")])
+def test_specialized_inputs_are_pinned_for_both_legs_and_isolated_from_generic_replays(tmp_path, key, signal):
+    lab = PaperLab(tmp_path / "test.db", None)
+    request, result, row = flow_fixture(key)
+    job = study.register(lab, request, result)
+    with lab.db() as db:
+        rules = [json.loads(spec)["rule"] for spec, in db.execute("SELECT spec FROM paper_version")]
+        assert len(rules) == 2 and all(rule["crossSignalSet"] == signal for rule in rules)
+        assert {rule["crossControl"] for rule in rules} == {True, False}
+        cutoff = max(datetime.now(study.SHANGHAI), datetime.fromisoformat("2026-12-14T18:00:00+08:00")) + timedelta(days=1)
+        assert daily_python.dynamic_revisions(db, cutoff) == ({}, {})
+    assert study.register(lab, request, result) == job

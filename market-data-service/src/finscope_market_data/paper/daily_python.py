@@ -214,6 +214,8 @@ def feedback(db, cutoff, *, limit=10, version_id=None):
 
 def dynamic_revisions(db, cutoff, *, leaders=False):
     """Earlier completed dynamic studies, including hypotheses never promoted to paper accounts."""
+    from .cross_live import DATED_INPUTS
+
     versions, studies = {}, {}
     campaigns = db.execute("""
         WITH available AS (
@@ -243,8 +245,8 @@ def dynamic_revisions(db, cutoff, *, leaders=False):
             continue
         program = programs[0]
         row = json.loads(raw_result)["studies"].get(program["family"], {})
-        if row.get("validation", {}).get("mechanism") == "inflow":
-            # Generic revisions cannot replay the parent's dated three-session flow inputs.
+        if row.get("validation", {}).get("mechanism") in DATED_INPUTS:
+            # Generic revisions do not yet replay a parent's dated flow or news contract.
             continue
         if not row.get("selection") or row.get("holdout", {}).get("end", "9999") >= str(cutoff.date()):
             continue

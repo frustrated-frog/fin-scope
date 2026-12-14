@@ -100,3 +100,31 @@ def test_contract_price_confirmation_is_the_only_control_difference():
             for i, change in enumerate((-.015, .01, .08, -.09))}
     assert decision(cross_mechanisms._contracts, rows) == ["1"]
     assert decision(cross_mechanisms._contracts, rows, True) == ["0", "1"]
+
+
+def test_live_order_feed_distinguishes_no_events_and_no_source(tmp_path, monkeypatch):
+    from finscope_market_data.paper import cross_live
+    panel = SimpleNamespace(index=dict.fromkeys(DAYS), members={DAY: MEMBERS})
+    signal = "CONTRACTS_V1"
+    rows, error, evidence = cross_live.dated_inputs(tmp_path, signal, panel, DAY, {CODE: {}})
+    assert not rows and "新闻版本" in error and not evidence
+    stamp = DAY + "T13:00:00"
+    unseen = SimpleNamespace(rows=[("z", 1, "其他企业：签订销售合同", "NEWS", stamp, stamp)])
+    monkeypatch.setattr(cross_contracts, "load", lambda *a: unseen)
+    rows, error, evidence = cross_live.dated_inputs(tmp_path, signal, panel, DAY, {CODE: {}})
+    assert not rows and error is None and evidence["contracts"]["events"] == []
+
+
+def test_live_migration_rejects_undercovered_industries_even_with_complete_feed(tmp_path, monkeypatch):
+    from finscope_market_data.paper import cross_live
+    panel = SimpleNamespace(index=dict.fromkeys(DAYS))
+    frame = {CODE: dict(industry="能源", avg_amount_20=1e8, prior_flows=[1] * 6)}
+
+    async def complete(*args, length):
+        assert length == 6
+        return dict(complete=1, screened=1, dates=DAYS[:-1])
+
+    monkeypatch.setattr(cross_flows, "prospective", complete)
+    rows, error, evidence = cross_live.dated_inputs(tmp_path, "MIGRATION_V1", panel, DAY, frame)
+    assert "可比较行业" in error and not rows
+    assert evidence["flowCoverage"]["day"] == DAY

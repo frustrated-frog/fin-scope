@@ -22,7 +22,8 @@ SOURCES = {
     "recovery": "https://www.nber.org/papers/w17653",
     "disclosure": BRIEFS["DISCLOSURE"][0],
 }
-MECHANISMS = {"inflow": "资金行为", "rotation": "资金行为", "reversal": "行为偏差"}
+MECHANISMS = {"inflow": "资金行为", "rotation": "资金行为", "reversal": "行为偏差",
+              "migration": "资金行为", "contracts": "信息优势"}
 CAPITAL = 10000
 
 
@@ -90,6 +91,10 @@ def assemble(lab, key, parent, end, program, image, development, holdout, execut
                  f"盈利转亏 {trade['turnedLoss']} 笔，清仓净额 {trade['closedNet']:.2f} 元。")
     if key == "inflow":
         note += " 历史资金流为事后补取，仅使用决策日前三个交易日。"
+    if key == "migration":
+        note += " 历史资金流事后补取，仅比较决策日前两个连续三日窗口。"
+    if key == "contracts":
+        note += " 新闻以收盘前已采集的版本为准，收盘涨跌可能包含消息发布前的波动。"
     if parent or diagnostics:
         note += " 原检验期曾用于比较方案，不能视作独立新样本。"
     study["review"] = note
@@ -219,7 +224,7 @@ def main():
     if not args.candidate:
         parser.error("请选择候选策略或提供 --enroll-job")
     if args.fill and args.candidate not in MECHANISMS:
-        parser.error("--fill 仅支持资金流、轮动或反转的五分钟研究")
+        parser.error("--fill 仅支持五分钟机制研究")
     clock = datetime.now(SHANGHAI)
     available = previous_session(clock.date() + timedelta(days=int(clock.hour >= 17)))
     if not available or args.date and args.date > available:

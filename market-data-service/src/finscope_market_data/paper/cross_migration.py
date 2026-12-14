@@ -18,7 +18,7 @@ def attach(frame):
         return None
     all_pairs = [p for pairs in eligible.values() for p in pairs.values()]
     market = [median(p[k] for p in all_pairs) for k in (0, 1)]
-    sectors = []
+    sectors, stocks = [], {}
     for name, pairs in sorted(eligible.items()):
         before, after = [median(p[k] for p in pairs.values()) for k in (0, 1)]
         breadth = sum(p[1] > 0 for p in pairs.values()) / len(pairs)
@@ -26,7 +26,9 @@ def attach(frame):
         strength = after - market[1]
         sectors.append(dict(name=name, count=len(pairs), before=before, after=after,
                             breadth=breadth, crossed=crossed))
-        for code, (_, recent) in pairs.items():
+        for code, (earlier, recent) in pairs.items():
+            stocks[code] = dict(industry=name, before=earlier, after=recent)
             frame[code] = dict(frame[code], migration=dict(recent=recent, sector=after, breadth=breadth,
                                                          spread=strength, crossed=crossed))
-    return dict(market=market, members=len(all_pairs), sectors=sorted(sectors, key=lambda r: -r["after"]))
+    return dict(market=market, members=len(all_pairs), stocks=stocks,
+                sectors=sorted(sectors, key=lambda r: -r["after"]))

@@ -104,7 +104,7 @@ def schedule(panel, selection):
             raise ValueError(f"{day} 缺少有效流动性截面")
         audit = evidence(archive, sessions, day, panel.members[day])
         inputs = attach(frame, audit)
-        selection.sessions[day].update(liquid=len(frame), contracts=audit,
-                                       candidates=list(inputs), ready=list(inputs))
+        ranked = [c for c in frame if c in inputs] + sorted(inputs.keys() - frame.keys())
+        selection.sessions[day].update(liquid=len(frame), contracts=audit, candidates=ranked, ready=ranked)
         frames[day] = inputs
     return frames

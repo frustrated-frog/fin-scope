@@ -3,6 +3,7 @@ import asyncio
 from datetime import datetime, time, timedelta
 import json
 import logging
+import sqlite3
 from types import SimpleNamespace
 
 from ..forecast.trading_calendar import next_session, previous_session
@@ -10,7 +11,8 @@ from ..providers.baostock_suspensions import BaostockSuspensionProvider
 from ..providers.base import ProviderError
 from ..research_panel import stock_key
 from ..risk_factors import BENCHMARK
-from . import alpha_forward_prices, cross_allocation, cross_flows, cross_targets, forward_attribution, research_rights
+from . import alpha_forward_prices, cross_allocation, cross_targets, forward_attribution, research_rights
+from . import cross_contracts, cross_flows, cross_migration
 from .alpha_daily import get
 from .cross_universe import DatedSelection, UniverseScreen
 from .cross_focus import marginal_budget
@@ -22,6 +24,9 @@ from .opening_feed import attach_quote_audit, opening_window, ready_to_match
 from .python_runtime import PythonStrategy
 
 log = logging.getLogger(__name__)
+
+DATED_INPUTS = {"inflow": "FLOW_V1", "migration": "MIGRATION_V1", "contracts": "CONTRACTS_V1"}
+FLOW_WINDOWS = {"FLOW_V1": 3, "MIGRATION_V1": 6}
 
 
 def now():
@@ -361,6 +366,40 @@ def prospective_suspensions(paper, account, book, raw, day, cache):
     return {c: cache[c] for c in sorted(missing) if cache[c]}
 
 
+def dated_inputs(root, signal, panel, day, frame):
+    """Share exactly one pre-decision observation for each pair, including any failure."""
+    if signal == "CONTRACTS_V1":
+        try:
+            if not frame:
+                raise ValueError("缺少流动性截面")
+            sessions = sorted(panel.index)
+            archive = cross_contracts.load(root, sessions, day, day)
+            report = cross_contracts.evidence(archive, sessions, day, panel.members[day])
+            rows = cross_contracts.attach(frame, report)
+        except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+            log.warning("订单事件或新闻时间不可核验", exc_info=True)
+            return {}, "等待可核验的新闻版本及选股截面，保留原持仓", {}
+        return rows, None, dict(contracts=report)
+    if signal in FLOW_WINDOWS:
+        length = FLOW_WINDOWS[signal]
+        try:
+            options = {"length": length} if length != 3 else {}
+            coverage = asyncio.run(cross_flows.prospective(root, day, frame, sorted(panel.index), now, **options))
+        except (OSError, ValueError, KeyError, TypeError):
+            log.warning("资金流快照不可用，本轮不生成委托", exc_info=True)
+            coverage = dict(screened=len(frame), complete=0, dates=[])
+        evidence = dict(flowCoverage=dict(coverage, day=day))
+        if not cross_flows.usable(coverage):
+            return {}, f"等待前 {length} 个交易日资金流覆盖达到 90%，保留原持仓", evidence
+        if signal == "MIGRATION_V1":
+            report = cross_migration.attach(frame)
+            if not report:
+                return {}, "等待至少两个可比较行业，保留原持仓", evidence
+            evidence["migration"] = {k: v for k, v in report.items() if k != "stocks"}
+        return frame, None, evidence
+    return frame, None, {}
+
+
 def evening(paper, rows, stamp, *, refreshed=None):
     day = previous_session(stamp.date() + timedelta(days=int(stamp.hour >= 17)))
     if not day:
@@ -388,12 +427,15 @@ def evening(paper, rows, stamp, *, refreshed=None):
     pending_signal_sets = {spec["rule"].get("crossSignalSet") for _, spec, book, due in selected if due or book["pending"]}
     if pending_signal_sets:
         prices = validation_additions(root, as_of)
+        shared = {}
         for signal_set in pending_signal_sets:
             panel_type = {"ALPHA_V1": ResearchPanel, "ALPHA_V2": ClockedPanel}.get(signal_set, CrossPanel)
-            panels[signal_set] = panel_type(root, paper.index_store, as_of, as_of, close_prices=prices)
-            markets[signal_set] = panels[signal_set].rows(as_of)
+            if panel_type not in shared:
+                panel = panel_type(root, paper.index_store, as_of, as_of, close_prices=prices)
+                shared[panel_type] = panel, panel.rows(as_of)
+            panels[signal_set], markets[signal_set] = shared[panel_type]
     # Allow unrelated accounts to finish first if the prospective flow source is slow.
-    selected.sort(key=lambda item: item[1]["rule"].get("crossSignalSet") == "FLOW_V1")
+    selected.sort(key=lambda item: FLOW_WINDOWS.get(item[1]["rule"].get("crossSignalSet"), 0))
     for row, spec, book, due in selected:
         point = None
         missed = expire_weight_plan(book, as_of, next_day, stamp)
@@ -403,6 +445,8 @@ def evening(paper, rows, stamp, *, refreshed=None):
             point = settle(book, marks, end, spec["capital"], benchmark)
             if suspended:
                 point["suspensions"] = suspended
+            if book.get("signalEvidence"):
+                point["signalEvidence"] = book.pop("signalEvidence")
             point["events"].extend(missed)
             if book["pending"] and book.get("crossPlan", {}).get("day", "9999") <= as_of:
                 point["events"] = [dict(o, action="未成交", reason="开盘撮合窗口已过") for o in book["pending"]]
@@ -412,7 +456,8 @@ def evening(paper, rows, stamp, *, refreshed=None):
             forward_attribution.record_marks(book, point)
         rule = spec["rule"]
         market = markets.get(rule.get("crossSignalSet"), {})
-        selection_missing = False
+        selection_error = None
+        evidence = {}
         has_market = bool(market)
         if due and has_market and rule.get("crossUniverse"):
             key = (rule.get("crossSignalSet"), rule["crossUniverseMode"], rule.get("crossPortfolioAware", False),
@@ -420,20 +465,16 @@ def evening(paper, rows, stamp, *, refreshed=None):
             if key not in shortlists:
                 selection = DatedSelection(root, UniverseScreen.model_validate(rule["crossUniverse"]), rule["crossUniverseMode"])
                 frame = selection.apply(market, as_of, fill=rule.get("crossPortfolioAware", False))
-                coverage = None
-                if rule.get("crossSignalSet") == "FLOW_V1":
-                    try:
-                        coverage = asyncio.run(cross_flows.prospective(
-                            root, as_of, frame, sorted(panels["FLOW_V1"].index), now))
-                    except (OSError, ValueError, KeyError, TypeError):
-                        log.warning("资金流快照不可用，本轮不生成委托", exc_info=True)
-                        coverage = dict(screened=len(frame), complete=0, dates=[])
-                shortlists[key] = frame, bool(selection.sessions[as_of]["candidates"] and not frame), coverage
-            market, selection_missing, coverage = shortlists[key]
-            if coverage is not None:
-                book["flowCoverage"] = dict(coverage, day=as_of)
-                selection_missing = not cross_flows.usable(coverage)
-        if due and has_market and not selection_missing:
+                signal = rule.get("crossSignalSet")
+                if signal in DATED_INPUTS.values():
+                    shortlists[key] = dated_inputs(root, signal, panels[signal], as_of, frame)
+                else:
+                    missing = selection.sessions[as_of]["candidates"] and not frame
+                    shortlists[key] = frame, "初筛名单缺少完整五分钟行情，等待补齐" if missing else None, {}
+            market, selection_error, evidence = shortlists[key]
+            if "flowCoverage" in evidence:
+                book["flowCoverage"] = evidence["flowCoverage"]
+        if due and has_market and not selection_error:
             # Start the benchmark at the preceding close even before the first marked portfolio day.
             if benchmark:
                 book.setdefault("crossIndexBase", benchmark)
@@ -445,12 +486,13 @@ def evening(paper, rows, stamp, *, refreshed=None):
                                          portfolio_aware=rule.get("crossPortfolioAware", False),
                                          panel=panels.get(rule.get("crossSignalSet")))
             if planned:
+                if "migration" in evidence or "contracts" in evidence:
+                    book["signalEvidence"] = dict(day=as_of, **evidence)
                 book["crossPeriod"] = repr(period(as_of, rule["crossCadence"]))
                 book.pop("crossRetry", None)
         status = "等待当日公开估值及日线" if due and not has_market else "日频计划已检查，等待下一交易日"
-        if selection_missing:
-            status = ("等待前三个交易日资金流覆盖达到 90%，保留原持仓" if rule.get("crossSignalSet") == "FLOW_V1"
-                      else "初筛名单缺少完整五分钟行情，等待补齐")
+        if selection_error:
+            status = selection_error
         write(paper, row, book, status, point)
 
 
