@@ -88,3 +88,12 @@
 }
 .tr-panel .tr-first > div span:last-child { font: 500 13px var(--st-mono); }
 .tr-panel .tr-first > div:last-child { border-top: 1px solid var(--st-line); color: var(--st-ink); }
+.dr-desk .tr-panel td.tr-news {
+  min-width: 210px;
+  max-width: 420px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.5;
+}
+.tr-panel .tr-news small { display: block; margin-top: 2px; }

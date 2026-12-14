@@ -1,15 +1,16 @@
+import { DatedSignalEvidence, FlowRate, type SignalEvidence } from './DatedSignalEvidence';
 import { ExposureDecision, type Sizing } from './ExposureDecision';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import { qualityFields } from './FinancialCrossSection';
 
-type Session = {
+type Session = SignalEvidence & {
   universe: number;
   candidates: string[];
   ready: string[];
   supplemented?: number;
   minuteGaps?: Record<string, number>;
-  flowCoverage?: { complete: number; screened: number; dates: string[] };
+  liquid?: number;
   allocations?: ({ method?: string; horizon?: number; intervals?: number; reason?: string; sizing?: Sizing } | null)[];
   weights?: Record<string, number> | null;
   control?: Record<string, number> | null;
@@ -124,12 +125,15 @@ function SelectionRows({ session, names, rule, minute, all, toggle, fiveMinuteEx
   const outside = [...targets].filter(code => !session.candidates.includes(code) &&
     ((session.weights?.[code] ?? 0) > 0 || (session.control?.[code] ?? 0) > 0));
   return <>
-    <p>有效截面 {session.universe.toLocaleString()} 只 · 按{ranking(rule)}{rule.descending ? '降序' : '升序'}取前 {rule.count} 只 · 初筛入围 {session.candidates.length} 只
+    <p>有效截面 {session.universe.toLocaleString()} 只
+      {session.contracts ? ` · 流动性初筛 ${session.liquid} 只 · 订单与风险关联 ${session.candidates.length} 只` :
+        ` · 按${ranking(rule)}${rule.descending ? '降序' : '升序'}取前 ${rule.count} 只 · 初筛入围 ${session.candidates.length} 只`}
       {minute ? ' · 完整五分钟行情 ' + session.ready.length + ' 只' : fiveMinuteExecution ? ' · 日线选股，次日开盘五分钟撮合' : ' · 日线直接回测'}
       {minute && !!session.supplemented && ` · 其中补齐 ${session.supplemented} 只`}
       {minute && Object.entries(session.minuteGaps ?? {}).map(([reason, count]) =>
         <span key={reason}> · {gaps[reason] ?? '补数失败'} {count} 只</span>)}</p>
-    {session.flowCoverage && <p>事后补取的资金流 · {session.flowCoverage.dates.join('、')}
+    {(session.contracts || session.migration) && <DatedSignalEvidence data={session} />}
+    {!session.migration && session.flowCoverage && <p>事后补取的资金流 · {session.flowCoverage.dates.join('、')}
       {' · '}连续三日齐全 {session.flowCoverage.complete}/{session.flowCoverage.screened} 只</p>}
     {session.allocations?.map((allocation, index) => allocation && <div key={index}><p>
       {index ? '对照' : '策略'}配置 · {allocation.method ? methods[allocation.method] ?? allocation.method : '未分配'}
@@ -143,13 +147,22 @@ function SelectionRows({ session, names, rule, minute, all, toggle, fiveMinuteEx
       f.minimum == null && f.maximum == null && '有值'].filter(Boolean).join(' ')).join(' · ')}</p>}
     {visible.length < ranked.length && <p>显示前 10 名及策略、对照的其余目标。仓位为收盘计划，实际持仓以成交为准。</p>}
     {visible.length > 0 || outside.length > 0 ? <table><thead><tr>
-      <th>初筛名次</th><th>股票</th>{minute && <th>分钟数据</th>}<th>策略目标仓位</th><th>对照目标仓位</th>
+      <th>{session.contracts ? '序号' : '初筛名次'}</th><th>股票</th>
+      {session.migration?.stocks && <><th>当日行业</th><th>个股前窗强度</th><th>个股近窗强度</th></>}{minute && <th>分钟数据</th>}<th>策略目标仓位</th><th>对照目标仓位</th>
     </tr></thead><tbody>
       {[...visible, ...outside.map(code => ({ code, rank: 0 }))].map(({ code, rank }) => <tr key={code}>
         <td>{rank || '池外持仓'}</td><th>{names[code] ?? code} <small>{names[code] ? code : ''}</small></th>
+        {session.migration?.stocks && <StockFlow data={session.migration.stocks[code]} />}
         {minute && <td>{!rank ? '未参与初筛' : confirmed.has(code) ? '48 根齐全' : '缺完整窗口'}</td>}
         <td>{weight(session.weights, code)}</td><td>{weight(session.control, code)}</td>
-      </tr>)}</tbody></table> : <p>当日没有股票符合初筛条件。</p>}
+      </tr>)}</tbody></table> : <p>{session.contracts ? '当日没有进入价格筛查或需处理风险的证券。' : '当日没有股票符合初筛条件。'}</p>}
     {(all || visible.length < ranked.length) && <button onClick={toggle}>{all ? '收起名单' : '查看全部 ' + session.candidates.length + ' 只'}</button>}
   </>;
+}
+
+function StockFlow({ data }: { data?: { industry: string; before: number; after: number } }) {
+  if (!data) {
+    return <td colSpan={3}>未进入可比行业样本</td>;
+  }
+  return <><td>{data.industry}</td><td><FlowRate value={data.before} /></td><td><FlowRate value={data.after} /></td></>;
 }
