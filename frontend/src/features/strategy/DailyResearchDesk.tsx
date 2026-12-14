@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccountTrend } from './AccountTrend';
 import { paperTierLabels, paperTierNote } from './paperTier';
 import type { CrossCampaign } from './CrossSectionResearch';
+import { TradeReview } from './TradeReview';
 import { VariantComparison } from './VariantComparison';
 import { TerminalSeries } from './TerminalSeries';
 import './DailyResearchDesk.css';
@@ -168,8 +169,11 @@ export function DailyResearchDesk({ campaigns, children }: {
   if (!entries.length) {
     return null;
   }
-  const comparison = active?.study?.variantStudy && <VariantComparison key={active.key} job={active.batch.id}
-    study={active.study.variantStudy} phase={phase} onPhase={setPhase} />;
+  const comparison = active?.study && <>
+    {active.study.hasTrial && <TradeReview key={active.key} job={active.batch.id} phase={phase} onPhase={setPhase} />}
+    {active.study.variantStudy && <VariantComparison key={'variants-' + active.key} job={active.batch.id}
+      study={active.study.variantStudy} phase={phase} onPhase={setPhase} />}
+  </>;
   return <article ref={desk} className="rw-panel dr-desk" aria-label="沪深日频策略研究">
     <header>
       <h4>沪深日频策略研究</h4>

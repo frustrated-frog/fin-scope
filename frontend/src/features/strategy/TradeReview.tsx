@@ -1,0 +1,242 @@
+import { useEffect, useState } from 'react';
+import { api } from '../../shared/api/client';
+import { TerminalSeries } from './TerminalSeries';
+import './TradeReview.css';
+
+type Phase = 'development' | 'holdout';
+const sources = { minute: '五分钟复验', daily: '日线近似', forward: '模拟账本' };
+type Source = keyof typeof sources;
+type Moves = (number | null)[];
+type Trade = {
+  code: string; start: string; end?: string; path: [string, number, number][];
+  net: number; peak: number; trough: number; giveback: number; fees: number;
+  commission: number | null; tax: number | null; slippage: number | null; dividends: number;
+  entryChange?: Moves; afterExit?: Moves;
+};
+type Switch = {
+  day: string; buys: string[]; sales: string[]; alternative?: string; source?: 'SCREEN' | 'RANK';
+  bought: Moves; held: Moves; missed: Moves;
+};
+type Review = {
+  trades: Trade[]; switches?: Switch[]; closed: number; wins: number; closedNet: number;
+  openNet: number; lossFromEntry: number; turnedLoss: number; unallocated: number;
+};
+type Row = {
+  rule: string; label: string; description?: string; reason?: string;
+  net?: number; start?: string; end?: string; fees?: number; fills?: number; maximumDrawdown?: number;
+  changes?: string[]; series?: number[]; benchmark?: number; review?: Review;
+  windows?: {start: string; end: string; net: number; original: number; benchmark: number}[];
+};
+type Report = {
+  job: number; capital: number; days?: string[]; benchmark?: number[]; rows: Row[];
+  names: Record<string, string>; originalUnresolved?: number;
+};
+type Names = Report['names'];
+const signed = (v: number) => (v > 0 ? '+' : '') + v.toFixed(2);
+const pct = (v: number) => signed(v * 100) + '%';
+const cash = (v: number | null) => v == null ? '—' : v.toFixed(2);
+const stock = (names: Names, code: string) => names[code] ? names[code] + ' ' + code : code;
+
+function value(v?: number | null, asCash = false) {
+  if (v == null) {
+    return <span title="超出本段、缺少同期行情或没有可比对象">—</span>;
+  }
+  return <span className={v > 0 ? 'positive' : v < 0 ? 'negative' : ''}>{asCash ? signed(v) : pct(v)}</span>;
+}
+
+function TradeDetail({ trade, names }: { trade: Trade; names: Names }) {
+  const [cursor, pick] = useState(trade.path.length - 1);
+  const point = trade.path[cursor];
+  return <div className="tr-path">
+    <div className="tr-line"><strong>{stock(names, trade.code)}</strong>
+      <span>{trade.start} 至 {trade.end ?? '仍持有'}</span><b>{point[2]} 股</b></div>
+    {trade.path.length === 1 ? <div className="tr-first">
+      <span>首日收盘 · 元</span>
+      <div><span>扣费前盈亏{trade.slippage != null && '（不含滑点）'}</span>
+        {value(trade.net + trade.fees + (trade.slippage ?? 0), true)}</div>
+      <div><span>交易成本{trade.slippage == null && '（仅税费）'}</span>
+        {value(-trade.fees - (trade.slippage ?? 0), true)}</div>
+      <div><strong>首日净额</strong>{value(trade.net, true)}</div>
+    </div> : <TerminalSeries labels={trade.path.map(p => p[0])} selected={cursor} onPick={pick} format={signed}
+      baseline={0} title="收盘累计净额 · 元" height={132}
+      lines={[{ name: '累计净额', color: 'var(--st-cyan)', values: trade.path.map(p => p[1]), area: true }]} />}
+    <div className="tr-line"><span>最高 {value(trade.peak, true)}</span><span>最低 {value(trade.trough, true)}</span>
+      <span>回吐 {cash(trade.giveback)}</span><span>分红 {cash(trade.dividends)}</span></div>
+    <div className="tr-line"><span>佣金 {cash(trade.commission)}</span><span>印花税 {cash(trade.tax)}</span>
+      <span>滑点 {cash(trade.slippage)} 元</span><small>均已计入</small></div>
+    {trade.entryChange && <div className="tr-line"><span>相对建仓日开盘</span>
+      {trade.entryChange.map((v, i) => <span key={i}>{['早 1 日', '晚 1 日', '晚 3 日', '晚 5 日'][i]} {value(v)}</span>)}</div>}
+    {trade.afterExit && <div className="tr-line"><span>相对清仓日开盘</span>
+      {trade.afterExit.map((v, i) => <span key={i}>+{[1, 3, 5][i]} 日 {value(v)}</span>)}</div>}
+  </div>;
+}
+
+function Trades({ review, names }: { review: Review; names: Names }) {
+  const [filter, setFilter] = useState('全部');
+  const [id, select] = useState('');
+  const key = (t: Trade) => t.start + t.code;
+  const group = (t: Trade) => !t.end ? '持有中' : t.net >= 0 ? '非亏损' : t.peak > 0 ? '盈转亏' : '未曾盈利';
+  const trades = review.trades.filter(t => filter === '全部' || group(t) === filter);
+  const active = trades.find(t => key(t) === id) ?? trades[0];
+  return <div className="tr-split">
+    <div>
+      <div className="tr-line"><strong>交易路径 · 元</strong>
+        <select aria-label="按交易结果筛选" value={filter} onChange={e => setFilter(e.target.value)}>
+          {['全部', '持有中', '盈转亏', '未曾盈利', '非亏损'].map(g => <option key={g}>{g}</option>)}
+        </select><span>{trades.length} 笔</span>
+      </div>
+      <div className="tr-scroll"><table aria-label="建仓至清仓">
+        <thead><tr>{['证券', '建仓日', '结果', '最高', '最低', '回吐', '净额'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+        <tbody>{trades.map(t => <tr key={key(t)} data-current={active === t} onClick={() => select(key(t))}>
+          <th><button type="button" aria-pressed={active === t} title={stock(names, t.code)}
+            onClick={() => select(key(t))}>{names[t.code] ?? t.code}</button></th>
+          <td>{t.start.slice(5)}</td><td>{group(t)}</td><td>{value(t.peak, true)}</td>
+          <td>{value(t.trough, true)}</td><td>{cash(t.giveback)}</td><td>{value(t.net, true)}</td>
+        </tr>)}</tbody>
+      </table></div>
+      {!active && <p>本段没有符合筛选条件的交易。</p>}
+    </div>
+    {active && <TradeDetail key={key(active)} trade={active} names={names} />}
+  </div>;
+}
+
+function Switches({ rows, names }: { rows: Switch[]; names: Names }) {
+  const [index, setIndex] = useState(1);
+  const list = (codes: string[]) => codes.map(c => names[c] ?? c).join('、') || '—';
+  return <>
+    <div className="tr-line"><span>同日开盘至后续收盘 · 等权价格涨跌幅</span>
+      <div className="dr-phase">{[1, 3, 5].map((h, i) =>
+        <button type="button" key={h} aria-pressed={index === i} onClick={() => setIndex(i)}>+{h} 日</button>)}</div>
+      <small>未选股取前一收盘排名中首只未持有且未入选的股票。排名用尽时单列初筛首选。</small></div>
+    <div className="tr-scroll"><table aria-label="换仓与未选股走势">
+      <thead><tr>{['开盘日', '新开仓', '新仓走势', '同期卖清', '若续持', '新仓减续持', '未选股', '来源', '未选股走势']
+        .map(h => <th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{rows.map(r => {
+        const bought = r.bought[index], held = r.held[index];
+        return <tr key={r.day}><th>{r.day}</th><td>{list(r.buys)}</td><td>{value(bought)}</td>
+          <td>{list(r.sales)}</td><td>{value(held)}</td>
+          <td>{bought == null || held == null ? '—' : <span className={bought > held ? 'positive' : bought < held ? 'negative' : ''}>
+            {signed((bought - held) * 100)} 个百分点</span>}</td>
+          <td>{r.alternative ? stock(names, r.alternative) : '—'}</td>
+          <td>{r.source === 'RANK' ? '策略排名' : r.source ? '初筛' : '—'}</td><td>{value(r.missed[index])}</td></tr>;
+      })}</tbody>
+    </table></div>
+    {!rows.length && <p>本段没有可对照的新开仓。</p>}
+  </>;
+}
+
+function Windows({ row, data }: { row: Row; data: Report }) {
+  const [cursor, pick] = useState((data.days?.length ?? 1) - 1);
+  if (!row.series || !data.days || !data.benchmark) {
+    return null;
+  }
+  const lines = [{ name: row.label, color: 'var(--st-cyan)', values: row.series.map(v => v - 1) }];
+  const base = data.rows[0];
+  if (row !== base && base.series) {
+    lines.push({name: '原策略', color: 'var(--st-accent)', values: base.series.map(v => v - 1)});
+  }
+  lines.push({name: '沪深 300', color: 'var(--st-muted)', values: data.benchmark.map(v => v - 1)});
+  return <div className="tr-split">
+    <TerminalSeries labels={data.days} lines={lines} selected={cursor} onPick={pick} format={pct}
+      baseline={0} title="累计扣费收益" height={190} />
+    <div><div className="tr-line">每 5 个交易日取一个 10 日窗口 · 窗口重叠，沿用实际持仓</div>
+      <div className="tr-scroll"><table aria-label="滚动十日比较">
+        <thead><tr><th>区间</th><th>所选</th><th>原策略</th><th>沪深 300</th></tr></thead>
+        <tbody>{row.windows?.map(w => <tr key={w.start}><th>{w.start} 至 {w.end}</th><td>{value(w.net)}</td>
+          <td>{value(w.original)}</td><td>{value(w.benchmark)}</td></tr>)}</tbody>
+      </table></div>
+      {!row.windows?.length && <p>不足十日或原策略缺少完整数据。</p>}</div>
+  </div>;
+}
+
+function ReviewBody({ data, source, rule, select }: {
+  data: Report; source: Source; rule: string; select: (rule: string) => void;
+}) {
+  const [tab, changeTab] = useState('逐笔复盘');
+  const active = data.rows.find(r => r.rule === rule) ?? data.rows[0];
+  const live = source === 'forward';
+  if (!active) {
+    return <p>该研究尚无模拟账户。</p>;
+  }
+  const review = active.review;
+  const base = data.rows[0];
+  return <>
+    <div className="tr-line tr-meta">
+      <span>{live ? (active.start ? active.start + ' 至 ' + active.end : '等待收盘') :
+        data.days?.[0] + ' 至 ' + data.days?.[data.days.length - 1]} · 收盘估值</span>
+      <span>本金 {data.capital.toLocaleString('zh-CN')} 元</span>
+      <span>沪深 300 {value(live ? active.benchmark : (data.benchmark?.length ? data.benchmark[data.benchmark.length - 1] - 1 : null))}</span>
+      <small>{live ? '按账户独立核算，未归属权益单列' :
+        (source === 'minute' ? '未复权首根五分钟 · 成交量上限 5%' : '未复权日线开盘 · 前日成交量上限 1%') + ' · 历史区间已复用'}</small>
+    </div>
+    {live ? <div className="tr-line dr-phase">{data.rows.map(r =>
+      <button key={r.rule} type="button" aria-pressed={r === active} onClick={() => select(r.rule)}>{r.label} {value(r.net)}</button>)}</div> :
+      <div className="tr-scroll"><table aria-label="单项规则与原策略比较">
+        <thead><tr>{['规则', '扣费收益', '较原版 / 元', '最大回撤', '税费 / 元', '成交笔数', '成交变化日', '清仓笔数', '盈转亏', '从未盈利亏损']
+          .map(h => <th key={h}>{h}</th>)}</tr></thead>
+        <tbody>{data.rows.map(r => <tr key={r.rule} data-current={r === active} onClick={() => select(r.rule)}>
+          <th><button type="button" aria-pressed={r === active} onClick={() => select(r.rule)}>{r.label}</button></th>
+          {r.reason ? <td colSpan={9}>{r.reason}</td> : <>
+            <td>{value(r.net)}</td><td>{r.net != null && base.net != null ? value((r.net - base.net) * data.capital, true) : '—'}</td>
+            <td>{value(r.maximumDrawdown == null ? null : -r.maximumDrawdown)}</td><td>{r.fees?.toFixed(2)}</td>
+            <td>{r.fills}</td><td title={r.changes?.join('、')}>{r === base ? '—' : r.changes?.length ?? '—'}</td>
+            <td>{r.review?.closed}</td><td>{r.review?.turnedLoss}</td><td>{r.review?.lossFromEntry}</td>
+          </>}
+        </tr>)}</tbody>
+      </table></div>}
+    <div className="tr-line"><strong>{active.label}</strong><span>{active.description ?? active.reason}</span>
+      {active !== base && active.changes?.length === 0 && <small>本段成交与原版相同</small>}
+      {!live && !!data.originalUnresolved && <div className="tr-line">
+      <small>原档案有 {data.originalUnresolved} 个持仓股日的权益待核实。复验只展示权益已核实、价格完整的结果。</small>
+    </div>}
+    {review && <><span>清仓 {value(review.closedNet, true)} 元</span><span>在持 {value(review.openNet, true)} 元</span>
+        {!!review.unallocated && <span>未分摊 {value(review.unallocated, true)} 元</span>}</>}</div>
+    {!live && !!data.originalUnresolved && <div className="tr-line">
+      <small>原档案有 {data.originalUnresolved} 个持仓股日的权益待核实。复验只展示权益已核实、价格完整的结果。</small>
+    </div>}
+    {review && <>
+      {!live && <div className="tr-line"><div className="dr-phase">{['逐笔复盘', '换仓与错失', '滚动收益'].map(t =>
+        <button key={t} type="button" aria-pressed={tab === t} onClick={() => changeTab(t)}>{t}</button>)}</div>
+        <small>收盘极值以零为起点。时点对照为前复权价格变化，早买仅作事后观察。超出区间或缺行情显示 —。</small></div>}
+      {live || tab === '逐笔复盘' ? <Trades key={active.rule} review={review} names={data.names} /> :
+        tab === '换仓与错失' ? <Switches rows={review.switches ?? []} names={data.names} /> :
+          <Windows key={active.rule} row={active} data={data} />}
+    </>}
+  </>;
+}
+
+export function TradeReview({ job, phase, onPhase }: { job: number; phase: Phase; onPhase: (p: Phase) => void }) {
+  const [source, setSource] = useState<Source>('minute');
+  const [rule, select] = useState('BASE');
+  const [attempt, retry] = useState(0);
+  const [loaded, setLoaded] = useState<{key: string; data?: Report; error?: string}>();
+  const key = [job, phase, source, attempt].join('/');
+  useEffect(() => {
+    const ctrl = new AbortController();
+    api<Report>('/api/quant/paper/versions/desk-studies', {
+      method: 'POST', signal: ctrl.signal,
+      body: JSON.stringify({ mode: 'alphaTrial', version: 1, researchJob: job, trialPhase: phase, trialSource: source }),
+    }).then(data => {
+      if (!ctrl.signal.aborted) {
+        setLoaded(data.job === job ? {key, data} : {key, error: '研究编号不匹配，请重新读取'});
+      }
+    }).catch((e: unknown) => {
+      if (!ctrl.signal.aborted) {
+        setLoaded({key, error: e instanceof Error ? e.message : '复盘读取失败'});
+      }
+    });
+    return () => ctrl.abort();
+  }, [key, job, phase, source]);
+  return <section className="tr-panel" aria-label="策略交易复盘">
+    <div className="tr-line tr-head"><h4>交易复盘 · #{job}</h4>
+      <div className="dr-phase">{(Object.keys(sources) as Source[]).map(s =>
+        <button key={s} type="button" aria-pressed={source === s} onClick={() => setSource(s)}>{sources[s]}</button>)}</div>
+      {source !== 'forward' && <div className="dr-phase">{(['development', 'holdout'] as const).map(p =>
+        <button key={p} type="button" aria-pressed={phase === p} onClick={() => onPhase(p)}>
+          {p === 'development' ? '开发段' : '留出段'}</button>)}</div>}
+    </div>
+    {loaded?.key !== key ? <p role="status">正在读取交易账本…</p> :
+      loaded.data ? <ReviewBody key={key} data={loaded.data} source={source} rule={rule} select={select} /> :
+        <p role="alert">{loaded.error} <button type="button" onClick={() => retry(x => x + 1)}>重新读取</button></p>}
+  </section>;
+}

@@ -1,0 +1,69 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { api } from '../../shared/api/client';
+import { TradeReview } from './TradeReview';
+
+vi.mock('../../shared/api/client', () => ({ api: vi.fn() }));
+const request = vi.mocked(api);
+const trade = {
+  code: '600001', start: '2026-12-01', end: '2026-12-02', peak: 45, trough: -15,
+  net: -15, giveback: 60, commission: 10, tax: 1, fees: 11, slippage: 2, dividends: 0,
+  path: [['2026-12-01', 45, 100], ['2026-12-02', -15, 0]], entryChange: [null, .01, null, null],
+  afterExit: [null, null, null],
+};
+const row = {
+  rule: 'BASE', label: '原策略', net: -.0015, fees: 11, fills: 2, maximumDrawdown: .006, series: [1.0045, .9985],
+  review: {trades: [trade], closed: 1, wins: 0, closedNet: -15, openNet: 0, lossFromEntry: 0, turnedLoss: 1,
+    unallocated: 0, switches: [{day: '2026-12-02', buys: ['600001'], sales: ['600002'], alternative: '600003',
+      source: 'SCREEN', bought: [.04, .02, null], held: [.01, -.02, null], missed: [.02, .03, null]}]},
+};
+const data = {
+  job: 47, capital: 10000, names: { '600001': '样本甲', '600002': '样本乙' },
+  days: ['2026-12-01', '2026-12-02'], benchmark: [1, 1.01],
+  rows: [row, {rule: 'WAIT', label: '再确认', reason: '缺少开盘行情'}],
+};
+beforeEach(() => request.mockReset());
+
+it('联动交易、换仓观察和滚动窗口，数据不足时不展示原策略明细', async () => {
+  request.mockResolvedValue(data);
+  const change = vi.fn();
+  render(<TradeReview job={47} phase="holdout" onPhase={change} />);
+  expect(await screen.findByText('样本甲 600001')).toBeInTheDocument();
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toMatchObject({
+    mode: 'alphaTrial', trialSource: 'minute', trialPhase: 'holdout', researchJob: 47,
+  });
+  fireEvent.change(screen.getByLabelText('按交易结果筛选'), {target: {value: '持有中'}});
+  expect(screen.getByText('本段没有符合筛选条件的交易。')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('换仓与错失'));
+  expect(screen.getByText('+4.00 个百分点')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('+1 日'));
+  expect(screen.getByText('+3.00 个百分点')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('滚动收益'));
+  expect(screen.getByText(/不足十日/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText('再确认'));
+  expect(screen.queryByLabelText('滚动十日比较')).toBeNull();
+  fireEvent.click(screen.getByText('开发段'));
+  expect(change).toHaveBeenCalledWith('development');
+});
+
+it('失败可重试，切换模拟账户后不沿用回测阶段或事后买卖数据', async () => {
+  request.mockRejectedValueOnce(new Error('暂时无法读取')).mockResolvedValueOnce(data);
+  render(<TradeReview job={47} phase="holdout" onPhase={vi.fn()} />);
+  fireEvent.click(await screen.findByText('重新读取'));
+  await screen.findByText('样本甲 600001');
+  request.mockResolvedValueOnce({...data, rows: [{rule: '49', label: '主账户 #49', reason: '等待收盘估值'}]});
+  fireEvent.click(screen.getByText('模拟账本'));
+  await waitFor(() => expect(screen.getByText('等待收盘估值')).toBeInTheDocument());
+  expect(screen.queryByText('样本甲 600001')).toBeNull();
+  expect(screen.queryByText('留出段')).toBeNull();
+});
+
+it('首个收盘直接核对未计费用与滑点的盈亏及成本', async () => {
+  const first = {...trade, path: [trade.path[0]], net: 45, end: undefined, fees: 5, slippage: 1.5};
+  request.mockResolvedValue({...data, rows: [{...row, review: {...row.review, trades: [first]}}]});
+  render(<TradeReview job={47} phase="holdout" onPhase={vi.fn()} />);
+  expect(await screen.findByText('首日净额')).toBeInTheDocument();
+  expect(screen.getByText('+51.50')).toBeInTheDocument();
+  expect(screen.getByText('-6.50')).toBeInTheDocument();
+  expect(screen.queryByRole('slider')).toBeNull();
+});

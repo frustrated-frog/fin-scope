@@ -26,6 +26,7 @@ type DailyStudy = {
   selection?: Selection;
   portfolioAware?: boolean;
   variantStudy?: VariantStudy;
+  hasTrial?: boolean;
   replicatesControl?: boolean;
   revisionOf?: { job: number; version?: number; through: string; comparison: string;
     trigger?: { kind: 'FORWARD' | 'HISTORY' | 'LEADER'; label?: string; through: string } };
