@@ -21,6 +21,7 @@ from .cross_panel import CrossPanel, period
 from .cross_signals import ClockedPanel, ResearchPanel
 from .engine import MIN_COMMISSION, SHANGHAI, advance, money, one_lot_cost, position_details, unfilled_reason, valid_bar
 from .opening_feed import attach_quote_audit, opening_window, ready_to_match
+from .personal_profile import PersonalRuntime, Profile
 from .python_runtime import PythonStrategy
 
 log = logging.getLogger(__name__)
@@ -127,6 +128,11 @@ def freeze_weights(book, weights, day, target, published, *, remaining=None, ret
 
 
 def match_targets(book, weights, bars, end, retry):
+    if "personalProfile" in book:
+        profile = Profile.model_validate(book["personalProfile"])
+        profile.check(weights.keys() | book["positions"].keys())
+        if any(w > profile.maxWeight + 1e-10 for w in weights.values()):
+            raise ValueError("个人账户目标超出单股上限")
     return cross_targets.trade(
         book, weights, bars, end.replace(minute=30), quote=lambda bar: bar.open,
         capacity=lambda bar: (int(bar.volume * .05), "首根五分钟成交量的 5% 不足一个交易单位"),
@@ -260,6 +266,8 @@ def decide_portfolio(book, rows, day, program, capital, end, control, raw, panel
                     policy["marginalBudget"] = events[0]
             cross_lot_retention.freeze(decision, policy, weights, held, day)
         return weights, policy
+    if decision and isinstance(program, PersonalRuntime):
+        return decision, {"method": "PERSONAL", "maxWeight": program.profile.maxWeight}
     return decision, None
 
 
@@ -482,7 +490,10 @@ def evening(paper, rows, stamp, *, refreshed=None):
             if benchmark:
                 book.setdefault("crossIndexBase", benchmark)
             with PythonStrategy(rule["code"], rule["image"]) as runtime:
-                planned = prepare_orders(book, market, raw, as_of, next_day, runtime, spec["capital"], now, end,
+                runner = runtime
+                if "personalProfile" in book:
+                    runner = PersonalRuntime(runtime, Profile.model_validate(book["personalProfile"]))
+                planned = prepare_orders(book, market, raw, as_of, next_day, runner, spec["capital"], now, end,
                                          capital_aware=rule.get("crossCapitalAware", False),
                                          control=rule.get("crossControl", False) and not rule.get("crossParentControl"),
                                          target_aware=rule.get("crossTargetExecution", False),
