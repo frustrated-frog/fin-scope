@@ -34,10 +34,15 @@ type OrderResult = {
   fillStatus: string; reason: string | null;
 };
 type OrderDifference = { day: string; code: string; side: string; strategy: OrderResult[]; control: OrderResult[] };
+type PartialSale = {
+  day: string; code: string; prior: string; target: number | null; before: number; after: number;
+  opening: number | null; price: number; fee: number;
+};
 type Report = {
   job: number; capital: number; days?: string[]; benchmark?: number[]; rows: Row[];
   names: Record<string, string>; originalUnresolved?: number;
   differences?: OrderDifference[];
+  partialSales?: PartialSale[];
 };
 type Names = Report['names'];
 const signed = (v: number) => (v > 0 ? '+' : '') + v.toFixed(2);
@@ -171,8 +176,10 @@ function OrderCell({ orders }: { orders: OrderResult[] }) {
 function OrderComparison({ data }: { data: Report }) {
   const [code, setCode] = useState('');
   const differences = data.differences ?? [];
-  const codes = [...new Set(differences.map(d => d.code))].sort();
+  const sales = data.partialSales ?? [];
+  const codes = [...new Set([...differences, ...sales].map(d => d.code))].sort();
   const filtered = differences.filter(d => !code || d.code === code);
+  const reductions = sales.filter(d => !code || d.code === code);
   return <>
     <div className="tr-line"><strong>同日委托差异</strong>
       <select aria-label="按差异证券筛选" value={code} onChange={e => setCode(e.target.value)}>
@@ -188,7 +195,20 @@ function OrderComparison({ data }: { data: Report }) {
         <th>{r.day}</th><td>{stock(data.names, r.code)}</td><td>{r.side === 'BUY' ? '买入' : '卖出'}</td>
         <OrderCell orders={r.strategy} /><OrderCell orders={r.control} />
       </tr>)}</tbody>
-    </table></div> : <p>该阶段两组委托和成交一致。</p>}
+    </table></div> : <p>{code ? '该证券两组委托和成交一致。' : '该阶段两组委托和成交一致。'}</p>}
+    {!!reductions.length && <>
+      <div className="tr-line"><strong>原主策略部分减仓 · {reductions.length} 笔</strong>
+        <small>仅列卖出股数与持仓变动一致的记录。收盘目标权重不变，开盘换算为整手后仍可能减仓。</small></div>
+      <div className="tr-scroll"><table aria-label="原主策略部分减仓">
+        <thead><tr><th>证券</th><th>决策日</th><th>目标权重</th><th>开盘日</th><th>开盘价 / 元</th>
+          <th>减仓前后 / 股</th><th>卖出 / 股</th><th>成交价 / 元</th><th>税费 / 元</th></tr></thead>
+        <tbody>{reductions.map(r => <tr key={r.day + r.code}>
+          <th>{stock(data.names, r.code)}</th><td>{r.prior}</td><td>{r.target == null ? '未发新目标' : (100 * r.target).toFixed(2) + '%'}</td>
+          <td>{r.day}</td><td>{r.opening?.toFixed(2) ?? '未记录'}</td><td>{r.before} → {r.after}</td>
+          <td>{r.before - r.after}</td><td>{r.price.toFixed(4)}</td><td>{r.fee.toFixed(2)}</td>
+        </tr>)}</tbody>
+      </table></div>
+    </>}
   </>;
 }
 

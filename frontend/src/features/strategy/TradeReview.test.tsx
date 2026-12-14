@@ -136,3 +136,16 @@ it('按证券对齐新旧委托，区分无委托、停牌和部分成交', asyn
   expect(table).not.toHaveTextContent('停牌');
   expect(table).toHaveTextContent('原主策略 #54');
 });
+
+it('即使迭代未改变委托也能追查原主策略按开盘整手减仓的记录', async () => {
+  request.mockResolvedValueOnce({ ...data, rows: [row, { ...row, rule: 'CONTROL', label: '原主策略' }],
+    differences: [], partialSales: [{ code: '600001', prior: '2026-11-06', day: '2026-11-09', target: .2158,
+      before: 200, after: 100, opening: 11.19, price: 11.1844, fee: 5.56 }] });
+  render(<TradeReview job={47} phase="development" onPhase={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: '委托差异' }));
+  expect(screen.getByText('该阶段两组委托和成交一致。')).toBeVisible();
+  const table = screen.getByLabelText('原主策略部分减仓');
+  expect(table).toHaveTextContent('21.58%');
+  expect(table).toHaveTextContent('200 → 100');
+  expect(table).toHaveTextContent('11.18445.56');
+});
