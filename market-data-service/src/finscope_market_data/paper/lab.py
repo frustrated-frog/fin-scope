@@ -112,6 +112,10 @@ class PaperLab:
               CREATE TABLE IF NOT EXISTS paper_account (
                 id INTEGER PRIMARY KEY REFERENCES paper_version(id), started TEXT NOT NULL,
                 book TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS paper_simulation_tier (
+                version INTEGER PRIMARY KEY REFERENCES paper_account(id), job INTEGER NOT NULL REFERENCES paper_job(id),
+                family TEXT NOT NULL, tier TEXT NOT NULL CHECK(tier IN ('CORE','EXPLORATORY')),
+                control INTEGER NOT NULL CHECK(control IN (0,1)), UNIQUE(job,family,control));
               CREATE TABLE IF NOT EXISTS paper_strategy_basket (
                 id INTEGER PRIMARY KEY, definition TEXT NOT NULL UNIQUE);
               CREATE TABLE IF NOT EXISTS paper_run_interval (
@@ -240,9 +244,11 @@ class PaperLab:
                 json_array_length(v.history,'$.curve') AS historical_points,
                 json_extract(v.history,'$.model.features') AS model_features,
                 json_extract(v.history,'$.model.formulas') AS model_formulas,
-                json_extract(v.history,'$.model.coefficients') AS model_weights,a.started,a.status,a.lifecycle,a.book FROM paper_version v
-                LEFT JOIN paper_account a ON v.id=a.id ORDER BY v.id DESC LIMIT 200""").fetchall()
+                json_extract(v.history,'$.model.coefficients') AS model_weights,a.started,a.status,a.lifecycle,a.book,
+                t.job,t.tier,t.control FROM paper_version v LEFT JOIN paper_account a ON v.id=a.id
+                LEFT JOIN paper_simulation_tier t ON t.version=v.id ORDER BY v.id DESC LIMIT 200""").fetchall()
         return [dict(id=r["id"], spec=json.loads(r["spec"]), comparisonId=r["comparison_id"],
+                     **(dict(paperTier=r["tier"], researchJob=r["job"], isControl=bool(r["control"])) if r["tier"] else {}),
                      hasBacktest=bool(r["historical_points"]),
                      modelFeatures=json.loads(r["model_features"] or "[]"), modelFormulas=json.loads(r["model_formulas"] or "{}"),
                      modelWeights=json.loads(r["model_weights"] or "[]"), created=r["created"], started=r["started"],

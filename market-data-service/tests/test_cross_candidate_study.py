@@ -1,8 +1,9 @@
 import json
+from datetime import datetime, timedelta
 
 import pytest
 
-from finscope_market_data.paper import cross_candidate_study as study, cross_candidates
+from finscope_market_data.paper import cross_candidate_study as study, cross_candidates, daily_python
 from finscope_market_data.paper.lab import PaperLab
 
 
@@ -17,9 +18,11 @@ def fixture():
                                 curve=[["2026-12-11", 1.03, 1.01]], indexCurve={"2026-12-11": 1.02},
                                 orders=[], controlOrders=[])
     row = dict(dailyExecution=execution, versions=[], portfolioAware=True, funding=terms,
-               selection=dict(mode="MARKET_DAILY", names={}),
+               selection=dict(mode="MARKET_DAILY", names={}, rule=program.screen.model_dump(mode="json")),
                development=dict(distinctDecisions=1), holdout=dict(distinctDecisions=1, end="2026-12-11"))
-    result = dict(asOf="2026-12-11", image="sha256:" + "1" * 64, studies={program.family: row})
+    row.update({k: v for k, v in request["programs"][0].items() if k != "code"})
+    result = dict(asOf="2026-12-11", image="sha256:" + "1" * 64, funding={program.family: terms},
+                  studies={program.family: row})
     return request, result, row
 
 
@@ -29,6 +32,7 @@ def test_one_research_job_two_new_empty_books(tmp_path):
     job = study.register(lab, request, result)
     assert study.register(lab, request, result) == job
     assert [v["control"] for v in row["versions"]] == [False, True]
+    assert {v["paperTier"] for v in lab.catalog()} == {"CORE"}
     with lab.db() as db:
         accounts = db.execute("SELECT book,spec FROM paper_account JOIN paper_version USING(id)").fetchall()
         assert len(accounts) == 2
@@ -38,7 +42,7 @@ def test_one_research_job_two_new_empty_books(tmp_path):
         assert not db.execute("SELECT 1 FROM paper_point").fetchone()
 
 
-@pytest.mark.parametrize("field,value", [("net", .02), ("net", None), ("staleMarks", 1),
+@pytest.mark.parametrize("field,value", [("net", None), ("staleMarks", 1),
                                          ("fills", 0), ("unresolvedActionDays", 1), ("missingRaw", 1)])
 def test_ineligible_stays_historical(tmp_path, field, value):
     lab = PaperLab(tmp_path / "test.db", None)
@@ -49,6 +53,84 @@ def test_ineligible_stays_historical(tmp_path, field, value):
     with lab.db() as db:
         assert db.execute("SELECT count(*) FROM paper_walk_result").fetchone()[0] == 1
         assert not db.execute("SELECT 1 FROM paper_version").fetchone()
+
+
+@pytest.mark.parametrize("net", [.02, .01, -.15])
+def test_exploration_keeps_both_frozen_books_out_of_leaders(tmp_path, net):
+    lab = PaperLab(tmp_path / "test.db", None)
+    request, result, row = fixture()
+    row["dailyExecution"]["holdout"]["strategy"]["net"] = net
+    job = study.register(lab, request, result)
+    assert row["tierReasons"] and row["paperTier"] == "EXPLORATORY"
+    accounts = lab.catalog()
+    assert [(a["researchJob"], a["isControl"]) for a in accounts] == [(job, True), (job, False)]
+    assert all(a["paperTier"] == "EXPLORATORY" and a["book"]["cash"] == 10000 for a in accounts)
+    with lab.db() as db:
+        cutoff = max(datetime.now(study.SHANGHAI), datetime.fromisoformat("2026-12-14T15:00:00+08:00")) + timedelta(days=1)
+        assert daily_python.dynamic_revisions(db, cutoff, leaders=True) == ({}, {})
+        main = accounts[1]["id"]
+        versions, _ = daily_python.dynamic_revisions(db, cutoff)
+        assert versions[main]["paperTier"] == "EXPLORATORY" and not versions[main]["forward"]
+        for i in range(12):
+            task = db.execute("INSERT INTO paper_job(state,request,created) VALUES('DONE',?,'2026-12-12')",
+                              (json.dumps(request),)).lastrowid
+            study.cross_job.save(db, task, dict(studies={}))
+        stamp = (cutoff - timedelta(hours=1)).isoformat()
+        point = dict(at=stamp, equity=9950, events=[dict(action="成交", fee=5)])
+        db.execute("INSERT INTO paper_point VALUES(?,?,?)", (main, stamp, json.dumps(point)))
+        versions, _ = daily_python.dynamic_revisions(db, cutoff)
+        assert versions[main]["forward"][0]["fees"] == 5
+        assert set(versions) == {main}
+
+
+def test_enroll_prior_study_atomic_repeat_preserves_paused_book(tmp_path, monkeypatch):
+    lab = PaperLab(tmp_path / "test.db", None)
+    request, result, row = fixture()
+    row["dailyExecution"]["development"]["strategy"]["net"] = -.06
+    with lab.db() as db:
+        lab.jobs.schema(db)
+        job = db.execute("INSERT INTO paper_job(state,request,created,auto_key) VALUES('DONE',?,'2026-12-12',?)",
+                         (json.dumps(request), study.candidate_key(request))).lastrowid
+        study.cross_job.save(db, job, result)
+    monkeypatch.setattr(study, "image_id", lambda: "other")
+    with pytest.raises(ValueError, match="不匹配"):
+        study.enroll_archived(lab, [job])
+    monkeypatch.setattr(study, "image_id", lambda: result["image"])
+    with pytest.raises(ValueError, match="已完成"):
+        study.enroll_archived(lab, [job, 999])
+    assert not lab.catalog()
+    enrolled = study.enroll_archived(lab, [job, job])
+    assert enrolled[job][0] == "EXPLORATORY"
+    lab.transition(enrolled[job][1][0]["id"], "PAUSED")
+    before = lab.catalog()
+    assert study.enroll_archived(lab, [job]) == enrolled
+    assert lab.catalog() == before
+    with lab.db() as db:
+        assert not db.execute("SELECT 1 FROM paper_point").fetchone()
+
+
+def test_research_only_does_not_create_accounts(tmp_path):
+    lab = PaperLab(tmp_path / "test.db", None)
+    request, result, _ = fixture()
+    request["researchOnly"] = True
+    with pytest.raises(ValueError, match="允许模拟"):
+        study.register(lab, request, result)
+    assert not lab.catalog()
+
+
+def test_bad_control_or_missing_benchmark_or_identical_arms_never_open(tmp_path):
+    for case in ("control", "benchmark", "identical"):
+        lab = PaperLab(tmp_path / (case + ".db"), None)
+        request, result, row = fixture()
+        row["dailyExecution"]["holdout"]["strategy"]["net"] = -.02
+        if case == "control":
+            row["dailyExecution"]["development"]["control"]["missingRaw"] = 1
+        elif case == "benchmark":
+            row["dailyExecution"]["holdout"]["benchmark"] = None
+        else:
+            row["holdout"]["distinctDecisions"] = 0
+        study.register(lab, request, result)
+        assert row["paperTier"] is None and not lab.catalog()
 
 
 def test_registration_rolls_back_both_arms_on_partial_failure(tmp_path, monkeypatch):

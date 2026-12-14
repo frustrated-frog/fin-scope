@@ -12,6 +12,7 @@ from ..research_archive import DB_NAME
 from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 from .engine import SHANGHAI
+from . import cross_enrollment
 from . import cross_alpha_evidence, cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_managed, cross_screen, daily_python
 from .cross_panel import CrossPanel
 from .cross_protocol import (
@@ -362,6 +363,10 @@ def run(jobs, job, request, invoke, program_type):
                 if (not request.get("researchOnly") and not row.get("replicatesControl")
                         and review.observe and row["holdout"]["distinctDecisions"]
                         and all(executable.get(arm, {}).get("fills") for arm in ("strategy", "control"))):
+                    if managed and mode == "MARKET_DAILY":
+                        row["paperTier"], row["tierReasons"] = cross_enrollment.assess(row)
+                        if not row["paperTier"]:
+                            continue
                     row["versions"] = publish(jobs, db, job, candidate, pinned_image, row, program_type,
                                               paired=True, original=original)
             elif daily:
@@ -651,6 +656,9 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
         version = jobs.insert_version(db, key, request, rule, image, digest, summary)
         jobs.lab.open_account(db, version, jobs.lab.spec(db, version), started=opened_at)
         ids.append(dict(id=version, capital=capital, **({"control": control} if paired else {})))
+    if evidence.get("paperTier"):
+        cross_enrollment.bind_pair(db, job, candidate.family, evidence["paperTier"], ids)
+        db.executemany("UPDATE paper_account SET status='等待首次收盘决策' WHERE id=?", [(leg["id"],) for leg in ids])
     return ids
 
 

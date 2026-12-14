@@ -216,14 +216,26 @@ def dynamic_revisions(db, cutoff, *, leaders=False):
     """Earlier completed dynamic studies, including hypotheses never promoted to paper accounts."""
     versions, studies = {}, {}
     campaigns = db.execute("""
+        WITH available AS (
+            SELECT j.id FROM paper_job j JOIN paper_walk_result w ON w.job=j.id
+            WHERE j.state='DONE' AND json_extract(j.request,'$.dynamicUniverse')=1
+              AND json_extract(j.request,'$.researchDate')<? AND j.created<?
+              AND (?=0 OR (json_extract(j.request,'$.portfolioAware')=1
+                   AND json_extract(j.request,'$.revisionTrigger') IS NULL
+                   AND COALESCE(json_extract(j.request,'$.researchOnly'),0)=0
+                   AND NOT EXISTS (SELECT 1 FROM paper_simulation_tier t WHERE t.job=j.id AND t.tier='EXPLORATORY')))
+        ), recent AS (SELECT id FROM available ORDER BY id DESC LIMIT 12),
+        active AS (
+            SELECT t.job FROM paper_simulation_tier t JOIN available ON available.id=t.job
+            JOIN paper_account a ON a.id=t.version
+            WHERE a.lifecycle='RUNNING' AND t.control=0
+              AND EXISTS (SELECT 1 FROM paper_point p WHERE p.id=t.version AND p.at>? AND p.at<=?)
+            ORDER BY t.job DESC LIMIT 12
+        )
         SELECT j.id,j.request,w.result FROM paper_job j JOIN paper_walk_result w ON w.job=j.id
-        WHERE j.state='DONE' AND json_extract(j.request,'$.dynamicUniverse')=1
-          AND json_extract(j.request,'$.researchDate')<? AND j.created<?
-          AND (?=0 OR (json_extract(j.request,'$.portfolioAware')=1
-               AND json_extract(j.request,'$.revisionTrigger') IS NULL
-               AND COALESCE(json_extract(j.request,'$.researchOnly'),0)=0))
-        ORDER BY j.id DESC LIMIT 12
-    """, (str(cutoff.date()), cutoff.isoformat(), leaders))
+        WHERE j.id IN (SELECT id FROM recent UNION SELECT job FROM active)
+        ORDER BY j.id DESC
+    """, (str(cutoff.date()), cutoff.isoformat(), leaders, (cutoff - timedelta(days=10)).isoformat(), cutoff.isoformat()))
     for job, raw_request, raw_result in campaigns:
         request = json.loads(raw_request)
         programs = request.get("programs", [])
@@ -252,6 +264,7 @@ def dynamic_revisions(db, cutoff, *, leaders=False):
                     sample["contributions"], row["selection"].get("names", {}), 4
                 )
         entry = dict(job=job, pool=mode, program=program, through=row["holdout"]["end"],
+                     paperTier=row.get("paperTier"), tierReasons=row.get("tierReasons", []),
                      managed=bool(row.get("portfolioAware")), automatic=bool(request.get("revisionTrigger")),
                      capital=request["capital"], review=row.get("review"), performance=summary,
                      researchOnly=bool(request.get("researchOnly")), source=request.get("researchSource"))
@@ -289,6 +302,7 @@ def dynamic_revisions(db, cutoff, *, leaders=False):
 def revision_summary(entry):
     program = entry["program"]
     return dict(name=program["name"], hypothesis=program["hypothesis"], pool=entry["pool"], capital=entry["capital"],
+                paperTier=entry.get("paperTier"), tierReasons=entry.get("tierReasons", []),
                 job=entry["job"], review=entry["review"], performance=entry["performance"], forward=entry.get("forward", []),
                 forwardContributions=entry.get("forwardContributions"))
 
@@ -453,6 +467,8 @@ def prepare_revision(request, invoke):
     parent = request["dynamicParent"]
     trigger = request["revisionTrigger"]
     aim = "阅读原策略源码和已结算表现，诊断一个可修正的投资问题。"
+    if parent.get("paperTier") == "EXPLORATORY":
+        aim += "探索模拟尚未通过核心条件。结合分组原因、主策略和对照的实际成交、费用与持仓差异提出新版本，保留原账户。"
     if trigger["kind"] == "LEADER":
         aim = ("原版开发和检验两段扣费收益为正且领先对照。保留它的优势，不假定新版本一定更好。"
                "历史数据可能有未核实权益。不得按检验段调阈值。" + LEADER_AXES[trigger["axis"]][1])
