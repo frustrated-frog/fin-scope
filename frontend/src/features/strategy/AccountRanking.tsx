@@ -17,12 +17,13 @@ const filters: Record<string, (r: Row) => boolean> = {
 };
 
 interface Props {
+  scope?: ReadonlyMap<string, string | undefined>;
   selected?: string;
   onOpen: (id: string, day?: string) => void;
   onChange: () => void;
 }
 
-export function AccountRanking({ selected, onOpen, onChange }: Props) {
+export function AccountRanking({ selected, onOpen, onChange, scope }: Props) {
   const [sort, sortBy] = useState<keyof typeof order>('excess');
   const [filter, filterBy] = useState('全部');
   const [day, setDay] = useState(''),
@@ -32,7 +33,8 @@ export function AccountRanking({ selected, onOpen, onChange }: Props) {
     [busy, setBusy] = useState(false),
     [pending, confirm] = useState<{ id: string; action: string } | null>(null);
   const { data, error } = useView<Ranking>('accountRanking', day, start, rev);
-  const rows = (data?.rows ?? []).filter(filters[filter]).sort((a, b) => {
+  const accounts = (data?.rows ?? []).filter(r => !scope || scope.has(r.id));
+  const rows = accounts.filter(filters[filter]).sort((a, b) => {
     const x = a[sort], y = b[sort];
     if (x == null || y == null) {
       return Number(x == null) - Number(y == null);
@@ -40,7 +42,7 @@ export function AccountRanking({ selected, onOpen, onChange }: Props) {
     return y - x;
   });
   const endIndex = data?.dates?.indexOf(data.end ?? '') ?? -1;
-  const cashWinners = data?.rows?.filter(r => r.weight === 0 && r.excess != null && r.excess > 0).length ?? 0;
+  const cashWinners = accounts.filter(r => r.weight === 0 && r.excess != null && r.excess > 0).length;
   const span = Math.max(0, (data?.days?.length ?? 0) - 1);
   function range(from: string, to: string) {
     setStart(from);
@@ -106,8 +108,8 @@ export function AccountRanking({ selected, onOpen, onChange }: Props) {
           </div>
           <div className="rank-filter" aria-label="绩效筛选">
             {Object.entries(filters).map(([key, match]) => <button key={key} aria-pressed={filter === key}
-              onClick={() => filterBy(key)}>{key} <b>{data.rows.filter(match).length}</b></button>)}
-            <span>{data.rows.filter(r => !r.reason).length} 户可比{cashWinners > 0 && ` · 跑赢账户中 ${cashWinners} 户各日收盘均空仓`}</span>
+              onClick={() => filterBy(key)}>{key} <b>{accounts.filter(match).length}</b></button>)}
+            <span>{scope && '按上方筛选 · '}{accounts.filter(r => !r.reason).length} 户可比{cashWinners > 0 && ` · 跑赢账户中 ${cashWinners} 户各日收盘均空仓`}</span>
           </div>
           <div className="ot-scroll" key={filter + sort}>
             <table>
@@ -128,7 +130,9 @@ export function AccountRanking({ selected, onOpen, onChange }: Props) {
                     <td>{labels[r.state] ?? r.state}</td>
                     <td data-sign={Math.sign(r.since ?? 0)}>{pct(r.since ?? null)}</td>
                     {r.net == null ? (
-                      <td className="rank-missing" colSpan={7}>{r.reason}
+                      <td className="rank-missing" colSpan={7}>
+                        {data.end && (scope?.get(r.id) ?? '') > data.end
+                          ? `所选区间早于开户日 ${scope?.get(r.id)}` : r.reason}
                         {r.resumeFrom && <button disabled={busy} onClick={() => range(r.resumeFrom!, data.end!)}>
                           全表从 {r.resumeFrom.slice(5)} 起比较
                         </button>}
@@ -181,7 +185,7 @@ export function AccountRanking({ selected, onOpen, onChange }: Props) {
       ) : (
         <p>{error || '正在核对账户收盘记录…'}{error && <button onClick={() => update(v => v + 1)}>重试</button>}</p>
       )}
-      {pending && (
+      {pending && (!scope || scope.has(pending.id)) && (
         <div className="ot-controls">
           <strong>{pending.id}</strong>
           <span>

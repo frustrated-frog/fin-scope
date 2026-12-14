@@ -150,11 +150,13 @@
   border-radius: 50%;
   background: var(--st-muted);
 }
-.dr-row [data-status="前向研究"]::before {
+.dr-row [data-status="前向研究"]::before,
+.dr-row [data-paper-tier="CORE"]::before {
   background: var(--st-cyan);
   box-shadow: 0 0 0 3px var(--st-cyan-soft);
 }
-.dr-row [data-status="对照复验"]::before {
+.dr-row [data-status="对照复验"]::before,
+.dr-row [data-paper-tier="EXPLORATORY"]::before {
   background: var(--st-indigo);
 }
 .dr-row [data-status="执行失败"]::before,

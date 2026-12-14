@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccountTrend } from './AccountTrend';
+import { paperTierLabels, paperTierNote } from './paperTier';
 import type { CrossCampaign } from './CrossSectionResearch';
 import { VariantComparison } from './VariantComparison';
 import { TerminalSeries } from './TerminalSeries';
@@ -197,13 +198,14 @@ export function DailyResearchDesk({ campaigns, children }: {
         {rows.map(row => {
           const { batch, study, key } = row;
           const sample = sampleOf(study, phase);
-          const state = status(row);
+          const state = study?.paperTier ? paperTierLabels[study.paperTier] : status(row);
           return <button type="button" className="dr-row" key={key} aria-pressed={active.key === key}
             aria-label={`研究 #${batch.id} ${study?.name ?? '研究进度'} · ${state}`}
             onClick={() => { select(key); expand(false); }}>
             <span>#{batch.id}</span><time dateTime={batch.day} title={batch.day}>{batch.day.slice(5)}</time>
             <strong title={study?.name ?? batch.message}>{study?.name ?? batch.message}</strong>
-            <span data-status={state}>{state}</span>
+            <span data-status={state} data-paper-tier={study?.paperTier}
+              title={study?.paperTier ? paperTierNote(study.paperTier, study.tierReasons) : undefined}>{state}</span>
             <StudyTrend sample={sample} />
             <b>{sample?.strategy.net == null ? (sample ? '缺估值' : '无回放') : result(sample.strategy.net)}</b>
           </button>;

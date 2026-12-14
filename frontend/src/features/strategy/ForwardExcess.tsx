@@ -15,7 +15,9 @@ export function alignForward(left: Point[], right: Point[]) {
     list.map((p) => 100 * (p.equity / list[0].equity - p.benchmark! / list[0].benchmark!));
   return { days: common.map((p) => p.day), left: excess(common), right: excess(b) };
 }
-export function ForwardExcess({ regular, research }: { regular: PaperVersion[]; research: AlphaAccount[] }) {
+export function ForwardExcess({ regular, research, preferredPair = [] }: {
+  regular: PaperVersion[]; research: AlphaAccount[]; preferredPair?: PaperVersion[];
+}) {
   const options = [
     ...research.map((a) => ({ id: a.id, name: a.title })),
     ...regular.map((v) => ({ id: String(v.id), name: '#' + v.id + ' ' + v.spec.rule.name })),
@@ -24,9 +26,15 @@ export function ForwardExcess({ regular, research }: { regular: PaperVersion[]; 
     [b, setB] = useState(''),
     [open, expand] = useState(false),
     [cursor, pick] = useState(-1);
-  const left = options.find((o) => o.id === a) ?? options[0];
+  const pairKey = preferredPair.map(v => v.id).join(',');
+  useEffect(() => {
+    setA('');
+    setB('');
+    pick(-1);
+  }, [pairKey]);
+  const left = options.find((o) => o.id === a) ?? options.find(o => o.id === String(preferredPair[0]?.id)) ?? options[0];
   const others = options.filter((o) => o.id !== left?.id);
-  const right = others.find((o) => o.id === b) ?? others[0];
+  const right = others.find((o) => o.id === b) ?? others.find(o => o.id === String(preferredPair[1]?.id)) ?? others[0];
   const [normal, setNormal] = useState<Record<string, Point[]>>({});
   const [error, fail] = useState('');
   useEffect(() => {

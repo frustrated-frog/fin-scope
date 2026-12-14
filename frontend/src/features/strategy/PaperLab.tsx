@@ -1,4 +1,5 @@
 import { ExposureDecision, type Sizing } from './ExposureDecision';
+import { paperTierLabels, type PaperTier } from './paperTier';
 import { AllocationObservation, type AllocationCohort } from './AllocationObservation';
 import { ContinuousAllocationComparison, type ContinuousComparisonGroup } from './ContinuousAllocationComparison';
 import type { RuleDecision, DecisionTracking } from './AllocationReview';
@@ -90,6 +91,9 @@ interface Book {
   last?: string;
 }
 export interface PaperVersion {
+  paperTier?: PaperTier;
+  researchJob?: number;
+  isControl?: boolean;
   hasBacktest?: boolean;
   modelFeatures?:string[];
   modelFormulas?:Record<string,{formula:string;reason:string}>;
@@ -788,6 +792,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                 <header>
                   <div>
                     <small>
+                      {active.paperTier && `${paperTierLabels[active.paperTier]} · 研究 #${active.researchJob} · ${active.isControl ? '对照' : '主策略'} · `}
                       实验 #{active.id} · {active.status ?? '历史回测已完成'}
                     </small>
                     <h4>{spec.rule.name}</h4>

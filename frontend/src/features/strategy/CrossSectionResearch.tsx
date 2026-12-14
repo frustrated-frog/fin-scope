@@ -3,6 +3,7 @@ import { DatedStockSelection, type Selection } from './DatedStockSelection';
 import { ManagedAttribution, type PairedAttribution } from './ManagedAttribution';
 import type { VariantStudy } from './VariantComparison';
 import { DailyResearchDesk } from './DailyResearchDesk';
+import { paperTierLabels, paperTierNote, type PaperTier } from './paperTier';
 import { qualityFields } from './FinancialCrossSection';
 type Sample = {
   start: string;
@@ -19,6 +20,8 @@ type Sample = {
 };
 
 type DailyStudy = {
+  paperTier?: PaperTier | null;
+  tierReasons?: string[];
   family: string;
   selection?: Selection;
   portfolioAware?: boolean;
@@ -271,7 +274,9 @@ export function ManagedComparisons({ campaigns, onAccount }: {
           <td>{sample ? <>{holdings(sample.strategy)}<small>对照 {holdings(sample.control)}</small></> : '—'}</td>
           <td>{sample?.strategy.fees.toFixed(2) ?? '—'}{sample && <small>对照 {sample.control.fees.toFixed(2)}</small>}</td>
           <td>{sample?.strategy.fills ?? '—'}{sample && <small>对照 {sample.control.fills}</small>}</td>
-          <td>{study.versions.map(version =>
+          <td>{study.paperTier && <small data-paper-tier={study.paperTier} title={paperTierNote(study.paperTier, study.tierReasons)}>
+            {paperTierLabels[study.paperTier]}
+          </small>}{study.versions.map(version =>
             <button key={version.id} onClick={() => onAccount?.(version.id)} disabled={!onAccount}>
               {version.control ? '对照' : '主'} #{version.id} ↗
             </button>)}
@@ -407,6 +412,9 @@ function StudyReport({ batch, study, onAccount }: {
       <p><b>对照组</b>{study.controlDescription}</p>
     </div>
     {study.funding && <p>虚拟研究本金 {study.funding.amount.toLocaleString('zh-CN')} 元 · {study.funding.reason}</p>}
+    {study.paperTier ? <p><b data-paper-tier={study.paperTier}>{paperTierLabels[study.paperTier]}</b>
+      {' · '}{paperTierNote(study.paperTier, study.tierReasons)}主策略与对照分别记账。</p> :
+      !!study.tierReasons?.length && <p>仅历史回测 · {study.tierReasons.join('、')}</p>}
     {study.selection &&
       <DatedStockSelection selection={study.selection} job={batch.id} family={study.family} />}
     {study.error && <p>{study.error}</p>}

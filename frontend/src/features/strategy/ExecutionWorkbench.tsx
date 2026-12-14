@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { AlphaAccount } from './alphaCatalog';
 import { AccountTrend } from './AccountTrend';
 import { amount, pct } from './deskPerformance';
 import { useAccountMonitors } from './accountMonitors';
 import { lifecycleLabel, type PaperVersion } from './PaperLab';
+import { paperTierLabels, paperTierNote } from './paperTier';
+
+const accountGroups = ['全部账户', ...Object.values(paperTierLabels), '研究模拟', 'AI 管理', '固定规则'];
 
 export function stockExposure(book: PaperVersion['book']) {
   if (!book || !(book.equity > 0)) {
@@ -16,39 +19,49 @@ export function stockExposure(book: PaperVersion['book']) {
   return value / book.equity;
 }
 
-export function ExecutionWorkbench({ accounts, selected, loading, error, onSelect, retry, research = [], alphaId, selectAlpha }: {
+export function ExecutionWorkbench({ accounts, selected, loading, error, onSelect, retry, research = [], alphaId, selectAlpha, children }: {
+  children?: (regular: PaperVersion[], alpha: AlphaAccount[], scoped: boolean) => ReactNode;
   research?: AlphaAccount[]; alphaId?: string; selectAlpha?: (id:string, day?:string)=>void;
   accounts: PaperVersion[]; selected?: number; loading: boolean; error: string;
   onSelect: (id: number, day?: string) => void; retry: () => void;
 }) {
   const snapshots = useAccountMonitors(accounts);
   const [filter, setFilter] = useState('全部');
-  const [group, setGroup] = useState('全部账户');
+  const [chosenGroup, setGroup] = useState<string>();
+  const selectedTier = accounts.find(v => v.id === selected)?.paperTier;
+  const group = chosenGroup ?? (selectedTier ? paperTierLabels[selectedTier] : '全部账户');
   const [search, setSearch] = useState('');
-  const query = search.trim().toLowerCase();
-  function visibleRegular(g:string) {
-    return accounts.filter(v => {
-      if (!('#' + v.id + ' ' + v.spec.rule.name).toLowerCase().includes(query)) {
+  const normalize = (value: string) => value.trim().toLowerCase().replace(/^研究\s*#?\s*(\d+)$/, '研究 #$1');
+  const query = normalize(search);
+  function visibleRegular(g: string, keyword = query) {
+    const rows = accounts.filter(v => {
+      const label = v.paperTier ? paperTierLabels[v.paperTier] : '';
+      const info = label ? ' 研究 #' + v.researchJob + ' ' + label + (v.isControl ? ' 对照' : ' 主策略') : '';
+      if (!('#' + v.id + ' ' + v.spec.rule.name + info).toLowerCase().includes(keyword)) {
         return false;
       }
       const managed = v.spec.rule.kind === 'python' && !v.spec.rule.studyMode && v.spec.rule.recipe?.family.startsWith('AI_');
-      return g === '全部账户' || (g === 'AI 管理' && managed) || (g === '固定规则' && !managed);
+      return g === '全部账户' || g === label || (g === 'AI 管理' && managed) || (g === '固定规则' && !managed);
     });
+    if (g === paperTierLabels.CORE || g === paperTierLabels.EXPLORATORY) {
+      rows.sort((a, b) => (b.researchJob ?? 0) - (a.researchJob ?? 0) || Number(a.isControl) - Number(b.isControl));
+    }
+    return rows;
   }
-  function visibleResearch(g:string) {
-    return research.filter(v => (v.id + ' ' + v.title).toLowerCase().includes(query)
+  function visibleResearch(g: string, keyword = query) {
+    return research.filter(v => (v.id + ' ' + v.title).toLowerCase().includes(keyword)
       && (g === '全部账户' || g === '研究模拟' || g === v.management));
   }
-  function chooseGroup(g:string) {
+  function chooseGroup(g: string, keyword = query) {
     setGroup(g);
-    const eligible = visibleResearch(g), standard = visibleRegular(g);
+    const eligible = visibleResearch(g, keyword), standard = visibleRegular(g, keyword);
     if (eligible.some(a=>a.id===alphaId) || standard.some(v=>v.id===selected)) {
       return;
     }
     if (eligible.length) {
       selectAlpha?.(eligible[0].id);
     } else if (standard.length) {
-      onSelect(standard[0].id);
+      onSelect((standard.find(v => !v.isControl) ?? standard[0]).id);
     }
   }
   const regular=visibleRegular(group), alpha=visibleResearch(group);
@@ -60,11 +73,16 @@ export function ExecutionWorkbench({ accounts, selected, loading, error, onSelec
     .filter(e => filter === '全部' || e.action === filter).sort((a,b) => b.at.localeCompare(a.at));
   const hasFailed = regular.some(v => snapshots[v.id] === null);
   const pending = loading || regular.some(v => snapshots[v.id] === undefined);
-  return <div className="rw-desk rw-fleet">
+  const awaitingClose = !alpha.length && regular.length > 0 && regular.every(v =>
+    v.paperTier && v.lifecycle === 'RUNNING' && v.status === '等待首次收盘决策');
+  return <><div className="rw-desk rw-fleet">
     <section className="rw-panel rw-records rw-accounts"><header><h4>模拟账户对照</h4><span>{alpha.length + regular.length} / {accounts.length + research.length} 个独立账户 · 人民币</span></header>
-      <div className="rw-tools ar-account-filters"><div className="rw-switch" aria-label="账户类型">{['全部账户','研究模拟','AI 管理','固定规则'].map(g=>
+      <div className="rw-tools ar-account-filters"><div className="rw-switch" role="group" aria-label="账户类型">{accountGroups.map(g=>
         <button key={g} aria-pressed={group===g} onClick={()=>chooseGroup(g)}>{g} {visibleRegular(g).length + visibleResearch(g).length}</button>)}</div>
-        <input type="search" aria-label="搜索模拟账户" placeholder="策略名称或账户编号" value={search} onChange={e=>setSearch(e.target.value)}/>
+        <input type="search" aria-label="搜索模拟账户" placeholder="策略、账户或研究 #编号" value={search} onChange={e => {
+          setSearch(e.target.value);
+          chooseGroup(group, normalize(e.target.value));
+        }}/>
       </div>
       {error && <p role="alert">{error} <button onClick={retry}>重试</button></p>}
       <div className="rw-scroll"><table><thead><tr><th>策略 / 账户</th><th>近期权益</th><th>总资产</th><th>累计收益</th><th>股票仓位</th>
@@ -84,12 +102,19 @@ export function ExecutionWorkbench({ accounts, selected, loading, error, onSelec
           const s = snapshots[v.id], book = v.book, exposure = stockExposure(book);
           const net = book && v.spec.capital > 0 ? book.equity / v.spec.capital - 1 : null;
           const stamp = s?.at || book?.last;
+          const waiting = v.paperTier && !stamp && v.lifecycle === 'RUNNING' && v.status === '等待首次收盘决策';
           return <tr key={v.id} data-pick={selected === v.id ? 'main' : undefined} onClick={() => onSelect(v.id)}>
-            <th><button aria-pressed={selected === v.id} onClick={event => { event.stopPropagation(); onSelect(v.id); }}>
-              <small>#{v.id}</small><span>{v.spec.rule.name}</span></button>
+            <th><button aria-pressed={selected === v.id} title={v.spec.rule.name}
+              aria-label={v.paperTier ? `#${v.id} ${v.spec.rule.name} · 研究 #${v.researchJob} · ${v.isControl ? '对照' : '主策略'}` : undefined}
+              onClick={event => { event.stopPropagation(); onSelect(v.id); }}>
+              <small>#{v.id}</small><span>{v.paperTier ? v.spec.rule.name.replace(/(?: · 对照)? · [\d,.]+[万元]$/, '') : v.spec.rule.name}</span></button>
               <span className="rw-account-meta"><i className="rw-state" data-running={lifecycleLabel(v) === '模拟中'}>{lifecycleLabel(v)}</i>
-                <small>本金 {amount(v.spec.capital)} 元</small><time>{stamp?.slice(5,16).replace('T',' ') || '尚无执行记录'}</time></span></th>
-            <td>{s && s.trend.length>=2?<AccountTrend values={s.trend}/>:<small>观测不足</small>}</td>
+                {v.paperTier && <span data-paper-tier={v.paperTier} title={paperTierNote(v.paperTier)}>
+                  {paperTierLabels[v.paperTier]} · 研究 #{v.researchJob} · {v.isControl ? '对照' : '主策略'}
+                </span>}
+                <small>{v.paperTier && v.spec.capital % 10000 === 0 ? '本金 ' + v.spec.capital / 10000 + ' 万元' : '本金 ' + amount(v.spec.capital) + ' 元'}</small>
+                {!waiting && <time>{stamp?.slice(5,16).replace('T',' ') || v.status || '尚无执行记录'}</time>}</span></th>
+            <td>{s && s.trend.length>=2?<AccountTrend values={s.trend}/>:<small>{waiting ? v.status : '观测不足'}</small>}</td>
             <td>{amount(book?.equity ?? null)}</td><td data-sign={Math.sign(net ?? 0)}>{pct(net)}</td>
             <td><div className="rw-exposure">{exposure == null ? '—' : (100 * exposure).toFixed(1) + '%'}
               {exposure != null && <i><b style={{width: Math.min(100,exposure*100) + '%'}}/></i>}</div></td>
@@ -110,8 +135,11 @@ export function ExecutionWorkbench({ accounts, selected, loading, error, onSelec
         <b><i data-action={e.action}>{e.action}</i>{e.side === 'BUY' ? '买入 ' : e.side === 'SELL' ? '卖出 ' : ''}{e.name}
           {e.quantity != null && ' · ' + e.quantity + ' 股'}</b><span>{e.reason}</span></button>)}</div>
       {!events.length && <p role="status">{pending ? '正在读取执行记录…' : hasFailed ? '已读取的账户中暂无匹配记录。' :
+        awaitingClose && filter === '全部' ? '等待首次收盘决策。交易日 17:00 后按收盘行情计算目标，有委托时在下一交易日开盘撮合。' :
         filter === '未提交' ? '当前没有下单前拦截记录。历史未成交委托保留原分类。' :
           filter === '全部' ? '暂无执行记录。' : '暂无“' + filter + '”记录。'}</p>}
     </section>
-  </div>;
+  </div>
+    {children?.(regular, alpha, group !== '全部账户' || !!query)}
+  </>;
 }

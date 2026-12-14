@@ -30,6 +30,18 @@ it('filters frozen opportunities and separates experimental advice and fills', a
   expect(screen.getByText(/尚无成交记录/)).toBeVisible();
   expect(screen.getByText(/买入 · 100 股/)).toBeVisible();
 });
+it('绩效和筛选计数只包含当前分组账户', async () => {
+  vi.mocked(api).mockResolvedValue({ dates: [], end: '2026-12-11', rows: [
+    { id: 'paper/51', title: '探索主策略', state: 'RUNNING', days: 0, reason: '缺少收盘' },
+    { id: 'paper/49', title: '核心主策略', state: 'RUNNING', days: 0, reason: '缺少收盘' },
+  ] });
+  render(<AccountRanking scope={new Map([['paper/51', '2026-12-14']])} onOpen={vi.fn()} onChange={vi.fn()} />);
+  expect(await screen.findByText(/探索主策略/)).toBeVisible();
+  expect(screen.queryByText(/核心主策略/)).toBeNull();
+  expect(screen.getByText('所选区间早于开户日 2026-12-14')).toBeVisible();
+  expect(screen.getByRole('button', { name: '全部 1' })).toBeVisible();
+});
+
 it('requires explicit confirmation before altering a running account', async () => {
   vi.mocked(api).mockResolvedValue({
     dates: [],

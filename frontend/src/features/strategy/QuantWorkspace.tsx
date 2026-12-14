@@ -601,18 +601,29 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     {(pane==='paper' || pane==='catalog') && alphaCatalog.error && <div className="rw-context" role="alert">研究策略与账户读取失败 · {alphaCatalog.error}
       <button onClick={alphaCatalog.refresh}>重读研究账户</button></div>}
     {pane === 'paper' && <ExecutionWorkbench research={alphaCatalog.accounts} alphaId={alphaId} selectAlpha={showAlphaAccount} accounts={accounts} selected={alphaId ? undefined : activeAccount?.id}
-      loading={paperCatalog.loading} error={paperCatalog.error} retry={paperCatalog.refresh} onSelect={showAccount}/>}
-    {pane === 'paper' && <AccountRanking selected={alphaId ?? (paperId ? 'paper/' + paperId : '')}
-      onOpen={(id, day) => {
-        if (id.startsWith('paper/')) {
-          showAccount(Number(id.slice(6)), day);
-        } else {
-          showAlphaAccount(id, day);
-        }
-        requestAnimationFrame(() => document.getElementById('quant-account-detail')?.scrollIntoView?.({block:'start'}));
+      loading={paperCatalog.loading} error={paperCatalog.error} retry={paperCatalog.refresh} onSelect={showAccount}>
+      {(regular, alpha, scoped) => {
+        const scope = scoped ? new Map([
+          ...regular.map(v => ['paper/' + v.id, v.started?.slice(0, 10)] as const),
+          ...alpha.map(v => [v.id, v.first] as const),
+        ]) : undefined;
+        const job = !alphaId && regular.find(v => v.id === paperId)?.researchJob;
+        const pair = job ? regular.filter(v => v.researchJob === job).sort((a, b) => Number(a.isControl) - Number(b.isControl)) : [];
+        return <>
+          <AccountRanking scope={scope} selected={alphaId ?? (paperId ? 'paper/' + paperId : '')}
+            onOpen={(id, day) => {
+              if (id.startsWith('paper/')) {
+                showAccount(Number(id.slice(6)), day);
+              } else {
+                showAlphaAccount(id, day);
+              }
+              requestAnimationFrame(() => document.getElementById('quant-account-detail')?.scrollIntoView?.({block:'start'}));
+            }}
+            onChange={()=>{alphaCatalog.refresh();paperCatalog.refresh();}}/>
+          <ForwardExcess regular={regular} research={alpha} preferredPair={pair}/>
+        </>;
       }}
-      onChange={()=>{alphaCatalog.refresh();paperCatalog.refresh();}}/>}
-    {pane === 'paper' && <ForwardExcess regular={accounts} research={alphaCatalog.accounts}/>}
+    </ExecutionWorkbench>}
     {pane === 'paper' && alphaId && alphaAccount && alphaVersion && <AlphaAccountDetail key={alphaId+(paperDay??'')} initialDay={paperDay} account={alphaAccount} version={alphaVersion}/>}
     {pane === 'paper' && alphaId && !alphaAccount && <p role="status">{alphaCatalog.versions.length ? '没有关联的研究账户。' : '正在读取研究账户…'}</p>}
     {pane === 'paper' && !alphaId && !activeAccount && !paperCatalog.loading && !paperCatalog.error && <div className="rw-context" role="status">

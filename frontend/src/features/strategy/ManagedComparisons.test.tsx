@@ -20,6 +20,17 @@ function campaign(): CrossCampaign {
   }] };
 }
 
+it('日频研究保留前向筛选并解释探索组原因', () => {
+  const batch = campaign();
+  batch.studies[0].paperTier = 'EXPLORATORY';
+  batch.studies[0].tierReasons = ['留出期未领先对照'];
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  fireEvent.click(screen.getByRole('button', { name: /前向研究\s*1/ }));
+  expect(within(screen.getByLabelText('日频策略列表')).getByText('探索模拟')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /查看详情/ }));
+  expect(screen.getByText(/留出期未领先对照/)).toBeVisible();
+});
+
 it('使用整手收益与同区间基准，切换开发段不混入模拟结果', () => {
   const open = vi.fn();
   render(<ManagedComparisons campaigns={[campaign()]} onAccount={open} />);
