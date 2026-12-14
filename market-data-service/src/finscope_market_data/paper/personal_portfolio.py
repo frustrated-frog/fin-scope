@@ -1,13 +1,16 @@
 """One cash book per profile. Blend only settled personal main accounts' fresh plans."""
 import json
-from datetime import datetime, time, timedelta
+from copy import deepcopy
+from datetime import date, datetime, time, timedelta
 from math import isfinite
 from types import SimpleNamespace
 
 from ..forecast.trading_calendar import next_session, previous_session
+from ..providers.base import ProviderError
+from ..providers.tdx_package import TdxDailyPackageService
 from ..risk_factors import BENCHMARK
-from . import alpha_forward_prices, cross_live, personal_profile, research_rights
-from .engine import SHANGHAI, new_book
+from . import alpha_forward_prices, cross_live, cross_targets, personal_profile, research_rights
+from .engine import SHANGHAI, money, new_book, one_lot_cost
 from .personal_profile import Profile
 
 KIND = "PERSONAL_PORTFOLIO"
@@ -135,3 +138,54 @@ def evening(lab, rows, stamp, *, refreshed=None):
         else:
             status = blend(book, books, as_of, target, cross_live.now())
         cross_live.write(lab, row, book, status, point)
+
+
+def preview(root, book):
+    """Read only the decision day's cached close. Never fetch on a desk read or write a fill."""
+    plan = book.get("crossPlan")
+    if not plan or plan.get("consumed") or not plan.get("members"):
+        return None
+    if book.get("stale") or research_rights.unresolved(book):
+        return {"reason": "持仓估值或权益未核实"}
+    day = date.fromisoformat(plan["asOf"])
+    path = root / "alpha-equity-packages" / (day.strftime("%Y%m%d") + ".zip")
+    try:
+        if path.is_symlink() or path.stat().st_size > TdxDailyPackageService.max_download_bytes:
+            return {"reason": "本地盘后包无效"}
+        records = TdxDailyPackageService.parse(path.read_bytes(), day, a_shares_only=True)
+    except (ValueError, ProviderError, OSError):
+        return {"reason": "缺少有效的决策日盘后包"}
+    codes = book["crossTargets"].keys() | book["positions"].keys()
+    prices = {r.symbol.code: r.close for r in records if r.symbol.code in codes
+              and r.volume > 0 and r.amount > 0 and isfinite(r.close) and r.close > 0}
+    return estimate(book, prices)
+
+
+def estimate(book, prices):
+    """Whole-lot scenario assuming a flat opening, no trading halt and sufficient volume."""
+    weights = book["crossTargets"]
+    codes = weights.keys() | book["positions"].keys()
+    if codes - prices.keys():
+        return {"reason": "缺少未复权收盘价 " + "、".join(sorted(codes - prices.keys()))}
+    scratch = deepcopy(book)
+    plan = book["crossPlan"]
+    stamp = datetime.combine(date.fromisoformat(plan["day"]), time(9, 30), SHANGHAI)
+    trades, _ = cross_targets.trade(
+        scratch, weights, prices, stamp, quote=float, capacity=lambda _: (10**10, ""),
+        reject=lambda *_: None)
+    events = {e["code"]: e for e in trades}
+    rows = {}
+    for code in sorted(codes):
+        qty = sum(q for _, q in scratch["positions"].get(code, {}).get("lots", []))
+        event = events.get(code, {})
+        lot = money(one_lot_cost(code, prices[code]))
+        budget = money(book["equity"] * weights.get(code, 0))
+        reason = None
+        if event.get("quantityRemaining"):
+            reason = event["reason"]
+        elif weights.get(code) and not qty:
+            reason = "仅允许减仓" if code in book.get("crossReduceOnly", ()) else (
+                "一手超过目标金额，取整后为零" if lot > budget else "可用预算不足，取整后为零")
+        rows[code] = {"price": prices[code], "oneLot": lot, "budget": budget, "shares": qty, "reason": reason}
+    return {"rows": rows, "cash": scratch["cash"], "fees": money(scratch["fees"] - book["fees"]),
+            "covered": sum(bool(rows[c]["shares"]) for c in weights)}

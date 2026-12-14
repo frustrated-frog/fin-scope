@@ -41,7 +41,7 @@ def report(raw):
     return summary
 
 
-def account(db, row):
+def account(db, row, root, current):
     book = json.loads(row["book"])
     item = {k: book.get(k) for k in ("cash", "equity", "fills", "fees", "last", "crossPlan", "crossTargets",
                                       "stale", "members", "profileRevision", "crossBenchmark")}
@@ -50,6 +50,9 @@ def account(db, row):
     item.update(id=row["id"], status=row["status"], job=row["job"], control=bool(row["control"]),
                 started=row["started"], lifecycle=row["lifecycle"])
     if item["members"]:
+        item["settings"] = book["personalProfile"]
+        if item["profileRevision"] == current:
+            item["preview"] = personal_portfolio.preview(root, book)
         recent = db.execute("SELECT point FROM paper_point WHERE id=? ORDER BY at DESC LIMIT 40", (row["id"],))
         item["points"] = [{k: p.get(k) for k in ("at", "equity", "cash", "benchmark", "events", "stale",
                                                   "unresolvedActions")} for p in (json.loads(r[0]) for r in recent)]
@@ -72,9 +75,11 @@ def snapshot(lab, selected=None):
             selected = jobs[0]["id"]
         raw = db.execute("SELECT result FROM paper_walk_result WHERE job=?", (selected,)).fetchone()
         study = report(raw[0]) if raw else None
-        accounts = [account(db, row) for row in db.execute("""SELECT a.*,t.job,t.control FROM paper_account a
+        accounts = [account(db, row, lab.path.parent, revision) for row in db.execute("""SELECT a.*,t.job,t.control FROM paper_account a
             LEFT JOIN paper_simulation_tier t ON t.version=a.id
-            WHERE json_extract(a.book,'$.profileRevision')=? OR t.job=? ORDER BY a.id""", (revision, selected))]
+            WHERE json_extract(a.book,'$.profileRevision')=? OR t.job=? OR a.id IN (
+                SELECT id FROM paper_account WHERE json_type(book,'$.members')='array' ORDER BY id DESC LIMIT 10)
+            ORDER BY a.id""", (revision, selected))]
     codes = sorted({c for a in accounts for c in (a["crossTargets"] or {}).keys() | a["positions"].keys()})
     return {"revision": revision, "profile": settings.model_dump(), "available": available(lab.source_path),
             "jobs": jobs, "accounts": accounts, "study": study, "selected": selected, "codes": codes,

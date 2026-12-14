@@ -22,7 +22,10 @@ type Point = {
   at: string; equity: number; cash: number; benchmark: number; stale: string[]; unresolvedActions?: string[];
   events: {code: string; side?: string; action: string; quantity?: number; price?: number; fee?: number; reason?: string}[];
 };
+type LotEstimate = {price: number; oneLot: number; budget: number; shares: number; reason: string | null};
+type Preview = {reason: string} | {covered: number; fees: number; cash: number; rows: Record<string, LotEstimate>};
 export type Account = {
+  settings?: Profile; preview?: Preview | null;
   id: number; profileRevision: number; control: boolean; job?: number; status: string; members?: number[];
   lifecycle: string; positions: Record<string, number>; capital: number; equity: number; cash: number;
   last?: string; fills: number; fees: number; stale?: string[]; crossBenchmark?: number;

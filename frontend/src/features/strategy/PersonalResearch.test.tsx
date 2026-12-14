@@ -94,3 +94,27 @@ it('失败的个人任务可单独重试，未运行时不请求交易记录', a
   await screen.findByText('已打开个人研究 R5');
   expect(commands()[0]).toMatchObject({researchJob: 5, personal: {revision: 3, operation: 'RETRY'}});
 });
+
+it('试算与实持分栏，保留原组合只读入口，缺少收盘价时不推算股数', async () => {
+  const estimate = {covered: 0, cash: 10000, fees: 0, rows: {
+    '600123': {budget: 2500, price: 27, oneLot: 2706.35, shares: 0, reason: '一手超过目标金额，取整后为零'},
+  }};
+  const archived = {...master, profileRevision: 2, id: 16, settings: {...profile, gem: true}};
+  request.mockResolvedValueOnce({...snapshot, accounts: [primary, {...master, preview: estimate}, archived]})
+    .mockResolvedValueOnce({job: 5, rows: []})
+    .mockResolvedValueOnce({...snapshot, accounts: [primary, {...master, preview: {reason: '缺少未复权收盘价'}}, archived]});
+  render(<PersonalResearch />);
+  await screen.findByText('探索模拟');
+  fireEvent.click(screen.getByText('统一组合'));
+  expect(screen.getByText('可覆盖 0 / 1 个目标')).toBeVisible();
+  expect(screen.getByText('2,706.35')).toBeVisible();
+  expect(screen.getByText(/取整后为零/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText('组合画像版本'), {target: {value: 2}});
+  expect(screen.getByText(/P16 · V2 · 沪深主板、创业板/)).toBeVisible();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  fireEvent.change(screen.getByLabelText('组合画像版本'), {target: {value: 3}});
+  fireEvent.click(screen.getByText('刷新'));
+  expect(await screen.findByText(/暂不能试算/)).toBeVisible();
+  expect(screen.queryByText('试算持股 / 股')).toBeNull();
+  expect(commands()).toHaveLength(0);
+});

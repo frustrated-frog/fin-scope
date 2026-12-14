@@ -35,7 +35,12 @@ export function ProfileEditor({ data, execute, busy }: Props) {
 
 export function PersonalPortfolio({ data, execute, busy }: Props) {
   const accounts = data.accounts.filter(a => a.profileRevision === data.revision);
-  const master = accounts.find(a => a.members);
+  const [revision, view] = useState(data.revision);
+  const current = revision === data.revision;
+  const archives = data.accounts.filter(a => a.members && a.profileRevision !== data.revision);
+  const master = data.accounts.find(a => a.members && a.profileRevision === revision);
+  const preview = master?.preview;
+  const estimate = preview && 'rows' in preview ? preview : undefined;
   const choices = accounts.filter(a => a.job && !a.control && a.lifecycle === 'RUNNING');
   const [selected, set] = useState<number[]>(master?.members ?? []);
   const plan = master?.crossPlan;
@@ -45,7 +50,16 @@ export function PersonalPortfolio({ data, execute, busy }: Props) {
   return <>
     <div className="pr-grid">
       <div className="pr-box">
+        {!!archives.length && <div className="pr-line">
+          <strong>查看组合</strong>
+          <select aria-label="组合画像版本" value={revision} onChange={e => view(Number(e.target.value))}>
+            <option value={data.revision}>当前画像 V{data.revision}</option>
+            {archives.map(a => <option key={a.id} value={a.profileRevision}>
+              历史画像 V{a.profileRevision} · P{a.id} · {cash(a.capital)} 元</option>)}
+          </select>
+        </div>}
         <h4>参与组合的个人主策略</h4>
+        {current ? <>
         {choices.map(a => <label key={a.id} className="pr-choice">
           <input type="checkbox" checked={selected.includes(a.id)}
             onChange={() => set(selected.includes(a.id) ? selected.filter(id => id !== a.id) : [...selected, a.id])} />
@@ -57,9 +71,10 @@ export function PersonalPortfolio({ data, execute, busy }: Props) {
           onClick={() => execute('BLEND', {accountIds: selected})}>{master ? '更新组合成员' : '建立模拟组合'}</button>
           {selected.length > 0 && <span>每组预算 {rate(1 / selected.length)}</span>}</div>
         <p>同一笔本金等额分配，重复标的合并，空仓份额留作现金。更换成员从下次决策生效，已冻结计划和持仓不变。</p>
+        </> : <p>历史画像仅供查看。原模拟继续使用冻结时的资金和权限，成员为 {master?.members?.map(id => 'P' + id).join('、')}。</p>}
       </div>
       <div className="pr-box">
-        <h4>统一模拟组合 {master && 'P' + master.id} · {boards(data.profile)}</h4>
+        <h4>统一模拟组合 {master && 'P' + master.id} · V{revision} · {boards(master?.settings ?? data.profile)}</h4>
         {master ? <>
           <div className="pr-line"><strong>{master.status}</strong>
             <span>{master.last ? master.last.slice(0,16).replace('T',' ') + ' 估值' : '尚无成交估值'}</span>
@@ -76,14 +91,28 @@ export function PersonalPortfolio({ data, execute, busy }: Props) {
           {plan && <div className="pr-line"><strong>{plan.day} 开盘目标 · {rate(exposure)}</strong>
             <span>{plan.asOf} 收盘决策 · {plan.frozen.slice(11,19)} 冻结</span>
             <span>{plan.consumed ? '已处理' : '等待首根五分钟行情'}</span></div>}
+          {preview && 'reason' in preview && <p role="alert">暂不能试算 · {preview.reason}</p>}
+          {estimate && <div className="pr-line pr-preview">
+            <strong>按前收平开试算</strong>
+            <span>可覆盖 {estimate.covered} / {Object.keys(targets).length} 个目标</span>
+            <span>预计剩余 {cash(estimate.cash)} 元</span><span>预计税费 {cash(estimate.fees)} 元</span>
+          </div>}
           <div className="pr-scroll"><table aria-label="统一模拟组合目标">
-            <thead><tr><th>证券</th><th>实持 / 股</th><th>目标权重</th><th>预算来源</th></tr></thead>
-            <tbody>{codes.map(c => <tr key={c}><th>{data.stockNames[c]} {c}</th>
-              <td>{master.positions[c] ?? 0}</td><td>{rate(targets[c] ?? 0)}</td>
-              <td>{plan?.members?.filter(m => m.weights[c]).map(m => 'P' + m.id).join('、') || '无新增目标'}</td>
-            </tr>)}</tbody>
+            <thead><tr><th>证券</th><th>实持 / 股</th><th>目标权重</th>
+              {estimate && <><th>目标 / 元</th><th>前收 / 元</th><th>买一手 / 元</th><th>试算持股 / 股</th></>}
+              <th>预算来源</th></tr></thead>
+            <tbody>{codes.map(c => {
+              const row = estimate?.rows[c];
+              return <tr key={c}><th>{data.stockNames[c]} {c}</th>
+                <td>{master.positions[c] ?? 0}</td><td>{rate(targets[c] ?? 0)}</td>
+                {row && <><td>{cash(row.budget)}</td><td>{cash(row.price)}</td><td>{cash(row.oneLot)}</td>
+                  <td>{row.shares}{row.reason && <small className="pr-reason">{row.reason}</small>}</td></>}
+                <td>{plan?.members?.filter(m => m.weights[c]).map(m => 'P' + m.id).join('、') || '无新增目标'}</td>
+              </tr>;
+            })}</tbody>
           </table></div>
-          <p>目标权重按开盘估值换算成整手。余额、费用和可售约束均可能影响实际成交。</p>
+          {estimate && <p>按决策日未复权收盘价试算，假设次日平开且可充分成交，含滑点和税费。整手分配可能使个股偏离目标金额，试算不记入账本。</p>}
+          <p>实际模拟按开盘估值换算整手。余额、可售数量和首根五分钟成交量均可能影响成交。</p>
         </> : <p>勾选参与策略后可用当前画像的本金建立一个独立模拟组合。不同策略的验证账户不会合并转入资金。</p>}
       </div>
     </div>

@@ -129,3 +129,37 @@ def test_blended_orders_never_roll_over_without_fresh_member_plans():
     single = sources[1]
     cross_live.match_weight_open(single, {}, OPEN, OPEN, 10000)
     assert single["crossPlan"]["retryAttempt"]
+
+
+def test_close_scenario_counts_real_lots_costs_and_missing_quotes_without_touching_frozen_book(tmp_path, monkeypatch):
+    from finscope_market_data.paper import personal_desk
+
+    master = dict(funded(), members=[1, 3])
+    sources = {1: plan({"600001": .3}), 3: plan({"600002": .3})}
+    personal_portfolio.blend(master, sources, DAY, OPEN.date(), NOW)
+    before = json.dumps(master)
+    assert "盘后包" in personal_portfolio.preview(tmp_path, master)["reason"]
+    assert "600002" in personal_portfolio.estimate(master, {"600001": 5.})["reason"]
+    folder = tmp_path / "alpha-equity-packages"
+    folder.mkdir()
+    (folder / "20261214.zip").write_bytes(b"dated")
+    records = [SimpleNamespace(symbol=SimpleNamespace(code=code), close=price, volume=100, amount=500)
+               for code, price in [("600001", 5.), ("600002", 25.)]]
+    monkeypatch.setattr(personal_portfolio.TdxDailyPackageService, "parse", lambda *_, **kw: records)
+    result = personal_portfolio.preview(tmp_path, master)
+    assert result["covered"] == 1 and result["fees"] == 5 and result["cash"] == 8494.25
+    assert result["rows"]["600001"]["shares"] == 300
+    blocked = result["rows"]["600002"]
+    assert blocked["shares"] == 0 and blocked["budget"] == 1500 and blocked["oneLot"] == 2506.25
+    assert "取整后为零" in blocked["reason"]
+    assert json.dumps(master) == before
+    lab = personal_jobs.isolated(PaperLab(tmp_path / "general.db", None))
+    with lab.db() as db:
+        db.execute("INSERT INTO paper_version VALUES(1,'p','{}','{}',?)", (DAY,))
+        db.execute("INSERT INTO paper_account(id,started,book,status) VALUES(1,?,?,?)", (DAY, before, "冻结"))
+    assert personal_desk.snapshot(lab)["accounts"][0]["preview"] == result
+    personal_profile.save(lab, 1, Profile(capital=9000.))
+    old = personal_desk.snapshot(lab)["accounts"][0]
+    assert "preview" not in old and old["settings"]["capital"] == 10000
+    master["crossPlan"]["consumed"] = True
+    assert personal_portfolio.preview(tmp_path, master) is None

@@ -124,3 +124,11 @@
   .pr-grid { grid-template-columns: minmax(0,1fr); }
   .pr-jobs { max-height: 155px; }
 }
+.pr-preview { background: var(--st-accent-soft); }
+.pr-preview strong { color: var(--st-cyan); }
+.pr-scroll .pr-reason {
+  display: block;
+  color: var(--st-warn);
+  white-space: normal;
+  max-width: 140px;
+}
