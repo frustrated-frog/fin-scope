@@ -1,3 +1,4 @@
+import type { Revision } from './RevisionEvidence';
 import { DatedSignalEvidence, type SignalEvidence } from './DatedSignalEvidence';
 
 type Block = { start: string; end: string; days: number; net: number; control: number; benchmark: number };
@@ -12,6 +13,7 @@ export type Validation = {
   eligible?: number;
   eventDays?: number;
   latest?: FrozenPlan;
+  revision?: Revision;
   complete?: number;
   screened?: number;
   blocks: Block[];

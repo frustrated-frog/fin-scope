@@ -97,3 +97,14 @@
   line-height: 1.5;
 }
 .tr-panel .tr-news small { display: block; margin-top: 2px; }
+.dr-desk .tr-panel .tr-revision-toggle {
+  margin-left: auto;
+  padding: 4px 9px;
+  color: var(--st-cyan);
+  background: var(--st-accent-soft);
+  border: 1px solid var(--st-line-strong);
+  border-radius: var(--st-radius-xs);
+  font-size: 12px;
+  cursor: pointer;
+}
+.dr-desk .tr-panel .tr-revision-toggle:hover { border-color: var(--st-cyan); }

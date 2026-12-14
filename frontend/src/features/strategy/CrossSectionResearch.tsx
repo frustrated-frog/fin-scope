@@ -31,7 +31,7 @@ type DailyStudy = {
   validation?: Validation;
   replicatesControl?: boolean;
   revisionOf?: { job: number; version?: number; through: string; comparison: string;
-    trigger?: { kind: 'FORWARD' | 'HISTORY' | 'LEADER'; label?: string; through: string } };
+    trigger?: { kind: 'FORWARD' | 'HISTORY' | 'DEVELOPMENT' | 'LEADER'; label?: string; through: string } };
   forwardContributions?: PairedAttribution;
   name: string;
   hypothesis: string;

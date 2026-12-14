@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import { TerminalSeries } from './TerminalSeries';
+import { RevisionEvidence } from './RevisionEvidence';
 import { StrategyValidation, type Validation } from './StrategyValidation';
 import './TradeReview.css';
 
@@ -239,6 +240,7 @@ export function TradeReview({ job, phase, onPhase, validation, suspensions }: {
         <button key={p} type="button" aria-pressed={phase === p} onClick={() => onPhase(p)}>
           {p === 'development' ? '开发段' : '留出段'}</button>)}</div>}
     </div>
+    {validation?.revision && source === 'minute' && <RevisionEvidence data={validation.revision} phase={phase} />}
     {validation && (source === 'forward' || phase === 'holdout') &&
       <StrategyValidation data={validation} live={source === 'forward'} />}
     {source === 'minute' && suspensions && Object.keys(suspensions).length > 0 &&
