@@ -108,3 +108,17 @@
   cursor: pointer;
 }
 .dr-desk .tr-panel .tr-revision-toggle:hover { border-color: var(--st-cyan); }
+.dr-desk .tr-panel .tr-stock-effect {
+  font: inherit;
+  padding: 4px 7px;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-radius-xs);
+  color: var(--st-ink);
+  background: var(--st-bg);
+  cursor: pointer;
+}
+.dr-desk .tr-panel .tr-stock-effect:hover,
+.dr-desk .tr-panel .tr-stock-effect[aria-pressed="true"] {
+  border-color: var(--st-accent);
+  background: var(--st-accent-soft);
+}

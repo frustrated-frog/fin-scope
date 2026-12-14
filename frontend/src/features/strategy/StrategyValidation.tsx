@@ -1,3 +1,4 @@
+import type { OpeningStudy } from './OpeningEffects';
 import type { Revision } from './RevisionEvidence';
 import { DatedSignalEvidence, type SignalEvidence } from './DatedSignalEvidence';
 
@@ -14,6 +15,7 @@ export type Validation = {
   eventDays?: number;
   latest?: FrozenPlan;
   revision?: Revision;
+  openingStudy?: OpeningStudy;
   complete?: number;
   screened?: number;
   blocks: Block[];

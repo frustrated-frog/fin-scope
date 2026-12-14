@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import { TerminalSeries } from './TerminalSeries';
+import { OpeningDecisions, OpeningEffects, type LotDecision } from './OpeningEffects';
 import { RevisionEvidence } from './RevisionEvidence';
 import { StrategyValidation, type Validation } from './StrategyValidation';
 import './TradeReview.css';
@@ -43,6 +44,8 @@ type Report = {
   names: Record<string, string>; originalUnresolved?: number;
   differences?: OrderDifference[];
   partialSales?: PartialSale[];
+  lotDecisions?: LotDecision[];
+  stockEffects?: { code: string; net: number }[];
 };
 type Names = Report['names'];
 const signed = (v: number) => (v > 0 ? '+' : '') + v.toFixed(2);
@@ -177,7 +180,9 @@ function OrderComparison({ data }: { data: Report }) {
   const [code, setCode] = useState('');
   const differences = data.differences ?? [];
   const sales = data.partialSales ?? [];
-  const codes = [...new Set([...differences, ...sales].map(d => d.code))].sort();
+  const lots = data.lotDecisions ?? [];
+  const effects = data.stockEffects ?? [];
+  const codes = [...new Set([...differences, ...sales, ...lots, ...effects].map(d => d.code))].sort();
   const filtered = differences.filter(d => !code || d.code === code);
   const reductions = sales.filter(d => !code || d.code === code);
   return <>
@@ -189,6 +194,7 @@ function OrderComparison({ data }: { data: Report }) {
       <span>成交股数 / 委托股数 · 成交价 · 税费</span>
       <small>按交易日、证券及方向对齐，仅列有差异的委托。相同目标可能因现金或持仓不同产生不同成交。</small>
     </div>
+    {data.lotDecisions && <OpeningDecisions rows={lots} names={data.names} code={code} effects={effects} select={setCode} />}
     {filtered.length ? <div className="tr-scroll"><table aria-label="新旧版本委托对照">
       <thead><tr><th>开盘日</th><th>证券</th><th>方向</th><th>{data.rows[0].label}</th><th>{data.rows[1].label}</th></tr></thead>
       <tbody>{filtered.map(r => <tr key={r.day + r.code + r.side}>
@@ -216,14 +222,17 @@ function ReviewBody({ data, source, rule, select, paired }: {
   paired: boolean;
   data: Report; source: Source; rule: string; select: (rule: string) => void;
 }) {
-  const [tab, changeTab] = useState('逐笔复盘');
+  const [tab, changeTab] = useState(data.lotDecisions && data.differences ? '委托差异' : '逐笔复盘');
   const active = data.rows.find(r => r.rule === rule) ?? data.rows[0];
   const live = source === 'forward';
   if (!active) {
     return <p>该研究尚无模拟账户。</p>;
   }
   const review = active.review;
-  const base = data.rows[0];
+  const opening = !!data.lotDecisions && data.rows.length === 2;
+  const base = data.rows[opening ? 1 : 0];
+  const relative = opening ? '较原主策略 / 元' : paired ? '较主策略 / 元' : '较原版 / 元';
+  const changeDays = (r: Row) => opening ? base.changes : r.changes;
   const tabs = ['逐笔复盘', '换仓与错失', '滚动收益'];
   if (data.differences && data.rows.length === 2) {
     tabs.push('委托差异');
@@ -240,20 +249,20 @@ function ReviewBody({ data, source, rule, select, paired }: {
     {live ? <div className="tr-line dr-phase">{data.rows.map(r =>
       <button key={r.rule} type="button" aria-pressed={r === active} onClick={() => select(r.rule)}>{r.label} {value(r.net)}</button>)}</div> :
       <div className="tr-scroll"><table aria-label={paired ? '主策略与同条件对照' : '单项规则与原策略比较'}>
-        <thead><tr>{['规则', '扣费收益', paired ? '较主策略 / 元' : '较原版 / 元', '最大回撤', '税费 / 元', '成交笔数', '成交变化日', '清仓笔数', '盈转亏', '从未盈利亏损']
+        <thead><tr>{['规则', '扣费收益', relative, '最大回撤', '税费 / 元', '成交笔数', '成交变化日', '清仓笔数', '盈转亏', '从未盈利亏损']
           .map(h => <th key={h}>{h}</th>)}</tr></thead>
         <tbody>{data.rows.map(r => <tr key={r.rule} data-current={r === active} onClick={() => select(r.rule)}>
           <th><button type="button" aria-pressed={r === active} onClick={() => select(r.rule)}>{r.label}</button></th>
           {r.reason ? <td colSpan={9}>{r.reason}</td> : <>
             <td>{value(r.net)}</td><td>{r.net != null && base.net != null ? value((r.net - base.net) * data.capital, true) : '—'}</td>
             <td>{value(r.maximumDrawdown == null ? null : -r.maximumDrawdown)}</td><td>{r.fees?.toFixed(2)}</td>
-            <td>{r.fills}</td><td title={r.changes?.join('、')}>{r === base ? '—' : r.changes?.length ?? '—'}</td>
+            <td>{r.fills}</td><td title={r === base ? undefined : changeDays(r)?.join('、')}>{r === base ? '—' : changeDays(r)?.length ?? '—'}</td>
             <td>{r.review?.closed}</td><td>{r.review?.turnedLoss}</td><td>{r.review?.lossFromEntry}</td>
           </>}
         </tr>)}</tbody>
       </table></div>}
     <div className="tr-line"><strong>{active.label}</strong><span>{active.description ?? active.reason}</span>
-      {active !== base && active.changes?.length === 0 && <small>本段成交与{paired ? '主策略' : '原版'}相同</small>}
+      {active !== base && changeDays(active)?.length === 0 && <small>本段成交与{opening ? '原主策略' : paired ? '主策略' : '原版'}相同</small>}
     {review && <><span>清仓 {value(review.closedNet, true)} 元</span><span>在持 {value(review.openNet, true)} 元</span>
         {!!review.unallocated && <span>未分摊 {value(review.unallocated, true)} 元</span>}</>}</div>
     {!live && !!data.originalUnresolved && <div className="tr-line">
@@ -304,6 +313,7 @@ export function TradeReview({ job, phase, onPhase, validation, suspensions }: {
         <button key={p} type="button" aria-pressed={phase === p} onClick={() => onPhase(p)}>
           {p === 'development' ? '开发段' : '留出段'}</button>)}</div>}
     </div>
+    {validation?.openingStudy && source === 'minute' && <OpeningEffects study={validation.openingStudy} phase={phase} />}
     {validation?.revision && source === 'minute' && <RevisionEvidence data={validation.revision} phase={phase} />}
     {validation && (source === 'forward' || phase === 'holdout') &&
       <StrategyValidation data={validation} live={source === 'forward'} />}

@@ -149,3 +149,41 @@ it('即使迭代未改变委托也能追查原主策略按开盘整手减仓的�
   expect(table).toHaveTextContent('200 → 100');
   expect(table).toHaveTextContent('11.18445.56');
 });
+
+it('按阶段拆分保留整手的费用与其余盈亏，个股选择联动开盘依据和委托', async () => {
+  const decision = { code: '600001', day: '2026-12-02', decision: '2026-12-01', close: 10, opening: 10.1,
+    before: 300, planned: 100, target: .25, weight: .25, retained: true, reason: '权重未变，保留原股数' };
+  const diff = { reviewed: 2, retained: 1, fills: -1, turnover: -1020, exposure: .012, drawdown: .01,
+    net: -15, saved: 5, other: -20 };
+  const validation = { mechanism: 'contracts' as const, blocks: [], forward: { days: 0, windows: [] },
+    openingStudy: { job: 45, rule: 'KEEP_LOTS_V1' as const, comparison: {
+      development: { ...diff, retained: 0, net: 0, saved: 0, other: 0 }, holdout: diff } } };
+  const sale = { action: '成交', quantityRequested: 100, quantity: 100, price: 10.09, fee: 5.5, fillStatus: 'FILLED' };
+  request.mockResolvedValueOnce({ ...data, rows: [row, { ...row, rule: 'CONTROL', label: '原主策略 #45', net: 0, changes: ['2026-12-02'] }],
+    lotDecisions: [decision, { ...decision, code: '600002', retained: false, reason: '超过单股上限' }],
+    stockEffects: [{ code: '600001', net: -15 }],
+    differences: [{ day: decision.day, code: '600001', side: 'SELL', strategy: [], control: [sale] }] });
+  const { rerender } = render(<TradeReview job={47} phase="holdout" onPhase={vi.fn()} validation={validation} />);
+  const summary = screen.getByLabelText('开盘整手执行效果');
+  expect(summary).toHaveTextContent('扣费后权益差 -15.00 元');
+  expect(summary).toHaveTextContent('税费节省 +5.00 元');
+  expect(summary).toHaveTextContent('其余盈亏差 -20.00 元');
+  const table = await screen.findByLabelText('开盘减仓核查');
+  const metrics = screen.getByLabelText('主策略与同条件对照');
+  expect(metrics).toHaveTextContent('较原主策略 / 元');
+  expect(metrics).toHaveTextContent('-0.15%-15.00');
+  expect(metrics).toHaveTextContent('原主策略 #450.00%0.00');
+  expect(table).toHaveTextContent('超过单股上限');
+  expect(table).toHaveTextContent('10.00 → 10.10+1.00%');
+  fireEvent.click(screen.getByRole('button', { name: /样本甲 600001/ }));
+  expect(table).not.toHaveTextContent('超过单股上限');
+  expect(screen.getByLabelText('按差异证券筛选')).toHaveValue('600001');
+  fireEvent.change(screen.getByLabelText('按差异证券筛选'), { target: { value: '600002' } });
+  expect(screen.getByText('该证券两组委托和成交一致。')).toBeVisible();
+  expect(table).not.toHaveTextContent('权重未变');
+  request.mockResolvedValueOnce({ ...data, lotDecisions: [], differences: [] });
+  rerender(<TradeReview job={47} phase="development" onPhase={vi.fn()} validation={validation} />);
+  expect(await screen.findByText('该阶段两组委托和成交一致。')).toBeVisible();
+  expect(screen.queryByLabelText('开盘减仓核查')).not.toBeInTheDocument();
+  expect(summary).toHaveTextContent('本段未触发保留');
+});
