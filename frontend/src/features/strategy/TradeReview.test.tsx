@@ -75,15 +75,17 @@ it('按冻结研究切换留出分段与真实模拟窗口，开发段不混入�
     blocks: [{ start: '2026-11-30', end: '2026-12-11', days: 10, net: .013, control: .003, benchmark: .021 }],
     forward: { days: 0, windows: [], reason: '等待配对账户首次收盘' },
   };
-  const props = { job: 47, onPhase: vi.fn(), validation };
+  const props = { job: 47, onPhase: vi.fn(), validation, suspensions: { '2026-12-01': { '600001': 10 } } };
   const {rerender} = render(<TradeReview {...props} phase="holdout" />);
   await screen.findByText('样本甲 600001');
   expect(screen.getByText('领先对照 1/1 段 · 跑赢沪深 300 0/1 段')).toBeInTheDocument();
   expect(screen.getByText(/119 \/ 120 股日/)).toBeInTheDocument();
   expect(screen.queryByText('日线近似')).toBeNull();
+  expect(screen.getByText('2026-12-01 · 600001 · 10.00 元')).toBeInTheDocument();
   rerender(<TradeReview {...props} phase="development" />);
   expect(screen.queryByLabelText('留出段分段复验')).toBeNull();
   fireEvent.click(screen.getByText('模拟账本'));
+  expect(screen.queryByText('已核实停牌')).toBeNull();
   expect(screen.getByText(/等待配对账户首次收盘/)).toBeInTheDocument();
   expect(screen.queryByText('2026-11-30 至 2026-12-11')).toBeNull();
   await screen.findByText('样本甲 600001');

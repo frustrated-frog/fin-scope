@@ -84,6 +84,7 @@ type ExecutionLeg = {
 };
 
 type ExecutionSample = {
+  suspensions?: Record<string, Record<string, number>>;
   start?: string;
   end?: string;
   days?: number;

@@ -125,3 +125,55 @@ def test_independent_windows_use_prior_close_and_reject_unresolved_day(monkeypat
     check = cross_trial_report.prospective_validation(db, versions, None)
     assert not check["windows"] and "跳过" in check["reason"]
     db.close()
+
+
+def test_confirmed_halt_is_only_a_mark_never_an_opening(tmp_path, monkeypatch):
+    from finscope_market_data.paper.cross_trial_tape import VerifiedOpeningTape
+    from finscope_market_data.paper.engine import new_book, settle_fill
+    from finscope_market_data.providers.baostock_suspensions import BaostockSuspensionProvider, FIELDS
+    status = dict(fields=list(FIELDS), rows=[[DAY, "sh.600001", "10", "10", "10", "10", "", "", "3", "0"]])
+    monkeypatch.setattr(BaostockSuspensionProvider, "fetch", lambda *_: status)
+    tape = VerifiedOpeningTape(TrialDailyTape(tmp_path, DAYS, {}, DAYS[0], DAY, False), DAYS, fill=True)
+    monkeypatch.setattr(tape.minutes, "warm", lambda *a: None)
+    assert tape.openings(DAY, {CODE}) == {}
+    assert tape.closes(DAY, {CODE})[CODE].close == 10
+    book = new_book(10000.)
+    settle_fill(book, CODE, "BUY", DAYS[0], 100, 1000., 0.)
+    book["positions"][CODE]["price"] = 10.
+    opening = datetime.fromisoformat(DAY + "T09:35:00+08:00")
+    events, _ = tape.match(book, {}, {}, opening, None)
+    assert not tape.gaps and events[0]["action"] == "未成交"
+    assert "停牌" in events[0]["reason"]
+    assert CODE in book["positions"]
+    monkeypatch.setattr(tape.minutes, "openings", lambda *_: {CODE: object()})
+    with pytest.raises(ValueError, match="冲突"):
+        tape.openings(DAY, {CODE})
+
+
+@pytest.mark.parametrize("index,value", [(0, DAYS[0]), (1, "sz.600001"), (3, "11"), (6, "10"), (7, "NaN"),
+                                         (8, "2"), (9, "1")])
+def test_missing_quote_cannot_be_classed_as_halt_without_consistent_proof(index, value):
+    from finscope_market_data.providers.baostock_suspensions import BaostockSuspensionProvider, FIELDS
+    row = [DAY, "sh.600001", "10", "10", "10", "10", "", "", "3", "0"]
+    row[index] = value
+    payload = dict(fields=list(FIELDS), rows=[row])
+    assert BaostockSuspensionProvider.confirmed_close(payload, CODE + ".SH", DAY) is None
+
+
+def test_partial_dividend_refresh_keeps_prior_evidence_but_rejects_conflicting_cash(tmp_path, monkeypatch):
+    path = tmp_path / "strategy-trials" / "actions" / f"{CODE}-{DAYS[0]}-{DAY}.json"
+    path.parent.mkdir(parents=True)
+    detail = dict(ex_date=DAY, pay_date=DAY, dividend_per_share=.12, per_share_bonus=0.)
+    record = dict(instrumentCode=CODE + ".SH", fromDate=DAYS[0], throughDate=DAY, exDates=[DAYS[1], DAY],
+                  status="COVERED", dividends=[detail])
+    save(path, record)
+    monkeypatch.setattr(BaostockActionProvider, "fetch", lambda *a: dict(record, dividends=[]))
+    tape = TrialDailyTape(tmp_path, DAYS, {}, DAYS[0], DAY, True)
+    assert tape.actions(CODE, DAYS[0]) == []
+    assert tape.actions(CODE, DAY) == [detail]
+    assert tape.actions(CODE, DAYS[1]) is None
+    other = dict(record, dividends=[dict(detail, dividend_per_share=.05)])
+    monkeypatch.setattr(BaostockActionProvider, "fetch", lambda *a: other)
+    tape = TrialDailyTape(tmp_path, DAYS, {}, DAYS[0], DAY, True)
+    assert tape.actions(CODE, DAY) is None
+    assert tape.action_errors[CODE] == "CONFLICTING_ACTIONS"

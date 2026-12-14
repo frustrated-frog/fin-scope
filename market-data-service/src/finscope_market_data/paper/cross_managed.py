@@ -54,7 +54,8 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
         if day not in frames:
             return None
         rows = frames[day]
-        raw = tape.closes(day, rows.keys()) if daily else {}
+        prices_tape = tape.daily if five_minute else tape
+        raw = prices_tape.closes(day, rows.keys()) if daily else {}
         pair, policies = [], []
         for i, book in enumerate(books):
             runner = runners[i]

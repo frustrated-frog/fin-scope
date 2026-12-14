@@ -1,8 +1,10 @@
 """Use official daily marks and the same first raw five-minute window as forward accounts."""
 from collections import defaultdict
 from datetime import date
+from types import SimpleNamespace
 
 from ..providers.baostock_actions import BaostockActionProvider
+from ..providers.baostock_suspensions import BaostockSuspensionProvider
 from ..providers.base import ProviderError
 from . import cross_live
 from .alpha_daily import get, save
@@ -39,10 +41,18 @@ class TrialDailyTape(DailyTape):
                     if not record:
                         self.action_errors[code] = exc.error_type
                     continue
-                if record and (record["exDates"] != fresh["exDates"] or
-                               any(d not in fresh.get("dividends", []) for d in record.get("dividends", []))):
-                    self.action_errors[code] = "CONFLICTING_ACTIONS"
-                    return current
+                if record:
+                    if record["exDates"] != fresh["exDates"]:
+                        self.action_errors[code] = "CONFLICTING_ACTIONS"
+                        return current
+                    # A provider can return ex-dates without the separate dividend response.
+                    known = {d["ex_date"]: d for d in record.get("dividends", [])}
+                    for item in fresh.get("dividends", []):
+                        if known.setdefault(item["ex_date"], item) != item:
+                            self.action_errors[code] = "CONFLICTING_ACTIONS"
+                            return current
+                    if known:
+                        fresh["dividends"] = list(known.values())
                 record = fresh
                 self.action_errors.pop(code, None)
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -71,6 +81,7 @@ class OpeningTape:
         self.minutes = ArchivedTape(daily.root, days[0], days[-1])
         self.gaps = defaultdict(set)
         self.by_book = defaultdict(set)
+        self.suspensions = {}
 
     def prepare(self, requests, fill):
         self.minutes.warm(requests, fill)
@@ -97,7 +108,59 @@ class OpeningTape:
 
     def match(self, book, target, raw, opening, retry):
         codes = target.keys() | book["positions"].keys()
-        for code in codes - raw.keys():
+        day = str(opening.date())
+        suspended = self.suspensions.get(day, {})
+        for code in codes - raw.keys() - suspended.keys():
             self.gaps[code].add(str(opening.date()))
             self.by_book[id(book)].add((str(opening.date()), code))
-        return cross_live.match_targets(book, target, raw, opening, retry)
+        events, remaining = cross_live.match_targets(book, target, raw, opening, retry)
+        for event in events:
+            if event["code"] in suspended:
+                event["reason"] = "当日停牌，无法成交"
+        return events, remaining
+
+
+class VerifiedOpeningTape(OpeningTape):
+    """Use independently confirmed suspension marks only at settlement, never as executable quotes."""
+
+    def __init__(self, daily, days, *, fill=False):
+        super().__init__(daily, days, fill=fill)
+        self.checked = set()
+
+    def verify(self, day, codes):
+        directory = self.daily.root / "strategy-trials" / "suspensions"
+        provider = BaostockSuspensionProvider()
+        for code in sorted(codes - self.daily.sessions.get(day, {}).keys()):
+            if (day, code) in self.checked:
+                continue
+            self.checked.add((day, code))
+            symbol = code + (".SH" if code.startswith("6") else ".SZ")
+            path = directory / f"{symbol}-{day}.json"
+            payload = get(path)
+            if payload is None and self.fill:
+                try:
+                    payload = provider.fetch(symbol, date.fromisoformat(day))
+                except ProviderError:
+                    continue
+                if payload:
+                    directory.mkdir(exist_ok=True, parents=True)
+                    save(path, payload)
+            price = provider.confirmed_close(payload, symbol, day)
+            if price is not None:
+                self.suspensions.setdefault(day, {})[code] = price
+        return self.suspensions.get(day, {})
+
+    def openings(self, day, codes):
+        suspended = self.verify(day, codes)
+        if codes & suspended.keys():
+            self.minutes.warm(dict.fromkeys(codes & suspended.keys(), [day]))
+            if self.minutes.openings(day, codes & suspended.keys()):
+                raise ValueError("停牌记录与五分钟成交行情冲突")
+        return super().openings(day, codes - suspended.keys())
+
+    def closes(self, day, codes):
+        marks = super().closes(day, codes)
+        suspended = self.verify(day, codes)
+        for code in codes & suspended.keys():
+            marks[code] = SimpleNamespace(close=suspended[code])
+        return marks

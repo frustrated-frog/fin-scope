@@ -204,8 +204,9 @@ function ReviewBody({ data, source, rule, select, paired }: {
   </>;
 }
 
-export function TradeReview({ job, phase, onPhase, validation }: {
+export function TradeReview({ job, phase, onPhase, validation, suspensions }: {
   job: number; phase: Phase; onPhase: (p: Phase) => void; validation?: Validation;
+  suspensions?: Record<string, Record<string, number>>;
 }) {
   const [source, setSource] = useState<Source>('minute');
   const [rule, select] = useState('BASE');
@@ -238,6 +239,11 @@ export function TradeReview({ job, phase, onPhase, validation }: {
     </div>
     {validation && (source === 'forward' || phase === 'holdout') &&
       <StrategyValidation data={validation} live={source === 'forward'} />}
+    {source === 'minute' && suspensions && Object.keys(suspensions).length > 0 &&
+      <div className="tr-line"><strong>已核实停牌</strong><span>当日不成交，按未复权收盘价估值</span>
+        {Object.entries(suspensions).flatMap(([day, marks]) => Object.entries(marks).map(([code, price]) =>
+          <span key={day + code}>{day} · {code} · {price.toFixed(2)} 元</span>))}
+      </div>}
     {loaded?.key !== key ? <p role="status">正在读取交易账本…</p> :
       loaded.data ? <ReviewBody key={key} paired={!!validation} data={loaded.data} source={source} rule={rule} select={select} /> :
         <p role="alert">{loaded.error} <button type="button" onClick={() => retry(x => x + 1)}>重新读取</button></p>}

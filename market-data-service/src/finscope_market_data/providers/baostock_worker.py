@@ -18,6 +18,10 @@ def download(code, start, end, mode='minutes'):
         try:
             if mode == 'actions':
                 result = bs.query_adjust_factor(code[-2:].lower() + '.' + code[:6], start_date=start, end_date=end)
+            elif mode == 'status':
+                from finscope_market_data.providers.baostock_suspensions import FIELDS as STATUS_FIELDS
+                result = bs.query_history_k_data_plus(code[-2:].lower() + '.' + code[:6], ','.join(STATUS_FIELDS),
+                    start_date=start, end_date=end, frequency='d', adjustflag='3')
             elif mode == 'minutes':
                 result = bs.query_history_k_data_plus(code[-2:].lower() + '.' + code[:6], ','.join(FIELDS),
                     start_date=start, end_date=end, frequency='5', adjustflag='3')
