@@ -40,8 +40,11 @@ PAYLOAD_MODELS: dict[DataCapability, Any] = {
 
 
 class SnapshotStore:
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, read_only: bool = False) -> None:
         self.path = Path(path)
+        self.read_only = read_only
+        if read_only:
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.execute(
@@ -388,6 +391,7 @@ class SnapshotStore:
 
     @contextmanager
     def _connect(self):
-        with closing(sqlite3.connect(str(self.path), timeout=5)) as connection:
+        target = self.path.resolve().as_uri() + "?mode=ro" if self.read_only else str(self.path)
+        with closing(sqlite3.connect(target, timeout=5, uri=self.read_only)) as connection:
             with connection:
                 yield connection

@@ -216,7 +216,7 @@ def portfolio_state(book, end):
                 previousTargets=dict(book.get("crossTargets", {})), fees=book["fees"], realized=book["realized"])
 
 
-def decide_portfolio(book, rows, day, program, capital, end, control, raw, panel):
+def decide_portfolio(book, rows, day, program, capital, end, control, raw, panel, *, market_close=None):
     prices = {c: raw[c].close for c in rows.keys() & raw.keys()}
     for code, row in rows.items():
         if row.get("minute_closes"):
@@ -243,7 +243,7 @@ def decide_portfolio(book, rows, day, program, capital, end, control, raw, panel
                     decision, weights, held, state["equity"], panel, day
                 )
             if decision.bufferWeakAdditions:
-                market = environment(panel, day, panel.rows(day))
+                market = market_close or environment(panel, day, panel.rows(day))
                 events = []
                 weights, _ = marginal_budget(weights, book, {day: market}, day, events, carry=False)
                 if events:

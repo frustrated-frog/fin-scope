@@ -62,3 +62,18 @@ def test_as_of_research_excludes_later_revisions_even_when_bar_date_is_earlier(t
     keys = {symbol.cache_key}
     assert not store.research_prices(keys, '2026-12-01', '2026-12-08', as_of=datetime(2026, 12, 9, 14, 45))
     assert store.research_prices(keys, '2026-12-01', '2026-12-08', as_of=datetime(2026, 12, 9, 15, 10))
+
+
+def test_research_read_only_does_not_create_or_migrate_database(tmp_path):
+    import sqlite3
+    import pytest
+
+    path = tmp_path / "empty.db"
+    store = SnapshotStore(path, read_only=True)
+    with pytest.raises(sqlite3.OperationalError):
+        store.daily_bar_revision()
+    assert not path.exists()
+    SnapshotStore(path)
+    assert store.daily_bar_revision() == 0
+    with store._connect() as db, pytest.raises(sqlite3.OperationalError):
+        db.execute("UPDATE daily_bar_revision SET revision=1")

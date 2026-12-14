@@ -112,3 +112,10 @@ def test_ex_date_attributes_verified_income_with_the_same_rounding_as_the_book()
                 events=[dict(dividend_per_share=.10005, recognized=True), dict(dividend_per_share=1.)])})
     recorder.record(0, day, book, mark(1, 10000, {}), [])
     assert recorder.points[0][0]["earnedCash"] == {"A": 10.01}
+
+
+def test_no_positive_close_means_entry_loss_not_giveback():
+    points = [mark(1, 9985, {"A": 990}, [trade("A", 10.)]), mark(2, 9970, {}, [trade("A", 9.8, "SELL")])]
+    result = cross_contributions.trade_review(points, 10000)
+    assert result["lossFromEntry"] == 1 and result["giveback"] == 0
+    assert "path" not in result["worst"][0]

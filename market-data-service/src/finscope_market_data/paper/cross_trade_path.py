@@ -35,7 +35,7 @@ def _append(trade, stock, point, fills):
     trade["commission"] = money(trade["fees"] - trade["tax"]) if trade["tax"] is not None else None
     trade["peak"] = max(trade["peak"], trade["net"])
     trade["trough"] = min(trade["trough"], trade["net"])
-    trade["giveback"] = money(trade["peak"] - trade["net"])
+    trade["giveback"] = money(trade["peak"] - trade["net"]) if trade["peak"] > 0 else 0.
     trade["path"].append([day, trade["net"], point["holdings"].get(code, 0)])
     if code not in point["holdings"]:
         trade["end"] = day
