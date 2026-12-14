@@ -1,12 +1,17 @@
 import { DatedSignalEvidence, type SignalEvidence } from './DatedSignalEvidence';
 
 type Block = { start: string; end: string; days: number; net: number; control: number; benchmark: number };
+type Targets = Record<string, number>;
+type FrozenPlan = SignalEvidence & {
+  day: string; targetDay: string; version: number;
+  weights?: Targets | null; control?: { version: number; weights: Targets };
+};
 export type Validation = {
   mechanism: 'inflow' | 'rotation' | 'reversal' | 'migration' | 'contracts';
   events?: number;
   eligible?: number;
   eventDays?: number;
-  latest?: SignalEvidence & { day: string; targetDay: string; version: number };
+  latest?: FrozenPlan;
   complete?: number;
   screened?: number;
   blocks: Block[];
@@ -27,6 +32,31 @@ function change(value: number, spread = false) {
   </span>;
 }
 
+function PlanComparison({ plan }: { plan: FrozenPlan }) {
+  const { weights, control } = plan;
+  const codes = [...new Set([...Object.keys(weights ?? {}), ...Object.keys(control?.weights ?? {})])].sort();
+  const same = weights && control && codes.every(c => (weights[c] ?? 0) === (control.weights[c] ?? 0));
+  return <>
+    <div className="tr-line">
+      <strong>主账户 #{plan.version}{control && ' 与对照 #' + control.version} 计划依据</strong>
+      <span>{plan.day} 收盘决策 · {plan.targetDay} 开盘目标</span>
+      {weights && control && <span>{same ? '目标权重相同' : '目标权重有差异'}</span>}
+      <small>目标按账户净值计算，实际仓位以成交为准。</small>
+    </div>
+    {!weights ? <p>主账户缺少冻结权重。</p> : !control ? <p>等待决策日、开盘日和输入一致的对照计划。</p> :
+      codes.length ? <div className="tr-scroll"><table aria-label="配对账户开盘目标">
+        <thead><tr><th>证券</th><th>主账户 #{plan.version}</th><th>对照 #{control.version}</th><th>主账户减对照 / 百分点</th></tr></thead>
+        <tbody>{codes.map(code => {
+          const main = weights[code] ?? 0;
+          const peer = control.weights[code] ?? 0;
+          return <tr key={code}><th>{code}</th><td>{(100 * main).toFixed(2)}%</td>
+            <td>{(100 * peer).toFixed(2)}%</td><td>{change(main - peer, true)}</td></tr>;
+        })}</tbody>
+      </table></div> : <p>两边均无目标持仓。</p>}
+    <DatedSignalEvidence data={plan} live />
+  </>;
+}
+
 export function StrategyValidation({ data, live }: { data: Validation; live: boolean }) {
   const rows = live ? data.forward.windows : data.blocks;
   const title = live ? '前向滚动验证' : '留出段分段复验';
@@ -45,11 +75,7 @@ export function StrategyValidation({ data, live }: { data: Validation; live: boo
       <span>{explanation[data.mechanism]}</span>
     </div>}
     {live && data.forward.reason && <div className="tr-line">{data.forward.reason} · 已记录 {data.forward.days} 个收盘日</div>}
-    {live && data.latest && <>
-      <div className="tr-line"><strong>主账户 #{data.latest.version} 计划依据</strong>
-        <span>{data.latest.day} 收盘决策 · {data.latest.targetDay} 开盘目标</span></div>
-      <DatedSignalEvidence data={data.latest} live />
-    </>}
+    {live && data.latest && <PlanComparison plan={data.latest} />}
     {!!rows.length && <div className="tr-scroll"><table aria-label={title + '明细'}>
       <thead><tr><th>收盘区间</th><th>交易日</th><th>策略扣费</th><th>对照扣费</th><th>沪深 300</th>
         <th>较对照 / 百分点</th><th>较基准 / 百分点</th></tr></thead>

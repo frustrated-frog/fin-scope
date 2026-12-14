@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { api } from '../../shared/api/client';
+import { StrategyValidation } from './StrategyValidation';
 import { TradeReview } from './TradeReview';
 
 vi.mock('../../shared/api/client', () => ({ api: vi.fn() }));
@@ -89,6 +90,21 @@ it('按冻结研究切换留出分段与真实模拟窗口，开发段不混入�
   expect(screen.getByText(/等待配对账户首次收盘/)).toBeInTheDocument();
   expect(screen.queryByText('2026-11-30 至 2026-12-11')).toBeNull();
   await screen.findByText('样本甲 600001');
+});
+
+it('模拟双方按证券对齐开盘目标，缺对照计划时不显示零仓位', () => {
+  const validation = { mechanism: 'contracts' as const, blocks: [], forward: { days: 0, windows: [] } };
+  const latest = { day: '2026-12-14', targetDay: '2026-12-15', version: 61, weights: { '600001': .3 } };
+  const control = { version: 62, weights: { '600002': .25 } };
+  const { rerender } = render(<StrategyValidation data={{ ...validation, latest: { ...latest, control } }} live />);
+  const table = screen.getByLabelText('配对账户开盘目标');
+  expect(table).toHaveTextContent('60000130.00%0.00%+30.00');
+  expect(table).toHaveTextContent('6000020.00%25.00%-25.00');
+  rerender(<StrategyValidation data={{ ...validation, latest }} live />);
+  expect(screen.queryByLabelText('配对账户开盘目标')).toBeNull();
+  expect(screen.getByText(/等待决策日/)).toBeVisible();
+  rerender(<StrategyValidation data={{ ...validation, latest: { ...latest, control: { ...control, weights: latest.weights } } }} live />);
+  expect(screen.getByText('目标权重相同')).toBeVisible();
 });
 
 it('主策略滚动收益读取同一窗口的对照，避免重复显示自身', async () => {
