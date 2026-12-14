@@ -49,13 +49,16 @@ public class OpportunityRepository {
                     AND coalesce(relation_note,'') NOT LIKE '保荐%'
                     AND coalesce(relation_note,'') NOT LIKE '承销%'
                 ORDER BY published_at DESC,id DESC LIMIT :limit
+            ), runs AS MATERIALIZED (
+                SELECT id,as_of_date,completed_at FROM stock_discovery_run
+                WHERE status='SUCCEEDED' AND business_date BETWEEN :mapping AND :day
+                    AND as_of_date BETWEEN :mapping AND :day AND completed_at<=:now
             ), scans AS MATERIALIZED (
                 SELECT c.instrument_code,run.as_of_date,c.lightweight_rank,c.admitted,c.sector_codes_json,
                     row_number() OVER (PARTITION BY c.instrument_code ORDER BY run.as_of_date DESC,
                         run.completed_at DESC,run.id DESC,c.id DESC) AS seq
-                FROM stock_discovery_run run JOIN stock_discovery_candidate c ON c.run_id=run.id
-                WHERE run.status='SUCCEEDED' AND run.completed_at<=:now AND run.as_of_date BETWEEN :mapping AND :day
-                    AND c.instrument_code IN (SELECT instrument_code FROM selected)
+                FROM runs run CROSS JOIN stock_discovery_candidate c ON c.run_id=run.id
+                WHERE c.instrument_code IN (SELECT instrument_code FROM selected)
             ), sectors AS (
                 SELECT it.* ,snap.business_date FROM sector_rotation_snapshot snap
                 JOIN sector_rotation_item it ON it.snapshot_id=snap.id
@@ -65,8 +68,9 @@ public class OpportunityRepository {
             ), mapped AS MATERIALIZED (
                 SELECT sc.instrument_code,sc.as_of_date,g.business_date,g.sector_name,g.item_json,
                     row_number() OVER (PARTITION BY sc.instrument_code ORDER BY sc.seq,k.key) AS rn
-                FROM scans sc JOIN json_each(sc.sector_codes_json) k
-                JOIN sectors g ON g.sector_code=k.value
+                FROM scans sc CROSS JOIN json_each(CASE WHEN json_valid(sc.sector_codes_json)
+                    THEN sc.sector_codes_json ELSE '[]' END) k
+                CROSS JOIN sectors g ON g.sector_code=k.value
             ), latest AS (
                 SELECT f.id,f.instrument_id,f.period_end,substr(f.published_at,1,10) AS publication,
                     row_number() OVER (PARTITION BY f.instrument_id ORDER BY f.period_end DESC,f.published_at DESC,f.id DESC) rn

@@ -35,7 +35,7 @@ class OpportunityRepositoryTest {
         ReflectionTestUtils.setField(repository, "jdbcTemplate", jdbc);
         jdbc.execute("CREATE TABLE instrument(id,market,code,type)");
         jdbc.execute("CREATE TABLE watchlist_item(id,instrument_id)");
-        jdbc.execute("CREATE TABLE stock_discovery_run(id,as_of_date,completed_at,status)");
+        jdbc.execute("CREATE TABLE stock_discovery_run(id,business_date,as_of_date,completed_at,status)");
         jdbc.execute("CREATE TABLE stock_discovery_candidate(id,run_id,instrument_code,lightweight_rank,admitted,sector_codes_json)");
         jdbc.execute("CREATE TABLE sector_rotation_snapshot(id,business_date,calculated_at,quality_status)");
         jdbc.execute("CREATE TABLE sector_rotation_item(id,snapshot_id,sector_code,sector_name,item_json)");
@@ -87,8 +87,8 @@ class OpportunityRepositoryTest {
         event("d", "600001.SZ", "DIRECT_COMPANY_ACTION", "2026-12-14T10:00");
         jdbc.execute("INSERT INTO instrument VALUES(1,'SH','600001','STOCK')");
         jdbc.execute("INSERT INTO watchlist_item VALUES(1,1)");
-        jdbc.execute("INSERT INTO stock_discovery_run VALUES(1,'2026-12-11','2026-12-11T15:50','SUCCEEDED'),"
-                + "(2,'2026-12-14','2026-12-14T16:20','SUCCEEDED')");
+        jdbc.execute("INSERT INTO stock_discovery_run VALUES(1,'2026-12-11','2026-12-11','2026-12-11T15:50','SUCCEEDED'),"
+                + "(2,'2026-12-14','2026-12-14','2026-12-14T16:20','SUCCEEDED')");
         jdbc.execute("""
                 INSERT INTO stock_discovery_candidate VALUES(1,1,'600001.SH',7,1,'["OTHER","A","B"]'),
                   (2,2,'600001.SH',2,1,'["B"]')
