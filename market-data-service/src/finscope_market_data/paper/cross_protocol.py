@@ -145,6 +145,15 @@ parent 包含冻结源码、初筛、历史结果与可用模拟反馈。它们�
 沿用 parent.program 的 family、screen 和 cadence，系统会锁定这三项。只按本轮假设改动一处投资规则。
 检查原 control=True 分支，避免把原对照当成新方案。
 """
+    if request.get("mechanismRevision"):
+        from .cross_revision import INPUTS
+        instruction += INPUTS[request["mechanismRevision"]["mechanism"]]
+        instruction += """
+固定原研究的开发、留出日期及次日开盘首根未复权五分钟撮合。保留原策略结构和风险退出，只实现假设指定的改动。
+沿用原代码对这些输入的处理，读取可能缺失的字段用 get。不得按证券代码、日期或事后表现特判。
+parent.diagnosis 仅供解释，运行时不可用。给出的历史交易、只在对照出现的交易不能当成新版本成交。
+"""
+        material["priorRevisions"] = [r["name"] for r in request.get("priorRevisions", [])]
     if request.get("revisionTrigger", {}).get("kind") == "LEADER":
         material["priorRevisions"] = request.get("priorRevisions", [])
         instruction += f"只研究{request['revisionTrigger']['label']}这一项，不重复 priorRevisions 中已尝试的规则。"
@@ -272,6 +281,19 @@ rankIc 与分组差是未扣费的截面诊断。60 日可能尚无成熟样本�
     return candidate.model_copy(update=dict(start=date.fromisoformat(start), holdoutDays=holdout_days))
 
 
+def review_execution(row):
+    if row.get("validation"):
+        return {phase: {arm: {key: sample[arm].get(key) for key in
+                               ("net", "fees", "fills", "maximumDrawdown", "meanExposure")}
+                        for arm in ("strategy", "control")} | {"benchmark": sample["benchmark"],
+                                                               "days": sample["days"]}
+                for phase, sample in row["execution"].items() if phase in ("development", "holdout")}
+    sample = row.get("execution", {}).get("holdout") or (
+        row.get("dailyExecution", {}).get("holdout") if "selection" in row else {}) or {}
+    return {k: cross_contributions.compact(v, {}, 5) if k == "contributions" else v
+            for k, v in sample.items() if k not in ("curve", "orders", "controlOrders", "indexCurve")}
+
+
 def review_batch(invoke, studies, *, evidence=None, iterate=False):
     portfolios = [
         {**{key: row[key] for key in ("family", "name", "hypothesis", "falsifier", "controlDescription")},
@@ -282,13 +304,10 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
                                 if k not in ("curve", "orders", "controlOrders", "indexCurve")}} if iterate else {}),
          **({"replicatesControl": True} if row.get("replicatesControl") else {}),
          **({"revisionOf": row["revisionOf"]} if row.get("revisionOf") else {}),
-         **({"executionMethod": ("未复权日线开盘近似" if row["selection"]["mode"] == "MARKET_DAILY"
-                                 else "次日首根未复权五分钟撮合")} if "selection" in row else {}),
-         "execution": {k: cross_contributions.compact(v, {}, 5) if k == "contributions" else v
-                       for k, v in (row.get("execution", {}).get("holdout")
-                                         or (row.get("dailyExecution", {}).get("holdout") if "selection" in row else {})
-                                         or {}).items()
-                       if k not in ("curve", "orders", "controlOrders", "indexCurve")}}
+         **({"executionMethod": "次日首根未复权五分钟撮合，execution 两段均为整手扣费模拟，原区间已复用"
+             if row.get("validation") else "未复权日线开盘近似" if row["selection"]["mode"] == "MARKET_DAILY"
+             else "次日首根未复权五分钟撮合"} if "selection" in row else {}),
+         "execution": review_execution(row)}
         for row in studies.values() if "holdout" in row
     ]
     if not portfolios:

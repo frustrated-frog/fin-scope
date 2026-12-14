@@ -1,0 +1,135 @@
+from copy import deepcopy
+from datetime import datetime, timedelta
+import json
+
+import pytest
+
+from finscope_market_data.paper import cross_candidate_study, cross_job, cross_mechanism_study, cross_mechanisms
+from finscope_market_data.paper import cross_protocol, cross_revision, cross_revision_evidence, daily_python
+from finscope_market_data.paper.lab import PaperLab
+
+NOW = datetime.fromisoformat("2026-12-14T20:55:00+08:00")
+
+
+def archive(lab, key="contracts"):
+    program = cross_mechanisms.programs()[key]
+    terms = dict(amount=10000, reason="保留原研究本金")
+    request = cross_candidate_study.research_request(program, key, "2026-12-11", terms)
+    report = dict(trades=[], closed=0, openNet=0., unallocated=0., recent=[], worst=[])
+    metrics = dict(fills=4, fees=21., net=.01, maximumDrawdown=.05, staleMarks=0, missingRaw=0, unresolvedActionDays=0)
+    sample = dict(start="2026-09-28", end="2026-11-13", days=30, strategy=metrics, control=metrics,
+                  tradeReview=report, controlReview=report, orders=[], controlOrders=[], unresolved=[], actionErrors={},
+                  openingGaps={}, curve=[["2026-09-28", 1., 1.]], indexCurve={"2026-09-28": 1.}, benchmark=.005)
+    study = dict(family=program.family, validation=dict(mechanism=key), versions=[], funding=terms,
+                 selection=dict(mode="MARKET_DAILY", sessions={"2026-09-28": dict(candidates=["000001"],
+                                weights={"000001": .3}, control={"000001": .3}, contracts={"events": []})}),
+                 execution=dict(method=cross_mechanism_study.METHOD, development=sample,
+                                holdout=dict(sample, end="2026-12-11", private="留出段不可见")))
+    result = dict(studies={program.family: study}, asOf="2026-12-11", image="pinned")
+    with lab.db() as db:
+        lab.jobs.schema(db)
+        job = db.execute("INSERT INTO paper_job(state,request,created,auto_key) VALUES('DONE',?,?,?)",
+                         (json.dumps(request), "2026-12-14T20:30:00+08:00", "daily-candidate:" + key)).lastrowid
+        cross_job.save(db, job, result)
+    return job, study
+
+
+def test_nightly_revision_is_unique_locks_original_and_sends_no_holdout(tmp_path, monkeypatch):
+    lab = PaperLab(tmp_path / "lab.db", None)
+    job, _ = archive(lab)
+    monkeypatch.setattr(daily_python, "queue_revision", lambda *a, **k: None)
+    regular = daily_python.queue(lab.jobs, NOW)["jobId"]
+    with lab.db() as db:
+        db.execute("UPDATE paper_job SET state='DONE' WHERE id=?", (regular,))
+    result = daily_python.queue(lab.jobs, NOW)
+    assert result != {"jobId": regular} and daily_python.queue(lab.jobs, NOW) == result
+    with lab.db() as db:
+        request = json.loads(db.execute("SELECT request FROM paper_job WHERE id=?", (result["jobId"],)).fetchone()[0])
+        db.execute("UPDATE paper_job SET state='DONE' WHERE id=?", (result["jobId"],))
+    assert cross_revision.queue(lab.jobs, NOW) == result
+    assert cross_revision.queue(lab.jobs, NOW + timedelta(days=1)) is None
+    assert request["revisionTrigger"] == dict(job=job, kind="DEVELOPMENT", through="2026-11-13")
+    assert request["researchDate"] == "2026-12-11" and request["mechanismRevision"]["mechanism"] == "contracts"
+    parent = request["dynamicParent"]["program"]
+
+    def author(model, message):
+        assert "留出段不可见" not in message and "onlyControl" in message and "order_event" in message
+        if model is daily_python.RevisionIdea:
+            return model(mechanism="信息优势", hypothesis="修正首日冲高的入场判断", falsifier="若收益不及原版则拒绝",
+                         comparison="仅在下单时调整原来的价格确认")
+        return model.model_validate(dict(parent, code="def decide(ctx): return {}", cadence="MONTHLY",
+                                         screen=dict(parent["screen"], count=1)))
+
+    prepared = daily_python.prepare_revision(request, author)
+    program = cross_protocol.author_dynamic(author, prepared, parent["start"], parent["holdoutDays"])
+    assert program.screen.count == parent["screen"]["count"] and program.cadence == "DAILY"
+    assert prepared["fillRaw"]
+    cross_revision.verify_parent(lab.jobs, prepared, "pinned", program)
+    with pytest.raises(ValueError, match="执行环境"):
+        cross_revision.verify_parent(lab.jobs, prepared, "changed", program)
+    with pytest.raises(ValueError, match="本金"):
+        cross_revision.verify_parent(lab.jobs, dict(prepared, capital=20000), "pinned", program)
+    with lab.db() as db:
+        db.execute("UPDATE paper_walk_result SET result=json_set(result,'$.image','other') WHERE job=?", (job,))
+    with pytest.raises(ValueError, match="档案"):
+        cross_revision.verify_parent(lab.jobs, prepared, "pinned", program)
+
+
+@pytest.mark.parametrize("change", ["unresolved", "cash", "orders", "selection", "evidence", "weights"])
+def test_revision_requires_identical_dated_inputs_control_and_healthy_tape(tmp_path, change):
+    _, parent = archive(PaperLab(tmp_path / "lab.db", None))
+    child = deepcopy(parent)
+    cross_revision.verify_comparison(parent, child)
+    e = child["execution"]["holdout"]
+    row = child["selection"]["sessions"]["2026-09-28"]
+    if change == "cash":
+        e["curve"][0][2] = 1.001
+    elif change == "orders":
+        e["controlOrders"].append(dict(code="600001"))
+    elif change == "evidence":
+        row["contracts"]["events"].append(dict(id="newly-added"))
+    elif change == "selection":
+        row["candidates"].clear()
+    elif change == "weights":
+        row["control"] = {}
+    else:
+        e["unresolved"].append("2026-12-01/600001")
+    with pytest.raises(ValueError):
+        cross_revision.verify_comparison(parent, child)
+
+
+def test_forward_includes_separate_settled_cash_and_control_only_losses_excludes_future(tmp_path):
+    lab = PaperLab(tmp_path / "lab.db", None)
+    versions = [dict(id=i, control=i == 2, capital=10000) for i in (2, 1)]
+    cutoff = datetime.fromisoformat("2026-12-02T15:00:00+08:00")
+    with lab.db() as db:
+        for i, code in ((1, "A"), (2, "B")):
+            db.execute("INSERT INTO paper_version VALUES(?,?,?,?,'2026-11-30')", (i, str(i), "{}", "{}"))
+            db.execute("INSERT INTO paper_account(id,started,book,status) VALUES(?,'2026-11-30','{}','RUNNING')", (i,))
+            for d in (1, 2, 3):
+                dt = f"2026-12-{d:02}T15:00:00+08:00"
+                holdings = {code: 100} if d == 1 else {}
+                point = dict(at=dt, equity=9995 if d == 1 else 10190 if i == 1 else 9890, holdings=holdings,
+                             positionValues={code: 1000} if holdings else {}, receivable=0.,
+                             events=[dict(code=code, side="BUY" if d == 1 else "SELL", action="成交", fee=5.,
+                                          quantity=100, price=10 if d == 1 else 12 if i == 1 else 9)])
+                db.execute("INSERT INTO paper_point VALUES(?,?,?)", (i, dt, json.dumps(point)))
+        result = cross_revision_evidence.forward(db, versions, cutoff)
+        assert result["days"] == 2 and result["onlyControl"]["net"] == -110
+        assert result["strategy"]["fees"] == 10 and result["control"]["maximumDrawdown"] == pytest.approx(.011)
+        assert result["onlyControl"]["examples"][0]["code"] == "B"
+        assert "2026-12-03" not in json.dumps(result)
+        db.execute("UPDATE paper_point SET point=json_set(point,'$.stale',json('[1]')) WHERE id=2 AND at=?",
+                   (cutoff.isoformat(),))
+        assert cross_revision_evidence.forward(db, versions, cutoff) is None
+        db.execute("DELETE FROM paper_point WHERE id=2 AND at=?", (cutoff.isoformat(),))
+        assert cross_revision_evidence.forward(db, versions, cutoff) is None
+
+
+def test_repeated_forward_study_needs_new_sessions_and_a_new_event():
+    previous = dict(days=3, end="2026-12-03")
+    current = dict(days=8, strategy=dict(recentOrders=[dict(at="2026-12-03T09:35:00")]), control=dict(recentOrders=[]))
+    assert not cross_revision.new_settlements(current, previous)
+    current["control"]["recentOrders"].append(dict(at="2026-12-04T09:35:00"))
+    assert not cross_revision.new_settlements(dict(current, days=7), previous)
+    assert cross_revision.new_settlements(current, previous)

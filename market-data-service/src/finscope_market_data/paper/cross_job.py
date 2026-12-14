@@ -156,6 +156,7 @@ def run(jobs, job, request, invoke, program_type):
             freeze_followup(jobs, job, request, invoke)
         if not request.get("holdoutStart") and not prepare_followup(jobs, job, request):
             return
+    revision = request.get("mechanismRevision")
     day = request["researchDate"]
     dynamic = request.get("dynamicUniverse")
     managed = dynamic and request.get("portfolioAware")
@@ -180,7 +181,9 @@ def run(jobs, job, request, invoke, program_type):
             raise ValueError("动态股票池需要至少 12 个开发和 10 个检验交易日")
         if not request.get("programs"):
             jobs.update(job, "CODING", "Astra 正在冻结全市场初筛条件、候选数量和组合规则")
-            candidate = author_dynamic(invoke, request, panel.days[0], min(80, max(10, len(panel.days) // 5)))
+            holdout = (request["dynamicParent"]["program"]["holdoutDays"] if revision
+                       else min(80, max(10, len(panel.days) // 5)))
+            candidate = author_dynamic(invoke, request, panel.days[0], holdout)
             persist_programs(jobs, job, request, [candidate])
         programs = [DynamicProgram.model_validate(request["programs"][0])]
     elif discovery:
@@ -246,6 +249,9 @@ def run(jobs, job, request, invoke, program_type):
             jobs.update(job, "DATA", "读取当时可见的每日成员、财报版本及日线")
             panel = CrossPanel(jobs.lab.path.parent, jobs.lab.index_store, min(str(p.start) for p in programs), day)
     pinned_image = result.get("image") or image_id()
+    if revision:
+        from . import cross_revision
+        frozen = cross_revision.verify_parent(jobs, request, pinned_image, programs[0])
     result["image"] = pinned_image
     funding = result.get("funding", {})
     tape = None
@@ -294,14 +300,18 @@ def run(jobs, job, request, invoke, program_type):
                     row["portfolioAware"] = True
                     context = PythonStrategy(original["code"], pinned_image) if original else nullcontext()
                     with context as baseline:
-                        development, holdout, execution = cross_managed.evaluate(
-                            panel, candidate, runtime, terms["amount"], selection, fill=request.get("fillRaw", False),
-                            baseline=baseline, timing=request.get("dailyTiming", False),
-                            daily_quality=request.get("dailyQuality", False), daily_cycle=request.get("dailyCycle")
-                        )
+                        if revision:
+                            development, holdout, execution, row["validation"] = cross_revision.replay(
+                                panel, candidate, runtime, baseline, request, selection)
+                        else:
+                            development, holdout, execution = cross_managed.evaluate(
+                                panel, candidate, runtime, terms["amount"], selection, fill=request.get("fillRaw", False),
+                                baseline=baseline, timing=request.get("dailyTiming", False),
+                                daily_quality=request.get("dailyQuality", False), daily_cycle=request.get("dailyCycle")
+                            )
                     if original and all(execution[p].get("matchesOriginalControl") for p in ("development", "holdout")):
                         row["replicatesControl"] = True
-                    row["dailyExecution" if daily else "execution"] = execution
+                    row["dailyExecution" if daily and not revision else "execution"] = execution
                 else:
                     development, holdout = cross_screen.evaluate(panel, candidate, runtime, *amounts, **options)
             if dynamic:
@@ -312,6 +322,8 @@ def run(jobs, job, request, invoke, program_type):
                     jobs.lab.path.parent, panel, dict(development=development, holdout=holdout), terms["amount"], target_aware=True
                 )
             row.update(development=development, holdout=holdout)
+            if revision:
+                cross_revision.audit(frozen, row, request)
             if not managed and terms and (not daily or request.get("fillRaw") or request.get("fillCloses")):
                 jobs.update(job, "VALIDATING", "按已选本金回放次日真实开盘撮合 · " + candidate.name)
                 required = cross_execution.needs(development)
@@ -343,6 +355,8 @@ def run(jobs, job, request, invoke, program_type):
             row["versions"] = []
             result["studies"][candidate.family] = row
             save(db, job, result)
+    if revision:
+        cross_revision.verify_comparison(frozen, result["studies"][programs[0].family])
     jobs.update(job, "ASSESS", "Astra 正在评议冻结策略的留出证据")
     review_options = {"iterate": True} if daily and not dynamic else {}
     choices = review_batch(invoke, result["studies"], evidence=result.get("discovery"), **review_options)
@@ -359,7 +373,10 @@ def run(jobs, job, request, invoke, program_type):
             valid_observation = (review.observe and row["holdout"]["distinctDecisions"]
                                  and row["holdout"]["sessionsWithTargets"] and (not row.get("funding") or executable))
             if dynamic:
-                executable = row.get("dailyExecution" if daily else "execution", {}).get("holdout", {})
+                executable = row.get("dailyExecution" if daily and not revision else "execution", {}).get("holdout", {})
+                if revision:
+                    row["validation"]["revision"]["observe"] = review.observe
+                    row["tierReasons"] = cross_enrollment.assess(row)[1]
                 if (not request.get("researchOnly") and not row.get("replicatesControl")
                         and review.observe and row["holdout"]["distinctDecisions"]
                         and all(executable.get(arm, {}).get("fills") for arm in ("strategy", "control"))):
@@ -368,7 +385,8 @@ def run(jobs, job, request, invoke, program_type):
                         if not row["paperTier"]:
                             continue
                     row["versions"] = publish(jobs, db, job, candidate, pinned_image, row, program_type,
-                                              paired=True, original=original)
+                                              paired=True, original=original,
+                                              **({"origin": request["origin"]} if revision else {}))
             elif daily:
                 expected = row.get("dailyExecution", {}).get("holdout", {})
                 if (review.observe and row["holdout"]["distinctDecisions"]

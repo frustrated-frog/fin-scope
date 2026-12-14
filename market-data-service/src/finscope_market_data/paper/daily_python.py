@@ -140,7 +140,14 @@ def queue(jobs, now):
                 state = db.execute("SELECT state FROM paper_job WHERE id=?", (correction["jobId"],)).fetchone()
             if state[0] not in ("DONE", "CONCLUDED", "FAILED"):
                 return correction
-        return queue_revision(jobs, cutoff, leader=True) or correction or regular
+        leader = queue_revision(jobs, cutoff, leader=True)
+        if leader:
+            with jobs.lab.db() as db:
+                state = db.execute("SELECT state FROM paper_job WHERE id=?", (leader["jobId"],)).fetchone()
+            if state[0] not in ("DONE", "CONCLUDED", "FAILED"):
+                return leader
+        from . import cross_revision
+        return cross_revision.queue(jobs, now) or leader or correction or regular
     return regular
 
 
@@ -214,8 +221,6 @@ def feedback(db, cutoff, *, limit=10, version_id=None):
 
 def dynamic_revisions(db, cutoff, *, leaders=False):
     """Earlier completed dynamic studies, including hypotheses never promoted to paper accounts."""
-    from .cross_live import DATED_INPUTS
-
     versions, studies = {}, {}
     campaigns = db.execute("""
         WITH available AS (
@@ -245,8 +250,8 @@ def dynamic_revisions(db, cutoff, *, leaders=False):
             continue
         program = programs[0]
         row = json.loads(raw_result)["studies"].get(program["family"], {})
-        if row.get("validation", {}).get("mechanism") in DATED_INPUTS:
-            # Generic revisions do not yet replay a parent's dated flow or news contract.
+        if row.get("validation"):
+            # The dedicated path preserves frozen evidence and first-five-minute execution.
             continue
         if not row.get("selection") or row.get("holdout", {}).get("end", "9999") >= str(cutoff.date()):
             continue
@@ -477,6 +482,14 @@ def prepare_revision(request, invoke):
     parent = request["dynamicParent"]
     trigger = request["revisionTrigger"]
     aim = "阅读原策略源码和已结算表现，诊断一个可修正的投资问题。"
+    if request.get("mechanismRevision"):
+        from .cross_revision import INPUTS
+        aim += INPUTS[request["mechanismRevision"]["mechanism"]]
+        aim += """本次以原主策略为基准，使用相同日期、同一初筛与次日首根未复权五分钟整手撮合。
+仅据 parent.diagnosis 复盘。DEVELOPMENT 仅为历史开发段，FORWARD 为配对模拟共同结算后的数据。
+strategy 与 control 是原实验两组。onlyControl 为对照已清仓、主策略全期未持有的交易，正负均保留，
+只作机会线索，不代表可额外取得的利润。给出具体数字，区分已实现和未实现，说明一个可以证伪的变化。
+不得推断留出段结果，不得写死日期和证券。"""
     if parent.get("paperTier") == "EXPLORATORY":
         aim += "探索模拟尚未通过核心条件。结合分组原因、主策略和对照的实际成交、费用与持仓差异提出新版本，保留原账户。"
     if trigger["kind"] == "LEADER":
@@ -513,7 +526,8 @@ onlyControl 已取负，feeEffect 已包含。不要把个别股票的历史涨�
     plan = Direction(**idea.model_dump(), pool=parent["pool"], baseVersion=parent.get("version", 0),
                      sourceId=source["id"], funding=CapitalChoice(capital=request["capital"], reason=request["funding"]["reason"]))
     return dict(request, crossSection=True, dynamicUniverse=True, portfolioAware=True,
-                fillRaw=parent["pool"] == "MARKET_MINUTE", direction=plan.model_dump(), researchSource=source)
+                fillRaw=bool(request.get("mechanismRevision")) or parent["pool"] == "MARKET_MINUTE",
+                direction=plan.model_dump(), researchSource=source)
 
 
 def prepare(jobs, request, invoke):

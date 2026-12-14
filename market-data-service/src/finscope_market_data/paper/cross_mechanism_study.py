@@ -36,7 +36,7 @@ def verify_dates(panel, program, end):
         raise ValueError("研究区间缺少连续指数、当日证券名单或足够的开发样本")
 
 
-def run_phase(panel, program, runtime, selection, days, frames, capital, fill):
+def run_phase(panel, program, runtime, selection, days, frames, capital, fill, *, baseline=None):
     first = {}
     for day in days:
         for code in frames[day]:
@@ -47,19 +47,19 @@ def run_phase(panel, program, runtime, selection, days, frames, capital, fill):
         raise ValueError("缺少未复权收盘包 " + ",".join(sorted(daily.errors)))
     tape = VerifiedOpeningTape(daily, days, fill=fill)
     projected, executed = cross_managed.run_phase(panel, days, program, runtime, capital, selection, tape, frames,
-                                                 daily=True, fill=fill, five_minute=True)
+                                                 daily=True, fill=fill, five_minute=True, baseline=baseline)
     if fill and tape.gaps:
         tape.prepare(tape.gaps, True)
         tape.gaps.clear()
         projected, executed = cross_managed.run_phase(panel, days, program, runtime, capital, selection, tape, frames,
-                                                     daily=True, fill=fill, five_minute=True)
+                                                     daily=True, fill=fill, five_minute=True, baseline=baseline)
     executed["openingGaps"] = {code: sorted(gaps) for code, gaps in tape.gaps.items()}
     executed["actionErrors"] = daily.action_errors
     executed["suspensions"] = tape.suspensions
     return projected, executed
 
 
-def evaluate(panel, program, runtime, capital, selection, key, end, fill):
+def evaluate(panel, program, runtime, capital, selection, key, end, fill, *, baseline=None):
     diagnostics = dict(mechanism=key)
     if key == "contracts":
         frames = cross_contracts.schedule(panel, selection)
@@ -90,7 +90,8 @@ def evaluate(panel, program, runtime, capital, selection, key, end, fill):
     split = len(panel.days) - program.holdoutDays
     samples = {}
     for phase, days in (("development", panel.days[:split]), ("holdout", panel.days[split:])):
-        samples[phase], execution[phase] = run_phase(panel, program, runtime, selection, days, frames, capital, fill)
+        samples[phase], execution[phase] = run_phase(
+            panel, program, runtime, selection, days, frames, capital, fill, baseline=baseline)
     diagnostics["blocks"] = validation_blocks(execution["holdout"])
     return samples["development"], samples["holdout"], execution, diagnostics
 

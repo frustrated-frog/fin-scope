@@ -1,0 +1,176 @@
+"""Schedule and verify an independent revision against its frozen five-minute parent."""
+from datetime import datetime, time
+from hashlib import sha256
+import json
+
+from . import cross_enrollment, cross_mechanism_study, cross_revision_evidence
+from .engine import SHANGHAI, money
+
+INPUTS = {
+    "contracts": ("rows 只含当天订单或风险关联证券。order_event 为 NEW 或 BLOCKED。BLOCKED 可能没有其他字段，"
+                  "必须排除并按原规则退出。不在 rows 的持仓按原持仓规则处理。不可假定消息在开盘前可见。"),
+    "migration": ("prior_flows 为决策日前连续六个交易日的净流入或空值。migration 可能缺失，"
+                  "存在时含 recent 个股近窗强度、sector 行业强度、spread 行业领先幅度、breadth 正流入比例和 crossed 布尔值。"),
+    "inflow": "prior_flows 为决策日前连续三个交易日的主力净流入（按日期升序），缺失为 None。",
+    "rotation": "使用当时已知的行业和日线截面，成交额不能直接当作资金净流入。",
+    "reversal": "使用收盘时已知的历史行情和财报，保持披露与业绩排除条件。",
+}
+PHASES = ("development", "holdout")
+FORWARD_STEP = 5
+
+
+def parent_record(db, job):
+    row = db.execute("""SELECT j.request,w.result FROM paper_job j JOIN paper_walk_result w ON w.job=j.id
+        WHERE j.id=? AND j.state='DONE' AND j.auto_key GLOB 'daily-candidate:*'""", (job,)).fetchone()
+    if not row:
+        return None
+    request, result = map(json.loads, row)
+    if len(request.get("programs", [])) != 1 or request.get("revisionTrigger"):
+        return None
+    program = request["programs"][0]
+    study = result["studies"].get(program["family"], {})
+    key = (study.get("validation") or {}).get("mechanism")
+    if (key not in INPUTS or request.get("researchSource", {}).get("id") != key
+            or study["execution"].get("method") != cross_mechanism_study.METHOD
+            or program["cadence"] != "DAILY" or study["selection"]["mode"] != "MARKET_DAILY"
+            or request["capital"] != study["funding"]["amount"] or result["asOf"] != request["researchDate"]
+            or not result.get("image") or study.get("error")):
+        return None
+    digest = sha256((row[0] + "\n" + row[1]).encode()).hexdigest()
+    return request, study, dict(mechanism=key, image=result["image"], digest=digest)
+
+
+def previous(db, job):
+    rows = db.execute("""SELECT request FROM paper_job WHERE auto_key GLOB 'daily-mechanism-revision:*'
+        AND json_extract(request,'$.dynamicParent.job')=? ORDER BY id DESC""", (job,))
+    return [json.loads(row[0]) for row in rows]
+
+
+def new_settlements(current, earlier):
+    if current["days"] < earlier["days"] + FORWARD_STEP:
+        return False
+    return any(event["at"][:10] > earlier["end"] for side in ("strategy", "control")
+               for event in current[side]["recentOrders"])
+
+
+def choose(db, now, cutoff):
+    """Prefer newly settled pairs, then a first development-only investigation of an untouched parent."""
+    rows = db.execute("""SELECT id FROM paper_job WHERE state='DONE' AND auto_key GLOB 'daily-candidate:*'
+        AND created<? AND json_extract(request,'$.researchDate')<? ORDER BY id DESC LIMIT 12""",
+                      (now.isoformat(), str(cutoff.date())))
+    choices = []
+    for job, in rows:
+        record = parent_record(db, job)
+        if not record:
+            continue
+        request, study, lock = record
+        history = previous(db, job)
+        versions = study["versions"]
+        live = cross_revision_evidence.forward(db, versions, cutoff)
+        if live:
+            earlier = next((r["dynamicParent"]["diagnosis"] for r in history
+                            if r["revisionTrigger"]["kind"] == "FORWARD"), None)
+            if earlier and not new_settlements(live, earlier):
+                continue
+            evidence = live
+        elif not history:
+            evidence = cross_revision_evidence.development(study["execution"]["development"])
+        else:
+            continue
+        if not evidence:
+            continue
+        parent = dict(job=job, program=request["programs"][0], capital=request["capital"], pool="MARKET_DAILY",
+                      through=request["researchDate"], diagnosis=evidence)
+        main = next((v for v in versions if not v["control"]), None)
+        if main:
+            parent["version"] = main["id"]
+        trigger = dict(job=job, kind="FORWARD" if live else "DEVELOPMENT", through=evidence["end"])
+        siblings = [r["programs"][0] for r in history if r.get("programs")]
+        choices.append(((bool(live), -len(history), job), parent, trigger, lock, siblings))
+    return max(choices, key=lambda item: item[0], default=None)
+
+
+def queue(jobs, now):
+    key = "daily-mechanism-revision:" + str(now.date())
+    cutoff = datetime.combine(now.date(), time(15), SHANGHAI)
+    with jobs.lab.db() as db:
+        jobs.schema(db)
+        existing = db.execute("SELECT id FROM paper_job WHERE auto_key=?", (key,)).fetchone()
+        if existing:
+            return {"jobId": existing[0]}
+        candidate = choose(db, now, cutoff)
+    if not candidate:
+        return None
+    _, parent, trigger, lock, siblings = candidate
+    amount = parent["capital"]
+    return jobs.submit(dict(
+        dailyPython=True, researchSdk=5, researchDate=parent["through"], researchStart=parent["program"]["start"],
+        researchCutoff=cutoff.isoformat(), feedbackThrough=cutoff.isoformat(), researchFeedback=[],
+        origin=f"Astra · 五分钟成交复盘迭代 #{parent['job']}", autoStart=False, strategyCapital=True,
+        capital=amount, funding=dict(amount=amount, reason=f"与原研究 #{parent['job']} 同本金独立核算"),
+        revisionTrigger=trigger, dynamicParent=parent, mechanismRevision=lock, priorRevisions=siblings,
+        fillRaw=True,
+    ), key)
+
+
+def verify_parent(jobs, request, image, candidate):
+    parent = request["dynamicParent"]
+    with jobs.lab.db() as db:
+        record = parent_record(db, parent["job"])
+    if not record or record[2] != request["mechanismRevision"] or record[2]["image"] != image:
+        raise ValueError("五分钟原研究档案或执行环境发生变化，停止比较")
+    frozen, study, _ = record
+    program = frozen["programs"][0]
+    actual = candidate.model_dump(mode="json")
+    if (parent["program"] != program or request["capital"] != frozen["capital"]
+            or request["funding"]["amount"] != frozen["capital"] or request["researchDate"] != frozen["researchDate"]
+            or request["researchStart"] != program["start"] or request["direction"]["pool"] != "MARKET_DAILY"
+            or any(actual[k] != program[k] for k in ("family", "start", "holdoutDays", "cadence", "screen"))):
+        raise ValueError("原策略源码、日期、初筛、频率或本金不一致")
+    return study
+
+
+def verify_comparison(parent, study):
+    """Do not review or publish a child if the original orders or evidence drifted."""
+    before, after = (row["selection"]["sessions"] for row in (parent, study))
+    if before.keys() != after.keys():
+        raise ValueError("五分钟复验日期与原研究不一致")
+    for day, saved in before.items():
+        immutable = {k: v for k, v in saved.items() if k not in ("allocations", "weights", "control")}
+        current = {k: v for k, v in after[day].items() if k not in ("allocations", "weights", "control")}
+        if immutable != current or saved.get("weights") != after[day].get("control"):
+            raise ValueError(f"{day} 初筛、时点证据或原主策略决策未复现")
+    for phase in PHASES:
+        old, new = (row["execution"][phase] for row in (parent, study))
+        if cross_enrollment.incomplete_tape(new):
+            raise ValueError(f"{phase} 五分钟行情、估值或权益不完整，请补齐后重试冻结版本")
+        if (old["strategy"] != new["control"] or old["orders"] != new["controlOrders"]
+                or old["indexCurve"] != new["indexCurve"] or old["tradeReview"] != new["controlReview"]
+                or [(d, m) for d, m, _ in old["curve"]] != [(d, c) for d, _, c in new["curve"]]):
+            raise ValueError(f"{phase} 原主策略委托、净值或交易归因未复现，拒绝跨口径比较")
+
+
+def replay(panel, candidate, runtime, baseline, request, selection):
+    if baseline is None:
+        raise ValueError("五分钟迭代必须使用独立的原主策略")
+    end = request["researchDate"]
+    cross_mechanism_study.verify_dates(panel, candidate, end)
+    terms = request["mechanismRevision"]
+    return cross_mechanism_study.evaluate(panel, candidate, runtime, request["capital"], selection,
+                                          terms["mechanism"], end, request["fillRaw"], baseline=baseline)
+
+
+def audit(parent, row, request):
+    verify_comparison(parent, row)
+    comparison = {}
+    for phase in PHASES:
+        sample = row["execution"][phase]
+        main, control = sample["strategy"], sample["control"]
+        comparison[phase] = dict(net=main["net"] - control["net"], fees=money(main["fees"] - control["fees"]),
+                                 drawdown=main["maximumDrawdown"] - control["maximumDrawdown"],
+                                 changed=row[phase]["distinctDecisions"])
+    row["validation"]["revision"] = dict(
+        job=request["dynamicParent"]["job"], kind=request["revisionTrigger"]["kind"],
+        evidence=request["dynamicParent"]["diagnosis"], comparison=comparison,
+        hypothesis=request["direction"]["hypothesis"], falsifier=request["direction"]["falsifier"],
+    )
