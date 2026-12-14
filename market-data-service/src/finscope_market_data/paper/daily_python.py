@@ -243,6 +243,9 @@ def dynamic_revisions(db, cutoff, *, leaders=False):
             continue
         program = programs[0]
         row = json.loads(raw_result)["studies"].get(program["family"], {})
+        if row.get("validation", {}).get("mechanism") == "inflow":
+            # Generic revisions cannot replay the parent's dated three-session flow inputs.
+            continue
         if not row.get("selection") or row.get("holdout", {}).get("end", "9999") >= str(cutoff.date()):
             continue
         if leaders and (row.get("replicatesControl") or not row.get("portfolioAware")):
@@ -258,7 +261,8 @@ def dynamic_revisions(db, cutoff, *, leaders=False):
                 "net", "fees", "maximumDrawdown", "fills", "requested", "meanExposure", "staleMarks", "unresolvedActionDays"
             )} for arm in ("strategy", "control")}
             if phase == "development" and sample.get("tradeReview"):
-                summary[phase]["tradeReview"] = sample["tradeReview"]
+                summary[phase]["tradeReview"] = {k: v for k, v in sample["tradeReview"].items()
+                                                 if k not in ("trades", "switches")}
             if sample.get("contributions"):
                 summary[phase]["contributions"] = cross_contributions.compact(
                     sample["contributions"], row["selection"].get("names", {}), 4

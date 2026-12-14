@@ -3,6 +3,7 @@ import asyncio
 from datetime import date, datetime
 from math import isfinite
 
+from ..forecast.trading_calendar import consecutive_observed_sessions
 from ..models import DataCapability, StockSymbol
 from ..providers.base import ProviderError
 from ..providers.http import ProviderHttpClient
@@ -67,8 +68,6 @@ async def backfill(root, sessions, end, *, prospective=False):
 
 def lagged(root, sessions, end, days):
     """Use the prior observed trading session only. A later vintage is explicitly a reconstruction."""
-    from ..forecast.trading_calendar import consecutive_observed_sessions
-
     end = date.fromisoformat(end).isoformat()
     prior = {d: p for p, d in zip(days, days[1:]) if consecutive_observed_sessions(
         date.fromisoformat(p), date.fromisoformat(d))}
@@ -88,8 +87,6 @@ def lagged(root, sessions, end, days):
 
 def attach_prior(root, frames, sessions, end, *, live_cutoff=None):
     """Join a complete prior three-session window to each screened row, never today's flow."""
-    from ..forecast.trading_calendar import consecutive_observed_sessions
-
     folder = "prospective-flow" if live_cutoff is not None else "daily-flow"
     directory = root / "strategy-trials" / folder / date.fromisoformat(end).isoformat()
     observations = {}
@@ -127,3 +124,13 @@ def attach_prior(root, frames, sessions, end, *, live_cutoff=None):
 def usable(coverage):
     """A missing feed must not become a sell-all signal on either side of the comparison."""
     return coverage["screened"] > 0 and coverage["complete"] >= .9 * coverage["screened"]
+
+
+async def prospective(root, day, frame, sessions, clock):
+    """One capture shared by both portfolios, with a bounded wait before retrying next cycle."""
+    try:
+        async with asyncio.timeout(75):
+            await backfill(root, {day: {"ready": list(frame)}}, day, prospective=True)
+    except (OSError, TimeoutError, ProviderError):
+        pass
+    return attach_prior(root, {day: frame}, sessions, day, live_cutoff=clock())[day]

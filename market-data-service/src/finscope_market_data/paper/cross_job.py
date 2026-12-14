@@ -629,6 +629,8 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
                        strategyCapital=bool(terms))
         if isinstance(candidate, DynamicProgram):
             mode = evidence["selection"]["mode"]
+            if evidence.get("validation", {}).get("mechanism") == "inflow":
+                request["crossSignalSet"] = "FLOW_V1"
             parent = evidence.get("revisionOf", {}).get("version")
             if parent:
                 request["parent"] = parent
@@ -646,7 +648,9 @@ def publish(jobs, db, job, candidate, image, evidence, program_type, *, paired=F
         executable = daily or evidence.get("execution", {}).get("holdout")
         if executable:
             leg = executable["control" if control else "strategy"]
-            summary.update(engine=evidence["dailyExecution"].get("method", "TDX_DAILY_OPEN_V1") if daily else "DAILY_CROSS_SECTION_EXECUTION_V2", fills=leg["fills"],
+            engine = (evidence["dailyExecution"].get("method", "TDX_DAILY_OPEN_V1") if daily
+                      else "DAILY_CROSS_SECTION_EXECUTION_V2")
+            summary.update(engine=engine, fills=leg["fills"],
                            fees=leg["fees"], trades=executable["controlOrders" if control else "orders"],
                            curve=[dict(at=day + "T15:00:00+08:00", equity=(base if control else main) * capital,
                                        control=(main if control else base) * capital,
@@ -692,7 +696,7 @@ def reports(jobs, selected_job=None):
                            ORDER BY id DESC LIMIT 5)
                OR j.id IN (SELECT max(id) FROM paper_job WHERE auto_key GLOB 'daily-candidate:*'
                            AND state='DONE' GROUP BY json_extract(request,'$.researchSource.id')
-                           ORDER BY max(id) DESC LIMIT 4)
+                           ORDER BY max(id) DESC LIMIT 7)
                OR (json_extract(j.request,'$.dynamicUniverse')=1 AND j.id IN
                    (SELECT id FROM paper_job WHERE json_extract(request,'$.dailyPython')=1 ORDER BY id DESC LIMIT 12))
                OR (j.id IN (?,?) AND json_extract(j.request,'$.crossSection')=1)
@@ -757,6 +761,10 @@ def reports(jobs, selected_job=None):
                         versions.append(dict(version, started=account["started"], lifecycle=account["lifecycle"],
                                              status=account["status"], plan=json.loads(account["book"]).get("crossPlan"),
                                              exposure=json.loads(account["book"]).get("crossRealized")))
+                if study.get("validation"):
+                    study["hasTrial"] = True
+                    study["validation"]["forward"] = cross_trial_report.prospective_validation(
+                        db, versions, jobs.lab.index_store)
                 study["forward"] = daily_python.forward_pair(db, versions, jobs.lab.index_store)
                 study["versions"] = versions
             rows.append(dict(id=campaign["id"], state=campaign["state"],
@@ -790,6 +798,9 @@ def return_series(sample):
 
 
 def trim_execution(sample):
+    for side in ("tradeReview", "controlReview"):
+        for field in ("trades", "switches"):
+            sample.get(side, {}).pop(field, None)
     for key in ("curve", "orders", "controlOrders", "indexCurve"):
         sample.pop(key, None)
 

@@ -7,7 +7,7 @@ import logging
 from ..forecast.trading_calendar import next_session, previous_session
 from ..research_panel import stock_key
 from ..risk_factors import BENCHMARK
-from . import alpha_forward_prices, cross_allocation, cross_targets, forward_attribution, research_rights
+from . import alpha_forward_prices, cross_allocation, cross_flows, cross_targets, forward_attribution, research_rights
 from .alpha_daily import get
 from .cross_universe import DatedSelection, UniverseScreen
 from .cross_focus import marginal_budget
@@ -366,6 +366,8 @@ def evening(paper, rows, stamp, *, refreshed=None):
             panel_type = {"ALPHA_V1": ResearchPanel, "ALPHA_V2": ClockedPanel}.get(signal_set, CrossPanel)
             panels[signal_set] = panel_type(root, paper.index_store, as_of, as_of, close_prices=prices)
             markets[signal_set] = panels[signal_set].rows(as_of)
+    # Allow unrelated accounts to finish first if the prospective flow source is slow.
+    selected.sort(key=lambda item: item[1]["rule"].get("crossSignalSet") == "FLOW_V1")
     for row, spec, book, due in selected:
         point = None
         missed = expire_weight_plan(book, as_of, next_day, stamp)
@@ -388,8 +390,19 @@ def evening(paper, rows, stamp, *, refreshed=None):
             if key not in shortlists:
                 selection = DatedSelection(root, UniverseScreen.model_validate(rule["crossUniverse"]), rule["crossUniverseMode"])
                 frame = selection.apply(market, as_of, fill=rule.get("crossPortfolioAware", False))
-                shortlists[key] = frame, bool(selection.sessions[as_of]["candidates"] and not frame)
-            market, selection_missing = shortlists[key]
+                coverage = None
+                if rule.get("crossSignalSet") == "FLOW_V1":
+                    try:
+                        coverage = asyncio.run(cross_flows.prospective(
+                            root, as_of, frame, sorted(panels["FLOW_V1"].index), now))
+                    except (OSError, ValueError, KeyError, TypeError):
+                        log.warning("资金流快照不可用，本轮不生成委托", exc_info=True)
+                        coverage = dict(screened=len(frame), complete=0, dates=[])
+                shortlists[key] = frame, bool(selection.sessions[as_of]["candidates"] and not frame), coverage
+            market, selection_missing, coverage = shortlists[key]
+            if coverage is not None:
+                book["flowCoverage"] = dict(coverage, day=as_of)
+                selection_missing = not cross_flows.usable(coverage)
         if due and has_market and not selection_missing:
             # Start the benchmark at the preceding close even before the first marked portfolio day.
             if benchmark:
@@ -406,7 +419,8 @@ def evening(paper, rows, stamp, *, refreshed=None):
                 book.pop("crossRetry", None)
         status = "等待当日公开估值及日线" if due and not has_market else "日频计划已检查，等待下一交易日"
         if selection_missing:
-            status = "初筛名单缺少完整五分钟行情，等待补齐"
+            status = ("等待前三个交易日资金流覆盖达到 90%，保留原持仓" if rule.get("crossSignalSet") == "FLOW_V1"
+                      else "初筛名单缺少完整五分钟行情，等待补齐")
         write(paper, row, book, status, point)
 
 

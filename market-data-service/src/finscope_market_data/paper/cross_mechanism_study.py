@@ -8,6 +8,8 @@ from .alpha_daily import save
 from .cross_trial_tape import OpeningTape, TrialDailyTape
 from .engine import SHANGHAI
 
+METHOD = "RAW_FIRST_5M_TARGET_V1"
+
 
 def validation_blocks(sample, size=10):
     """Attribute continuous P&L to non-overlapping blocks. No resets, fitting or selection."""
@@ -57,7 +59,6 @@ def run_phase(panel, program, runtime, selection, days, frames, capital, fill):
 
 
 def evaluate(panel, program, runtime, capital, selection, key, end, fill):
-    verify_dates(panel, program, end)
     frames = cross_managed.schedule(panel, panel.days, selection, program.cadence)
     if set(frames) != set(panel.days) or not all(frames.values()):
         raise ValueError("缺少当日可用初筛截面")
@@ -72,7 +73,7 @@ def evaluate(panel, program, runtime, capital, selection, key, end, fill):
             selection.sessions[day]["flowCoverage"] = data
         diagnostics.update(complete=sum(c["complete"] for c in coverage.values()),
                            screened=sum(c["screened"] for c in coverage.values()))
-    execution = dict(method="RAW_FIRST_5M_TARGET_V1")
+    execution = dict(method=METHOD)
     split = len(panel.days) - program.holdoutDays
     samples = {}
     for phase, days in (("development", panel.days[:split]), ("holdout", panel.days[split:])):

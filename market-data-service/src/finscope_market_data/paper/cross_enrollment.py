@@ -12,9 +12,20 @@ def finite(value):
     return type(value) in (float, int) and isfinite(value)
 
 
+def incomplete_tape(sample):
+    return (any(sample.get(key) != empty for key, empty in
+                (("openingGaps", {}), ("actionErrors", {}), ("unresolved", [])))
+            or any(sample.get(leg, {}).get(key) != 0 for leg in ("strategy", "control")
+                   for key in ("staleMarks", "unresolvedActionDays", "missingRaw")))
+
+
 def assess(study):
     """Only performance shortfalls can move a valid comparison into exploration."""
     execution = study.get("dailyExecution") or {}
+    if study.get("validation"):
+        execution = study.get("execution") or {}
+        if any(incomplete_tape(execution.get(part, {})) for part in ("development", "holdout")):
+            return None, ["五分钟行情、估值或权益不完整"]
     if execution.get("unavailableDates"):
         return None, ["日线开盘行情不完整"]
     if study.get("error") or study.get("replicatesControl"):

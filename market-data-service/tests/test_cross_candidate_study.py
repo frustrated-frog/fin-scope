@@ -161,3 +161,83 @@ def test_latest_candidate_remains_visible_after_new_daily_jobs(tmp_path):
             db.execute("INSERT INTO paper_job(state,auto_key,request,created) VALUES('DONE',?,?,?)",
                        (key, json.dumps(request), "2026-12-12"))
     assert [row["id"] for row in study.cross_job.reports(lab.jobs)] == [7, 6, 5, 4, 3, 2]
+
+
+def flow_fixture():
+    _, result, row = fixture()
+    program = study.load_candidate(None, "inflow", None)
+    request = study.research_request(program, "inflow", result["asOf"], row["funding"])
+    row.update({k: v for k, v in request["programs"][0].items() if k != "code"})
+    row["selection"].update(rule=program.screen.model_dump(mode="json"), sessions={})
+    row["validation"] = dict(mechanism="inflow", blocks=[])
+    row["execution"] = row.pop("dailyExecution")
+    for sample in row["execution"].values():
+        sample.update(openingGaps={}, actionErrors={}, unresolved=[], tradeReview={"trades": [], "switches": []},
+                      controlReview={"trades": [], "switches": []})
+        for side in ("strategy", "control"):
+            sample[side].update(meanExposure=.3)
+    row["execution"]["method"] = study.cross_mechanism_study.METHOD
+    return request, result, row
+
+
+@pytest.mark.parametrize("key,value", [("openingGaps", {"600000": ["2026-12-10"]}),
+                                       ("unresolved", ["2026-12-10/600000"]),
+                                       ("actionErrors", {"600000": "UNKNOWN"})])
+def test_minute_data_gaps_block_admission_before_writing(tmp_path, key, value):
+    lab = PaperLab(tmp_path / "test.db", None)
+    request, result, row = flow_fixture()
+    row["execution"]["development"][key] = value
+    assert not study.cross_enrollment.assess(row)[0]
+    with pytest.raises(ValueError, match="仅保留本地诊断"):
+        study.register(lab, request, result)
+    with lab.db() as db:
+        assert not db.execute("SELECT 1 FROM paper_job").fetchone()
+        assert not db.execute("SELECT 1 FROM paper_account").fetchone()
+
+
+def test_minute_pair_keeps_one_frozen_signal_and_on_demand_trades(tmp_path):
+    from finscope_market_data.paper import cross_trial_report
+    lab = PaperLab(tmp_path / "test.db", None)
+    request, result, row = flow_fixture()
+    job = study.register(lab, request, result)
+    assert job == study.register(lab, request, result)
+    with lab.db() as db:
+        rules = [json.loads(spec)["rule"] for spec, in db.execute("SELECT spec FROM paper_version")]
+        assert len(rules) == 2 and all(rule["crossSignalSet"] == "FLOW_V1" for rule in rules)
+        assert {rule["crossControl"] for rule in rules} == {True, False}
+    view = study.cross_job.reports(lab.jobs, job)[0]["studies"][0]
+    assert view["hasTrial"] and not view["validation"]["forward"]["windows"]
+    assert "trades" not in view["execution"]["holdout"]["tradeReview"]
+    report = cross_trial_report.report(lab, job, "holdout", "minute")
+    assert [r["net"] for r in report["rows"]] == [.03, .01]
+    with pytest.raises(ValueError, match="日线近似"):
+        cross_trial_report.report(lab, job, "holdout", "daily")
+
+
+def test_flow_evening_supply_failure_is_neither_exit_nor_consumed_plan(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from finscope_market_data.paper import cross_live
+    store = SimpleNamespace(daily_history_as_of=lambda *args: [])
+    lab = PaperLab(tmp_path / "test.db", None, index_store=store)
+    request, result, _ = flow_fixture()
+    study.register(lab, request, result)
+    stamp = datetime.fromisoformat("2026-12-14T18:00:00+08:00")
+    with lab.db() as db:
+        db.execute("UPDATE paper_account SET started=?", (stamp.isoformat(),))
+    monkeypatch.setattr(cross_live.alpha_forward_prices, "equity_closes", lambda *a: {})
+    monkeypatch.setattr(cross_live, "validation_additions", lambda *a: {})
+    panel = SimpleNamespace(index={}, rows=lambda day: {"600001": {"avg_amount_20": 1e9}})
+    monkeypatch.setattr(cross_live, "CrossPanel", lambda *a, **kw: panel)
+    attempts = []
+
+    async def missing(root, day, frame, *args):
+        attempts.append(day)
+        return dict(screened=len(frame), complete=0, dates=[])
+
+    monkeypatch.setattr(cross_live.cross_flows, "prospective", missing)
+    cross_live.evening(lab, cross_live.accounts(lab), stamp)
+    assert attempts == ["2026-12-14"]
+    for account in cross_live.accounts(lab):
+        book = json.loads(account["book"])
+        assert not book.get("crossPeriod") and not book.get("crossPlan")
+        assert "资金流" in account["status"] and book["flowCoverage"]["complete"] == 0

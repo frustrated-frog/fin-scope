@@ -1,8 +1,10 @@
 """Bounded desk projections and development-only evidence from independent trial archives."""
 from collections import defaultdict
+from datetime import date
 import json
 
-from . import cross_contributions
+from ..forecast.trading_calendar import consecutive_observed_sessions, previous_session
+from . import cross_contributions, performance_ledger
 from .alpha_daily import get
 from .cross_comparison import fingerprint
 from .cross_execution import ArchivedTape
@@ -108,27 +110,88 @@ def forward(db, versions, capital):
     return rows
 
 
+def prospective_validation(db, versions, store):
+    """Validate the frozen pair only on new, contiguous, settled closes after enrollment."""
+    if len(versions) != 2 or {v["control"] for v in versions} != {False, True}:
+        return dict(windows=[], days=0, reason="未开设配对模拟账户")
+    legs = []
+    for v in sorted(versions, key=lambda item: item["control"]):
+        if not v.get("started"):
+            return dict(windows=[], days=0, reason="等待配对账户启动")
+        closes = db.execute("""SELECT substr(at,1,10), json_extract(point,'$.equity'),
+            json_array_length(point,'$.stale'), json_array_length(point,'$.unresolvedActions')
+            FROM paper_point WHERE id=? AND at>? AND substr(at,12,5)='15:00' ORDER BY at""",
+                            (v["id"], v["started"]))
+        legs.append({d: eq / v["capital"] if eq is not None and eq > 0 and not stale and not pending else None
+                     for d, eq, stale, pending in closes})
+    dates = sorted(legs[0].keys() | legs[1].keys())
+    if not dates:
+        return dict(windows=[], days=0, reason="等待配对账户首次收盘")
+    prior = previous_session(date.fromisoformat(dates[0]))
+    levels = performance_ledger.benchmark_levels(store, [str(prior), *dates], 100000.) if prior else {}
+    points = {d: [leg.get(d) for leg in legs] + [levels.get(d)] for d in dates}
+    # Never let an absent first session turn inception P&L into a ten-day return.
+    aligned = prior and all(str(prior) <= v["started"][:10] <= dates[0] for v in versions)
+    points[str(prior)] = [1., 1., 100000.] if aligned else [None, None, None]
+    rows = []
+    for end in range(9, len(dates), 5):
+        start = end - 9
+        base = dates[start - 1] if start else str(prior)
+        span = [base, *dates[start:end + 1]]
+        if (not prior or any(None in points[d] for d in span)
+                or not all(consecutive_observed_sessions(date.fromisoformat(a), date.fromisoformat(b))
+                           for a, b in zip(span, span[1:]))):
+            continue
+        main, control, benchmark = (x / y - 1 for x, y in zip(points[dates[end]], points[base]))
+        rows.append(dict(start=dates[start], end=dates[end], days=10, net=main, control=control, benchmark=benchmark))
+    expected = max(0, (len(dates) - 5) // 5)
+    reason = ("等待满十个收盘日" if not expected else
+              "已跳过估值、权益、日期或基准不完整的窗口" if len(rows) < expected else None)
+    return dict(windows=rows[-12:], days=len(dates), reason=reason)
+
+
+def paired_sample(study, phase):
+    sample = study["execution"][phase]
+    days = [row[0] for row in sample["curve"]]
+    arms = []
+    for i, (name, role, description, review, orders) in enumerate((
+            ("主策略", "strategy", study["adaptation"], "tradeReview", "orders"),
+            ("同条件对照", "control", study["controlDescription"], "controlReview", "controlOrders")), 1):
+        report = sample[review]
+        arms.append(dict(label=name, rule="BASE" if i == 1 else "CONTROL", description=description,
+                         reason=report.get("reason"), gaps=[], review=report, orders=sample[orders],
+                         series=[row[i] for row in sample["curve"]], metrics=sample[role]))
+    return dict(days=days, minute=arms, benchmark=[sample["indexCurve"][d] for d in days], originalUnresolved=0)
+
+
 def report(lab, job, phase, source):
     if not job:
         raise ValueError("请选择已复盘的研究")
     with ArchivedTape.read(lab.path) as db:
         db.execute("BEGIN")
-        record = db.execute("""SELECT j.request,w.result FROM paper_job j JOIN paper_walk_result w ON w.job=j.id
+        record = db.execute("""SELECT j.request,w.result,j.created FROM paper_job j JOIN paper_walk_result w ON w.job=j.id
                              WHERE j.id=? AND j.state='DONE'""", (job,)).fetchone()
         if not record:
             raise ValueError("研究不存在或未完成")
-        request, result = map(json.loads, record)
+        request, result = map(json.loads, record[:2])
         if not request.get("portfolioAware") or len(request.get("programs", [])) != 1:
             raise ValueError("需要一套已归档的持仓策略")
         program = request["programs"][0]
         study = result["studies"][program["family"]]
         capital = request["capital"]
-        data = read(lab.path.parent, job, program, capital, request["researchDate"])
+        created = record[2]
+        if not study.get("validation"):
+            data = read(lab.path.parent, job, program, capital, request["researchDate"])
+            created = data["created"]
         if source == "forward":
             payload = dict(rows=forward(db, study["versions"], capital))
+        elif study.get("validation"):
+            if source != "minute":
+                raise ValueError("该策略按开盘五分钟撮合，未运行日线近似")
+            payload = historical(paired_sample(study, phase), source)
         else:
             payload = historical(data["phases"][phase], source)
     codes = {t["code"] for r in payload["rows"] for t in r.get("review", {}).get("trades", [])}
     codes.update(s["alternative"] for r in payload["rows"] for s in r.get("review", {}).get("switches", []))
     names = {c: study["selection"]["names"][c] for c in codes if c in study["selection"]["names"]}
-    return dict(job=job, capital=capital, created=data["created"], names=names, **payload)
+    return dict(job=job, capital=capital, created=created, names=names, **payload)

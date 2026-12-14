@@ -101,3 +101,27 @@ def test_supplement_incomplete_cash_record_without_inventing_amount(tmp_path, mo
     tape = TrialDailyTape(tmp_path, DAYS, {}, DAYS[0], DAY, True)
     assert tape.actions(CODE, DAY) == [detail]
     assert get(path)["dividends"] == [detail]
+
+
+def test_independent_windows_use_prior_close_and_reject_unresolved_day(monkeypatch):
+    import json
+    import sqlite3
+    from finscope_market_data.paper import cross_trial_report
+
+    dates = ["2026-12-" + str(d).zfill(2) for d in (1, 2, 3, 4, 7, 8, 9, 10, 11, 14, 15, 16, 17, 18, 21)]
+    versions = [dict(id=i, started="2026-11-30T18:00:00+08:00", control=bool(i), capital=10000) for i in range(2)]
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE paper_point(id INTEGER, at TEXT, point TEXT)")
+    for i, day in enumerate(dates, 1):
+        for leg in range(2):
+            point = json.dumps(dict(equity=10000 + (0 if leg else 100 * i), stale=[], unresolvedActions=[]))
+            db.execute("INSERT INTO paper_point VALUES (?,?,?)", (leg, day + "T15:00:00+08:00", point))
+    monkeypatch.setattr(cross_trial_report.performance_ledger, "benchmark_levels",
+                        lambda store, days, base: dict.fromkeys(days, base))
+    check = cross_trial_report.prospective_validation(db, versions, None)
+    assert len(check["windows"]) == 2 and not check["reason"]
+    assert check["windows"][1]["net"] == pytest.approx(1.15 / 1.05 - 1)
+    db.execute("UPDATE paper_point SET point=json_set(point,'$.unresolvedActions',json('[1]')) WHERE at LIKE '2026-12-10%'")
+    check = cross_trial_report.prospective_validation(db, versions, None)
+    assert not check["windows"] and "跳过" in check["reason"]
+    db.close()
