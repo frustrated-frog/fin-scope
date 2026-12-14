@@ -13,7 +13,7 @@ from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
 from .cross_timing import environment
 from .cross_trial_rules import DESCRIPTIONS, PULLBACK, QUALITY, Intervention, Trial
-from .cross_trial_tape import OpeningTape
+from .cross_trial_tape import OpeningTape, TrialDailyTape
 from .cross_universe import DatedSelection
 from .engine import SHANGHAI
 from .python_runtime import PythonStrategy
@@ -36,7 +36,7 @@ def load(root, job):
     return request, result["image"], program, study
 
 
-def prepare(panel, selection, days, sessions):
+def prepare(panel, selection, days, sessions, fill):
     frames, market, first_seen = {}, {}, {}
     for day in days:
         rows = panel.rows(day)
@@ -52,7 +52,7 @@ def prepare(panel, selection, days, sessions):
         for code in frame:
             first_seen.setdefault(code, day)
     required = {c: [d for d in days if d >= first] for c, first in first_seen.items()}
-    tape = cross_daily_execution.DailyTape(selection.root, days, required)
+    tape = TrialDailyTape(selection.root, days, required, min(sessions), max(sessions), fill)
     if tape.errors:
         raise ValueError("缺少日线包 " + ",".join(sorted(tape.errors)))
     return frames, market, tape
@@ -100,7 +100,8 @@ def replay(panel, days, capital, frames, tape, pair):
             reason = f"缺少 {len(missing)} 个股票交易日的开盘五分钟行情"
         elif arm["net"] is None or arm["staleMarks"] or arm["unresolvedActionDays"]:
             reason = reason or "撮合、收盘或权益数据不足"
-        records.append(dict(rule=variant.rule.name, label=variant.rule.value, description=DESCRIPTIONS[variant.rule],
+        unresolved = sorted({key for p in recorder.points[i] for key in p.get("unresolvedActions", [])})
+        records.append(dict(unresolved=unresolved, rule=variant.rule.name, label=variant.rule.value, description=DESCRIPTIONS[variant.rule],
                             reason=reason, gaps=missing, metrics=arm, orders=orders, review=review,
                             signals=variant.signals, series=[p[i + 1] for p in result["curve"]]))
     return records
@@ -132,8 +133,8 @@ def run_phase(panel, runtime, selection, study, phase, rules, capital, fill):
     days = [p[0] for p in archive["curve"]]
     if not days or not set(days) <= set(panel.days) or archive["capital"] != capital:
         raise ValueError("归档日期或本金不一致")
-    frames, market, daily = prepare(panel, selection, days, study["selection"]["sessions"])
-    minute = OpeningTape(daily, days)
+    frames, market, daily = prepare(panel, selection, days, study["selection"]["sessions"], fill)
+    minute = OpeningTape(daily, days, fill=fill)
 
     def simulate(tape):
         records = []
@@ -160,7 +161,7 @@ def run_phase(panel, runtime, selection, study, phase, rules, capital, fill):
         actual = simulate(minute)
     return dict(days=days, benchmark=[archive["indexCurve"][day] for day in days],
                 daily=approximate, minute=actual, errors=minute.minutes.errors,
-                originalUnresolved=archive["strategy"]["unresolvedActionDays"])
+                actionErrors=daily.action_errors, originalUnresolved=archive["strategy"]["unresolvedActionDays"])
 
 
 def run(root, job, *, fill=False):

@@ -172,3 +172,37 @@ def test_trial_endpoint_joins_only_matching_frozen_input_and_training_omits_hold
     for changed in (dict(fingerprint="old"), dict(capital=20000), dict(asOf=DAYS[0])):
         save(path, dict(data, **changed))
         assert client.post(url, json=payload).status_code == 422
+
+
+def test_replay_supplements_only_verified_dates_and_rejects_wrong_symbol(tmp_path, monkeypatch):
+    from finscope_market_data.paper.cross_trial_tape import TrialDailyTape
+    from finscope_market_data.paper.alpha_daily import save
+
+    monkeypatch.setattr(cross_trial.cross_daily_execution.TdxDailyPackageService, "fetch", lambda *_: [])
+    tape = TrialDailyTape(tmp_path, DAYS, {}, DAYS[0], DAYS[-1], False)
+    directory = tmp_path / "strategy-trials" / "actions"
+    directory.mkdir(parents=True)
+    data = dict(instrumentCode=A + ".SH", fromDate=DAYS[0], throughDate=DAYS[-1], status="COVERED",
+                exDates=[DAYS[2]])
+    for code in (A, B):
+        save(directory / f"{code}-{DAYS[0]}-{DAYS[-1]}.json", data)
+    assert tape.actions(A, DAYS[0]) == []
+    assert tape.actions(A, DAYS[2]) is None
+    assert tape.actions(A, "2026-12-07") is None
+    with pytest.raises(ValueError, match="权益核验范围"):
+        tape.actions(B, DAYS[1])
+
+
+def test_new_minute_target_fills_before_matching_and_does_not_repeat_failed_fetch(tmp_path, monkeypatch):
+    tape = OpeningTape(SimpleNamespace(root=tmp_path), DAYS, fill=True)
+    tape.minutes.data = {A: {}, B: {}}
+    calls = []
+
+    def prepare(wanted, fill):
+        calls.append(wanted)
+        tape.minutes.data[A][DAYS[1]] = dict(first=dict(low=9., high=11., open=10., close=10., volume=1000))
+
+    monkeypatch.setattr(tape, "prepare", prepare)
+    assert tape.openings(DAYS[1], {A, B}).keys() == {A}
+    assert tape.openings(DAYS[1], {A, B}).keys() == {A}
+    assert calls == [{A: DAYS[1:], B: DAYS[1:]}]
