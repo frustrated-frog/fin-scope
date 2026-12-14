@@ -170,7 +170,8 @@ export function DailyResearchDesk({ campaigns, children }: {
     return null;
   }
   const comparison = active?.study && <>
-    {active.study.hasTrial && <TradeReview key={active.key} job={active.batch.id} phase={phase} onPhase={setPhase} />}
+    {active.study.hasTrial && <TradeReview key={active.key} job={active.batch.id} phase={phase}
+      onPhase={setPhase} validation={active.study.validation} />}
     {active.study.variantStudy && <VariantComparison key={'variants-' + active.key} job={active.batch.id}
       study={active.study.variantStudy} phase={phase} onPhase={setPhase} />}
   </>;

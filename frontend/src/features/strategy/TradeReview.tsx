@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import { TerminalSeries } from './TerminalSeries';
+import { StrategyValidation, type Validation } from './StrategyValidation';
 import './TradeReview.css';
 
 type Phase = 'development' | 'holdout';
@@ -133,7 +134,7 @@ function Windows({ row, data }: { row: Row; data: Report }) {
   const lines = [{ name: row.label, color: 'var(--st-cyan)', values: row.series.map(v => v - 1) }];
   const base = data.rows[0];
   if (row !== base && base.series) {
-    lines.push({name: '原策略', color: 'var(--st-accent)', values: base.series.map(v => v - 1)});
+    lines.push({name: base.label, color: 'var(--st-accent)', values: base.series.map(v => v - 1)});
   }
   lines.push({name: '沪深 300', color: 'var(--st-muted)', values: data.benchmark.map(v => v - 1)});
   return <div className="tr-split">
@@ -141,7 +142,7 @@ function Windows({ row, data }: { row: Row; data: Report }) {
       baseline={0} title="累计扣费收益" height={190} />
     <div><div className="tr-line">每 5 个交易日取一个 10 日窗口 · 窗口重叠，沿用实际持仓</div>
       <div className="tr-scroll"><table aria-label="滚动十日比较">
-        <thead><tr><th>区间</th><th>所选</th><th>原策略</th><th>沪深 300</th></tr></thead>
+        <thead><tr><th>区间</th><th>所选</th><th>{base.label}</th><th>沪深 300</th></tr></thead>
         <tbody>{row.windows?.map(w => <tr key={w.start}><th>{w.start} 至 {w.end}</th><td>{value(w.net)}</td>
           <td>{value(w.original)}</td><td>{value(w.benchmark)}</td></tr>)}</tbody>
       </table></div>
@@ -149,7 +150,8 @@ function Windows({ row, data }: { row: Row; data: Report }) {
   </div>;
 }
 
-function ReviewBody({ data, source, rule, select }: {
+function ReviewBody({ data, source, rule, select, paired }: {
+  paired: boolean;
   data: Report; source: Source; rule: string; select: (rule: string) => void;
 }) {
   const [tab, changeTab] = useState('逐笔复盘');
@@ -171,8 +173,8 @@ function ReviewBody({ data, source, rule, select }: {
     </div>
     {live ? <div className="tr-line dr-phase">{data.rows.map(r =>
       <button key={r.rule} type="button" aria-pressed={r === active} onClick={() => select(r.rule)}>{r.label} {value(r.net)}</button>)}</div> :
-      <div className="tr-scroll"><table aria-label="单项规则与原策略比较">
-        <thead><tr>{['规则', '扣费收益', '较原版 / 元', '最大回撤', '税费 / 元', '成交笔数', '成交变化日', '清仓笔数', '盈转亏', '从未盈利亏损']
+      <div className="tr-scroll"><table aria-label={paired ? '主策略与同条件对照' : '单项规则与原策略比较'}>
+        <thead><tr>{['规则', '扣费收益', paired ? '较主策略 / 元' : '较原版 / 元', '最大回撤', '税费 / 元', '成交笔数', '成交变化日', '清仓笔数', '盈转亏', '从未盈利亏损']
           .map(h => <th key={h}>{h}</th>)}</tr></thead>
         <tbody>{data.rows.map(r => <tr key={r.rule} data-current={r === active} onClick={() => select(r.rule)}>
           <th><button type="button" aria-pressed={r === active} onClick={() => select(r.rule)}>{r.label}</button></th>
@@ -185,10 +187,7 @@ function ReviewBody({ data, source, rule, select }: {
         </tr>)}</tbody>
       </table></div>}
     <div className="tr-line"><strong>{active.label}</strong><span>{active.description ?? active.reason}</span>
-      {active !== base && active.changes?.length === 0 && <small>本段成交与原版相同</small>}
-      {!live && !!data.originalUnresolved && <div className="tr-line">
-      <small>原档案有 {data.originalUnresolved} 个持仓股日的权益待核实。复验只展示权益已核实、价格完整的结果。</small>
-    </div>}
+      {active !== base && active.changes?.length === 0 && <small>本段成交与{paired ? '主策略' : '原版'}相同</small>}
     {review && <><span>清仓 {value(review.closedNet, true)} 元</span><span>在持 {value(review.openNet, true)} 元</span>
         {!!review.unallocated && <span>未分摊 {value(review.unallocated, true)} 元</span>}</>}</div>
     {!live && !!data.originalUnresolved && <div className="tr-line">
@@ -205,7 +204,9 @@ function ReviewBody({ data, source, rule, select }: {
   </>;
 }
 
-export function TradeReview({ job, phase, onPhase }: { job: number; phase: Phase; onPhase: (p: Phase) => void }) {
+export function TradeReview({ job, phase, onPhase, validation }: {
+  job: number; phase: Phase; onPhase: (p: Phase) => void; validation?: Validation;
+}) {
   const [source, setSource] = useState<Source>('minute');
   const [rule, select] = useState('BASE');
   const [attempt, retry] = useState(0);
@@ -229,14 +230,16 @@ export function TradeReview({ job, phase, onPhase }: { job: number; phase: Phase
   }, [key, job, phase, source]);
   return <section className="tr-panel" aria-label="策略交易复盘">
     <div className="tr-line tr-head"><h4>交易复盘 · #{job}</h4>
-      <div className="dr-phase">{(Object.keys(sources) as Source[]).map(s =>
+      <div className="dr-phase">{(Object.keys(sources) as Source[]).filter(s => !validation || s !== 'daily').map(s =>
         <button key={s} type="button" aria-pressed={source === s} onClick={() => setSource(s)}>{sources[s]}</button>)}</div>
       {source !== 'forward' && <div className="dr-phase">{(['development', 'holdout'] as const).map(p =>
         <button key={p} type="button" aria-pressed={phase === p} onClick={() => onPhase(p)}>
           {p === 'development' ? '开发段' : '留出段'}</button>)}</div>}
     </div>
+    {validation && (source === 'forward' || phase === 'holdout') &&
+      <StrategyValidation data={validation} live={source === 'forward'} />}
     {loaded?.key !== key ? <p role="status">正在读取交易账本…</p> :
-      loaded.data ? <ReviewBody key={key} data={loaded.data} source={source} rule={rule} select={select} /> :
+      loaded.data ? <ReviewBody key={key} paired={!!validation} data={loaded.data} source={source} rule={rule} select={select} /> :
         <p role="alert">{loaded.error} <button type="button" onClick={() => retry(x => x + 1)}>重新读取</button></p>}
   </section>;
 }

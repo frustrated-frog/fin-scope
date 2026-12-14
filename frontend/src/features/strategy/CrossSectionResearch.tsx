@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { DatedStockSelection, type Selection } from './DatedStockSelection';
 import { ManagedAttribution, type PairedAttribution } from './ManagedAttribution';
+import type { Validation } from './StrategyValidation';
 import type { VariantStudy } from './VariantComparison';
 import { DailyResearchDesk } from './DailyResearchDesk';
 import { paperTierLabels, paperTierNote, type PaperTier } from './paperTier';
@@ -27,6 +28,7 @@ type DailyStudy = {
   portfolioAware?: boolean;
   variantStudy?: VariantStudy;
   hasTrial?: boolean;
+  validation?: Validation;
   replicatesControl?: boolean;
   revisionOf?: { job: number; version?: number; through: string; comparison: string;
     trigger?: { kind: 'FORWARD' | 'HISTORY' | 'LEADER'; label?: string; through: string } };
