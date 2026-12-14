@@ -428,6 +428,10 @@ def queue_revision(jobs, cutoff, *, research_only=False, leader=False):
         return None
     terms = CapitalChoice(capital=int(parent["capital"]), reason=f"与研究 #{parent['job']} 原主策略同本金对照")
     extra = {}
+    from . import cross_trial_report
+    trial = cross_trial_report.development_reference(jobs.lab.path.parent, parent, cutoff)
+    if trial:
+        extra["trialReference"] = trial
     title = "持仓策略迭代"
     if leader:
         _, axis, siblings = choice
@@ -482,6 +486,9 @@ def prepare_revision(request, invoke):
     if request.get("dailyCycle"):
         from .cross_protocol import CYCLE_INPUTS
         aim += CYCLE_INPUTS[request["dailyCycle"]]
+    if request.get("trialReference"):
+        reference["trialReference"] = request["trialReference"]
+        aim += "trialReference 仅为开发段五分钟整手复验。giveback 是已清仓交易从正浮盈峰值至退出的累计回吐额，已含在净额。请避开已验证无效的改动。"
     if request.get("developmentReference"):
         reference["developmentReference"] = request["developmentReference"]
         aim += "开发段单项回放是历史近似研究，资金流为事后补取。不要照搬已试规则，不引入当前运行环境没有的输入。"

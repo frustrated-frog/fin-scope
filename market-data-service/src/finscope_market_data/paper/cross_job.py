@@ -679,7 +679,7 @@ def selection_day(jobs, job, family, day):
 
 
 def reports(jobs, selected_job=None):
-    from . import cross_comparison
+    from . import cross_comparison, cross_trial_report
     from .a06_regime import FILE
     from .alpha_daily import get
 
@@ -711,6 +711,8 @@ def reports(jobs, selected_job=None):
                 if revision and revision.get("job") and not revision.get("through"):
                     revision["through"] = parent_through(db, revision["job"])
                 if study.get("portfolioAware"):
+                    if cross_trial_report.path_for(jobs.lab.path.parent, campaign["id"]).is_file():
+                        study["hasTrial"] = True
                     comparison = cross_comparison.summary(jobs.lab.path.parent, campaign["id"], request)
                     if comparison:
                         study["variantStudy"] = comparison

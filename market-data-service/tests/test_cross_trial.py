@@ -115,3 +115,60 @@ def test_archive_check_only_allows_improved_coverage_with_identical_ledger():
     for altered in (dict(series=[1.01]), dict(orders=[{}]), dict(metrics=dict(unresolvedActionDays=4, fills=1))):
         with pytest.raises(ValueError, match="不一致"):
             cross_trial.verify(dict(row, **altered), archive)
+
+
+def test_ten_session_windows_preserve_previous_close_denominator():
+    from finscope_market_data.paper.cross_trial_report import windows
+
+    days = list(range(15))
+    rows = windows(days, [1.] * 4 + [1.1] * 10 + [1.21], [1.] * 15, [1.] * 15)
+    assert [(r["start"], r["end"]) for r in rows] == [(0, 9), (5, 14)]
+    assert [r["net"] for r in rows] == pytest.approx([.1, .1])
+
+
+def test_trial_endpoint_joins_only_matching_frozen_input_and_training_omits_holdout(tmp_path):
+    import json
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from finscope_market_data.paper import cross_job, cross_trial_report
+    from finscope_market_data.paper.alpha_daily import save
+    from finscope_market_data.paper.lab import PaperLab
+
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    job = cross_job.enqueue(lab.jobs, DAYS[-1])["jobId"]
+    program = dict(family="RESIDUAL")
+    request = dict(programs=[program], portfolioAware=True, researchDate=DAYS[-1], capital=10000)
+    with lab.db() as db:
+        db.execute("UPDATE paper_job SET state='DONE',request=? WHERE id=?", (json.dumps(request), job))
+        cross_job.save(db, job, dict(studies=dict(RESIDUAL=dict(versions=[], selection=dict(names={})))))
+    path = cross_trial_report.path_for(tmp_path, job)
+    path.parent.mkdir(exist_ok=True)
+    review = dict(closed=0, closedNet=0., openNet=0., giveback=0., unallocated=0., lossFromEntry=0, turnedLoss=0)
+    metrics = dict(net=0., fees=0., fills=0, maximumDrawdown=0., meanExposure=0.)
+    arm = dict(label="原策略", rule="BASE", description="测试", orders=[], reason=None, review=review,
+               metrics=metrics, series=[1.])
+    gap = dict(arm, reason="缺行情", gaps=[["2026-12-01", A]])
+    phase = dict(days=[DAYS[0]], minute=[arm, gap], benchmark=[1.], originalUnresolved=0)
+    data = dict(job=job, asOf=DAYS[-1], capital=10000, fingerprint=cross_trial.fingerprint(program),
+                created="2026-12-05T14:00:00+08:00",
+                phases=dict(development=phase, holdout=dict(phase, minute=[dict(arm, label="留出秘密")])))
+    save(path, data)
+    app = FastAPI()
+    app.include_router(lab.routes())
+    client = TestClient(app)
+    url = "/v1/paper/versions/desk-studies"
+    payload = dict(mode="alphaTrial", version=1, trialPhase="development", researchJob=job)
+    response = client.post(url, json=payload)
+    assert response.status_code == 200
+    first, second = response.json()["rows"]
+    assert first["changes"] == [] and "net" not in second and "orders" not in first
+    assert "留出秘密" not in response.text
+    assert client.post(url, json=dict(payload, trialPhase="other")).status_code == 422
+    parent = dict(program=program, job=job, capital=10000, through=DAYS[-1])
+    cutoff = datetime.fromisoformat(data["created"])
+    assert cross_trial_report.development_reference(tmp_path, parent, cutoff) is None
+    evidence = cross_trial_report.development_reference(tmp_path, parent, cutoff.replace(hour=15))
+    assert len(evidence["rows"]) == 1 and "留出秘密" not in str(evidence)
+    for changed in (dict(fingerprint="old"), dict(capital=20000), dict(asOf=DAYS[0])):
+        save(path, dict(data, **changed))
+        assert client.post(url, json=payload).status_code == 422
