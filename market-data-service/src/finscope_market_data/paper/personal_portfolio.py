@@ -55,7 +55,8 @@ def blend(book, sources, day, target, published):
     for member in members:
         source = sources.get(member, {})
         plan = source.get("crossPlan", {})
-        if (source.get("profileRevision") != book["profileRevision"] or source.get("personalProfile") != book["personalProfile"]
+        if (source.get("profileRevision") != book["profileRevision"] or not source.get("personalProfile")
+                or not profile.same_terms(Profile.model_validate(source["personalProfile"]))
                 or plan.get("asOf") != day or plan.get("day") != str(target) or plan.get("consumed")
                 or not plan.get("targetExecution") or plan.get("retryAttempt") or plan.get("remaining") is not None
                 or not plan.get("frozen") or datetime.fromisoformat(plan["frozen"]) > published

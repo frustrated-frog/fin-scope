@@ -61,7 +61,7 @@ def enqueue(lab, revision, kind, now, parent=None):
         profile = personal_profile.require(db, revision)
         evidence = development(db) if kind == "ASTRA" else []
     request = {"personalStudy": kind, "revision": revision, "profile": profile.model_dump(),
-                   "capital": profile.capital, "portfolioAware": True, "mechanism": "personal"}
+               "capital": profile.capital, "portfolioAware": True, "mechanism": "personal"}
     if parent:
         original, _, lock = personal_study.original(lab.source_path, parent)
         request.update(parent=parent, lock=lock, programs=original["programs"], mechanism=lock["mechanism"],
@@ -89,13 +89,14 @@ def publish(lab, job, request, result):
             return
         revision, profile = personal_profile.current(db)
         if revision == request["revision"] and row["paperTier"]:
-            if profile.model_dump() != request["profile"] or profile.capital != row["funding"]["amount"]:
+            frozen = personal_profile.Profile.model_validate(request["profile"])
+            if not profile.same_terms(frozen) or profile.capital != row["funding"]["amount"]:
                 raise ValueError("个人研究画像与模拟本金不符")
             row["versions"] = cross_job.publish(lab.jobs, db, job, program, request["image"], row, Program,
                                                 paired=True, origin="个人专项 · " + program.name)
             for version in row["versions"]:
                 db.execute("""UPDATE paper_account SET book=json_set(book,'$.personalProfile',json(?),
-                           '$.profileRevision',?) WHERE id=?""", (profile.model_dump_json(), revision, version["id"]))
+                           '$.profileRevision',?) WHERE id=?""", (frozen.model_dump_json(), revision, version["id"]))
         elif revision != request["revision"]:
             row["tierReasons"].append("研究期间画像已更新，仅保留历史结果")
             row["paperTier"] = None

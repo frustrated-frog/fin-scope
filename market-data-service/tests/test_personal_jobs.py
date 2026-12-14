@@ -77,7 +77,7 @@ def test_astra_schedule_opt_in_and_frozen_code_retry_only_sees_development(lab, 
     personal_profile.save(lab, 1, Profile(automatic=True))
     assert not personal_jobs.schedule(lab, NOW.replace(hour=19))
     monkeypatch.setattr(personal_study, "evaluate", result)
-    first = personal_jobs.enqueue(lab, 2, "INDEPENDENT", NOW)["jobId"]
+    first = personal_jobs.enqueue(lab, 1, "INDEPENDENT", NOW)["jobId"]
     lab.jobs.study(first, read(lab, first))
     job = personal_jobs.schedule(lab, NOW)["jobId"]
     assert personal_jobs.schedule(lab, NOW) is None
@@ -126,3 +126,19 @@ def test_adaptation_locks_source_and_excludes_forbidden_fills_from_personal_book
     selection["sessions"][START]["ready"] = []
     with pytest.raises(ValueError, match="时点输入"):
         personal_study.reference(study, selection, study["execution"], Profile())
+
+
+def test_schedule_only_changes_keep_active_revision_and_in_flight_study(lab, monkeypatch):
+    monkeypatch.setattr(personal_study, "evaluate", result)
+    first = personal_jobs.enqueue(lab, 1, "INDEPENDENT", NOW)["jobId"]
+    assert personal_profile.save(lab, 1, Profile(automatic=True)) == 1
+    lab.jobs.study(first, read(lab, first))
+    with lab.db() as db:
+        assert personal_profile.current(db) == (1, Profile(automatic=True))
+        assert db.execute("SELECT count(*) FROM paper_account").fetchone()[0] == 2
+    assert personal_profile.save(lab, 1, Profile()) == 1
+    assert personal_jobs.schedule(lab, NOW) is None
+    assert personal_jobs.enqueue(lab, 1, "INDEPENDENT", NOW)["jobId"] == first
+    assert personal_profile.save(lab, 1, Profile(capital=7000, automatic=True)) == 2
+    with lab.db() as db:
+        assert personal_profile.current(db) == (2, Profile(capital=7000, automatic=True))

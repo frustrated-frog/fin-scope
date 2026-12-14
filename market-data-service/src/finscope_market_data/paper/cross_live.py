@@ -148,7 +148,8 @@ def match_weight_open(book, bars, end, published, capital):
     prices = {c: bars[c] for c in bars.keys() & (book["crossTargets"].keys() | book["positions"].keys())}
     trades, remaining = match_targets(book, book["crossTargets"], prices, end, plan.get("remaining"))
     next_day = next_session(end.date())
-    if remaining and plan.get("remaining") is None and not plan.get("retryAttempt") and next_day:
+    # A combined account needs fresh authorization from every member before the next opening.
+    if remaining and not plan.get("members") and plan.get("remaining") is None and not plan.get("retryAttempt") and next_day:
         freeze_weights(book, book["crossTargets"], day, next_day, published, remaining=remaining, retry_attempt=True)
     book["stale"] = sorted(book["positions"].keys() - prices.keys())
     book["equity"] = money(book["cash"] + book.get("dividendReceivable", 0.) +

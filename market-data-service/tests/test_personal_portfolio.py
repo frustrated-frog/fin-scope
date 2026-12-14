@@ -114,3 +114,18 @@ def test_desk_endpoint_separates_personal_mutations_and_rejects_bad_input(tmp_pa
     assert client.post(path, json=dict(body, personal=cmd)).status_code == 422
     assert client.post(path, json=body).json()["profile"]["capital"] == 8000
     assert not source.path.exists()
+
+
+def test_blended_orders_never_roll_over_without_fresh_member_plans():
+    book = dict(funded(), members=[1, 3])
+    newer = plan({"600001": .3})
+    newer["personalProfile"]["automatic"] = True
+    sources = {1: plan({"600002": .3}), 3: newer}
+    personal_portfolio.blend(book, sources, DAY, OPEN.date(), NOW)
+    point = cross_live.match_weight_open(book, {}, OPEN, OPEN, 10000)
+    assert len(point["events"]) == 2
+    assert book["crossPlan"]["consumed"] and book["crossPlan"]["day"] == str(OPEN.date())
+    assert book["crossPlan"]["members"][1]["id"] == 3
+    single = sources[1]
+    cross_live.match_weight_open(single, {}, OPEN, OPEN, 10000)
+    assert single["crossPlan"]["retryAttempt"]

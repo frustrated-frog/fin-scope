@@ -22,6 +22,9 @@ class Profile(BaseModel):
             raise ValueError("本金最多保留两位小数")
         return amount
 
+    def same_terms(self, other):
+        return self.model_dump(exclude={"automatic"}) == other.model_dump(exclude={"automatic"})
+
     def permits(self, code):
         if not isinstance(code, str) or len(code) != 6 or not code.isascii() or not code.isdigit():
             return False
@@ -37,9 +40,13 @@ def current(db):
     db.execute("""CREATE TABLE IF NOT EXISTS personal_profile(
         revision INTEGER PRIMARY KEY, settings TEXT NOT NULL, created TEXT NOT NULL)""")
     row = db.execute("SELECT revision,settings FROM personal_profile ORDER BY revision DESC LIMIT 1").fetchone()
-    if not row:
-        return 1, Profile()
-    return row[0], Profile.model_validate_json(row[1])
+    db.execute("""CREATE TABLE IF NOT EXISTS personal_schedule(
+        revision INTEGER PRIMARY KEY, enabled INTEGER NOT NULL, updated TEXT NOT NULL)""")
+    revision, settings = (row[0], Profile.model_validate_json(row[1])) if row else (1, Profile())
+    schedule = db.execute("SELECT enabled FROM personal_schedule WHERE revision=?", (revision,)).fetchone()
+    if schedule:
+        settings = settings.model_copy(update={"automatic": bool(schedule[0])})
+    return revision, settings
 
 
 def require(db, expected):
@@ -57,6 +64,9 @@ def save(lab, expected, value):
             return expected
         now = datetime.now(SHANGHAI).isoformat()
         db.execute("INSERT OR IGNORE INTO personal_profile VALUES(1,?,?)", (Profile().model_dump_json(), now))
+        if previous.same_terms(value):
+            db.execute("INSERT OR REPLACE INTO personal_schedule VALUES(?,?,?)", (expected, value.automatic, now))
+            return expected
         db.execute("INSERT INTO personal_profile VALUES(?,?,?)", (expected + 1, value.model_dump_json(), now))
         return expected + 1
 

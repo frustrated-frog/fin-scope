@@ -29,7 +29,7 @@ export function ProfileEditor({ data, execute, busy }: Props) {
     <p>使用本地已配置的研究模型，按最新历史截止日去重。自动研究关闭时仍可手动发起，已有模拟照常运行。</p>
     <p>沿用模拟费率 · 佣金 万分之 {(costs.commission * 10000).toFixed(1)}，每笔最低 {costs.minimum} 元 · 卖出印花税 {rate(costs.sellTax)} · 单边滑点 {rate(costs.slippage)}。尚未核对你的券商交割单。</p>
     <div className="pr-line"><button className="pr-primary" disabled={busy || JSON.stringify(profile) === JSON.stringify(data.profile)}>
-      保存个人画像</button><small>变更后生成新版本。已冻结的研究和模拟保留原条件，全市场任务不变。</small></div>
+      保存个人画像</button><small>修改本金、权限或单股上限会生成新版本，已有模拟沿用原条件。仅切换自动研究时保留当前组合。</small></div>
   </form>;
 }
 
