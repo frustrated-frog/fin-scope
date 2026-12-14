@@ -8,7 +8,11 @@ from ..forecast.trading_calendar import consecutive_observed_sessions
 from .alpha_daily import get
 from .releases.events_v1 import NewsArchive, issuer_event
 
-EXCLUDED = re.compile("进展|候选|预中标|框架|意向|拟签|中标公示|招标公告|尚待|尚需|有望|补充公告|更正公告")
+EXCLUDED = re.compile(
+    "进展|候选|预中标|框架|意向|中标公示|招标公告|尚待|尚需|有望|补充公告|更正公告|补充协议|变更公告|"
+    "(?:拟|计划|预计|将于|有意)[^，。；]*(?:签订|签署|中标)|"
+    "(?:近期|累计|合计|自.{1,12}日起|至.{1,3}月).{0,22}(?:中标|签署|签订)|中标多[个项]"
+)
 BLOCK = ("重大不利", "催化撤销")
 
 
@@ -28,7 +32,10 @@ def subject(title, names):
             rest = headline[length:].lstrip("：:， ")
             if not rest or rest.startswith(("与", "和", "、")):
                 return None, None
-            return names[issuer], issuer_event(rest)
+            kind = issuer_event(rest)
+            if kind == "合同订单" and EXCLUDED.search(rest):
+                return None, None
+            return names[issuer], kind
     return None, None
 
 
@@ -66,7 +73,7 @@ def evidence(archive, sessions, day, members):
                       title=title[:180], published=published, at=available)
         if kind in BLOCK:
             blocked[code] = record
-        elif kind == "合同订单" and not EXCLUDED.search(title):
+        elif kind == "合同订单":
             if report in earlier or published <= previous:
                 old.add(code)
             elif version == 1:

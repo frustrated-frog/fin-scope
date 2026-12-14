@@ -95,6 +95,18 @@ def test_contract_duplicates_exclusions_corrections_and_cancellation():
     assert not decision(cross_mechanisms._contracts, cross_contracts.attach({}, risk), positions={CODE: position})
 
 
+@pytest.mark.parametrize("title", [
+    "拟与某客户签订销售合同", "子公司预计下月签署供货合同", "中标项目补充协议总金额上调",
+    "近期合计中标三个项目", "7至8月中标三个铁路项目", "自7月17日起与客户签订销售合同",
+    "子公司中标多项重大项目",
+])
+def test_contract_headlines_exclude_proposals_amendments_and_periodic_totals(title):
+    names = {"样本公司": CODE}
+    assert cross_contracts.subject("样本公司：" + title, names) == (None, None)
+    assert cross_contracts.subject("样本公司：补充公告，合同终止", names) == (CODE, "重大不利")
+    assert cross_contracts.subject("样本公司：子公司中标铁路项目", names) == (CODE, "合同订单")
+
+
 def test_contract_price_confirmation_is_the_only_control_difference():
     rows = {str(i): dict(order_event="NEW", return_1=change, avg_amount_20=1e8)
             for i, change in enumerate((-.015, .01, .08, -.09))}
