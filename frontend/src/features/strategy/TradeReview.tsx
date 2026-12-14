@@ -280,8 +280,8 @@ function ReviewBody({ data, source, rule, select, paired }: {
   </>;
 }
 
-export function TradeReview({ job, phase, onPhase, validation, suspensions, personal = false }: {
-  personal?: boolean;
+export function TradeReview({ job, phase, onPhase, validation, suspensions, personal = false, ledgerStamp = '' }: {
+  personal?: boolean; ledgerStamp?: string;
   job: number; phase: Phase; onPhase: (p: Phase) => void; validation?: Validation;
   suspensions?: Record<string, Record<string, number>>;
 }) {
@@ -289,7 +289,7 @@ export function TradeReview({ job, phase, onPhase, validation, suspensions, pers
   const [rule, select] = useState('BASE');
   const [attempt, retry] = useState(0);
   const [loaded, setLoaded] = useState<{key: string; data?: Report; error?: string}>();
-  const key = [personal, job, phase, source, attempt].join('/');
+  const key = [personal, job, phase, source, attempt, source === 'forward' ? ledgerStamp : ''].join('/');
   useEffect(() => {
     const ctrl = new AbortController();
     api<Report>('/api/quant/paper/versions/desk-studies', {
@@ -297,7 +297,14 @@ export function TradeReview({ job, phase, onPhase, validation, suspensions, pers
       body: JSON.stringify({ mode: personal ? 'personalTrial' : 'alphaTrial', version: 1, researchJob: job, trialPhase: phase, trialSource: source }),
     }).then(data => {
       if (!ctrl.signal.aborted) {
-        setLoaded(data.job === job ? {key, data} : {key, error: '研究编号不匹配，请重新读取'});
+        if (data.job !== job) {
+          setLoaded({key, error: '研究编号不匹配，请重新读取'});
+          return;
+        }
+        const rows = personal && source === 'forward'
+          ? data.rows.map(row => ({...row, label: row.label.replace(/#(?=\d+$)/, 'P')}))
+          : data.rows;
+        setLoaded({key, data: {...data, rows}});
       }
     }).catch((e: unknown) => {
       if (!ctrl.signal.aborted) {

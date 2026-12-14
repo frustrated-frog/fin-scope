@@ -118,3 +118,22 @@ it('试算与实持分栏，保留原组合只读入口，缺少收盘价时不�
   expect(screen.queryByText('试算持股 / 股')).toBeNull();
   expect(commands()).toHaveLength(0);
 });
+
+it('个人模拟复盘沿用 P 编号，账本更新后保持模拟页并拉取新估值', async () => {
+  request.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({job: 5, rows: []});
+  render(<PersonalResearch />);
+  await screen.findByText('该研究尚无模拟账户。');
+  const report = {job: 5, capital: 10000, rows: [
+    {rule: '21', label: '主账户 #21', reason: '等待账户首次收盘'},
+    {rule: '22', label: '对照 #22', reason: '等待账户首次收盘'},
+  ]};
+  request.mockResolvedValueOnce(report);
+  fireEvent.click(screen.getByText('模拟账本'));
+  await screen.findByRole('button', {name: /主账户 P21/});
+  expect(screen.getByRole('button', {name: /对照 P22/})).toBeVisible();
+  request.mockResolvedValueOnce({...snapshot, accounts: [{...primary, last: '2026-11-03T15:00:00'}]})
+    .mockResolvedValueOnce({...report, rows: [{...report.rows[0], net: .01, start: job.day, end: job.day}]});
+  fireEvent.click(screen.getByText('刷新'));
+  await screen.findByRole('button', {name: /主账户 P21 \+1.00%/});
+  expect(calls().filter(q => q.trialSource === 'forward')).toHaveLength(2);
+});

@@ -115,7 +115,8 @@ function ResearchView({ data, busy, execute, select }: {
               <span key={code}>{data.stockNames[code]} {code} · {rate(weight)}</span>) : <span>无目标持仓</span>)}
         </div>)}
       </div>
-      <TradeReview key={job.id} personal job={job.id} phase={phase} onPhase={setPhase} />
+      <TradeReview key={job.id} personal job={job.id} phase={phase} onPhase={setPhase}
+        ledgerStamp={accounts.map(a => a.id + '-' + a.last + '-' + a.fills).join(',')} />
     </>}
   </>;
 }
