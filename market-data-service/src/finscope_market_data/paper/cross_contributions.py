@@ -4,7 +4,7 @@ from datetime import date
 import json
 
 from ..forecast.trading_calendar import consecutive_observed_sessions
-from . import forward_attribution
+from . import cross_trade_path, forward_attribution, research_rights
 from .engine import money
 
 
@@ -29,36 +29,29 @@ def _daily(points, capital):
     return days
 
 
-def trade_review(points, capital):
-    """One episode per security from opening to flat. Never treat open P&L as a win."""
-    daily = _daily(points, capital)
-    if not daily or len(daily) != len(points):
-        return {"reason": "需要完整的逐日收盘持仓和成交"}
-    active, closed = {}, []
+def trade_review(points, capital, *, panel=None, skipped=None, detail=False):
+    """Group fills only through the latest completed close. Never turn an open P&L into a win."""
+    closes, events = [], []
     for point in points:
-        day = point["at"][:10]
-        if point.get("unresolvedActions"):
-            return {"reason": "存在未处理权益，暂不归入交易盈亏"}
-        for stock in daily[day]["stocks"]:
-            code = stock["code"]
-            trade = active.setdefault(code, dict(code=code, start=day, days=0, net=0., fees=0.,
-                                                firstClose=stock["net"], peak=0.))
-            trade["days"] += 1
-            trade["net"] = money(trade["net"] + stock["net"])
-            trade["fees"] = money(trade["fees"] + stock["fees"])
-            trade["peak"] = max(trade["peak"], trade["net"])
-            if code not in point["holdings"]:
-                trade.update(end=day, giveback=money(trade["peak"] - trade["net"]))
-                closed.append(active.pop(code))
-    realized = money(sum(t["net"] for t in closed))
-    opened = money(sum(t["net"] for t in active.values()))
-    return dict(closed=len(closed), wins=sum(t["net"] > 0 for t in closed), closedNet=realized,
-                openPositions=len(active), openNet=opened,
-                unallocated=money(points[-1]["equity"] - capital - realized - opened),
-                lossFromEntry=sum(t["net"] < 0 and t["peak"] == 0 for t in closed),
-                turnedLoss=sum(t["net"] < 0 and t["peak"] > 0 for t in closed),
-                feeLoss=sum(t["net"] < 0 <= t["net"] + t["fees"] for t in closed),
-                worst=sorted((t for t in closed if t["net"] < 0), key=lambda t: t["net"])[:3])
+        events.extend(point["events"])
+        if point["at"][11:16] == "15:00":
+            closes.append(dict(point, events=events))
+            events = []
+    daily = _daily(closes, capital)
+    if not daily or len(daily) != len(closes):
+        return {"reason": "需要完整的逐日收盘持仓和成交"}
+    if any(p.get("unresolvedActions") for p in closes):
+        return {"reason": "存在未处理权益，暂不归入交易盈亏"}
+    dates = list(map(date.fromisoformat, daily))
+    if not all(consecutive_observed_sessions(x, y) for x, y in zip(dates, dates[1:])):
+        return {"reason": "收盘日期不连续，暂不归入交易盈亏"}
+    trades = cross_trade_path.episodes(closes, daily)
+    report = cross_trade_path.summarize(trades, closes[-1]["equity"] - capital)
+    if detail:
+        report["trades"] = trades
+        if panel is not None:
+            report["switches"] = cross_trade_path.observations(trades, list(daily), panel, skipped or {})
+    return report
 
 
 def _exposure_effect(points, shared, levels):
@@ -116,7 +109,13 @@ class Recorder:
         self.points = [[], []]
 
     def record(self, arm, day, book, closing, trades):
-        point = dict(closing, events=trades)
+        cash = defaultdict(float)
+        for claim in book.get("entitlements", {}).values():
+            if claim["day"] == day:
+                for event in claim.get("events", []):
+                    if event.get("recognized"):
+                        cash[claim["code"]] += research_rights.cash_amount(claim, event)
+        point = dict(closing, events=trades, earnedCash=dict(cash))
         forward_attribution.record_marks(book, point)
         self.points[arm].append(point)
 

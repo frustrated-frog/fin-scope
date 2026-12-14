@@ -73,3 +73,42 @@ def test_supplement_requires_identical_orders_and_equity(monkeypatch):
     with pytest.raises(ValueError, match="不一致"):
         cross_managed.supplement(None, study)
     assert "contributions" not in archive
+
+
+def test_intraday_events_and_cash_income_do_not_double_count_or_use_future_marks():
+    buy = dict(trade("A", 10.), executionOpen=9.99)
+    sell = dict(trade("A", 10.2, "SELL"), stampTax=.51, fee=5.51, executionOpen=10.21)
+    points = [mark(1, 9995, {"A": 1000}, [buy], "09:35"), mark(1, 9985, {"A": 990}),
+              dict(mark(2, 10055, {"A": 1050}), earnedCash={"A": 10.}, receivable=10.),
+              mark(3, 10019.49, {}, [sell]), mark(4, 10019.49, {}),
+              mark(7, 10014.49, {"A": 1000}, [buy], "09:35")]
+    panel = SimpleNamespace(opening=lambda d, c: 10., close=lambda d, c: 11.)
+    report = cross_contributions.trade_review(points, 10000, panel=panel, detail=True)
+    row, = report["trades"]
+    assert row["net"] == 19.49 and row["peak"] == 55 and row["trough"] == -15
+    assert row["giveback"] == 35.51 and row["dividends"] == 10 and report["unallocated"] == 0
+    assert row["tax"] == .51 and row["commission"] == 10 and row["slippage"] == 2
+    assert row["entryChange"] == [None, 0., 0., None]
+    assert row["afterExit"] == [.1, None, None]
+    assert "reason" in cross_contributions.trade_review([points[1], points[3]], 10000)
+
+
+def test_switch_observations_exclude_partial_baskets_and_unknown_marks():
+    from finscope_market_data.paper.cross_trade_path import observations
+
+    days = ["2026-12-01", "2026-12-02", "2026-12-03"]
+    panel = SimpleNamespace(opening=lambda d, c: 10., close=lambda d, c: {"A": 9., "B": 11., "C": None}[c])
+    rows = [dict(code="A", start=days[0], end=days[1]), dict(code="B", start=days[1]),
+            dict(code="C", start=days[1])]
+    switch, = observations(rows, days, panel, {days[0]: "B"})
+    assert switch["bought"] == [None] * 3 and switch["held"][0] == -.1 and switch["missed"][0] == .1
+    assert "afterExit" not in rows[1]
+
+
+def test_ex_date_attributes_verified_income_with_the_same_rounding_as_the_book():
+    recorder = cross_contributions.Recorder()
+    day = "2026-12-01"
+    book = dict(positions={}, entitlements={"key": dict(code="A", shares=100, day=day,
+                events=[dict(dividend_per_share=.10005, recognized=True), dict(dividend_per_share=1.)])})
+    recorder.record(0, day, book, mark(1, 10000, {}), [])
+    assert recorder.points[0][0]["earnedCash"] == {"A": 10.01}

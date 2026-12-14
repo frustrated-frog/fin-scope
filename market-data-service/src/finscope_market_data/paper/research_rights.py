@@ -8,6 +8,12 @@ from decimal import Decimal, ROUND_HALF_UP
 from math import isfinite
 
 
+def cash_amount(claim, event):
+    return float((claim["shares"] * Decimal(str(event["dividend_per_share"]))).quantize(
+        Decimal(".01"), ROUND_HALF_UP
+    ))
+
+
 def apply(book, day):
     claims = book.get("entitlements", {})
     for claim in claims.values():
@@ -18,7 +24,7 @@ def apply(book, day):
             if a.get("termsKnown") is False:
                 continue
             base = claim["shares"]
-            cash = float((base * Decimal(str(a["dividend_per_share"]))).quantize(Decimal(".01"), ROUND_HALF_UP))
+            cash = cash_amount(claim, a)
             n = int(base * Decimal(str(a["per_share_bonus"])))
             if not a.get("recognized"):
                 book["dividendReceivable"] = round(
