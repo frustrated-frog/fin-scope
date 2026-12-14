@@ -18,6 +18,7 @@ def test_large_shortlists_are_requested_by_job_family_and_date(tmp_path):
     codes = [f"{i:06d}" for i in range(5000)]
     sessions = {f"2026-11-{i:02d}": dict(universe=5100, candidates=codes, ready=codes) for i in range(1, 28)}
     sessions["2026-12-09"] = dict(universe=5000, candidates=["000002"], ready=[], weights=None, control={})
+    sessions["2026-12-08"] = dict(universe=5000, candidates=[], ready=[], weights={"000001": .2}, control={"000002": .25})
     selection = dict(mode="MARKET_DAILY", rule={"rankBy": "roe"}, sessions=sessions,
                      names={"000002": "样本乙", "000001": "样本甲"})
     study = dict(family="RESIDUAL", versions=[], selection=selection)
@@ -34,6 +35,7 @@ def test_large_shortlists_are_requested_by_job_family_and_date(tmp_path):
     payload = dict(mode="alphaSelection", version=1, researchJob=job, researchFamily="RESIDUAL", date="2026-12-09")
     assert client.post(url, json=payload).json() == dict(day=payload["date"], session=sessions[payload["date"]],
                                                          names={"000002": "样本乙"})
+    assert client.post(url, json={**payload, "date": "2026-12-08"}).json()["names"] == selection["names"]
     assert client.post(url, json={**payload, "date": "2026-11-01"}).json()["session"]["candidates"] == codes
     for invalid in ({"researchJob": job + 1}, {"researchFamily": "QUALITY"}, {"date": "2026-12-10"}, {"date": None}):
         assert client.post(url, json={**payload, **invalid}).status_code == 422

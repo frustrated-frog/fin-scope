@@ -140,3 +140,21 @@ def test_live_migration_rejects_undercovered_industries_even_with_complete_feed(
     rows, error, evidence = cross_live.dated_inputs(tmp_path, "MIGRATION_V1", panel, DAY, frame)
     assert "可比较行业" in error and not rows
     assert evidence["flowCoverage"]["day"] == DAY
+
+
+def test_forward_targets_compare_only_matching_evidence_and_decision_dates():
+    from finscope_market_data.paper.cross_job import dated_plan
+    plan = dict(asOf=DAY, day="2026-12-15")
+    evidence = dict(day=DAY, contracts=dict(events=[]))
+    main = dict(crossTargets={CODE: .3}, crossPlan=plan, signalEvidence=evidence)
+    other = dict(main, crossTargets={})
+    books = {True: (2, other), False: (1, main)}
+    assert dated_plan(books) == dict(evidence, version=1, targetDay=plan["day"], weights={CODE: .3},
+                                     control=dict(version=2, weights={}))
+    other["crossPlan"] = dict(plan, day="2026-12-16")
+    assert "control" not in dated_plan(books)
+    other["crossPlan"] = plan
+    other["signalEvidence"] = dict(day=DAY, contracts=dict(events=[CODE]))
+    assert "control" not in dated_plan(books)
+    main["crossPlan"] = dict(plan, asOf=DAYS[-2])
+    assert dated_plan(books) is None

@@ -680,7 +680,26 @@ def selection_day(jobs, job, family, day):
     if session is None:
         raise ValueError("所选研究没有该日的冻结选股名单")
     names = selection.get("names", {})
-    return dict(day=day, session=session, names={code: names[code] for code in session["candidates"] if code in names})
+    codes = set(session["candidates"])
+    for side in ("weights", "control"):
+        codes.update(code for code, weight in (session.get(side) or {}).items() if weight and weight > 0)
+    return dict(day=day, session=session, names={code: names[code] for code in codes if code in names})
+
+
+def dated_plan(books):
+    """Never compare a freshly frozen decision to the other account's previous order."""
+    version, book = books.get(False, (None, {}))
+    current = book.get("signalEvidence")
+    plan = book.get("crossPlan")
+    if not current or not plan or current["day"] != plan.get("asOf"):
+        return None
+    latest = dict(current, version=version, targetDay=plan["day"], weights=book.get("crossTargets"))
+    peer, other = books.get(True, (None, {}))
+    opposite = other.get("crossPlan") or {}
+    if (current == other.get("signalEvidence") and opposite.get("asOf") == plan["asOf"]
+            and opposite.get("day") == plan["day"] and other.get("crossTargets") is not None):
+        latest["control"] = dict(version=peer, weights=other["crossTargets"])
+    return latest
 
 
 def reports(jobs, selected_job=None):
@@ -754,7 +773,7 @@ def reports(jobs, selected_job=None):
                             aligned = study.get(kind, {}).get("alignedSignal", {}).get(phase)
                             if aligned:
                                 aligned.pop("curve", None)
-                versions = []
+                versions, books = [], {}
                 for version in study["versions"]:
                     account = db.execute("SELECT started,lifecycle,status,book FROM paper_account WHERE id=?",
                                          (version["id"],)).fetchone()
@@ -763,11 +782,12 @@ def reports(jobs, selected_job=None):
                         plan = book.get("crossPlan")
                         versions.append(dict(version, started=account["started"], lifecycle=account["lifecycle"],
                                              status=account["status"], plan=plan, exposure=book.get("crossRealized")))
-                        current = book.get("signalEvidence")
-                        if (not version.get("control") and study.get("validation") and current and plan
-                                and current["day"] == plan.get("asOf")):
-                            study["validation"]["latest"] = dict(current, version=version["id"], targetDay=plan["day"])
+                        if study.get("validation"):
+                            books[bool(version.get("control"))] = (version["id"], book)
                 if study.get("validation"):
+                    latest = dated_plan(books)
+                    if latest:
+                        study["validation"]["latest"] = latest
                     study["hasTrial"] = True
                     study["validation"]["forward"] = cross_trial_report.prospective_validation(
                         db, versions, jobs.lab.index_store)
