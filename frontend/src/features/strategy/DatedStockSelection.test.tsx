@@ -79,3 +79,12 @@ it('展开后按日期请求冻结名单，忽略迟到的响应并支持重试'
   await act(async () => resolveFirst({ day: '2026-12-10', names: {}, session: { candidates: [], ready: [] } }));
   expect(screen.getByText('样本乙')).toBeInTheDocument();
 });
+
+it('区分选股与撮合频率，给出决策日之前的三日资金流覆盖', () => {
+  render(<DatedStockSelection fiveMinuteExecution selection={{ mode: 'MARKET_DAILY',
+    rule: { filters: [], count: 2, descending: true, rankBy: 'avg_amount_20' },
+    sessions: { '2026-12-14': { universe: 500, candidates: ['A', 'B'], ready: ['A', 'B'],
+      flowCoverage: { complete: 2, screened: 2, dates: ['2026-12-09', '2026-12-10', '2026-12-11'] } } } }} />);
+  expect(screen.getByText(/次日开盘五分钟撮合/)).toBeVisible();
+  expect(screen.getByText(/连续三日齐全 2\/2 只/)).toHaveTextContent('2026-12-09、2026-12-10、2026-12-11');
+});

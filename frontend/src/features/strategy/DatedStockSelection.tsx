@@ -9,6 +9,7 @@ type Session = {
   ready: string[];
   supplemented?: number;
   minuteGaps?: Record<string, number>;
+  flowCoverage?: { complete: number; screened: number; dates: string[] };
   allocations?: ({ method?: string; horizon?: number; intervals?: number; reason?: string; sizing?: Sizing } | null)[];
   weights?: Record<string, number> | null;
   control?: Record<string, number> | null;
@@ -62,8 +63,8 @@ function weight(targets: Session['weights'], code: string) {
   return targets == null ? '沿用' : ((targets[code] ?? 0) * 100).toFixed(1) + '%';
 }
 
-export function DatedStockSelection({ selection, job, family }: {
-  selection: Selection; job?: number; family?: string;
+export function DatedStockSelection({ selection, job, family, fiveMinuteExecution }: {
+  selection: Selection; job?: number; family?: string; fiveMinuteExecution?: boolean;
 }) {
   const days = selection.days ?? Object.keys(selection.sessions ?? {}).sort().reverse();
   const [chosen, choose] = useState('');
@@ -105,13 +106,14 @@ export function DatedStockSelection({ selection, job, family }: {
         {days.map(d => <option key={d}>{d}</option>)}
       </select></header>
     {session ? <SelectionRows session={session} names={names ?? {}} rule={selection.rule}
-      minute={selection.mode === 'MARKET_MINUTE'} all={all} toggle={() => expand(!all)} />
+      fiveMinuteExecution={fiveMinuteExecution} minute={selection.mode === 'MARKET_MINUTE'} all={all} toggle={() => expand(!all)} />
       : failed ? <p role="alert">未能加载当日名单。<button onClick={() => retry(n => n + 1)}>重试</button></p>
         : <p role="status">正在读取 {day} 的选股名单…</p>}
   </section>;
 }
 
-function SelectionRows({ session, names, rule, minute, all, toggle }: {
+function SelectionRows({ session, names, rule, minute, all, toggle, fiveMinuteExecution }: {
+  fiveMinuteExecution?: boolean;
   session: Session; names: Record<string, string>; rule: Selection['rule']; minute: boolean; all: boolean; toggle: () => void;
 }) {
   const confirmed = new Set(session.ready);
@@ -123,10 +125,12 @@ function SelectionRows({ session, names, rule, minute, all, toggle }: {
     ((session.weights?.[code] ?? 0) > 0 || (session.control?.[code] ?? 0) > 0));
   return <>
     <p>有效截面 {session.universe.toLocaleString()} 只 · 按{ranking(rule)}{rule.descending ? '降序' : '升序'}取前 {rule.count} 只 · 初筛入围 {session.candidates.length} 只
-      {minute ? ' · 完整五分钟行情 ' + session.ready.length + ' 只' : ' · 日线直接回测'}
+      {minute ? ' · 完整五分钟行情 ' + session.ready.length + ' 只' : fiveMinuteExecution ? ' · 日线选股，次日开盘五分钟撮合' : ' · 日线直接回测'}
       {minute && !!session.supplemented && ` · 其中补齐 ${session.supplemented} 只`}
       {minute && Object.entries(session.minuteGaps ?? {}).map(([reason, count]) =>
         <span key={reason}> · {gaps[reason] ?? '补数失败'} {count} 只</span>)}</p>
+    {session.flowCoverage && <p>事后补取的资金流 · {session.flowCoverage.dates.join('、')}
+      {' · '}连续三日齐全 {session.flowCoverage.complete}/{session.flowCoverage.screened} 只</p>}
     {session.allocations?.map((allocation, index) => allocation && <div key={index}><p>
       {index ? '对照' : '策略'}配置 · {allocation.method ? methods[allocation.method] ?? allocation.method : '未分配'}
       {allocation.intervals && ` · 每 ${allocation.horizon} 个交易日估计一次收益，共 ${allocation.intervals} 个不重叠区间`}

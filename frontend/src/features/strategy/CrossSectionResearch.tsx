@@ -420,7 +420,8 @@ function StudyReport({ batch, study, onAccount }: {
       {' · '}{paperTierNote(study.paperTier, study.tierReasons)}主策略与对照分别记账。</p> :
       !!study.tierReasons?.length && <p>仅历史回测 · {study.tierReasons.join('、')}</p>}
     {study.selection &&
-      <DatedStockSelection selection={study.selection} job={batch.id} family={study.family} />}
+      <DatedStockSelection selection={study.selection} job={batch.id} family={study.family}
+        fiveMinuteExecution={!!study.validation} />}
     {study.error && <p>{study.error}</p>}
     {study.notice && <p>{study.notice}</p>}
     {study.review && <p>留出评议 · {study.review}</p>}

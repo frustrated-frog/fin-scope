@@ -90,3 +90,16 @@ it('按冻结研究切换留出分段与真实模拟窗口，开发段不混入�
   expect(screen.queryByText('2026-11-30 至 2026-12-11')).toBeNull();
   await screen.findByText('样本甲 600001');
 });
+
+it('主策略滚动收益读取同一窗口的对照，避免重复显示自身', async () => {
+  const sample = { start: '2026-12-01', end: '2026-12-14', net: .01, original: .01, benchmark: 0 };
+  request.mockResolvedValue({...data, rows: [
+    {...row, label: '主策略', windows: [sample]},
+    {...row, rule: 'CONTROL', label: '同条件对照', windows: [{...sample, net: -.02}]},
+  ]});
+  render(<TradeReview job={47} phase="holdout" onPhase={vi.fn()} />);
+  fireEvent.click(await screen.findByText('滚动收益'));
+  const table = screen.getByLabelText('滚动十日比较');
+  expect(table).toHaveTextContent('同条件对照');
+  expect(table).toHaveTextContent('+1.00%-2.00%');
+});

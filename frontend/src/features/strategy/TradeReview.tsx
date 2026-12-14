@@ -132,7 +132,9 @@ function Windows({ row, data }: { row: Row; data: Report }) {
     return null;
   }
   const lines = [{ name: row.label, color: 'var(--st-cyan)', values: row.series.map(v => v - 1) }];
-  const base = data.rows[0];
+  const counterpart = row.rule === 'BASE' && data.rows.find(r => r.rule === 'CONTROL');
+  const base = counterpart || data.rows[0];
+  const comparisons = counterpart ? new Map(counterpart.windows?.map(w => [w.start, w.net])) : undefined;
   if (row !== base && base.series) {
     lines.push({name: base.label, color: 'var(--st-accent)', values: base.series.map(v => v - 1)});
   }
@@ -144,7 +146,7 @@ function Windows({ row, data }: { row: Row; data: Report }) {
       <div className="tr-scroll"><table aria-label="滚动十日比较">
         <thead><tr><th>区间</th><th>所选</th><th>{base.label}</th><th>沪深 300</th></tr></thead>
         <tbody>{row.windows?.map(w => <tr key={w.start}><th>{w.start} 至 {w.end}</th><td>{value(w.net)}</td>
-          <td>{value(w.original)}</td><td>{value(w.benchmark)}</td></tr>)}</tbody>
+          <td>{value(comparisons ? comparisons.get(w.start) : w.original)}</td><td>{value(w.benchmark)}</td></tr>)}</tbody>
       </table></div>
       {!row.windows?.length && <p>不足十日或原策略缺少完整数据。</p>}</div>
   </div>;
