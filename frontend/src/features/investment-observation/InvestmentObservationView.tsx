@@ -11,6 +11,7 @@ import { LegacyObservations } from './LegacyObservations';
 import './investmentReaction.css';
 import './reactionWorkspace.css';
 import './ObservationDesk.css';
+import { OpportunityDesk } from './OpportunityDesk';
 
 const views: Array<{ value: WorkspaceView; label: string }> = [
   { value: 'TRACKING', label: '跟踪中' },
@@ -30,7 +31,7 @@ export function InvestmentObservationView({
   onOpenNews?: (query: string) => void;
   onResearch?: (question: string) => void;
 }) {
-  const [desk, setDesk] = useState<DeskView>('DAY');
+  const [desk, setDesk] = useState<DeskView | 'OPPORTUNITIES'>('DAY');
   const {
     reload,
     boardRevision,
@@ -87,7 +88,7 @@ export function InvestmentObservationView({
     updateSample,
     loadManual,
   } = useReactionWorkspace(addToast, desk === 'STOCK');
-  function navigate(next: DeskView) {
+  function navigate(next: DeskView | 'OPPORTUNITIES') {
     setDesk(next);
     setExtra(undefined);
     if (next === 'STOCK') {
@@ -141,11 +142,14 @@ export function InvestmentObservationView({
       <nav aria-label="投资观察工作台" className="io-nav">
         {Object.entries(boardViews).map(([key, label]) => <button type="button" key={key}
           aria-pressed={desk === key} onClick={() => navigate(key as DeskView)}>{label}</button>)}
+        <button type="button" aria-pressed={desk === 'OPPORTUNITIES'} onClick={() => navigate('OPPORTUNITIES')}>机会发现</button>
         {desk === 'FAILED' && <button aria-pressed>行情异常</button>}
         <small>日频 · 前复权 · 北京时间</small>
       </nav>
       {pending && <button className="reaction-browser-update" onClick={refreshList}>有新事件或反应变化 · 点击更新列表</button>}
-      {desk !== 'STOCK' ? <ReactionBoard key={desk} view={desk} navigate={navigate} revision={reload}
+      {desk === 'OPPORTUNITIES' ? <OpportunityDesk revision={reload} onRevision={boardRevision}
+        onOpen={id => void openPath(`/api/investment-reactions/${id}`)} onResearch={onResearch} />
+        : desk !== 'STOCK' ? <ReactionBoard key={desk} view={desk} navigate={navigate} revision={reload}
         onRevision={boardRevision} onOpen={id => void openPath(`/api/investment-reactions/${id}`)} /> : <>
       {stock && !extra && (
         <div className="reaction-stock-heading">
