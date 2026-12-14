@@ -29,14 +29,24 @@ class TrialDailyTape(DailyTape):
         path = self.root / "strategy-trials" / "actions" / f"{code}-{start}-{end}.json"
         record = get(path)
         symbol = code + (".SH" if code.startswith("6") else ".SZ")
-        if not record and self.fill:
-            try:
-                record = BaostockActionProvider().fetch(symbol, date.fromisoformat(start), date.fromisoformat(end))
-            except ProviderError as exc:
-                self.action_errors[code] = exc.error_type
-                return current
-            path.parent.mkdir(parents=True, exist_ok=True)
-            save(path, record)
+        if self.fill:
+            for _ in range(2):
+                if record and not set(record["exDates"]) - {d["ex_date"] for d in record.get("dividends", [])}:
+                    break
+                try:
+                    fresh = BaostockActionProvider().fetch(symbol, date.fromisoformat(start), date.fromisoformat(end))
+                except ProviderError as exc:
+                    if not record:
+                        self.action_errors[code] = exc.error_type
+                    continue
+                if record and (record["exDates"] != fresh["exDates"] or
+                               any(d not in fresh.get("dividends", []) for d in record.get("dividends", []))):
+                    self.action_errors[code] = "CONFLICTING_ACTIONS"
+                    return current
+                record = fresh
+                self.action_errors.pop(code, None)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                save(path, record)
         if not record:
             return current
         if (record["instrumentCode"] != symbol or record["status"] != "COVERED"

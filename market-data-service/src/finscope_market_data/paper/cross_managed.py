@@ -35,7 +35,7 @@ def schedule(panel, days, selection, cadence, *, fill=False, market=None, qualit
 
 
 def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *, daily, fill, baseline=None,
-              daily_cycle=None, prices=None):
+              daily_cycle=None, prices=None, five_minute=False):
     sample = dict(curve=[[d] for d in days], decisions={})
     warmed = set()
     same_as_control = baseline is not None
@@ -84,12 +84,20 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
         return pair
 
     matcher = cross_daily_execution.match_targets if daily else cross_live.match_targets
+    if five_minute:
+        matcher = tape.match
     attribution = cross_contributions.Recorder()
     executed = cross_execution.replay(panel, sample, tape, capital, target_match=matcher, on_close=on_close,
                                      attribution=attribution)
     executed["contributions"] = cross_contributions.compare(attribution.points, capital, executed["indexCurve"])
     if daily:
-        executed["tradeReview"] = cross_contributions.trade_review(attribution.points[0], capital)
+        executed["tradeReview"] = cross_contributions.trade_review(
+            attribution.points[0], capital, panel=panel, detail=five_minute)
+    if five_minute:
+        executed["controlReview"] = cross_contributions.trade_review(
+            attribution.points[1], capital, panel=panel, detail=True)
+        executed["unresolved"] = sorted({claim for arm in attribution.points for p in arm
+                                          for claim in p.get("unresolvedActions", [])})
     if baseline is not None:
         executed["matchesOriginalControl"] = same_as_control
     # The fractional chart is a projection of frozen decisions. It never drives the next signal.

@@ -1,4 +1,4 @@
-"""Dated daily-flow backfills for historical research only. Never feed the live account."""
+"""Keep retrospective daily-flow reconstructions separate from prospective, dated captures."""
 import asyncio
 from datetime import date, datetime
 from math import isfinite
@@ -27,10 +27,11 @@ def observation_values(data, symbol, end):
     return {d: v for d, v in values.items() if d not in conflicts}
 
 
-async def backfill(root, sessions, end):
+async def backfill(root, sessions, end, *, prospective=False):
     end = date.fromisoformat(end).isoformat()
     codes = sorted({code for session in sessions.values() for code in session["ready"]})
-    directory = root / "strategy-trials" / "daily-flow" / end
+    folder = "prospective-flow" if prospective else "daily-flow"
+    directory = root / "strategy-trials" / folder / end
     directory.mkdir(parents=True, exist_ok=True)
     provider = SinaCapitalFlowProvider(http=ProviderHttpClient(timeout_seconds=7, minimum_interval_seconds=.25))
     limits = asyncio.Semaphore(3)
@@ -46,7 +47,7 @@ async def backfill(root, sessions, end):
                 return
             symbol = StockSymbol(market=key[:2], code=code)
             try:
-                data = await provider.fetch(DataCapability.CAPITAL_FLOW, symbol, limit=250)
+                data = await provider.fetch(DataCapability.CAPITAL_FLOW, symbol, limit=10 if prospective else 250)
             except (OSError, ProviderError, TimeoutError):
                 failures += 1
                 return
@@ -83,3 +84,46 @@ def lagged(root, sessions, end, days):
                 if value is not None and isfinite(value):
                     observations[day, code] = (prev, value)
     return observations
+
+
+def attach_prior(root, frames, sessions, end, *, live_cutoff=None):
+    """Join a complete prior three-session window to each screened row, never today's flow."""
+    from ..forecast.trading_calendar import consecutive_observed_sessions
+
+    folder = "prospective-flow" if live_cutoff is not None else "daily-flow"
+    directory = root / "strategy-trials" / folder / date.fromisoformat(end).isoformat()
+    observations = {}
+    codes = {c for rows in frames.values() for c in rows}
+    for code in sorted(codes):
+        if not stock_key(code):
+            continue
+        item = get(directory / f"{code}.json")
+        if (not item or item["through"] != end or item["code"] != code
+                or item["source"] != SinaCapitalFlowProvider.provider_code):
+            continue
+        if live_cutoff is not None:
+            retrieved = datetime.fromisoformat(item["retrievedAt"])
+            if (not retrieved.tzinfo or retrieved > live_cutoff
+                    or retrieved.astimezone(SHANGHAI).date().isoformat() < end):
+                continue
+        observations[code] = item["values"]
+    index = {day: i for i, day in enumerate(sessions)}
+    coverage = {}
+    for day, rows in frames.items():
+        i = index.get(day, -1)
+        window = sessions[i - 3:i + 1] if i >= 3 else []
+        valid = len(window) == 4 and all(consecutive_observed_sessions(
+            date.fromisoformat(a), date.fromisoformat(b)) for a, b in zip(window, window[1:]))
+        count = 0
+        for code, row in rows.items():
+            values = [observations.get(code, {}).get(d) for d in window[:-1]]
+            complete = valid and all(type(v) in (float, int) and isfinite(v) for v in values)
+            rows[code] = dict(row, prior_flows=values if complete else None)
+            count += int(complete)
+        coverage[day] = dict(complete=count, screened=len(rows), dates=window[:-1] if valid else [])
+    return coverage
+
+
+def usable(coverage):
+    """A missing feed must not become a sell-all signal on either side of the comparison."""
+    return coverage["screened"] > 0 and coverage["complete"] >= .9 * coverage["screened"]
