@@ -155,6 +155,9 @@ def paired_sample(study, phase):
     days = [row[0] for row in sample["curve"]]
     revision = study["validation"].get("revision")
     labels = ("新版本", f"原主策略 #{revision['job']}") if revision else ("主策略", "同条件对照")
+    opening = study["validation"].get("openingStudy")
+    if opening:
+        labels = ("保留整手", f"原主策略 #{opening['job']}")
     arms = []
     for i, (name, role, description, review, orders) in enumerate((
             (labels[0], "strategy", study["adaptation"], "tradeReview", "orders"),
@@ -205,7 +208,12 @@ def report(lab, job, phase, source):
             if source != "minute":
                 raise ValueError("该策略按开盘五分钟撮合，未运行日线近似")
             payload = historical(paired_sample(study, phase), source)
-            if study["validation"].get("revision"):
+            if study["validation"].get("openingStudy"):
+                sample = study["execution"][phase]
+                payload["lotDecisions"] = sample.get("lotDecisions", [[], []])[0]
+                payload["stockEffects"] = [{"code": s["code"], "net": s["net"]}
+                                           for s in sample["contributions"]["stocks"] if s["net"]]
+            if study["validation"].get("revision") or study["validation"].get("openingStudy"):
                 from .cross_revision_evidence import partial_sales
                 payload["differences"] = order_differences(study["execution"][phase])
                 payload["partialSales"] = partial_sales(study["execution"][phase],
@@ -213,7 +221,8 @@ def report(lab, job, phase, source):
         else:
             payload = historical(data["phases"][phase], source)
     codes = {t["code"] for r in payload["rows"] for t in r.get("review", {}).get("trades", [])}
-    codes.update(row["code"] for row in payload.get("differences", []))
+    for field in ("differences", "lotDecisions", "stockEffects"):
+        codes.update(row["code"] for row in payload.get(field, []))
     codes.update(s["alternative"] for r in payload["rows"] for s in r.get("review", {}).get("switches", []))
     names = {c: study["selection"]["names"][c] for c in codes if c in study["selection"]["names"]}
     return dict(job=job, capital=capital, created=created, names=names, **payload)

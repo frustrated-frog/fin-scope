@@ -845,7 +845,7 @@ def trim_execution(sample):
     for side in ("tradeReview", "controlReview"):
         for field in ("trades", "switches"):
             sample.get(side, {}).pop(field, None)
-    for key in ("curve", "orders", "controlOrders", "indexCurve"):
+    for key in ("curve", "orders", "controlOrders", "indexCurve", "lotDecisions"):
         sample.pop(key, None)
 
 

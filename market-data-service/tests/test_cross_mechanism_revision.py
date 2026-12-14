@@ -16,7 +16,7 @@ def archive(lab, key="contracts"):
     terms = dict(amount=10000, reason="保留原研究本金")
     request = cross_candidate_study.research_request(program, key, "2026-12-11", terms)
     report = dict(trades=[], closed=0, openNet=0., unallocated=0., recent=[], worst=[])
-    metrics = dict(fills=4, fees=21., net=.01, maximumDrawdown=.05, staleMarks=0, missingRaw=0, unresolvedActionDays=0)
+    metrics = dict(fills=4, fees=21., net=.01, meanExposure=.2, maximumDrawdown=.05, staleMarks=0, missingRaw=0, unresolvedActionDays=0)
     sample = dict(start="2026-09-28", end="2026-11-13", days=30, strategy=metrics, control=metrics,
                   tradeReview=report, controlReview=report, orders=[], controlOrders=[], unresolved=[], actionErrors={},
                   openingGaps={}, curve=[["2026-09-28", 1., 1.]], indexCurve={"2026-09-28": 1.}, benchmark=.005)
@@ -178,3 +178,56 @@ def test_later_iterations_get_prior_development_failures_but_not_holdout_or_futu
         _, attempts = cross_revision.previous(db, parent, NOW)
     assert attempts == [dict(job=parent + 1, name=study["name"], adaptation=study["adaptation"],
                              differences={"changed": 0}, sameOrders=True)]
+
+
+def test_opening_study_reconciles_actual_fees_with_net_and_counts_only_fills():
+    from finscope_market_data.paper.cross_opening_study import effects
+
+    fill = dict(action="成交", quantity=100, price=12.3456)
+    sample = dict(strategy=dict(net=.002, fees=5.5, meanExposure=.42, maximumDrawdown=.04, fills=1),
+                  control=dict(net=.004, fees=11., meanExposure=.40, maximumDrawdown=.03, fills=2),
+                  orders=[fill, dict(action="未成交")], controlOrders=[fill, fill],
+                  contributions=dict(net=-20., feeEffect=5.5, residual=0.),
+                  lotDecisions=[[dict(retained=True), dict(retained=False)], []], tradeReview={}, controlReview={})
+    result = effects(sample, 10000)
+    assert result["saved"] == 5.5 and result["net"] == -20 and result["other"] == -25.5
+    assert result["retained"] == 1 and result["reviewed"] == 2
+    assert result["turnover"] == -1234.56 and result["fills"] == -1
+    assert result["drawdown"] == pytest.approx(.01) and result["exposure"] == pytest.approx(.02)
+    sample["contributions"]["feeEffect"] = 0.
+    with pytest.raises(ValueError, match="核平"):
+        effects(sample, 10000)
+
+
+def test_opening_study_registers_once_without_enrolling_and_reports_only_selected_phase(tmp_path):
+    from finscope_market_data.paper import cross_lot_retention, cross_opening_study, cross_trial_report
+
+    lab = PaperLab(tmp_path / "lab.db", None)
+    parent, _ = archive(lab)
+    with lab.db() as db:
+        request, study, lock = cross_revision.parent_record(db, parent)
+    spec = dict(job=parent, rule=cross_lot_retention.RULE, digest=lock["digest"])
+    request.update(researchOnly=True, openingStudy=spec)
+    study["validation"]["openingStudy"] = spec
+    study.update(adaptation="保留股数", controlDescription="原版开盘分配")
+    study["selection"]["names"] = {"000001": "甲"}
+    for phase in cross_revision.PHASES:
+        sample = study["execution"][phase]
+        sample["contributions"] = dict(stocks=[dict(code="000001", net=-2.)])
+    study["execution"]["development"]["lotDecisions"] = [[dict(code="000001", retained=True)], []]
+    result = dict(studies={study["family"]: study}, asOf="2026-12-11", image="pinned")
+    with pytest.raises(ValueError, match="冻结源码"):
+        cross_opening_study.register(lab, dict(request, capital=9000), result)
+    job = cross_opening_study.register(lab, request, result)
+    assert cross_opening_study.register(lab, request, result) == job
+    dev = cross_trial_report.report(lab, job, "development", "minute")
+    assert dev["lotDecisions"][0]["retained"] and dev["differences"] == []
+    assert dev["stockEffects"] == [{"code": "000001", "net": -2.}] and dev["names"] == {"000001": "甲"}
+    assert [r["label"] for r in dev["rows"]] == ["保留整手", f"原主策略 #{parent}"]
+    assert not cross_trial_report.report(lab, job, "holdout", "minute")["lotDecisions"]
+    with lab.db() as db:
+        assert cross_revision.parent_record(db, job) is None
+        assert db.execute("SELECT count(*) FROM paper_account").fetchone()[0] == 0
+        db.execute("UPDATE paper_job SET request=json_set(request,'$.origin','变化') WHERE id=?", (parent,))
+    with pytest.raises(ValueError, match="发生变化"):
+        cross_opening_study.register(lab, request, result)
