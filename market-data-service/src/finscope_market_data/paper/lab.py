@@ -935,6 +935,9 @@ class PaperLab:
         @router.post("/versions/desk-studies")
         def desk_study(query: desk_replay.StudyQuery):
             try:
+                if query.mode in ("personalResearch", "personalTrial"):
+                    from . import personal_desk, personal_jobs
+                    return personal_desk.handle(personal_jobs.isolated(self), query, stamp())
                 from . import opportunity_terminal as terminal
                 if query.mode=="eventPopulation":
                     return terminal.event_page(self.path.parent,query.page,query.eventKind,query.query,query.economic)

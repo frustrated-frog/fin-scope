@@ -526,7 +526,7 @@ async def closing_rights(paper, rows, stamp):
     return resolved
 
 
-async def run(paper, stop):
+async def run(paper, stop, *, review=None):
     next_review = None
     while not stop.is_set():
         stamp = now()
@@ -537,7 +537,7 @@ async def run(paper, stop):
                 next_review = stamp + timedelta(minutes=5)
                 rows = accounts(paper)
                 refreshed = await closing_rights(paper, rows, stamp)
-                await asyncio.to_thread(evening, paper, rows, stamp, refreshed=refreshed)
+                await asyncio.to_thread(review or evening, paper, rows, stamp, refreshed=refreshed)
         except Exception:
             log.exception("沪深日频组合处理失败")
         try:

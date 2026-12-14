@@ -17,6 +17,7 @@ from .actions import apply_entitlements
 from .engine import INTERVAL, MIN_COMMISSION, money, new_book
 from .order_execution import equity, match_child, scheduled_quantity, shares, volume_profile
 from .investment_budget import target_shares
+from .personal_profile import Profile
 
 
 IndustryCaps = Annotated[
@@ -25,12 +26,20 @@ IndustryCaps = Annotated[
 ]
 
 
+class PersonalCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation: Literal["SAVE", "ADAPT", "INDEPENDENT", "ASTRA", "BLEND", "RETRY"]
+    revision: int = Field(ge=1)
+    settings: Profile | None = None
+
+
 class StudyQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     mode: Literal["capacity", "execution", "master", "market", "allocation", "style", "portfolio", "capitalPreview",
-                  "alphaResearch", "alphaTrial", "alphaSelection", "alphaRegistry", "alphaPair", "opportunityDesk",
+                  "personalResearch", "personalTrial", "alphaResearch", "alphaTrial", "alphaSelection", "alphaRegistry", "alphaPair", "opportunityDesk",
                   "eventPopulation", "accountRanking", "accountControl", "accountMonitor"]
     accountIds: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=200)
+    personal: PersonalCommand | None = None
     researchJob: int | None = Field(default=None, gt=0)
     trialPhase: Literal["development", "holdout"] = "holdout"
     trialSource: Literal["minute", "daily", "forward"] = "minute"

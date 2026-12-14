@@ -257,6 +257,13 @@ def create_app(
         pair_task=asyncio.create_task(maintain_pair(config.data_dir,paper,capture_stop))
         alpha_task = asyncio.create_task(maintain_alpha(config.data_dir, application.state.router, capture_stop, paper))
         dataset_task = asyncio.create_task(paper.datasets.run(capture_stop))
+        from .paper import personal_jobs, personal_portfolio
+        personal = personal_jobs.isolated(paper)
+        personal_tasks = [
+            asyncio.create_task(personal.jobs.run(capture_stop)),
+            asyncio.create_task(personal_jobs.automatic(personal, capture_stop)),
+            asyncio.create_task(maintain_cross_section(personal, capture_stop, review=personal_portfolio.evening)),
+        ]
         coding_task = asyncio.create_task(paper.jobs.run(capture_stop))
         paper_task = asyncio.create_task(paper.run(capture_stop))
         cross_task = asyncio.create_task(maintain_cross_section(paper, capture_stop))
@@ -285,6 +292,7 @@ def create_app(
             await alpha_task
             await dataset_task
             await coding_task
+            await asyncio.gather(*personal_tasks)
             await paper_task
             await cross_task
             await capture_task
