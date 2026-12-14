@@ -44,6 +44,32 @@ class OpportunityRepositoryTest {
         jdbc.execute("CREATE TABLE market_capital_flow_snapshot(id,instrument_id,data_date,observed_at,retrieved_at,main_net_inflow,granularity,quality_status)");
     }
 
+    @Test
+    void limitsHistoryToKnownSubjectsAndFlagsOnlyAlreadyRegisteredCompanions() {
+        event("signal", "600001.SH", "CONTRACT_SIGNED", "2026-12-14T08:00");
+        event("follow", "600001.SH", "DIRECT_COMPANY_ACTION", "2026-12-14T10:00");
+        event("target", "600002.SH", "CONTRACT_SIGNED", "2026-12-14T15:50");
+        event("future", "600003.SH", "CONTRACT_SIGNED", "2026-12-14T17:00");
+        jdbc.execute("""
+                UPDATE investment_reaction_sample SET calculation_json='{"firstSession":"2026-12-14",
+                "benchmarkCode":"000300.SH","adjustment":"QFQ","windows":[
+                {"sessions":1,"status":"READY","endDate":"2026-12-14","stockReturnPct":8,"benchmarkReturnPct":2},
+                {"sessions":3,"status":"READY","endDate":"2026-12-16","stockReturnPct":7,"benchmarkReturnPct":3}]}'
+                """);
+        var kind = com.finscope.common.enums.investmentobservation.ReactionEventSubtype.CONTRACT_SIGNED;
+        var calc = new com.finscope.domain.investmentobservation.OpportunityStudyCalculator(3, kind, now, 3, 20, false, true);
+        var rows = repository.earlier(calc, "target", null);
+        assertEquals(1, rows.size());
+        assertFalse(rows.getFirst().mixed());
+        assertFalse(rows.getFirst().failed());
+        assertEquals(7d, rows.getFirst().exitStock());
+        assertEquals(1, calc.calculate(rows).pending());
+        var afternoon = new com.finscope.domain.investmentobservation.OpportunityStudyCalculator(3, kind, now, 3, 20, true, true);
+        assertTrue(repository.earlier(afternoon, "target", null).getFirst().mixed());
+        jdbc.update("UPDATE investment_reaction_sample SET case_key='same' WHERE source_identity='signal'");
+        assertTrue(repository.earlier(calc, "target", "same").isEmpty());
+    }
+
     private void event(String key, String code, String subtype, String time) {
         jdbc.update("""
                 INSERT INTO investment_reaction_sample(source_identity,instrument_code,state,case_subtype,

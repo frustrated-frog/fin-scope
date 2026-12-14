@@ -19,6 +19,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class OpportunityControllerTest {
     private final OpportunityRepository repository = mock(OpportunityRepository.class);
+    private final com.finscope.service.investmentobservation.ReactionRegistrationService registration =
+            mock(com.finscope.service.investmentobservation.ReactionRegistrationService.class);
     private MockMvc mvc;
     private static final String PATH = "/api/investment-reactions/opportunities";
 
@@ -26,9 +28,29 @@ class OpportunityControllerTest {
     void setup() {
         var service = new OpportunityService();
         ReflectionTestUtils.setField(service, "repository", repository);
+        ReflectionTestUtils.setField(service, "registration", registration);
         var controller = new OpportunityController();
         ReflectionTestUtils.setField(controller, "service", service);
         mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ApiExceptionHandler()).build();
+    }
+
+    @Test
+    void validatesStudyRequestAndReturnsSampleCountsWithoutInventingReturns() throws Exception {
+        var sample = new com.finscope.domain.investmentobservation.ReactionSample();
+        sample.setPublishedAt(java.time.LocalDateTime.parse("2025-04-10T15:12"));
+        sample.setEventSubtype(com.finscope.common.enums.investmentobservation.ReactionEventSubtype.CONTRACT_SIGNED);
+        sample.setState(com.finscope.common.enums.investmentobservation.ReactionSampleState.OBSERVING);
+        sample.setSourceIdentity("abc");
+        when(registration.require(42)).thenReturn(sample);
+        mvc.perform(get(PATH + "/42/study?exit=2")).andExpect(status().isBadRequest());
+        mvc.perform(get(PATH + "/42/study?costBp=301")).andExpect(status().isBadRequest());
+        verifyNoInteractions(repository);
+        mvc.perform(get(PATH + "/42/study?afternoon=true&isolated=true")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.exit").value(5)).andExpect(jsonPath("$.data.costBp").value(20))
+                .andExpect(jsonPath("$.data.afternoon").value(true)).andExpect(jsonPath("$.data.isolated").value(true))
+                .andExpect(jsonPath("$.data.dates").value(0)).andExpect(jsonPath("$.data.meanNetPp").doesNotExist());
+        sample.setExcluded(true);
+        mvc.perform(get(PATH + "/42/study")).andExpect(status().isBadRequest());
     }
 
     @Test

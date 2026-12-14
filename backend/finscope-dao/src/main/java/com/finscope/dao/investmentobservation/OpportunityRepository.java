@@ -3,6 +3,11 @@ package com.finscope.dao.investmentobservation;
 import com.finscope.common.enums.investmentobservation.ReactionEventSubtype;
 import com.finscope.common.util.TimeUtil;
 import com.finscope.domain.investmentobservation.OpportunityBoard;
+import com.finscope.domain.investmentobservation.OpportunityObservation;
+import com.finscope.domain.investmentobservation.OpportunityStudyCalculator;
+import com.finscope.common.exception.BusinessException;
+import com.finscope.common.exception.ErrorCode;
+import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -132,8 +137,76 @@ public class OpportunityRepository {
                 sector, scan, accounts, flow);
     }
 
+    // 对照只使用目标公开前本地已登记的同类事项。共现标记同样必须在入场截止时已知。
+    private static final int STUDY_LIMIT = 5000;
+    private static final String HISTORY = """
+            WITH history AS (
+                SELECT r.*,coalesce(r.case_key,r.source_identity) AS event,
+                    json_extract(s.snapshot_json,'$.firstCapturedAt') AS captured,
+                    json_extract(s.snapshot_json,'$.historicalBackfill') AS backfill,
+                    json_extract(s.calculation_json,'$.windows[0]') AS entry,
+                    json_extract(s.calculation_json,:path) AS finish,
+                    json_extract(s.calculation_json,'$.benchmarkCode') AS benchmark,
+                    json_extract(s.calculation_json,'$.adjustment') AS adjustment
+                FROM reaction_read r JOIN investment_reaction_sample s ON r.id=s.id
+                WHERE r.case_subtype=:kind AND r.excluded=0 AND r.state<>'DRAFT' AND r.instrument_code<>''
+                    AND r.published_at>=:start AND r.published_at<:asOf AND r.registered_at<:asOf
+                    AND r.source_identity<>:source AND coalesce(r.case_key,r.source_identity)<>:event
+                    AND coalesce(r.relation_note,'') NOT LIKE '保荐%' AND coalesce(r.relation_note,'') NOT LIKE '承销%'
+                ORDER BY r.published_at DESC,r.id DESC LIMIT :limit
+            )
+            SELECT h.id,h.stock_name,h.instrument_code,h.published_at,h.registered_at,h.captured,h.backfill,h.event,
+                h.first_session,json_extract(h.finish,'$.endDate') AS exit_date,
+                h.failed OR h.benchmark IS NOT '000300.SH' OR h.adjustment IS NOT 'QFQ'
+                    OR json_extract(h.entry,'$.status') IS NOT 'READY'
+                    OR json_extract(h.entry,'$.endDate') IS NOT h.first_session
+                    OR json_extract(h.entry,'$.sessions') IS NOT 1
+                    OR json_extract(h.finish,'$.status') IS NOT 'READY'
+                    OR json_extract(h.finish,'$.sessions') IS NOT :exit AS invalid,
+                json_extract(h.entry,'$.stockReturnPct') AS start_stock,
+                json_extract(h.entry,'$.benchmarkReturnPct') AS start_index,
+                json_extract(h.finish,'$.stockReturnPct') AS end_stock,
+                json_extract(h.finish,'$.benchmarkReturnPct') AS end_index,
+                EXISTS(SELECT 1 FROM reaction_read x JOIN investment_reaction_sample b ON b.id=x.id
+                    WHERE x.instrument_code=h.instrument_code AND x.first_session=h.first_session
+                    AND x.excluded=0 AND x.state<>'DRAFT' AND x.id<>h.id
+                    AND coalesce(x.case_key,x.source_identity)<>h.event AND x.source_identity<>h.source_identity
+                    AND x.published_at<h.first_session||:cutoff AND x.registered_at<h.first_session||:cutoff
+                    AND json_extract(b.snapshot_json,'$.firstCapturedAt')<h.first_session||:cutoff
+                    AND x.published_at<:asOf AND x.registered_at<:asOf
+                    AND json_extract(b.snapshot_json,'$.firstCapturedAt')<:asOf) AS mixed
+            FROM history h
+            """;
+
+    public List<OpportunityObservation> earlier(OpportunityStudyCalculator study, String source, String key) {
+        var args = Map.of("start", study.from().toString(), "asOf", study.asOf().toString(),
+                "kind", study.subtype().name(), "exit", study.exit(), "limit", STUDY_LIMIT + 1,
+                "path", study.exit() == 3 ? "$.windows[1]" : "$.windows[2]",
+                "cutoff", "T" + study.cutoff(), "source", source, "event", key == null ? source : key);
+        var rows = new NamedParameterJdbcTemplate(jdbcTemplate).query(HISTORY, args, (rs, i) ->
+                new OpportunityObservation(rs.getLong("id"), rs.getString("event"), rs.getString("stock_name"),
+                        rs.getString("instrument_code"), TimeUtil.localDateTime(rs, "published_at"),
+                        TimeUtil.localDateTime(rs, "captured"), TimeUtil.localDateTime(rs, "registered_at"),
+                        rs.getBoolean("backfill"), rs.getBoolean("mixed"), rs.getBoolean("invalid"),
+                        TimeUtil.localDate(rs, "first_session"), TimeUtil.localDate(rs, "exit_date"),
+                        number(rs, "start_stock"), number(rs, "start_index"), number(rs, "end_stock"), number(rs, "end_index")));
+        if (rows.size() > STUDY_LIMIT) {
+            throw new BusinessException(ErrorCode.REQUEST_PARAMETER_INVALID, "同类记录超过 5000 条，暂停汇总以免截断样本");
+        }
+        return rows;
+    }
+
     private Double number(ResultSet rs, String name) throws SQLException {
-        double value = rs.getDouble(name);
-        return rs.wasNull() || !Double.isFinite(value) ? null : value;
+        String raw = rs.getString(name);
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            double value = Double.parseDouble(raw);
+            return Double.isFinite(value) ? value : null;
+        } catch (NumberFormatException invalid) {
+            // 财报原始字段可能为占位符，不能按 SQLite 的隐式转换展示为 0。
+            return null;
+        }
     }
 }
