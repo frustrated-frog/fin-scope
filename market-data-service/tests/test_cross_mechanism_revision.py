@@ -133,3 +133,19 @@ def test_repeated_forward_study_needs_new_sessions_and_a_new_event():
     current["control"]["recentOrders"].append(dict(at="2026-12-04T09:35:00"))
     assert not cross_revision.new_settlements(dict(current, days=7), previous)
     assert cross_revision.new_settlements(current, previous)
+
+
+def test_order_comparison_preserves_partial_rejected_and_absent_fills_without_pairing_other_symbols():
+    from finscope_market_data.paper.cross_trial_report import order_differences
+
+    sale = dict(code="600001", at="2026-11-13T09:30:00+08:00", side="SELL", quantityRequested=200,
+                quantity=100, price=10., fee=5., action="成交", fillStatus="PARTIAL")
+    buy = dict(sale, side="BUY", quantity=200, fillStatus="FILLED")
+    rejected = dict(sale, code="600002", action="未成交", fillStatus="UNFILLED", reason="停牌")
+    same = dict(sale, code="600003")
+    diff = order_differences(dict(orders=[same, buy, rejected], controlOrders=[sale, same]))
+    assert [(x["code"], x["side"]) for x in diff] == [("600001", "BUY"), ("600001", "SELL"), ("600002", "SELL")]
+    assert not diff[0]["control"] and not diff[1]["strategy"]
+    assert diff[1]["control"][0]["quantity"] == 100 and diff[1]["control"][0]["quantityRequested"] == 200
+    assert diff[2]["strategy"][0]["reason"] == "停牌" and "price" not in diff[2]["strategy"][0]
+    assert order_differences(dict(orders=[sale, buy], controlOrders=[buy, sale])) == []

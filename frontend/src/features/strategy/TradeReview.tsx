@@ -29,9 +29,15 @@ type Row = {
   changes?: string[]; series?: number[]; benchmark?: number; review?: Review;
   windows?: {start: string; end: string; net: number; original: number; benchmark: number}[];
 };
+type OrderResult = {
+  action: string; quantityRequested: number | null; quantity?: number; price?: number; fee?: number;
+  fillStatus: string; reason: string | null;
+};
+type OrderDifference = { day: string; code: string; side: string; strategy: OrderResult[]; control: OrderResult[] };
 type Report = {
   job: number; capital: number; days?: string[]; benchmark?: number[]; rows: Row[];
   names: Record<string, string>; originalUnresolved?: number;
+  differences?: OrderDifference[];
 };
 type Names = Report['names'];
 const signed = (v: number) => (v > 0 ? '+' : '') + v.toFixed(2);
@@ -153,6 +159,39 @@ function Windows({ row, data }: { row: Row; data: Report }) {
   </div>;
 }
 
+function OrderCell({ orders }: { orders: OrderResult[] }) {
+  return <td>{orders.length ? orders.map((event, index) => <div key={index}>
+    {event.action === '成交' ?
+      <>{event.quantity} / {event.quantityRequested ?? '未知'} 股 · {event.price?.toFixed(4)} 元 · 税费 {event.fee?.toFixed(2)} 元
+        {event.fillStatus === 'PARTIAL' && ' · 部分成交'}</> :
+      <>未成交 · {event.reason ?? '原因未记录'}</>}
+  </div>) : '无委托'}</td>;
+}
+
+function OrderComparison({ data }: { data: Report }) {
+  const [code, setCode] = useState('');
+  const differences = data.differences ?? [];
+  const codes = [...new Set(differences.map(d => d.code))].sort();
+  const filtered = differences.filter(d => !code || d.code === code);
+  return <>
+    <div className="tr-line"><strong>同日委托差异</strong>
+      <select aria-label="按差异证券筛选" value={code} onChange={e => setCode(e.target.value)}>
+        <option value="">所有证券 · {codes.length} 只</option>
+        {codes.map(c => <option key={c} value={c}>{stock(data.names, c)}</option>)}
+      </select>
+      <span>成交股数 / 委托股数 · 成交价 · 税费</span>
+      <small>按交易日、证券及方向对齐，仅列有差异的委托。相同目标可能因现金或持仓不同产生不同成交。</small>
+    </div>
+    {filtered.length ? <div className="tr-scroll"><table aria-label="新旧版本委托对照">
+      <thead><tr><th>开盘日</th><th>证券</th><th>方向</th><th>{data.rows[0].label}</th><th>{data.rows[1].label}</th></tr></thead>
+      <tbody>{filtered.map(r => <tr key={r.day + r.code + r.side}>
+        <th>{r.day}</th><td>{stock(data.names, r.code)}</td><td>{r.side === 'BUY' ? '买入' : '卖出'}</td>
+        <OrderCell orders={r.strategy} /><OrderCell orders={r.control} />
+      </tr>)}</tbody>
+    </table></div> : <p>该阶段两组委托和成交一致。</p>}
+  </>;
+}
+
 function ReviewBody({ data, source, rule, select, paired }: {
   paired: boolean;
   data: Report; source: Source; rule: string; select: (rule: string) => void;
@@ -165,6 +204,10 @@ function ReviewBody({ data, source, rule, select, paired }: {
   }
   const review = active.review;
   const base = data.rows[0];
+  const tabs = ['逐笔复盘', '换仓与错失', '滚动收益'];
+  if (data.differences && data.rows.length === 2) {
+    tabs.push('委托差异');
+  }
   return <>
     <div className="tr-line tr-meta">
       <span>{live ? (active.start ? active.start + ' 至 ' + active.end : '等待收盘') :
@@ -197,10 +240,11 @@ function ReviewBody({ data, source, rule, select, paired }: {
       <small>原档案有 {data.originalUnresolved} 个持仓股日的权益待核实。复验只展示权益已核实、价格完整的结果。</small>
     </div>}
     {review && <>
-      {!live && <div className="tr-line"><div className="dr-phase">{['逐笔复盘', '换仓与错失', '滚动收益'].map(t =>
+      {!live && <div className="tr-line"><div className="dr-phase">{tabs.map(t =>
         <button key={t} type="button" aria-pressed={tab === t} onClick={() => changeTab(t)}>{t}</button>)}</div>
-        <small>收盘极值以零为起点。时点对照为前复权价格变化，早买仅作事后观察。超出区间或缺行情显示 —。</small></div>}
+        {tab !== '委托差异' && <small>收盘极值以零为起点。时点对照为前复权价格变化，早买仅作事后观察。超出区间或缺行情显示 —。</small>}</div>}
       {live || tab === '逐笔复盘' ? <Trades key={active.rule} review={review} names={data.names} /> :
+        tab === '委托差异' ? <OrderComparison data={data} /> :
         tab === '换仓与错失' ? <Switches rows={review.switches ?? []} names={data.names} /> :
           <Windows key={active.rule} row={active} data={data} />}
     </>}

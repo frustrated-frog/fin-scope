@@ -119,3 +119,20 @@ it('主策略滚动收益读取同一窗口的对照，避免重复显示自身'
   expect(table).toHaveTextContent('同条件对照');
   expect(table).toHaveTextContent('+1.00%-2.00%');
 });
+
+it('按证券对齐新旧委托，区分无委托、停牌和部分成交', async () => {
+  const sale = { action: '成交', quantityRequested: 200, quantity: 100, price: 10, fee: 5, fillStatus: 'PARTIAL' };
+  request.mockResolvedValueOnce({ ...data, rows: [{ ...row, label: '新版本' }, { ...row, rule: 'CONTROL', label: '原主策略 #54' }],
+    differences: [
+      { day: '2026-12-01', code: '600001', side: 'SELL', strategy: [], control: [sale] },
+      { day: '2026-12-02', code: '600002', side: 'BUY', strategy: [{ action: '未成交', reason: '停牌' }], control: [] },
+    ] });
+  render(<TradeReview job={47} phase="holdout" onPhase={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: '委托差异' }));
+  const table = screen.getByLabelText('新旧版本委托对照');
+  expect(table).toHaveTextContent('卖出无委托100 / 200 股 · 10.0000 元 · 税费 5.00 元 · 部分成交');
+  expect(table).toHaveTextContent('买入未成交 · 停牌无委托');
+  fireEvent.change(screen.getByLabelText('按差异证券筛选'), { target: { value: '600001' } });
+  expect(table).not.toHaveTextContent('停牌');
+  expect(table).toHaveTextContent('原主策略 #54');
+});

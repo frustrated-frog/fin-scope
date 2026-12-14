@@ -153,15 +153,31 @@ def prospective_validation(db, versions, store):
 def paired_sample(study, phase):
     sample = study["execution"][phase]
     days = [row[0] for row in sample["curve"]]
+    revision = study["validation"].get("revision")
+    labels = ("新版本", f"原主策略 #{revision['job']}") if revision else ("主策略", "同条件对照")
     arms = []
     for i, (name, role, description, review, orders) in enumerate((
-            ("主策略", "strategy", study["adaptation"], "tradeReview", "orders"),
-            ("同条件对照", "control", study["controlDescription"], "controlReview", "controlOrders")), 1):
+            (labels[0], "strategy", study["adaptation"], "tradeReview", "orders"),
+            (labels[1], "control", study["controlDescription"], "controlReview", "controlOrders")), 1):
         report = sample[review]
         arms.append(dict(label=name, rule="BASE" if i == 1 else "CONTROL", description=description,
                          reason=report.get("reason"), gaps=[], review=report, orders=sample[orders],
                          series=[row[i] for row in sample["curve"]], metrics=sample[role]))
     return dict(days=days, minute=arms, benchmark=[sample["indexCurve"][d] for d in days], originalUnresolved=0)
+
+
+def order_differences(sample):
+    """Align both books by session, symbol and side. A missing order differs from a rejected order."""
+    grouped = defaultdict(lambda: [[], []])
+    for side, key in enumerate(("orders", "controlOrders")):
+        for event in sample[key]:
+            group = event["at"][:10], event["code"], event["side"]
+            record = {k: event.get(k) for k in ("action", "quantityRequested", "fillStatus", "reason")}
+            if event["action"] == "成交":
+                record.update(quantity=event["quantity"], price=event["price"], fee=event["fee"])
+            grouped[group][side].append(record)
+    return [dict(day=d, code=c, side=s, strategy=main, control=peer)
+            for (d, c, s), (main, peer) in sorted(grouped.items()) if main != peer]
 
 
 def report(lab, job, phase, source):
@@ -189,9 +205,12 @@ def report(lab, job, phase, source):
             if source != "minute":
                 raise ValueError("该策略按开盘五分钟撮合，未运行日线近似")
             payload = historical(paired_sample(study, phase), source)
+            if study["validation"].get("revision"):
+                payload["differences"] = order_differences(study["execution"][phase])
         else:
             payload = historical(data["phases"][phase], source)
     codes = {t["code"] for r in payload["rows"] for t in r.get("review", {}).get("trades", [])}
+    codes.update(row["code"] for row in payload.get("differences", []))
     codes.update(s["alternative"] for r in payload["rows"] for s in r.get("review", {}).get("switches", []))
     names = {c: study["selection"]["names"][c] for c in codes if c in study["selection"]["names"]}
     return dict(job=job, capital=capital, created=created, names=names, **payload)
