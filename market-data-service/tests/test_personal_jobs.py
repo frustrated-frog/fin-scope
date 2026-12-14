@@ -1,0 +1,128 @@
+from datetime import datetime
+import json
+
+import pytest
+
+from finscope_market_data.paper import cross_job, cross_mechanism_study, personal_jobs, personal_profile, personal_study
+from finscope_market_data.paper.lab import PaperLab
+from finscope_market_data.paper.personal_profile import Profile
+
+NOW = datetime.fromisoformat("2026-12-14T21:10:00+08:00")
+IMAGE = "sha256:" + "1" * 64
+START = "2026-09-28"
+END = "2026-12-11"
+
+
+@pytest.fixture
+def lab(tmp_path, monkeypatch):
+    monkeypatch.setattr(personal_jobs, "dates", lambda *_: (START, END))
+    monkeypatch.setattr(personal_jobs, "image_id", lambda: IMAGE)
+    return personal_jobs.isolated(PaperLab(tmp_path / "general.db", None))
+
+
+def read(lab, job):
+    with lab.db() as db:
+        row = db.execute("SELECT request FROM paper_job WHERE id=?", (job,)).fetchone()
+    return json.loads(row[0])
+
+
+def result(lab, req):
+    program = req["programs"][0]
+    phase = {"strategy": {"fees": 5, "fills": 1, "net": .01, "maximumDrawdown": .01},
+                 "control": {"fees": 6, "fills": 1}, "orders": [], "controlOrders": [], "indexCurve": {END: 1.},
+                 "curve": [[END, 1.01, .99]], "end": END, "capital": req["capital"]}
+    row = {"versions": [], "funding": {"amount": req["capital"]}, "paperTier": "EXPLORATORY", "tierReasons": [],
+               "portfolioAware": True, "selection": {"mode": "MARKET_DAILY"}, "name": program["name"],
+               "hypothesis": program["hypothesis"], "validation": {"mechanism": "personal"},
+               "execution": {"development": phase, "holdout": dict(phase, private="不传留出")}}
+    return {"asOf": END, "image": IMAGE, "studies": {program["family"]: row}}
+
+
+def test_unique_personal_jobs_and_accounts_never_write_to_general_lab(lab, monkeypatch):
+    job = personal_jobs.enqueue(lab, 1, "INDEPENDENT", NOW)["jobId"]
+    assert personal_jobs.enqueue(lab, 1, "INDEPENDENT", NOW)["jobId"] == job
+    monkeypatch.setattr(personal_study, "evaluate", result)
+    lab.jobs.study(job, read(lab, job))
+    req = read(lab, job)
+    personal_jobs.publish(lab, job, req, result(lab, req))
+    with lab.db() as db:
+        rows = db.execute("SELECT book,spec FROM paper_account JOIN paper_version USING(id)").fetchall()
+        assert len(rows) == 2
+        assert {json.loads(row["spec"])["rule"]["crossControl"] for row in rows} == {True, False}
+        for row in rows:
+            book = json.loads(row["book"])
+            assert book["personalProfile"] == req["profile"] and book["profileRevision"] == 1
+            assert book["cash"] == 10000 and not book["positions"] and not book["fills"]
+        assert db.execute("SELECT count(*) FROM paper_point").fetchone()[0] == 0
+    assert not lab.source_path.exists()
+    with pytest.raises(ValueError, match="指定"):
+        personal_jobs.enqueue(lab, 1, "ADAPT", NOW)
+
+
+def test_profile_change_during_replay_keeps_archive_without_starting_stale_books(lab, monkeypatch):
+    job = personal_jobs.enqueue(lab, 1, "INDEPENDENT", NOW)["jobId"]
+    personal_profile.save(lab, 1, Profile(capital=8000))
+    monkeypatch.setattr(personal_study, "evaluate", result)
+    lab.jobs.study(job, read(lab, job))
+    with lab.db() as db:
+        assert not db.execute("SELECT 1 FROM paper_account").fetchone()
+        assert "仅保留历史结果" in db.execute("SELECT result FROM paper_walk_result").fetchone()[0]
+    assert personal_jobs.enqueue(lab, 2, "INDEPENDENT", NOW)["jobId"] != job
+    with pytest.raises(ValueError, match="刷新"):
+        personal_jobs.enqueue(lab, 1, "INDEPENDENT", NOW)
+
+
+def test_astra_schedule_opt_in_and_frozen_code_retry_only_sees_development(lab, monkeypatch):
+    assert personal_jobs.schedule(lab, NOW) is None
+    personal_profile.save(lab, 1, Profile(automatic=True))
+    assert not personal_jobs.schedule(lab, NOW.replace(hour=19))
+    monkeypatch.setattr(personal_study, "evaluate", result)
+    first = personal_jobs.enqueue(lab, 2, "INDEPENDENT", NOW)["jobId"]
+    lab.jobs.study(first, read(lab, first))
+    job = personal_jobs.schedule(lab, NOW)["jobId"]
+    assert personal_jobs.schedule(lab, NOW) is None
+    messages = []
+
+    def generate(model, message):
+        messages.append(message)
+        return personal_study.independent(START, 20)
+
+    monkeypatch.setattr(personal_jobs, "invoke", generate)
+    req = read(lab, job)
+    assert req["priorDevelopment"] and "不传留出" not in str(req)
+    monkeypatch.setattr(personal_study, "evaluate", lambda *_: (_ for _ in ()).throw(ValueError("缺行情")))
+    with pytest.raises(ValueError, match="缺行情"):
+        lab.jobs.study(job, req)
+    assert "gem" in messages[0] and "整手" in messages[0] and "不传留出" not in messages[0]
+    monkeypatch.setattr(personal_study, "evaluate", result)
+    lab.jobs.study(job, read(lab, job))
+    assert len(messages) == 1 and personal_jobs.schedule(lab, NOW)["jobId"] == job
+
+
+def test_adaptation_locks_source_and_excludes_forbidden_fills_from_personal_book_only(lab):
+    original = PaperLab(lab.source_path, None)
+    program = personal_study.independent(START, 20).model_dump(mode="json")
+    req = {"capital": 10000, "researchSource": {"id": "rotation"}, "programs": [program], "researchStart": START, "researchDate": END}
+    parent = result(lab, req)
+    study = parent["studies"][program["family"]]
+    study["validation"]["mechanism"] = "rotation"
+    study["selection"]["sessions"] = {START: {"ready": ["300001"], "weights": {"300001": .2}}}
+    study["execution"]["method"] = cross_mechanism_study.METHOD
+    for phase in ("development", "holdout"):
+        sample = study["execution"][phase]
+        sample.update(openingGaps={}, unresolved=[], actionErrors={}, orders=[{"code": "300001", "side": "BUY", "action": "成交"}])
+        for leg in ("strategy", "control"):
+            sample[leg].update(staleMarks=0, unresolvedActionDays=0, missingRaw=0)
+    with original.db() as db:
+        original.jobs.schema(db)
+        db.execute("INSERT INTO paper_job(id,state,request,created,auto_key) VALUES(54,'DONE',?,?,?)",
+                   (json.dumps(req), END, "daily-candidate:rotation"))
+        cross_job.save(db, 54, parent)
+    before = lab.source_path.read_bytes()
+    job = personal_jobs.enqueue(lab, 1, "ADAPT", NOW, 54)["jobId"]
+    assert read(lab, job)["programs"] == [program] and lab.source_path.read_bytes() == before
+    selection = {"sessions": {START: {"ready": ["300001"], "weights": {}}}}
+    assert personal_study.reference(study, selection, study["execution"], Profile())["holdout"]["blocked"] == 1
+    selection["sessions"][START]["ready"] = []
+    with pytest.raises(ValueError, match="时点输入"):
+        personal_study.reference(study, selection, study["execution"], Profile())

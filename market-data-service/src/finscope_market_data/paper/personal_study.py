@@ -1,0 +1,136 @@
+"""Personal-only research. Shared observations, isolated selection, cash and frozen evidence."""
+from collections import Counter
+from inspect import getsource
+
+from . import (
+    cross_enrollment,
+    cross_job,
+    cross_mechanism_study,
+    cross_protocol,
+    cross_revision,
+)
+from .cross_execution import ArchivedTape
+from .cross_panel import CrossPanel
+from .cross_protocol import DynamicProgram
+from .cross_universe import DatedSelection, UniverseScreen
+from .engine import COMMISSION_RATE, MIN_COMMISSION, SELL_TAX, SLIPPAGE
+from .personal_profile import PersonalRuntime, Profile
+from .python_runtime import PythonStrategy
+
+
+def _defensive(ctx):
+    positions = ctx["positionDetails"]
+    choices = []
+    for code, row in ctx["rows"].items():
+        risk = row["volatility_20"]
+        trend = row["relative_momentum_20"]
+        week = row["momentum_5"]
+        if risk and trend is not None and week is not None and trend > 0 and week >= 0:
+            choices.append((risk, code))
+    ranked = [code for _, code in sorted(choices)]
+    keep = []
+    for code, pos in sorted(positions.items()):
+        if pos["stale"]:
+            keep.append(code)
+        elif pos["price"] > .93 * pos["averageCost"] and pos["holdingCalendarDays"] < 21:
+            if not ctx["control"] and pos["holdingCalendarDays"] < 10:
+                keep.append(code)
+        else:
+            ranked = [c for c in ranked if c != code]
+    return dict(ranked=keep + [c for c in ranked if c not in keep], slots=3, exposure=.90,
+                maxWeight=.30, rebalanceBand=.05)
+
+
+def independent(start, holdout):
+    return DynamicProgram(
+        name="低波趋势 · 延长持有", family="LOW_RISK", cadence="DAILY", start=start, holdoutDays=holdout,
+        hypothesis="对仍未触发退出条件的持仓延长持有，能否减少小额换手并提高扣费收益？",
+        originalMethod="取二十日平均成交额居前的股票，近二十日上涨且五日未跌，优先低波动。",
+        adaptation="持有前十个自然日优先保留。触及成本的 93% 或满 21 个自然日退出。最多三席，单股不超过 30%。",
+        controlDescription="同一可交易范围及风险退出，每日重新排名，不优先保留前十日持仓。",
+        falsifier="留出段若未减少成交税费，或扣费后收益未领先对照，则不支持延长持有。",
+        code=getsource(_defensive).replace("def _defensive(", "def decide(", 1),
+        screen=UniverseScreen(filters=[], rankBy="avg_amount_20", descending=True, count=120))
+
+
+def author(invoke, request):
+    profile = Profile.model_validate(request["profile"])
+    source = {"kind": "个人专项", "profile": profile.model_dump(exclude={"automatic"}),
+              "fees": {"commissionRate": COMMISSION_RATE, "minimum": MIN_COMMISSION,
+                       "sellTax": SELL_TAX, "slippage": SLIPPAGE},
+              "priorDevelopment": request["priorDevelopment"]}
+    direction = {"pool": "MARKET_DAILY", "idea": (
+        "独立提出适合该虚拟账户的新假设与可证伪对照。固定 DAILY，最多初筛 300 只。"
+        "全市场初筛后，仅提供主板和画像开启的板块，gem 为创业板，star 为科创板。"
+        "不含基金和北交所。考虑单股上限、现金、整手、最低佣金、风险退出与实际持仓。"
+        "开盘首根五分钟撮合。不得以日期或证券代码特判。不读取历史留出结果。")}
+    context = {"capital": profile.capital, "direction": direction, "researchSource": source, "portfolioAware": True}
+    program = cross_protocol.author_dynamic(invoke, context, request["researchStart"], request["holdoutDays"])
+    if program.cadence != "DAILY" or program.screen.count > 300:
+        raise ValueError("专项研究需要日频决策且初筛不超过 300 只")
+    return program
+
+
+def original(path, parent):
+    if not path.is_file():
+        raise ValueError("全市场研究档案尚未建立")
+    with ArchivedTape.read(path) as db:
+        record = cross_revision.parent_record(db, parent)
+    if not record:
+        raise ValueError("请选择已完成的全市场日频五分钟原版研究")
+    return record
+
+
+def reference(study, selection, execution, profile):
+    before, after = (study["selection"]["sessions"], selection["sessions"])
+    omit = {"weights", "control", "allocations"}
+    if before.keys() != after.keys():
+        raise ValueError("原版与适配版观察日不同")
+    for day in before:
+        if any(before[day].get(key) != after[day].get(key) for key in (before[day].keys() | after[day].keys()) - omit):
+            raise ValueError(f"{day} 原版时点输入已变，停止登记")
+    summary = {}
+    for phase in cross_revision.PHASES:
+        sample = study["execution"][phase]
+        if sample["indexCurve"] != execution[phase]["indexCurve"] or cross_enrollment.incomplete_tape(sample):
+            raise ValueError("原版基准或行情档案不可比")
+        buys = [e for e in sample["orders"] if e["side"] == "BUY" and e["action"] == "成交"]
+        blocked = Counter(e["code"] for e in buys if not profile.permits(e["code"]))
+        summary[phase] = {"capital": sample["capital"], "net": sample["strategy"]["net"],
+                          "buys": len(buys), "blocked": sum(blocked.values()), "excluded": dict(blocked)}
+    return summary
+
+
+def evaluate(lab, request):
+    profile = Profile.model_validate(request["profile"])
+    program = DynamicProgram.model_validate(request["programs"][0])
+    root, end = lab.path.parent, request["researchDate"]
+    panel = CrossPanel(root, lab.index_store, request["researchStart"], end)
+    cross_mechanism_study.verify_dates(panel, program, end)
+    selection = DatedSelection(root, program.screen, "MARKET_DAILY")
+    with PythonStrategy(program.code, request["image"]) as sandbox:
+        runner = PersonalRuntime(sandbox, profile)
+        dev, hold, execution, validation = cross_mechanism_study.evaluate(
+            panel, program, runner, profile.capital, selection, request["mechanism"], end, True)
+    sessions = cross_job.selection_record(panel, program, selection, dev, hold)
+    for phase in cross_revision.PHASES:
+        sample = execution[phase]
+        if cross_enrollment.incomplete_tape(sample):
+            raise ValueError(f"{phase} 开盘行情、收盘估值或权益核验不完整，补齐后可重试")
+        for arm in ("orders", "controlOrders"):
+            profile.check({e["code"] for e in sample[arm]})
+        if sample["tradeReview"].get("reason") or sample["controlReview"].get("reason"):
+            raise ValueError("逐笔归因未完成，停止登记")
+    row = program.model_dump(mode="json", exclude={"code"})
+    row.update(portfolioAware=True, selection=sessions, development=dev, holdout=hold, execution=execution,
+               versions=[], validation=validation, personalProfile=request["profile"], personalAudit=runner.audit,
+               funding={"amount": profile.capital, "reason": "按冻结个人画像独立核算"})
+    if request.get("parent"):
+        source, previous, lock = original(lab.source_path, request["parent"])
+        if (request["lock"] != lock or request["image"] != lock["image"]
+                or source["programs"] != request["programs"]):
+            raise ValueError("原版源码、研究档案或运行镜像发生变化")
+        validation["reference"] = reference(previous, sessions, execution, profile)
+    tier, reasons = cross_enrollment.assess(row)
+    row.update(paperTier=tier, tierReasons=reasons)
+    return {"asOf": end, "image": request["image"], "studies": {program.family: row}}
