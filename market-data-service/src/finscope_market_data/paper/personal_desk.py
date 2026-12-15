@@ -5,6 +5,7 @@ from datetime import datetime
 from . import (
     cross_job,
     cross_revision,
+    personal_costs,
     personal_feedback,
     personal_jobs,
     personal_portfolio,
@@ -37,6 +38,7 @@ def report(raw):
         values = [a for d, a in audit.items() if sample["start"] <= d <= sample["end"]]
         block = {k: sample[k] for k in ("start", "end", "days", "benchmark", "strategy", "control")}
         block["series"] = cross_job.return_series(sample)
+        block["costs"] = {arm: personal_costs.historical(sample, arm == "control") for arm in ("strategy", "control")}
         block["audit"] = {k: sum(a[k] for a in values) for k in ("observed", "permitted", "eligible")}
         block["reference"] = row["validation"].get("reference", {}).get(phase)
         summary[phase] = block

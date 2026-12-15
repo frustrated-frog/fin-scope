@@ -5,8 +5,8 @@ from enum import StrEnum
 from math import isfinite
 
 from ..forecast.trading_calendar import consecutive_observed_sessions, previous_session
-from . import forward_attribution, performance_ledger
-from .engine import MIN_COMMISSION, money
+from . import forward_attribution, performance_ledger, personal_costs
+from .engine import money
 
 BLOCK = 10
 WINDOW = BLOCK * 2
@@ -110,8 +110,9 @@ def metrics(closes, points, capital):
                    for p in opens)
     coverage = [p["targetDeviation"] for p in opens if p.get("targetDeviation")]
     return dict(opening=opening, equity=days[-1]["equity"], net=net / opening, pnl=net,
+                costs=personal_costs.forward(points, days, fees),
                 drawdown=drawdown, fills=len(fills), fees=fees, amount=amount, turnover=amount/opening, switchDays=switches,
-                minimumFees=sum(abs(e["fee"] - e.get("stampTax", 0) - MIN_COMMISSION) < .005 for e in fills),
+                minimumFees=sum(personal_costs.minimum(e) for e in fills),
                 unfilled=sum(e.get("fillStatus") in ("UNFILLED", "PARTIAL") for e in events),
                 targets=sum(d["targetCount"] for d in coverage),
                 missed=sum(d["targetCount"] - d["targetHeld"] for d in coverage),
@@ -280,12 +281,17 @@ def brief(reports, previous=(), *, lots=False):
         sample.update({k: main[k] for k in fields})
         sample["controlNet"] = (row.get("control") or {}).get("net")
         sample["worstNet"] = min((r["net"] for r in main["losers"]), default=None)
+        costs = main.get("costs", {})
+        if "total" in costs:
+            sample.update(micro=costs["total"]["micro"], premium=costs["total"]["premium"],
+                          trades={key: row["fills"] for key, row in costs["groups"].items()},
+                          peakWeight=(costs["concentration"] or {}).get("peak"))
         samples.append(sample)
         if main["missed"]:
             issues.add("LOTS")
         if main["switchDays"]:
             issues.add("TURNOVER")
-        if main["minimumFees"]:
+        if main["minimumFees"] and (sample.get("micro", 0) or main["switchDays"] or "total" not in costs):
             issues.add("COST")
         if main["lossCount"]:
             issues.add("LOSS")

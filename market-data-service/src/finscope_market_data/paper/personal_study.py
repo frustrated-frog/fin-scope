@@ -114,7 +114,9 @@ def author(invoke, request):
         "优先验证 forward.idea。一次只改变一个机制，对照移除该机制。forward.samples 仅是模拟账户汇总，"
         "job 为空的是统一组合，禁止与独立账户相加。turnover 为双边成交额除期初权益，switchDays 为同日买卖天数，"
         "missed 为开盘目标未持有次数，zeroLots 为有报价但整手分配为零的次数，空值代表未记录。"
-        "短期反馈只能提出问题，不能据此调参或宣称策略有效。历史样本属于复验。")}
+        "trades 的 ENTRY、ADD、TRIM、EXIT 为建仓、加仓、部分减仓、清仓笔数，micro 为佣金占比至少 0.5% 的加减仓笔数。"
+        "premium 为最低佣金相对按比例计费多付的金额，不能视为可节省金额。peakWeight 是最大收盘单股权重。"
+        "不要把首次建仓和清仓当作可以省略的微调。短期反馈只能提出问题，不能据此调参或宣称策略有效。历史样本属于复验。")}
     context = {"capital": profile.capital, "direction": direction, "researchSource": source, "portfolioAware": True}
     program = cross_protocol.author_dynamic(invoke, context, request["researchStart"], request["holdoutDays"])
     if program.cadence != "DAILY" or program.screen.count > 300:
