@@ -1,0 +1,35 @@
+package com.finscope.web.controller;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.finscope.common.api.ApiResponse;
+import com.finscope.domain.discoveries.DiscoveryTape;
+import com.finscope.domain.discoveries.DiscoveryTopic;
+import com.finscope.service.discoveries.DiscoveryService;
+import com.finscope.web.response.ApiResponses;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import javax.annotation.Resource;
+
+@RestController
+@RequestMapping("/api/discoveries")
+public class DiscoveryController {
+    @Resource
+    private DiscoveryService service;
+
+    @GetMapping("/tape")
+    public ApiResponse<DiscoveryTape> tape() {
+        return ApiResponses.success(service.tape());
+    }
+
+    @GetMapping("/topics")
+    public ApiResponse<DiscoveryTopic.Digest> topics() {
+        return ApiResponses.success(service.digest());
+    }
+
+    @GetMapping("/industries")
+    public ApiResponse<JsonNode> industries() {
+        return ApiResponses.success(service.industries());
+    }
+}
