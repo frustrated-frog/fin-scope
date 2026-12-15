@@ -45,7 +45,8 @@ def test_nightly_revision_is_unique_locks_original_and_sends_no_holdout(tmp_path
     assert result != {"jobId": regular} and daily_python.queue(lab.jobs, NOW) == result
     with lab.db() as db:
         request = json.loads(db.execute("SELECT request FROM paper_job WHERE id=?", (result["jobId"],)).fetchone()[0])
-        db.execute("UPDATE paper_job SET state='DONE' WHERE id=?", (result["jobId"],))
+        # Keep the new revision inside the simulated interval even when the host date is later.
+        db.execute("UPDATE paper_job SET state='DONE',created=? WHERE id=?", (NOW.isoformat(), result["jobId"]))
     assert cross_revision.queue(lab.jobs, NOW) == result
     assert cross_revision.queue(lab.jobs, NOW + timedelta(days=1)) is None
     assert request["revisionTrigger"] == dict(job=job, kind="DEVELOPMENT", through="2026-11-13")
