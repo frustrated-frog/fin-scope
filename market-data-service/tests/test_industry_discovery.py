@@ -45,6 +45,7 @@ def test_paired_sector_cut_and_revisions(tmp_path):
         db.commit()
     data = industry_snapshot(tmp_path)
     assert data == industry_snapshot(tmp_path)
+    assert data['interval'] == 20
     assert data['base'] == '2024-11-01' and data['day'] == '2024-11-21'
     assert data['quarter'] == '2024-06-30' and data['prior'] == '2024-03-31'
     assert [r['code'] for r in data['companies']] == ['A', 'B']

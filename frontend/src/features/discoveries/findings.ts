@@ -1,3 +1,4 @@
+import { industryComparison, releaseGaps } from './links';
 import { byName, groups, median, num, signed, valid } from './model';
 import type { Digest, Finding, Industries, Metric, Sector, Tape, Topic, Value } from './model';
 import { study } from './comparisons';
@@ -48,7 +49,7 @@ export function industryFindings(data: Industries, sectors: Sector[]) {
       rank: Math.abs(pe - earnings) + divergent / paired.length * 30,
       note: data.base + ' 至 ' + data.day + '，' + paired.length + ' 家公司两端市盈率均为正。' + divergent +
         ' 家估值与隐含盈利反向变动（盈利变化至少 0.1%）。',
-      source: caption + ' 相隔 20 个估值观察期。隐含滚动盈利按总市值 ÷ PE TTM 反推，未使用分析师预测。分项中位数不可相加，市值也受股本变化影响。'
+      source: caption + ' 相隔 ' + data.interval + ' 个估值观察期。隐含滚动盈利按总市值 ÷ PE TTM 反推，未使用分析师预测。分项中位数不可相加，市值也受股本变化影响。'
     });
   }
   return results;
@@ -79,11 +80,14 @@ function headline(t: Topic, digest: Digest, sectors: Sector[]): Finding {
 
 export function topics(digest: Digest, sectors: Sector[]) {
   const results: Finding[] = [];
+  results.push(...releaseGaps(digest));
   for (const t of digest.topics) {
     if (!t.stories.length || !Object.keys(digest.totals).length) {
       continue;
     }
-    results.push(headline(t, digest, sectors));
+    if (t.name !== '数据公布') {
+      results.push(headline(t, digest, sectors));
+    }
     if (!t.unit || !t.sector || !t.readings.length) {
       continue;
     }
@@ -95,12 +99,13 @@ export function topics(digest: Digest, sectors: Sector[]) {
     const copper = t.name === '铜库存';
     const reading = (v: number) => copper ? signed(v, ' 吨', 0) : num(v, ' ' + unit, 0);
     const label = copper ? '伦铜库存单次增减' : t.name === '干散货运价' ? '波罗的海干散货运价指数' : 'MMLC 电池级碳酸锂早盘中间价';
-    const price = quote && valid(quote.week) ? '，' + t.sector + '近 5 日 ' + signed(quote.week) : '';
+    const price = quote?.day === day && valid(quote.week) ? '，' + t.sector + '近 5 日 ' + signed(quote.week) : '';
     const links: Record<string, string> = {
       '铜库存': '库存变化可以和金属板块对照。交仓与需求都可能影响库存，单次增减无法区分原因。',
       '电池级碳酸锂': '上游能源金属和下游电池对原料价格的敏感性不同，观察成本能否传导到下游。',
       '干散货运价': '该指数反映干散货运价。港口航运还包括集运和港口，业务结构会影响板块表现。'
     };
+    const comparison = industryComparison(t, sectors);
     const other = t.name === '电池级碳酸锂' ? matchSector(sectors, '电池') : undefined;
     results.push({
       id: 'reading-' + t.name, name: t.name + ' · ' + t.sector, sector: t.sector, day, group: '产业跟踪',
@@ -108,9 +113,11 @@ export function topics(digest: Digest, sectors: Sector[]) {
       note: links[t.name] + (valid(other?.week) ? '同期电池板块 ' + signed(other.week) + '。' : ''),
       metrics: [[copper ? '库存增减' : '本次读数', reading(current.value)], [prev ? prev.story.published.slice(5, 10) + ' 读数' : '上次读数', prev ? reading(prev.value) : '—'],
         [t.sector + ' 5 日', signed(quote?.week)], ['板块上涨占比', ratio(quote?.participation)]],
-      chart: { labels: rows.map(r => r.story.published.slice(0, 10)).reverse(), unit,
+      chart: comparison ?? { labels: rows.map(r => r.story.published.slice(0, 10)).reverse(), unit,
         series: [{ name: label, values: rows.map(r => r.value).reverse() }], bars: true },
-      stories: rows.map(r => r.story), source: '原文数值提取 · 每个发布日期取最近一条匹配快讯，仅展示有数据的日期。' +
+      stories: rows.map(r => ({ ...r.story, title: reading(r.value) + '　' + r.story.title })),
+      source: '原文数值提取 · 每个发布日期取最近一条匹配快讯。' +
+        (comparison ? '图中以首个共同日期归零，板块逐日复合，横轴只列共同观测日。' : '仅展示有数据的日期。') +
         (quote ? '板块收盘截至 ' + quote.day + '，与快讯并列观察，未推定因果。' : '缺少对应板块快照。')
     });
   }

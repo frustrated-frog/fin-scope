@@ -35,6 +35,7 @@ final class TopicDigest {
             new Rule("原油", "油气开采及服务", "原油|布伦特|WTI|OPEC"),
             new Rule("黄金", "贵金属", "现货黄金|黄金价格|金价|黄金期货"),
             new Rule("利率与央行", null, "美联储|联邦基金利率|美债收益率|降准|央行|利率决议"),
+            new Rule("数据公布", null, "(?:CPI|PPI|GDP|物价指数).{1,20}%[，, ]*(?:市场)?预期.{1,12}%"),
             new Rule("物价", null, "\\bCPI\\b|\\bPPI\\b|通胀|消费者价格|[0-9月国]CPI|[0-9月国]PPI"),
             new Rule("就业", null, "非农|失业率|初请失业|美国就业|新增就业"),
             new Rule("增长与信贷", null, "GDP|采购经理|PMI|社会融资|社融|新增贷款|工业增加值"));

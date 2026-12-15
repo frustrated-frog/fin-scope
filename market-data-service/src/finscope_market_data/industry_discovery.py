@@ -10,7 +10,8 @@ from .discovery.daily_matrix import ZONE
 from .research_archive import DB_NAME
 from .research_fundamentals import FinancialHistory
 
-INTERVAL = 20
+INTERVAL = 60
+MIN_INTERVAL = 20
 
 
 def finite(value, scale=1):
@@ -42,7 +43,8 @@ def industry_snapshot(root: Path):
         if not days:
             return {"reason": "尚无已完成的估值截面", "companies": []}
         day = days[0]
-        base = days[-1] if len(days) > INTERVAL else None
+        interval = INTERVAL if len(days) > INTERVAL else MIN_INTERVAL
+        base = days[interval] if len(days) > interval else None
         old = {r[0]: r[1:] for r in db.execute("SELECT code,name,cap,pe,pb FROM valuation WHERE day=?", (base,))}
     history = FinancialHistory(root, day, day)
     industries = history.industries(day)
@@ -65,6 +67,6 @@ def industry_snapshot(root: Path):
                               revenue=finite(current.get("revenue"), 100), profit=finite(current.get("profit"), 100),
                               priorProfit=finite(previous.get("profit"), 100), roe=finite(current.get("roe"), 100),
                               **repricing(old.get(code), (name, cap, pe, pb))))
-    return dict(day=day, base=base, quarter=quarter, prior=prior, members=covered,
+    return dict(day=day, base=base, interval=interval if base else None, quarter=quarter, prior=prior, members=covered,
                 membership=max(history.industry_changes, default=None), companies=companies,
                 reason=None if companies else "估值日缺少可匹配的行业成分")

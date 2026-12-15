@@ -10,7 +10,7 @@ export type Topic = { name: string; sector: string | null; unit: string | null; 
 export type Digest = { topics: Topic[]; totals: Record<string, number>; truncated: boolean };
 export type Company = { code: string; name: string; sector: string; pe: Value; pb: Value; revenue: Value; profit: Value;
   priorProfit: Value; roe: Value; capChange: Value; peChange: Value; earningsChange: Value; announced?: string; effective?: string };
-export type Industries = { day: string; base?: string; membership: string; quarter?: string; prior?: string; companies: Company[]; reason?: string };
+export type Industries = { day: string; base?: string; interval?: number; membership: string; quarter?: string; prior?: string; companies: Company[]; reason?: string };
 export const groups = ['产业跟踪', '跨市联动', '历史规律', '行业财报', '定价变化', '资金分歧', '宏观数据', '主题演化'] as const;
 export type Group = typeof groups[number];
 export type Metric = [string, string];

@@ -34,7 +34,7 @@ export function compare(a: Series, b: Series, span: number): Finding | undefined
   const prior = spreads.slice(0, -1);
   const unusual = prior.filter(x => Math.abs(x) >= Math.abs(gap)).length;
   const corr = correlation(moves(a, 1), moves(b, 1));
-  const observations = dates.slice(-Math.max(31, span + 1));
+  const observations = dates.slice(-span - 1);
   const label = (s: Series) => names[s.key] || s.key;
   const n = label(a);
   const m = label(b);
@@ -89,7 +89,7 @@ export function history(days: Day[], span: number): Finding[] {
     const up = outcomes.filter(v => v > 0).length;
     const recent = last(cases);
     const today = recent.i === data.length - 1;
-    const title = '出现 ' + cases.length + ' 次，' + (outcomes.length ? '随后 ' + span + ' 期有 ' + up + ' 次收涨' : '尚无完整后续窗口');
+    const title = outcomes.length ? '可验证 ' + outcomes.length + ' 次，随后 ' + span + ' 期有 ' + up + ' 次收涨' : '尚无完整后续窗口';
     const result: Finding = {
       id: 'rule-' + k, group: '历史规律', name: rule, day: recent.row.day, title: rule + '，' + title,
       rank: (today ? 100 : 0) + cases.length, note: '最近一次沪深300 ' + signed(recent.move) + '，有效报价中有 ' +
