@@ -1,5 +1,6 @@
 """Issuer-specific order headlines observable by the decision close, with version and cancellation evidence."""
 from collections import defaultdict
+from copy import deepcopy
 from datetime import date
 from pathlib import Path
 import re
@@ -101,15 +102,32 @@ def attach(frame, evidence):
     return inputs
 
 
-def schedule(panel, selection):
+def archived_evidence(frozen, sessions, day):
+    """Replay the original close's news snapshot, checking the cutoffs before attaching market data."""
+    audit = deepcopy(frozen.get(day))
+    i = sessions.index(day)
+    if (not audit or not i or audit.get("since") != sessions[i - 1] + "T15:00:00"
+            or audit.get("cutoff") != day + "T15:00:00" or not audit.get("feeds")):
+        raise ValueError(f"{day} 缺少原研究的收盘新闻快照")
+    for item in audit["events"] + audit["blocked"]:
+        if not item.get("at") or item["at"] > audit["cutoff"] or item["published"] > audit["cutoff"]:
+            raise ValueError(f"{day} 原研究新闻时点无效")
+    for event in audit["events"]:
+        if event["reason"] == "未通过当日行情与流动性初筛":
+            event["reason"] = None  # Recheck the original day's liquidity screen in attach().
+    return audit
+
+
+def schedule(panel, selection, *, frozen=None):
     sessions = sorted(panel.index)
-    archive = load(selection.root, sessions, panel.days[0], panel.days[-1])
+    archive = load(selection.root, sessions, panel.days[0], panel.days[-1]) if frozen is None else None
     frames = {}
     for day in panel.days:
         frame = selection.apply(panel.rows(day), day)
         if not frame:
             raise ValueError(f"{day} 缺少有效流动性截面")
-        audit = evidence(archive, sessions, day, panel.members[day])
+        audit = (evidence(archive, sessions, day, panel.members[day]) if frozen is None
+                 else archived_evidence(frozen, sessions, day))
         inputs = attach(frame, audit)
         ranked = [c for c in frame if c in inputs] + sorted(inputs.keys() - frame.keys())
         selection.sessions[day].update(liquid=len(frame), contracts=audit, candidates=ranked, ready=ranked)

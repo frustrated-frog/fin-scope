@@ -59,10 +59,10 @@ def run_phase(panel, program, runtime, selection, days, frames, capital, fill, *
     return projected, executed
 
 
-def evaluate(panel, program, runtime, capital, selection, key, end, fill, *, baseline=None):
+def evaluate(panel, program, runtime, capital, selection, key, end, fill, *, baseline=None, frozen_contracts=None):
     diagnostics = dict(mechanism=key)
     if key == "contracts":
-        frames = cross_contracts.schedule(panel, selection)
+        frames = cross_contracts.schedule(panel, selection, frozen=frozen_contracts)
         events = [e for s in selection.sessions.values() for e in s["contracts"]["events"]]
         diagnostics.update(events=len(events), eligible=sum(not e["reason"] for e in events),
                            eventDays=sum(bool(s["contracts"]["events"]) for s in selection.sessions.values()))

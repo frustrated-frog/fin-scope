@@ -10,6 +10,7 @@ from . import (
     cross_mechanism_study,
     cross_protocol,
     cross_revision,
+    personal_cost_study,
 )
 from .cross_execution import ArchivedTape
 from .cross_panel import CrossPanel
@@ -163,6 +164,9 @@ def evaluate(lab, request):
     panel = CrossPanel(root, lab.index_store, request["researchStart"], end)
     cross_mechanism_study.verify_dates(panel, program, end)
     selection = DatedSelection(root, program.screen, "MARKET_DAILY")
+    contracts = None
+    if request["personalStudy"] == "COST" and request["mechanism"] == "contracts":
+        contracts = personal_cost_study.contracts(lab, request)
     with ExitStack() as stack:
         sandbox = stack.enter_context(PythonStrategy(program.code, request["image"]))
         baseline = None
@@ -173,7 +177,8 @@ def evaluate(lab, request):
         else:
             runner = PersonalRuntime(sandbox, profile)
         dev, hold, execution, validation = cross_mechanism_study.evaluate(
-            panel, program, runner, profile.capital, selection, request["mechanism"], end, True, baseline=baseline)
+            panel, program, runner, profile.capital, selection, request["mechanism"], end, True,
+            baseline=baseline, frozen_contracts=contracts)
     sessions = cross_job.selection_record(panel, program, selection, dev, hold)
     for phase in cross_revision.PHASES:
         sample = execution[phase]

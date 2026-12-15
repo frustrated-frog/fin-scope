@@ -48,13 +48,23 @@ def enqueue(lab, revision, parent):
     return lab.jobs.submit(request, key)
 
 
-def verify(db, request, row):
-    from .cross_opening_study import effects
-
+def locked_parent(db, request):
     expected, parent = freeze(db, request["revision"], request["costParent"])
     if expected != request:
         raise ValueError("小额调仓冻结版本或原始档案已变化")
-    cross_revision.verify_comparison(parent, row)
+    return parent
+
+
+def contracts(lab, request):
+    with lab.db() as db:
+        parent = locked_parent(db, request)
+    return {day: session["contracts"] for day, session in parent["selection"]["sessions"].items()}
+
+
+def verify(db, request, row):
+    from .cross_opening_study import effects
+
+    cross_revision.verify_comparison(locked_parent(db, request), row)
     comparison = {}
     for phase in cross_revision.PHASES:
         sample = row["execution"][phase]

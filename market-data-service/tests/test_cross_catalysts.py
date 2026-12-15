@@ -158,3 +158,20 @@ def test_forward_targets_compare_only_matching_evidence_and_decision_dates():
     assert "control" not in dated_plan(books)
     main["crossPlan"] = dict(plan, asOf=DAYS[-2])
     assert dated_plan(books) is None
+
+
+def test_frozen_news_rechecks_the_screen_without_reading_later_duplicates(monkeypatch):
+    entry = dict(code=CODE, reason="未通过当日行情与流动性初筛", reports=2, at=DAY + "T11:00:00",
+                 published=DAY + "T10:00:00")
+    audit = dict(events=[entry], blocked=[], since=DAYS[-2] + "T15:00:00", cutoff=DAY + "T15:00:00", feeds=["a"])
+    panel = SimpleNamespace(index=DAYS, days=[DAY], rows=lambda d: {CODE: {}})
+    selection = SimpleNamespace(sessions={DAY: {}}, apply=lambda rows, d: rows)
+    monkeypatch.setattr(cross_contracts, "load", lambda *_: pytest.fail("不得混用后补新闻"))
+    frames = cross_contracts.schedule(panel, selection, frozen={DAY: audit})
+    assert frames[DAY][CODE]["order_event"] == "NEW" and entry["reason"]
+    assert selection.sessions[DAY]["contracts"]["events"][0]["reports"] == 2
+    entry["at"] = DAY + "T15:00:01"
+    with pytest.raises(ValueError, match="新闻时点无效"):
+        cross_contracts.schedule(panel, selection, frozen={DAY: audit})
+    with pytest.raises(ValueError, match="缺少"):
+        cross_contracts.schedule(panel, selection, frozen={})
