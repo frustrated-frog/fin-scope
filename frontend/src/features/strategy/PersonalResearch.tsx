@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import { PersonalPortfolio, ProfileEditor } from './PersonalPortfolio';
 import { boards, cash, rate, signed, type Action, type Job, type Phase, type Sample, type Snapshot } from './personalResearchTypes';
+import { FrozenBrief, PersonalValidation } from './PersonalValidation';
 import { TerminalSeries } from './TerminalSeries';
 import { TradeReview } from './TradeReview';
 import './PersonalResearch.css';
 
 const endpoint = '/api/quant/paper/versions/desk-studies';
-const pages = ['研究对照', '统一组合', '个人画像'] as const;
-const kinds = { ADAPT: '原版适配', INDEPENDENT: '低换手专项', ASTRA: 'Astra 专项' };
+const pages = ['研究对照', '持续验证', '统一组合', '个人画像'] as const;
+const kinds = { ADAPT: '原版适配', INDEPENDENT: '低换手专项', ASTRA: 'Astra 专项', LOTS: '整手预算专项' };
 const state = (j: Job) => j.state === 'DONE' ? '已完成' : j.state === 'FAILED' ? '失败' : j.state === 'QUEUED' ? '排队中' : '研究中';
 
 function Comparison({ sample }: { sample: Sample }) {
@@ -34,6 +35,11 @@ function Comparison({ sample }: { sample: Sample }) {
       <span>权限内 {audit.permitted}</span><span>整手预筛后 {audit.eligible}</span>
       <small>实持可保留，成交以开盘为准</small>
     </div>
+    {strategy.meanDeviation != null && control.meanDeviation != null && <div className="pr-line">
+      <strong>平均目标偏离</strong>
+      <span>个人版 {rate(strategy.meanDeviation)}</span><span>对照 {rate(control.meanDeviation)}</span>
+      <small>实持与目标的权重差绝对值加总后折半，含现金。</small>
+    </div>}
     {reference && <div className="pr-line">
       <strong>全市场原版 · 历史记录</strong>
       <span>{cash(reference.capital)} 元 · 扣费 {signed(reference.net)}</span>
@@ -101,6 +107,7 @@ function ResearchView({ data, busy, execute, select }: {
     </div>
     {job && study && <>
       <div className="pr-box">
+        {job.feedback && <FrozenBrief brief={job.feedback} />}
         <div className="pr-line"><strong>研究假设</strong>{study.hypothesis}</div>
         <div className="pr-line"><strong>主策略规则</strong>{study.adaptation}</div>
         <div className="pr-line"><strong>对照规则</strong>{study.controlDescription}</div>
@@ -171,6 +178,7 @@ export function PersonalResearch() {
           personal: {operation, revision: data.revision, settings: arg.settings}}),
       });
       if (result.jobId) {
+        show('研究对照');
         select(result.jobId);
         notify('已打开个人研究 R' + result.jobId);
       } else {
@@ -195,6 +203,15 @@ export function PersonalResearch() {
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {data && (page === '个人画像' ? <ProfileEditor key={data.revision} data={data} execute={execute} busy={busy} /> :
+      page === '持续验证' ? <PersonalValidation key={data.revision} data={data} busy={busy} execute={execute}
+        open={job => {
+          if (job) {
+            select(job);
+            show('研究对照');
+          } else {
+            show('统一组合');
+          }
+        }} /> :
       page === '统一组合' ? <PersonalPortfolio key={data.revision} data={data} execute={execute} busy={busy} /> :
         <ResearchView data={data} busy={busy} execute={execute} select={select} />)}
   </section>;

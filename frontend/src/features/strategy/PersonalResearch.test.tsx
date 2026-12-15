@@ -137,3 +137,63 @@ it('个人模拟复盘沿用 P 编号，账本更新后保持模拟页并拉取�
   await screen.findByRole('button', {name: /主账户 P21 \+1.00%/});
   expect(calls().filter(q => q.trialSource === 'forward')).toHaveLength(2);
 });
+
+const main = {
+  equity: 9940, pnl: -60, net: -.006, fees: 25, drawdown: .006, turnover: .72, amount: 7200,
+  fills: 5, switchDays: 0, minimumFees: 5, targets: 6, missed: 1, unfilled: 0, zeroLots: null,
+  losers: [{code: '600123', net: -22, fees: 5}], lossCount: 3, receivable: 0, residual: 0,
+};
+const feedback = {through: job.day, topic: 'LOTS', idea: '验证整手预算变化', samples: [{id: 23, days: 1, ...main}]};
+const observed = {
+  id: 23, job: null, peer: null, verdict: 'PORTFOLIO', start: job.day, end: job.day, days: 1,
+  reason: '组合独立核算', main, benchmark: -.0017, blocks: [{days: 1, start: job.day, end: job.day, net: -.006, benchmark: -.0017}],
+};
+const pair = {...observed, id: 21, job: job.id, name: job.name, peer: 22, verdict: 'WATCH',
+  reason: '等待满 20 个共同收盘日', control: main, blocks: [{...observed.blocks[0], control: -.006, different: 0}]};
+const validation = {reports: [observed, pair], through: job.day, window: 20, block: 10, next: {...feedback, topic: 'COST'}};
+
+it('持续验证区分组合和配对的有效样本，联动历史复盘和冻结的立项依据', async () => {
+  request.mockResolvedValueOnce({...snapshot, validation, jobs: [{...job, feedback}]});
+  render(<PersonalResearch />);
+  await screen.findByText('立项依据 · 整手预算');
+  fireEvent.click(screen.getByText('持续验证'));
+  expect(screen.getByText('下一项研究 · 最低佣金')).toBeVisible();
+  expect(screen.getByText('6 次中有 1 次未持有')).toBeVisible();
+  expect(screen.getByText('早期记录未单列整手取零次数')).toBeVisible();
+  expect(screen.getByText('-22.00 元')).toBeVisible();
+  expect(screen.queryByText('持仓差异日')).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name: /P21 R5/}));
+  expect(screen.getByText('持仓差异日')).toBeVisible();
+  expect(screen.getByText('等待满 20 个共同收盘日')).toBeVisible();
+  fireEvent.click(screen.getByText('查看研究与复盘'));
+  expect(screen.getByText('研究对照')).toHaveAttribute('aria-pressed', 'true');
+  expect(commands()).toHaveLength(0);
+});
+
+it('缺资料时不填零，淘汰只阻止新增，已入选的原组合可保留或移除', async () => {
+  request.mockResolvedValueOnce({...snapshot, validation: {...validation, reports: [
+    {id: 24, job: 7, name: '旧规则', verdict: 'INCOMPLETE', days: 0, excluded: true, reason: '收盘日不连续'},
+    {...pair, verdict: 'EXCLUDED', excluded: true, decisionDate: job.day},
+  ]}});
+  render(<PersonalResearch />);
+  await screen.findByText('探索模拟');
+  fireEvent.click(screen.getByText('持续验证'));
+  expect(screen.getByText(/收盘日不连续/)).toBeVisible();
+  expect(screen.queryByText('扣费盈亏 / 元')).toBeNull();
+  fireEvent.click(screen.getByText('统一组合'));
+  expect(screen.getByLabelText(/P24/)).toBeDisabled();
+  expect(screen.getByLabelText(/P21/)).toBeEnabled();
+  expect(screen.getByLabelText(/P21/)).toBeChecked();
+  expect(commands()).toHaveLength(0);
+});
+
+it.each([['验证六席整手预算', 'LOTS'], ['Astra 根据反馈研发', 'ASTRA']])('从持续验证发起%s只提交当前画像的研究', async (action, operation) => {
+  request.mockResolvedValueOnce({...snapshot, validation});
+  render(<PersonalResearch />);
+  await screen.findByText('探索模拟');
+  fireEvent.click(screen.getByText('持续验证'));
+  fireEvent.click(screen.getByText(action));
+  await screen.findByText('已打开个人研究 R5');
+  expect(commands()).toEqual([{mode: 'personalResearch', version: 1, personal: {operation, revision: 3}}]);
+  expect(screen.getByText('研究对照')).toHaveAttribute('aria-pressed', 'true');
+});

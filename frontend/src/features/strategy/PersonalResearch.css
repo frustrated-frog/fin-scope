@@ -132,3 +132,14 @@
   white-space: normal;
   max-width: 140px;
 }
+.pr-validation { display: grid; gap: 10px; min-width: 0; }
+.pr-validation .pr-grid { grid-template-columns: minmax(310px, 29%) minmax(0, 1fr); }
+.pr-validation .pr-box > .pr-line:first-child button { margin-left: auto; }
+.pr-validation .pr-verdict { background: var(--st-accent-soft); }
+.pr-validation .pr-verdict strong { color: var(--st-cyan); }
+.pr-validation .negative { color: var(--st-down); }
+.pr-validation .positive { color: var(--st-up); }
+.pr-box .pr-caution { color: var(--st-warn); }
+@container (max-width: 925px) {
+  .pr-validation .pr-grid { grid-template-columns: minmax(0,1fr); }
+}

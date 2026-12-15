@@ -26,7 +26,7 @@ export function ProfileEditor({ data, execute, busy }: Props) {
     </div>
     <label><input type="checkbox" checked={profile.automatic} onChange={e => edit({...profile, automatic: e.target.checked})} />
       交易日 20 时后自动发起 Astra 个人专项研究</label>
-    <p>使用本地已配置的研究模型，按最新历史截止日去重。自动研究关闭时仍可手动发起，已有模拟照常运行。</p>
+    <p>使用本地已配置的研究模型，按最新历史截止日去重。研发可读取当前画像的开发段和前向结算摘要。关闭自动研究后，模拟与本地收盘评估继续运行。</p>
     <p>沿用模拟费率 · 佣金 万分之 {(costs.commission * 10000).toFixed(1)}，每笔最低 {costs.minimum} 元 · 卖出印花税 {rate(costs.sellTax)} · 单边滑点 {rate(costs.slippage)}。尚未核对你的券商交割单。</p>
     <div className="pr-line"><button className="pr-primary" disabled={busy || JSON.stringify(profile) === JSON.stringify(data.profile)}>
       保存个人画像</button><small>修改本金、权限或单股上限会生成新版本，已有模拟沿用原条件。仅切换自动研究时保留当前组合。</small></div>
@@ -41,8 +41,10 @@ export function PersonalPortfolio({ data, execute, busy }: Props) {
   const master = data.accounts.find(a => a.members && a.profileRevision === revision);
   const preview = master?.preview;
   const estimate = preview && 'rows' in preview ? preview : undefined;
+  const excluded = new Set(data.validation?.reports.filter(r => r.excluded).map(r => r.id));
   const choices = accounts.filter(a => a.job && !a.control && a.lifecycle === 'RUNNING');
   const [selected, set] = useState<number[]>(master?.members ?? []);
+  const blocked = (id: number) => excluded.has(id) && !master?.members?.includes(id);
   const plan = master?.crossPlan;
   const targets = master?.crossTargets ?? {};
   const codes = [...new Set([...Object.keys(targets), ...Object.keys(master?.positions ?? {})])].sort();
@@ -61,15 +63,17 @@ export function PersonalPortfolio({ data, execute, busy }: Props) {
         <h4>参与组合的个人主策略</h4>
         {current ? <>
         {choices.map(a => <label key={a.id} className="pr-choice">
-          <input type="checkbox" checked={selected.includes(a.id)}
+          <input type="checkbox" checked={selected.includes(a.id)} disabled={blocked(a.id)}
             onChange={() => set(selected.includes(a.id) ? selected.filter(id => id !== a.id) : [...selected, a.id])} />
           <span>P{a.id} · {data.jobs.find(j => j.id === a.job)?.name ?? '研究 R' + a.job}</span>
+          {excluded.has(a.id) && <small className="pr-caution">{blocked(a.id) ? '已淘汰，暂停新增' : '已淘汰，仍为成员'}</small>}
         </label>)}
         {!choices.length && <p>当前画像还没有可用的个人模拟主策略。</p>}
-        <div className="pr-line"><button type="button" className="pr-primary" disabled={busy || !selected.length ||
+        <div className="pr-line"><button type="button" className="pr-primary" disabled={busy || !selected.length || selected.some(blocked) || selected.length > 20 ||
           selected.slice().sort((a,b) => a - b).join() === master?.members?.join()}
           onClick={() => execute('BLEND', {accountIds: selected})}>{master ? '更新组合成员' : '建立模拟组合'}</button>
           {selected.length > 0 && <span>每组预算 {rate(1 / selected.length)}</span>}</div>
+        {selected.length > 20 && <p role="alert">组合最多选择 20 个成员。</p>}
         <p>同一笔本金等额分配，重复标的合并，空仓份额留作现金。更换成员从下次决策生效，已冻结计划和持仓不变。</p>
         </> : <p>历史画像仅供查看。原模拟继续使用冻结时的资金和权限，成员为 {master?.members?.map(id => 'P' + id).join('、')}。</p>}
       </div>

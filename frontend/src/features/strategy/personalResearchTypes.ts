@@ -2,7 +2,7 @@ export type Profile = {
   capital: number; gem: boolean; star: boolean; maxWeight: number; automatic: boolean;
 };
 export type Phase = 'development' | 'holdout';
-type Leg = { net: number | null; maximumDrawdown: number | null; fees: number; fills: number; meanExposure: number | null };
+type Leg = { meanDeviation?: number | null; net: number | null; maximumDrawdown: number | null; fees: number; fills: number; meanExposure: number | null };
 export type Sample = {
   start: string; end: string; days: number; strategy: Leg; control: Leg; benchmark: number;
   series: [string, number | null, number | null, number][];
@@ -10,7 +10,7 @@ export type Sample = {
   reference?: { capital: number; net: number; buys: number; blocked: number; excluded: Record<string, number> } | null;
 };
 export type Job = {
-  id: number; revision: number; kind: 'ADAPT' | 'INDEPENDENT' | 'ASTRA'; name?: string; day: string;
+  id: number; revision: number; kind: 'ADAPT' | 'INDEPENDENT' | 'ASTRA' | 'LOTS'; feedback?: Brief | null; name?: string; day: string;
   state: string; message?: string; parent?: number; profile: Profile;
 };
 export type Study = Record<Phase, Sample> & {
@@ -32,7 +32,26 @@ export type Account = {
   crossTargets?: Weights; crossPlan?: { day: string; asOf: string; frozen: string; consumed?: boolean;
     members?: {id: number; weights: Weights}[] }; points?: Point[];
 };
+type Verdict = 'WATCH' | 'LEADING' | 'EXCLUDED' | 'PORTFOLIO' | 'INCOMPLETE';
+type Metrics = {
+  equity: number; net: number; pnl: number; drawdown: number; fees: number; fills: number; amount: number;
+  turnover: number; switchDays: number; minimumFees: number; unfilled: number; targets: number; missed: number;
+  zeroLots: number | null; lossCount: number; losers: {code: string; net: number; fees: number}[];
+  receivable: number; residual: number;
+};
+export type Assessment = {
+  id: number; name: string | null; job: number | null; peer: number | null;
+  start?: string; end?: string; days: number; verdict: Verdict; reason: string; excluded: boolean;
+  decisionDate?: string | null; main?: Metrics; control?: Metrics; benchmark?: number;
+  blocks?: {start: string; end: string; days: number; net: number; control: number | null;
+    different: number | null; benchmark: number}[];
+};
+export type Brief = {
+  topic: 'LOTS' | 'COST' | 'TURNOVER' | 'LOSS' | 'DISCOVER'; idea: string; through: string | null;
+  samples: {id: number; days: number; missed: number; fees: number; switchDays: number; lossCount: number}[];
+};
 export type Snapshot = {
+  validation?: {through: string | null; window: number; block: number; reports: Assessment[]; next: Brief};
   revision: number; profile: Profile; study?: Study; selected?: number;
   costs: {commission: number; minimum: number; sellTax: number; slippage: number};
   available: {id: number; name: string; end: string}[]; accounts: Account[]; jobs: Job[]; stockNames: Record<string, string>;
