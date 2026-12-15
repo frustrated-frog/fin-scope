@@ -1,0 +1,256 @@
+"""Evidence from settled private books only. Assess a pair separately from its portfolio."""
+import json
+from datetime import date, timedelta
+from enum import StrEnum
+from math import isfinite
+
+from ..forecast.trading_calendar import consecutive_observed_sessions, previous_session
+from . import forward_attribution, performance_ledger
+from .engine import MIN_COMMISSION, money
+
+BLOCK = 10
+WINDOW = BLOCK * 2
+
+
+class Verdict(StrEnum):
+    WATCH = "WATCH"
+    LEADING = "LEADING"
+    EXCLUDED = "EXCLUDED"
+    INCOMPLETE = "INCOMPLETE"
+    PORTFOLIO = "PORTFOLIO"
+
+
+def schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS personal_review(
+        account INTEGER NOT NULL, day TEXT NOT NULL, revision INTEGER NOT NULL,
+        verdict TEXT NOT NULL, evidence TEXT NOT NULL, recorded TEXT NOT NULL,
+        PRIMARY KEY(account,day))""")
+
+
+def cutoff(now):
+    day = previous_session(now.date() + timedelta(days=int(now.hour >= 15)))
+    return day.isoformat() if day else None
+
+
+def ledger(db, account, through):
+    """Read up to twenty full sessions and one opening mark, ignoring subsequent intraday activity."""
+    end = through + "T15:00:00+08:00"
+    marks = db.execute("""SELECT at FROM paper_point WHERE id=? AND at<=?
+        AND substr(at,12,5)='15:00' ORDER BY at DESC LIMIT ?""", (account, end, WINDOW + 1)).fetchall()
+    if not marks:
+        return [], []
+    start = marks[-1][0][:10]
+    points = [json.loads(row[0]) for row in db.execute("""SELECT json_remove(point,'$.signalEvidence')
+        FROM paper_point WHERE id=? AND at>=? AND at<=? ORDER BY at""", (account, start, marks[0][0]))]
+    closes = [p for p in points if p["at"][11:16] == "15:00"]
+    # Never use an old intraday point with no matching settlement.
+    if {p["at"][:10] for p in points} != {p["at"][:10] for p in closes}:
+        raise ValueError("成交日缺少对应收盘")
+    if len(closes) > WINDOW:
+        points = [p for p in points if p["at"] > closes[0]["at"]]
+    return closes, points
+
+
+def portfolio_marks(db, account, closes):
+    """The first combined books saved holdings but omitted security values in the close point."""
+    recovered = {}
+    for close in closes:
+        if "positionValues" in close:
+            continue
+        day = close["at"][:10]
+        saved = db.execute("""SELECT json_extract(evidence,'$.recoveredMarks') FROM personal_review
+            WHERE account=? AND day=?""", (account, day)).fetchone()
+        if saved and saved[0]:
+            close.update(json.loads(saved[0]))
+            continue
+        row = db.execute("SELECT book FROM paper_account WHERE id=? AND json_extract(book,'$.last')=?",
+                         (account, close["at"])).fetchone()
+        if not row:
+            continue
+        book = json.loads(row[0])
+        positions = book["positions"]
+        if (any(p.get("pricedAt") != close["at"] for p in positions.values())
+                or {c: sum(q for _, q in p["lots"]) for c, p in positions.items()} != close["holdings"]):
+            continue
+        forward_attribution.record_marks(book, close)
+        if close is closes[-1]:
+            recovered = dict(positionValues=close["positionValues"], receivable=close["receivable"])
+    return recovered
+
+
+def valid_close(p):
+    marks = p.get("positionValues")
+    return (not p.get("stale") and not p.get("unresolvedActions") and marks is not None
+            and p.get("holdings", {}).keys() == marks.keys()
+            and isfinite(p["equity"]) and p["equity"] > 0
+            and abs(p["equity"] - p["cash"] - p.get("receivable", 0) - sum(marks.values())) <= .02)
+
+
+def metrics(closes, points, capital):
+    prior = closes[0] if len(closes) > WINDOW else None
+    days = closes[-WINDOW:]
+    opening = prior["equity"] if prior else capital
+    net = money(days[-1]["equity"] - opening)
+    events = [e for p in points for e in p["events"]]
+    fills = [e for e in events if e["action"] == "成交"]
+    if not all(forward_attribution.has_execution_terms(e) and e.get("fee") is not None for e in fills):
+        raise ValueError("成交明细不完整")
+    fees = money(sum(e["fee"] for e in fills))
+    amount = money(sum(money(e["quantity"] * e["price"]) for e in fills))
+    bridge = forward_attribution.summarize(points, prior, capital, net, fees)
+    if bridge["stocks"] is None:
+        raise ValueError("持仓估值无法核对")
+    losers = sorted((s for s in bridge["stocks"] if s["net"] < 0), key=lambda s: (s["net"], s["code"]))
+    high, drawdown = opening, 0.
+    for close in days:
+        high = max(high, close["equity"])
+        drawdown = max(drawdown, 1 - close["equity"] / high)
+    opens = [p for p in points if p["at"][11:16] == "09:35"]
+    coverage = [p["targetDeviation"] for p in opens if p.get("targetDeviation")]
+    return dict(opening=opening, equity=days[-1]["equity"], net=net / opening, pnl=net,
+                drawdown=drawdown, fills=len(fills), fees=fees, amount=amount, turnover=amount/opening,
+                minimumFees=sum(abs(e["fee"] - e.get("stampTax", 0) - MIN_COMMISSION) < .005 for e in fills),
+                unfilled=sum(e.get("fillStatus") in ("UNFILLED", "PARTIAL") for e in events),
+                targets=sum(d["targetCount"] for d in coverage),
+                missed=sum(d["targetCount"] - d["targetHeld"] for d in coverage),
+                zeroLots=sum(len(p["zeroLots"]) for p in opens) if all("zeroLots" in p for p in opens) else None,
+                losers=losers[:3], lossCount=len(losers), residual=bridge["residual"],
+                receivable=bridge["receivableChange"])
+
+
+def blocks(main, control, levels, base, capital):
+    result = []
+    days = main[-WINDOW:]
+    for start in range(0, len(days), BLOCK):
+        end = min(start + BLOCK, len(days))
+        before = days[start - 1]["at"][:10] if start else base
+        last = days[end - 1]["at"][:10]
+
+        def change(rows):
+            offset = len(rows) - len(days)
+            initial = rows[offset + start - 1]["equity"] if offset + start else capital
+            return rows[offset + end - 1]["equity"] / initial - 1
+
+        different = sum(p["holdings"] != q["holdings"] for p, q in
+                        zip(days[start:end], control[-WINDOW:][start:end])) if control else None
+        result.append(dict(start=days[start]["at"][:10], end=last, days=end-start, net=change(main),
+                           control=change(control) if control else None, different=different,
+                           benchmark=levels[last]/levels[before]-1 if levels.get(before) and levels.get(last) else None))
+    return result
+
+
+def decide(parts):
+    if sum(p["days"] for p in parts) < WINDOW:
+        return Verdict.WATCH, "等待满 20 个共同收盘日"
+    if not all(p["different"] for p in parts):
+        return Verdict.WATCH, "至少一段的每日收盘持仓均与对照相同"
+    if all(p["net"] < min(0., p["control"], p["benchmark"]) for p in parts):
+        return Verdict.EXCLUDED, "两段均亏损且同时落后对照和沪深 300"
+    if all(p["net"] > max(0., p["control"], p["benchmark"]) for p in parts):
+        return Verdict.LEADING, "两段均盈利且同时领先对照和沪深 300"
+    return Verdict.WATCH, "两段结果未形成一致判定"
+
+
+def analyze(db, store, row, through, cache):
+    if row["job"] and not row["peer"]:
+        raise ValueError("缺少相同画像的配对账户")
+    main, points = ledger(db, row["id"], through)
+    if not main:
+        return dict(days=0, verdict=Verdict.WATCH, reason="等待首次收盘")
+    dates = [p["at"][:10] for p in main]
+    if dates[-1] != through:
+        raise ValueError("等待最新交易日结算")
+    if not all(consecutive_observed_sessions(date.fromisoformat(a), date.fromisoformat(b))
+               for a, b in zip(dates, dates[1:])):
+        raise ValueError("收盘日不连续")
+    control, other = ledger(db, row["peer"], through) if row["peer"] else ([], [])
+    if row["peer"] and dates != [p["at"][:10] for p in control]:
+        raise ValueError("主策略与对照的结算日期不一致")
+    recovered = portfolio_marks(db, row["id"], main) if not row["job"] else None
+    if not all(valid_close(p) for p in main + control):
+        raise ValueError("持仓估值或权益不完整")
+    first = dates[-WINDOW:][0]
+    prior = previous_session(date.fromisoformat(first))
+    if not prior or (len(main) <= WINDOW and any(not str(prior) <= started[:10] <= first
+                       for started in (row["started"], row["peerStarted"]) if started)):
+        raise ValueError("缺少可核对的期初估值")
+    base = str(prior)
+    span = [base, *dates[-WINDOW:]]
+    if tuple(span) not in cache:
+        cache[tuple(span)] = performance_ledger.benchmark_levels(store, span, 100000.)
+    levels = cache[tuple(span)]
+    capital = row["capital"]
+    parts = blocks(main, control, levels, base, capital)
+    if not all(levels.get(day) for day in span):
+        raise ValueError("沪深 300 缺少完整的同期收盘")
+    result = dict(days=len(span)-1, start=first, end=through, benchmark=levels[through]/levels[base]-1,
+                  main=metrics(main, points, capital), blocks=parts)
+    if control:
+        result["control"] = metrics(control, other, capital)
+        verdict, reason = decide(parts)
+    else:
+        verdict, reason = Verdict.PORTFOLIO, "统一组合独立计账，不参与策略筛选"
+    if recovered:
+        result["recoveredMarks"] = recovered
+    return dict(result, verdict=verdict, reason=reason)
+
+
+def latest(db, revision, through):
+    records = db.execute("""SELECT r.account,r.day,r.verdict FROM personal_review r JOIN (
+        SELECT account,max(day) day FROM personal_review WHERE revision=? AND day<=?
+        AND verdict IN (?,?) GROUP BY account) USING(account,day)""",
+        (revision, through, Verdict.EXCLUDED, Verdict.LEADING))
+    return {account: (day, verdict) for account, day, verdict in records}
+
+
+def reviews(db, revision, store, now):
+    through = cutoff(now)
+    rows = db.execute("""SELECT a.id,a.started,t.job,c.id peer,c.started peerStarted,
+        json_extract(a.book,'$.personalProfile.capital') capital,
+        json_extract(j.request,'$.programs[0].name') name
+        FROM paper_account a LEFT JOIN paper_simulation_tier t ON a.id=t.version
+        LEFT JOIN paper_job j ON j.id=t.job
+        LEFT JOIN paper_simulation_tier pair ON pair.job=t.job AND pair.control=1 AND pair.family=t.family
+        LEFT JOIN paper_account c ON c.id=pair.version AND c.lifecycle='RUNNING'
+            AND json_extract(c.book,'$.profileRevision')=?
+            AND json_extract(c.book,'$.personalProfile.capital')=json_extract(a.book,'$.personalProfile.capital')
+        WHERE a.lifecycle='RUNNING' AND json_extract(a.book,'$.profileRevision')=?
+            AND (t.control=0 OR json_type(a.book,'$.members')='array') ORDER BY t.job IS NULL DESC,a.id DESC""",
+        (revision, revision)).fetchall()
+    cache, result = {}, []
+    prior = latest(db, revision, through)
+    for row in rows:
+        try:
+            if not through:
+                raise ValueError("交易日历尚未覆盖")
+            data = analyze(db, store, row, through, cache)
+        except ValueError as error:
+            data = dict(days=0, verdict=Verdict.INCOMPLETE, reason=str(error))
+        changed, verdict = prior.get(row["id"], (None, None))
+        if data["verdict"] in (Verdict.EXCLUDED, Verdict.LEADING):
+            changed, verdict = through, data["verdict"]
+        result.append(dict(data, id=row["id"], job=row["job"], peer=row["peer"], name=row["name"],
+                           excluded=verdict == Verdict.EXCLUDED, decisionDate=changed))
+    return result
+
+
+def record(lab, now):
+    from .personal_profile import current
+    through = cutoff(now)
+    if not through:
+        return
+    with lab.db() as db:
+        lab.jobs.schema(db)
+        db.execute("BEGIN")
+        revision, _ = current(db)
+        pending = db.execute("""SELECT 1 FROM paper_account a JOIN paper_point p ON p.id=a.id
+            LEFT JOIN paper_simulation_tier t ON t.version=a.id
+            WHERE json_extract(a.book,'$.profileRevision')=? AND a.lifecycle='RUNNING' AND coalesce(t.control,0)=0
+              AND p.at=? AND NOT EXISTS (SELECT 1 FROM personal_review WHERE account=a.id AND day=?) LIMIT 1""",
+            (revision, through + "T15:00:00+08:00", through)).fetchone()
+        if not pending:
+            return
+        result = reviews(db, revision, lab.index_store, now)
+        db.executemany("INSERT OR IGNORE INTO personal_review VALUES(?,?,?,?,?,?)", [
+            (r["id"], through, revision, r["verdict"], json.dumps(r, ensure_ascii=False, allow_nan=False), now.isoformat())
+            for r in result if r.get("end") == through])

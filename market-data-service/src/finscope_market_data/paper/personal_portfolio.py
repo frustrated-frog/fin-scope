@@ -9,7 +9,7 @@ from ..forecast.trading_calendar import next_session, previous_session
 from ..providers.base import ProviderError
 from ..providers.tdx_package import TdxDailyPackageService
 from ..risk_factors import BENCHMARK
-from . import alpha_forward_prices, cross_live, cross_targets, personal_profile, research_rights
+from . import alpha_forward_prices, cross_live, cross_targets, forward_attribution, personal_feedback, personal_profile, research_rights
 from .engine import SHANGHAI, money, new_book, one_lot_cost
 from .personal_profile import Profile
 
@@ -22,6 +22,7 @@ def configure(lab, revision, members, now):
     with lab.db() as db:
         db.execute("BEGIN IMMEDIATE")
         profile = personal_profile.require(db, revision)
+        lab.jobs.schema(db)
         allowed = {row[0] for row in db.execute("""SELECT a.id FROM paper_account a
             JOIN paper_simulation_tier t ON t.version=a.id WHERE t.control=0 AND a.lifecycle='RUNNING'
             AND json_extract(a.book,'$.profileRevision')=?""", (revision,))}
@@ -30,8 +31,14 @@ def configure(lab, revision, members, now):
         fingerprint = f"personal-portfolio:{revision}"
         row = db.execute("""SELECT id,book FROM paper_account JOIN paper_version USING(id)
                             WHERE fingerprint=?""", (fingerprint,)).fetchone()
+        current = json.loads(row["book"])["members"] if row else []
+        additions = set(members) - set(current)
+        if additions:
+            reports = personal_feedback.reviews(db, revision, lab.index_store, now)
+            if any(r["excluded"] and r["id"] in additions for r in reports):
+                raise ValueError("已淘汰的个人策略暂不能新增到组合，原有成员和冻结计划不变")
         if row:
-            if json.loads(row["book"])["members"] != sorted(members):
+            if current != sorted(members):
                 db.execute("""UPDATE paper_account SET book=json_set(book,'$.members',json(?)),revision=revision+1
                               WHERE id=?""", (json.dumps(sorted(members)), row["id"]))
             return row["id"]
@@ -129,6 +136,7 @@ def evening(lab, rows, stamp, *, refreshed=None):
             suspended = cross_live.prospective_suspensions(lab, row["id"], book, raw, day, {})
             marks = raw | {c: SimpleNamespace(close=item["close"]) for c, item in suspended.items()}
             point = cross_live.settle(book, marks, close, capital, benchmark)
+            forward_attribution.record_marks(book, point)
             if suspended:
                 point["suspensions"] = suspended
             point["events"].extend(missed)

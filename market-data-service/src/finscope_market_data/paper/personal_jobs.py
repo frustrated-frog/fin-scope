@@ -6,7 +6,7 @@ from datetime import datetime, time, timedelta
 
 from ..forecast.trading_calendar import previous_session
 from ..research_archive import DB_NAME
-from . import cross_job, personal_profile, personal_study
+from . import cross_job, personal_feedback, personal_profile, personal_study
 from .cross_execution import ArchivedTape
 from .cross_protocol import DynamicProgram
 from .engine import SHANGHAI
@@ -106,6 +106,10 @@ def publish(lab, job, request, result):
 
 
 class PersonalJobs(ResearchJobs):
+    def schema(self, db):
+        super().schema(db)
+        personal_feedback.schema(db)
+
     async def process(self, job, request):
         await asyncio.to_thread(self.study, job, request)
 
@@ -128,6 +132,8 @@ class PersonalJobs(ResearchJobs):
 
 
 def schedule(lab, now):
+    if now.hour >= 17 or now.hour < 9:
+        personal_feedback.record(lab, now)
     if now.time() < time(20) or previous_session(now.date() + timedelta(days=1)) != now.date():
         return None
     with lab.db() as db:

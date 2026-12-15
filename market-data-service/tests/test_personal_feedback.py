@@ -1,0 +1,156 @@
+import json
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
+
+from finscope_market_data.forecast.trading_calendar import previous_session
+from finscope_market_data.paper import cross_live, personal_feedback as feedback, personal_jobs, personal_portfolio
+from finscope_market_data.paper.engine import new_book
+from finscope_market_data.paper.lab import PaperLab
+from finscope_market_data.paper.personal_profile import Profile
+
+NOW = datetime.fromisoformat("2026-12-15T20:00:00+08:00")
+DATES = [NOW.date()]
+for _ in range(24):
+    DATES.insert(0, previous_session(DATES[0]))
+DAYS = [str(d) for d in DATES]
+
+
+def fixture(tmp_path, n, *, difference=True, step=-10):
+    lab = personal_jobs.isolated(PaperLab(tmp_path / "general.db", None))
+    bars = [SimpleNamespace(trade_date=day, close=3000, is_complete=True, volume=10) for day in DAYS]
+    lab.index_store = SimpleNamespace(daily_history_as_of=lambda *_: bars)
+    with lab.db() as db:
+        lab.jobs.schema(db)
+        db.execute("""INSERT INTO paper_job(id,state,created,request) VALUES(1,'DONE',?,
+            '{"revision":1,"programs":[{"name":"样本"}]}')""", (DAYS[-n-1],))
+        for i in [1, 2]:
+            code = "600001" if i == 1 or not difference else "600002"
+            book = dict(new_book(10000), personalProfile=Profile().model_dump(), profileRevision=1)
+            db.execute("INSERT INTO paper_version VALUES(?,?,?,?,?)", (i, str(i), '{}', '{}', DAYS[-n-1]))
+            db.execute("INSERT INTO paper_account(id,started,book,status) VALUES(?,?,?,?)",
+                       (i, DAYS[-n-1] + "T20:00:00+08:00", json.dumps(book), "模拟"))
+            db.execute("INSERT INTO paper_simulation_tier VALUES(?,?,?,?,?)", (i, 1, "VALUE", "CORE", i == 2))
+            for k, day in enumerate(DAYS[-n:], start=1):
+                equity = 10000 + (k * step if i == 1 else 0)
+                close = dict(at=day+"T15:00:00+08:00", equity=equity, cash=8995., holdings={code: 100},
+                             stale=[], unresolvedActions=[], events=[], receivable=0, positionValues={code: equity - 8995})
+                if k == 1:
+                    op = dict(at=day+"T09:35:00+08:00", targetDeviation={"targetCount": 2, "targetHeld": 1},
+                              zeroLots=["000001"], events=[dict(code=code, side="BUY", action="成交", quantity=100,
+                                                                fee=5, stampTax=0, price=10)])
+                    db.execute("INSERT INTO paper_point VALUES(?,?,?)", (i, op["at"], json.dumps(op)))
+                db.execute("INSERT INTO paper_point VALUES(?,?,?)", (i, close["at"], json.dumps(close)))
+    return lab
+
+
+def view(lab, now=NOW):
+    with lab.db() as db:
+        return feedback.reviews(db, 1, lab.index_store, now)[0]
+
+
+def test_settled_only_pair_and_cost_bridge_ignore_later_open_and_other_profiles(tmp_path):
+    lab = fixture(tmp_path, 1)
+    with lab.db() as db:
+        db.execute("""INSERT INTO paper_point VALUES(1,'2026-12-16T09:35:00+08:00','{"unsettled":true}')""")
+        assert feedback.reviews(db, 2, lab.index_store, NOW) == []
+    data = view(lab)
+    assert data["verdict"] == "WATCH" and data["days"] == 1
+    main = data["main"]
+    assert main["net"] == -.001 and main["fees"] == 5 and main["turnover"] == .1
+    assert main["minimumFees"] == main["missed"] == main["zeroLots"] == 1
+    assert main["losers"] == [{"code": "600001", "net": -10, "fees": 5}]
+    assert not view(lab, NOW.replace(hour=13))["days"]
+    assert not lab.source_path.exists()
+
+
+@pytest.mark.parametrize("days,different,step,state", [
+    (19, True, -10, "WATCH"), (20, False, -10, "WATCH"), (20, True, 10, "LEADING"),
+    (20, True, -10, "EXCLUDED"), (22, True, 0, "WATCH"),
+])
+def test_two_contiguous_nonoverlapping_windows_need_actual_differences(tmp_path, days, different, step, state):
+    lab = fixture(tmp_path, days, difference=different, step=step)
+    data = view(lab)
+    assert data["verdict"] == state
+    assert data["days"] == min(20, days)
+    assert data["blocks"][0]["end"] < data["blocks"][1]["start"]
+    if days > 20:
+        assert data["main"]["fills"] == 0
+        assert data["start"] == DAYS[-20]
+    if days == 20:
+        assert data["blocks"][1]["net"] == pytest.approx((10000+20*step)/(10000+10*step)-1)
+
+
+@pytest.mark.parametrize("change", [
+    "DELETE FROM paper_point WHERE id=2 AND at LIKE '2026-12-15%'",
+    "DELETE FROM paper_point WHERE at LIKE '2026-12-04%'",
+    """UPDATE paper_point SET point=json_set(point,'$.stale',json('["600001"]')) WHERE at LIKE '%T15:%'""",
+    """UPDATE paper_point SET point=json_set(point,'$.unresolvedActions',json('["x"]')) WHERE id=1""",
+    "UPDATE paper_point SET point=json_set(point,'$.cash',0) WHERE id=2",
+])
+def test_missing_settlement_rights_or_broken_marks_block_assessment(tmp_path, change):
+    lab = fixture(tmp_path, 20)
+    with lab.db() as db:
+        db.execute(change)
+    assert view(lab)["verdict"] == "INCOMPLETE"
+    feedback.record(lab, NOW)
+    with lab.db() as db:
+        assert not db.execute("SELECT 1 FROM personal_review").fetchone()
+
+
+def test_record_once_blocks_only_new_members_and_does_not_stop_any_simulation(tmp_path):
+    lab = fixture(tmp_path, 20)
+    with lab.db() as db:
+        before = list(map(tuple, db.execute("SELECT * FROM paper_account ORDER BY id")))
+    for _ in range(2):
+        personal_jobs.schedule(lab, NOW)
+    with pytest.raises(ValueError, match="淘汰"):
+        personal_portfolio.configure(lab, 1, [1], NOW)
+    with lab.db() as db:
+        assert db.execute("SELECT count(*) FROM personal_review").fetchone()[0] == 1
+        assert feedback.latest(db, 1, DAYS[-1]) == {1: (DAYS[-1], "EXCLUDED")}
+        assert list(map(tuple, db.execute("SELECT * FROM paper_account ORDER BY id"))) == before
+        assert db.execute("SELECT count(*) FROM paper_job").fetchone()[0] == 1
+        db.execute("INSERT INTO personal_review VALUES(1,'2026-12-16',1,'LEADING','{}','x')")
+        assert feedback.latest(db, 1, "2026-12-16")[1][1] == "LEADING"
+    assert view(lab)["excluded"]
+
+
+def test_no_benchmark_or_partial_window_does_not_remove_existing_members(tmp_path):
+    lab = fixture(tmp_path, 20)
+    bars = lab.index_store.daily_history_as_of()
+    old = bars.pop()
+    assert view(lab)["verdict"] == "INCOMPLETE"
+    master = personal_portfolio.configure(lab, 1, [1], NOW)
+    bars.append(old)
+    feedback.record(lab, NOW)
+    assert personal_portfolio.configure(lab, 1, [1], NOW) == master
+
+
+def test_opening_marks_distinguish_rounding_from_missing_quote_without_creating_orders():
+    book = dict(new_book(10000), personalProfile=Profile().model_dump(), profileRevision=1)
+    day = datetime.fromisoformat("2026-12-15T09:35:00+08:00")
+    cross_live.freeze_weights(book, {"600001": .15, "600002": .15}, DAYS[-2], day.date(), NOW)
+    quote = SimpleNamespace(open=25., high=26., low=24., volume=10000)
+    point = cross_live.match_weight_open(book, {"600001": quote}, day, day, 10000)
+    assert point["zeroLots"] == ["600001"]
+    assert [e["code"] for e in point["events"]] == ["600002"]
+    assert book["cash"] == 10000
+
+
+def test_first_combined_close_recovers_only_matching_book_marks_without_overwriting_original(tmp_path):
+    lab = fixture(tmp_path, 1)
+    master = personal_portfolio.configure(lab, 1, [1], NOW)
+    stamp = DAYS[-1] + "T15:00:00+08:00"
+    p = dict(at=stamp, cash=9000., equity=10000., holdings={"600001": 100}, events=[], stale=[])
+    with lab.db() as db:
+        db.execute("INSERT INTO paper_point VALUES(?,?,?)", (master, stamp, json.dumps(p)))
+        book = json.loads(db.execute("SELECT book FROM paper_account WHERE id=?", (master,)).fetchone()[0])
+        book.update(last=stamp, positions={"600001": dict(price=10., pricedAt=stamp, lots=[[DAYS[-1], 100]])})
+        db.execute("UPDATE paper_account SET book=? WHERE id=?", (json.dumps(book), master))
+    feedback.record(lab, NOW)
+    with lab.db() as db:
+        db.execute("UPDATE paper_account SET book=json_set(book,'$.last',null) WHERE id=?", (master,))
+        assert json.loads(db.execute("SELECT point FROM paper_point WHERE id=?", (master,)).fetchone()[0]) == p
+    assert view(lab)["verdict"] == "PORTFOLIO"

@@ -160,6 +160,11 @@ def match_weight_open(book, bars, end, published, capital):
                  events=trades, holdings={c: sum(q for _, q in p["lots"]) for c, p in book["positions"].items()},
                  benchmark=book.get("crossBenchmark", capital), scores={}, targetDeviation=book["crossRealized"],
                  reason="按开盘价格分配整手及跟踪未完成目标")
+    if "personalProfile" in book:
+        attempted = {e["code"] for e in trades}
+        point["zeroLots"] = sorted(c for c in book["crossTargets"].keys() & prices.keys()
+                                   if c not in book["positions"] and c not in attempted
+                                   and c not in book.get("crossReduceOnly", ()) and not plan.get("retryAttempt"))
     if book.get("lotDecisions"):
         point["lotDecisions"] = book.pop("lotDecisions")
     forward_attribution.record_marks(book, point)
