@@ -3,14 +3,29 @@ export type Profile = {
 };
 export type Phase = 'development' | 'holdout';
 type Leg = { meanDeviation?: number | null; net: number | null; maximumDrawdown: number | null; fees: number; fills: number; meanExposure: number | null };
+export type CostRow = {
+  fills: number; minimum: number; amount: number; commission: number; tax: number; fees: number;
+  rate: number | null; premium: number; slippage: number; micro: number;
+};
+export type Costs = {reason: string} | {
+  total: CostRow; groups: Record<'ENTRY' | 'ADD' | 'TRIM' | 'EXIT', CostRow>; microRate: number;
+  concentration?: {peak: number; day: string | null; code: string | null; mean: number} | null;
+};
+export type CostExperiment = {
+  retained: number; reviewed: number; fills: number; turnover: number; exposure: number; drawdown: number;
+  net: number; saved: number; other: number;
+  decisions: {day: string; code: string; side: 'ADD' | 'TRIM'; before: number; planned: number;
+    opening: number; amount: number; retained: boolean; reason: string}[];
+};
 export type Sample = {
+  costs?: {strategy: Costs; control: Costs}; experiment?: CostExperiment;
   start: string; end: string; days: number; strategy: Leg; control: Leg; benchmark: number;
   series: [string, number | null, number | null, number][];
   audit: { observed: number; permitted: number; eligible: number };
   reference?: { capital: number; net: number; buys: number; blocked: number; excluded: Record<string, number> } | null;
 };
 export type Job = {
-  id: number; revision: number; kind: 'ADAPT' | 'INDEPENDENT' | 'ASTRA' | 'LOTS'; feedback?: Brief | null; name?: string; day: string;
+  id: number; revision: number; kind: 'ADAPT' | 'INDEPENDENT' | 'ASTRA' | 'LOTS' | 'COST'; costParent?: number; feedback?: Brief | null; name?: string; day: string;
   state: string; message?: string; parent?: number; profile: Profile;
 };
 export type Study = Record<Phase, Sample> & {
@@ -34,6 +49,7 @@ export type Account = {
 };
 type Verdict = 'WATCH' | 'LEADING' | 'EXCLUDED' | 'PORTFOLIO' | 'INCOMPLETE';
 type Metrics = {
+  costs?: Costs;
   equity: number; net: number; pnl: number; drawdown: number; fees: number; fills: number; amount: number;
   turnover: number; switchDays: number; minimumFees: number; unfilled: number; targets: number; missed: number;
   zeroLots: number | null; lossCount: number; losers: {code: string; net: number; fees: number}[];

@@ -197,3 +197,65 @@ it.each([['验证六席整手预算', 'LOTS'], ['Astra 根据反馈研发', 'AST
   expect(commands()).toEqual([{mode: 'personalResearch', version: 1, personal: {operation, revision: 3}}]);
   expect(screen.getByText('研究对照')).toHaveAttribute('aria-pressed', 'true');
 });
+
+const feeRow = {fills: 1, minimum: 1, amount: 800, commission: 5, tax: 0, fees: 5,
+  rate: .00625, premium: 4.76, slippage: .4, micro: 1};
+const empty = {fills: 0, minimum: 0, amount: 0, commission: 0, tax: 0, fees: 0,
+  rate: null, premium: 0, slippage: 0, micro: 0};
+const costs = {total: feeRow, microRate: .005, groups: {ENTRY: empty, ADD: feeRow, TRIM: empty, EXIT: empty},
+  concentration: {mean: .14, peak: .18, day: job.day, code: '600123'}};
+const decision = {day: job.day, code: '600123', side: 'ADD', before: 100, planned: 100,
+  opening: 8, amount: 800, retained: true, reason: '略过小额加仓'};
+const experiment = {retained: 1, reviewed: 2, fills: -1, turnover: -800, exposure: -.01, drawdown: .005,
+  net: -23.41, saved: 5, other: -28.41, decisions: [decision,
+    {...decision, code: '600124', side: 'TRIM', retained: false, reason: '收盘目标已调整'}]};
+
+it('只用所选个人档案发起成本复验，原研究编号与全市场编号独立', async () => {
+  render(<PersonalResearch />);
+  fireEvent.click(await screen.findByText('验证小额调仓'));
+  await screen.findByText('已打开个人研究 R5');
+  expect(commands()).toEqual([{mode: 'personalResearch', version: 1, researchJob: 5,
+    personal: {operation: 'COST', revision: 3}}]);
+});
+
+it('成本实验按所选区间显示税费节省和权益差，能复核未略过的调仓并返回原研究', async () => {
+  request.mockResolvedValueOnce({...snapshot, jobs: [job, {...job, id: 6, kind: 'COST', costParent: 5}],
+    selected: 6, study: {...snapshot.study, paperTier: null,
+      holdout: {...sample, costs: {strategy: costs, control: costs}, experiment},
+      development: {...sample, costs: {strategy: costs, control: {reason: '缺成交价'}},
+        experiment: {...experiment, retained: 0, reviewed: 0, decisions: [], saved: 0, net: 0, other: 0}}}});
+  render(<PersonalResearch />);
+  const summary = within(await screen.findByLabelText('小额调仓影响'));
+  expect(summary.getByText('-23.41')).toBeVisible();
+  expect(summary.getByText('+5.00')).toBeVisible();
+  expect(screen.queryByText('验证小额调仓')).toBeNull();
+  expect(screen.getByText('收盘目标已调整')).toBeVisible();
+  fireEvent.click(screen.getByText('仅略过 1'));
+  expect(screen.queryByText('收盘目标已调整')).toBeNull();
+  expect(screen.getByText('略过小额加仓')).toBeVisible();
+  fireEvent.click(screen.getByText('按建仓、加减仓和清仓展开'));
+  const table = within(screen.getByLabelText('成交税费与滑点'));
+  expect(table.getAllByText('无成交')).toHaveLength(6);
+  expect(table.getAllByText('部分减仓')).toHaveLength(2);
+  fireEvent.click(within(screen.getByLabelText('个人研究详情')).getByText('开发段'));
+  expect(screen.getByText('本段没有可核验的加仓或部分减仓。')).toBeVisible();
+  expect(screen.getByText('缺成交价')).toBeVisible();
+  expect(screen.queryByText('-23.41')).toBeNull();
+  fireEvent.click(screen.getByText('查看原策略 R5'));
+  await screen.findByText('探索模拟');
+  expect(commands()).toHaveLength(0);
+});
+
+it('前向成本随所选账户切换，旧画像不能发起新实验', async () => {
+  request.mockResolvedValueOnce({...snapshot, jobs: [{...job, revision: 2}], validation: {...validation, reports: [
+    {...observed, main: {...main, costs}}, {...pair, main: {...main, costs: {reason: '缺少成交持仓'}}},
+  ]}});
+  render(<PersonalResearch />);
+  await screen.findByText('探索模拟');
+  expect(screen.queryByText('验证小额调仓')).toBeNull();
+  fireEvent.click(screen.getByText('持续验证'));
+  expect(screen.getByText(/峰值 18.00%/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: /P21 R5/}));
+  expect(screen.getByText('缺少成交持仓')).toBeVisible();
+  expect(screen.queryByText(/峰值 18.00%/)).toBeNull();
+});

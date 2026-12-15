@@ -70,6 +70,9 @@
   scrollbar-width: thin;
   scrollbar-color: var(--st-line-strong) transparent;
 }
+@container (min-width: 926px) {
+  .pr-jobs { max-height: 357px; }
+}
 .pr-jobs button {
   display: grid;
   grid-template-columns: auto 1fr auto;
@@ -143,3 +146,17 @@
 @container (max-width: 925px) {
   .pr-validation .pr-grid { grid-template-columns: minmax(0,1fr); }
 }
+.pr-costs .pr-line > :is(button, .dr-phase) { margin-left: auto; }
+.pr-costs .pr-scroll { max-height: 410px; }
+.pr-costs .pr-scroll :is(th, td) { padding: 6px 9px; }
+.pr-costs tbody tr:hover { background: var(--st-accent-soft); }
+.pr-fees tbody tr:first-child {
+  background: var(--st-accent-soft);
+  color: var(--st-ink);
+}
+.pr-costs tbody tr + tr th { color: var(--st-muted); }
+.pr-costs .pr-skipped, .pr-effect strong { color: var(--st-cyan); }
+.pr-effect { border-bottom: 1px solid var(--st-line); }
+.pr-effect .pr-metrics div { padding: 8px 9px; }
+.pr-effect .pr-metrics b { font-size: 15px; }
+.pr-costs p, .pr-effect p { font-size: 11px; }

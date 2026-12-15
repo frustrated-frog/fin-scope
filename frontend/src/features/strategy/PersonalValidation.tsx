@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PersonalCosts } from './PersonalCosts';
 import { cash, rate, signed, type Action, type Assessment, type Brief, type Snapshot } from './personalResearchTypes';
 
 const topics = { LOTS: '整手预算', COST: '最低佣金', TURNOVER: '换仓频率', LOSS: '持仓亏损', DISCOVER: '自主发现' };
@@ -101,6 +102,9 @@ export function PersonalValidation({ data, busy, execute, open }: {
         </> : <p>开启个人模拟后，收盘结果会在这里与对照和基准一起展示。</p>}
       </div>
     </div>
+    {row?.main?.costs && <PersonalCosts title={'前向模拟 · ' + row.days + ' 个收盘日'} names={data.stockNames}
+      primary={{label: 'P' + row.id, costs: row.main.costs}}
+      peer={row.control?.costs ? {label: '对照 P' + row.peer, costs: row.control.costs} : undefined} />}
     <div className="pr-box">
       <div className="pr-line"><strong>下一项研究 · {topics[next.topic]}</strong><span>{next.idea}</span>
         <small>Astra 自动研究{data.profile.automatic ? '已开启' : '已关闭'}</small></div>

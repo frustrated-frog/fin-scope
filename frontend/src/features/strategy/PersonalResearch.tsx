@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
+import { CostDecisions, CostEffect, PersonalCosts } from './PersonalCosts';
 import { PersonalPortfolio, ProfileEditor } from './PersonalPortfolio';
 import { boards, cash, rate, signed, type Action, type Job, type Phase, type Sample, type Snapshot } from './personalResearchTypes';
 import { FrozenBrief, PersonalValidation } from './PersonalValidation';
@@ -9,7 +10,7 @@ import './PersonalResearch.css';
 
 const endpoint = '/api/quant/paper/versions/desk-studies';
 const pages = ['研究对照', '持续验证', '统一组合', '个人画像'] as const;
-const kinds = { ADAPT: '原版适配', INDEPENDENT: '低换手专项', ASTRA: 'Astra 专项', LOTS: '整手预算专项' };
+const kinds = { ADAPT: '原版适配', INDEPENDENT: '低换手专项', ASTRA: 'Astra 专项', LOTS: '整手预算专项', COST: '交易成本实验' };
 const state = (j: Job) => j.state === 'DONE' ? '已完成' : j.state === 'FAILED' ? '失败' : j.state === 'QUEUED' ? '排队中' : '研究中';
 
 function Comparison({ sample }: { sample: Sample }) {
@@ -17,17 +18,18 @@ function Comparison({ sample }: { sample: Sample }) {
   const { strategy, control, benchmark, series, audit, reference } = sample;
   return <>
     <div className="pr-metrics">
-      <div>个人版扣费<b className={!strategy.net ? '' : strategy.net > 0 ? 'positive' : 'negative'}>{signed(strategy.net)}</b></div>
-      <div>同条件对照<b className={!control.net ? '' : control.net > 0 ? 'positive' : 'negative'}>{signed(control.net)}</b></div>
+      <div>{sample.experiment ? '成本实验扣费' : '个人版扣费'}<b className={!strategy.net ? '' : strategy.net > 0 ? 'positive' : 'negative'}>{signed(strategy.net)}</b></div>
+      <div>{sample.experiment ? '原策略扣费' : '同条件对照'}<b className={!control.net ? '' : control.net > 0 ? 'positive' : 'negative'}>{signed(control.net)}</b></div>
       <div>沪深 300<b className={!benchmark ? '' : benchmark > 0 ? 'positive' : 'negative'}>{signed(benchmark)}</b></div>
       <div>最大回撤<b className={strategy.maximumDrawdown ? 'negative' : ''}>{signed(strategy.maximumDrawdown == null ? null : -strategy.maximumDrawdown)}</b></div>
       <div>税费 / 元<b>{cash(strategy.fees)}</b></div>
     </div>
+    {sample.experiment && <CostEffect result={sample.experiment} />}
     <TerminalSeries labels={series.map(point => point[0])} selected={cursor} onPick={pick}
       title="历史扣费收益 · 收盘估值" format={signed} baseline={0} height={172}
       lines={[
-        { name: '个人版', color: 'var(--st-cyan)', values: series.map(r => r[1]), area: true },
-        { name: '同条件对照', color: 'var(--st-indigo)', values: series.map(r => r[2]) },
+        { name: sample.experiment ? '成本实验' : '个人版', color: 'var(--st-cyan)', values: series.map(r => r[1]), area: true },
+        { name: sample.experiment ? '原主策略' : '同条件对照', color: 'var(--st-indigo)', values: series.map(r => r[2]) },
         { name: '沪深 300', color: 'var(--st-muted)', values: series.map(r => r[3]), dashed: true },
       ]} />
     <div className="pr-line">
@@ -57,6 +59,8 @@ function ResearchView({ data, busy, execute, select }: {
   const job = data.jobs.find(j => j.id === data.selected);
   const study = data.study;
   const sample = study?.[phase];
+  const origin = job?.costParent;
+  const comparison = data.jobs.find(j => j.kind === 'COST' && j.costParent === job?.id);
   const accounts = data.accounts.filter(a => a.job === job?.id && !a.members);
   return <>
     <div className="pr-grid">
@@ -97,6 +101,12 @@ function ResearchView({ data, busy, execute, select }: {
                 {p === 'development' ? '开发段' : '留出段'}</button>)}</div>
             <span>{sample.start} 至 {sample.end} · {sample.days} 日</span>
             <small>未复权首根五分钟 · 历史区间可能复用</small>
+            {origin ? <button type="button" disabled={busy} onClick={() => select(origin)}>
+              查看原策略 R{origin}</button> :
+              comparison ? <button type="button" disabled={busy} onClick={() => select(comparison.id)}>
+                查看成本对照 R{comparison.id}</button> :
+              job.kind !== 'COST' && job.revision === data.revision && <button type="button" disabled={busy}
+                className="pr-primary" onClick={() => execute('COST', {researchJob: job.id})}>验证小额调仓</button>}
           </div>
           <Comparison key={job.id + phase} sample={sample} />
         </> : <p>{job?.message ?? '等待个人研究任务'}</p>}
@@ -105,7 +115,12 @@ function ResearchView({ data, busy, execute, select }: {
         </div>}
       </div>
     </div>
-    {job && study && <>
+    {job && study && sample && <>
+      {sample.costs && <PersonalCosts title={'R' + job.id + ' · ' + (phase === 'holdout' ? '留出段' : '开发段')}
+        primary={{label: job.costParent ? '成本实验' : '个人主策略', costs: sample.costs.strategy}}
+        peer={{label: job.costParent ? '原策略 R' + job.costParent : '同条件对照', costs: sample.costs.control}}
+        names={data.stockNames} />}
+      {sample.experiment && <CostDecisions key={job.id + phase} result={sample.experiment} names={data.stockNames} />}
       <div className="pr-box">
         {job.feedback && <FrozenBrief brief={job.feedback} />}
         <div className="pr-line"><strong>研究假设</strong>{study.hypothesis}</div>
