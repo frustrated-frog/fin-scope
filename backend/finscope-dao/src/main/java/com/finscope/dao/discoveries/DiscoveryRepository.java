@@ -10,7 +10,7 @@ import javax.annotation.Resource;
 import java.util.List;
 import java.util.Map;
 
-@Repository
+@Repository("marketDiscoveryEvidenceRepository")
 public class DiscoveryRepository {
     @Resource
     private JdbcTemplate jdbc;
