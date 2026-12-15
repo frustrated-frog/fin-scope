@@ -5,6 +5,7 @@ import { AgentView } from './features/agent/AgentView';
 import { AgentRunsView } from './features/agents/AgentRunsView';
 import { BriefReaderView } from './features/briefs/BriefReaderView';
 import { BriefsView } from './features/briefs/BriefsView';
+import { DiscoveriesView } from './features/discoveries/DiscoveriesView';
 import { DashboardView } from './features/dashboard/DashboardView';
 import { EvidenceView } from './features/evidence/EvidenceView';
 import { FinancialsView } from './features/financials/FinancialsView';
@@ -50,7 +51,7 @@ function isResearchRunActive(status?: string) {
 
 export default function App() {
   const [view, setView] = useState<View>(() => (
-    ['marketIntel', 'financials', 'globalMarkets', 'strategy'].includes(new URLSearchParams(window.location.search).get('agentView') ?? '')
+    ['discoveries', 'marketIntel', 'financials', 'globalMarkets', 'strategy'].includes(new URLSearchParams(window.location.search).get('agentView') ?? '')
       ? new URLSearchParams(window.location.search).get('agentView') as View :
     new URLSearchParams(window.location.search).has('reactionEvent') || new URLSearchParams(window.location.search).has('reactionSample')
       ? 'investmentObservation' : 'dashboard'
@@ -213,6 +214,8 @@ export default function App() {
         return 'Research';
       case 'news':
         return 'News Wire · 市场资讯';
+      case 'discoveries':
+        return '市场发现';
       case 'investmentObservation':
         return 'Investment Observation · 投资观察';
       case 'evidence':
@@ -409,7 +412,7 @@ export default function App() {
 
   async function refreshWorkspace() {
     setMessage('正在刷新');
-    if (view === 'dashboard' || view === 'globalMarkets') {
+    if (view === 'discoveries' || view === 'dashboard' || view === 'globalMarkets') {
       setMarketRefreshRevision((current) => current + 1);
     }
     try {
@@ -508,6 +511,7 @@ export default function App() {
           onOpenMajorEvents={() => setView('majorEvents')}
         />
       )}
+      {view === 'discoveries' && <DiscoveriesView refreshRevision={marketRefreshRevision} />}
       {view === 'investmentObservation' && (
         <InvestmentObservationView
           setMessage={setMessage}

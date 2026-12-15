@@ -338,6 +338,11 @@ def create_app(
     application.state.breadth = breadth
     application.state.market_dumps = market_dumps
 
+    @application.get("/v1/discoveries/industries")
+    def discover_industries():
+        from .industry_discovery import industry_snapshot
+        return industry_snapshot(config.data_dir)
+
     @application.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "UP", "service": "finscope-market-data"}
