@@ -1,6 +1,7 @@
 """Personal-only research. Shared observations, isolated selection, cash and frozen evidence."""
 import ast
 from collections import Counter
+from contextlib import ExitStack
 from inspect import getsource
 
 from . import (
@@ -15,6 +16,7 @@ from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
 from .cross_universe import DatedSelection, UniverseScreen
 from .engine import COMMISSION_RATE, MIN_COMMISSION, SELL_TAX, SLIPPAGE
+from .personal_micro import CostRuntime
 from .personal_profile import PersonalRuntime, Profile
 from .python_runtime import PythonStrategy
 
@@ -161,10 +163,17 @@ def evaluate(lab, request):
     panel = CrossPanel(root, lab.index_store, request["researchStart"], end)
     cross_mechanism_study.verify_dates(panel, program, end)
     selection = DatedSelection(root, program.screen, "MARKET_DAILY")
-    with PythonStrategy(program.code, request["image"]) as sandbox:
-        runner = PersonalRuntime(sandbox, profile)
+    with ExitStack() as stack:
+        sandbox = stack.enter_context(PythonStrategy(program.code, request["image"]))
+        baseline = None
+        if request["personalStudy"] == "COST":
+            runner = CostRuntime(sandbox, profile)
+            original = stack.enter_context(PythonStrategy(program.code, request["image"]))
+            baseline = PersonalRuntime(original, profile)
+        else:
+            runner = PersonalRuntime(sandbox, profile)
         dev, hold, execution, validation = cross_mechanism_study.evaluate(
-            panel, program, runner, profile.capital, selection, request["mechanism"], end, True)
+            panel, program, runner, profile.capital, selection, request["mechanism"], end, True, baseline=baseline)
     sessions = cross_job.selection_record(panel, program, selection, dev, hold)
     for phase in cross_revision.PHASES:
         sample = execution[phase]

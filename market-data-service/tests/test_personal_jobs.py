@@ -175,3 +175,64 @@ def test_six_slot_budget_filter_charges_a_minimum_fee_and_preserves_exit():
     peer = personal_study._budget(dict(ctx, control=True))
     assert main["ranked"] == ["600002"] and peer["ranked"] == ["600001", "600002", "688123"]
     assert dict(main, ranked=[]) == dict(peer, ranked=[])
+
+
+def cost_parent(lab, monkeypatch):
+    def completed(lab, req):
+        raw = result(lab, req)
+        row = next(iter(raw["studies"].values()))
+        row.update(personalProfile=req["profile"], personalAudit={})
+        row["selection"]["sessions"] = {START: {"weights": {}}}
+        row["execution"]["method"] = cross_mechanism_study.METHOD
+        for part in ("development", "holdout"):
+            leg = dict(net=0., fees=0., fills=0, meanExposure=0., maximumDrawdown=0., staleMarks=0,
+                       unresolvedActionDays=0, missingRaw=0)
+            row["execution"][part].update(strategy=leg, control=leg, tradeReview=dict(trades=[]),
+                controlReview=dict(trades=[]), curve=[[END, 1., 1.]], openingGaps={}, actionErrors={}, unresolved=[],
+                concentration={"strategy": {"peak": 0}, "control": {"peak": 0}},
+                contributions=dict(net=0., feeEffect=0., residual=0.))
+        return raw
+    monkeypatch.setattr(personal_study, "evaluate", completed)
+    parent = personal_jobs.enqueue(lab, 1, "INDEPENDENT", NOW)["jobId"]
+    lab.jobs.study(parent, read(lab, parent))
+    return parent
+
+
+def test_cost_comparison_freezes_original_sandbox_reuses_archive_and_never_creates_books(lab, monkeypatch):
+    from finscope_market_data.paper.desk_replay import PersonalCommand
+    parent = cost_parent(lab, monkeypatch)
+    cmd = PersonalCommand(operation="COST", revision=1)
+    job = personal_jobs.enqueue(lab, 1, cmd.operation, NOW, parent)["jobId"]
+    assert personal_jobs.enqueue(lab, 1, cmd.operation, NOW, parent)["jobId"] == job
+    before, after = read(lab, parent), read(lab, job)
+    assert after["programs"][0]["code"] == before["programs"][0]["code"]
+    assert after["costParent"] == parent and "parent" not in after
+    assert all(before[k] == after[k] for k in ("image", "profile", "researchStart", "researchDate"))
+    response = personal_study.evaluate(lab, after)
+    study = next(iter(response["studies"].values()))
+    study["selection"]["sessions"][START]["control"] = {}
+    study["execution"]["development"]["controlOrders"] = [{"code": "600001"}]
+    with pytest.raises(ValueError, match="未复现"):
+        personal_jobs.publish(lab, job, after, response)
+    study["execution"]["development"]["controlOrders"] = []
+    personal_jobs.publish(lab, job, after, response)
+    assert not study["paperTier"] and "无法评估" in study["tierReasons"][0]
+    assert study["validation"]["costStudy"]["holdout"]["net"] == 0
+    with lab.db() as db:
+        assert db.execute("SELECT count(*) FROM paper_account").fetchone()[0] == 2
+    assert before == read(lab, parent) and not lab.source_path.exists()
+    with pytest.raises(ValueError, match="原策略"):
+        personal_jobs.enqueue(lab, 1, "COST", NOW, job)
+    personal_profile.save(lab, 1, Profile(capital=9000))
+    with pytest.raises(ValueError, match="画像"):
+        personal_jobs.enqueue(lab, 2, "COST", NOW, parent)
+
+
+def test_cost_publication_rechecks_parent_digest(lab, monkeypatch):
+    parent = cost_parent(lab, monkeypatch)
+    job = personal_jobs.enqueue(lab, 1, "COST", NOW, parent)["jobId"]
+    after = read(lab, job)
+    with lab.db() as db:
+        db.execute("UPDATE paper_walk_result SET result=json_set(result,'$.changed',1) WHERE job=?", (parent,))
+    with pytest.raises(ValueError, match="档案已变化"):
+        personal_jobs.publish(lab, job, after, personal_study.evaluate(lab, after))

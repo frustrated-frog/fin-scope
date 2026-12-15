@@ -12,7 +12,7 @@ from ..providers.base import ProviderError
 from ..research_panel import stock_key
 from ..risk_factors import BENCHMARK
 from . import alpha_forward_prices, cross_allocation, cross_lot_retention, cross_targets, forward_attribution, research_rights
-from . import cross_contracts, cross_flows, cross_migration
+from . import cross_contracts, cross_flows, cross_migration, personal_micro
 from .alpha_daily import get
 from .cross_universe import DatedSelection, UniverseScreen
 from .cross_focus import marginal_budget
@@ -133,11 +133,13 @@ def match_targets(book, weights, bars, end, retry):
         profile.check(weights.keys() | book["positions"].keys())
         if any(w > profile.maxWeight + 1e-10 for w in weights.values()):
             raise ValueError("个人账户目标超出单股上限")
+    personal_cost = (book.get("crossAllocation") or {}).get("personalCost")
     return cross_targets.trade(
         book, weights, bars, end.replace(minute=30), quote=lambda bar: bar.open,
         capacity=lambda bar: (int(bar.volume * .05), "首根五分钟成交量的 5% 不足一个交易单位"),
         reject=lambda order, bar, _: unfilled_reason(order, bar, end), retry=retry,
-        bounds=lambda bar: (bar.low, bar.high), opening_policy=cross_lot_retention.apply,
+        bounds=lambda bar: (bar.low, bar.high),
+        opening_policy=personal_micro.apply if personal_cost else cross_lot_retention.apply,
     )
 
 
@@ -270,10 +272,16 @@ def decide_portfolio(book, rows, day, program, capital, end, control, raw, panel
                 weights, _ = marginal_budget(weights, book, {day: market}, day, events, carry=False)
                 if events:
                     policy["marginalBudget"] = events[0]
-            cross_lot_retention.freeze(decision, policy, weights, held, day)
+            if isinstance(program, personal_micro.CostRuntime):
+                program.freeze(policy, weights, held, day, decision)
+            else:
+                cross_lot_retention.freeze(decision, policy, weights, held, day)
         return weights, policy
     if decision and isinstance(program, PersonalRuntime):
-        return decision, {"method": "PERSONAL", "maxWeight": program.profile.maxWeight}
+        policy = {"method": "PERSONAL", "maxWeight": program.profile.maxWeight}
+        if isinstance(program, personal_micro.CostRuntime):
+            program.freeze(policy, decision, held, day)
+        return decision, policy
     return decision, None
 
 

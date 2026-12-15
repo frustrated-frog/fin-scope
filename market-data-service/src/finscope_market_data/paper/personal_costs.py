@@ -75,7 +75,8 @@ def historical(sample, control=False):
         fills = [(e["at"][:10], e) for e in sample[orders] if e["action"] == "成交"]
         if len(fills) != sample[arm]["fills"]:
             raise ValueError("成交笔数与账本不符")
-        return costs(fills, quantities, sample[arm]["fees"])
+        summary = costs(fills, quantities, sample[arm]["fees"])
+        return dict(summary, concentration=sample.get("concentration", {}).get(arm))
     except (KeyError, TypeError, ValueError) as err:
         return {"reason": str(err) if isinstance(err, ValueError) else "旧档案缺少逐笔成交或持仓路径"}
 

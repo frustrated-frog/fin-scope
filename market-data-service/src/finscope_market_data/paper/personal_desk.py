@@ -39,6 +39,9 @@ def report(raw):
         block = {k: sample[k] for k in ("start", "end", "days", "benchmark", "strategy", "control")}
         block["series"] = cross_job.return_series(sample)
         block["costs"] = {arm: personal_costs.historical(sample, arm == "control") for arm in ("strategy", "control")}
+        if row["validation"].get("costStudy"):
+            block["experiment"] = dict(row["validation"]["costStudy"][phase],
+                                       decisions=sample.get("lotDecisions", [[], []])[0])
         block["audit"] = {k: sum(a[k] for a in values) for k in ("observed", "permitted", "eligible")}
         block["reference"] = row["validation"].get("reference", {}).get(phase)
         summary[phase] = block
@@ -75,7 +78,7 @@ def snapshot(lab, selected=None, now=None):
             json_extract(request,'$.personalStudy') kind,json_extract(request,'$.revision') revision,
             json_extract(request,'$.parent') parent,json_extract(request,'$.programs[0].name') name,
             json_extract(request,'$.researchDate') day,json_extract(request,'$.profile') profile,
-            json_extract(request,'$.feedback') feedback
+            json_extract(request,'$.feedback') feedback,json_extract(request,'$.costParent') costParent
             FROM paper_job WHERE id IN (SELECT id FROM paper_job ORDER BY id DESC LIMIT 40) OR id=?
             ORDER BY id DESC""", (selected,))
         jobs = [dict(r, profile=json.loads(r["profile"]), feedback=json.loads(r["feedback"]) if r["feedback"] else None)
@@ -89,8 +92,15 @@ def snapshot(lab, selected=None, now=None):
             WHERE json_extract(a.book,'$.profileRevision')=? OR t.job=? OR a.id IN (
                 SELECT id FROM paper_account WHERE json_type(book,'$.members')='array' ORDER BY id DESC LIMIT 10)
             ORDER BY a.id""", (revision, selected))]
-    losses = {v["code"] for r in reports for v in r.get("main", {}).get("losers", [])}
-    codes = sorted(losses | {c for a in accounts for c in (a["crossTargets"] or {}).keys() | a["positions"].keys()})
+    codes = {v["code"] for r in reports for v in r.get("main", {}).get("losers", [])}
+    if study:
+        for phase in cross_revision.PHASES:
+            block = study[phase]
+            codes.update(d["code"] for d in block.get("experiment", {}).get("decisions", []))
+            for leg in block["costs"].values():
+                if (leg.get("concentration") or {}).get("code"):
+                    codes.add(leg["concentration"]["code"])
+    codes = sorted(codes | {c for a in accounts for c in (a["crossTargets"] or {}).keys() | a["positions"].keys()})
     return {"revision": revision, "profile": settings.model_dump(), "available": available(lab.source_path),
             "validation": {"reports": reports, "through": personal_feedback.cutoff(now), "window": personal_feedback.WINDOW,
                            "block": personal_feedback.BLOCK, "next": brief},

@@ -6,7 +6,7 @@ from datetime import datetime, time, timedelta
 
 from ..forecast.trading_calendar import previous_session
 from ..research_archive import DB_NAME
-from . import cross_job, personal_feedback, personal_profile, personal_study
+from . import cross_job, personal_cost_study, personal_feedback, personal_profile, personal_study
 from .cross_execution import ArchivedTape
 from .cross_protocol import DynamicProgram
 from .engine import SHANGHAI
@@ -41,7 +41,8 @@ def dates(root, today):
 
 def development(db, revision):
     records = db.execute("""SELECT w.result FROM paper_job j JOIN paper_walk_result w ON w.job=j.id
-        WHERE j.state='DONE' AND json_extract(j.request,'$.revision')=? ORDER BY j.id DESC LIMIT 5""", (revision,))
+        WHERE j.state='DONE' AND json_extract(j.request,'$.revision')=?
+          AND json_extract(j.request,'$.personalStudy')<>'COST' ORDER BY j.id DESC LIMIT 5""", (revision,))
     evidence = []
     for record, in records:
         study = next(iter(json.loads(record)["studies"].values()))
@@ -61,8 +62,10 @@ def direction(db, revision, reports, *, lots=False):
 
 
 def enqueue(lab, revision, kind, now, parent=None):
+    if kind == "COST":
+        return personal_cost_study.enqueue(lab, revision, parent)
     if kind not in ("ADAPT", "INDEPENDENT", "ASTRA", "LOTS") or (kind == "ADAPT") != bool(parent):
-        raise ValueError("请指定个人研究类型，只有适配任务可指定原研究")
+        raise ValueError("请指定个人研究类型，只有适配或成本对照可指定原研究")
     with lab.db() as db:
         lab.jobs.schema(db)
         db.execute("BEGIN")
@@ -102,6 +105,8 @@ def publish(lab, job, request, result):
             raise ValueError("个人研究任务与冻结输入不符")
         if record["state"] == "DONE":
             return
+        if request["personalStudy"] == "COST":
+            personal_cost_study.verify(db, request, row)
         revision, profile = personal_profile.current(db)
         if revision == request["revision"] and row["paperTier"]:
             frozen = personal_profile.Profile.model_validate(request["profile"])

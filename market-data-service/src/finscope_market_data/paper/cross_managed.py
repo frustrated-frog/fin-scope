@@ -7,6 +7,8 @@ from .cross_focus import valuations
 from .cross_opportunity import quality_inputs
 from .cross_panel import period
 from .cross_timing import TimingProgram, environment
+from .personal_costs import concentration
+from .personal_profile import PersonalRuntime
 
 
 def schedule(panel, days, selection, cadence, *, fill=False, market=None, quality=None, prices=None):
@@ -99,6 +101,11 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
             attribution.points[1], capital, panel=panel, detail=True)
         executed["unresolved"] = sorted({claim for arm in attribution.points for p in arm
                                           for claim in p.get("unresolvedActions", [])})
+    if five_minute and isinstance(runtime, PersonalRuntime):
+        executed["concentration"] = {
+            arm: concentration([p for p in points if p["at"][11:16] == "15:00"])
+            for arm, points in zip(("strategy", "control"), attribution.points)
+        }
     if baseline is not None:
         executed["matchesOriginalControl"] = same_as_control
     # The fractional chart is a projection of frozen decisions. It never drives the next signal.
