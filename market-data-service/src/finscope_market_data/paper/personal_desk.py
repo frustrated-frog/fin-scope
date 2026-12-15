@@ -1,15 +1,17 @@
 """Bounded views and commands for personal research. All identifiers are private to this lab."""
 import json
+from datetime import datetime
 
 from . import (
     cross_job,
     cross_revision,
+    personal_feedback,
     personal_jobs,
     personal_portfolio,
     personal_profile,
 )
 from .cross_execution import ArchivedTape
-from .engine import COMMISSION_RATE, MIN_COMMISSION, SELL_TAX, SLIPPAGE
+from .engine import COMMISSION_RATE, MIN_COMMISSION, SELL_TAX, SHANGHAI, SLIPPAGE
 
 
 def available(path):
@@ -59,18 +61,23 @@ def account(db, row, root, current):
     return item
 
 
-def snapshot(lab, selected=None):
+def snapshot(lab, selected=None, now=None):
+    now = now or datetime.now(SHANGHAI)
     with lab.db() as db:
         lab.jobs.schema(db)
         db.execute("BEGIN")
         revision, settings = personal_profile.current(db)
+        reports = personal_feedback.reviews(db, revision, lab.index_store, now)
+        brief = personal_jobs.direction(db, revision, reports)
         rows = db.execute("""SELECT id,state,created,json_extract(log,'$[#-1]') message,
             json_extract(request,'$.personalStudy') kind,json_extract(request,'$.revision') revision,
             json_extract(request,'$.parent') parent,json_extract(request,'$.programs[0].name') name,
-            json_extract(request,'$.researchDate') day,json_extract(request,'$.profile') profile
+            json_extract(request,'$.researchDate') day,json_extract(request,'$.profile') profile,
+            json_extract(request,'$.feedback') feedback
             FROM paper_job WHERE id IN (SELECT id FROM paper_job ORDER BY id DESC LIMIT 40) OR id=?
             ORDER BY id DESC""", (selected,))
-        jobs = [dict(r, profile=json.loads(r["profile"])) for r in rows]
+        jobs = [dict(r, profile=json.loads(r["profile"]), feedback=json.loads(r["feedback"]) if r["feedback"] else None)
+                for r in rows]
         if not selected and jobs:
             selected = jobs[0]["id"]
         raw = db.execute("SELECT result FROM paper_walk_result WHERE job=?", (selected,)).fetchone()
@@ -80,8 +87,11 @@ def snapshot(lab, selected=None):
             WHERE json_extract(a.book,'$.profileRevision')=? OR t.job=? OR a.id IN (
                 SELECT id FROM paper_account WHERE json_type(book,'$.members')='array' ORDER BY id DESC LIMIT 10)
             ORDER BY a.id""", (revision, selected))]
-    codes = sorted({c for a in accounts for c in (a["crossTargets"] or {}).keys() | a["positions"].keys()})
+    losses = {v["code"] for r in reports for v in r.get("main", {}).get("losers", [])}
+    codes = sorted(losses | {c for a in accounts for c in (a["crossTargets"] or {}).keys() | a["positions"].keys()})
     return {"revision": revision, "profile": settings.model_dump(), "available": available(lab.source_path),
+            "validation": {"reports": reports, "through": personal_feedback.cutoff(now), "window": personal_feedback.WINDOW,
+                           "block": personal_feedback.BLOCK, "next": brief},
             "jobs": jobs, "accounts": accounts, "study": study, "selected": selected, "codes": codes,
             "costs": {"commission": COMMISSION_RATE, "minimum": MIN_COMMISSION, "sellTax": SELL_TAX,
                       "slippage": SLIPPAGE}}
@@ -93,7 +103,7 @@ def handle(lab, query, now):
         from .cross_trial_report import report as trial
         return trial(lab, query.researchJob, query.trialPhase, query.trialSource)
     if not cmd:
-        return snapshot(lab, query.researchJob)
+        return snapshot(lab, query.researchJob, now)
     if cmd.operation == "SAVE":
         if cmd.settings is None:
             raise ValueError("缺少个人画像")

@@ -154,3 +154,31 @@ def test_first_combined_close_recovers_only_matching_book_marks_without_overwrit
         db.execute("UPDATE paper_account SET book=json_set(book,'$.last',null) WHERE id=?", (master,))
         assert json.loads(db.execute("SELECT point FROM paper_point WHERE id=?", (master,)).fetchone()[0]) == p
     assert view(lab)["verdict"] == "PORTFOLIO"
+
+
+def test_direction_uses_only_settled_aggregates_and_rotates_evidence(tmp_path):
+    row = view(fixture(tmp_path, 1))
+    first = feedback.brief([row])
+    assert first["topic"] == "LOTS" and first["through"] == DAYS[-1]
+    assert first["samples"][0]["worstNet"] == -10
+    assert "600001" not in str(first) and "holdings" not in str(first)
+    assert feedback.brief([row], ["LOTS"])["topic"] == "COST"
+    assert feedback.brief([row], ["LOTS", "COST"])["topic"] == "LOSS"
+    row["main"]["switchDays"] = 1
+    assert feedback.brief([row], ["LOTS", "COST", "LOSS"])["topic"] == "TURNOVER"
+    assert feedback.brief([{"reason": "缺少行情"}])["topic"] == "DISCOVER"
+
+
+def test_desk_shows_today_but_repeated_request_keeps_frozen_feedback(tmp_path, monkeypatch):
+    from finscope_market_data.paper import personal_desk
+    lab = fixture(tmp_path, 1)
+    monkeypatch.setattr(personal_jobs, "dates", lambda *_: ("2026-09-29", "2026-12-14"))
+    job = personal_jobs.enqueue(lab, 1, "LOTS", NOW)["jobId"]
+    with lab.db() as db:
+        db.execute("UPDATE paper_job SET request=json_set(request,'$.profile',json(?)) WHERE id=1",
+                   (Profile().model_dump_json(),))
+        db.execute("DELETE FROM paper_point WHERE id=1")
+    assert personal_jobs.enqueue(lab, 1, "LOTS", NOW)["jobId"] == job
+    snap = personal_desk.snapshot(lab, job, NOW)
+    assert snap["validation"]["reports"][0]["verdict"] == "WATCH"
+    assert snap["jobs"][0]["feedback"]["samples"][0]["net"] == -.001

@@ -1,4 +1,5 @@
 """Personal-only research. Shared observations, isolated selection, cash and frozen evidence."""
+import ast
 from collections import Counter
 from inspect import getsource
 
@@ -53,17 +54,67 @@ def independent(start, holdout):
         screen=UniverseScreen(filters=[], rankBy="avg_amount_20", descending=True, count=120))
 
 
+def _budget(ctx):
+    held = ctx["positionDetails"]
+    keep = []
+    for code, pos in sorted(held.items()):
+        if pos["stale"] or (pos["price"] > .93 * pos["averageCost"] and pos["holdingCalendarDays"] < 10):
+            keep.append(code)
+    choices = []
+    for code, row in ctx["rows"].items():
+        if code in held:
+            continue
+        risk, trend, week = row["volatility_20"], row["relative_momentum_20"], row["momentum_5"]
+        if not risk or trend is None or week is None or trend <= 0 or week < 0:
+            continue
+        if not ctx["control"]:
+            price = ctx["rawCloses"].get(code)
+            if not price:
+                continue
+            gross = price * (200 if code.startswith(("688", "689")) else 100) * 1.0005
+            if gross + max(5., gross * .0003) > .15 * ctx["equity"]:
+                continue
+        choices.append((risk, code))
+    return dict(ranked=keep + [code for _, code in sorted(choices)], slots=6, exposure=.9,
+                maxWeight=.30, rebalanceBand=.05)
+
+
+def lot_study(start, holdout):
+    return DynamicProgram(
+        name="六席低波 · 整手预算顺延", family="LOW_RISK", cadence="DAILY", start=start, holdoutDays=holdout,
+        hypothesis="按六席均分的预算预筛新仓，能否降低整手造成的目标偏离并改善扣费后收益？",
+        originalMethod="日均成交额前 120 名中，近二十日上涨且近五日未跌的候选按低波动优先。",
+        adaptation="预留一成现金，新仓一手含费超过权益的 15% 时顺延。持有满十个自然日或跌至成本的 93% 时退出。",
+        controlDescription="相同筛选、六席、总仓位和退出规则，仅取消新仓的一手 15% 预算预筛。两组均受画像上限约束。",
+        falsifier="留出段若平均目标偏离未下降，或扣费后收益未领先对照，则不支持整手预算顺延。",
+        code=getsource(_budget).replace("def _budget(", "def decide(", 1),
+        screen=UniverseScreen(filters=[], rankBy="avg_amount_20", descending=True, count=120))
+
+
+def same_rule(program, previous):
+    if program.screen.model_dump(mode="json") != previous["screen"] or program.cadence != previous["cadence"]:
+        return False
+    try:
+        return ast.dump(ast.parse(program.code)) == ast.dump(ast.parse(previous["code"]))
+    except (SyntaxError, RecursionError) as exc:
+        raise ValueError("个人研究源码语法无效") from exc
+
+
 def author(invoke, request):
     profile = Profile.model_validate(request["profile"])
     source = {"kind": "个人专项", "profile": profile.model_dump(exclude={"automatic"}),
               "fees": {"commissionRate": COMMISSION_RATE, "minimum": MIN_COMMISSION,
                        "sellTax": SELL_TAX, "slippage": SLIPPAGE},
-              "priorDevelopment": request["priorDevelopment"]}
+              "priorDevelopment": request["priorDevelopment"], "forward": request.get("feedback")}
     direction = {"pool": "MARKET_DAILY", "idea": (
         "独立提出适合该虚拟账户的新假设与可证伪对照。固定 DAILY，最多初筛 300 只。"
         "全市场初筛后，仅提供主板和画像开启的板块，gem 为创业板，star 为科创板。"
         "不含基金和北交所。考虑单股上限、现金、整手、最低佣金、风险退出与实际持仓。"
-        "开盘首根五分钟撮合。不得以日期或证券代码特判。不读取历史留出结果。")}
+        "开盘首根五分钟撮合。不得以日期或证券代码特判。不读取历史留出结果。"
+        "优先验证 forward.idea。一次只改变一个机制，对照移除该机制。forward.samples 仅是模拟账户汇总，"
+        "job 为空的是统一组合，禁止与独立账户相加。turnover 为双边成交额除期初权益，switchDays 为同日买卖天数，"
+        "missed 为开盘目标未持有次数，zeroLots 为有报价但整手分配为零的次数，空值代表未记录。"
+        "短期反馈只能提出问题，不能据此调参或宣称策略有效。历史样本属于复验。")}
     context = {"capital": profile.capital, "direction": direction, "researchSource": source, "portfolioAware": True}
     program = cross_protocol.author_dynamic(invoke, context, request["researchStart"], request["holdoutDays"])
     if program.cadence != "DAILY" or program.screen.count > 300:

@@ -142,3 +142,36 @@ def test_schedule_only_changes_keep_active_revision_and_in_flight_study(lab, mon
     assert personal_profile.save(lab, 1, Profile(capital=7000, automatic=True)) == 2
     with lab.db() as db:
         assert personal_profile.current(db) == (2, Profile(capital=7000, automatic=True))
+
+
+def test_astra_detects_renamed_duplicate_and_isolates_other_profiles(lab, monkeypatch):
+    monkeypatch.setattr(personal_study, "evaluate", result)
+    seed = personal_study.lot_study(START, 20)
+    messages = []
+
+    def generate(_, message):
+        messages.append(message)
+        return seed.model_copy(update={"name": "不同名字", "code": seed.code + "\n# 只加注释" * len(messages)})
+
+    monkeypatch.setattr(personal_jobs, "invoke", generate)
+    job = personal_jobs.enqueue(lab, 1, "ASTRA", NOW)["jobId"]
+    lab.jobs.study(job, read(lab, job))
+    assert "forward" in messages[0] and "zeroLots" in messages[0]
+    monkeypatch.setattr(personal_jobs, "dates", lambda *_: (START, "2026-12-14"))
+    job2 = personal_jobs.enqueue(lab, 1, "ASTRA", NOW)["jobId"]
+    with pytest.raises(ValueError, match="规则重复"):
+        lab.jobs.study(job2, read(lab, job2))
+    personal_profile.save(lab, 1, Profile(capital=7500))
+    job3 = personal_jobs.enqueue(lab, 2, "ASTRA", NOW)["jobId"]
+    assert not read(lab, job3)["priorDevelopment"] and not read(lab, job3)["feedback"]["samples"]
+
+
+def test_six_slot_budget_filter_charges_a_minimum_fee_and_preserves_exit():
+    row = dict(volatility_20=.02, relative_momentum_20=.04, momentum_5=0.)
+    prices = {"600001": 14.95, "600002": 14.94, "688123": 8., "600003": 5.}
+    ctx = dict(positionDetails={"600003": dict(stale=False, price=5., averageCost=6., holdingCalendarDays=1)},
+               equity=10000, rows=dict.fromkeys(prices, row), rawCloses=prices, control=False)
+    main = personal_study._budget(ctx)
+    peer = personal_study._budget(dict(ctx, control=True))
+    assert main["ranked"] == ["600002"] and peer["ranked"] == ["600001", "600002", "688123"]
+    assert dict(main, ranked=[]) == dict(peer, ranked=[])

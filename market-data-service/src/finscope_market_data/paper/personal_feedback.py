@@ -106,9 +106,11 @@ def metrics(closes, points, capital):
         high = max(high, close["equity"])
         drawdown = max(drawdown, 1 - close["equity"] / high)
     opens = [p for p in points if p["at"][11:16] == "09:35"]
+    switches = sum({"BUY", "SELL"} <= {e.get("side") for e in p["events"] if e["action"] == "成交"}
+                   for p in opens)
     coverage = [p["targetDeviation"] for p in opens if p.get("targetDeviation")]
     return dict(opening=opening, equity=days[-1]["equity"], net=net / opening, pnl=net,
-                drawdown=drawdown, fills=len(fills), fees=fees, amount=amount, turnover=amount/opening,
+                drawdown=drawdown, fills=len(fills), fees=fees, amount=amount, turnover=amount/opening, switchDays=switches,
                 minimumFees=sum(abs(e["fee"] - e.get("stampTax", 0) - MIN_COMMISSION) < .005 for e in fills),
                 unfilled=sum(e.get("fillStatus") in ("UNFILLED", "PARTIAL") for e in events),
                 targets=sum(d["targetCount"] for d in coverage),
@@ -254,3 +256,42 @@ def record(lab, now):
         db.executemany("INSERT OR IGNORE INTO personal_review VALUES(?,?,?,?,?,?)", [
             (r["id"], through, revision, r["verdict"], json.dumps(r, ensure_ascii=False, allow_nan=False), now.isoformat())
             for r in result if r.get("end") == through])
+
+
+DIRECTIONS = {
+    "LOTS": "检查整手和分配预算导致的持仓缺口，尝试按含费一手金额顺延候选。",
+    "COST": "针对小额成交触发最低佣金，验证减少微调能否改善扣费结果。",
+    "TURNOVER": "检查同日买卖和换仓，验证延迟替换或提高新仓门槛的净效果。",
+    "LOSS": "分析拖累较大的持仓，验证入场条件或风险退出能否减少亏损。",
+    "DISCOVER": "从可用日频信息提出独立假设，保留可证伪的同条件对照。",
+}
+
+
+def brief(reports, previous=(), *, lots=False):
+    """Only forward aggregates are model input. The original daily evidence stays local."""
+    fields = ("net", "drawdown", "fills", "turnover", "switchDays", "fees", "minimumFees", "unfilled",
+              "targets", "missed", "zeroLots", "lossCount")
+    samples, issues = [], set()
+    for row in reports:
+        if not row.get("main"):
+            continue
+        main = row["main"]
+        sample = {k: row[k] for k in ("id", "job", "start", "end", "days", "benchmark", "verdict", "excluded")}
+        sample.update({k: main[k] for k in fields})
+        sample["controlNet"] = (row.get("control") or {}).get("net")
+        sample["worstNet"] = min((r["net"] for r in main["losers"]), default=None)
+        samples.append(sample)
+        if main["missed"]:
+            issues.add("LOTS")
+        if main["switchDays"]:
+            issues.add("TURNOVER")
+        if main["minimumFees"]:
+            issues.add("COST")
+        if main["lossCount"]:
+            issues.add("LOSS")
+        if len(samples) >= 6:
+            break
+    options = [key for key in DIRECTIONS if key in issues] or ["DISCOVER"]
+    topic = "LOTS" if lots else min(options, key=lambda k: previous.count(k))
+    return dict(topic=topic, idea=DIRECTIONS[topic], samples=samples,
+                through=max((r["end"] for r in samples), default=None))

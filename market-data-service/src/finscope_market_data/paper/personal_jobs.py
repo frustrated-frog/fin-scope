@@ -39,9 +39,9 @@ def dates(root, today):
     return days[-1], days[0]
 
 
-def development(db):
+def development(db, revision):
     records = db.execute("""SELECT w.result FROM paper_job j JOIN paper_walk_result w ON w.job=j.id
-        WHERE j.state='DONE' ORDER BY j.id DESC LIMIT 5""")
+        WHERE j.state='DONE' AND json_extract(j.request,'$.revision')=? ORDER BY j.id DESC LIMIT 5""", (revision,))
     evidence = []
     for record, in records:
         study = next(iter(json.loads(record)["studies"].values()))
@@ -53,13 +53,24 @@ def development(db):
     return evidence
 
 
+def direction(db, revision, reports, *, lots=False):
+    recent = db.execute("""SELECT json_extract(request,'$.feedback.topic') FROM paper_job
+        WHERE state='DONE' AND json_extract(request,'$.revision')=?
+        AND json_type(request,'$.feedback.topic')='text' ORDER BY id DESC LIMIT 5""", (revision,))
+    return personal_feedback.brief(reports, [r[0] for r in recent], lots=lots)
+
+
 def enqueue(lab, revision, kind, now, parent=None):
-    if kind not in ("ADAPT", "INDEPENDENT", "ASTRA") or (kind == "ADAPT") != bool(parent):
+    if kind not in ("ADAPT", "INDEPENDENT", "ASTRA", "LOTS") or (kind == "ADAPT") != bool(parent):
         raise ValueError("请指定个人研究类型，只有适配任务可指定原研究")
     with lab.db() as db:
         lab.jobs.schema(db)
+        db.execute("BEGIN")
         profile = personal_profile.require(db, revision)
-        evidence = development(db) if kind == "ASTRA" else []
+        evidence = development(db, revision) if kind == "ASTRA" else []
+        if kind in ("ASTRA", "LOTS"):
+            reports = personal_feedback.reviews(db, revision, lab.index_store, now)
+            feedback = direction(db, revision, reports, lots=kind == "LOTS")
     request = {"personalStudy": kind, "revision": revision, "profile": profile.model_dump(),
                "capital": profile.capital, "portfolioAware": True, "mechanism": "personal"}
     if parent:
@@ -72,7 +83,11 @@ def enqueue(lab, revision, kind, now, parent=None):
         if kind == "INDEPENDENT":
             request["programs"] = [personal_study.independent(start, 20).model_dump(mode="json")]
         else:
-            request["priorDevelopment"] = evidence
+            request["feedback"] = feedback
+            if kind == "LOTS":
+                request["programs"] = [personal_study.lot_study(start, 20).model_dump(mode="json")]
+            else:
+                request["priorDevelopment"] = evidence
     key = f"personal:v1:{revision}:{kind}:{parent or request['researchDate']}"
     return lab.jobs.submit(request, key)
 
@@ -122,6 +137,13 @@ class PersonalJobs(ResearchJobs):
             if request["personalStudy"] != "ASTRA":
                 raise ValueError("个人研究缺少策略源码")
             program = personal_study.author(invoke, request)
+            with self.lab.db() as db:
+                prior = db.execute("""SELECT id,json_extract(request,'$.programs[0]') FROM paper_job
+                    WHERE state='DONE' AND json_extract(request,'$.revision')=?
+                      AND json_extract(request,'$.personalStudy')='ASTRA'""", (request["revision"],))
+                for other, raw in prior:
+                    if personal_study.same_rule(program, json.loads(raw)):
+                        raise ValueError(f"与个人研究 R{other} 的初筛和规则重复，请重试生成新假设")
             request["programs"] = [program.model_dump(mode="json")]
         request["image"] = image
         with self.lab.db() as db:
