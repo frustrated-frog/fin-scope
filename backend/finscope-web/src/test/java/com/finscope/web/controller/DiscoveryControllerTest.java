@@ -9,6 +9,7 @@ import com.finscope.rpc.discoveries.IndustrySnapshotClient;
 import com.finscope.rpc.marketintel.FinanceHttpClient;
 import com.finscope.rpc.marketintel.FinanceHttpResponse;
 import com.finscope.service.discoveries.DiscoveryService;
+import com.finscope.service.discoveries.DiscoveryStudyService;
 import com.finscope.web.config.CorsConfig;
 import com.finscope.web.config.FinScopeProperties;
 import com.finscope.web.handler.ApiExceptionHandler;
@@ -33,6 +34,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class DiscoveryControllerTest {
     @Autowired
     private MockMvc mvc;
+    @MockBean
+    private DiscoveryStudyService studies;
     @MockBean
     private DiscoveryRepository repository;
     @MockBean

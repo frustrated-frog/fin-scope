@@ -44,7 +44,7 @@ public class DiscoveryRepository {
                 number(rs.getObject(7)), number(rs.getObject(8))));
     }
 
-    private static Double number(Object value) {
+    static Double number(Object value) {
         return value instanceof Number n && Double.isFinite(n.doubleValue()) ? n.doubleValue() : null;
     }
 

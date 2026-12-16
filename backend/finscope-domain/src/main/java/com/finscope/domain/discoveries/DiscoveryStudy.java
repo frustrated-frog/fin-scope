@@ -12,5 +12,20 @@ public record DiscoveryStudy(String scannedAt, String asOf, List<Event> events, 
         }
     }
 
+    public record Review(Event event, String left, String right, boolean crossMarket, String indicator,
+                         String warrant, List<Window> windows) {}
+
+    public record Window(int span, String end, Outcome outcome, Comparison similar, Comparison ordinary) {}
+
+    public record Comparison(int count, Double median, int positive) {}
+
+    public record Outcome(long eventId, int span, String end, double left, Double right, Double benchmark,
+                          Double leftFlow, Double rightFlow, Double material, Double stock) {
+        public Double spread() {
+            Double reference = right != null ? right : benchmark;
+            return reference == null ? null : left - reference;
+        }
+    }
+
     public record Track(String kind, String name, String sector, Map<String, Double> eligible) {}
 }

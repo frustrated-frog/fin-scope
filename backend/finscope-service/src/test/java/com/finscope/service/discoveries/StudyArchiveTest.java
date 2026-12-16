@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finscope.common.exception.ExternalServiceException;
 import com.finscope.dao.discoveries.IndustryArchive;
 import com.finscope.domain.discoveries.DiscoveryStudy.Event;
+import com.finscope.domain.discoveries.DiscoveryStudy.Outcome;
 import com.finscope.domain.discoveries.DiscoveryTape;
 import com.finscope.domain.discoveries.IndustryHistory;
 import com.finscope.rpc.discoveries.SectorCloseClient;
@@ -65,7 +66,14 @@ class StudyArchiveTest {
                 42, 22, 1, null)), now.plusDays(1));
         assertEquals(2, archive.events().size());
         assertEquals(85, archive.events().getLast().value());
-        assertEquals("2026-12-15T17:00", archive.events().getLast().seen());
+        var saved = archive.events().getLast();
+        assertEquals("2026-12-15T17:00", saved.seen());
+        var window = new Outcome(saved.id(), 1, "2026-12-11", 1, null, 2d, null, null, null, null);
+        archive.settle(List.of(window));
+        assertEquals(List.of(window), archive.outcomes());
+        archive.settle(List.of(new Outcome(saved.id(), 1, window.end(), 15, null, 3d, 10d, null, null, null)));
+        assertEquals(1, archive.outcomes().getFirst().left());
+        assertEquals(10, archive.outcomes().getFirst().leftFlow());
     }
 
     @Test

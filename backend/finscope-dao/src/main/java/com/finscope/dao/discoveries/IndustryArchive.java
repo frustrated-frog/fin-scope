@@ -2,6 +2,7 @@ package com.finscope.dao.discoveries;
 
 import com.finscope.common.enums.discoveries.IndustryIndicator;
 import com.finscope.domain.discoveries.DiscoveryStudy.Event;
+import com.finscope.domain.discoveries.DiscoveryStudy.Outcome;
 import com.finscope.domain.discoveries.DiscoveryTopic;
 import com.finscope.domain.discoveries.DiscoveryTopic.Reading;
 import com.finscope.domain.discoveries.DiscoveryTopic.Story;
@@ -27,6 +28,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 
+import static com.finscope.dao.discoveries.DiscoveryRepository.number;
+
 @Repository
 public class IndustryArchive implements InitializingBean {
     @Value("${finscope.data-root:../data}")
@@ -50,6 +53,12 @@ public class IndustryArchive implements InitializingBean {
                     id INTEGER PRIMARY KEY, day INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
                     sector TEXT, value REAL NOT NULL, prior INTEGER NOT NULL, matches INTEGER NOT NULL,
                     seen INTEGER NOT NULL, UNIQUE(day,kind,name))
+                """);
+        archive.execute("""
+                CREATE TABLE IF NOT EXISTS follow_up(
+                    event INTEGER NOT NULL, span INTEGER NOT NULL, day INTEGER NOT NULL, a REAL NOT NULL,
+                    b REAL, benchmark REAL, flow_a REAL, flow_b REAL, material REAL, stock REAL,
+                    PRIMARY KEY(event,span)) WITHOUT ROWID
                 """);
         archive.execute("""
                 CREATE TABLE IF NOT EXISTS sector_close(
@@ -90,6 +99,29 @@ public class IndustryArchive implements InitializingBean {
                 """, (rs, n) -> new Event(rs.getLong(1), LocalDate.ofEpochDay(rs.getLong(2)).toString(),
                 rs.getString(3), rs.getString(4), rs.getString(5), rs.getDouble(6), rs.getInt(7), rs.getInt(8),
                 LocalDateTime.ofEpochSecond(rs.getLong(9) * 60, 0, ZoneOffset.ofHours(8)).toString()));
+    }
+
+    public List<Outcome> outcomes() {
+        return archive.query("""
+                SELECT event,span,day,a,b,benchmark,flow_a,flow_b,material,stock
+                FROM follow_up WHERE event IN (SELECT id FROM anomaly ORDER BY day DESC,kind DESC,name DESC LIMIT 5000)
+                """, (rs, n) -> new Outcome(rs.getLong(1), rs.getInt(2), LocalDate.ofEpochDay(rs.getLong(3)).toString(),
+                rs.getDouble(4), number(rs.getObject(5)), number(rs.getObject(6)),
+                number(rs.getObject(7)), number(rs.getObject(8)), number(rs.getObject(9)),
+                number(rs.getObject(10))));
+    }
+
+    public void settle(List<Outcome> rows) {
+        if (!rows.isEmpty()) {
+            write.executeWithoutResult(status -> archive.batchUpdate("""
+                    INSERT INTO follow_up VALUES(?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(event,span) DO UPDATE SET
+                    flow_a=coalesce(flow_a,excluded.flow_a),flow_b=coalesce(flow_b,excluded.flow_b),
+                    material=coalesce(material,excluded.material),stock=coalesce(stock,excluded.stock),
+                    benchmark=coalesce(benchmark,excluded.benchmark) WHERE day=excluded.day
+                    """, rows.stream().map(r -> new Object[]{r.eventId(), r.span(), LocalDate.parse(r.end()).toEpochDay(),
+                    r.left(), r.right(), r.benchmark(), r.leftFlow(), r.rightFlow(), r.material(), r.stock()}).toList()));
+        }
     }
 
     public void saveCloses(int code, Map<LocalDate, Double> rows) {
