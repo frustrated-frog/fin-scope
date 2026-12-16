@@ -1,0 +1,75 @@
+import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it, vi } from 'vitest';
+import MarketLiveView from './MarketLiveView';
+import { slot, wall, type Panel, type Row } from './live';
+
+const industry: Row = { code: 'bk_881162', name: '通信服务', moves: [0, .2, .28, null, null], daily: -.08,
+  price: 2296, amount: 482000000, multiple: 3.03, rank: 20, before: 30, phase: '启动', counterpart: null,
+  excess: .26, upBefore: null, upNow: null };
+const stock = { ...industry, name: '样本股', code: 'hs_600001', rank: null, before: null, multiple: null, amount: null };
+const panel: Panel = { day: '2026-12-16', target: '15:00', asOf: '15:00', sampledAt: '2026-12-16T15:00:10',
+  span: 5, session: '已收盘', ranked: 90, sources: [{ name: '行业分时', expected: 2, ready: 1, oldest: '14:59',
+    newest: '15:00', missing: ['bk_881121'] }], rows: [industry, stock],
+  signals: [{ ...industry, time: '14:31', phase: '启动', move: .28 }], warnings: [] };
+
+function serve(payload: Panel = panel) {
+  const request = vi.fn(async (path: string) => {
+    const url = new URL(path, 'http://127.0.0.1');
+    const data = url.search ? { ...payload, span: Number(url.searchParams.get('span')),
+      asOf: url.searchParams.get('minute') === '871' ? '14:31' : payload.asOf } : {
+      code: url.pathname.split('/').pop(), day: payload.day, previous: 2298,
+      times: ['14:30', '14:31', '15:00'], prices: [2289, 2296, 2300], amounts: [null, 0, 5000000] };
+    return { ok: true, text: async () => JSON.stringify({ success: true, code: 'OK', data,
+      message: '', traceId: 'live', timestamp: payload.day }) };
+  });
+  vi.stubGlobal('fetch', request);
+  return request;
+}
+
+it('links the feed to an exact earlier minute and follows the user back to the close', async () => {
+  const request = serve();
+  const user = userEvent.setup();
+  render(<MarketLiveView refreshRevision={0} />);
+  await user.click(await screen.findByRole('button', { name: /14:31 通信服务/ }));
+  expect(await screen.findByText('回看')).toBeVisible();
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', '14:31');
+  expect(request.mock.calls.some(([path]) => path === '/api/market-live?span=5&minute=871')).toBe(true);
+  const svg = await screen.findByRole('img', { name: /通信服务/ });
+  expect(svg.querySelectorAll('circle')).toHaveLength(1);
+  expect(screen.getByText('分钟成交 0 元')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '1 分钟' }));
+  expect(await screen.findByRole('button', { name: '1 分钟' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText('0.00', { selector: 'td' })).toBeVisible();
+  expect(screen.getByText(/缺少配对的涨跌家数/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '返回最新' }));
+  expect(await screen.findByText('已收盘')).toBeVisible();
+  expect(screen.getByRole('slider')).toHaveValue('240');
+});
+
+it('distinguishes partial coverage and delays and loads only the selected stock', async () => {
+  const request = serve({ ...panel, session: '交易中', asOf: '14:59' });
+  const user = userEvent.setup();
+  render(<MarketLiveView refreshRevision={1} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('落后目标 1 分钟');
+  await user.click(screen.getByRole('button', { name: /行情源 1\/2/ }));
+  expect(screen.getByText(/最慢落后 1 分钟/)).toHaveTextContent('881121');
+  expect(request.mock.calls.every(([path]) => !path.includes('600001'))).toBe(true);
+  await user.click(within(screen.getByRole('navigation', { name: '行情范围' })).getByRole('button', { name: '自选' }));
+  expect(screen.getByRole('heading', { name: '样本股' })).toBeVisible();
+  expect(request.mock.calls.some(([path]) => path.endsWith('/hs_600001'))).toBe(true);
+  await user.type(screen.getByRole('searchbox'), '不存在');
+  expect(screen.getByText('没有符合条件的标的。')).toBeVisible();
+});
+
+it('skips the break and debounces replay scrubbing', async () => {
+  expect(slot(690)).toEqual(120);
+  expect(wall(121)).toEqual(781);
+  const request = serve();
+  render(<MarketLiveView refreshRevision={1} />);
+  const slider = await screen.findByRole('slider');
+  fireEvent.change(slider, { target: { value: '120' } });
+  fireEvent.change(slider, { target: { value: '121' } });
+  await waitFor(() => expect(request.mock.calls.some(([path]) => path.endsWith('minute=781'))).toBe(true));
+  expect(request.mock.calls.every(([path]) => !path.includes('minute=690'))).toBe(true);
+});

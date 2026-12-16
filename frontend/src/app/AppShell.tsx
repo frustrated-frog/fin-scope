@@ -17,6 +17,7 @@ const navGroups: Array<{
       { id: 'briefs', label: 'Briefs', hint: '每日简报', code: 'BR' },
       { id: 'research', label: 'Research', hint: '研究运行', code: 'RE' },
       { id: 'news', label: 'News Wire', hint: '实时资讯', code: 'NW' },
+      { id: 'marketLive', label: '盘中脉搏', hint: '分钟异动 · 板块轮动', code: 'ML' },
       { id: 'discoveries', label: '市场发现', hint: '产业 · 联动 · 定价', code: 'MD' },
       { id: 'investmentObservation', label: '投资观察', hint: '市场反应观察室', code: 'IO' }
     ]

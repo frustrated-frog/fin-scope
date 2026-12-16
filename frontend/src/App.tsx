@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 
 import { AppShell } from './app/AppShell';
 import { AgentView } from './features/agent/AgentView';
@@ -41,6 +41,7 @@ import {
   View
 } from './shared/types';
 
+const MarketLiveView = lazy(() => import('./features/market-live/MarketLiveView'));
 const AGENT_RUN_REFRESH_INTERVAL_MS = 3000;
 const RESEARCH_RUN_REFRESH_INTERVAL_MS = 750;
 const RESEARCH_ACTIVE_STATUSES = new Set(['RUNNING']);
@@ -51,7 +52,7 @@ function isResearchRunActive(status?: string) {
 
 export default function App() {
   const [view, setView] = useState<View>(() => (
-    ['discoveries', 'marketIntel', 'financials', 'globalMarkets', 'strategy'].includes(new URLSearchParams(window.location.search).get('agentView') ?? '')
+    ['marketLive', 'discoveries', 'marketIntel', 'financials', 'globalMarkets', 'strategy'].includes(new URLSearchParams(window.location.search).get('agentView') ?? '')
       ? new URLSearchParams(window.location.search).get('agentView') as View :
     new URLSearchParams(window.location.search).has('reactionEvent') || new URLSearchParams(window.location.search).has('reactionSample')
       ? 'investmentObservation' : 'dashboard'
@@ -214,6 +215,8 @@ export default function App() {
         return 'Research';
       case 'news':
         return 'News Wire · 市场资讯';
+      case 'marketLive':
+        return '盘中脉搏';
       case 'discoveries':
         return '市场发现';
       case 'investmentObservation':
@@ -412,6 +415,11 @@ export default function App() {
 
   async function refreshWorkspace() {
     setMessage('正在刷新');
+    if (view === 'marketLive') {
+      setMarketRefreshRevision(current => current + 1);
+      setMessage('已请求最新分钟快照');
+      return;
+    }
     if (view === 'discoveries' || view === 'dashboard' || view === 'globalMarkets') {
       setMarketRefreshRevision((current) => current + 1);
     }
@@ -511,6 +519,9 @@ export default function App() {
           onOpenMajorEvents={() => setView('majorEvents')}
         />
       )}
+      {view === 'marketLive' && <Suspense fallback={<p>正在打开盘中脉搏…</p>}>
+        <MarketLiveView refreshRevision={marketRefreshRevision} />
+      </Suspense>}
       {view === 'discoveries' && <DiscoveriesView refreshRevision={marketRefreshRevision} />}
       {view === 'investmentObservation' && (
         <InvestmentObservationView
