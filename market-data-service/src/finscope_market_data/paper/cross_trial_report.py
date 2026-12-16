@@ -210,7 +210,7 @@ def report(lab, job, phase, source):
             if request.get("personalStudy") == "COST":
                 from . import personal_cost_forward
                 versions = personal_cost_forward.versions(db, job)
-            payload = dict(rows=forward(db, versions, capital, personal=bool(request.get("personalStudy"))))
+            payload = {"rows": forward(db, versions, capital, personal=bool(request.get("personalStudy")))}
         elif study.get("validation"):
             if source != "minute":
                 raise ValueError("该策略按开盘五分钟撮合，未运行日线近似")

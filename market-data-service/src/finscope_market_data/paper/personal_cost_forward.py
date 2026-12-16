@@ -23,7 +23,7 @@ def versions(db, job):
         trial = json.loads(raw or "{}")
         if trial.get("job") != job or trial.get("control") != bool(control):
             raise ValueError("成本模拟与研究编号不符")
-        result.append(dict(id=account, capital=capital, control=bool(control), started=started, lifecycle=lifecycle))
+        result.append({"id": account, "capital": capital, "control": bool(control), "started": started, "lifecycle": lifecycle})
     return result
 
 

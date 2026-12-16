@@ -33,7 +33,7 @@ def cutoff(now):
     return day.isoformat() if day else None
 
 
-def ledger(db, account, through):
+def ledger(db, account, through, *, experiment=False):
     """Read up to twenty full sessions and one opening mark, ignoring subsequent intraday activity."""
     end = through + "T15:00:00+08:00"
     marks = db.execute("""SELECT at FROM paper_point WHERE id=? AND at<=?
@@ -48,6 +48,8 @@ def ledger(db, account, through):
     # Never use an old intraday point with no matching settlement.
     if {p["at"][:10] for p in points} != {p["at"][:10] for p in closes}:
         raise ValueError("成交日缺少对应收盘")
+    if experiment:
+        personal_cost_report.mark_repeats(points)
     if len(closes) > WINDOW:
         points = [p for p in points if p["at"] > closes[0]["at"]]
     return closes, points
@@ -113,9 +115,9 @@ def metrics(closes, points, capital, *, experiment=False):
     coverage = [p["targetDeviation"] for p in opens if p.get("targetDeviation")]
     extra = {}
     if experiment:
-        extra = dict(exposure=sum(sum(d["positionValues"].values()) / d["equity"] for d in days) / len(days),
-                     deviation=sum(d["deviation"] for d in coverage) / len(coverage) if coverage else None,
-                     stocks=bridge["stocks"])
+        extra = {"exposure": sum(sum(d["positionValues"].values()) / d["equity"] for d in days) / len(days),
+                 "deviation": sum(d["deviation"] for d in coverage) / len(coverage) if coverage else None,
+                 "stocks": bridge["stocks"]}
     return dict(**extra, opening=opening, equity=days[-1]["equity"], net=net / opening, pnl=net,
                 costs=personal_costs.forward(points, days, fees),
                 confirmedEmpty={k: v for p in days for k, v in p.get("confirmedEmpty", {}).items()},
@@ -166,11 +168,11 @@ def analyze(db, store, row, through, cache):
     experiment = row["costParent"] is not None
     if row["job"] and not row["peer"]:
         raise ValueError("缺少相同画像的配对账户")
-    main, points = ledger(db, row["id"], through)
+    main, points = ledger(db, row["id"], through, experiment=experiment)
     if not main:
         if experiment and row["firstDay"] <= through:
             raise ValueError("等待首次共同收盘结算")
-        return dict(days=0, verdict=Verdict.COST if experiment else Verdict.WATCH, reason="等待首次收盘")
+        return {"days": 0, "verdict": Verdict.COST if experiment else Verdict.WATCH, "reason": "等待首次收盘"}
     dates = [p["at"][:10] for p in main]
     if dates[-1] != through:
         raise ValueError("等待最新交易日结算")

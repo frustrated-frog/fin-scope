@@ -104,3 +104,16 @@ def test_expired_first_match_does_not_reuse_yesterdays_micro_filter():
     quote = SimpleNamespace(open=10., high=11., low=9., volume=100000)
     point = cross_live.match_weight_open(book, {CODE: quote}, tomorrow, tomorrow, 10000)
     assert point["events"][0]["quantity"] == 100 and "lotDecisions" not in point
+
+
+def test_hold_needs_quotes_for_valuation_without_authorizing_a_rebalance():
+    book, weights = book_for(100, .21)
+    cross_live.freeze_weights(book, weights, DAY, OPEN.date(), OPEN.replace(day=14, hour=18), remaining={})
+    assert not cross_live.quote_codes(book)
+    book["costTrial"] = {"job": 1}
+    assert cross_live.quote_codes(book) == {CODE} and not cross_live.requested_codes(book)
+    quote = SimpleNamespace(open=10.2, high=11., low=9., volume=100000)
+    point = cross_live.match_weight_open(book, {CODE: quote}, OPEN, OPEN, 10000)
+    assert point["holdings"] == {CODE: 100} and point["equity"] == 10020
+    assert not point["events"] and not point["stale"] and not point["unpricedTargets"]
+    assert not point.get("lotDecisions")

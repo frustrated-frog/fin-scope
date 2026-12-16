@@ -253,13 +253,19 @@ def completed_cost(lab, monkeypatch):
 
 
 def test_cost_forward_same_source_separate_accounts_and_no_rewriting_history(lab, monkeypatch):
-    from finscope_market_data.paper import cross_live, personal_cost_forward, personal_desk, personal_micro, personal_portfolio
-    from finscope_market_data.paper.desk_replay import StudyQuery
+    from finscope_market_data.paper import (
+        cross_live,
+        personal_cost_forward,
+        personal_desk,
+        personal_micro,
+        personal_portfolio,
+    )
     from finscope_market_data.paper.cross_trial_report import report
+    from finscope_market_data.paper.desk_replay import StudyQuery
 
     job = completed_cost(lab, monkeypatch)
     query = StudyQuery(version=1, mode="personalResearch", researchJob=job,
-                       personal=dict(operation="START_COST", revision=1))
+                       personal={"operation": "START_COST", "revision": 1})
     with lab.db() as db:
         history = list(map(tuple, db.execute("SELECT * FROM paper_walk_result")))
         accounts = list(map(tuple, db.execute("SELECT * FROM paper_account")))
@@ -322,7 +328,7 @@ def test_cost_pair_persists_together_and_rolls_back_on_a_stale_revision(lab, mon
     job = completed_cost(lab, monkeypatch)
     personal_cost_forward.start(lab, 1, job, NOW)
     a, b = cross_live.accounts(lab)[-2:]
-    point = dict(at="2026-12-15T09:35:00+08:00", events=[])
+    point = {"at": "2026-12-15T09:35:00+08:00", "events": []}
     waiting = {}
     assert not cross_live.write_matched(lab, waiting, a, json.loads(a["book"]), "开盘", point)
     with lab.db() as db:

@@ -188,7 +188,7 @@ def test_desk_shows_today_but_repeated_request_keeps_frozen_feedback(tmp_path, m
 async def test_private_same_close_retry_only_confirms_empty_actions_without_rewriting_marks(tmp_path, events):
     lab = fixture(tmp_path, 1)
     key = DAYS[-1] + "/600001"
-    claim = dict(code="600001", day=DAYS[-1], shares=100, verified=False)
+    claim = {"code": "600001", "day": DAYS[-1], "shares": 100, "verified": False}
     with lab.db() as db:
         db.execute("UPDATE paper_account SET book=json_set(book,'$.crossMarkDay',?,'$.entitlements',json(?)) WHERE id=1",
                    (DAYS[-1], json.dumps({key: claim})))
@@ -221,25 +221,25 @@ def trial_fixture(tmp_path, n=3):
         db.execute("DELETE FROM paper_point")
         for i in (1, 2):
             db.execute("UPDATE paper_account SET book=json_set(book,'$.costTrial',json(?)) WHERE id=?",
-                       (json.dumps(dict(job=1, parent=8, firstDay=DAYS[-n], control=i == 2)), i))
+                       (json.dumps({"job": 1, "parent": 8, "firstDay": DAYS[-n], "control": i == 2}), i))
             cash = 10000
             shares = 0
             for index, day in enumerate(DAYS[-n:]):
                 events, decisions = [], []
                 buy = index == 0 or i == 2 and index == 1
                 if buy:
-                    events = [dict(code="600001", side="BUY", action="成交", fee=5., stampTax=0.,
-                                   executionOpen=8., price=8., quantity=100)]
+                    events = [{"code": "600001", "side": "BUY", "action": "成交", "fee": 5., "stampTax": 0.,
+                               "executionOpen": 8., "price": 8., "quantity": 100}]
                     cash -= 805
                     shares += 100
                 if i == 1 and index in (1, 2):
-                    decisions = [dict(code="600001", day=day, side="ADD", retained=True, planned=100, before=100,
-                                      reason="略过小额加仓", opening=8., amount=800.)]
-                opening = dict(at=day + "T09:35:00+08:00", events=events, holdings={"600001": shares},
-                               lotDecisions=decisions, targetDeviation=dict(targetCount=1, targetHeld=1, deviation=.04))
+                    decisions = [{"code": "600001", "day": day, "side": "ADD", "retained": True, "planned": 100, "before": 100,
+                                  "reason": "略过小额加仓", "opening": 8., "amount": 800.}]
+                opening = {"at": day + "T09:35:00+08:00", "events": events, "holdings": {"600001": shares},
+                           "lotDecisions": decisions, "targetDeviation": {"targetCount": 1, "targetHeld": 1, "deviation": .04}}
                 value = shares * (8 + index)
-                closing = dict(at=day + "T15:00:00+08:00", events=[], holdings={"600001": shares},
-                               positionValues={"600001": value}, cash=cash, equity=cash + value, receivable=0)
+                closing = {"at": day + "T15:00:00+08:00", "events": [], "holdings": {"600001": shares},
+                           "positionValues": {"600001": value}, "cash": cash, "equity": cash + value, "receivable": 0}
                 for p in (opening, closing):
                     db.execute("INSERT INTO paper_point VALUES(?,?,?)", (i, p["at"], json.dumps(p)))
     return lab
@@ -256,7 +256,7 @@ def test_forward_cost_separates_repeated_skip_actual_fills_and_stock_loss(tmp_pa
     assert e["fills"] == -1 and e["retained"] == e["different"] == 2 and e["repeated"] == 1
     assert [d["controlFilled"] for d in e["decisions"]] == [100, 0]
     assert len(e["series"]) == 3 and e["series"][-1][0] == DAYS[-1]
-    assert e["stocks"] == [dict(code="600001", amount=-200)]
+    assert e["stocks"] == [{"code": "600001", "amount": -200}]
     assert e["saved"] == 5 and e["other"] == -200 and e["net"] == e["endingGap"] == -195
     assert e["residual"] == e["receivable"] == 0
     feedback.record(lab, NOW)
@@ -270,6 +270,10 @@ def test_rolling_forward_cost_does_not_attribute_opening_gap_twice(tmp_path):
     assert row["days"] == 20 and effect["openingGap"] == -95 and effect["endingGap"] == -2095
     assert effect["net"] == -2000 and effect["saved"] == effect["residual"] == 0
     assert effect["stocks"][0]["amount"] == -2000
+    # The first skip was on the baseline day. Only the second belongs in this window.
+    assert effect["repeated"] == effect["retained"] == effect["reviewed"] == 1
+    assert effect["decisions"][0]["day"] == row["start"] and effect["decisions"][0]["repeated"]
+    assert effect["fills"] == 0
 
 
 @pytest.mark.parametrize("update", [

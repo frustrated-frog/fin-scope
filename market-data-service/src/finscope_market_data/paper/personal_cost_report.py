@@ -15,17 +15,25 @@ def executions(points):
     return signed
 
 
-def decisions(points, other):
-    main, base = executions(points), executions(other)
-    rows, skipped = [], set()
+def mark_repeats(points):
+    """Annotate the read projection before dropping the session just outside the window."""
+    skipped = set()
     for p in points:
         for decision in p.get("lotDecisions", []):
             day, code, side = decision["day"], decision["code"], decision["side"]
             previous = str(previous_session(date.fromisoformat(day)))
-            rows.append(dict(decision, repeated=(previous, code, side) in skipped,
-                             filled=main[day, code], controlFilled=base[day, code]))
+            decision["repeated"] = (previous, code, side) in skipped
             if decision["retained"]:
                 skipped.add((day, code, side))
+
+
+def decisions(points, other):
+    main, base = executions(points), executions(other)
+    rows = []
+    for p in points:
+        for decision in p.get("lotDecisions", []):
+            key = decision["day"], decision["code"]
+            rows.append(dict(decision, filled=main[key], controlFilled=base[key]))
     return rows
 
 
@@ -41,7 +49,7 @@ def compare(result, main, control, points, other, levels, base):
     a, b = legs
     net = money(a["pnl"] - b["pnl"])
     saved = money(b["fees"] - a["fees"])
-    stocks = [dict(code=c, amount=money(v)) for c, v in sorted(by_code.items()) if money(v)]
+    stocks = [{"code": c, "amount": money(v)} for c, v in sorted(by_code.items()) if money(v)]
     stocks.sort(key=lambda s: -abs(s["amount"]))
     receivable = money(a["receivable"] - b["receivable"])
     residual = money(net - saved - sum(s["amount"] for s in stocks) - receivable)
@@ -49,13 +57,13 @@ def compare(result, main, control, points, other, levels, base):
                levels[p["at"][:10]] / levels[base] - 1] for p, q in zip(main, control)]
     rows = decisions(points, other)
     skipped = [d for d in rows if d["retained"]]
-    return dict(series=series, decisions=rows, reviewed=len(rows), retained=len(skipped),
-                repeated=sum(d["repeated"] for d in rows), different=sum(k["different"] for k in result["blocks"]),
-                fills=a["fills"] - b["fills"], turnover=money(a["amount"] - b["amount"]),
-                exposure=a["exposure"] - b["exposure"], drawdown=a["drawdown"] - b["drawdown"],
-                net=net, saved=saved, other=money(net - saved), stocks=stocks, receivable=receivable,
-                residual=residual, openingGap=money(a["opening"] - b["opening"]),
-                endingGap=money(a["equity"] - b["equity"]))
+    return {"series": series, "decisions": rows, "reviewed": len(rows), "retained": len(skipped),
+            "repeated": sum(d["repeated"] for d in rows), "different": sum(k["different"] for k in result["blocks"]),
+            "fills": a["fills"] - b["fills"], "turnover": money(a["amount"] - b["amount"]),
+            "exposure": a["exposure"] - b["exposure"], "drawdown": a["drawdown"] - b["drawdown"],
+            "net": net, "saved": saved, "other": money(net - saved), "stocks": stocks, "receivable": receivable,
+            "residual": residual, "openingGap": money(a["opening"] - b["opening"]),
+            "endingGap": money(a["equity"] - b["equity"])}
 
 
 def interpretation(result, window):

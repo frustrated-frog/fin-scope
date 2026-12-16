@@ -101,10 +101,17 @@ def requested_codes(book):
     return {order["code"] for order in book["pending"]}
 
 
+def quote_codes(book):
+    # A retry restricts orders, but sizing a cost pair still needs independent portfolio marks.
+    if book.get("costTrial"):
+        return book["crossTargets"].keys() | book["positions"].keys()
+    return requested_codes(book)
+
+
 async def execute_open(paper, rows, stamp):
     plans = [(row, json.loads(row["book"])) for row in rows]
     plans = [(row, book) for row, book in plans if plan_valid(book, stamp)]
-    codes = {code for _, book in plans for code in requested_codes(book)}
+    codes = {code for _, book in plans for code in quote_codes(book)}
     if not codes:
         return
     bars, attempts = await paper.opening_feed.collect(codes, stamp, now)
@@ -112,7 +119,7 @@ async def execute_open(paper, rows, stamp):
     bars = {c: bar for c, bar in bars.items()
             if valid_bar(bar) and bar.observed_at == end and not getattr(bar, "estimated_volume", False)}
     current = now()
-    plans = [(row, book) for row, book in plans if ready_to_match(requested_codes(book), bars, stamp, current)]
+    plans = [(row, book) for row, book in plans if ready_to_match(quote_codes(book), bars, stamp, current)]
     if not plans:
         return
     day = str(stamp.date())
@@ -583,9 +590,9 @@ async def closing_rights(paper, rows, stamp):
         if row["started"] < closing and new_mark and (book["positions"] or research_rights.has_pending(book)):
             await research_rights.refresh_closing(paper, book, as_of)
             resolved[row["id"]] = book
-        elif not new_mark and book.get("personalProfile") and research_rights.has_pending(book):
-            if await personal_rights.confirm_empty(paper, book, as_of, stamp):
-                resolved[row["id"]] = book
+        elif (not new_mark and book.get("personalProfile") and research_rights.has_pending(book)
+              and await personal_rights.confirm_empty(paper, book, as_of, stamp)):
+            resolved[row["id"]] = book
         if book.get("costTrial"):
             pairs.setdefault(book["costTrial"]["job"], {})[row["id"]] = book
     for pair in pairs.values():
