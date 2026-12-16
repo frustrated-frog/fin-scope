@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 
 from ..providers.baostock_actions import BaostockActionProvider
 from ..providers.base import ProviderError
+from . import research_rights
 from .engine import SHANGHAI
 
 log = logging.getLogger(__name__)
@@ -57,6 +58,19 @@ def verify(provider, code, days):
         return None
 
 
+def cash_terms(data, day):
+    """Only explicit, unambiguous gross cash distributions validated by the existing adapter."""
+    events = [e for e in data.get("dividends") or [] if e.get("ex_date") == day]
+    if len(events) != 1 or day not in data["exDates"]:
+        return None
+    event = events[0]
+    if (event.get("source") != "BAOSTOCK_DIVIDEND_BEFORE_TAX" or event.get("currency") != "CNY"
+            or not event.get("pay_date") or event.get("per_share_bonus") != 0 or event.get("allotment_ratio", 0)
+            or not research_rights.valid_terms(event) or event["dividend_per_share"] <= 0):
+        return None
+    return {k: event[k] for k in ("ex_date", "pay_date", "source", "dividend_per_share", "per_share_bonus", "currency")}
+
+
 def confirm(paper, updates):
     confirmed = 0
     with paper.db() as db:
@@ -70,9 +84,18 @@ def confirm(paper, updates):
             changed = 0
             for key, evidence in checks.items():
                 claim = book["entitlements"].get(key)
-                if claim and eligible(key, claim, evidence["throughDate"]):
+                if not claim or not eligible(key, claim, evidence["throughDate"]):
+                    continue
+                if claim["day"] in evidence["exDates"]:
+                    event = cash_terms(evidence, claim["day"])
+                    if not event or claim.get("verified") or claim.get("shares", 0) <= 0:
+                        continue
+                    # Post only on the next normal mark through research_rights.apply, never retro-trade.
+                    research_rights.merge(claim, [event])
+                    claim["cashCheck"] = evidence
+                else:
                     claim.update(verified=True, events=[], confirmedEmptyAt=evidence["at"], emptyCheck=evidence)
-                    changed += 1
+                changed += 1
             if changed:
                 updated = db.execute("""UPDATE paper_account SET book=?,revision=revision+1
                     WHERE id=? AND revision=? AND lifecycle='RUNNING'""",
@@ -96,11 +119,13 @@ async def recover(paper, through, cursor="", *, provider=None):
             data = await asyncio.to_thread(verify, provider, code, {i[3] for i in items})
         if data is None:
             return
-        data = {k: data[k] for k in ("instrumentCode", "fromDate", "throughDate", "source", "exDates")}
-        data["at"] = datetime.now(SHANGHAI).isoformat()
+        evidence = {k: data[k] for k in ("instrumentCode", "fromDate", "throughDate", "source", "exDates")}
+        evidence["at"] = datetime.now(SHANGHAI).isoformat()
         for account, revision, key, day in items:
             if day not in data["exDates"]:
-                updates[account, revision][key] = data
+                updates[account, revision][key] = evidence
+            elif event := cash_terms(data, day):
+                updates[account, revision][key] = {**evidence, "dividends": [event]}
 
     await asyncio.gather(*(query(code) for code in codes))
     count = await asyncio.to_thread(confirm, paper, updates) if updates else 0

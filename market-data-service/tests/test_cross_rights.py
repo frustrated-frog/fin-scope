@@ -122,3 +122,39 @@ async def test_window_valid_after_confirmation_without_changing_close_marks(tmp_
     with paper.db() as db:
         windows = cross_trial_report.prospective_validation(db, versions, None)["windows"]
         assert windows[0]["net"] == pytest.approx(.234)
+
+
+@pytest.mark.asyncio
+async def test_verified_cash_waits_for_regular_posting_and_is_never_paid_twice(tmp_path):
+    from finscope_market_data.paper import research_rights
+
+    paper = setup_book(tmp_path)
+    event = {"source": "BAOSTOCK_DIVIDEND_BEFORE_TAX", "ex_date": DAY, "pay_date": "2026-12-18",
+             "dividend_per_share": .168, "per_share_bonus": 0., "currency": "CNY"}
+    source = Source(exDates=[DAY], dividends=[event])
+    await cross_rights.recover(paper, DAY, provider=source)
+    await cross_rights.recover(paper, DAY, provider=source)
+    assert len(source.calls) == 1
+    with paper.db() as db:
+        book = json.loads(db.execute("SELECT book FROM paper_account WHERE id=1").fetchone()[0])
+        point = {"unresolvedActions": [KEY]}
+        cross_rights.reconcile(db, 1, [point])
+        assert point["unresolvedActions"] == [KEY]
+    claim = book["entitlements"][KEY]
+    assert claim["verified"] and claim["cashCheck"] and not claim["events"][0].get("paid")
+    assert book["equity"] == 1234
+    book.update(cash=1000., realized=0.)
+    research_rights.apply(book, "2026-12-17")
+    assert book["cash"] == 1000 and book["dividendReceivable"] == 16.8
+    for _ in range(2):
+        research_rights.apply(book, "2026-12-18")
+    assert book["cash"] == 1016.8 and book["dividendReceivable"] == 0 and book["realized"] == 16.8
+
+
+@pytest.mark.parametrize("changes", [{"pay_date": None}, {"per_share_bonus": .3}, {"currency": "USD"},
+                                      {"source": "UNVERIFIED"}, {"allotment_ratio": .1}, {"dividend_per_share": -1.}])
+def test_incomplete_or_non_cash_distributions_never_clear_claims(changes):
+    event = {"source": "BAOSTOCK_DIVIDEND_BEFORE_TAX", "ex_date": DAY, "pay_date": DAY,
+             "dividend_per_share": .168, "per_share_bonus": 0., "currency": "CNY"}
+    assert cross_rights.cash_terms({"exDates": [DAY], "dividends": [event, event]}, DAY) is None
+    assert cross_rights.cash_terms({"exDates": [DAY], "dividends": [event | changes]}, DAY) is None
