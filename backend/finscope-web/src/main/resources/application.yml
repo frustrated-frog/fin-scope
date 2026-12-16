@@ -48,6 +48,8 @@ management:
       enabled: false
 
 finscope:
+  market-live:
+    ths-url: https://d.10jqka.com.cn/v6/time/
   discoveries:
     sector-url: https://d.10jqka.com.cn/v4/line/bk_
     futures-url: https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_finscope=/InnerFuturesNewService.getDailyKLine?symbol=
