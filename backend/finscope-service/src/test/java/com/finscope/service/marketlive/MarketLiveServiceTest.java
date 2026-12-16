@@ -1,0 +1,102 @@
+package com.finscope.service.marketlive;
+
+import com.finscope.common.exception.ResourceNotFoundException;
+import com.finscope.dao.discoveries.DiscoveryRepository;
+import com.finscope.dao.instrument.WatchlistRepository;
+import com.finscope.dao.marketlive.LiveObservationRepository;
+import com.finscope.domain.discoveries.DiscoveryTape.IndustryDay;
+import com.finscope.domain.instrument.SectorCategory;
+import com.finscope.domain.instrument.SectorMarketEntry;
+import com.finscope.domain.instrument.SectorMarketSnapshot;
+import com.finscope.domain.marketdata.MarketDataQualityStatus;
+import com.finscope.domain.marketlive.MinuteLine;
+import com.finscope.rpc.marketlive.MarketMinuteClient;
+import com.finscope.rpc.quote.PythonTradingCalendarClient;
+import com.finscope.service.cache.ViewRevisionService;
+import com.finscope.service.marketdata.MarketDataGateway;
+import com.finscope.service.marketdata.SectorCatalogGatewayResult;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
+
+import javax.annotation.Resource;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.Executor;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@SpringJUnitConfig({MarketLiveService.class, LiveFeed.class, MarketLiveServiceTest.Workers.class})
+class MarketLiveServiceTest {
+    static class Workers {
+        @Bean({"marketLiveExecutor", "quoteTaskExecutor"})
+        Executor direct() {
+            return Runnable::run;
+        }
+    }
+
+    @Resource
+    private MarketLiveService service;
+    @MockBean
+    private MarketDataGateway gateway;
+    @MockBean
+    private MarketMinuteClient client;
+    @MockBean
+    private DiscoveryRepository catalog;
+    @MockBean
+    private WatchlistRepository watchlist;
+    @MockBean
+    private LiveObservationRepository archive;
+    @MockBean
+    private PythonTradingCalendarClient calendar;
+    @MockBean
+    private ViewRevisionService revisions;
+
+    @Test
+    void ignoresOldDaysFutureBarsAndStaleBreadthAndSkipsClosedRepeats() {
+        var day = LocalDate.of(2026, 12, 16);
+        var now = day.atTime(10, 0, 8);
+        when(calendar.previousSession(day.plusDays(1))).thenReturn(day);
+        when(catalog.sectors()).thenReturn(List.of(new IndustryDay("2026-12-15", "881129", "通信设备",
+                null, null, null, null, null)));
+        var bars = new TreeMap<Integer, MinuteLine.Bar>();
+        for (int t : List.of(599, 600, 601, 900)) {
+            bars.put(t, new MinuteLine.Bar(t, 0d));
+        }
+        when(client.fetch(List.of("bk_881129"))).thenReturn(List.of(new MinuteLine("bk_881129", "通信设备", day, 599, bars)));
+        when(client.fetch(List.of("sh000300"))).thenReturn(List.of(new MinuteLine("sh000300", "沪深300", day.minusDays(1), 599, bars)));
+        when(client.fetch(List.of("sz399001"))).thenThrow(new IllegalStateException("timeout"));
+        var row = new SectorMarketEntry();
+        row.setCode("881129");
+        row.setAdvanceCount(35);
+        row.setDeclineCount(10);
+        row.setChangePct(.16);
+        var snapshot = new SectorMarketSnapshot(SectorCategory.INDUSTRY, "ths", now, "", List.of(row), List.of());
+        when(gateway.fetchSectorCatalog(any(), anyBoolean())).thenReturn(new SectorCatalogGatewayResult(snapshot,
+                MarketDataQualityStatus.STALE_FALLBACK, "", now, now, 120L, "", ""));
+        assertNull(service.panel(5).day());
+        service.refresh(now);
+        var view = service.panel(1);
+        assertEquals("10:00", view.asOf());
+        assertEquals(1, view.rows().size());
+        assertNull(view.rows().getFirst().upNow());
+        assertEquals(0, view.sources().getFirst().ready());
+        assertEquals(1, view.sources().get(1).ready());
+        assertEquals(List.of("09:59", "10:00"), service.trace("bk_881129").times());
+        assertThrows(ResourceNotFoundException.class, () -> service.trace("sh000300"));
+        assertThrows(IllegalArgumentException.class, () -> service.panel(4));
+        verify(archive).capture(day, 600, Map.of());
+        service.refresh(day.atTime(15, 1));
+        service.refresh(day.atTime(15, 2));
+        assertEquals("15:00", service.panel(30).asOf());
+        verify(calendar).previousSession(day.plusDays(1));
+        verify(gateway).fetchSectorCatalog(any(), anyBoolean());
+        verify(revisions, times(2)).invalidate(eq("market-live"), any());
+        verify(client, times(2)).fetch(List.of("bk_881129"));
+    }
+}

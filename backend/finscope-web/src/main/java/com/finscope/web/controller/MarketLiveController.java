@@ -1,0 +1,30 @@
+package com.finscope.web.controller;
+
+import com.finscope.common.api.ApiResponse;
+import com.finscope.domain.marketlive.LivePanel;
+import com.finscope.service.marketlive.MarketLiveService;
+import com.finscope.web.response.ApiResponses;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import javax.annotation.Resource;
+
+@RestController
+@RequestMapping("/api/market-live")
+public class MarketLiveController {
+    @Resource
+    private MarketLiveService service;
+
+    @GetMapping
+    public ApiResponse<LivePanel> panel(@RequestParam(defaultValue = "5") int span) {
+        return ApiResponses.success(service.panel(span));
+    }
+
+    @GetMapping("/{code}")
+    public ApiResponse<LivePanel.Trace> trace(@PathVariable String code) {
+        return ApiResponses.success(service.trace(code));
+    }
+}

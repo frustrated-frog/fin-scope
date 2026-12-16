@@ -198,6 +198,17 @@ public class AppConfig {
         return executor;
     }
 
+    @Bean(name = "marketLiveExecutor")
+    public Executor marketLiveExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setThreadNamePrefix("market-live-");
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(4);
+        executor.setQueueCapacity(32);
+        executor.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+        return executor;
+    }
+
     @Bean(name = "marketDataWarmupExecutor")
     public Executor marketDataWarmupExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();

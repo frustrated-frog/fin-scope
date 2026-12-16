@@ -1,0 +1,143 @@
+package com.finscope.service.marketlive;
+
+import com.finscope.common.exception.ResourceNotFoundException;
+import com.finscope.domain.marketlive.LivePanel;
+import com.finscope.domain.marketlive.LivePanel.Trace;
+import com.finscope.domain.marketlive.MinuteLine;
+import com.finscope.rpc.quote.PythonTradingCalendarClient;
+import com.finscope.service.cache.ViewRevisionService;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import javax.annotation.Resource;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static com.finscope.domain.marketlive.MinuteLine.time;
+
+@Service
+@Slf4j
+public class MarketLiveService {
+    private static final ZoneId CHINA = ZoneId.of("Asia/Shanghai");
+    @Resource
+    private LiveFeed feed;
+    @Resource
+    private Executor quoteTaskExecutor;
+    @Resource
+    private PythonTradingCalendarClient calendar;
+    @Resource
+    private ViewRevisionService revisions;
+    private final AtomicBoolean running = new AtomicBoolean();
+    private volatile LocalDateTime next = LocalDateTime.MIN;
+    private volatile Snapshot latest;
+    private volatile String failure;
+    private LocalDate reference;
+    private LocalDate tradingDay;
+
+    private record Snapshot(LiveSession session, LiveFeed.Batch batch, int end, String sampled,
+                            PulseEngine engine, Map<Integer, PulseEngine.Frame> frames) {}
+
+    public LivePanel panel(int span) {
+        if (!PulseEngine.SPANS.contains(span)) {
+            throw new IllegalArgumentException("仅支持 1、3、5、15、30 分钟");
+        }
+        var data = latest;
+        String error = failure;
+        if (data == null) {
+            return new LivePanel(null, null, null, null, "等待行情", span, 0, List.of(), List.of(), List.of(),
+                    List.of(error == null ? "正在核对交易日并读取分时" : error));
+        }
+        var frame = data.end < 0 ? new PulseEngine.Frame(0, List.of(), List.of())
+                : data.frames.computeIfAbsent(span, n -> data.engine.frame(data.end, n));
+        var warnings = new ArrayList<>(data.batch.warnings());
+        if (error != null) {
+            warnings.add(error);
+        }
+        if (data.end < data.session.minute()) {
+            warnings.add(data.end < 0 ? "没有通过日期与时点校验的分时数据。" : "目标分钟尚未到齐，展示最近有效行情。");
+        }
+        return new LivePanel(data.session.day().toString(), time(data.session.minute()),
+                data.end < 0 ? null : time(data.end), data.sampled, data.session.label(), span,
+                frame.ranked(), data.batch.sources(), frame.rows(), frame.signals(), warnings);
+    }
+
+    public Trace trace(String code) {
+        var data = latest;
+        MinuteLine line = data == null ? null : data.batch.lines().get(code);
+        if (line == null) {
+            throw new ResourceNotFoundException("该标的暂无可用分时");
+        }
+        var bars = line.bars();
+        return new Trace(line.day().toString(), code, line.previous(), bars.keySet().stream().map(MinuteLine::time).toList(),
+                bars.values().stream().map(MinuteLine.Bar::price).toList(),
+                bars.values().stream().map(MinuteLine.Bar::amount).toList());
+    }
+
+    @Scheduled(initialDelayString = "${finscope.market-live.initial-delay-ms:4000}", fixedDelay = 3000)
+    public void schedule() {
+        var now = LocalDateTime.now(CHINA);
+        if (now.isBefore(next) || !running.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            quoteTaskExecutor.execute(() -> {
+                try {
+                    refresh(LocalDateTime.now(CHINA));
+                } catch (RuntimeException error) {
+                    failure = "本轮采集失败，等待重试。请核对数据日期。";
+                    next = LocalDateTime.now(CHINA).plusMinutes(1);
+                    log.warn("盘中脉搏刷新失败 retry={}", next, error);
+                } finally {
+                    running.set(false);
+                }
+            });
+        } catch (RuntimeException rejected) {
+            running.set(false);
+            throw rejected;
+        }
+    }
+
+    void refresh(LocalDateTime now) {
+        LocalDate ref = LiveSession.reference(now);
+        if (!ref.equals(reference)) {
+            tradingDay = calendar.previousSession(ref);
+            reference = ref;
+        }
+        var current = LiveSession.at(now, tradingDay);
+        var old = latest;
+        if (old != null && current.equals(old.session) && !current.polling() && failure == null
+                && (old.end == current.minute() || !now.toLocalDate().equals(tradingDay)
+                || now.toLocalTime().toSecondOfDay() > current.minute() * 60 + 240)) {
+            next = now.plusMinutes(1).truncatedTo(ChronoUnit.MINUTES).plusSeconds(6);
+            return;
+        }
+        long start = System.nanoTime();
+        var batch = feed.load(current, now, old == null ? Map.of() : old.batch.lines());
+        int end = batch.lines().values().stream().mapToInt(line -> line.bars().lastKey()).max().orElse(-1);
+        var engine = new PulseEngine(batch.lines(), batch.breadth(), batch.sources().get(1).expected());
+        var snapshot = new Snapshot(current, batch, end, now.truncatedTo(ChronoUnit.SECONDS).toString(),
+                engine, new ConcurrentHashMap<>());
+        if (end >= 0) {
+            snapshot.frames.put(5, engine.frame(end, 5));
+        }
+        latest = snapshot;
+        failure = null;
+        boolean partial = batch.sources().stream().anyMatch(s -> s.ready() < s.expected());
+        var minute = now.truncatedTo(ChronoUnit.MINUTES);
+        next = current.polling() && partial && now.getSecond() < 30 ? minute.plusSeconds(33)
+                : minute.plusMinutes(1).plusSeconds(6);
+        log.info("盘中脉搏 day={} target={} ready={} missing={} costMs={}", tradingDay, time(current.minute()),
+                batch.sources().stream().mapToInt(LivePanel.Source::ready).sum(),
+                batch.sources().stream().mapToInt(s -> s.missing().size()).sum(), (System.nanoTime() - start) / 1_000_000);
+        revisions.invalidate("market-live", now);
+    }
+}
