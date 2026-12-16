@@ -39,6 +39,7 @@ class MarketAnomaliesTest {
         }
         rows.add(row(0, "电池", 0d));
         var signal = scan(rows).signals().stream().filter(s -> s.kind().equals("板块分化")).findFirst().orElseThrow();
+        assertEquals(List.of("电池", "能源金属"), signal.sectors().stream().map(IndustryDay::name).toList());
         assertEquals(30, signal.prior());
         assertEquals(0, signal.matches());
         assertEquals(60.73, signal.recent().get(day(1)));

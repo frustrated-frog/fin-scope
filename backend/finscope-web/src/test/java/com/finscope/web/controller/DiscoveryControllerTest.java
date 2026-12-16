@@ -3,6 +3,7 @@ package com.finscope.web.controller;
 import com.finscope.dao.discoveries.IndustryArchive;
 import com.finscope.dao.discoveries.DiscoveryRepository;
 import com.finscope.domain.discoveries.IndustryHistory;
+import com.finscope.domain.discoveries.DiscoveryTape.IndustryDay;
 import com.finscope.service.discoveries.IndustryHistoryService;
 import com.finscope.rpc.discoveries.IndustrySnapshotClient;
 import com.finscope.rpc.marketintel.FinanceHttpClient;
@@ -26,7 +27,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest(DiscoveryController.class)
+@WebMvcTest(controllers = DiscoveryController.class, properties = "finscope.discoveries.radar-delay-ms=3600000")
 @Import({ApiExceptionHandler.class, FinScopeProperties.class, CorsConfig.class,
         IndustrySnapshotClient.class, DiscoveryService.class})
 class DiscoveryControllerTest {
@@ -44,7 +45,12 @@ class DiscoveryControllerTest {
     @Test
     void summaryDoesNotFetchTheCompanyTableOrRescanPerRequest() throws Exception {
         when(history.history()).thenReturn(new IndustryHistory(List.of(), List.of()));
-        mvc.perform(get("/api/discoveries/indicators")).andExpect(jsonPath("$.data.series").isEmpty());
+        when(repository.sectors()).thenReturn(List.of(
+                new IndustryDay("2026-12-15", "A", "电池", 1d, null, null, null, null),
+                new IndustryDay("2026-12-15", "B", "证券", 2d, null, null, null, null)));
+        mvc.perform(get("/api/discoveries/indicators")).andExpect(jsonPath("$.data.series").isEmpty())
+                .andExpect(jsonPath("$.data.sectors.length()").value(1))
+                .andExpect(jsonPath("$.data.sectors[0].name").value("电池"));
         for (int i = 0; i < 2; i++) {
             mvc.perform(get("/api/discoveries/radar")).andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.checked").value(0))

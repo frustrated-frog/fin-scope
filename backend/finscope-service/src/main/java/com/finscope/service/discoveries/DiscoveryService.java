@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,27 +36,46 @@ public class DiscoveryService {
     private IndustryArchive archive;
     @Resource
     private ObjectMapper json;
-
     @Resource
     private IndustryHistoryService history;
     private volatile Scan latest;
 
-    private record Scan(IndustryHistory input, DiscoveryRadar result) {}
+    private record Scan(IndustryHistory input, DiscoveryRadar radar, IndustryHistory.Panel panel) {}
 
     public DiscoveryRadar radar() {
-        Scan cached = latest;
-        if (cached == null || cached.input() != history.history()) {
-            refreshRadar();
-            cached = latest;
-        }
-        return cached.result();
+        return current().radar();
     }
 
-    @Scheduled(initialDelay = 2000, fixedDelay = 300000)
-    public synchronized void refreshRadar() {
+    public IndustryHistory.Panel indicators() {
+        return current().panel();
+    }
+
+    private Scan current() {
+        Scan cached = latest;
+        return cached == null || cached.input() != history.history() ? scan(false) : cached;
+    }
+
+    @Scheduled(initialDelayString = "${finscope.discoveries.radar-delay-ms:2000}", fixedDelay = 300000)
+    public void refreshRadar() {
+        scan(true);
+    }
+
+    private synchronized Scan scan(boolean scheduled) {
         var input = history.history();
-        var result = MarketAnomalies.scan(quotes(false), input, LocalDateTime.now(SHANGHAI));
-        latest = new Scan(input, result);
+        if (!scheduled && latest != null && latest.input() == input) {
+            return latest;
+        }
+        var tape = quotes(false);
+        var radar = MarketAnomalies.scan(tape, input, LocalDateTime.now(SHANGHAI));
+        var topics = TopicDigest.collect(List.of(), false, archive.readings()).topics();
+        var linked = new HashSet<String>();
+        linked.add("电池");
+        topics.forEach(topic -> linked.add(topic.sector()));
+        input.series().forEach(row -> linked.add(row.sector()));
+        var sectors = tape.sectors().stream().filter(row -> linked.contains(row.name())).toList();
+        var panel = new IndustryHistory.Panel(input.series(), input.unavailable(), sectors, topics);
+        latest = new Scan(input, radar, panel);
+        return latest;
     }
 
     public DiscoveryTape tape() {

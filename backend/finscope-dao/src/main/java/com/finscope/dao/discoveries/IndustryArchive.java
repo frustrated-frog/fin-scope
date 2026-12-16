@@ -96,7 +96,10 @@ public class IndustryArchive implements InitializingBean {
 
     public Map<String, List<Reading>> readings() {
         Map<String, List<Reading>> result = new HashMap<>();
-        archive.query("SELECT * FROM bulletin ORDER BY topic DESC,day DESC", rs -> {
+        archive.query("""
+                SELECT topic,value,published,title,excerpt,source,url
+                FROM bulletin ORDER BY topic DESC,day DESC
+                """, rs -> {
             Story story = new Story(rs.getString("published"), rs.getString("title"), rs.getString("excerpt"),
                     rs.getString("source"), rs.getString("url"));
             result.computeIfAbsent(rs.getString("topic"), key -> new ArrayList<>())

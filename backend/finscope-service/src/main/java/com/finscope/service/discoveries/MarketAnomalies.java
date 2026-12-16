@@ -38,18 +38,20 @@ final class MarketAnomalies {
             "IXIC", "纳指", "SPX", "标普500", "DJI", "道指", "XAU", "伦敦金",
             "BTC", "比特币", "ETH", "以太坊", "US-NVDA", "英伟达");
     private final List<Signal> signals = new ArrayList<>();
+    private final List<DiscoveryTape.IndustryDay> quotes;
     private final String through;
     private final String earliest;
     private int checked;
     private int skipped;
 
-    private MarketAnomalies(LocalDateTime now) {
+    private MarketAnomalies(LocalDateTime now, List<DiscoveryTape.IndustryDay> quotes) {
+        this.quotes = quotes;
         through = now.toLocalDate().minusDays(now.getHour() < 16 ? 1 : 0).toString();
         earliest = now.toLocalDate().minusDays(4).toString();
     }
 
     static DiscoveryRadar scan(DiscoveryTape tape, IndustryHistory history, LocalDateTime now) {
-        var scan = new MarketAnomalies(now);
+        var scan = new MarketAnomalies(now, tape.sectors());
         scan.sectors(tape);
         scan.markets(tape);
         for (var series : history.series()) {
@@ -207,8 +209,16 @@ final class MarketAnomalies {
                 break;
             }
         }
+        List<DiscoveryTape.IndustryDay> context = new ArrayList<>();
+        if (sector != null) {
+            var names = kind.equals("板块分化") ? List.of(name.split(" / ")) : List.of(sector);
+            for (String key : names) {
+                quotes.stream().filter(row -> row.day().equals(now.getKey()) && row.name().equals(key))
+                        .findFirst().ifPresent(context::add);
+            }
+        }
         signals.add(new Signal(kind, name, sector, source, unit, detail, values.firstKey(), prior, matches,
-                extreme.getKey(), rounded(extreme.getValue()), recent));
+                extreme.getKey(), rounded(extreme.getValue()), recent, context));
     }
 
     private static double change(double start, double end) {

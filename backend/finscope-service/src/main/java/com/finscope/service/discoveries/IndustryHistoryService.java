@@ -68,11 +68,22 @@ public class IndustryHistoryService {
         snapshot = new IndustryHistory(archive.history(), List.copyOf(failed));
     }
 
+    private int collectNews(LocalDateTime now) {
+        try {
+            var today = now.toLocalDate();
+            var news = evidence.industryNews(today.minusDays(today.equals(newsDay) ? 1 : 7).toString(), now.toString());
+            archive.saveReadings(TopicDigest.collect(news, false).topics());
+            newsDay = today;
+            return news.size();
+        } catch (RuntimeException error) {
+            log.warn("产业快讯归档失败，下一轮重试", error);
+            return 0;
+        }
+    }
+
     void refresh(LocalDateTime now) {
         LocalDate today = now.toLocalDate();
-        var news = evidence.industryNews(today.minusDays(today.equals(newsDay) ? 1 : 7).toString(), now.toString());
-        archive.saveReadings(TopicDigest.collect(news, false).topics());
-        newsDay = today;
+        int count = collectNews(now);
         List<String> failed = new ArrayList<>();
         int updated = 0;
         for (var item : IndustryIndicator.values()) {
@@ -104,6 +115,6 @@ public class IndustryHistoryService {
         if (updated > 0 || !failed.isEmpty()) {
             publish(failed);
         }
-        log.info("产业档案截至 {}，候选快讯 {}，更新序列 {}，未更新 {}", now, news.size(), updated, failed);
+        log.info("产业档案截至 {}，候选快讯 {}，更新序列 {}，未更新 {}", now, count, updated, failed);
     }
 }
