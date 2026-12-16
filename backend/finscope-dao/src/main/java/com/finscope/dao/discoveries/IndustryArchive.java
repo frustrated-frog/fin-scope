@@ -61,7 +61,12 @@ public class IndustryArchive implements InitializingBean {
 
     public List<Series> history() {
         Map<Integer, Map<String, Double>> values = new HashMap<>();
-        archive.query("SELECT series,day,value FROM observation ORDER BY series,day", rs -> {
+        archive.query("""
+                SELECT series,day,value FROM (
+                    SELECT series,day,value,row_number() OVER(PARTITION BY series ORDER BY day DESC) AS pos
+                    FROM observation
+                ) WHERE pos<=500 ORDER BY series,day
+                """, rs -> {
             values.computeIfAbsent(rs.getInt(1), key -> new LinkedHashMap<>())
                     .put(LocalDate.ofEpochDay(rs.getLong(2)).toString(), rs.getDouble(3));
         });
@@ -98,7 +103,9 @@ public class IndustryArchive implements InitializingBean {
         Map<String, List<Reading>> result = new HashMap<>();
         archive.query("""
                 SELECT topic,value,published,title,excerpt,source,url
-                FROM bulletin ORDER BY topic DESC,day DESC
+                FROM (SELECT topic,day,value,published,title,excerpt,source,url,
+                      row_number() OVER(PARTITION BY topic ORDER BY day DESC) AS pos FROM bulletin)
+                WHERE pos<=500 ORDER BY topic DESC,day DESC
                 """, rs -> {
             Story story = new Story(rs.getString("published"), rs.getString("title"), rs.getString("excerpt"),
                     rs.getString("source"), rs.getString("url"));

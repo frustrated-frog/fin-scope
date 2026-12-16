@@ -15,7 +15,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -32,7 +32,7 @@ public class IndustryHistoryService {
     @Resource
     private Executor quoteTaskExecutor;
     private final AtomicBoolean running = new AtomicBoolean();
-    private final EnumMap<IndustryIndicator, LocalDate> checked = new EnumMap<>(IndustryIndicator.class);
+    private LocalDateTime nextCheck;
     private IndustryHistory snapshot;
     private LocalDate newsDay;
 
@@ -84,6 +84,12 @@ public class IndustryHistoryService {
     void refresh(LocalDateTime now) {
         LocalDate today = now.toLocalDate();
         int count = collectNews(now);
+        if (nextCheck != null && now.isBefore(nextCheck)) {
+            return;
+        }
+        var current = history();
+        var stored = new HashMap<String, IndustryHistory.Series>();
+        current.series().forEach(row -> stored.put(row.symbol(), row));
         List<String> failed = new ArrayList<>();
         int updated = 0;
         for (var item : IndustryIndicator.values()) {
@@ -92,16 +98,15 @@ public class IndustryHistoryService {
             while (through.getDayOfWeek().getValue() > 5) {
                 through = through.minusDays(1);
             }
-            if (through.equals(checked.get(item))) {
+            var cached = stored.get(item.symbol);
+            if (cached != null && cached.values().containsKey(through.toString())) {
                 continue;
             }
             try {
                 var rows = client.load(item, through);
                 archive.save(item, rows);
                 updated++;
-                if (through.equals(rows.lastKey()) || through.isBefore(today)) {
-                    checked.put(item, through);
-                } else {
+                if (!through.equals(rows.lastKey())) {
                     failed.add(item.symbol);
                 }
             } catch (RuntimeException error) {
@@ -112,9 +117,10 @@ public class IndustryHistoryService {
                 return;
             }
         }
-        if (updated > 0 || !failed.isEmpty()) {
+        if (updated > 0 || !current.unavailable().equals(failed)) {
             publish(failed);
         }
+        nextCheck = now.withMinute(0).withSecond(0).withNano(0).plusHours(1);
         log.info("产业档案截至 {}，候选快讯 {}，更新序列 {}，未更新 {}", now, count, updated, failed);
     }
 }

@@ -22,6 +22,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.Executor;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -66,14 +67,22 @@ class IndustryHistoryTest {
         when(http.get(eq("EASTMONEY_INDUSTRY"), any(), anyMap(), anyInt(), anyInt())).thenReturn(response("""
                 {"result":{"data":[{"TRADE_DATE":"2026-12-15 00:00:00","SECURITY_CODE":"CU","ON_WARRANT_NUM":0}]}}
                 """));
+        var stored = new TreeMap<LocalDate, Double>();
+        for (int i = 1; i <= 502; i++) {
+            stored.put(now.toLocalDate().minusDays(i), 123d);
+        }
+        archive.save(IndustryIndicator.COPPER, stored);
         service.refresh(now);
         var rows = service.history().series();
         assertEquals(7, rows.size());
+        assertEquals(500, rows.get(1).values().size());
+        assertEquals(123d, rows.get(1).values().get("2026-12-15"));
         assertEquals(Map.of("2026-12-15", 90000d), rows.getFirst().values());
         assertEquals(Map.of("2026-12-15", 0d), rows.getLast().values());
         assertTrue(service.history().unavailable().contains("lc"));
         service.refresh(now.plusMinutes(15));
-        verify(http, times(6)).get(eq("SINA_FUTURES"), any(), anyMap(), anyInt(), anyInt());
+        service.refresh(now.plusHours(1));
+        verify(http, times(5)).get(eq("SINA_FUTURES"), any(), anyMap(), anyInt(), anyInt());
         reset(http);
         when(http.get(any(), any(), anyMap(), anyInt(), anyInt())).thenReturn(response("bad"));
         service.refresh(now.plusDays(1));
