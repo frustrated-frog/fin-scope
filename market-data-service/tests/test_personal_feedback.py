@@ -213,3 +213,75 @@ async def test_private_same_close_retry_only_confirms_empty_actions_without_rewr
     with lab.db() as db:
         assert db.execute("SELECT point FROM paper_point WHERE id=1 AND at LIKE '%T15:%'").fetchone()[0] == raw
         assert not await cross_live.closing_rights(lab, [db.execute("SELECT * FROM paper_account WHERE id=1").fetchone()], NOW)
+
+
+def trial_fixture(tmp_path, n=3):
+    lab = fixture(tmp_path, n)
+    with lab.db() as db:
+        db.execute("DELETE FROM paper_point")
+        for i in (1, 2):
+            db.execute("UPDATE paper_account SET book=json_set(book,'$.costTrial',json(?)) WHERE id=?",
+                       (json.dumps(dict(job=1, parent=8, firstDay=DAYS[-n], control=i == 2)), i))
+            cash = 10000
+            shares = 0
+            for index, day in enumerate(DAYS[-n:]):
+                events, decisions = [], []
+                buy = index == 0 or i == 2 and index == 1
+                if buy:
+                    events = [dict(code="600001", side="BUY", action="成交", fee=5., stampTax=0.,
+                                   executionOpen=8., price=8., quantity=100)]
+                    cash -= 805
+                    shares += 100
+                if i == 1 and index in (1, 2):
+                    decisions = [dict(code="600001", day=day, side="ADD", retained=True, planned=100, before=100,
+                                      reason="略过小额加仓", opening=8., amount=800.)]
+                opening = dict(at=day + "T09:35:00+08:00", events=events, holdings={"600001": shares},
+                               lotDecisions=decisions, targetDeviation=dict(targetCount=1, targetHeld=1, deviation=.04))
+                value = shares * (8 + index)
+                closing = dict(at=day + "T15:00:00+08:00", events=[], holdings={"600001": shares},
+                               positionValues={"600001": value}, cash=cash, equity=cash + value, receivable=0)
+                for p in (opening, closing):
+                    db.execute("INSERT INTO paper_point VALUES(?,?,?)", (i, p["at"], json.dumps(p)))
+    return lab
+
+
+def test_forward_cost_separates_repeated_skip_actual_fills_and_stock_loss(tmp_path):
+    lab = trial_fixture(tmp_path)
+    row = view(lab)
+    assert row["verdict"] == "COST" and not row["excluded"] and row["costParent"] == 8
+    assert feedback.brief([row])["samples"] == []
+    assert row["main"]["deviation"] == .04
+    assert row["main"]["exposure"] < row["control"]["exposure"]
+    e = row["experiment"]
+    assert e["fills"] == -1 and e["retained"] == e["different"] == 2 and e["repeated"] == 1
+    assert [d["controlFilled"] for d in e["decisions"]] == [100, 0]
+    assert len(e["series"]) == 3 and e["series"][-1][0] == DAYS[-1]
+    assert e["stocks"] == [dict(code="600001", amount=-200)]
+    assert e["saved"] == 5 and e["other"] == -200 and e["net"] == e["endingGap"] == -195
+    assert e["residual"] == e["receivable"] == 0
+    feedback.record(lab, NOW)
+    with lab.db() as db:
+        assert feedback.latest(db, 1, DAYS[-1]) == {}
+
+
+def test_rolling_forward_cost_does_not_attribute_opening_gap_twice(tmp_path):
+    row = view(trial_fixture(tmp_path, 22))
+    effect = row["experiment"]
+    assert row["days"] == 20 and effect["openingGap"] == -95 and effect["endingGap"] == -2095
+    assert effect["net"] == -2000 and effect["saved"] == effect["residual"] == 0
+    assert effect["stocks"][0]["amount"] == -2000
+
+
+@pytest.mark.parametrize("update", [
+    "UPDATE paper_point SET point=json_set(point,'$.trialGap',1) WHERE id=2 AND at LIKE '%T15:%'",
+    """UPDATE paper_point SET point=json_set(point,'$.unpricedTargets',json('["600001"]'))
+        WHERE id=1 AND at LIKE '%T09:%'""",
+    "DELETE FROM paper_point WHERE at LIKE '2026-12-11%'",
+    "UPDATE paper_point SET point=json_set(point,'$.events[0].executionOpen',null) WHERE id=2 AND json_array_length(point,'$.events')>0",
+])
+def test_incomplete_forward_evidence_never_becomes_zero_pnl(tmp_path, update):
+    lab = trial_fixture(tmp_path)
+    with lab.db() as db:
+        assert db.execute(update).rowcount
+    row = view(lab)
+    assert row["verdict"] == "INCOMPLETE" and row["reason"] and "experiment" not in row

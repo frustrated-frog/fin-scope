@@ -105,6 +105,10 @@ def snapshot(lab, selected=None, now=None):
                 SELECT id FROM paper_account WHERE json_type(book,'$.members')='array' ORDER BY id DESC LIMIT 10)
             ORDER BY a.id""", (revision, selected))]
     codes = {v["code"] for r in reports for v in r.get("main", {}).get("losers", [])}
+    for report_row in reports:
+        experiment = report_row.get("experiment", {})
+        codes.update(s["code"] for s in experiment.get("stocks", []))
+        codes.update(d["code"] for d in experiment.get("decisions", []))
     if study:
         for phase in cross_revision.PHASES:
             block = study[phase]

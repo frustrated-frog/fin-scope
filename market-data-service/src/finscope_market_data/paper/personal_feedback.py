@@ -5,7 +5,7 @@ from enum import StrEnum
 from math import isfinite
 
 from ..forecast.trading_calendar import consecutive_observed_sessions, previous_session
-from . import forward_attribution, performance_ledger, personal_costs, personal_rights
+from . import forward_attribution, performance_ledger, personal_cost_report, personal_costs, personal_rights
 from .engine import money
 
 BLOCK = 10
@@ -13,6 +13,7 @@ WINDOW = BLOCK * 2
 
 
 class Verdict(StrEnum):
+    COST = "COST"
     WATCH = "WATCH"
     LEADING = "LEADING"
     EXCLUDED = "EXCLUDED"
@@ -87,7 +88,7 @@ def valid_close(p):
             and abs(p["equity"] - p["cash"] - p.get("receivable", 0) - sum(marks.values())) <= .02)
 
 
-def metrics(closes, points, capital):
+def metrics(closes, points, capital, *, experiment=False):
     prior = closes[0] if len(closes) > WINDOW else None
     days = closes[-WINDOW:]
     opening = prior["equity"] if prior else capital
@@ -110,7 +111,12 @@ def metrics(closes, points, capital):
     switches = sum({"BUY", "SELL"} <= {e.get("side") for e in p["events"] if e["action"] == "成交"}
                    for p in opens)
     coverage = [p["targetDeviation"] for p in opens if p.get("targetDeviation")]
-    return dict(opening=opening, equity=days[-1]["equity"], net=net / opening, pnl=net,
+    extra = {}
+    if experiment:
+        extra = dict(exposure=sum(sum(d["positionValues"].values()) / d["equity"] for d in days) / len(days),
+                     deviation=sum(d["deviation"] for d in coverage) / len(coverage) if coverage else None,
+                     stocks=bridge["stocks"])
+    return dict(**extra, opening=opening, equity=days[-1]["equity"], net=net / opening, pnl=net,
                 costs=personal_costs.forward(points, days, fees),
                 confirmedEmpty={k: v for p in days for k, v in p.get("confirmedEmpty", {}).items()},
                 drawdown=drawdown, fills=len(fills), fees=fees, amount=amount, turnover=amount/opening, switchDays=switches,
@@ -157,11 +163,14 @@ def decide(parts):
 
 
 def analyze(db, store, row, through, cache):
+    experiment = row["costParent"] is not None
     if row["job"] and not row["peer"]:
         raise ValueError("缺少相同画像的配对账户")
     main, points = ledger(db, row["id"], through)
     if not main:
-        return dict(days=0, verdict=Verdict.WATCH, reason="等待首次收盘")
+        if experiment and row["firstDay"] <= through:
+            raise ValueError("等待首次共同收盘结算")
+        return dict(days=0, verdict=Verdict.COST if experiment else Verdict.WATCH, reason="等待首次收盘")
     dates = [p["at"][:10] for p in main]
     if dates[-1] != through:
         raise ValueError("等待最新交易日结算")
@@ -175,6 +184,13 @@ def analyze(db, store, row, through, cache):
     if not all(valid_close(p) for p in main + control):
         raise ValueError("持仓估值或权益不完整")
     first = dates[-WINDOW:][0]
+    if experiment:
+        if len(main) <= WINDOW and first != row["firstDay"]:
+            raise ValueError("缺少开户后的首个交易日")
+        if any(p.get("trialGap") for p in main[-WINDOW:] + control[-WINDOW:]):
+            raise ValueError("窗口中有缺少同日决策或错过开盘的交易日")
+        if any(p.get("stale") or p.get("unpricedTargets") for p in points + other):
+            raise ValueError("开盘报价不全，暂不比较执行差异")
     prior = previous_session(date.fromisoformat(first))
     if not prior or (len(main) <= WINDOW and any(not str(prior) <= started[:10] <= first
                        for started in (row["started"], row["peerStarted"]) if started)):
@@ -189,10 +205,15 @@ def analyze(db, store, row, through, cache):
     if not all(levels.get(day) for day in span):
         raise ValueError("沪深 300 缺少完整的同期收盘")
     result = dict(days=len(span)-1, start=first, end=through, benchmark=levels[through]/levels[base]-1,
-                  main=metrics(main, points, capital), blocks=parts)
+                  main=metrics(main, points, capital, experiment=experiment), blocks=parts)
     if control:
-        result["control"] = metrics(control, other, capital)
-        verdict, reason = decide(parts)
+        result["control"] = metrics(control, other, capital, experiment=experiment)
+        if experiment:
+            result["experiment"] = personal_cost_report.compare(
+                result, main[-WINDOW:], control[-WINDOW:], points, other, levels, base)
+            verdict, reason = Verdict.COST, personal_cost_report.interpretation(result, WINDOW)
+        else:
+            verdict, reason = decide(parts)
     else:
         verdict, reason = Verdict.PORTFOLIO, "统一组合独立计账，不参与策略筛选"
     if recovered:
@@ -212,12 +233,15 @@ def reviews(db, revision, store, now):
     through = cutoff(now)
     rows = db.execute("""SELECT a.id,a.started,t.job,c.id peer,c.started peerStarted,
         json_extract(a.book,'$.personalProfile.capital') capital,
+        json_extract(a.book,'$.costTrial.parent') costParent,
+        json_extract(a.book,'$.costTrial.firstDay') firstDay,
         json_extract(j.request,'$.programs[0].name') name
         FROM paper_account a LEFT JOIN paper_simulation_tier t ON a.id=t.version
         LEFT JOIN paper_job j ON j.id=t.job
         LEFT JOIN paper_simulation_tier pair ON pair.job=t.job AND pair.control=1 AND pair.family=t.family
         LEFT JOIN paper_account c ON c.id=pair.version AND c.lifecycle='RUNNING'
             AND json_extract(c.book,'$.profileRevision')=?
+            AND json_extract(c.book,'$.costTrial.parent') IS json_extract(a.book,'$.costTrial.parent')
             AND json_extract(c.book,'$.personalProfile.capital')=json_extract(a.book,'$.personalProfile.capital')
         WHERE a.lifecycle='RUNNING' AND json_extract(a.book,'$.profileRevision')=?
             AND (t.control=0 OR json_type(a.book,'$.members')='array') ORDER BY t.job IS NULL DESC,a.id DESC""",
@@ -234,7 +258,7 @@ def reviews(db, revision, store, now):
         changed, verdict = prior.get(row["id"], (None, None))
         if data["verdict"] in (Verdict.EXCLUDED, Verdict.LEADING):
             changed, verdict = through, data["verdict"]
-        result.append(dict(data, id=row["id"], job=row["job"], peer=row["peer"], name=row["name"],
+        result.append(dict(data, costParent=row["costParent"], firstDay=row["firstDay"], id=row["id"], job=row["job"], peer=row["peer"], name=row["name"],
                            excluded=verdict == Verdict.EXCLUDED, decisionDate=changed))
     return result
 
@@ -276,7 +300,7 @@ def brief(reports, previous=(), *, lots=False):
               "targets", "missed", "zeroLots", "lossCount")
     samples, issues = [], set()
     for row in reports:
-        if not row.get("main"):
+        if not row.get("main") or row.get("costParent"):
             continue
         main = row["main"]
         sample = {k: row[k] for k in ("id", "job", "start", "end", "days", "benchmark", "verdict", "excluded")}

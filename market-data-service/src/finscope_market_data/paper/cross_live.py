@@ -198,6 +198,9 @@ def match_weight_open(book, bars, end, published, capital):
         point["zeroLots"] = sorted(c for c in book["crossTargets"].keys() & prices.keys()
                                    if c not in book["positions"] and c not in attempted
                                    and c not in book.get("crossReduceOnly", ()) and not plan.get("retryAttempt"))
+    if book.get("costTrial"):
+        point["unpricedTargets"] = sorted(book["crossTargets"].keys() - prices.keys())
+        point["trialDecision"] = plan["asOf"]
     if book.get("lotDecisions"):
         point["lotDecisions"] = book.pop("lotDecisions")
     forward_attribution.record_marks(book, point)
@@ -499,8 +502,10 @@ def evening(paper, rows, stamp, *, refreshed=None):
     waiting = {}
     for row, spec, book, due in selected:
         point = None
-        missed = expire_weight_plan(book, as_of, next_day, stamp)
         trial = book.get("costTrial")
+        planned_day = book.get("crossPlan", {}).get("day")
+        marked_open = (book.get("last") or "")[:16] == as_of + "T09:35"
+        missed = expire_weight_plan(book, as_of, next_day, stamp)
         if (row["started"] < end.isoformat() and book.get("crossMarkDay") != as_of
                 and (not trial or as_of >= trial["firstDay"])):
             suspended = prospective_suspensions(paper, row["id"], book, raw, day, statuses)
@@ -511,6 +516,8 @@ def evening(paper, rows, stamp, *, refreshed=None):
             if book.get("signalEvidence"):
                 point["signalEvidence"] = book.pop("signalEvidence")
             point["events"].extend(missed)
+            if trial and (missed or (planned_day != as_of and not marked_open)):
+                point["trialGap"] = True
             if book["pending"] and book.get("crossPlan", {}).get("day", "9999") <= as_of:
                 point["events"] = [dict(o, action="未成交", reason="开盘撮合窗口已过") for o in book["pending"]]
                 book["pending"] = []
