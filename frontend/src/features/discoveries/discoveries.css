@@ -40,10 +40,22 @@
   gap: 12px;
 }
 .fd-controls { justify-content: space-between; margin-bottom: 10px; border-bottom: 1px solid var(--fd-line); }
-.fd-controls nav { gap: clamp(10px, 1.35vw, 27px); white-space: nowrap; }
+.fd-controls nav { gap: clamp(9px, 1.1vw, 22px); white-space: nowrap; overflow-x: auto; scrollbar-width: thin; }
 .fd-summary { display: flex; align-items: center; gap: 18px; margin: 0 0 11px; color: var(--fd-dim); font-size: 12px; }
 .fd-summary strong { color: var(--fd-blue); font-size: 13px; }
 .fd-summary time { margin-left: auto; }
+.fd-summary .fd-range { margin: 0; gap: 6px; }
+.fd-summary .fd-range:last-child { margin-left: auto; }
+.fd .fd-path span { margin: 6px 0; font-size: 12px; justify-content: flex-start; }
+.fd .fd-path small { font: 12px/1.6 "PingFang SC", system-ui, sans-serif; }
+.fd-stages { margin-top: 14px; }
+.fd-evidence { padding: 0 0 0 17px; margin: 8px 0; font-size: 13px; }
+.fd-evidence li { margin: 4px 0; }
+.fd-evidence li::marker { color: var(--fd-blue); }
+.fd-stages td:nth-child(2) { color: var(--fd-dim); }
+.fd [data-line="3"] { color: #c696ea; }
+.fd [data-line="4"] { color: #da795d; }
+.fd-body .fd-detail td[colspan] { color: var(--fd-dim); }
 .fd-summary ~ .fd-board { height: max(515px, calc(100dvh - 200px)); }
 .fd-controls nav button { padding: 7px 0 12px; border-bottom: 2px solid transparent; font-weight: 600; }
 .fd-controls nav button[aria-pressed="true"] { border-color: #438fe0; }
@@ -110,4 +122,5 @@
 
 @media (max-width: 1320px) {
   .fd-board { height: max(500px, calc(100dvh - 224px)); }
+  .fd-summary ~ .fd-board { height: max(490px, calc(100dvh - 258px)); }
 }
