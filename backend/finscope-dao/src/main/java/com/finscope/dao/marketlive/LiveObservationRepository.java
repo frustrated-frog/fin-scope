@@ -2,6 +2,7 @@ package com.finscope.dao.marketlive;
 
 import com.finscope.domain.marketlive.LivePanel.Breadth;
 import com.finscope.domain.marketlive.MinuteLine;
+import com.finscope.domain.marketlive.MinuteSample;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,10 +17,13 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.TreeMap;
+import java.util.NavigableMap;
 import java.util.Map;
 
 @Repository
 public class LiveObservationRepository implements InitializingBean {
+    private static final int HISTORY_LIMIT = 30;
+
     @Value("${finscope.data-root:../data}")
     private String dataRoot;
     private JdbcTemplate db;
@@ -39,6 +43,10 @@ public class LiveObservationRepository implements InitializingBean {
                 CREATE TABLE IF NOT EXISTS bar (
                 code TEXT, minute INTEGER, price REAL NOT NULL, amount REAL,
                 PRIMARY KEY(code,minute)) WITHOUT ROWID
+                """);
+        db.execute("""
+                CREATE TABLE IF NOT EXISTS pulse_day (
+                day INTEGER PRIMARY KEY, payload BLOB NOT NULL)
                 """);
         db.execute("""
                 CREATE TABLE IF NOT EXISTS breadth (
@@ -66,7 +74,15 @@ public class LiveObservationRepository implements InitializingBean {
         return lines;
     }
 
-    /** Keep only one session, and write only new or revised observations. */
+    public NavigableMap<LocalDate, Map<String, MinuteSample>> baselines(LocalDate day) {
+        var result = new TreeMap<LocalDate, Map<String, MinuteSample>>();
+        db.query("SELECT day,payload FROM pulse_day WHERE day<? ORDER BY day DESC LIMIT ?", rs -> {
+            result.put(LocalDate.ofEpochDay(rs.getLong(1)), MinuteCodec.decode(rs.getBytes(2)));
+        }, day.toEpochDay(), HISTORY_LIMIT);
+        return result;
+    }
+
+    /** One serialized feed writer. Prepare compression before locking the database. */
     public void save(LocalDate day, Map<String, MinuteLine> lines, Map<String, MinuteLine> prior) {
         var headers = new ArrayList<Object[]>();
         var changes = new ArrayList<Object[]>();
@@ -76,7 +92,8 @@ public class LiveObservationRepository implements InitializingBean {
                 headers.add(new Object[]{line.code(), day.toEpochDay(), line.name(), line.previous()});
             }
             line.bars().forEach((time, bar) -> {
-                if (old == null || !day.equals(old.day()) || !bar.equals(old.bars().get(time))) {
+                if (old == null || !day.equals(old.day()) || old.previous() != line.previous()
+                        || !bar.equals(old.bars().get(time))) {
                     changes.add(new Object[]{line.code(), time, bar.price(), bar.amount()});
                 }
             });
@@ -84,10 +101,26 @@ public class LiveObservationRepository implements InitializingBean {
         if (changes.isEmpty() && headers.isEmpty()) {
             return;
         }
+        Long previous = headers.isEmpty() ? null : db.queryForObject("SELECT MAX(day) FROM symbol", Long.class);
+        if (previous != null && previous > day.toEpochDay()) {
+            throw new IllegalStateException("分时缓存拒绝交易日回退");
+        }
+        byte[] block = previous != null && previous < day.toEpochDay()
+                ? MinuteCodec.encode(restore(LocalDate.ofEpochDay(previous))) : null;
         write.executeWithoutResult(status -> {
+            if (block != null) {
+                if (db.update("INSERT INTO pulse_day VALUES(?,?)", previous, block) != 1) {
+                    throw new IllegalStateException("分时历史归档未完成");
+                }
+                db.update("DELETE FROM pulse_day WHERE day NOT IN (SELECT day FROM pulse_day ORDER BY day DESC LIMIT ?)",
+                        HISTORY_LIMIT);
+            }
             if (!headers.isEmpty()) {
                 db.update("DELETE FROM bar WHERE code IN (SELECT code FROM symbol WHERE day<>?)", day.toEpochDay());
                 db.update("DELETE FROM symbol WHERE day<>?", day.toEpochDay());
+                // A corrected previous close invalidates old, no longer returned minutes for this code.
+                db.batchUpdate("DELETE FROM bar WHERE code IN (SELECT code FROM symbol WHERE code=? AND previous<>?)",
+                        headers.stream().map(h -> new Object[]{h[0], h[3]}).toList());
                 db.batchUpdate("INSERT OR REPLACE INTO symbol VALUES(?,?,?,?)", headers);
             }
             for (int i = 0; i < changes.size(); i += 500) {

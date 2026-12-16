@@ -46,6 +46,28 @@ class LiveObservationRepositoryTest {
         archive.save(date.plusDays(1), Map.of("bk_881121", new MinuteLine("bk_881121", "半导体",
                 date.plusDays(1), 12.6, bars)), old);
         assertTrue(archive.restore(date).isEmpty());
+        assertTrue(archive.baselines(date).isEmpty());
+        var history = archive.baselines(date.plusDays(1));
+        assertEquals(1, history.size());
+        var sample = history.get(date).get("bk_881121");
+        assertEquals(12.6, sample.prices()[2]);
+        assertTrue(Double.isNaN(sample.amounts()[1]));
+        assertEquals(1234.56, sample.amounts()[2]);
+        assertEquals(0d, sample.prices()[3]);
+        assertThrows(IllegalStateException.class, () -> archive.save(date, lines, Map.of()));
+        var next = date.plusDays(1);
+        var revised = new TreeMap<>(bars);
+        revised.remove(571);
+        archive.save(next, Map.of("bk_881121", new MinuteLine("bk_881121", "半导体", next, 12.7, revised)),
+                archive.restore(next));
+        assertEquals(revised, archive.restore(next).get("bk_881121").bars());
+        for (int i = 2; i <= 32; i++) {
+            var d = date.plusDays(i);
+            archive.save(d, Map.of("bk_881121", new MinuteLine("bk_881121", "半导体", d, 12, bars)), Map.of());
+        }
+        var retained = archive.baselines(date.plusDays(33));
+        assertEquals(30, retained.size());
+        assertEquals(date.plusDays(2), retained.firstKey());
     }
 
     @Test
