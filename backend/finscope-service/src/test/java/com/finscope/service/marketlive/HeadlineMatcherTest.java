@@ -15,6 +15,7 @@ class HeadlineMatcherTest {
     private final LocalDate day = LocalDate.of(2026, 12, 16);
     private final HeadlineMatcher matcher = new HeadlineMatcher(Map.of(
             "bk_chip", line("bk_chip", "半导体"), "bk_light", line("bk_light", "通信设备"),
+            "bk_parts", line("bk_parts", "元件"),
             "bk_bank", line("bk_bank", "银行"), "hs_600001", line("hs_600001", "示例科技")));
 
     private MinuteLine line(String code, String name) {
@@ -36,6 +37,18 @@ class HeadlineMatcherTest {
         assertEquals(620, result.getFirst().anchor());
         assertEquals("行情报道", result.getFirst().kind());
         assertEquals(2, result.getLast().mentions().size());
+    }
+
+    @Test
+    void distinguishesProjectedProductPricesFromReportedTradesAndChecksSectorContext() {
+        var news = List.of(headline("通用DRAM内存价格将在2028年转跌12%", 580, false),
+                headline("芯片涨价预期升温，芯片ETF盘中涨超2%", 600, false),
+                headline("电子元件生产线投产", 605, false), headline("元件板块短线拉升", 610, false));
+        var matches = matcher.match(news, day, 650);
+        assertEquals(3, matches.size());
+        assertEquals("bk_parts", matches.getFirst().mentions().getFirst().code());
+        assertEquals("行情报道", matches.get(1).kind());
+        assertEquals("产业及公司", matches.getLast().kind());
     }
 
     @Test

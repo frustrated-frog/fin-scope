@@ -88,7 +88,7 @@ class MarketLiveServiceTest {
         assertTrue(panel.warnings().stream().anyMatch(w -> w.contains("交易日历")));
         assertEquals(panel.sampledAt(), service.news(5, 600).sampledAt());
         verifyNoInteractions(client, gateway);
-        verify(archive, never()).saveMarks(anyList());
+        verify(archive, never()).saveMarks(anyList(), anyBoolean());
         verify(archive, never()).save(any(), anyMap(), anyMap());
         when(catalog.sectors()).thenReturn(List.of(new IndustryDay("2026-12-15", "881129", "通信设备",
                 null, null, null, null, null)));
@@ -157,7 +157,7 @@ class MarketLiveServiceTest {
         service.refresh(day.atTime(15, 2));
         service.refresh(day.atTime(15, 3));
         assertEquals("15:00", service.panel(30, null).asOf());
-        verify(archive, times(2)).saveMarks(anyList());
+        verify(archive, times(2)).saveMarks(anyList(), eq(false));
         assertSame(service.news(5, 900).value(), service.news(5, 900).value());
         verify(calendar).previousSession(day.plusDays(1));
         verify(gateway).fetchSectorCatalog(any(), anyBoolean());

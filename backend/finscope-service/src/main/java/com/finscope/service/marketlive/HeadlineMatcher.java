@@ -22,11 +22,13 @@ import static com.finscope.domain.marketlive.MinuteLine.CLOSE;
 /** Explicit mentions and named sector rules only. No semantic expansion from a price move. */
 final class HeadlineMatcher {
     private static final Pattern SPACE = Pattern.compile("[\\s　]+");
-    private static final Pattern QUOTE = Pattern.compile("涨停|跌停|走高|走强|走低|走弱|拉升|异动|反弹|领涨|领跌|回升|冲高|跳水|回落|涨超|跌超|涨逾|跌逾|早评|午评|收评|[涨跌]幅|涨[0-9]|跌[0-9]");
+    private static final Pattern QUOTE = Pattern.compile("涨停|跌停|走高|走强|走低|走弱|拉升|异动|反弹|领涨|领跌|回升|冲高|跳水|回落|涨超|跌超|涨逾|跌逾|早评|午评|收评|[涨跌]幅|[涨跌][0-9]|[0-9一二三四五六七八九十]连[板阳阴]|ETF.{0,10}[+−-][0-9.]+%");
+    private static final Pattern FORECAST = Pattern.compile("预计|预测|有望|或将|将在|明年|后年|预期|展望|目标价");
+    private static final Pattern TRADING = Pattern.compile("盘中|早盘|午后|尾盘|收盘|涨停|跌停|连板|现涨|现跌|ETF|[早午收]评");
     private static final Pattern POLICY = Pattern.compile("国务院|发改委|工信部|财政部|证监会|人民银行|国家能源局|印发|新政|政策|征求意见");
     private static final Pattern MARKET = Pattern.compile("A股|资本市场|股票市场|沪深两市");
     private static final Pattern STOCK_CODE = Pattern.compile("(?<![0-9])([036][0-9]{5})(?:\\.(?:SH|SZ)|(?=[）)]))");
-    private static final Pattern SECTOR = Pattern.compile("(银行|证券|煤炭|保险|游戏|电力|燃气|教育|物流|零售|中药|电池|白酒|钢铁|电机|造纸)(?:板块|股(?!份)|行业|概念|指数|ETF)");
+    private static final Pattern SECTOR = Pattern.compile("(银行|证券|煤炭|保险|游戏|电力|燃气|教育|物流|零售|中药|电池|白酒|钢铁|电机|造纸|元件)(?:板块|股(?!份)|行业|概念|指数|ETF)");
     private record Theme(String sector, Pattern words) {
         Theme(String sector, String pattern) {
             this(sector, Pattern.compile(pattern, Pattern.CASE_INSENSITIVE));
@@ -94,7 +96,9 @@ final class HeadlineMatcher {
             }
             var links = mentions(text, report.announcement());
             if (!links.isEmpty()) {
-                String kind = report.announcement() ? "公告" : QUOTE.matcher(text).find() ? "行情报道"
+                boolean quote = QUOTE.matcher(text).find()
+                        && (!FORECAST.matcher(text).find() || TRADING.matcher(text).find());
+                String kind = report.announcement() ? "公告" : quote ? "行情报道"
                         : POLICY.matcher(text).find() ? "政策线索" : "产业及公司";
                 result.add(new Match(report, report.anchor(day), kind, links));
             }

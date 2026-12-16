@@ -162,7 +162,7 @@ public class MarketLiveService {
                 log.warn("新闻超出单日读取上限，跳过同类样本归档 day={}", day);
                 return;
             }
-            archive.saveMarks(NewsResponse.marks(day, book.matches()));
+            archive.saveMarks(NewsResponse.marks(day, book.matches()), !partial(data.batch));
         } catch (RuntimeException error) {
             log.warn("盘中新闻样本归档失败 day={}", day, error);
         }

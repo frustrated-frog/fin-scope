@@ -62,19 +62,26 @@ public class LiveObservationRepository implements InitializingBean {
                 """);
     }
 
-    public void saveMarks(List<Mark> marks) {
+    public void saveMarks(List<Mark> marks, boolean complete) {
         if (marks.isEmpty()) {
             return;
         }
-        write.executeWithoutResult(status -> db.batchUpdate("""
-                INSERT INTO pulse_news VALUES(?,?,?,?)
-                ON CONFLICT(day,code,subject) DO UPDATE SET minute=excluded.minute WHERE minute>excluded.minute
-                """, marks, 200, (ps, mark) -> {
-            ps.setLong(1, mark.day().toEpochDay());
-            ps.setString(2, mark.code());
-            ps.setString(3, mark.subject());
-            ps.setInt(4, mark.anchor());
-        }));
+        write.executeWithoutResult(status -> {
+            // Reconcile corrected classifications only for a complete, still current closing snapshot.
+            if (complete) {
+                db.update("DELETE FROM pulse_news WHERE day=? AND day=(SELECT MAX(day) FROM symbol)",
+                        marks.getFirst().day().toEpochDay());
+            }
+            db.batchUpdate("""
+                    INSERT INTO pulse_news VALUES(?,?,?,?)
+                    ON CONFLICT(day,code,subject) DO UPDATE SET minute=excluded.minute WHERE minute>excluded.minute
+                    """, marks, 200, (ps, mark) -> {
+                ps.setLong(1, mark.day().toEpochDay());
+                ps.setString(2, mark.code());
+                ps.setString(3, mark.subject());
+                ps.setInt(4, mark.anchor());
+            });
+        });
     }
 
     public List<Mark> priorMarks(LocalDate day) {

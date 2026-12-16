@@ -45,13 +45,16 @@ class LiveObservationRepositoryTest {
         archive.save(date, lines, old);
         assertEquals(lines, archive.restore(date));
         assertTrue(archive.restore(date.plusDays(1)).isEmpty());
+        var firstMark = new Mark(date, "bk_881121", "存储芯片", 620);
+        var later = new Mark(date, "bk_881121", "存储芯片", 651);
+        archive.saveMarks(java.util.List.of(new Mark(date, "bk_881121", "旧分类", 600)), false);
+        archive.saveMarks(java.util.List.of(later, firstMark, firstMark), true);
+        archive.saveMarks(java.util.List.of(later), false);
         archive.save(date.plusDays(1), Map.of("bk_881121", new MinuteLine("bk_881121", "半导体",
                 date.plusDays(1), 12.6, bars)), old);
         assertEquals(date.plusDays(1), archive.cachedDay());
         assertTrue(archive.restore(date).isEmpty());
         assertTrue(archive.baselines(date).isEmpty());
-        var firstMark = new Mark(date, "bk_881121", "存储芯片", 620);
-        archive.saveMarks(java.util.List.of(new Mark(date, "bk_881121", "存储芯片", 651), firstMark, firstMark));
         assertTrue(archive.priorMarks(date).isEmpty());
         assertEquals(java.util.List.of(firstMark), archive.priorMarks(date.plusDays(1)));
         var history = archive.baselines(date.plusDays(1));
