@@ -23,7 +23,7 @@ export const clock = (m: number) => String(Math.floor(m / 60)).padStart(2, '0') 
 export const wall = (i: number) => i + (i > 120 ? 660 : 570);
 export const typeOf = (code: string) => code.startsWith('bk_') ? '行业' : code.startsWith('hs_') ? '自选' : '指数';
 export const sign = (n?: Value) => !n ? '' : n > 0 ? 'ml-up' : 'ml-down';
-export const pct = (n?: Value, suffix = '%') => n == null ? '—' : (n > 0 ? '+' : '') + n.toFixed(2) + suffix;
+export const pct = (n?: Value, suffix = '%') => n == null ? '—' : (n > 0 ? '+' : '') + n.toFixed(n && Math.abs(n) < .005 ? 4 : 2) + suffix;
 export const cash = (n?: Value) => n == null ? '—' : n >= 1e8 ? (n / 1e8).toFixed(2) + ' 亿' :
   n >= 1e4 ? (n / 1e4).toFixed(1) + ' 万' : n.toFixed(0) + ' 元';
 export const ratio = (n: Value) => n == null ? '—' : n.toFixed(2) + '×';

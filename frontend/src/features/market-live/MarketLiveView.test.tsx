@@ -13,10 +13,11 @@ const panel: Panel = { day: '2026-12-16', target: '15:00', asOf: '15:00', sample
     newest: '15:00', missing: ['bk_881121'] }], rows: [industry, stock],
   signals: [{ ...industry, time: '14:31', phase: '启动', move: .28 }], warnings: [] };
 
-function serve(payload: Panel = panel) {
+function serve(payload: Panel = panel, extras: Record<string, unknown> = {}, stale = false) {
   const request = vi.fn(async (path: string) => {
     const url = new URL(path, 'http://127.0.0.1');
-    const data = url.search ? { ...payload, span: Number(url.searchParams.get('span')),
+    const view = extras[url.pathname.split('/').pop()!];
+    const data = view ? { ...payload, sampledAt: stale ? '2026-12-16T15:01:10' : panel.sampledAt, value: view } : url.search ? { ...payload, span: Number(url.searchParams.get('span')),
       asOf: url.searchParams.get('minute') === '871' ? '14:31' : payload.asOf } : {
       code: url.pathname.split('/').pop(), day: payload.day, previous: 2298,
       times: ['14:30', '14:31', '15:00'], prices: [2289, 2296, 2300], amounts: [null, 0, 5000000] };
@@ -87,4 +88,68 @@ it('skips the break and debounces replay scrubbing', async () => {
   fireEvent.change(slider, { target: { value: '121' } });
   await waitFor(() => expect(request.mock.calls.some(([path]) => path.endsWith('minute=781'))).toBe(true));
   expect(request.mock.calls.every(([path]) => !path.includes('minute=690'))).toBe(true);
+});
+
+const market = { minute: 900, benchmark: .18, median: -.29, count: 90, up: 24, down: 66,
+  leading: -.36, rest: -.21, leaders: 22, split: true };
+const structure = { current: market, splits: [{ ...market, minute: 575 }],
+  contrasts: [{ code: industry.code, kind: '逆势走强', move: .28, evidence: [-.29] }],
+  windows: { ends: [895, 900], totals: [5000, 6000], shares: [{ code: industry.code, percent: [.93, 2.75] }] },
+  sessions: null };
+
+it('loads paired comparisons only when requested and replays an earlier split', async () => {
+  const request = serve(panel, { structure });
+  const user = userEvent.setup();
+  render(<MarketLiveView refreshRevision={0} />);
+  await user.click(await screen.findByRole('button', { name: '成交迁移' }));
+  expect(await screen.findByText('+1.82')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '上午与午后' }));
+  expect(screen.getByText(/午后至少需要/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '背离探测' }));
+  expect(await screen.findByText('逆势走强')).toBeVisible();
+  expect(request.mock.calls.filter(([path]) => path.includes('/structure'))).toHaveLength(1);
+  await user.click(screen.getByRole('button', { name: '09:35' }));
+  expect(request.mock.calls.some(([path]) => path.endsWith('minute=575'))).toBe(true);
+});
+
+it('filters and pages first triggers, then opens the exact instrument and observation time', async () => {
+  const tracking = { page: 1, pages: 2, total: 51, counts: { REVERSED: 51 }, phases: ['启动'],
+    rows: [{ ...industry, minute: 871, move: .28, state: 'REVERSED', five: { move: -.16, excess: -.12 },
+      fifteen: { move: -.25, excess: -.09 }, close: { move: -.31, excess: -.06 } }] };
+  const request = serve(panel, { tracking });
+  const user = userEvent.setup();
+  render(<MarketLiveView refreshRevision={0} />);
+  await user.click(await screen.findByRole('button', { name: '异动追踪' }));
+  await user.click(await screen.findByRole('button', { name: '反向变化 51' }));
+  await user.click(await screen.findByRole('button', { name: '下一页' }));
+  expect(request.mock.calls.some(([p]) => p.includes('page=2') && p.includes('state=REVERSED'))).toBe(true);
+  expect(await screen.findByText('-0.12')).toBeVisible();
+  await user.click(await screen.findByRole('button', { name: '14:31 通信服务 回看' }));
+  expect(await screen.findByRole('heading', { name: '通信服务' })).toBeVisible();
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', '14:31');
+});
+
+it('shows per-field sample sizes and requests a direction-matched baseline', async () => {
+  const history = { days: 15, minimum: 10, benchmark: .3, rows: [{ code: industry.code,
+    move: { value: .0023, count: 11, percentile: 96 }, amount: { value: 12000, count: 8, percentile: null },
+    rank: null, streak: null }] };
+  const request = serve(panel, { history });
+  const user = userEvent.setup();
+  render(<MarketLiveView refreshRevision={0} />);
+  await user.click(await screen.findByRole('button', { name: '历史异常' }));
+  expect(await screen.findByText('P96.0 · 11日')).toBeVisible();
+  expect(screen.getByText('— · 8日')).toBeVisible();
+  expect(screen.getByText('+0.0023%')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '沪深 300 同方向' }));
+  expect(request.mock.calls.some(([path]) => path.endsWith('sameSide=true'))).toBe(true);
+});
+
+it('never merges different capture batches', async () => {
+  const request = serve(panel, { structure }, true);
+  const user = userEvent.setup();
+  render(<MarketLiveView refreshRevision={0} />);
+  await user.click(await screen.findByRole('button', { name: '背离探测' }));
+  expect(await screen.findByText(/行情批次已变化/)).toBeVisible();
+  expect(screen.queryByText('逆势走强')).toBeNull();
+  await waitFor(() => expect(request.mock.calls.filter(([path]) => path === '/api/market-live?span=5')).toHaveLength(2));
 });
