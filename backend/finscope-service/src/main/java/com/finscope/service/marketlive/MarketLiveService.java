@@ -46,7 +46,7 @@ public class MarketLiveService {
     private record Snapshot(LiveSession session, LiveFeed.Batch batch, int end, String sampled,
                             PulseEngine engine, Map<Integer, PulseEngine.Frame> frames) {}
 
-    public LivePanel panel(int span) {
+    public LivePanel panel(int span, Integer minute) {
         if (!PulseEngine.SPANS.contains(span)) {
             throw new IllegalArgumentException("仅支持 1、3、5、15、30 分钟");
         }
@@ -56,8 +56,13 @@ public class MarketLiveService {
             return new LivePanel(null, null, null, null, "等待行情", span, 0, List.of(), List.of(), List.of(),
                     List.of(error == null ? "正在核对交易日并读取分时" : error));
         }
-        var frame = data.end < 0 ? new PulseEngine.Frame(0, List.of(), List.of())
-                : data.frames.computeIfAbsent(span, n -> data.engine.frame(data.end, n));
+        int at = minute == null ? data.end : minute;
+        if (minute != null && (!MinuteLine.tradingMinute(at) || at > data.end)) {
+            throw new IllegalArgumentException("请选择已有交易分钟");
+        }
+        var frame = at < 0 ? new PulseEngine.Frame(0, List.of(), List.of())
+                : at == data.end ? data.frames.computeIfAbsent(span, n -> data.engine.frame(data.end, n))
+                : data.engine.frame(at, span);
         var warnings = new ArrayList<>(data.batch.warnings());
         if (error != null) {
             warnings.add(error);
@@ -66,7 +71,7 @@ public class MarketLiveService {
             warnings.add(data.end < 0 ? "没有通过日期与时点校验的分时数据。" : "目标分钟尚未到齐，展示最近有效行情。");
         }
         return new LivePanel(data.session.day().toString(), time(data.session.minute()),
-                data.end < 0 ? null : time(data.end), data.sampled, data.session.label(), span,
+                at < 0 ? null : time(at), data.sampled, data.session.label(), span,
                 frame.ranked(), data.batch.sources(), frame.rows(), frame.signals(), warnings);
     }
 
@@ -138,6 +143,10 @@ public class MarketLiveService {
         log.info("盘中脉搏 day={} target={} ready={} missing={} costMs={}", tradingDay, time(current.minute()),
                 batch.sources().stream().mapToInt(LivePanel.Source::ready).sum(),
                 batch.sources().stream().mapToInt(s -> s.missing().size()).sum(), (System.nanoTime() - start) / 1_000_000);
-        revisions.invalidate("market-live", now);
+        try {
+            revisions.invalidate("market-live", now);
+        } catch (RuntimeException error) {
+            log.warn("盘中脉搏快照已更新，版本通知失败", error);
+        }
     }
 }

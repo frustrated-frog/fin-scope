@@ -17,6 +17,7 @@ import javax.annotation.Resource;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,8 @@ public class LiveFeed {
     @Resource
     private Executor marketLiveExecutor;
     private LocalDate catalogDay;
+    private LocalDate breadthDay;
+    private Map<Integer, Map<String, Breadth>> observed = Map.of();
     private List<String> industry = List.of();
 
     record Batch(Map<String, MinuteLine> lines, List<Source> sources,
@@ -55,6 +58,13 @@ public class LiveFeed {
             var rows = discoveryRepository.sectors();
             industry = rows.stream().filter(row -> row.day().equals(rows.getFirst().day()))
                     .map(row -> "bk_" + row.code()).filter(s -> s.matches("bk_88[0-9]{4}")).distinct().toList();
+            if (industry.isEmpty()) {
+                var snapshot = gateway.fetchSectorCatalog(SectorCategory.INDUSTRY, false).getSnapshot();
+                if (snapshot != null) {
+                    industry = snapshot.getEntries().stream().map(row -> "bk_" + row.getCode())
+                            .filter(s -> s.matches("bk_88[0-9]{4}")).distinct().toList();
+                }
+            }
             catalogDay = session.day();
         }
         var stocks = watchlistRepository.findByTypes(List.of("STOCK")).stream()
@@ -104,8 +114,20 @@ public class LiveFeed {
         }
         Map<Integer, Map<String, Breadth>> history = Map.of();
         try {
-            archive.capture(session.day(), session.minute(), sample);
-            history = archive.history(session.day());
+            if (!session.day().equals(breadthDay)) {
+                observed = archive.history(session.day());
+                breadthDay = session.day();
+            }
+            if (!sample.isEmpty()) {
+                var combined = new HashMap<>(observed.getOrDefault(session.minute(), Map.of()));
+                sample.forEach(combined::putIfAbsent);
+                if (!combined.equals(observed.get(session.minute()))) {
+                    archive.capture(session.day(), session.minute(), sample);
+                    observed = new HashMap<>(observed);
+                    observed.put(session.minute(), combined);
+                }
+            }
+            history = observed;
         } catch (RuntimeException ex) {
             log.warn("盘中广度存档失败 day={}", session.day(), ex);
             warnings.add("涨跌家数存档暂不可用。");

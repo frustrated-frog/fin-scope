@@ -23,7 +23,6 @@ import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import javax.annotation.Resource;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.Executor;
 
@@ -79,21 +78,25 @@ class MarketLiveServiceTest {
         var snapshot = new SectorMarketSnapshot(SectorCategory.INDUSTRY, "ths", now, "", List.of(row), List.of());
         when(gateway.fetchSectorCatalog(any(), anyBoolean())).thenReturn(new SectorCatalogGatewayResult(snapshot,
                 MarketDataQualityStatus.STALE_FALLBACK, "", now, now, 120L, "", ""));
-        assertNull(service.panel(5).day());
+        assertNull(service.panel(5, null).day());
         service.refresh(now);
-        var view = service.panel(1);
+        var view = service.panel(1, null);
         assertEquals("10:00", view.asOf());
+        assertEquals("09:59", service.panel(1, 599).asOf());
+        assertNull(service.panel(1, 599).rows().getFirst().moves().getFirst());
+        assertThrows(IllegalArgumentException.class, () -> service.panel(1, 601));
+        assertThrows(IllegalArgumentException.class, () -> service.panel(1, 750));
         assertEquals(1, view.rows().size());
         assertNull(view.rows().getFirst().upNow());
         assertEquals(0, view.sources().getFirst().ready());
         assertEquals(1, view.sources().get(1).ready());
         assertEquals(List.of("09:59", "10:00"), service.trace("bk_881129").times());
         assertThrows(ResourceNotFoundException.class, () -> service.trace("sh000300"));
-        assertThrows(IllegalArgumentException.class, () -> service.panel(4));
-        verify(archive).capture(day, 600, Map.of());
+        assertThrows(IllegalArgumentException.class, () -> service.panel(4, null));
+        verify(archive, never()).capture(any(), anyInt(), anyMap());
         service.refresh(day.atTime(15, 1));
         service.refresh(day.atTime(15, 2));
-        assertEquals("15:00", service.panel(30).asOf());
+        assertEquals("15:00", service.panel(30, null).asOf());
         verify(calendar).previousSession(day.plusDays(1));
         verify(gateway).fetchSectorCatalog(any(), anyBoolean());
         verify(revisions, times(2)).invalidate(eq("market-live"), any());

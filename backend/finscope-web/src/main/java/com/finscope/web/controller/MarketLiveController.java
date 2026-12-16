@@ -19,8 +19,9 @@ public class MarketLiveController {
     private MarketLiveService service;
 
     @GetMapping
-    public ApiResponse<LivePanel> panel(@RequestParam(defaultValue = "5") int span) {
-        return ApiResponses.success(service.panel(span));
+    public ApiResponse<LivePanel> panel(@RequestParam(defaultValue = "5") int span,
+                                        @RequestParam(required = false) Integer minute) {
+        return ApiResponses.success(service.panel(span, minute));
     }
 
     @GetMapping("/{code}")
