@@ -1,0 +1,104 @@
+"""Recheck a failed frozen revision offline. An optional registration is always history-only."""
+import json
+from argparse import ArgumentParser
+from datetime import datetime
+from hashlib import sha256
+from pathlib import Path
+
+from ..snapshot_store import SnapshotStore
+from . import cross_job, cross_mechanism_study, cross_revision
+from .cross_panel import CrossPanel
+from .cross_protocol import DynamicProgram
+from .cross_universe import DatedSelection
+from .engine import SHANGHAI
+from .lab import PaperLab
+from .python_runtime import PythonStrategy, image_id
+
+
+def source(db, job):
+    record = db.execute("""SELECT request FROM paper_job WHERE id=? AND state='FAILED'
+                         AND auto_key GLOB 'daily-mechanism-revision:*'""", (job,)).fetchone()
+    if not record:
+        raise ValueError("仅支持复验失败的自动五分钟迭代")
+    request = json.loads(record[0])
+    if not request.get("mechanismRevision") or len(request.get("programs", [])) != 1:
+        raise ValueError("未冻结五分钟迭代代码")
+    return {**request, "researchOnly": True, "autoStart": False, "fillRaw": False,
+            "origin": f"失败迭代 #{job} 独立复验", "replayOf": job,
+            "failedDigest": sha256(record[0].encode()).hexdigest()}
+
+
+def evaluate(lab, job):
+    with lab.db() as db:
+        request = source(db, job)
+    candidate = DynamicProgram.model_validate(request["programs"][0])
+    image = image_id()
+    parent = cross_revision.verify_parent(lab.jobs, request, image, candidate)
+    base = request["dynamicParent"]
+    root = lab.path.parent
+    panel = CrossPanel(root, lab.index_store, request["researchStart"], request["researchDate"])
+    selection = DatedSelection(root, candidate.screen, "MARKET_DAILY")
+    with PythonStrategy(candidate.code, image) as runtime, PythonStrategy(base["program"]["code"], image) as control:
+        dev, hold, execution, validation = cross_revision.replay(
+            panel, candidate, runtime, control, request, selection, parent=parent)
+    row = candidate.model_dump(mode="json", exclude={"code"})
+    row.update(development=dev, holdout=hold, execution=execution, validation=validation, versions=[],
+               portfolioAware=True, funding=request["funding"], source=request["researchSource"].get("url"),
+               selection=cross_job.selection_record(panel, candidate, selection, dev, hold),
+               revisionOf={"job": base["job"], "through": base["through"], "trigger": request["revisionTrigger"],
+                           "comparison": request["direction"]["comparison"]})
+    cross_revision.audit(parent, row, request)
+    change = validation["revision"]["comparison"]["holdout"]
+    drift = sum(len(v) for v in validation.get("adjustedReviewChanges", {}).values())
+    row.update(tierReasons=["独立复验已使用的区间，仅归档历史，不开模拟账户"],
+               review=f"失败任务 #{job} 的冻结版本与原研究 #{base['job']} 对照。"
+                      f"留出段目标差异 {change['changed']} 日，扣费收益差 {change['net']*100:+.4f} 个百分点。"
+                      f"原主策略委托和净值复现，事后复权涨跌幅有 {drift} 组细微差异。区间已复用。")
+    return request, {"asOf": request["researchDate"], "image": image,
+                     "funding": {candidate.family: request["funding"]}, "studies": {candidate.family: row}}
+
+
+def register(lab, request, result):
+    job = request["replayOf"]
+    key = f"verified-replay:{job}:{request['failedDigest']}"
+    with lab.db() as db:
+        lab.jobs.schema(db)
+        db.execute("BEGIN IMMEDIATE")
+        if source(db, job) != request:
+            raise ValueError("复验期间原任务发生变化")
+        parent = cross_revision.parent_record(db, request["dynamicParent"]["job"])
+        candidate = request["programs"][0]
+        if (not parent or parent[2] != request["mechanismRevision"] or result["image"] != parent[2]["image"]
+                or result["asOf"] != request["researchDate"] or set(result["studies"]) != {candidate["family"]}):
+            raise ValueError("原研究或复验条件发生变化")
+        row = result["studies"][candidate["family"]]
+        if row["versions"] or row.get("paperTier") or row["funding"] != request["funding"]:
+            raise ValueError("复验只允许登记同本金的历史记录")
+        cross_revision.verify_comparison(parent[1], row)
+        found = db.execute("SELECT id FROM paper_job WHERE auto_key=?", (key,)).fetchone()
+        if found:
+            return found[0]
+        created = datetime.now(SHANGHAI).isoformat()
+        new = db.execute("""INSERT INTO paper_job(state,request,created,auto_key,log) VALUES('DONE',?,?,?,?)""",
+                         (cross_job.encoded(request), created, key, cross_job.encoded([row["review"]]))).lastrowid
+        cross_job.save(db, new, result)
+        return new
+
+
+def main():
+    parser = ArgumentParser(description="独立复验失败的五分钟迭代，不覆盖原任务")
+    parser.add_argument("--job", type=int, required=True)
+    parser.add_argument("--data-dir", type=Path, default=Path("data"))
+    parser.add_argument("--register", action="store_true", help="同时登记为只读历史研究")
+    args = parser.parse_args()
+    lab = PaperLab(args.data_dir / "paper-trading.db", None,
+                   index_store=SnapshotStore(args.data_dir / "market-data-snapshots.db", read_only=True))
+    request, result = evaluate(lab, args.job)
+    print(cross_mechanism_study.archive(args.data_dir, request, result))
+    print(next(iter(result["studies"].values()))["review"])
+    if args.register:
+        print("研究编号", register(lab, request, result))
+
+
+if __name__ == "__main__":
+    main()

@@ -232,3 +232,36 @@ def test_opening_study_registers_once_without_enrolling_and_reports_only_selecte
         db.execute("UPDATE paper_job SET request=json_set(request,'$.origin','变化') WHERE id=?", (parent,))
     with pytest.raises(ValueError, match="发生变化"):
         cross_opening_study.register(lab, request, result)
+
+
+def test_history_only_retry_preserves_failure_and_never_creates_a_book(tmp_path):
+    from finscope_market_data.paper import cross_revision_replay
+
+    lab = PaperLab(tmp_path / "lab.db", None)
+    parent, study = archive(lab)
+    with lab.db() as db:
+        req, _, lock = cross_revision.parent_record(db, parent)
+        req.update(mechanismRevision=lock, dynamicParent={"job": parent})
+        failed = db.execute("""INSERT INTO paper_job(state,request,created,auto_key,log)
+            VALUES ('FAILED',?,?,?,'["初筛不同"]')""",
+            (json.dumps(req), NOW.isoformat(), "daily-mechanism-revision:2026-12-14")).lastrowid
+        request = cross_revision_replay.source(db, failed)
+        with pytest.raises(ValueError, match="失败"):
+            cross_revision_replay.source(db, parent)
+    assert request["researchOnly"] and not request["autoStart"] and not request["fillRaw"]
+    study.update(versions=[], review="仅历史")
+    result = {"image": "pinned", "asOf": request["researchDate"], "studies": {req["programs"][0]["family"]: study}}
+    registered = cross_revision_replay.register(lab, request, result)
+    assert registered != failed and registered == cross_revision_replay.register(lab, request, result)
+    with lab.db() as db:
+        assert tuple(db.execute("SELECT state,log FROM paper_job WHERE id=?", (failed,)).fetchone()) == (
+            "FAILED", '["初筛不同"]')
+        assert db.execute("SELECT count(*) FROM paper_account").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM paper_walk_result").fetchone()[0] == 2
+    with pytest.raises(ValueError, match="原任务"):
+        cross_revision_replay.register(lab, {**request, "autoStart": True}, result)
+    with pytest.raises(ValueError, match="原研究"):
+        cross_revision_replay.register(lab, request, {**result, "image": "modified"})
+    study["versions"] = [{"id": 5}]
+    with pytest.raises(ValueError, match="本金"):
+        cross_revision_replay.register(lab, request, result)
