@@ -81,11 +81,11 @@ final class TrackingEngine {
         return new PulseTrack(t, event.code(), event.name(), event.phase(), event.move(), state, five, fifteen, close);
     }
 
-    private int after(int t, int slots) {
+    static int after(int t, int slots) {
         return t <= BREAK && t + slots > BREAK ? t + slots + RESUME - BREAK : t + slots;
     }
 
-    private Outcome outcome(Series series, int t, int target, int end) {
+    Outcome outcome(Series series, int t, int target, int end) {
         if (target > end || target == t) {
             return null;
         }

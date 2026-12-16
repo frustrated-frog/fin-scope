@@ -3,6 +3,7 @@ package com.finscope.web.controller;
 import com.finscope.common.api.ApiResponse;
 import com.finscope.common.enums.marketlive.FollowState;
 import com.finscope.domain.marketlive.LivePanel;
+import com.finscope.domain.marketlive.PulseNews;
 import com.finscope.domain.marketlive.PulseHistory;
 import com.finscope.domain.marketlive.LiveAnalysis;
 import com.finscope.domain.marketlive.PulseStructure;
@@ -39,6 +40,11 @@ public class MarketLiveController {
             @RequestParam(defaultValue = "") String query, @RequestParam(defaultValue = "") String phase,
             @RequestParam(required = false) FollowState state, @RequestParam(defaultValue = "1") int page) {
         return ApiResponses.success(service.tracking(span, minute, query, phase, state, page));
+    }
+
+    @GetMapping("/news")
+    public ApiResponse<LiveAnalysis<PulseNews>> news(@RequestParam int span, @RequestParam int minute) {
+        return ApiResponses.success(service.news(span, minute));
     }
 
     @GetMapping("/history")

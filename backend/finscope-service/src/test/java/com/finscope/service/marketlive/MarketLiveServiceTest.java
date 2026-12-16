@@ -4,6 +4,7 @@ import com.finscope.common.exception.ResourceNotFoundException;
 import com.finscope.dao.discoveries.DiscoveryRepository;
 import com.finscope.dao.instrument.WatchlistRepository;
 import com.finscope.dao.marketlive.LiveObservationRepository;
+import com.finscope.dao.marketlive.PulseNewsRepository;
 import com.finscope.domain.discoveries.DiscoveryTape.IndustryDay;
 import com.finscope.domain.instrument.SectorCategory;
 import com.finscope.domain.instrument.SectorMarketEntry;
@@ -53,6 +54,8 @@ class MarketLiveServiceTest {
     @MockBean
     private LiveObservationRepository archive;
     @MockBean
+    private PulseNewsRepository headlines;
+    @MockBean
     private PythonTradingCalendarClient calendar;
     @MockBean
     private ViewRevisionService revisions;
@@ -94,6 +97,8 @@ class MarketLiveServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.structure(4, 600));
         assertSame(service.structure(1, 600).value(), service.structure(1, 600).value());
         assertEquals(view.sampledAt(), service.tracking(1, 599, "", "", null, 1).sampledAt());
+        assertThrows(IllegalArgumentException.class, () -> service.news(1, 601));
+        assertEquals(0, service.news(1, 600).value().stories().size());
         assertEquals(0, service.history(1, 600, false).value().days());
         service.history(1, 600, true);
         verify(archive).baselines(day);
@@ -114,6 +119,8 @@ class MarketLiveServiceTest {
         service.refresh(day.atTime(15, 2));
         service.refresh(day.atTime(15, 3));
         assertEquals("15:00", service.panel(30, null).asOf());
+        verify(archive, times(2)).saveMarks(anyList());
+        assertSame(service.news(5, 900).value(), service.news(5, 900).value());
         verify(calendar).previousSession(day.plusDays(1));
         verify(gateway).fetchSectorCatalog(any(), anyBoolean());
         verify(revisions, times(3)).invalidate(eq("market-live"), any());

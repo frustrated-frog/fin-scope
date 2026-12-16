@@ -13,6 +13,7 @@ import static com.finscope.common.constant.ContentConstants.PROVIDER_EASTMONEY_A
 
 @Repository
 public class PulseNewsRepository {
+    public static final int LIMIT = 10000;
     @Resource
     private JdbcTemplate jdbc;
 
@@ -25,7 +26,7 @@ public class PulseNewsRepository {
                 WHERE COALESCE(n.published_at,n.first_seen_at)>=? AND COALESCE(n.published_at,n.first_seen_at)<?
                   AND (n.provider_code=? OR COALESCE(n.published_at,n.first_seen_at)>=?)
                   AND n.first_seen_at<? AND v.detected_at<? AND length(trim(v.title))>0
-                ORDER BY COALESCE(n.published_at,n.first_seen_at) DESC,n.arrival_sequence DESC LIMIT 10001
+                ORDER BY COALESCE(n.published_at,n.first_seen_at) DESC,n.arrival_sequence DESC LIMIT ?
                 """, (rs, row) -> {
             String published = rs.getString(6);
             return new PulseHeadline(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
@@ -33,6 +34,6 @@ public class PulseNewsRepository {
                     published == null ? null : LocalDateTime.parse(published),
                     LocalDateTime.parse(rs.getString(7)), LocalDateTime.parse(rs.getString(8)));
         }, day.minusDays(1).atTime(15, 1).toString(), until, PROVIDER_EASTMONEY_ANNOUNCEMENT,
-                day.atTime(9, 0).toString(), until, until);
+                day.atTime(9, 0).toString(), until, until, LIMIT + 1);
     }
 }

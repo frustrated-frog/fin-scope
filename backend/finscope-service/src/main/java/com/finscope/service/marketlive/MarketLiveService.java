@@ -3,6 +3,9 @@ package com.finscope.service.marketlive;
 import com.finscope.common.enums.marketlive.FollowState;
 import com.finscope.common.exception.ResourceNotFoundException;
 import com.finscope.dao.marketlive.LiveObservationRepository;
+import com.finscope.dao.marketlive.PulseNewsRepository;
+import com.finscope.domain.marketlive.PulseNews;
+import com.finscope.domain.marketlive.PulseHeadline;
 import com.finscope.domain.marketlive.LiveAnalysis;
 import com.finscope.domain.marketlive.MinuteSample;
 import com.finscope.domain.marketlive.PulseHistory;
@@ -41,6 +44,8 @@ public class MarketLiveService {
     @Resource
     private LiveObservationRepository archive;
     @Resource
+    private PulseNewsRepository headlines;
+    @Resource
     private Executor quoteTaskExecutor;
     @Resource
     private PythonTradingCalendarClient calendar;
@@ -59,7 +64,8 @@ public class MarketLiveService {
     private record Snapshot(LiveSession session, LiveFeed.Batch batch, int end, String sampled,
                             PulseEngine engine, Map<Integer, PulseEngine.Frame> frames,
                             Map<Integer, PulseStructure> structure, Map<Integer, List<PulseTrack>> tracks,
-                            Map<Integer, PulseHistory> history, Map<Integer, PulseHistory> sameSide) {}
+                            Map<Integer, PulseHistory> history, Map<Integer, PulseHistory> sameSide,
+                            Map<Integer, PulseNews> news) {}
 
     private Snapshot checked(int span, Integer minute) {
         var data = latest;
@@ -106,6 +112,54 @@ public class MarketLiveService {
     public LiveAnalysis<PulseHistory> history(int span, int minute, boolean sameSide) {
         return analyze(span, minute, sameSide ? Snapshot::sameSide : Snapshot::history,
                 data -> new HistoryEngine(minute, span).read(data.engine, historyBefore(data.session.day()), sameSide));
+    }
+
+    public LiveAnalysis<PulseNews> news(int span, int minute) {
+        var data = checked(span, minute);
+        if (data == null) {
+            throw new ResourceNotFoundException("正在等候分钟行情");
+        }
+        var result = minute == data.end && !data.session.polling()
+                ? data.news.computeIfAbsent(span, key -> linkNews(data, minute, key))
+                : linkNews(data, minute, span);
+        return new LiveAnalysis<>(data.session.day().toString(), time(minute), data.sampled, result);
+    }
+
+    private PulseNews linkNews(Snapshot data, int minute, int span) {
+        var day = data.session.day();
+        var reports = headlines.firstEditions(day, minute);
+        boolean truncated = reports.size() > PulseNewsRepository.LIMIT;
+        var matches = match(data, minute, reports);
+        var tracking = new TrackingEngine(data.engine);
+        var tracks = minute == data.end ? data.tracks.computeIfAbsent(span, n -> tracking.read(minute, n))
+                : tracking.read(minute, span);
+        var response = new NewsResponse(data.engine, tracks);
+        var marks = archive.priorMarks(day);
+        if (!marks.isEmpty()) {
+            response.compare(marks, historyBefore(day));
+        }
+        return response.read(minute, span, Math.min(reports.size(), PulseNewsRepository.LIMIT), truncated, matches);
+    }
+
+    private List<PulseHeadline.Match> match(Snapshot data, int minute, List<PulseHeadline> reports) {
+        var now = LocalDateTime.now(CHINA);
+        var visible = reports.stream().limit(PulseNewsRepository.LIMIT).filter(r -> !r.visible().isAfter(now)).toList();
+        return new HeadlineMatcher(data.batch.lines()).match(visible, data.session.day(), minute);
+    }
+
+    private void captureNews(Snapshot data) {
+        var day = data.session.day();
+        try {
+            var reports = headlines.firstEditions(day, data.end);
+            if (reports.size() > PulseNewsRepository.LIMIT) {
+                log.warn("新闻超出单日读取上限，跳过同类样本归档 day={}", day);
+                return;
+            }
+            var matches = match(data, data.end, reports);
+            archive.saveMarks(NewsResponse.marks(day, matches));
+        } catch (RuntimeException error) {
+            log.warn("盘中新闻样本归档失败 day={}", day, error);
+        }
     }
 
     public LivePanel panel(int span, Integer minute) {
@@ -200,7 +254,7 @@ public class MarketLiveService {
         var engine = new PulseEngine(batch.lines(), batch.breadth(), batch.sources().get(1).expected());
         var snapshot = new Snapshot(current, batch, end, now.truncatedTo(ChronoUnit.SECONDS).toString(),
                 engine, new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
-                new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
+                new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
         if (end >= 0) {
             snapshot.frames.put(5, engine.frame(end, 5));
         }
@@ -220,6 +274,9 @@ public class MarketLiveService {
             revisions.invalidate("market-live", now);
         } catch (RuntimeException error) {
             log.warn("盘中脉搏快照已更新，版本通知失败", error);
+        }
+        if (end == MinuteLine.CLOSE) {
+            captureNews(snapshot);
         }
     }
 }
