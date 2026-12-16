@@ -302,7 +302,7 @@ def run(jobs, job, request, invoke, program_type):
                     with context as baseline:
                         if revision:
                             development, holdout, execution, row["validation"] = cross_revision.replay(
-                                panel, candidate, runtime, baseline, request, selection)
+                                panel, candidate, runtime, baseline, request, selection, parent=frozen)
                         else:
                             development, holdout, execution = cross_managed.evaluate(
                                 panel, candidate, runtime, terms["amount"], selection, fill=request.get("fillRaw", False),

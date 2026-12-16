@@ -9,7 +9,7 @@ from ..providers.base import ProviderError
 from . import cross_live
 from .alpha_daily import get, save
 from .cross_daily_execution import DailyTape
-from .cross_execution import ArchivedTape, complete_cash_date
+from .cross_execution import ArchivedTape, complete_cash_date, valid_open
 
 
 class TrialDailyTape(DailyTape):
@@ -126,6 +126,8 @@ class VerifiedOpeningTape(OpeningTape):
     def __init__(self, daily, days, *, fill=False):
         super().__init__(daily, days, fill=fill)
         self.checked = set()
+        self.frozen_openings = {}
+        self.captured_openings = {}
 
     def verify(self, day, codes):
         directory = self.daily.root / "strategy-trials" / "suspensions"
@@ -156,7 +158,16 @@ class VerifiedOpeningTape(OpeningTape):
             self.minutes.warm(dict.fromkeys(codes & suspended.keys(), [day]))
             if self.minutes.openings(day, codes & suspended.keys()):
                 raise ValueError("停牌记录与五分钟成交行情冲突")
-        return super().openings(day, codes - suspended.keys())
+        frozen = self.frozen_openings.get(day, {})
+        if suspended.keys() & frozen.keys() & codes:
+            raise ValueError("冻结五分钟行情与停牌记录冲突")
+        bars = super().openings(day, codes - suspended.keys() - frozen.keys())
+        for code in codes & frozen.keys():
+            if not valid_open(frozen[code]):
+                raise ValueError("冻结五分钟行情无效")
+            bars[code] = SimpleNamespace(**{k: frozen[code][k] for k in ("open", "high", "low", "close", "volume")})
+        self.captured_openings.setdefault(day, {}).update({c: vars(b).copy() for c, b in bars.items()})
+        return bars
 
     def closes(self, day, codes):
         marks = super().closes(day, codes)

@@ -3,7 +3,7 @@ import asyncio
 from datetime import date, datetime
 
 from ..forecast.trading_calendar import consecutive_observed_sessions
-from . import cross_contracts, cross_flows, cross_managed, cross_migration
+from . import cross_contracts, cross_flow_snapshot, cross_flows, cross_managed, cross_migration
 from .alpha_daily import save
 from .cross_trial_tape import TrialDailyTape, VerifiedOpeningTape
 from .engine import SHANGHAI
@@ -36,7 +36,7 @@ def verify_dates(panel, program, end):
         raise ValueError("研究区间缺少连续指数、当日证券名单或足够的开发样本")
 
 
-def run_phase(panel, program, runtime, selection, days, frames, capital, fill, *, baseline=None):
+def run_phase(panel, program, runtime, selection, days, frames, capital, fill, *, baseline=None, frozen=None, captured=None):
     first = {}
     for day in days:
         for code in frames[day]:
@@ -46,6 +46,7 @@ def run_phase(panel, program, runtime, selection, days, frames, capital, fill, *
     if daily.errors:
         raise ValueError("缺少未复权收盘包 " + ",".join(sorted(daily.errors)))
     tape = VerifiedOpeningTape(daily, days, fill=fill)
+    tape.frozen_openings = frozen or {}
     projected, executed = cross_managed.run_phase(panel, days, program, runtime, capital, selection, tape, frames,
                                                  daily=True, fill=fill, five_minute=True, baseline=baseline)
     if fill and tape.gaps:
@@ -56,12 +57,41 @@ def run_phase(panel, program, runtime, selection, days, frames, capital, fill, *
     executed["openingGaps"] = {code: sorted(gaps) for code, gaps in tape.gaps.items()}
     executed["actionErrors"] = daily.action_errors
     executed["suspensions"] = tape.suspensions
+    if captured is not None:
+        captured.update(tape.captured_openings)
     return projected, executed
 
 
-def evaluate(panel, program, runtime, capital, selection, key, end, fill, *, baseline=None, frozen_contracts=None):
+def attach_flows(panel, selection, frames, key, end, fill, prior):
+    if fill and not prior:
+        asyncio.run(cross_flows.backfill(selection.root, selection.sessions, end))
+    length = 6 if key == "migration" else 3
+    coverage = cross_flows.attach_prior(selection.root, frames, sorted(panel.index), end, length=length)
+    for day, data in coverage.items():
+        if not cross_flows.usable(data):
+            raise ValueError(f"{day} 缺少足够的历史资金流")
+        selection.sessions[day]["flowCoverage"] = data
+        if key == "migration":
+            frozen = prior[day]["migration"] if prior else None
+            sector = cross_migration.attach(frames[day], frozen=frozen)
+            if not sector or (prior and sector != frozen):
+                raise ValueError(f"{day} 缺少可复现的行业资金证据")
+            selection.sessions[day]["migration"] = sector
+    return coverage
+
+
+def evaluate(panel, program, runtime, capital, selection, key, end, fill, *, baseline=None, frozen_contracts=None,
+             parent=None, freeze_inputs=False):
     diagnostics = dict(mechanism=key)
-    if key == "contracts":
+    snapshot = parent and parent["validation"].get("flowSnapshot")
+    prior = parent["selection"]["sessions"] if parent else None
+    frozen, captured = {}, {}
+    if snapshot:
+        frames, frozen = cross_flow_snapshot.restore(selection, key, panel.days, parent, panel)
+        diagnostics["flowSnapshot"] = snapshot
+    elif key == "contracts":
+        if prior:
+            frozen_contracts = {d: session["contracts"] for d, session in prior.items()}
         frames = cross_contracts.schedule(panel, selection, frozen=frozen_contracts)
         events = [e for s in selection.sessions.values() for e in s["contracts"]["events"]]
         diagnostics.update(events=len(events), eligible=sum(not e["reason"] for e in events),
@@ -71,19 +101,13 @@ def evaluate(panel, program, runtime, capital, selection, key, end, fill, *, bas
         if set(frames) != set(panel.days) or not all(frames.values()):
             raise ValueError("缺少当日可用初筛截面")
     if key in ("inflow", "migration"):
-        if fill:
-            asyncio.run(cross_flows.backfill(selection.root, selection.sessions, end))
-        length = 6 if key == "migration" else 3
-        coverage = cross_flows.attach_prior(selection.root, frames, sorted(panel.index), end, length=length)
-        for day, data in coverage.items():
-            if not cross_flows.usable(data):
-                raise ValueError(f"{day} 连续 {length} 日资金流覆盖不足，需补取历史资金流")
-            selection.sessions[day]["flowCoverage"] = data
-            if key == "migration":
-                sector = cross_migration.attach(frames[day])
-                if not sector:
-                    raise ValueError(f"{day} 缺少可比较行业")
-                selection.sessions[day]["migration"] = sector
+        if snapshot:
+            coverage = {d: item["flowCoverage"] for d, item in selection.sessions.items()}
+        else:
+            coverage = attach_flows(panel, selection, frames, key, end, fill, prior)
+            if prior and key == "migration":
+                diagnostics["legacyMigration"] = True
+                frozen = cross_flow_snapshot.legacy_openings(selection.root, panel.days, parent["_recordedAt"])
         diagnostics.update(complete=sum(c["complete"] for c in coverage.values()),
                            screened=sum(c["screened"] for c in coverage.values()))
     execution = dict(method=METHOD)
@@ -91,7 +115,11 @@ def evaluate(panel, program, runtime, capital, selection, key, end, fill, *, bas
     samples = {}
     for phase, days in (("development", panel.days[:split]), ("holdout", panel.days[split:])):
         samples[phase], execution[phase] = run_phase(
-            panel, program, runtime, selection, days, frames, capital, fill, baseline=baseline)
+            panel, program, runtime, selection, days, frames, capital, fill, baseline=baseline,
+            frozen=frozen, captured=captured)
+    if freeze_inputs and key in ("inflow", "migration"):
+        diagnostics["flowSnapshot"] = cross_flow_snapshot.freeze(
+            selection, key, frames, openings=captured, panel=panel)
     diagnostics["blocks"] = validation_blocks(execution["holdout"])
     return samples["development"], samples["holdout"], execution, diagnostics
 

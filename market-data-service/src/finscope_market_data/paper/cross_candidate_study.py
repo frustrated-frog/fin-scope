@@ -60,7 +60,7 @@ def evaluate(lab, key, parent, end, *, fill=False):
     with PythonStrategy(program.code, image) as runtime:
         if key in MECHANISMS:
             development, holdout, execution, diagnostics = cross_mechanism_study.evaluate(
-                panel, program, runtime, CAPITAL, selection, key, end, fill)
+                panel, program, runtime, CAPITAL, selection, key, end, fill, freeze_inputs=True)
         else:
             development, holdout, execution = cross_managed.evaluate(panel, program, runtime, CAPITAL, selection)
     if set(selection.sessions) != set(panel.days):

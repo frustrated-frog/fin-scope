@@ -3,7 +3,7 @@ from datetime import datetime, time
 from hashlib import sha256
 import json
 
-from . import cross_enrollment, cross_mechanism_study, cross_revision_evidence
+from . import cross_enrollment, cross_flow_snapshot, cross_mechanism_study, cross_revision_evidence
 from .engine import SHANGHAI, money
 
 INPUTS = {
@@ -20,11 +20,11 @@ FORWARD_STEP = 5
 
 
 def parent_record(db, job):
-    row = db.execute("""SELECT j.request,w.result FROM paper_job j JOIN paper_walk_result w ON w.job=j.id
+    row = db.execute("""SELECT j.request,w.result,j.created FROM paper_job j JOIN paper_walk_result w ON w.job=j.id
         WHERE j.id=? AND j.state='DONE' AND j.auto_key GLOB 'daily-candidate:*'""", (job,)).fetchone()
     if not row:
         return None
-    request, result = map(json.loads, row)
+    request, result = map(json.loads, row[:2])
     if len(request.get("programs", [])) != 1 or request.get("revisionTrigger"):
         return None
     program = request["programs"][0]
@@ -37,6 +37,7 @@ def parent_record(db, job):
             or not result.get("image") or study.get("error")):
         return None
     digest = sha256((row[0] + "\n" + row[1]).encode()).hexdigest()
+    study["_recordedAt"] = row[2]
     return request, study, dict(mechanism=key, image=result["image"], digest=digest)
 
 
@@ -154,24 +155,29 @@ def verify_comparison(parent, study):
         current = {k: v for k, v in after[day].items() if k not in ("allocations", "weights", "control")}
         if immutable != current or saved.get("weights") != after[day].get("control"):
             raise ValueError(f"{day} 初筛、时点证据或原主策略决策未复现")
+    legacy = (parent.get("validation", {}).get("mechanism") == "migration"
+              and not parent["validation"].get("flowSnapshot") and study.get("validation", {}).get("legacyMigration"))
     for phase in PHASES:
         old, new = (row["execution"][phase] for row in (parent, study))
         if cross_enrollment.incomplete_tape(new):
             raise ValueError(f"{phase} 五分钟行情、估值或权益不完整，请补齐后重试冻结版本")
         if (old["strategy"] != new["control"] or old["orders"] != new["controlOrders"]
-                or old["indexCurve"] != new["indexCurve"] or old["tradeReview"] != new["controlReview"]
+                or old["indexCurve"] != new["indexCurve"]
                 or [(d, m) for d, m, _ in old["curve"]] != [(d, c) for d, _, c in new["curve"]]):
             raise ValueError(f"{phase} 原主策略委托、净值或交易归因未复现，拒绝跨口径比较")
+        differences = cross_flow_snapshot.check_review(old["tradeReview"], new["controlReview"], legacy=legacy)
+        if differences:
+            study["validation"].setdefault("adjustedReviewChanges", {})[phase] = differences
 
 
-def replay(panel, candidate, runtime, baseline, request, selection):
+def replay(panel, candidate, runtime, baseline, request, selection, *, parent):
     if baseline is None:
         raise ValueError("五分钟迭代必须使用独立的原主策略")
     end = request["researchDate"]
     cross_mechanism_study.verify_dates(panel, candidate, end)
     terms = request["mechanismRevision"]
     return cross_mechanism_study.evaluate(panel, candidate, runtime, request["capital"], selection,
-                                          terms["mechanism"], end, request["fillRaw"], baseline=baseline)
+                                          terms["mechanism"], end, request["fillRaw"], baseline=baseline, parent=parent)
 
 
 def audit(parent, row, request):

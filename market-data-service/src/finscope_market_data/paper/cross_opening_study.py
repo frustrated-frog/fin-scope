@@ -76,9 +76,9 @@ def evaluate(lab, parent, *, fill=False):
     with PythonStrategy(program.code, lock["image"]) as runtime, PythonStrategy(program.code, lock["image"]) as baseline:
         development, holdout, execution, diagnostics = cross_mechanism_study.evaluate(
             panel, program, PreserveLots(runtime), original["capital"], selection, lock["mechanism"], end, fill,
-            baseline=baseline)
+            baseline=baseline, parent=study)
     sessions = cross_job.selection_record(panel, program, selection, development, holdout)
-    cross_revision.verify_comparison(study, {"execution": execution, "selection": sessions})
+    cross_revision.verify_comparison(study, {"execution": execution, "selection": sessions, "validation": diagnostics})
     comparison = {phase: effects(execution[phase], original["capital"]) for phase in cross_revision.PHASES}
     diagnostics["openingStudy"] = {"job": parent, "rule": cross_lot_retention.RULE, "comparison": comparison}
     experiment = program.model_copy(update={
