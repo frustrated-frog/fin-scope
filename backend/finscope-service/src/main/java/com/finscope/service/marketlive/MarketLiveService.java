@@ -3,6 +3,7 @@ package com.finscope.service.marketlive;
 import com.finscope.common.exception.ResourceNotFoundException;
 import com.finscope.domain.marketlive.LiveAnalysis;
 import com.finscope.domain.marketlive.PulseStructure;
+import com.finscope.domain.marketlive.PulseTrack;
 import com.finscope.domain.marketlive.LivePanel;
 import com.finscope.domain.marketlive.LivePanel.Trace;
 import com.finscope.domain.marketlive.MinuteLine;
@@ -23,6 +24,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 
 import static com.finscope.domain.marketlive.MinuteLine.time;
 
@@ -47,7 +49,8 @@ public class MarketLiveService {
     private LocalDate tradingDay;
 
     private record Snapshot(LiveSession session, LiveFeed.Batch batch, int end, String sampled,
-                            PulseEngine engine, Map<Integer, PulseEngine.Frame> frames, Map<Integer, PulseStructure> structure) {}
+                            PulseEngine engine, Map<Integer, PulseEngine.Frame> frames,
+                            Map<Integer, PulseStructure> structure, Map<Integer, List<PulseTrack>> tracks) {}
 
     private Snapshot checked(int span, Integer minute) {
         var data = latest;
@@ -60,18 +63,22 @@ public class MarketLiveService {
         return data;
     }
 
-    private <T> LiveAnalysis<T> analyze(int span, int minute, java.util.function.BiFunction<Snapshot, Integer, T> read) {
+    private <T> LiveAnalysis<T> analyze(int span, int minute, Function<Snapshot, Map<Integer, T>> cache,
+                                        Function<Snapshot, T> read) {
         var data = checked(span, minute);
         if (data == null) {
             throw new ResourceNotFoundException("正在等候分钟行情");
         }
-        return new LiveAnalysis<>(data.session.day().toString(), time(minute), data.sampled, read.apply(data, minute));
+        T value = data.end == minute ? cache.apply(data).computeIfAbsent(span, key -> read.apply(data)) : read.apply(data);
+        return new LiveAnalysis<>(data.session.day().toString(), time(minute), data.sampled, value);
     }
 
     public LiveAnalysis<PulseStructure> structure(int span, int minute) {
-        return analyze(span, minute, (data, t) -> t == data.end
-                ? data.structure.computeIfAbsent(span, n -> new StructureEngine(data.engine).read(t, n))
-                : new StructureEngine(data.engine).read(t, span));
+        return analyze(span, minute, Snapshot::structure, data -> new StructureEngine(data.engine).read(minute, span));
+    }
+
+    public LiveAnalysis<List<PulseTrack>> tracking(int span, int minute) {
+        return analyze(span, minute, Snapshot::tracks, data -> new TrackingEngine(data.engine).read(minute, span));
     }
 
     public LivePanel panel(int span, Integer minute) {
@@ -165,7 +172,7 @@ public class MarketLiveService {
         int end = batch.lines().values().stream().mapToInt(line -> line.bars().lastKey()).max().orElse(-1);
         var engine = new PulseEngine(batch.lines(), batch.breadth(), batch.sources().get(1).expected());
         var snapshot = new Snapshot(current, batch, end, now.truncatedTo(ChronoUnit.SECONDS).toString(),
-                engine, new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
+                engine, new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
         if (end >= 0) {
             snapshot.frames.put(5, engine.frame(end, 5));
         }

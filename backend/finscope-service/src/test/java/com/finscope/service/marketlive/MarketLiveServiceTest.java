@@ -89,6 +89,10 @@ class MarketLiveServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.panel(1, 750));
         assertEquals(1, view.rows().size());
         assertNull(view.rows().getFirst().upNow());
+        assertThrows(IllegalArgumentException.class, () -> service.tracking(1, 601));
+        assertThrows(IllegalArgumentException.class, () -> service.structure(4, 600));
+        assertSame(service.structure(1, 600).value(), service.structure(1, 600).value());
+        assertEquals(view.sampledAt(), service.tracking(1, 599).sampledAt());
         assertEquals(0, view.sources().getFirst().ready());
         assertEquals(1, view.sources().get(1).ready());
         assertEquals(List.of("09:59", "10:00"), service.trace("bk_881129").times());

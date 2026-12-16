@@ -4,6 +4,7 @@ import com.finscope.common.api.ApiResponse;
 import com.finscope.domain.marketlive.LivePanel;
 import com.finscope.domain.marketlive.LiveAnalysis;
 import com.finscope.domain.marketlive.PulseStructure;
+import com.finscope.domain.marketlive.PulseTrack;
 import com.finscope.service.marketlive.MarketLiveService;
 import com.finscope.web.response.ApiResponses;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/market-live")
@@ -29,6 +31,11 @@ public class MarketLiveController {
     @GetMapping("/structure")
     public ApiResponse<LiveAnalysis<PulseStructure>> structure(@RequestParam int span, @RequestParam int minute) {
         return ApiResponses.success(service.structure(span, minute));
+    }
+
+    @GetMapping("/tracking")
+    public ApiResponse<LiveAnalysis<List<PulseTrack>>> tracking(@RequestParam int span, @RequestParam int minute) {
+        return ApiResponses.success(service.tracking(span, minute));
     }
 
     @GetMapping("/{code}")
