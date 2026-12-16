@@ -40,6 +40,7 @@ public class MarketLiveService {
     private volatile LocalDateTime next = LocalDateTime.MIN;
     private volatile Snapshot latest;
     private volatile String failure;
+    private int quietRetries;
     private LocalDate reference;
     private LocalDate tradingDay;
 
@@ -81,10 +82,16 @@ public class MarketLiveService {
         if (line == null) {
             throw new ResourceNotFoundException("该标的暂无可用分时");
         }
-        var bars = line.bars();
-        return new Trace(line.day().toString(), code, line.previous(), bars.keySet().stream().map(MinuteLine::time).toList(),
-                bars.values().stream().map(MinuteLine.Bar::price).toList(),
-                bars.values().stream().map(MinuteLine.Bar::amount).toList());
+        int size = line.bars().size();
+        var times = new ArrayList<String>(size);
+        var prices = new ArrayList<Double>(size);
+        var amounts = new ArrayList<Double>(size);
+        line.bars().forEach((minute, bar) -> {
+            times.add(time(minute));
+            prices.add(bar.price());
+            amounts.add(bar.amount());
+        });
+        return new Trace(line.day().toString(), code, line.previous(), times, prices, amounts);
     }
 
     @Scheduled(initialDelayString = "${finscope.market-live.initial-delay-ms:4000}", fixedDelay = 3000)
@@ -111,6 +118,10 @@ public class MarketLiveService {
         }
     }
 
+    private boolean partial(LiveFeed.Batch batch) {
+        return batch.sources().stream().anyMatch(s -> s.ready() < s.expected());
+    }
+
     void refresh(LocalDateTime now) {
         LocalDate ref = LiveSession.reference(now);
         if (!ref.equals(reference)) {
@@ -119,9 +130,12 @@ public class MarketLiveService {
         }
         var current = LiveSession.at(now, tradingDay);
         var old = latest;
-        if (old != null && current.equals(old.session) && !current.polling() && failure == null
-                && (old.end == current.minute() || !now.toLocalDate().equals(tradingDay)
-                || now.toLocalTime().toSecondOfDay() > current.minute() * 60 + 240)) {
+        boolean unchanged = old != null && current.equals(old.session);
+        if (!unchanged) {
+            quietRetries = 0;
+        }
+        if (unchanged && !current.polling() && failure == null
+                && (quietRetries >= 2 || !partial(old.batch))) {
             next = now.plusMinutes(1).truncatedTo(ChronoUnit.MINUTES).plusSeconds(6);
             return;
         }
@@ -136,7 +150,10 @@ public class MarketLiveService {
         }
         latest = snapshot;
         failure = null;
-        boolean partial = batch.sources().stream().anyMatch(s -> s.ready() < s.expected());
+        if (!current.polling()) {
+            quietRetries++;
+        }
+        boolean partial = partial(batch);
         var minute = now.truncatedTo(ChronoUnit.MINUTES);
         next = current.polling() && partial && now.getSecond() < 30 ? minute.plusSeconds(33)
                 : minute.plusMinutes(1).plusSeconds(6);

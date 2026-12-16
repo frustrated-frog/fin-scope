@@ -23,6 +23,7 @@ import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import javax.annotation.Resource;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.stream.IntStream;
 import java.util.TreeMap;
 import java.util.concurrent.Executor;
 
@@ -91,15 +92,23 @@ class MarketLiveServiceTest {
         assertEquals(0, view.sources().getFirst().ready());
         assertEquals(1, view.sources().get(1).ready());
         assertEquals(List.of("09:59", "10:00"), service.trace("bk_881129").times());
+        bars.put(598, new MinuteLine.Bar(599, 10d));
+        IntStream.range(0, 128).parallel().forEach(i -> {
+            var trace = service.trace("bk_881129");
+            assertEquals(List.of("09:59", "10:00"), trace.times());
+            assertEquals(List.of(599d, 600d), trace.prices());
+            assertEquals(List.of(0d, 0d), trace.amounts());
+        });
         assertThrows(ResourceNotFoundException.class, () -> service.trace("sh000300"));
         assertThrows(IllegalArgumentException.class, () -> service.panel(4, null));
         verify(archive, never()).capture(any(), anyInt(), anyMap());
         service.refresh(day.atTime(15, 1));
         service.refresh(day.atTime(15, 2));
+        service.refresh(day.atTime(15, 3));
         assertEquals("15:00", service.panel(30, null).asOf());
         verify(calendar).previousSession(day.plusDays(1));
         verify(gateway).fetchSectorCatalog(any(), anyBoolean());
-        verify(revisions, times(2)).invalidate(eq("market-live"), any());
-        verify(client, times(2)).fetch(List.of("bk_881129"));
+        verify(revisions, times(3)).invalidate(eq("market-live"), any());
+        verify(client, times(3)).fetch(List.of("bk_881129"));
     }
 }

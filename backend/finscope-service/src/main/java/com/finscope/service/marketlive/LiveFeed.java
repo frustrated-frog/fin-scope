@@ -17,10 +17,12 @@ import javax.annotation.Resource;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -87,7 +89,9 @@ public class LiveFeed {
                 }
                 var valid = line.bars().headMap(session.minute(), true);
                 if (!valid.isEmpty()) {
-                    lines.put(line.code(), new MinuteLine(line.code(), line.name(), line.day(), line.previous(), valid));
+                    // Do not publish TreeMap range views. Their lazily cached sizes race under parallel reads.
+                    var frozen = Collections.unmodifiableNavigableMap(new TreeMap<>(valid));
+                    lines.put(line.code(), new MinuteLine(line.code(), line.name(), line.day(), line.previous(), frozen));
                 }
             }
         }
