@@ -42,7 +42,7 @@ export function PersonalPortfolio({ data, execute, busy }: Props) {
   const preview = master?.preview;
   const estimate = preview && 'rows' in preview ? preview : undefined;
   const excluded = new Set(data.validation?.reports.filter(r => r.excluded).map(r => r.id));
-  const choices = accounts.filter(a => a.job && !a.control && a.lifecycle === 'RUNNING');
+  const choices = accounts.filter(a => a.job && !a.control && !a.costTrial && a.lifecycle === 'RUNNING');
   const [selected, set] = useState<number[]>(master?.members ?? []);
   const blocked = (id: number) => excluded.has(id) && !master?.members?.includes(id);
   const plan = master?.crossPlan;

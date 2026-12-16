@@ -8,7 +8,7 @@ const color = (v: number) => v === 0 ? '' : v > 0 ? 'positive' : 'negative';
 type Names = Record<string, string>;
 type Arm = { label: string; costs: Costs };
 
-export function CostEffect({ result }: {result: CostExperiment}) {
+export function CostEffect({ result, forward = false }: {result: CostExperiment; forward?: boolean}) {
   return <section className="pr-effect" aria-label="小额调仓影响">
     <div className="pr-line"><strong>相对原主策略</strong>
       <span>略过 {result.retained} / {result.reviewed} 次调仓</span>
@@ -18,11 +18,11 @@ export function CostEffect({ result }: {result: CostExperiment}) {
     <div className="pr-metrics">
       <div>税费节省 / 元<b className={color(result.saved)}>{signedCash(result.saved)}</b></div>
       <div>持仓等其他影响 / 元<b className={color(result.other)}>{signedCash(result.other)}</b></div>
-      <div>扣费后权益差 / 元<b className={color(result.net)}>{signedCash(result.net)}</b></div>
+      <div>{forward ? '本期扣费盈亏差' : '扣费后权益差'} / 元<b className={color(result.net)}>{signedCash(result.net)}</b></div>
       <div>平均仓位差 / 百分点<b>{points(result.exposure)}</b></div>
       <div>最大回撤差 / 百分点<b className={color(result.drawdown)}>{points(result.drawdown)}</b></div>
     </div>
-    <p>权益差为税费节省与其他影响之和。两组独立持仓，后续目标可能不同。回撤差为负表示回撤缩小。</p>
+    <p>税费节省与其他影响合计为扣费盈亏差。两组独立持仓，后续目标可能不同。回撤差为负表示回撤缩小。</p>
   </section>;
 }
 
@@ -85,10 +85,12 @@ export function PersonalCosts({ title, primary, peer, names }: {
 
 export function CostDecisions({ result, names }: {result: CostExperiment; names: Names}) {
   const [skipped, filter] = useState(false);
+  const live = 'repeated' in result;
   const rows = result.decisions.filter(d => !skipped || d.retained);
   return <section className="pr-box pr-costs" aria-label="开盘调仓判断">
     <div className="pr-line"><strong>开盘调仓判断</strong>
-      <small>根据开盘价和整手目标判断。保留原计划的委托仍需撮合，实际成交见交易复盘。</small>
+      <small>{live ? '两组成交按当日净股数计算，买入为正，卖出为负。再次触发指上一交易日略过同方向调仓。'
+        : '根据开盘价和整手目标判断。保留原计划的委托仍需撮合，实际成交见交易复盘。'}</small>
       <div className="dr-phase">
         <button type="button" aria-pressed={!skipped} onClick={() => filter(false)}>全部 {result.reviewed}</button>
         <button type="button" aria-pressed={skipped} onClick={() => filter(true)}>仅略过 {result.retained}</button>
@@ -96,11 +98,12 @@ export function CostDecisions({ result, names }: {result: CostExperiment; names:
     </div>
     {rows.length ? <div className="pr-scroll"><table aria-label="小额调仓逐笔判断">
       <thead><tr><th>交易日</th><th>证券</th><th>方向</th><th>原持有 / 股</th><th>拟调 / 股</th>
-        <th>开盘 / 元</th><th>预计成交 / 元</th><th>执行判断</th></tr></thead>
+        <th>开盘 / 元</th><th>预计成交 / 元</th>{live && <><th>实验成交 / 股</th><th>原规则成交 / 股</th></>}<th>执行判断</th></tr></thead>
       <tbody>{rows.map(d => <tr key={d.day + d.code}>
         <th>{d.day}</th><td>{names[d.code]} {d.code}</td><td>{labels[d.side]}</td><td>{d.before}</td>
         <td>{d.planned}</td><td>{cash(d.opening)}</td><td>{cash(d.amount)}</td>
-        <td className={d.retained ? 'pr-skipped' : ''}>{d.reason}</td>
+        {live && <><td>{d.filled}</td><td>{d.controlFilled}</td></>}
+        <td className={d.retained ? 'pr-skipped' : ''}>{d.reason}{d.repeated && ' · 再次触发'}</td>
       </tr>)}</tbody>
     </table></div> : <p>{skipped ? '本段没有略过调仓。' : '本段没有可核验的加仓或部分减仓。'}</p>}
   </section>;

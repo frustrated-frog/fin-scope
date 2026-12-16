@@ -259,3 +259,64 @@ it('前向成本随所选账户切换，旧画像不能发起新实验', async (
   expect(screen.getByText('缺少成交持仓')).toBeVisible();
   expect(screen.queryByText(/峰值 18.00%/)).toBeNull();
 });
+
+const costJob = {...job, kind: 'COST', parent: null, costParent: 3};
+const pending = {...snapshot, jobs: [costJob], accounts: [master], validation: {...validation, reports: [observed]}};
+const trial = {...primary, cash: 10000, capital: 10000, positions: {}, crossPlan: master.crossPlan,
+  crossTargets: master.crossTargets, costTrial: {parent: 3, threshold: .005, firstDay: job.day}};
+const watching = {id: 21, peer: 22, job: 5, name: '小额调仓对照', days: 0, firstDay: job.day, costParent: 3,
+  verdict: 'COST', reason: '等待首次收盘'};
+const paired = {...pending, accounts: [master, trial, {...trial, id: 22, control: true}, {...primary, job: 7, id: 24}],
+  validation: {...validation, reports: [observed, watching]}};
+
+it('开户只提交所选成本研究与画像，直达本组空仓计划且不加入组合', async () => {
+  request.mockResolvedValueOnce(pending).mockResolvedValueOnce({job: 5, rows: []})
+    .mockResolvedValueOnce({jobId: 5}).mockResolvedValueOnce(paired);
+  render(<PersonalResearch />);
+  fireEvent.click(await screen.findByText('开启配对模拟'));
+  expect(await screen.findByText('等待首次收盘')).toBeVisible();
+  expect(commands()).toEqual([{mode: 'personalResearch', version: 1, researchJob: 5,
+    personal: {operation: 'START_COST', revision: 3}}]);
+  expect(screen.getByText('实验 P21 · 原规则 P22')).toBeVisible();
+  expect(screen.getAllByText('现金 10,000.00 元')).toHaveLength(2);
+  expect(within(screen.getByLabelText('配对开盘目标')).getAllByText('25.00%')).toHaveLength(2);
+  expect(screen.queryByLabelText('小额调仓影响')).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name: '统一组合'}));
+  expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+  expect(screen.getByLabelText(/P24/)).toBeVisible();
+});
+
+it('已开户成本研究复用配对，展示窗口盈亏差、逐股影响与两边实际成交', async () => {
+  const effect = {...experiment, openingGap: 10, endingGap: -13.41, different: 1, repeated: 1, reviewed: 1,
+    series: [[job.day, -.006, -.003659, -.0017]], stocks: [{code: '600123', amount: -28.41}],
+    receivable: 0, residual: 0, decisions: [{...decision, filled: 0, controlFilled: 100, repeated: true}]};
+  request.mockResolvedValueOnce({...paired, validation: {...validation, reports: [observed,
+    {...pair, costParent: 3, firstDay: job.day, verdict: 'COST', experiment: effect,
+      main: {...main, exposure: .68, deviation: .03}, control: {...main, exposure: .69, pnl: -36.59, net: -.003659}}]}});
+  render(<PersonalResearch />);
+  fireEvent.click(await screen.findByText('查看前向对照'));
+  expect(screen.queryByText('开启配对模拟')).toBeNull();
+  expect(screen.getByText('期初权益差 +10.00 元')).toBeVisible();
+  expect(within(screen.getByLabelText('小额调仓影响')).getByText('-23.41')).toBeVisible();
+  expect(screen.getByText('前向模拟 · 收盘扣费收益')).toBeVisible();
+  expect(screen.getByText('相对少赚或多亏')).toHaveTextContent('-28.41');
+  expect(screen.getByText('原规则收益')).toBeVisible();
+  expect(screen.getByText('略过小额加仓 · 再次触发')).toBeVisible();
+  const cells = within(screen.getByLabelText('小额调仓逐笔判断')).getAllByRole('cell');
+  expect(cells.slice(-3, -1).map(c => c.textContent)).toEqual(['0', '100']);
+  fireEvent.click(screen.getByRole('button', {name: /P23 统一模拟组合/}));
+  expect(screen.queryByLabelText('开盘调仓判断')).toBeNull();
+  expect(commands()).toHaveLength(0);
+});
+
+it('旧画像不可开户，配对缺失时不展示另一账户的收益', async () => {
+  request.mockResolvedValueOnce({...pending, jobs: [{...costJob, revision: 2}], validation: {...validation, reports: [
+    {...watching, peer: null, verdict: 'INCOMPLETE', reason: '缺少相同画像的配对账户'},
+  ]}});
+  render(<PersonalResearch />);
+  await screen.findByText('查看原策略 R3');
+  expect(screen.queryByText('开启配对模拟')).toBeNull();
+  fireEvent.click(screen.getByText('持续验证'));
+  expect(screen.getByText('缺少同画像的配对账户，暂不比较。')).toBeVisible();
+  expect(screen.queryByLabelText('配对收盘表现')).toBeNull();
+});

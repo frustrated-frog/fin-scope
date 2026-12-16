@@ -51,7 +51,8 @@ function Comparison({ sample }: { sample: Sample }) {
   </>;
 }
 
-function ResearchView({ data, busy, execute, select }: {
+function ResearchView({ data, busy, execute, select, track }: {
+  track: (job: number) => void;
   data: Snapshot; busy: boolean; execute: Action; select: (id: number) => void;
 }) {
   const [phase, setPhase] = useState<Phase>('holdout');
@@ -62,6 +63,8 @@ function ResearchView({ data, busy, execute, select }: {
   const origin = job?.costParent;
   const comparison = data.jobs.find(j => j.kind === 'COST' && j.costParent === job?.id);
   const accounts = data.accounts.filter(a => a.job === job?.id && !a.members);
+  const trial = accounts.find(a => a.costTrial && !a.control);
+  const peer = accounts.find(a => a.costTrial && a.control);
   return <>
     <div className="pr-grid">
       <div className="pr-box">
@@ -108,6 +111,17 @@ function ResearchView({ data, busy, execute, select }: {
               job.kind !== 'COST' && job.revision === data.revision && <button type="button" disabled={busy}
                 className="pr-primary" onClick={() => execute('COST', {researchJob: job.id})}>验证小额调仓</button>}
           </div>
+          {origin && job.revision === data.revision && <div className="pr-line pr-preview">
+            <strong>独立前向模拟</strong>
+            {trial && peer ? <>
+              <span>实验 P{trial.id} · 原规则 P{peer.id} · {trial.costTrial?.firstDay} 起</span>
+              <button type="button" onClick={() => track(job.id)}>查看前向对照</button>
+            </> : <>
+              <small>两边各用 {cash(job.profile.capital)} 元虚拟本金，从空仓开始，不加入统一组合。</small>
+              <button type="button" className="pr-primary" disabled={busy || accounts.length > 0}
+                onClick={() => execute('START_COST', {researchJob: job.id})}>开启配对模拟</button>
+            </>}
+          </div>}
           <Comparison key={job.id + phase} sample={sample} />
         </> : <p>{job?.message ?? '等待个人研究任务'}</p>}
         {job?.state === 'FAILED' && <div className="pr-line">
@@ -129,7 +143,7 @@ function ResearchView({ data, busy, execute, select }: {
         <div className="pr-line"><strong>证伪条件</strong>{study.falsifier}
           {study.tierReasons.length > 0 && <small>{study.tierReasons.join(' · ')}</small>}</div>
         {accounts.map(a => <div className="pr-line" key={a.id}>
-          <strong>P{a.id} · {a.control ? '个人对照' : '个人主策略'}</strong>
+          <strong>P{a.id} · {a.costTrial ? (a.control ? '原规则' : '成本实验') : (a.control ? '个人对照' : '个人主策略')}</strong>
           <span>权益 {cash(a.equity)} 元 · 已成交 {a.fills} 笔</span>
           <span>{a.crossPlan ? a.crossPlan.day + (a.crossPlan.consumed ? ' 已处理目标' : ' 开盘目标') : a.status}</span>
           {a.crossPlan && (Object.entries(a.crossTargets ?? {}).length ?
@@ -147,6 +161,7 @@ export function PersonalResearch() {
   const [page, show] = useState<typeof pages[number]>('研究对照');
   const [data, setData] = useState<Snapshot>();
   const [selected, select] = useState<number>();
+  const [tracked, track] = useState<number>();
   const [refresh, reload] = useState(0);
   const [pending, setPending] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -193,9 +208,15 @@ export function PersonalResearch() {
           personal: {operation, revision: data.revision, settings: arg.settings}}),
       });
       if (result.jobId) {
-        show('研究对照');
         select(result.jobId);
-        notify('已打开个人研究 R' + result.jobId);
+        if (operation === 'START_COST') {
+          track(result.jobId);
+          show('持续验证');
+          notify('已开启 R' + result.jobId + ' 独立前向模拟');
+        } else {
+          show('研究对照');
+          notify('已打开个人研究 R' + result.jobId);
+        }
       } else {
         notify(result.revision ? '已保存画像 V' + result.revision : '已保存统一模拟组合 P' + result.id);
       }
@@ -210,7 +231,7 @@ export function PersonalResearch() {
     <header className="pr-box pr-line">
       <strong>个人研究 · 仅模拟</strong>
       <div className="dr-phase">{pages.map(p => <button type="button" key={p} aria-pressed={p === page}
-        onClick={() => { show(p); notify(''); }}>{p}</button>)}</div>
+        onClick={() => { show(p); track(undefined); notify(''); }}>{p}</button>)}</div>
       {data && <span>V{data.revision} · {cash(data.profile.capital)} 元 · {boards(data.profile)} · 单股 ≤ {rate(data.profile.maxWeight)}</span>}
       <small>独立账本 · 全市场策略不变</small>
       <button type="button" disabled={busy} onClick={() => reload(n => n + 1)}>{loading ? '刷新中…' : '刷新'}</button>
@@ -218,7 +239,7 @@ export function PersonalResearch() {
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {data && (page === '个人画像' ? <ProfileEditor key={data.revision} data={data} execute={execute} busy={busy} /> :
-      page === '持续验证' ? <PersonalValidation key={data.revision} data={data} busy={busy} execute={execute}
+      page === '持续验证' ? <PersonalValidation key={data.revision} initialJob={tracked} data={data} busy={busy} execute={execute}
         open={job => {
           if (job) {
             select(job);
@@ -228,6 +249,7 @@ export function PersonalResearch() {
           }
         }} /> :
       page === '统一组合' ? <PersonalPortfolio key={data.revision} data={data} execute={execute} busy={busy} /> :
-        <ResearchView data={data} busy={busy} execute={execute} select={select} />)}
+        <ResearchView data={data} busy={busy} execute={execute} select={select}
+          track={id => { track(id); show('持续验证'); notify(''); }} />)}
   </section>;
 }

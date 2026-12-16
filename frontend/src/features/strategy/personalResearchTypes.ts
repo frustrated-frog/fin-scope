@@ -15,7 +15,13 @@ export type CostExperiment = {
   retained: number; reviewed: number; fills: number; turnover: number; exposure: number; drawdown: number;
   net: number; saved: number; other: number;
   decisions: {day: string; code: string; side: 'ADD' | 'TRIM'; before: number; planned: number;
-    opening: number; amount: number; retained: boolean; reason: string}[];
+    opening: number; amount: number; retained: boolean; reason: string;
+    repeated?: boolean; filled?: number; controlFilled?: number}[];
+};
+export type ForwardExperiment = CostExperiment & {
+  series: [string, number, number, number][];
+  openingGap: number; endingGap: number; different: number; repeated: number;
+  stocks: { code: string; amount: number }[]; receivable: number; residual: number;
 };
 export type Sample = {
   costs?: {strategy: Costs; control: Costs}; experiment?: CostExperiment;
@@ -40,6 +46,7 @@ type Point = {
 type LotEstimate = {price: number; oneLot: number; budget: number; shares: number; reason: string | null};
 type Preview = {reason: string} | {covered: number; fees: number; cash: number; rows: Record<string, LotEstimate>};
 export type Account = {
+  started?: string; costTrial?: {parent: number; firstDay: string; threshold: number};
   settings?: Profile; preview?: Preview | null;
   id: number; profileRevision: number; control: boolean; job?: number; status: string; members?: number[];
   lifecycle: string; positions: Record<string, number>; capital: number; equity: number; cash: number;
@@ -47,8 +54,9 @@ export type Account = {
   crossTargets?: Weights; crossPlan?: { day: string; asOf: string; frozen: string; consumed?: boolean;
     members?: {id: number; weights: Weights}[] }; points?: Point[];
 };
-type Verdict = 'WATCH' | 'LEADING' | 'EXCLUDED' | 'PORTFOLIO' | 'INCOMPLETE';
+type Verdict = 'COST' | 'WATCH' | 'LEADING' | 'EXCLUDED' | 'PORTFOLIO' | 'INCOMPLETE';
 type Metrics = {
+  exposure?: number; deviation?: number | null; confirmedEmpty?: Record<string, string>;
   costs?: Costs;
   equity: number; net: number; pnl: number; drawdown: number; fees: number; fills: number; amount: number;
   turnover: number; switchDays: number; minimumFees: number; unfilled: number; targets: number; missed: number;
@@ -56,6 +64,7 @@ type Metrics = {
   receivable: number; residual: number;
 };
 export type Assessment = {
+  costParent?: number | null; firstDay?: string; experiment?: ForwardExperiment;
   id: number; name: string | null; job: number | null; peer: number | null;
   start?: string; end?: string; days: number; verdict: Verdict; reason: string; excluded: boolean;
   decisionDate?: string | null; main?: Metrics; control?: Metrics; benchmark?: number;
@@ -72,7 +81,7 @@ export type Snapshot = {
   costs: {commission: number; minimum: number; sellTax: number; slippage: number};
   available: {id: number; name: string; end: string}[]; accounts: Account[]; jobs: Job[]; stockNames: Record<string, string>;
 };
-export type Action = (operation: Job['kind'] | 'SAVE' | 'BLEND' | 'RETRY',
+export type Action = (operation: Job['kind'] | 'SAVE' | 'BLEND' | 'RETRY' | 'START_COST',
   arg?: {researchJob?: number; settings?: Profile; accountIds?: number[]}) => void;
 export const cash = (value: number) => value.toLocaleString('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 export const rate = (value: number | null) => value == null ? '缺估值' : (value * 100).toFixed(2) + '%';
