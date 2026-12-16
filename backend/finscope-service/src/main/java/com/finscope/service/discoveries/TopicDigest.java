@@ -14,7 +14,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Search original headlines. Numeric series require an explicit instrument, measure and unit. */
-final class TopicDigest {
+public final class TopicDigest {
     private static final Pattern SPACING = Pattern.compile("[\\p{P}\\s　]+");
     private static final List<Rule> RULES = List.of(
             new Rule("铜库存", "工业金属", "伦铜库存|伦敦金属交易所铜库存|LME铜库存",
@@ -41,6 +41,17 @@ final class TopicDigest {
             new Rule("增长与信贷", null, "GDP|采购经理|PMI|社会融资|社融|新增贷款|工业增加值"));
 
     private TopicDigest() {}
+
+    /** The live view uses the same headline rules as cross-day discovery. */
+    public static Map<String, String> industryTopics(String headline) {
+        var result = new LinkedHashMap<String, String>();
+        for (Rule rule : RULES) {
+            if (rule.sector != null && rule.match.matcher(headline).find()) {
+                result.putIfAbsent(rule.sector, rule.name);
+            }
+        }
+        return result;
+    }
 
     static Digest collect(List<Story> rows, boolean truncated) {
         return collect(rows, truncated, Map.of());

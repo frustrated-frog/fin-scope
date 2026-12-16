@@ -2,6 +2,7 @@ package com.finscope.dao.marketlive;
 
 import com.finscope.domain.marketlive.LivePanel.Breadth;
 import com.finscope.domain.marketlive.MinuteLine;
+import com.finscope.domain.marketlive.PulseHeadline.Mark;
 import com.finscope.domain.marketlive.MinuteSample;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.HashMap;
 import java.util.TreeMap;
 import java.util.NavigableMap;
@@ -49,10 +51,38 @@ public class LiveObservationRepository implements InitializingBean {
                 day INTEGER PRIMARY KEY, payload BLOB NOT NULL)
                 """);
         db.execute("""
+                CREATE TABLE IF NOT EXISTS pulse_news (
+                day INTEGER, code TEXT, subject TEXT, minute INTEGER NOT NULL,
+                PRIMARY KEY(day,code,subject)) WITHOUT ROWID
+                """);
+        db.execute("""
                 CREATE TABLE IF NOT EXISTS breadth (
                 day INTEGER, minute INTEGER, code INTEGER, up INTEGER, down INTEGER, daily REAL, second INTEGER,
                 PRIMARY KEY(day,minute,code)) WITHOUT ROWID
                 """);
+    }
+
+    public void saveMarks(List<Mark> marks) {
+        if (marks.isEmpty()) {
+            return;
+        }
+        write.executeWithoutResult(status -> db.batchUpdate("""
+                INSERT INTO pulse_news VALUES(?,?,?,?)
+                ON CONFLICT(day,code,subject) DO UPDATE SET minute=excluded.minute WHERE minute>excluded.minute
+                """, marks, 200, (ps, mark) -> {
+            ps.setLong(1, mark.day().toEpochDay());
+            ps.setString(2, mark.code());
+            ps.setString(3, mark.subject());
+            ps.setInt(4, mark.anchor());
+        }));
+    }
+
+    public List<Mark> priorMarks(LocalDate day) {
+        return db.query("""
+                SELECT n.day,n.code,n.subject,n.minute FROM pulse_news n JOIN pulse_day p ON n.day=p.day
+                WHERE n.day<? ORDER BY n.day DESC,n.code,n.subject LIMIT 30000
+                """, (rs, i) -> new Mark(LocalDate.ofEpochDay(rs.getLong(1)),
+                rs.getString(2), rs.getString(3), rs.getInt(4)), day.toEpochDay());
     }
 
     public Map<String, MinuteLine> restore(LocalDate day) {
@@ -114,6 +144,7 @@ public class LiveObservationRepository implements InitializingBean {
                 }
                 db.update("DELETE FROM pulse_day WHERE day NOT IN (SELECT day FROM pulse_day ORDER BY day DESC LIMIT ?)",
                         HISTORY_LIMIT);
+                db.update("DELETE FROM pulse_news WHERE day<? AND day NOT IN (SELECT day FROM pulse_day)", day.toEpochDay());
             }
             if (!headers.isEmpty()) {
                 db.update("DELETE FROM bar WHERE code IN (SELECT code FROM symbol WHERE day<>?)", day.toEpochDay());

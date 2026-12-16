@@ -3,6 +3,7 @@ package com.finscope.service.marketlive;
 import com.finscope.dao.marketlive.LiveObservationRepository;
 import com.finscope.domain.marketlive.LivePanel.Breadth;
 import com.finscope.domain.marketlive.MinuteLine;
+import com.finscope.domain.marketlive.PulseHeadline.Mark;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -47,6 +48,10 @@ class LiveObservationRepositoryTest {
                 date.plusDays(1), 12.6, bars)), old);
         assertTrue(archive.restore(date).isEmpty());
         assertTrue(archive.baselines(date).isEmpty());
+        var firstMark = new Mark(date, "bk_881121", "存储芯片", 620);
+        archive.saveMarks(java.util.List.of(new Mark(date, "bk_881121", "存储芯片", 651), firstMark, firstMark));
+        assertTrue(archive.priorMarks(date).isEmpty());
+        assertEquals(java.util.List.of(firstMark), archive.priorMarks(date.plusDays(1)));
         var history = archive.baselines(date.plusDays(1));
         assertEquals(1, history.size());
         var sample = history.get(date).get("bk_881121");
@@ -67,6 +72,7 @@ class LiveObservationRepositoryTest {
         }
         var retained = archive.baselines(date.plusDays(33));
         assertEquals(30, retained.size());
+        assertTrue(archive.priorMarks(date.plusDays(33)).isEmpty());
         assertEquals(date.plusDays(2), retained.firstKey());
     }
 
