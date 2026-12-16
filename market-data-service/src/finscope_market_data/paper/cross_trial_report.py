@@ -203,7 +203,11 @@ def report(lab, job, phase, source):
             data = read(lab.path.parent, job, program, capital, request["researchDate"])
             created = data["created"]
         if source == "forward":
-            payload = dict(rows=forward(db, study["versions"], capital))
+            versions = study["versions"]
+            if request.get("personalStudy") == "COST":
+                from . import personal_cost_forward
+                versions = personal_cost_forward.versions(db, job)
+            payload = dict(rows=forward(db, versions, capital))
         elif study.get("validation"):
             if source != "minute":
                 raise ValueError("该策略按开盘五分钟撮合，未运行日线近似")

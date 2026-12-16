@@ -1,4 +1,4 @@
-"""Private replay only. Keep the closing decision fixed until the first opening match."""
+"""Private replay and paired forward simulation. Keep the closing decision fixed until the first opening match."""
 from datetime import date
 
 from ..forecast.trading_calendar import next_session
@@ -8,6 +8,16 @@ from .personal_costs import MICRO_RATE
 from .personal_profile import PersonalRuntime
 
 RULE = "PERSONAL_MICRO_V1"
+
+
+def runtime_for(runtime, profile, rule, trial):
+    if not trial:
+        return PersonalRuntime(runtime, profile)
+    if (trial["rule"] != RULE or trial["threshold"] != MICRO_RATE or trial["image"] != rule["image"]
+            or trial["control"] != rule.get("crossControl", False)
+            or trial["control"] != rule.get("crossParentControl", False)):
+        raise ValueError("前向成本实验与冻结规则不符")
+    return PersonalRuntime(runtime, profile) if trial["control"] else CostRuntime(runtime, profile)
 
 
 class CostRuntime(PersonalRuntime):

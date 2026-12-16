@@ -5,6 +5,7 @@ from datetime import datetime
 from . import (
     cross_job,
     cross_revision,
+    personal_cost_forward,
     personal_costs,
     personal_feedback,
     personal_jobs,
@@ -52,6 +53,8 @@ def account(db, row, root, current):
     book = json.loads(row["book"])
     item = {k: book.get(k) for k in ("cash", "equity", "fills", "fees", "last", "crossPlan", "crossTargets",
                                       "stale", "members", "profileRevision", "crossBenchmark")}
+    if "costTrial" in book:
+        item["costTrial"] = {k: book["costTrial"][k] for k in ("parent", "firstDay", "threshold")}
     item["capital"] = book["personalProfile"]["capital"]
     item["positions"] = {code: sum(q for _, q in p["lots"]) for code, p in book["positions"].items()}
     item.update(id=row["id"], status=row["status"], job=row["job"], control=bool(row["control"]),
@@ -87,6 +90,13 @@ def snapshot(lab, selected=None, now=None):
             selected = jobs[0]["id"]
         raw = db.execute("SELECT result FROM paper_walk_result WHERE job=?", (selected,)).fetchone()
         study = report(raw[0]) if raw else None
+        if study and study["holdout"].get("experiment"):
+            pair = personal_cost_forward.versions(db, selected)
+            study["versions"] = pair
+            study["tierReasons"] = study["tierReasons"][:1]
+            if pair:
+                study["paperTier"] = "EXPLORATORY"
+                study["tierReasons"].append("独立前向成本实验，不参与统一组合")
         accounts = [account(db, row, lab.path.parent, revision) for row in db.execute("""SELECT a.*,t.job,t.control FROM paper_account a
             LEFT JOIN paper_simulation_tier t ON t.version=a.id
             WHERE json_extract(a.book,'$.profileRevision')=? OR t.job=? OR a.id IN (
@@ -120,6 +130,8 @@ def handle(lab, query, now):
         if cmd.settings is None:
             raise ValueError("缺少个人画像")
         return {"revision": personal_profile.save(lab, cmd.revision, cmd.settings)}
+    if cmd.operation == "START_COST":
+        return personal_cost_forward.start(lab, cmd.revision, query.researchJob, now)
     if cmd.operation == "BLEND":
         return {"id": personal_portfolio.configure(lab, cmd.revision, query.accountIds, now)}
     if cmd.operation == "RETRY":

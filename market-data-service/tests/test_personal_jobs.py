@@ -236,3 +236,103 @@ def test_cost_publication_rechecks_parent_digest(lab, monkeypatch):
         db.execute("UPDATE paper_walk_result SET result=json_set(result,'$.changed',1) WHERE job=?", (parent,))
     with pytest.raises(ValueError, match="档案已变化"):
         personal_jobs.publish(lab, job, after, personal_study.evaluate(lab, after))
+
+
+def completed_cost(lab, monkeypatch):
+    from finscope_market_data.paper import personal_cost_forward
+
+    monkeypatch.setattr(personal_cost_forward, "image_id", lambda: IMAGE)
+    parent = cost_parent(lab, monkeypatch)
+    job = personal_jobs.enqueue(lab, 1, "COST", NOW, parent)["jobId"]
+    request = read(lab, job)
+    response = personal_study.evaluate(lab, request)
+    study = next(iter(response["studies"].values()))
+    study["selection"]["sessions"][START]["control"] = {}
+    personal_jobs.publish(lab, job, request, response)
+    return job
+
+
+def test_cost_forward_same_source_separate_accounts_and_no_rewriting_history(lab, monkeypatch):
+    from finscope_market_data.paper import cross_live, personal_cost_forward, personal_desk, personal_micro, personal_portfolio
+    from finscope_market_data.paper.desk_replay import StudyQuery
+    from finscope_market_data.paper.cross_trial_report import report
+
+    job = completed_cost(lab, monkeypatch)
+    query = StudyQuery(version=1, mode="personalResearch", researchJob=job,
+                       personal=dict(operation="START_COST", revision=1))
+    with lab.db() as db:
+        history = list(map(tuple, db.execute("SELECT * FROM paper_walk_result")))
+        accounts = list(map(tuple, db.execute("SELECT * FROM paper_account")))
+    assert personal_desk.handle(lab, query, NOW) == {"jobId": job}
+    rows = cross_live.accounts(lab)[-2:]
+    assert len({r["started"] for r in rows}) == 1
+    for i, row in enumerate(rows):
+        book, rule = json.loads(row["book"]), json.loads(row["spec"])["rule"]
+        assert book["cash"] == 10000 and book["fills"] == 0 and not book["positions"]
+        assert book["costTrial"]["firstDay"] == "2026-12-15"
+        assert book["costTrial"]["control"] == bool(i)
+        assert rule["code"] == read(lab, job)["programs"][0]["code"]
+        assert rule.get("crossParentControl", False) == rule["crossControl"] == bool(i)
+        runtime = personal_micro.runtime_for(None, Profile(), rule, book["costTrial"])
+        assert isinstance(runtime, personal_micro.CostRuntime) == (not i)
+        with pytest.raises(ValueError, match="冻结"):
+            personal_micro.runtime_for(None, Profile(), rule, dict(book["costTrial"], threshold=.03))
+        with pytest.raises(ValueError, match="组合"):
+            personal_portfolio.configure(lab, 1, [row["id"]], NOW)
+    with lab.db() as db:
+        assert list(map(tuple, db.execute("SELECT * FROM paper_walk_result"))) == history
+        assert list(map(tuple, db.execute("SELECT * FROM paper_account ORDER BY id LIMIT 2"))) == accounts
+        assert db.execute("SELECT count(*) FROM paper_point").fetchone()[0] == 0
+        db.execute("UPDATE paper_account SET book=json_set(book,'$.cash',300) WHERE id=?", (rows[0]["id"],))
+    monkeypatch.setattr(personal_cost_forward, "image_id", lambda: pytest.fail("已有账户不重新开户"))
+    assert personal_desk.handle(lab, query, NOW) == {"jobId": job}
+    assert len(cross_live.accounts(lab)) == 4
+    assert json.loads(cross_live.accounts(lab)[2]["book"])["cash"] == 300
+    assert len(report(lab, job, "holdout", "forward")["rows"]) == 2
+
+
+def test_cost_forward_rejects_wrong_job_image_revision_or_changed_record(lab, monkeypatch):
+    from finscope_market_data.paper import personal_cost_forward as forward
+
+    job = completed_cost(lab, monkeypatch)
+    with pytest.raises(ValueError, match="已完成"):
+        forward.start(lab, 1, job - 1, NOW)
+    monkeypatch.setattr(forward, "image_id", lambda: "changed")
+    with pytest.raises(ValueError, match="镜像"):
+        forward.start(lab, 1, job, NOW)
+
+    def change():
+        with lab.db() as db:
+            db.execute("UPDATE paper_walk_result SET result=json_set(result,'$.studies.LOW_RISK.name','修改') WHERE job=?", (job,))
+        return IMAGE
+
+    monkeypatch.setattr(forward, "image_id", change)
+    with pytest.raises(ValueError, match="变化"):
+        forward.start(lab, 1, job, NOW)
+    personal_profile.save(lab, 1, Profile(capital=9000))
+    with pytest.raises(ValueError, match="画像"):
+        forward.start(lab, 1, job, NOW)
+    with lab.db() as db:
+        assert not forward.versions(db, job)
+
+
+def test_cost_pair_persists_together_and_rolls_back_on_a_stale_revision(lab, monkeypatch):
+    from finscope_market_data.paper import cross_live, personal_cost_forward
+
+    job = completed_cost(lab, monkeypatch)
+    personal_cost_forward.start(lab, 1, job, NOW)
+    a, b = cross_live.accounts(lab)[-2:]
+    point = dict(at="2026-12-15T09:35:00+08:00", events=[])
+    waiting = {}
+    assert not cross_live.write_matched(lab, waiting, a, json.loads(a["book"]), "开盘", point)
+    with lab.db() as db:
+        assert not db.execute("SELECT 1 FROM paper_point").fetchone()
+        db.execute("UPDATE paper_account SET revision=revision+1 WHERE id=?", (b["id"],))
+    assert not cross_live.write_matched(lab, waiting, b, json.loads(b["book"]), "开盘", point)
+    with lab.db() as db:
+        assert not db.execute("SELECT 1 FROM paper_point").fetchone()
+        assert db.execute("SELECT revision FROM paper_account WHERE id=?", (a["id"],)).fetchone()[0] == 0
+    for row in cross_live.accounts(lab)[-2:]:
+        cross_live.write_matched(lab, waiting, row, json.loads(row["book"]), "开盘", point)
+    with lab.db() as db:
+        assert db.execute("SELECT count(*) FROM paper_point").fetchone()[0] == 2

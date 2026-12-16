@@ -93,3 +93,14 @@ def test_no_stacking_or_use_after_frozen_day():
     plan = RankedTargets(ranked=[CODE], slots=2, exposure=.9, openingPolicy="KEEP_LOTS_V1")
     with pytest.raises(ValueError, match="叠加"):
         personal_micro.CostRuntime.freeze({}, weights, {}, DAY, plan)
+
+
+def test_expired_first_match_does_not_reuse_yesterdays_micro_filter():
+    book, weights = book_for(100, .21)
+    cross_live.freeze_weights(book, weights, DAY, OPEN.date(), OPEN.replace(day=14, hour=18))
+    tomorrow = OPEN.replace(day=16)
+    missed = cross_live.expire_weight_plan(book, "2026-12-15", tomorrow.date(), OPEN.replace(hour=18))
+    assert missed and book["crossPlan"]["retryAttempt"]
+    quote = SimpleNamespace(open=10., high=11., low=9., volume=100000)
+    point = cross_live.match_weight_open(book, {CODE: quote}, tomorrow, tomorrow, 10000)
+    assert point["events"][0]["quantity"] == 100 and "lotDecisions" not in point

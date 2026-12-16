@@ -28,7 +28,7 @@ IndustryCaps = Annotated[
 
 class PersonalCommand(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    operation: Literal["SAVE", "ADAPT", "INDEPENDENT", "ASTRA", "LOTS", "COST", "BLEND", "RETRY"]
+    operation: Literal["SAVE", "ADAPT", "INDEPENDENT", "ASTRA", "LOTS", "COST", "START_COST", "BLEND", "RETRY"]
     revision: int = Field(ge=1)
     settings: Profile | None = None
 

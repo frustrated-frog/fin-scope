@@ -25,7 +25,7 @@ def configure(lab, revision, members, now):
         lab.jobs.schema(db)
         allowed = {row[0] for row in db.execute("""SELECT a.id FROM paper_account a
             JOIN paper_simulation_tier t ON t.version=a.id WHERE t.control=0 AND a.lifecycle='RUNNING'
-            AND json_extract(a.book,'$.profileRevision')=?""", (revision,))}
+            AND json_type(a.book,'$.costTrial') IS NULL AND json_extract(a.book,'$.profileRevision')=?""", (revision,))}
         if not set(members) <= allowed:
             raise ValueError("组合仅可采用当前画像下运行中的个人主策略")
         fingerprint = f"personal-portfolio:{revision}"
@@ -65,7 +65,8 @@ def blend(book, sources, day, target, published):
     for member in members:
         source = sources.get(member, {})
         plan = source.get("crossPlan", {})
-        if (source.get("profileRevision") != book["profileRevision"] or not source.get("personalProfile")
+        if (source.get("costTrial") or source.get("profileRevision") != book["profileRevision"]
+                or not source.get("personalProfile")
                 or not profile.same_terms(Profile.model_validate(source["personalProfile"]))
                 or plan.get("asOf") != day or plan.get("day") != str(target) or plan.get("consumed")
                 or not plan.get("targetExecution") or plan.get("retryAttempt") or plan.get("remaining") is not None

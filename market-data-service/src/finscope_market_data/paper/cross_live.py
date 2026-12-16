@@ -40,15 +40,43 @@ def accounts(paper):
             WHERE a.lifecycle='RUNNING' AND json_type(v.spec,'$.rule.crossCadence')='text'""").fetchall()
 
 
+def save_observation(db, row, book, status, point):
+    updated = db.execute("""UPDATE paper_account SET book=?,status=?,revision=revision+1
+        WHERE id=? AND revision=? AND lifecycle='RUNNING'""",
+                         (json.dumps(book, ensure_ascii=False, allow_nan=False), status, row["id"], row["revision"]))
+    if updated.rowcount and point:
+        db.execute("INSERT INTO paper_point VALUES(?,?,?)",
+                   (row["id"], point["at"], json.dumps(point, ensure_ascii=False, allow_nan=False)))
+    return bool(updated.rowcount)
+
+
 def write(paper, row, book, status, point=None):
     with paper.db() as db:
-        updated = db.execute("""UPDATE paper_account SET book=?,status=?,revision=revision+1
-            WHERE id=? AND revision=? AND lifecycle='RUNNING'""",
-                             (json.dumps(book, ensure_ascii=False, allow_nan=False), status, row["id"], row["revision"]))
-        if updated.rowcount and point:
-            db.execute("INSERT INTO paper_point VALUES(?,?,?)",
-                       (row["id"], point["at"], json.dumps(point, ensure_ascii=False, allow_nan=False)))
-        return bool(updated.rowcount)
+        return save_observation(db, row, book, status, point)
+
+
+def write_matched(paper, waiting, row, book, status, point):
+    """A partial quote batch or a stale row must not advance just one experimental account."""
+    trial = book.get("costTrial")
+    if not trial:
+        return write(paper, row, book, status, point)
+    job = trial["job"]
+    observation = (row, book, status, point)
+    if job not in waiting:
+        waiting[job] = observation
+        return False
+    other = waiting.pop(job)
+    if (other[1]["costTrial"] != dict(trial, control=not trial["control"])
+            or other[1]["personalProfile"] != book["personalProfile"]
+            or (other[3] or {}).get("at") != (point or {}).get("at")
+            or other[1].get("crossPeriod") != book.get("crossPeriod")):
+        raise ValueError("前向成本配对、收盘日或决策日不一致")
+    with paper.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not all(save_observation(db, *item) for item in (other, observation)):
+            db.rollback()
+            return False
+    return True
 
 
 def ticket(book, day, target, published):
@@ -96,12 +124,13 @@ async def execute_open(paper, rows, stamp):
         log.info("开盘权益待核验，下一次日终估值重试")
     if not opening_window(now()):
         return
+    waiting = {}
     for row, book in plans:
         spec = json.loads(row["spec"])
         matcher = match_weight_open if book["crossPlan"].get("targetExecution") else match_open
         point = matcher(book, bars, end, current, spec["capital"])
         attach_quote_audit(point["events"], bars, attempts)
-        write(paper, row, book, "开盘撮合完成，等待有效收盘", point)
+        write_matched(paper, waiting, row, book, "开盘撮合完成，等待有效收盘", point)
 
 
 def match_open(book, bars, end, published, capital):
@@ -134,6 +163,8 @@ def match_targets(book, weights, bars, end, retry):
         if any(w > profile.maxWeight + 1e-10 for w in weights.values()):
             raise ValueError("个人账户目标超出单股上限")
     personal_cost = (book.get("crossAllocation") or {}).get("personalCost")
+    if book.get("crossPlan", {}).get("retryAttempt"):
+        personal_cost = None
     return cross_targets.trade(
         book, weights, bars, end.replace(minute=30), quote=lambda bar: bar.open,
         capacity=lambda bar: (int(bar.volume * .05), "首根五分钟成交量的 5% 不足一个交易单位"),
@@ -308,6 +339,10 @@ def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *
     if published >= datetime.combine(target, time(9, 30), SHANGHAI):
         return False
     if weights is None:
+        if book.get("costTrial"):
+            # Explicit hold. An empty retry set keeps this leg paired without submitting a trade.
+            book.pop("crossAllocation", None)
+            freeze_weights(book, book.get("crossTargets", {}), day, target, published, remaining={})
         return True
     if portfolio_aware:
         activate_allocation(book, rows, weights, policy)
@@ -461,10 +496,13 @@ def evening(paper, rows, stamp, *, refreshed=None):
             panels[signal_set], markets[signal_set] = shared[panel_type]
     # Allow unrelated accounts to finish first if the prospective flow source is slow.
     selected.sort(key=lambda item: FLOW_WINDOWS.get(item[1]["rule"].get("crossSignalSet"), 0))
+    waiting = {}
     for row, spec, book, due in selected:
         point = None
         missed = expire_weight_plan(book, as_of, next_day, stamp)
-        if row["started"] < end.isoformat() and book.get("crossMarkDay") != as_of:
+        trial = book.get("costTrial")
+        if (row["started"] < end.isoformat() and book.get("crossMarkDay") != as_of
+                and (not trial or as_of >= trial["firstDay"])):
             suspended = prospective_suspensions(paper, row["id"], book, raw, day, statuses)
             marks = raw | {c: SimpleNamespace(close=item["close"]) for c, item in suspended.items()} if suspended else raw
             point = settle(book, marks, end, spec["capital"], benchmark)
@@ -506,7 +544,8 @@ def evening(paper, rows, stamp, *, refreshed=None):
             with PythonStrategy(rule["code"], rule["image"]) as runtime:
                 runner = runtime
                 if "personalProfile" in book:
-                    runner = PersonalRuntime(runtime, Profile.model_validate(book["personalProfile"]))
+                    runner = personal_micro.runtime_for(
+                        runtime, Profile.model_validate(book["personalProfile"]), rule, trial)
                 planned = prepare_orders(book, market, raw, as_of, next_day, runner, spec["capital"], now, end,
                                          capital_aware=rule.get("crossCapitalAware", False),
                                          control=rule.get("crossControl", False) and not rule.get("crossParentControl"),
@@ -521,7 +560,7 @@ def evening(paper, rows, stamp, *, refreshed=None):
         status = "等待当日公开估值及日线" if due and not has_market else "日频计划已检查，等待下一交易日"
         if selection_error:
             status = selection_error
-        write(paper, row, book, status, point)
+        write_matched(paper, waiting, row, book, status, point)
 
 
 async def closing_rights(paper, rows, stamp):
