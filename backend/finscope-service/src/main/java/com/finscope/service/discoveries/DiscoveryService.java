@@ -5,22 +5,27 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finscope.dao.discoveries.DiscoveryRepository;
 import com.finscope.dao.discoveries.IndustryArchive;
+import com.finscope.domain.discoveries.DiscoveryRadar;
 import com.finscope.domain.discoveries.DiscoveryTape;
+import com.finscope.domain.discoveries.IndustryHistory;
 import com.finscope.domain.discoveries.DiscoveryTape.IndexDay;
 import com.finscope.domain.discoveries.DiscoveryTape.Series;
 import com.finscope.domain.discoveries.DiscoveryTopic;
 import com.finscope.rpc.discoveries.IndustrySnapshotClient;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
 @Service
 public class DiscoveryService {
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
     private static final int REPORT_LIMIT = 50000;
     @Resource
     private DiscoveryRepository repository;
@@ -31,14 +36,40 @@ public class DiscoveryService {
     @Resource
     private ObjectMapper json;
 
+    @Resource
+    private IndustryHistoryService history;
+    private volatile Scan latest;
+
+    private record Scan(IndustryHistory input, DiscoveryRadar result) {}
+
+    public DiscoveryRadar radar() {
+        Scan cached = latest;
+        if (cached == null || cached.input() != history.history()) {
+            refreshRadar();
+            cached = latest;
+        }
+        return cached.result();
+    }
+
+    @Scheduled(initialDelay = 2000, fixedDelay = 300000)
+    public synchronized void refreshRadar() {
+        var input = history.history();
+        var result = MarketAnomalies.scan(quotes(false), input, LocalDateTime.now(SHANGHAI));
+        latest = new Scan(input, result);
+    }
+
     public DiscoveryTape tape() {
+        return quotes(true);
+    }
+
+    private DiscoveryTape quotes(boolean includeSeats) {
         return new DiscoveryTape(repository.breadth().stream().map(this::breadth).toList(),
                 repository.sectors(), repository.series().stream().map(this::series).toList(),
-                repository.institutionalSeats());
+                includeSeats ? repository.institutionalSeats() : List.of());
     }
 
     public DiscoveryTopic.Digest digest() {
-        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
+        LocalDateTime now = LocalDateTime.now(SHANGHAI);
         var rows = repository.headlines(now.toLocalDate().minusDays(13).toString(), now.toString(), REPORT_LIMIT);
         return TopicDigest.collect(rows, rows.size() == REPORT_LIMIT, archive.readings());
     }

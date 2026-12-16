@@ -2,6 +2,7 @@ package com.finscope.web.controller;
 
 import com.finscope.dao.discoveries.IndustryArchive;
 import com.finscope.dao.discoveries.DiscoveryRepository;
+import com.finscope.domain.discoveries.IndustryHistory;
 import com.finscope.service.discoveries.IndustryHistoryService;
 import com.finscope.rpc.discoveries.IndustrySnapshotClient;
 import com.finscope.rpc.marketintel.FinanceHttpClient;
@@ -21,7 +22,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -39,6 +40,20 @@ class DiscoveryControllerTest {
     private IndustryArchive archive;
     @MockBean
     private IndustryHistoryService history;
+
+    @Test
+    void summaryDoesNotFetchTheCompanyTableOrRescanPerRequest() throws Exception {
+        when(history.history()).thenReturn(new IndustryHistory(List.of(), List.of()));
+        mvc.perform(get("/api/discoveries/indicators")).andExpect(jsonPath("$.data.series").isEmpty());
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(get("/api/discoveries/radar")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.checked").value(0))
+                    .andExpect(jsonPath("$.data.signals").isEmpty());
+        }
+        verify(repository).sectors();
+        verify(repository, never()).institutionalSeats();
+        verifyNoInteractions(http);
+    }
 
     @Test
     void isolatesWrongDateAndInvalidPrices() throws Exception {

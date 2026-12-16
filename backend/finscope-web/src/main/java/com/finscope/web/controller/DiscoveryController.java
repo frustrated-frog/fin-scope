@@ -2,6 +2,7 @@ package com.finscope.web.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.finscope.common.api.ApiResponse;
+import com.finscope.domain.discoveries.DiscoveryRadar;
 import com.finscope.domain.discoveries.DiscoveryTape;
 import com.finscope.domain.discoveries.DiscoveryTopic;
 import com.finscope.domain.discoveries.IndustryHistory;
@@ -22,6 +23,11 @@ public class DiscoveryController {
 
     @Resource
     private IndustryHistoryService history;
+
+    @GetMapping("/radar")
+    public ApiResponse<DiscoveryRadar> radar() {
+        return ApiResponses.success(service.radar());
+    }
 
     @GetMapping("/indicators")
     public ApiResponse<IndustryHistory> indicators() {

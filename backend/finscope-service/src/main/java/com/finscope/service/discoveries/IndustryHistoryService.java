@@ -33,12 +33,14 @@ public class IndustryHistoryService {
     private Executor quoteTaskExecutor;
     private final AtomicBoolean running = new AtomicBoolean();
     private final EnumMap<IndustryIndicator, LocalDate> checked = new EnumMap<>(IndustryIndicator.class);
-    private volatile IndustryHistory snapshot;
+    private IndustryHistory snapshot;
     private LocalDate newsDay;
 
-    public IndustryHistory history() {
-        var current = snapshot;
-        return current != null ? current : new IndustryHistory(archive.history(), List.of());
+    public synchronized IndustryHistory history() {
+        if (snapshot == null) {
+            snapshot = new IndustryHistory(archive.history(), List.of());
+        }
+        return snapshot;
     }
 
     @Scheduled(initialDelay = 10000, fixedDelay = 900000)
@@ -60,6 +62,10 @@ public class IndustryHistoryService {
             running.set(false);
             throw error;
         }
+    }
+
+    private synchronized void publish(List<String> failed) {
+        snapshot = new IndustryHistory(archive.history(), List.copyOf(failed));
     }
 
     void refresh(LocalDateTime now) {
@@ -95,8 +101,8 @@ public class IndustryHistoryService {
                 return;
             }
         }
-        if (updated > 0 || !failed.isEmpty() || snapshot == null) {
-            snapshot = new IndustryHistory(archive.history(), List.copyOf(failed));
+        if (updated > 0 || !failed.isEmpty()) {
+            publish(failed);
         }
         log.info("产业档案截至 {}，候选快讯 {}，更新序列 {}，未更新 {}", now, news.size(), updated, failed);
     }
