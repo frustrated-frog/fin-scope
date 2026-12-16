@@ -11,6 +11,7 @@ from . import (
     personal_jobs,
     personal_portfolio,
     personal_profile,
+    personal_rights,
 )
 from .cross_execution import ArchivedTape
 from .engine import COMMISSION_RATE, MIN_COMMISSION, SELL_TAX, SHANGHAI, SLIPPAGE
@@ -66,6 +67,7 @@ def account(db, row, root, current):
         recent = db.execute("SELECT point FROM paper_point WHERE id=? ORDER BY at DESC LIMIT 40", (row["id"],))
         item["points"] = [{k: p.get(k) for k in ("at", "equity", "cash", "benchmark", "events", "stale",
                                                   "unresolvedActions")} for p in (json.loads(r[0]) for r in recent)]
+        personal_rights.reconcile(db, row["id"], item["points"])
     return item
 
 

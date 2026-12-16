@@ -5,7 +5,7 @@ from enum import StrEnum
 from math import isfinite
 
 from ..forecast.trading_calendar import consecutive_observed_sessions, previous_session
-from . import forward_attribution, performance_ledger, personal_costs
+from . import forward_attribution, performance_ledger, personal_costs, personal_rights
 from .engine import money
 
 BLOCK = 10
@@ -42,6 +42,7 @@ def ledger(db, account, through):
     start = marks[-1][0][:10]
     points = [json.loads(row[0]) for row in db.execute("""SELECT json_remove(point,'$.signalEvidence')
         FROM paper_point WHERE id=? AND at>=? AND at<=? ORDER BY at""", (account, start, marks[0][0]))]
+    personal_rights.reconcile(db, account, points)
     closes = [p for p in points if p["at"][11:16] == "15:00"]
     # Never use an old intraday point with no matching settlement.
     if {p["at"][:10] for p in points} != {p["at"][:10] for p in closes}:
@@ -111,6 +112,7 @@ def metrics(closes, points, capital):
     coverage = [p["targetDeviation"] for p in opens if p.get("targetDeviation")]
     return dict(opening=opening, equity=days[-1]["equity"], net=net / opening, pnl=net,
                 costs=personal_costs.forward(points, days, fees),
+                confirmedEmpty={k: v for p in days for k, v in p.get("confirmedEmpty", {}).items()},
                 drawdown=drawdown, fills=len(fills), fees=fees, amount=amount, turnover=amount/opening, switchDays=switches,
                 minimumFees=sum(personal_costs.minimum(e) for e in fills),
                 unfilled=sum(e.get("fillStatus") in ("UNFILLED", "PARTIAL") for e in events),

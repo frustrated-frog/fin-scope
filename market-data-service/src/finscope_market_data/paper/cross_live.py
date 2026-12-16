@@ -12,7 +12,7 @@ from ..providers.base import ProviderError
 from ..research_panel import stock_key
 from ..risk_factors import BENCHMARK
 from . import alpha_forward_prices, cross_allocation, cross_lot_retention, cross_targets, forward_attribution, research_rights
-from . import cross_contracts, cross_flows, cross_migration, personal_micro
+from . import cross_contracts, cross_flows, cross_migration, personal_micro, personal_rights
 from .alpha_daily import get
 from .cross_universe import DatedSelection, UniverseScreen
 from .cross_focus import marginal_budget
@@ -569,13 +569,21 @@ async def closing_rights(paper, rows, stamp):
         return {}
     as_of = day.isoformat()
     closing = datetime.combine(day, time(15), SHANGHAI).isoformat()
-    resolved = {}
+    resolved, pairs = {}, {}
     for row in rows:
         book = json.loads(row["book"])
         new_mark = book.get("crossMarkDay") != as_of
         if row["started"] < closing and new_mark and (book["positions"] or research_rights.has_pending(book)):
             await research_rights.refresh_closing(paper, book, as_of)
             resolved[row["id"]] = book
+        elif not new_mark and book.get("personalProfile") and research_rights.has_pending(book):
+            if await personal_rights.confirm_empty(paper, book, as_of, stamp):
+                resolved[row["id"]] = book
+        if book.get("costTrial"):
+            pairs.setdefault(book["costTrial"]["job"], {})[row["id"]] = book
+    for pair in pairs.values():
+        if pair.keys() & resolved.keys():
+            resolved.update(pair)
     return resolved
 
 

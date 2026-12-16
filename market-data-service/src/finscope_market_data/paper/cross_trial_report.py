@@ -89,13 +89,16 @@ def historical(sample, source):
                 originalUnresolved=sample["originalUnresolved"])
 
 
-def forward(db, versions, capital):
+def forward(db, versions, capital, *, personal=False):
     rows = []
     for version in sorted(versions, key=lambda v: v["control"]):
         if version["capital"] != capital:
             raise ValueError("模拟账户本金与回测不一致")
         points = [json.loads(raw) for raw, in db.execute(
             "SELECT point FROM paper_point WHERE id=? ORDER BY at LIMIT 2001", (version["id"],))]
+        if personal:
+            from . import personal_rights
+            personal_rights.reconcile(db, version["id"], points)
         if len(points) > 2000:
             raise ValueError("超过单账户复盘上限，请按研究期拆分")
         closes = [p for p in points if p["at"][11:16] == "15:00"]
@@ -207,7 +210,7 @@ def report(lab, job, phase, source):
             if request.get("personalStudy") == "COST":
                 from . import personal_cost_forward
                 versions = personal_cost_forward.versions(db, job)
-            payload = dict(rows=forward(db, versions, capital))
+            payload = dict(rows=forward(db, versions, capital, personal=bool(request.get("personalStudy"))))
         elif study.get("validation"):
             if source != "minute":
                 raise ValueError("该策略按开盘五分钟撮合，未运行日线近似")

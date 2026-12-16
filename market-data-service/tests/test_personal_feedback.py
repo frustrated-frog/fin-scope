@@ -182,3 +182,34 @@ def test_desk_shows_today_but_repeated_request_keeps_frozen_feedback(tmp_path, m
     snap = personal_desk.snapshot(lab, job, NOW)
     assert snap["validation"]["reports"][0]["verdict"] == "WATCH"
     assert snap["jobs"][0]["feedback"]["samples"][0]["net"] == -.001
+
+
+@pytest.mark.parametrize("events", [None, [{"ex_date": DAYS[-1]}], []])
+async def test_private_same_close_retry_only_confirms_empty_actions_without_rewriting_marks(tmp_path, events):
+    lab = fixture(tmp_path, 1)
+    key = DAYS[-1] + "/600001"
+    claim = dict(code="600001", day=DAYS[-1], shares=100, verified=False)
+    with lab.db() as db:
+        db.execute("UPDATE paper_account SET book=json_set(book,'$.crossMarkDay',?,'$.entitlements',json(?)) WHERE id=1",
+                   (DAYS[-1], json.dumps({key: claim})))
+        db.execute("UPDATE paper_point SET point=json_set(point,'$.unresolvedActions',json(?)) WHERE id=1 AND at LIKE '%T15:%'",
+                   (json.dumps([key]),))
+        row = db.execute("SELECT * FROM paper_account WHERE id=1").fetchone()
+        raw = db.execute("SELECT point FROM paper_point WHERE id=1 AND at LIKE '%T15:%'").fetchone()[0]
+
+    async def actions(code, start, end):
+        assert code == "600001" and start == end == DAYS[-1]
+        return events
+
+    lab.action_events = actions
+    assert view(lab)["verdict"] == "INCOMPLETE"
+    changed = await cross_live.closing_rights(lab, [row], NOW)
+    if events != []:
+        assert not changed and view(lab)["verdict"] == "INCOMPLETE"
+        return
+    assert cross_live.write(lab, row, changed[1], "权益复核")
+    metrics = view(lab)["main"]
+    assert metrics["confirmedEmpty"] == {key: NOW.isoformat()} and metrics["pnl"] == -10
+    with lab.db() as db:
+        assert db.execute("SELECT point FROM paper_point WHERE id=1 AND at LIKE '%T15:%'").fetchone()[0] == raw
+        assert not await cross_live.closing_rights(lab, [db.execute("SELECT * FROM paper_account WHERE id=1").fetchone()], NOW)
