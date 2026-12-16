@@ -3,6 +3,8 @@ package com.finscope.service.discoveries;
 import com.finscope.common.enums.discoveries.IndustryFeed;
 import com.finscope.domain.discoveries.DiscoveryRadar;
 import com.finscope.domain.discoveries.DiscoveryRadar.Signal;
+import com.finscope.domain.discoveries.DiscoveryStudy.Event;
+import com.finscope.domain.discoveries.DiscoveryStudy.Track;
 import com.finscope.domain.discoveries.DiscoveryTape;
 import com.finscope.domain.discoveries.IndustryHistory;
 
@@ -11,6 +13,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -39,6 +42,9 @@ final class MarketAnomalies {
             "BTC", "比特币", "ETH", "以太坊", "US-NVDA", "英伟达");
     private final List<Signal> signals = new ArrayList<>();
     private final List<DiscoveryTape.IndustryDay> quotes;
+    private final List<Track> tracks = new ArrayList<>();
+    private final List<Event> events = new ArrayList<>();
+    private final Map<String, Map<String, Double>> prices = new HashMap<>();
     private final String through;
     private final String earliest;
     private int checked;
@@ -51,6 +57,13 @@ final class MarketAnomalies {
     }
 
     static DiscoveryRadar scan(DiscoveryTape tape, IndustryHistory history, LocalDateTime now) {
+        return analyze(tape, history, now).radar();
+    }
+
+    record Analysis(DiscoveryRadar radar, List<Track> tracks, List<Event> events,
+                    Map<String, Map<String, Double>> prices) {}
+
+    static Analysis analyze(DiscoveryTape tape, IndustryHistory history, LocalDateTime now) {
         var scan = new MarketAnomalies(now, tape.sectors());
         scan.sectors(tape);
         scan.markets(tape);
@@ -58,8 +71,9 @@ final class MarketAnomalies {
             scan.industry(series);
         }
         scan.signals.sort(Comparator.comparingDouble((Signal s) -> (s.matches() + 1d) / (s.prior() + 1)));
-        return new DiscoveryRadar(now.truncatedTo(ChronoUnit.MINUTES).toString(), scan.checked, scan.skipped,
+        var radar = new DiscoveryRadar(now.truncatedTo(ChronoUnit.MINUTES).toString(), scan.checked, scan.skipped,
                 history.unavailable(), List.copyOf(scan.signals));
+        return new Analysis(radar, scan.tracks, scan.events, scan.prices);
     }
 
     private void sectors(DiscoveryTape tape) {
@@ -104,7 +118,6 @@ final class MarketAnomalies {
     }
 
     private void markets(DiscoveryTape tape) {
-        Map<String, Map<String, Double>> prices = new HashMap<>();
         Map<String, String> sources = new HashMap<>();
         for (var market : tape.markets()) {
             String name = NAMES.get(market.key());
@@ -131,7 +144,7 @@ final class MarketAnomalies {
             var gap = new TreeMap<String, Double>();
             double left = 0;
             double right = 0;
-            for (int i = Math.max(1, days.size() - MAX_PRIOR - 1); i < days.size(); i++) {
+            for (int i = 1; i < days.size(); i++) {
                 String day = days.get(i);
                 String start = days.get(i - 1);
                 left = change(a.get(start), a.get(day));
@@ -161,7 +174,7 @@ final class MarketAnomalies {
         var end = prices.lastEntry();
         var start = prices.lowerEntry(end.getKey());
         var current = end;
-        while (current != null && moves.size() <= MAX_PRIOR) {
+        while (current != null) {
             var prev = prices.lowerEntry(current.getKey());
             if (prev == null) {
                 break;
@@ -179,28 +192,47 @@ final class MarketAnomalies {
 
     private void check(String kind, String name, String sector, String source, String unit, String detail,
                        NavigableMap<String, Double> values, int center) {
-        if (values.size() <= MIN_PRIOR || values.lastKey().compareTo(earliest) < 0) {
+        if (values.size() <= MIN_PRIOR) {
+            skipped++;
+            return;
+        }
+        // Rank each date using only the prefix then available. Keep ordinary dates for controls.
+        var days = List.copyOf(values.keySet());
+        double[] data = values.values().stream().mapToDouble(MarketAnomalies::rounded).toArray();
+        Map<String, Double> eligible = new LinkedHashMap<>();
+        int window = sector != null && kind.startsWith("板块") ? 64 : MAX_PRIOR;
+        Event latest = null;
+        for (int i = MIN_PRIOR; i < data.length; i++) {
+            double value = data[i];
+            int start = Math.max(0, i - window);
+            int matches = 0;
+            eligible.put(days.get(i), value);
+            for (int j = start; j < i; j++) {
+                if (value > center ? data[j] >= value : data[j] <= value) {
+                    matches++;
+                }
+            }
+            if (value != center && (matches + 1) * 20 <= i - start + 1) {
+                latest = new Event(0, days.get(i), kind, name, sector, value, i - start, matches, null);
+                events.add(latest);
+            }
+        }
+        tracks.add(new Track(kind, name, sector, eligible));
+        if (values.lastKey().compareTo(earliest) < 0) {
             skipped++;
             return;
         }
         checked++;
-        var now = values.lastEntry();
-        double value = rounded(now.getValue());
-        boolean upper = value > center;
-        int prior = values.size() - 1;
-        int matches = 0;
-        var extreme = values.firstEntry();
-        for (var entry : values.headMap(now.getKey()).entrySet()) {
-            double past = rounded(entry.getValue());
-            if (upper ? past >= value : past <= value) {
-                matches++;
-            }
-            if (upper ? past > rounded(extreme.getValue()) : past < rounded(extreme.getValue())) {
-                extreme = entry;
-            }
-        }
-        if (value == center || (matches + 1) * 20 > prior + 1) {
+        if (latest == null || !latest.day().equals(values.lastKey())) {
             return;
+        }
+        var now = values.lastEntry();
+        int start = data.length - latest.prior() - 1;
+        int extreme = start;
+        for (int j = start + 1; j < data.length - 1; j++) {
+            if (latest.value() > center ? data[j] > data[extreme] : data[j] < data[extreme]) {
+                extreme = j;
+            }
         }
         var recent = new TreeMap<String, Double>();
         for (var entry : values.descendingMap().entrySet()) {
@@ -217,8 +249,8 @@ final class MarketAnomalies {
                         .findFirst().ifPresent(context::add);
             }
         }
-        signals.add(new Signal(kind, name, sector, source, unit, detail, values.firstKey(), prior, matches,
-                extreme.getKey(), rounded(extreme.getValue()), recent, context));
+        signals.add(new Signal(kind, name, sector, source, unit, detail, days.get(start), latest.prior(), latest.matches(),
+                days.get(extreme), data[extreme], recent, context));
     }
 
     private static double change(double start, double end) {

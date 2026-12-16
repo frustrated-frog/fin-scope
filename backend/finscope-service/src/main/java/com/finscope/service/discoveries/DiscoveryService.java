@@ -40,17 +40,18 @@ public class DiscoveryService {
     private IndustryHistoryService history;
     private volatile Scan latest;
 
-    private record Scan(IndustryHistory input, DiscoveryRadar radar, IndustryHistory.Panel panel) {}
+    record Scan(IndustryHistory input, MarketAnomalies.Analysis analysis, IndustryHistory.Panel panel,
+                List<DiscoveryTape.IndustryDay> sectors) {}
 
     public DiscoveryRadar radar() {
-        return current().radar();
+        return current().analysis().radar();
     }
 
     public IndustryHistory.Panel indicators() {
         return current().panel();
     }
 
-    private Scan current() {
+    Scan current() {
         Scan cached = latest;
         return cached == null || cached.input() != history.history() ? scan(false) : cached;
     }
@@ -66,7 +67,7 @@ public class DiscoveryService {
             return latest;
         }
         var tape = quotes(false);
-        var radar = MarketAnomalies.scan(tape, input, LocalDateTime.now(SHANGHAI));
+        var analysis = MarketAnomalies.analyze(tape, input, LocalDateTime.now(SHANGHAI));
         var topics = TopicDigest.collect(List.of(), false, archive.readings()).topics();
         var linked = new HashSet<String>();
         linked.add("电池");
@@ -74,7 +75,7 @@ public class DiscoveryService {
         input.series().forEach(row -> linked.add(row.sector()));
         var sectors = tape.sectors().stream().filter(row -> linked.contains(row.name())).toList();
         var panel = new IndustryHistory.Panel(input.series(), input.unavailable(), sectors, topics);
-        latest = new Scan(input, radar, panel);
+        latest = new Scan(input, analysis, panel, tape.sectors());
         return latest;
     }
 

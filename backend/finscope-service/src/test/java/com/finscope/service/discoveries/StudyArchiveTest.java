@@ -1,0 +1,87 @@
+package com.finscope.service.discoveries;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.finscope.common.exception.ExternalServiceException;
+import com.finscope.dao.discoveries.IndustryArchive;
+import com.finscope.domain.discoveries.DiscoveryStudy.Event;
+import com.finscope.domain.discoveries.DiscoveryTape;
+import com.finscope.domain.discoveries.IndustryHistory;
+import com.finscope.rpc.discoveries.SectorCloseClient;
+import com.finscope.rpc.marketintel.FinanceHttpClient;
+import com.finscope.rpc.marketintel.FinanceHttpResponse;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
+
+import javax.annotation.Resource;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.when;
+
+@SpringJUnitConfig({IndustryArchive.class, SectorCloseClient.class, ObjectMapper.class})
+class StudyArchiveTest {
+    @TempDir
+    static Path root;
+    @Resource
+    private IndustryArchive archive;
+    @Resource
+    private SectorCloseClient client;
+    @MockBean
+    private FinanceHttpClient http;
+
+    @DynamicPropertySource
+    static void config(DynamicPropertyRegistry properties) {
+        properties.add("finscope.data-root", () -> root.toString());
+        properties.add("finscope.discoveries.sector-url", () -> "https://example.org/bk_");
+    }
+
+    @Test
+    void ranksThePrefixAndFreezesFirstObservationAcrossReplays() {
+        var now = LocalDateTime.parse("2026-12-15T17:00");
+        var days = new ArrayList<DiscoveryTape.IndustryDay>();
+        for (int i = 25; i >= 0; i--) {
+            days.add(new DiscoveryTape.IndustryDay(now.minusDays(i).toLocalDate().toString(), "881281", "电池",
+                    null, null, null, null, i < 5 ? .99 : i == 5 ? .85 : .51));
+        }
+        var result = MarketAnomalies.analyze(new DiscoveryTape(List.of(), days, List.of(), List.of()),
+                new IndustryHistory(List.of(), List.of()), now);
+        var first = result.events().getFirst();
+        assertEquals("2026-12-10", first.day());
+        assertEquals(20, first.prior());
+        assertEquals(0, first.matches());
+        assertEquals(6, result.tracks().getFirst().eligible().size());
+        archive.capture(result.events(), now);
+        archive.capture(List.of(new Event(0, first.day(), first.kind(), first.name(), first.sector(),
+                42, 22, 1, null)), now.plusDays(1));
+        assertEquals(2, archive.events().size());
+        assertEquals(85, archive.events().getLast().value());
+        assertEquals("2026-12-15T17:00", archive.events().getLast().seen());
+    }
+
+    @Test
+    void validatesProviderIdentityAndRejectsInvalidOrUnclosedPrices() throws Exception {
+        String body = "quotebridge_v4_line_bk_881281_01_last({\"data\":\"20261214,1,2,3,17;20261215,2,3,4,22\"})";
+        when(http.get(eq("TONGHUASHUN_SECTOR_HISTORY"), any(), anyMap(), anyInt(), anyInt()))
+                .thenReturn(new FinanceHttpResponse(200, body, null, null),
+                        new FinanceHttpResponse(200, body.replace(",17;", ",0;"), null, null),
+                        new FinanceHttpResponse(200, body, null, null));
+        var through = LocalDate.parse("2026-12-14");
+        var rows = client.load(881281, through, null);
+        assertEquals(Map.of(through, 17d), rows);
+        archive.saveCloses(881281, rows);
+        archive.saveCloses(881281, Map.of(through, 19d));
+        assertEquals(Map.of("2026-12-14", 19d), archive.closes().get(881281));
+        assertThrows(ExternalServiceException.class, () -> client.load(881281, through, null));
+        assertThrows(ExternalServiceException.class, () -> client.load(881267, through, null));
+    }
+}
