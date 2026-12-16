@@ -4,16 +4,16 @@ import com.finscope.common.enums.discoveries.IndustryFeed;
 import com.finscope.domain.discoveries.DiscoveryRadar;
 import com.finscope.domain.discoveries.DiscoveryRadar.Signal;
 import com.finscope.domain.discoveries.DiscoveryStudy.Event;
-import com.finscope.domain.discoveries.DiscoveryStudy.Track;
 import com.finscope.domain.discoveries.DiscoveryTape;
 import com.finscope.domain.discoveries.IndustryHistory;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -42,7 +42,7 @@ final class MarketAnomalies {
             "BTC", "比特币", "ETH", "以太坊", "US-NVDA", "英伟达");
     private final List<Signal> signals = new ArrayList<>();
     private final List<DiscoveryTape.IndustryDay> quotes;
-    private final List<Track> tracks = new ArrayList<>();
+    private final Map<String, BitSet> tracks = new HashMap<>();
     private final List<Event> events = new ArrayList<>();
     private final Map<String, Map<String, Double>> prices = new HashMap<>();
     private final String through;
@@ -60,8 +60,35 @@ final class MarketAnomalies {
         return analyze(tape, history, now).radar();
     }
 
-    record Analysis(DiscoveryRadar radar, List<Track> tracks, List<Event> events,
-                    Map<String, Map<String, Double>> prices) {}
+    record Analysis(DiscoveryRadar radar, Map<String, BitSet> tracks, List<Event> events,
+                    Map<String, Map<String, Double>> prices) {
+        // A shorter rolling history must never turn a previously ordinary date into a new signal.
+        List<Event> fresh(Map<String, BitSet> screened) {
+            return events.stream().filter(event -> {
+                var past = screened.get(event.seriesKey());
+                return past == null || !past.get(epochDay(event.day()));
+            }).toList();
+        }
+
+        Map<String, BitSet> changes(Map<String, BitSet> screened) {
+            Map<String, BitSet> changes = new HashMap<>();
+            tracks.forEach((key, days) -> {
+                var all = (BitSet) days.clone();
+                var past = screened.get(key);
+                if (past != null) {
+                    all.or(past);
+                }
+                if (!all.equals(past)) {
+                    changes.put(key, all);
+                }
+            });
+            return changes;
+        }
+    }
+
+    static int epochDay(String day) {
+        return Math.toIntExact(LocalDate.parse(day).toEpochDay());
+    }
 
     static Analysis analyze(DiscoveryTape tape, IndustryHistory history, LocalDateTime now) {
         var scan = new MarketAnomalies(now, tape.sectors());
@@ -199,14 +226,14 @@ final class MarketAnomalies {
         // Rank each date using only the prefix then available. Keep ordinary dates for controls.
         var days = List.copyOf(values.keySet());
         double[] data = values.values().stream().mapToDouble(MarketAnomalies::rounded).toArray();
-        Map<String, Double> eligible = new LinkedHashMap<>();
+        var eligible = new BitSet();
         int window = sector != null && kind.startsWith("板块") ? 64 : MAX_PRIOR;
         Event latest = null;
         for (int i = MIN_PRIOR; i < data.length; i++) {
             double value = data[i];
             int start = Math.max(0, i - window);
             int matches = 0;
-            eligible.put(days.get(i), value);
+            eligible.set(epochDay(days.get(i)));
             for (int j = start; j < i; j++) {
                 if (value > center ? data[j] >= value : data[j] <= value) {
                     matches++;
@@ -217,7 +244,7 @@ final class MarketAnomalies {
                 events.add(latest);
             }
         }
-        tracks.add(new Track(kind, name, sector, eligible));
+        tracks.put(kind + "/" + name, eligible);
         if (values.lastKey().compareTo(earliest) < 0) {
             skipped++;
             return;

@@ -9,12 +9,15 @@ import com.finscope.domain.discoveries.DiscoveryStudy.Outcome;
 import com.finscope.domain.discoveries.DiscoveryStudy.Review;
 import com.finscope.domain.discoveries.DiscoveryStudy.Window;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Set;
 import java.util.TreeMap;
 
 /** Immutable after publication. Prices and control sets are shared by all events in a scan. */
@@ -25,12 +28,13 @@ final class StudyBook {
     private final Map<String, Map<String, Double>> flows = new HashMap<>();
     private final Map<Long, Event> events = new HashMap<>();
     private final Map<String, Map<String, Event>> byDay = new HashMap<>();
-    private final Map<String, Map<String, Double>> eligible = new HashMap<>();
+    private final Map<String, BitSet> eligible;
     private final Map<Long, Map<Integer, Outcome>> settled = new HashMap<>();
     private final String through;
 
     StudyBook(DiscoveryService.Scan scan, Map<String, NavigableMap<String, Double>> history,
-              List<Event> records, List<Outcome> outcomes, String through) {
+              List<Event> records, List<Outcome> outcomes, Map<String, BitSet> eligible, String through) {
+        this.eligible = eligible;
         this.through = through;
         prices.putAll(scan.analysis().prices());
         prices.putAll(history);
@@ -41,14 +45,15 @@ final class StudyBook {
                 flows.computeIfAbsent(row.name(), key -> new HashMap<>()).put(row.day(), row.inflow());
             }
         }
-        for (var track : scan.analysis().tracks()) {
-            eligible.put(track.kind() + "/" + track.name(), track.eligible());
-        }
         for (var e : records) {
             events.put(e.id(), e);
-            byDay.computeIfAbsent(e.kind() + "/" + e.name(), k -> new TreeMap<>()).put(e.day(), e);
+            byDay.computeIfAbsent(e.seriesKey(), k -> new TreeMap<>()).put(e.day(), e);
         }
         outcomes.forEach(this::remember);
+    }
+
+    Set<Long> completed() {
+        return Set.copyOf(settled.keySet());
     }
 
     private void remember(Outcome result) {
@@ -179,8 +184,11 @@ final class StudyBook {
             throw new ResourceNotFoundException("未找到这次异象，请更新列表");
         }
         Path path = path(event);
-        String key = event.kind() + "/" + event.name();
-        var triggers = byDay.get(key);
+        var triggers = byDay.get(event.seriesKey());
+        var dates = eligible.getOrDefault(event.seriesKey(), new BitSet());
+        int cutoff = MarketAnomalies.epochDay(event.day());
+        var candidates = dates.stream().takeWhile(i -> i < cutoff)
+                .mapToObj(i -> LocalDate.ofEpochDay(i).toString()).filter(day -> !triggers.containsKey(day)).toList();
         int index = Collections.binarySearch(path.dates, event.day());
         int center = event.kind().equals("板块广度") ? 50 : 0;
         var windows = new ArrayList<Window>();
@@ -196,10 +204,7 @@ final class StudyBook {
                     samples.add(out.spread());
                 }
             }
-            for (String day : eligible.getOrDefault(key, Map.of()).keySet()) {
-                if (triggers.containsKey(day) || day.compareTo(event.day()) >= 0) {
-                    continue;
-                }
+            for (String day : candidates) {
                 int from = Collections.binarySearch(path.dates, day);
                 if (from < 0 || from + span >= path.dates.size()) {
                     continue;

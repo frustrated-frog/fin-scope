@@ -20,13 +20,15 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.TreeMap;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.TreeMap;
 
 import static com.finscope.dao.discoveries.DiscoveryRepository.number;
 
@@ -55,6 +57,10 @@ public class IndustryArchive implements InitializingBean {
                     seen INTEGER NOT NULL, UNIQUE(day,kind,name))
                 """);
         archive.execute("""
+                CREATE TABLE IF NOT EXISTS screened(
+                    series TEXT PRIMARY KEY, first_day INTEGER NOT NULL, days BLOB NOT NULL) WITHOUT ROWID
+                """);
+        archive.execute("""
                 CREATE TABLE IF NOT EXISTS follow_up(
                     event INTEGER NOT NULL, span INTEGER NOT NULL, day INTEGER NOT NULL, a REAL NOT NULL,
                     b REAL, benchmark REAL, flow_a REAL, flow_b REAL, material REAL, stock REAL,
@@ -72,12 +78,43 @@ public class IndustryArchive implements InitializingBean {
                 """);
     }
 
-    public void capture(List<Event> events, LocalDateTime seen) {
+    // In memory the bit number is the epoch day. On disk omit all days before this series started.
+    public Map<String, BitSet> screened() {
+        Map<String, BitSet> series = new HashMap<>();
+        archive.query("SELECT series,first_day,days FROM screened", rs -> {
+            var days = new BitSet();
+            int first = rs.getInt(2);
+            BitSet.valueOf(rs.getBytes(3)).stream().forEach(offset -> days.set(first + offset));
+            series.put(rs.getString(1), days);
+        });
+        return series;
+    }
+
+    public int capture(List<Event> events, Map<String, BitSet> changes, LocalDateTime seen) {
+        if (events.isEmpty() && changes.isEmpty()) {
+            return 0;
+        }
+        return write.execute(status -> {
+            if (!changes.isEmpty()) {
+                archive.batchUpdate("INSERT INTO screened VALUES(?,?,?) ON CONFLICT(series) DO UPDATE SET " +
+                        "first_day=excluded.first_day,days=excluded.days", changes.entrySet(), 500, (ps, entry) -> {
+                    var days = entry.getValue();
+                    int first = days.nextSetBit(0);
+                    ps.setString(1, entry.getKey());
+                    ps.setInt(2, first);
+                    ps.setBytes(3, days.get(first, days.length()).toByteArray());
+                });
+            }
+            return insertEvents(events, seen);
+        });
+    }
+
+    private int insertEvents(List<Event> events, LocalDateTime seen) {
         if (events.isEmpty()) {
-            return;
+            return 0;
         }
         long minutes = seen.toEpochSecond(ZoneOffset.ofHours(8)) / 60;
-        write.executeWithoutResult(status -> archive.batchUpdate("""
+        var inserted = archive.batchUpdate("""
                 INSERT INTO anomaly(day,kind,name,sector,value,prior,matches,seen) VALUES(?,?,?,?,?,?,?,?)
                 ON CONFLICT(day,kind,name) DO NOTHING
                 """, events, 500, (ps, event) -> {
@@ -89,7 +126,8 @@ public class IndustryArchive implements InitializingBean {
             ps.setInt(6, event.prior());
             ps.setInt(7, event.matches());
             ps.setLong(8, minutes);
-        }));
+        });
+        return Arrays.stream(inserted).flatMapToInt(Arrays::stream).sum();
     }
 
     public List<Event> events() {

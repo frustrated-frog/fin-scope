@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 
@@ -60,10 +61,10 @@ class StudyArchiveTest {
         assertEquals("2026-12-10", first.day());
         assertEquals(20, first.prior());
         assertEquals(0, first.matches());
-        assertEquals(6, result.tracks().getFirst().eligible().size());
-        archive.capture(result.events(), now);
-        archive.capture(List.of(new Event(0, first.day(), first.kind(), first.name(), first.sector(),
-                42, 22, 1, null)), now.plusDays(1));
+        assertEquals(6, result.tracks().get(first.seriesKey()).cardinality());
+        assertEquals(2, archive.capture(result.events(), result.changes(Map.of()), now));
+        assertEquals(0, archive.capture(List.of(new Event(0, first.day(), first.kind(), first.name(), first.sector(),
+                42, 22, 1, null)), Map.of(), now.plusDays(1)));
         assertEquals(2, archive.events().size());
         assertEquals(85, archive.events().getLast().value());
         var saved = archive.events().getLast();
@@ -74,6 +75,22 @@ class StudyArchiveTest {
         archive.settle(List.of(new Outcome(saved.id(), 1, window.end(), 15, null, 3d, 10d, null, null, null)));
         assertEquals(1, archive.outcomes().getFirst().left());
         assertEquals(10, archive.outcomes().getFirst().leftFlow());
+
+        var previous = archive.screened();
+        assertEquals(result.tracks(), previous);
+        assertTrue(result.changes(previous).isEmpty());
+        assertTrue(result.fresh(previous).isEmpty());
+        var late = new Event(0, "2026-12-09", first.kind(), first.name(), first.sector(), 80, 21, 0, null);
+        var revised = new Event(0, "2026-12-14", first.kind(), first.name(), first.sector(), 100, 20, 0, null);
+        var next = new Event(0, "2026-12-16", first.kind(), first.name(), first.sector(), 100, 26, 0, null);
+        var incoming = List.of(late, revised, next);
+        var dates = new BitSet();
+        incoming.forEach(event -> dates.set(MarketAnomalies.epochDay(event.day())));
+        var scan = new MarketAnomalies.Analysis(null, Map.of(first.seriesKey(), dates), incoming, Map.of());
+        assertEquals(List.of(late, next), scan.fresh(previous));
+        assertEquals(2, archive.capture(scan.fresh(previous), scan.changes(previous), now.plusDays(1)));
+        assertEquals(8, archive.screened().get(first.seriesKey()).cardinality());
+        assertTrue(result.fresh(archive.screened()).isEmpty());
     }
 
     @Test

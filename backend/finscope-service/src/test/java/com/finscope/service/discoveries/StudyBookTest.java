@@ -3,13 +3,13 @@ package com.finscope.service.discoveries;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finscope.common.enums.discoveries.IndustryFeed;
 import com.finscope.domain.discoveries.DiscoveryStudy.Event;
-import com.finscope.domain.discoveries.DiscoveryStudy.Track;
 import com.finscope.domain.discoveries.DiscoveryTape.IndustryDay;
 import com.finscope.domain.discoveries.IndustryHistory;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -40,14 +40,15 @@ class StudyBookTest {
         var partial = new TreeMap<>(dates);
         partial.remove(day(11));
         var records = List.of(event(2, 80), event(4, -60), event(9, 75), event(10, 50), event(30, 73));
-        var track = new Track("板块分化", "电池 / 能源金属", "电池", dates);
-        var analysis = new MarketAnomalies.Analysis(null, List.of(track), records, Map.of());
+        var track = new BitSet();
+        dates.keySet().forEach(day -> track.set(MarketAnomalies.epochDay(day)));
+        var analysis = new MarketAnomalies.Analysis(null, Map.of(records.getFirst().seriesKey(), track), records, Map.of());
         var input = new IndustryHistory(List.of(
                 new IndustryHistory.Series("LC0", "碳酸锂", "元/吨", "能源金属", IndustryFeed.FUTURES, prices),
                 new IndustryHistory.Series("lc", "碳酸锂", "原值", "能源金属", IndustryFeed.WARRANT, prices)), List.of());
         var scan = new DiscoveryService.Scan(input, analysis, null, days);
         Map<String, NavigableMap<String, Double>> index = Map.of("电池", prices, "能源金属", partial, "沪深300", dates);
-        return new StudyBook(scan, index, records, List.of(), day(30));
+        return new StudyBook(scan, index, records, List.of(), analysis.tracks(), day(30));
     }
 
     @Test
@@ -55,6 +56,7 @@ class StudyBookTest {
         var book = sample();
         assertFalse(book.settle().isEmpty());
         assertTrue(book.settle().isEmpty());
+        assertEquals(java.util.Set.of(2L, 4L, 9L, 10L), book.completed());
         var result = book.review(10);
         assertEquals(List.of(1, 3, 5, 10, 20), result.windows().stream().map(w -> w.span()).toList());
         assertNull(result.windows().getFirst().outcome());

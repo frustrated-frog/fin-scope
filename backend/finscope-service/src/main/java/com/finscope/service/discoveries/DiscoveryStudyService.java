@@ -15,8 +15,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -40,7 +40,7 @@ public class DiscoveryStudyService {
 
     public DiscoveryStudy index() {
         var snapshot = latest;
-        return snapshot == null ? new DiscoveryStudy(null, null, List.of(), List.of("正在准备异象档案")) : snapshot.index;
+        return snapshot == null ? new DiscoveryStudy(null, null, List.of(), Set.of(), List.of("正在准备异象档案")) : snapshot.index;
     }
 
     public DiscoveryStudy.Review review(long id) {
@@ -78,32 +78,29 @@ public class DiscoveryStudyService {
 
     void refresh(LocalDateTime now) {
         var scan = discoveries.current();
+        var screened = archive.screened();
+        var changes = scan.analysis().changes(screened);
+        int added = archive.capture(scan.analysis().fresh(screened), changes, now);
+        screened.putAll(changes);
         var events = archive.events();
-        var known = new HashSet<String>();
-        events.forEach(e -> known.add(e.key()));
-        var fresh = scan.analysis().events().stream().filter(e -> !known.contains(e.key())).toList();
-        if (!fresh.isEmpty()) {
-            archive.capture(fresh, now);
-            events = archive.events();
-        }
         var through = now.toLocalDate().minusDays(now.getHour() < 16 ? 1 : 0);
         while (through.getDayOfWeek().getValue() > 5) {
             through = through.minusDays(1);
         }
-        boolean refresh = prices == null || !now.isBefore(checkAfter) || !fresh.isEmpty();
+        boolean refresh = prices == null || !now.isBefore(checkAfter) || added > 0;
         if (refresh) {
             prices = history.load(scan.sectors(), events, through);
             checkAfter = now.truncatedTo(ChronoUnit.HOURS).plusHours(1);
         }
-        var book = new StudyBook(scan, prices.data(), events, archive.outcomes(), through.toString());
-        var changes = book.settle();
-        archive.settle(changes);
+        var book = new StudyBook(scan, prices.data(), events, archive.outcomes(), screened, through.toString());
+        var settled = book.settle();
+        archive.settle(settled);
         var warnings = new ArrayList<>(prices.warnings());
         if (!scan.input().unavailable().isEmpty()) {
             warnings.add("产业序列未更新 · " + String.join("、", scan.input().unavailable()));
         }
         var summary = new DiscoveryStudy(scan.analysis().radar().scannedAt(),
-                book.calendar.isEmpty() ? null : book.calendar.getLast(), events, List.copyOf(warnings));
+                book.calendar.isEmpty() ? null : book.calendar.getLast(), events, book.completed(), List.copyOf(warnings));
         var routes = latest == null ? null : latest.routes;
         if (refresh || routes == null) {
             try {
@@ -115,6 +112,6 @@ public class DiscoveryStudyService {
             }
         }
         latest = new Snapshot(summary, routes, book);
-        log.info("异象档案 {} 新增 {}，补全窗口 {}，基准截至 {}", events.size(), fresh.size(), changes.size(), summary.asOf());
+        log.info("异象档案 {} 新增 {}，补全窗口 {}，基准截至 {}", events.size(), added, settled.size(), summary.asOf());
     }
 }
