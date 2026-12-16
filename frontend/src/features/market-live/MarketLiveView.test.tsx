@@ -165,6 +165,7 @@ const story = {
   id: 'example', source: '来源甲', title: '通信服务行业动态', url: 'https://example.org/story',
   kind: '产业及公司', published: '2026-12-16T14:10', seen: '2026-12-16T14:29:31',
   visible: '2026-12-16T14:29:31', anchor: 869, links: [newsLink],
+  comparison: { count: 90, up: 5, down: 85, median: -.7, peers: [{ code: 'bk_1', name: '对照行业', move: -.65 }] },
 };
 const reports = { scanned: 15, truncated: false, stories: [
   { ...story, id: 'late', title: '通信服务晚到快讯', visible: '2026-12-16T14:45:21', anchor: 885, url: 'javascript:alert(1)' },
@@ -185,6 +186,7 @@ it('uses local availability for a trigger lookback, shows overlap and links back
   expect(screen.getByText(/消息较晚收录/)).toBeVisible();
   expect(screen.getByText('方向反转')).toBeVisible();
   expect(screen.getByText(/有效样本 2/)).toBeVisible();
+  expect(screen.getByRole('navigation', { name: '关联行业对照' })).toHaveTextContent('对照行业 -0.65%');
   expect(screen.getByRole('link', { name: /查看原文/ })).toHaveAttribute('href', story.url);
   await user.click(screen.getByRole('button', { name: /14:31 启动/ }));
   expect(await screen.findByRole('heading', { name: '通信服务' })).toBeVisible();

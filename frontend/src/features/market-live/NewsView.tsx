@@ -19,6 +19,8 @@ type Link = {
 type Story = {
   id: string; title: string; source: string; url: string | null; kind: string;
   published: string | null; seen: string; visible: string; anchor: number; links: Link[];
+  comparison?: { count: number; up: number; down: number; median: number;
+    peers: { code: string; name: string; move: number }[] } | null;
 };
 type News = { scanned: number; truncated: boolean; stories: Story[] };
 type Props = Context & { focus?: NewsFocus; clear: () => void; revision: number };
@@ -84,12 +86,12 @@ function Evidence({ story, link, context, select }: {
 }) {
   const { panel, open } = context;
   const { prior, next, mention, history } = link;
+  const peers = story.comparison;
   const trigger = (value: Trigger, fallback: string) => value ?
     <button onClick={() => open(mention.code, value.minute)}>
       {clock(value.minute)} {value.phase} <span className={sign(value.move)}>{pct(value.move)}</span> ↗
     </button> : <small>{fallback}</small>;
-  const lag = story.published && minute(story.visible.slice(11)) - minute(story.published.slice(11));
-  const delayed = story.published && (story.published.slice(0, 10) !== story.visible.slice(0, 10) || Number(lag) >= 5);
+  const delayed = story.published && Date.parse(story.visible + '+08:00') - Date.parse(story.published + '+08:00') >= 300000;
   return <section className="ml-table ml-news-detail">
     <div className="ml-scroll">
       <header><strong>{story.source}　·　{story.kind}</strong>
@@ -115,6 +117,13 @@ function Evidence({ story, link, context, select }: {
         <small title="比较消息后 5 分与 15 分的累计涨跌方向和幅度">{path(link.five, link.fifteen)}</small>
         <button onClick={() => open(mention.code)}>查看分时 ↗</button></header>
       <Reactions link={link} at={story.anchor} end={minute(panel.asOf!)} />
+      {peers && <div className="ml-news-peers">
+        <p>同期 15 分钟　{peers.count} 个行业　<span className="ml-up">涨 {peers.up}</span>　平 {peers.count - peers.up - peers.down}　<span className="ml-down">跌 {peers.down}</span>　中位 <b className={sign(peers.median)}>{pct(peers.median)}</b></p>
+        {peers.peers.length > 0 && <nav aria-label="关联行业对照"><small>行业对照</small>
+          {peers.peers.map(p => <button key={p.code} onClick={() => open(p.code, wall(slot(story.anchor) + 15))}>
+            {p.name} <b className={sign(p.move)}>{pct(p.move)}</b> ↗
+          </button>)}</nav>}
+      </div>}
       <div className="ml-news-history">
         <h3>同类消息后 15 分钟</h3>
         <p>{mention.name} · {story.kind} · {mention.topic}，每个交易日取首次。</p>

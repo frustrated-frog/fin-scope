@@ -34,6 +34,10 @@
 .ml .ml-news-detail tbody tr { cursor: default; }
 .ml-news-detail td:last-child, .ml-news-detail th:last-child { padding-right: 12px; }
 .ml-news-detail .ml-share i { background: currentColor; }
+.ml-news-peers { padding: 9px 0 6px; background: var(--ml-bg); }
+.ml-news-peers p { padding-bottom: 2px; }
+.ml-news-peers nav { padding: 0 14px; font-size: 12px; }
+.ml-news-peers nav button { padding-inline: 4px; }
 .ml-news-history { padding: 10px 0; border-top: 1px solid var(--ml-edge); }
 .ml-news-history h3 { padding: 0 14px 4px; font-size: 13px; }
 .ml-news-history p { padding-bottom: 3px; }
