@@ -1,5 +1,6 @@
 package com.finscope.service.marketlive;
 
+import com.finscope.common.enums.marketlive.FollowState;
 import com.finscope.common.exception.ResourceNotFoundException;
 import com.finscope.dao.marketlive.LiveObservationRepository;
 import com.finscope.domain.marketlive.LiveAnalysis;
@@ -85,8 +86,13 @@ public class MarketLiveService {
         return analyze(span, minute, Snapshot::structure, data -> new StructureEngine(data.engine).read(minute, span));
     }
 
-    public LiveAnalysis<List<PulseTrack>> tracking(int span, int minute) {
-        return analyze(span, minute, Snapshot::tracks, data -> new TrackingEngine(data.engine).read(minute, span));
+    public LiveAnalysis<PulseTrack.Page> tracking(int span, int minute, String query, String phase, FollowState state, int page) {
+        if (page < 1 || query.length() > 64 || phase.length() > 16) {
+            throw new IllegalArgumentException("追踪筛选参数无效");
+        }
+        var tracks = analyze(span, minute, Snapshot::tracks, data -> new TrackingEngine(data.engine).read(minute, span));
+        return new LiveAnalysis<>(tracks.day(), tracks.asOf(), tracks.sampledAt(),
+                TrackingEngine.filter(tracks.value(), query.trim(), phase, state, page));
     }
 
     private synchronized Map<LocalDate, Map<String, MinuteSample>> historyBefore(LocalDate day) {

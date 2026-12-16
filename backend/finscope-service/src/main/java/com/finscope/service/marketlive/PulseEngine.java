@@ -195,7 +195,9 @@ final class PulseEngine {
             Signal event = latest.events.get(code);
             var moves = SPANS.stream().map(n -> s.move(end, n)).toList();
             var move = s.move(end, span);
-            var excess = latest.benchmark == null || move == null ? null : round(move - latest.benchmark);
+            var excess = latest.benchmark == null || move == null ? null
+                    : round((s.prices[end] / s.prices[end - span]
+                    - all.get(BENCHMARK).prices[end] / all.get(BENCHMARK).prices[end - span]) * 100);
             rows.add(new Row(code, s.line.name(), s.prices[end], s.daily(end), moves, s.amount(end, span),
                     s.multiple(end, span), latest.before.get(code), latest.rank.get(code),
                     breadth(s, end - span), breadth(s, end), event == null ? null : event.phase(),

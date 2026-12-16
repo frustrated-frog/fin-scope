@@ -9,6 +9,8 @@ import com.finscope.service.marketlive.PulseEngine.Series;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.EnumMap;
+import java.util.TreeSet;
 import java.util.Map;
 
 import static com.finscope.common.enums.marketlive.FollowState.*;
@@ -16,7 +18,32 @@ import static com.finscope.domain.marketlive.MinuteLine.*;
 import static com.finscope.service.marketlive.PulseEngine.*;
 
 final class TrackingEngine {
+    private static final int PAGE_SIZE = 50;
     private final PulseEngine engine;
+
+    static PulseTrack.Page filter(List<PulseTrack> tracks, String query, String phase, FollowState state, int page) {
+        var phases = new TreeSet<String>();
+        var counts = new EnumMap<FollowState, Integer>(FollowState.class);
+        var matches = new ArrayList<PulseTrack>();
+        for (var track : tracks) {
+            phases.add(track.phase());
+            if (!phase.isEmpty() && !phase.equals(track.phase())) {
+                continue;
+            }
+            if (!track.name().contains(query) && !track.code().contains(query)) {
+                continue;
+            }
+            counts.merge(track.state(), 1, Integer::sum);
+            if (state == null || track.state() == state) {
+                matches.add(track);
+            }
+        }
+        int pages = Math.max(1, Math.ceilDiv(matches.size(), PAGE_SIZE));
+        int current = Math.min(page, pages);
+        int first = (current - 1) * PAGE_SIZE;
+        return new PulseTrack.Page(current, pages, matches.size(),
+                matches.subList(first, Math.min(first + PAGE_SIZE, matches.size())), counts, List.copyOf(phases));
+    }
 
     TrackingEngine(PulseEngine engine) {
         this.engine = engine;
@@ -67,7 +94,7 @@ final class TrackingEngine {
             return null;
         }
         Double index = change(engine.all.get(BENCHMARK), t, target);
-        return new Outcome(move, index == null ? null : round(move - index));
+        return new Outcome(round(move), index == null ? null : round(move - index));
     }
 
     // A forward observation may span lunch. Require both uninterrupted trading segments.
@@ -76,10 +103,13 @@ final class TrackingEngine {
             return null;
         }
         if (t <= BREAK && target > RESUME) {
-            return s.run[BREAK] > BREAK - t && s.run[target] >= target - RESUME
-                    ? pct(s.prices[target], s.prices[t]) : null;
+            if (s.run[BREAK] <= BREAK - t || s.run[target] < target - RESUME) {
+                return null;
+            }
+        } else if (s.run[target] <= target - t) {
+            return null;
         }
-        return s.move(target, target - t);
+        return (s.prices[target] / s.prices[t] - 1) * 100;
     }
 
     static FollowState classify(double move, Outcome five, Outcome fifteen) {

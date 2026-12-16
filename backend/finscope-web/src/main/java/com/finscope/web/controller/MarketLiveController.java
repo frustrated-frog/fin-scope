@@ -1,6 +1,7 @@
 package com.finscope.web.controller;
 
 import com.finscope.common.api.ApiResponse;
+import com.finscope.common.enums.marketlive.FollowState;
 import com.finscope.domain.marketlive.LivePanel;
 import com.finscope.domain.marketlive.PulseHistory;
 import com.finscope.domain.marketlive.LiveAnalysis;
@@ -15,7 +16,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/market-live")
@@ -35,8 +35,10 @@ public class MarketLiveController {
     }
 
     @GetMapping("/tracking")
-    public ApiResponse<LiveAnalysis<List<PulseTrack>>> tracking(@RequestParam int span, @RequestParam int minute) {
-        return ApiResponses.success(service.tracking(span, minute));
+    public ApiResponse<LiveAnalysis<PulseTrack.Page>> tracking(@RequestParam int span, @RequestParam int minute,
+            @RequestParam(defaultValue = "") String query, @RequestParam(defaultValue = "") String phase,
+            @RequestParam(required = false) FollowState state, @RequestParam(defaultValue = "1") int page) {
+        return ApiResponses.success(service.tracking(span, minute, query, phase, state, page));
     }
 
     @GetMapping("/history")

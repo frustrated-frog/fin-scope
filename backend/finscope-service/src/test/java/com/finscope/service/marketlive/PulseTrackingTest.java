@@ -61,6 +61,19 @@ class PulseTrackingTest {
     }
 
     @Test
+    void countsBeforeStateFilterAndBoundsThePage() {
+        var track = new PulseTrack(871, "bk_881162", "通信服务", "启动", .28, REVERSED, null, null, null);
+        var tracks = java.util.Collections.nCopies(52, track);
+        var last = TrackingEngine.filter(tracks, "881162", "启动", REVERSED, 3);
+        assertEquals(2, last.page());
+        assertEquals(2, last.rows().size());
+        var empty = TrackingEngine.filter(tracks, "通信", "", PENDING, 1);
+        assertEquals(52, empty.counts().get(REVERSED));
+        assertTrue(empty.rows().isEmpty());
+        assertTrue(TrackingEngine.filter(tracks, "", "扩散", null, 1).rows().isEmpty());
+    }
+
+    @Test
     void appliesSymmetricRulesAndDoesNotConfuseFadingWithReversal() {
         var strong = new Outcome(.2, null);
         var weak = new Outcome(.02, null);
