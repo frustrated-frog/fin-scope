@@ -12,7 +12,7 @@ from ..providers.base import ProviderError
 from ..research_panel import stock_key
 from ..risk_factors import BENCHMARK
 from . import alpha_forward_prices, cross_allocation, cross_lot_retention, cross_targets, forward_attribution, research_rights
-from . import cross_contracts, cross_flows, cross_migration, personal_micro, personal_rights
+from . import cross_contracts, cross_flows, cross_migration, cross_rights, personal_micro, personal_rights
 from .alpha_daily import get
 from .cross_universe import DatedSelection, UniverseScreen
 from .cross_focus import marginal_budget
@@ -603,6 +603,7 @@ async def closing_rights(paper, rows, stamp):
 
 async def run(paper, stop, *, review=None):
     next_review = None
+    rights_cursor = ""
     while not stop.is_set():
         stamp = now()
         try:
@@ -613,6 +614,10 @@ async def run(paper, stop, *, review=None):
                 rows = accounts(paper)
                 refreshed = await closing_rights(paper, rows, stamp)
                 await asyncio.to_thread(review or evening, paper, rows, stamp, refreshed=refreshed)
+                if review is None:
+                    day = previous_session(stamp.date() + timedelta(days=int(stamp.hour >= 17)))
+                    if day:
+                        rights_cursor = await cross_rights.recover(paper, str(day), rights_cursor)
         except Exception:
             log.exception("沪深日频组合处理失败")
         try:

@@ -4,7 +4,7 @@ import json
 from math import isfinite
 
 from ..forecast.trading_calendar import previous_session
-from . import cross_contributions, cross_enrollment
+from . import cross_contributions, cross_enrollment, cross_rights
 from .engine import money
 
 ORDER_FIELDS = ("at", "code", "side", "action", "quantity", "quantityRequested", "price", "fee", "fillStatus", "reason")
@@ -118,6 +118,7 @@ def forward(db, versions, cutoff):
         if not prior or not str(prior) <= account[0][:10] <= closes[0]:
             return None
         dates = closes
+        cross_rights.reconcile(db, version["id"], points, cutoff=cutoff)
         leg = settled_leg(points, version["capital"])
         if not leg:
             return None

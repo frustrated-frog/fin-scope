@@ -4,7 +4,7 @@ from datetime import date
 import json
 
 from ..forecast.trading_calendar import consecutive_observed_sessions, previous_session
-from . import cross_contributions, performance_ledger
+from . import cross_contributions, cross_rights, performance_ledger
 from .alpha_daily import get
 from .cross_comparison import fingerprint
 from .cross_execution import ArchivedTape
@@ -99,6 +99,8 @@ def forward(db, versions, capital, *, personal=False):
         if personal:
             from . import personal_rights
             personal_rights.reconcile(db, version["id"], points)
+        else:
+            cross_rights.reconcile(db, version["id"], points)
         if len(points) > 2000:
             raise ValueError("超过单账户复盘上限，请按研究期拆分")
         closes = [p for p in points if p["at"][11:16] == "15:00"]
@@ -108,6 +110,7 @@ def forward(db, versions, capital, *, personal=False):
             rows.append(dict(label=label, rule=str(version["id"]), reason=review["reason"]))
             continue
         rows.append(dict(label=label, rule=str(version["id"]), reason=None, review=review,
+                         confirmedEmpty={k: t for p in closes for k, t in p.get("confirmedEmpty", {}).items()},
                          start=closes[0]["at"][:10], end=closes[-1]["at"][:10],
                          net=closes[-1]["equity"] / capital - 1, benchmark=closes[-1]["benchmark"] / capital - 1))
     return rows
@@ -122,11 +125,14 @@ def prospective_validation(db, versions, store):
         if not v.get("started"):
             return dict(windows=[], days=0, reason="等待配对账户启动")
         closes = db.execute("""SELECT substr(at,1,10), json_extract(point,'$.equity'),
-            json_array_length(point,'$.stale'), json_array_length(point,'$.unresolvedActions')
+            json_array_length(point,'$.stale'), json_extract(point,'$.unresolvedActions')
             FROM paper_point WHERE id=? AND at>? AND substr(at,12,5)='15:00' ORDER BY at""",
                             (v["id"], v["started"]))
-        legs.append({d: eq / v["capital"] if eq is not None and eq > 0 and not stale and not pending else None
-                     for d, eq, stale, pending in closes})
+        marks = [{"day": d, "equity": eq, "stale": stale, "unresolvedActions": json.loads(keys or "[]")}
+                 for d, eq, stale, keys in closes]
+        cross_rights.reconcile(db, v["id"], marks)
+        legs.append({p["day"]: p["equity"] / v["capital"] if p["equity"] and p["equity"] > 0
+                     and not p["stale"] and not p["unresolvedActions"] else None for p in marks})
     dates = sorted(legs[0].keys() | legs[1].keys())
     if not dates:
         return dict(windows=[], days=0, reason="等待配对账户首次收盘")
