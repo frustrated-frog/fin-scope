@@ -95,15 +95,22 @@ export function ReviewBoard({ data, initial, query, setQuery, version }: {
   const [filter, setFilter] = useState('全部');
   const [count, setCount] = useState(35);
   const text = query.toLowerCase().trim();
-  const list = useMemo(() => data.events.filter(e =>
-    (filter === '全部' || (filter === '历史回放') === replay(e)) &&
-    [e.name, e.kind, e.sector, e.day].join(' ').toLowerCase().includes(text)), [filter, text, data.events]);
+  const completed = useMemo(() => new Set(data.completed), [data.completed]);
+  const list = useMemo(() => data.events.filter(e => {
+    if (filter === '已有结果' && !completed.has(e.id)) {
+      return false;
+    }
+    if ((filter === '历史回放' && !replay(e)) || (filter === '当日捕获' && replay(e))) {
+      return false;
+    }
+    return !text || [e.name, e.kind, e.sector, e.day].join(' ').toLowerCase().includes(text);
+  }), [filter, text, data.events, completed]);
   const selected = list.find(e => key(e) === pick) ?? (initial && pick === initial ? undefined : list[0]);
   useEffect(() => setCount(35), [text, filter]);
   return <>
     <div className="fd-summary">
       <strong>{data.events.length} 次异象</strong>
-      <div className="fd-range">{['全部', '当日捕获', '历史回放'].map(f =>
+      <div className="fd-range">{['全部', '已有结果', '当日捕获', '历史回放'].map(f =>
         <button key={f} aria-pressed={filter === f} onClick={() => { setFilter(f); setPick(''); }}>{f}</button>)}</div>
       <time>沪深 300 截至 {data.asOf || '缺失'}　·　扫描于 {data.scannedAt?.replace('T', ' ') || '准备中'}</time>
     </div>
@@ -118,7 +125,8 @@ export function ReviewBoard({ data, initial, query, setQuery, version }: {
           {!list.length && <p>{text ? '没有匹配的记录。' : '该分类下还没有记录。'}</p>}
           {list.slice(0, count).map(e => <button className="fd-item" key={e.id} aria-current={selected === e}
             onClick={() => setPick(key(e))}>
-            <span><b>{e.kind} · {replay(e) ? '回放' : '当日捕获'}</b><time>{e.day}</time></span>
+            <span><b>{e.kind} · {replay(e) ? '回放' : '当日捕获'} · {completed.has(e.id) ? '已有结果' : '待验证'}</b>
+              <time>{e.day}</time></span>
             <strong>{e.name}　{value(e)}</strong>
           </button>)}
           {count < list.length && <button className="fd-more" onClick={() => setCount(n => n + 35)}>显示更多记录</button>}

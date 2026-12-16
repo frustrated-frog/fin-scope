@@ -4,7 +4,7 @@ export type Trigger = {
   id: number; name: string; kind: string; sector?: string; day: string; seen: string;
   value: number; prior: number; matches: number;
 };
-export type Archive = { events: Trigger[]; scannedAt: string | null; asOf: string | null; warnings: string[] };
+export type Archive = { events: Trigger[]; completed: number[]; scannedAt: string | null; asOf: string | null; warnings: string[] };
 type Outcome = {
   left: number; right: Value; benchmark: Value; leftFlow: Value; rightFlow: Value; material: Value; stock: Value;
 };

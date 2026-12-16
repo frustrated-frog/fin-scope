@@ -9,7 +9,7 @@ import type { Transmission, Trigger } from './studyModel';
 const day = '2026-12-15';
 const trigger: Trigger = { id: 37, kind: '板块分化', name: '电池 / 能源金属', sector: '电池',
   value: 60.73, prior: 30, matches: 0, day, seen: '2026-12-16T15:00' };
-const archive = { events: [trigger], warnings: [], asOf: day, scannedAt: '2026-12-16T15:00' };
+const archive = { events: [trigger], completed: [37], warnings: [], asOf: day, scannedAt: '2026-12-16T15:00' };
 const none = { median: null, count: 0, positive: 0 };
 
 it('loads exactly the linked case lazily and separates replay, zeroes, gaps and unfinished periods', async () => {
@@ -40,6 +40,20 @@ it('loads exactly the linked case lazily and separates replay, zeroes, gaps and 
   ]);
   await user.click(screen.getByRole('button', { name: '当日捕获' }));
   expect(screen.queryByRole('article')).toBeNull();
+});
+
+it('skips pending events when filtering for records with at least one completed window', async () => {
+  const user = userEvent.setup();
+  const request = vi.fn(() => new Promise(() => {}));
+  vi.stubGlobal('fetch', request);
+  const pending = { ...trigger, day: '2026-12-16', id: 38 };
+  render(<ReviewBoard data={{ ...archive, events: [pending, trigger] }}
+    initial="" query="" setQuery={vi.fn()} version={0} />);
+  expect(screen.getByRole('button', { name: /待验证/ })).toHaveAttribute('aria-current', 'true');
+  await user.click(screen.getByRole('button', { name: '已有结果' }));
+  expect(screen.queryByRole('button', { name: /待验证/ })).toBeNull();
+  expect(screen.getByRole('button', { name: /2026-12-15/ })).toHaveAttribute('aria-current', 'true');
+  expect(request).toHaveBeenLastCalledWith('/api/discoveries/reviews/37', expect.anything());
 });
 
 it('never silently substitutes another date when the radar has not yet been captured', () => {
