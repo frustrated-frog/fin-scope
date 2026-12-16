@@ -1,29 +1,43 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../shared/api/client';
-import { discover, selectFindings } from './findings';
+import { discover, selectFindings, topics as topicFindings } from './findings';
 import { Evidence } from './Evidence';
+import { indicatorFindings, radarFindings } from './radar';
 import { groups, median, num, signed, valid } from './model';
-import type { Company, Digest, Finding, Group, Industries, Tape } from './model';
+import type { Company, Digest, Finding, Group, History, Industries, Radar, Tape } from './model';
 import './discoveries.css';
 
 type Feed<T> = { data?: T; pending: boolean; error?: string };
-function useFeed<T>(path: string, revision: number) {
+function useFeed<T>(path: string, revision: number, active: boolean): Feed<T> {
+  const loaded = useRef<number>();
   const [feed, setFeed] = useState<Feed<T>>({ pending: true });
   useEffect(() => {
+    if (!active || loaded.current === revision) {
+      return;
+    }
     const controller = new AbortController();
     setFeed(previous => ({ pending: true, data: previous.data }));
-    api<T>('/api/discoveries/' + path, { signal: controller.signal }).then(data => {
-      if (!controller.signal.aborted) {
-        setFeed({ pending: false, data });
+    const { signal } = controller;
+    queueMicrotask(async () => {
+      if (signal.aborted) {
+        return;
       }
-    }).catch(error => {
-      if (!controller.signal.aborted) {
-        setFeed(previous => ({ data: previous.data, pending: false, error: error.message || '读取失败' }));
+      try {
+        const data = await api<T>('/api/discoveries/' + path, { signal });
+        if (!signal.aborted) {
+          loaded.current = revision;
+          setFeed({ pending: false, data });
+        }
+      } catch (error) {
+        if (!signal.aborted) {
+          const message = error instanceof Error ? error.message : '读取失败';
+          setFeed(previous => ({ data: previous.data, pending: false, error: message }));
+        }
       }
     });
     return () => controller.abort();
-  }, [path, revision]);
-  return feed;
+  }, [path, revision, active]);
+  return active ? feed : { pending: false, data: loaded.current === revision ? feed.data : undefined };
 }
 
 function companyItem(data: Industries, code: string): Finding | undefined {
@@ -53,7 +67,7 @@ function companyItem(data: Industries, code: string): Finding | undefined {
 }
 
 export function DiscoveriesView({ refreshRevision = 0 }: { refreshRevision?: number }) {
-  const [group, setGroup] = useState<Group | '精选'>('精选');
+  const [group, setGroup] = useState<Group | '精选'>('市场异象');
   const [search, setSearch] = useState('');
   const [id, setId] = useState('');
   const [company, setCompany] = useState('');
@@ -62,18 +76,38 @@ export function DiscoveriesView({ refreshRevision = 0 }: { refreshRevision?: num
   const [limit, setLimit] = useState(30);
   const pane = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
-  const tape = useFeed<Tape>('tape', revision + refreshRevision);
-  const topics = useFeed<Digest>('topics', revision + refreshRevision);
-  const industries = useFeed<Industries>('industries', revision + refreshRevision);
-  const all = useMemo(() => discover(tape.data, topics.data, industries.data, span),
-    [tape.data, topics.data, industries.data, span]);
+  const version = revision + refreshRevision;
+  const focused = group === '市场异象';
+  const overview = group === '精选';
+  const tracking = group === '产业跟踪';
+  const radar = useFeed<Radar>('radar', version, focused || overview);
+  const tape = useFeed<Tape>('tape', version, !focused && !tracking);
+  const topics = useFeed<Digest>('topics', version, overview || group === '宏观数据' || group === '主题演化');
+  const industries = useFeed<Industries>('industries', version, overview || group === '行业财报' || group === '定价变化');
+  const history = useFeed<History>('indicators', version, overview || tracking);
+  const signals = useMemo(() => radar.data ? radarFindings(radar.data) : [], [radar.data]);
+  const readings = useMemo(() => history.data ? indicatorFindings(history.data) : [], [history.data]);
+  const all = useMemo(() => {
+    if (focused) {
+      return signals;
+    }
+    const data = history.data;
+    const extras = tracking ? (data ? topicFindings({ topics: data.topics, totals: {}, truncated: false }, data.sectors) : [])
+      : discover(tape.data, topics.data, industries.data, span);
+    return [...signals, ...readings, ...extras].sort((a, b) => b.rank - a.rank);
+  }, [focused, tracking, signals, readings, history.data, tape.data, topics.data, industries.data, span]);
   const list = useMemo(() => selectFindings(all, group, search), [all, group, search]);
   const selected = list.find(r => r.id === id) ?? list[0];
   const item = company && industries.data ? companyItem(industries.data, company) : selected;
-  const pending = tape.pending || topics.pending || industries.pending;
-  const warnings = [tape, topics, industries].flatMap((feed, i) => feed.error ?
-    [['市场行情', '新闻', '财报'][i] + ' · ' + feed.error + (feed.data ? '（保留上次结果）' : '')] : []);
-  if (industries.data?.reason) {
+  const feeds = [radar, tape, topics, industries, history];
+  const pending = feeds.some(feed => feed.pending);
+  const warnings = feeds.flatMap((feed, i) => feed.error ?
+    [['市场异象', '市场行情', '新闻', '财报', '产业数据'][i] + ' · ' + feed.error + (feed.data ? '（保留上次结果）' : '')] : []);
+  const unavailable = focused ? radar.data?.unavailable : tracking || overview ? history.data?.unavailable : undefined;
+  if (unavailable?.length) {
+    warnings.push('产业序列未更新，已保留可用读数 · ' + unavailable.join('、'));
+  }
+  if ((overview || group === '行业财报' || group === '定价变化') && industries.data?.reason) {
     warnings.push(industries.data.reason);
   }
   useEffect(() => {
@@ -102,19 +136,26 @@ export function DiscoveriesView({ refreshRevision = 0 }: { refreshRevision?: num
     setId(key);
     setCompany('');
   };
-  const empty = search ? '没有匹配的发现，试试行业名称或股票代码。' : '当前数据不足，暂时无法生成这类对照。';
+  const empty = search ? '没有匹配的发现，试试其他关键词。' : focused && radar.data?.checked ?
+    '本次没有达到同向前 5% 的异象。' : '当前数据不足，暂时无法生成这类对照。';
   return <div className="fd">
     <div className="fd-controls">
-      <nav aria-label="发现分类">{(['精选', ...groups] as const).map(g =>
+      <nav aria-label="发现分类">{(['市场异象', '精选', ...groups.slice(1)] as const).map(g =>
         <button key={g} aria-pressed={group === g} onClick={() => choose(g)}>{g}</button>)}</nav>
       <button className="fd-reload" disabled={pending} onClick={() => setRevision(n => n + 1)}>
         {pending ? '正在读取' : '↻ 更新'}</button>
     </div>
+    {focused && radar.data && <div className="fd-summary">
+      <strong>{radar.data.signals.length} 条异象</strong>
+      <span>已比较 {radar.data.checked} 项　·　跳过 {radar.data.skipped} 项</span>
+      <span>至少 20 次历史对照　·　同向前 5%</span>
+      <time>扫描于 {radar.data.scannedAt.replace('T', ' ')} 北京时间</time>
+    </div>}
     {warnings.length > 0 && <div role="alert">{warnings.join('　')}</div>}
     <div className="fd-board">
       <aside>
         <div className="fd-search">
-          <input type="search" value={search} placeholder="查行业、标的、主题或代码" aria-label="搜索市场发现"
+          <input type="search" value={search} placeholder={focused ? '查板块、品种或异象类型' : '查行业、标的、主题或代码'} aria-label="搜索市场发现"
             onChange={e => choose(group, e.target.value)} />
           <span>{list.length} 条</span>
         </div>
@@ -122,7 +163,7 @@ export function DiscoveriesView({ refreshRevision = 0 }: { refreshRevision?: num
           {!list.length && <p>{pending ? '正在对照市场快照…' : empty}</p>}
           {list.slice(0, limit).map(row => <button className="fd-item" key={row.id}
             aria-current={selected?.id === row.id} onClick={() => { setId(row.id); setCompany(''); }}>
-            <span><b>{row.group}</b><time>{row.day}</time></span><strong>{row.title}</strong>
+            <span><b>{row.badge ?? row.group}</b><time>{row.day}</time></span><strong>{row.title}</strong>
           </button>)}
           {limit < list.length && <button className="fd-more" onClick={() => setLimit(n => n + 30)}>显示更多发现</button>}
         </div>
@@ -134,7 +175,9 @@ export function DiscoveriesView({ refreshRevision = 0 }: { refreshRevision?: num
         </div>}
         {company && <button className="fd-back" onClick={() => setCompany('')}>← 返回行业</button>}
         {item ? <Evidence key={item.id} item={item} filter={search.trim()} open={setCompany} related={related}
-          select={r => choose(r.group, r.name, r.id)} /> : <p>{pending ? '正在读取新闻、行情与财报…' : empty}</p>}
+          select={r => choose(r.group, r.name, r.id)} /> : <p>{pending ? '正在读取市场发现…' : empty}</p>}
+        {item?.drill && <button className="fd-more" onClick={() => choose('产业跟踪', item.drill)}>
+          查看{item.drill}的产业数据 ↗</button>}
       </div>
     </div>
   </div>;

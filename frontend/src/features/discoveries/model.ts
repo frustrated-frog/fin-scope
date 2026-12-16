@@ -11,12 +11,19 @@ export type Digest = { topics: Topic[]; totals: Record<string, number>; truncate
 export type Company = { code: string; name: string; sector: string; pe: Value; pb: Value; revenue: Value; profit: Value;
   priorProfit: Value; roe: Value; capChange: Value; peChange: Value; earningsChange: Value; announced?: string; effective?: string };
 export type Industries = { day: string; base?: string; interval?: number; membership: string; quarter?: string; prior?: string; companies: Company[]; reason?: string };
-export const groups = ['产业跟踪', '跨市联动', '历史规律', '行业财报', '定价变化', '资金分歧', '宏观数据', '主题演化'] as const;
+export type Indicator = { symbol: string; name: string; unit: string; sector: string;
+  feed: 'FUTURES' | 'WARRANT' | 'FREIGHT'; values: Record<string, number> };
+export type History = { series: Indicator[]; unavailable: string[]; sectors: Sector[]; topics: Topic[] };
+export type Radar = { scannedAt: string; checked: number; skipped: number; unavailable: string[];
+  signals: { kind: string; name: string; sector?: string; unit: string; detail: string; source: string;
+    start: string; prior: number; matches: number; extremeDay: string; extreme: number; recent: Record<string, number>; sectors: Sector[] }[] };
+export const groups = ['市场异象', '产业跟踪', '跨市联动', '历史规律', '行业财报', '定价变化', '资金分歧', '宏观数据', '主题演化'] as const;
 export type Group = typeof groups[number];
 export type Metric = [string, string];
 export type Plot = { labels: string[]; series: { name: string; values: number[] }[]; unit: string; bars?: boolean };
 export type Finding = {
   id: string; group: Group; name: string; day: string; title: string; note: string; rank: number;
+  badge?: string; drill?: string;
   metrics: Metric[]; source: string; sector?: string; chart?: Plot; stories?: Story[];
   table?: { title: string; columns: string[]; rows: string[][] }; companies?: Company[];
 };

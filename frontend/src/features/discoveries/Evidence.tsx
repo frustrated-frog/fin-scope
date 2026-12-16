@@ -81,7 +81,7 @@ export function Evidence({ item, filter, open, related, select }: {
     {related.length > 0 && <div className="fd-related">关联发现{related.map(r =>
       <button key={r.id} onClick={() => select(r)}>{r.group} · {r.name} ↗</button>)}</div>}
     {item.companies && <Companies rows={item.companies} filter={filter} open={open} valuation={item.group === '定价变化'} />}
-    {item.table && <EvidenceRows table={item.table} filter={filter} />}
+    {item.table && <EvidenceRows table={item.table} filter={item.group === '市场异象' ? '' : filter} />}
     {item.stories && <Stories stories={item.stories} />}
   </article>;
 }

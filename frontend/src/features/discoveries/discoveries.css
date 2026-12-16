@@ -40,7 +40,11 @@
   gap: 12px;
 }
 .fd-controls { justify-content: space-between; margin-bottom: 10px; border-bottom: 1px solid var(--fd-line); }
-.fd-controls nav { gap: clamp(12px, 1.7vw, 30px); }
+.fd-controls nav { gap: clamp(10px, 1.35vw, 27px); white-space: nowrap; }
+.fd-summary { display: flex; align-items: center; gap: 18px; margin: 0 0 11px; color: var(--fd-dim); font-size: 12px; }
+.fd-summary strong { color: var(--fd-blue); font-size: 13px; }
+.fd-summary time { margin-left: auto; }
+.fd-summary ~ .fd-board { height: max(515px, calc(100dvh - 200px)); }
 .fd-controls nav button { padding: 7px 0 12px; border-bottom: 2px solid transparent; font-weight: 600; }
 .fd-controls nav button[aria-pressed="true"] { border-color: #438fe0; }
 .fd .fd-reload { color: var(--fd-dim); font-size: 12px; min-width: 66px; }

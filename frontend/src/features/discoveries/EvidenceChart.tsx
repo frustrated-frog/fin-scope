@@ -7,14 +7,15 @@ export function EvidenceChart({ plot }: { plot: Plot }) {
   const { labels, series, unit, bars } = plot;
   const count = labels.length;
   const values = series.flatMap(s => s.values);
-  const low = Math.min(0, ...values);
+  const low = Math.min(bars || unit === '%' ? 0 : Infinity, ...values);
   const high = Math.max(0, ...values);
-  const top = high === low ? 1 : high;
+  const top = high === low ? high + 1 : high;
   const gap = top - low;
   const x = (i: number) => bars ? (i + .5) * 640 / count : i * 640 / Math.max(1, count - 1);
   const y = (v: number) => 8 + (top - v) * 136 / gap;
   const index = Math.min(hover ?? count - 1, count - 1);
-  const digits = gap > 100 ? 0 : 2;
+  const multiYear = labels[0]?.slice(0, 4) !== labels[count - 1]?.slice(0, 4);
+  const digits = gap > 100 && unit !== ' pp' && values.every(Number.isInteger) ? 0 : 2;
   const ticks = [top, (top + low) / 2, low];
   const shown = Math.min(count, 5);
   const points = Array.from({ length: shown }, (_, i) => Math.round(i * (count - 1) / Math.max(1, shown - 1)));
@@ -48,7 +49,7 @@ export function EvidenceChart({ plot }: { plot: Plot }) {
           </g>)}
           {hover != null && <line x1={x(index)} x2={x(index)} y1={0} y2={150} className="fd-cursor" />}
         </svg>
-        <div className="fd-dates">{points.map(i => <span key={i} style={{ left: x(i) / 6.4 + '%' }}>{labels[i].slice(5)}</span>)}</div>
+        <div className="fd-dates">{points.map(i => <span key={i} style={{ left: x(i) / 6.4 + '%' }}>{multiYear ? labels[i].slice(0, 7) : labels[i].slice(5)}</span>)}</div>
       </div>
     </div>
   </div>;

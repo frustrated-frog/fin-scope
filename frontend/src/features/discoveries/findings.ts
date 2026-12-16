@@ -82,10 +82,7 @@ export function topics(digest: Digest, sectors: Sector[]) {
   const results: Finding[] = [];
   results.push(...releaseGaps(digest));
   for (const t of digest.topics) {
-    if (!t.stories.length || !Object.keys(digest.totals).length) {
-      continue;
-    }
-    if (t.name !== '数据公布') {
+    if (t.name !== '数据公布' && t.stories.length && Object.keys(digest.totals).length) {
       results.push(headline(t, digest, sectors));
     }
     if (!t.unit || !t.sector || !t.readings.length) {
@@ -116,7 +113,7 @@ export function topics(digest: Digest, sectors: Sector[]) {
       chart: comparison ?? { labels: rows.map(r => r.story.published.slice(0, 10)).reverse(), unit,
         series: [{ name: label, values: rows.map(r => r.value).reverse() }], bars: true },
       stories: rows.map(r => ({ ...r.story, title: reading(r.value) + '　' + r.story.title })),
-      source: '原文数值提取 · 每个发布日期取最近一条匹配快讯。' +
+      source: '快讯存档 · 每个发布日期取最近一条匹配快讯，日期缺口不补值。' +
         (comparison ? '图中以首个共同日期归零，板块逐日复合，横轴只列共同观测日。' : '仅展示有数据的日期。') +
         (quote ? '板块收盘截至 ' + quote.day + '，与快讯并列观察，未推定因果。' : '缺少对应板块快照。')
     });
@@ -172,7 +169,7 @@ export function selectFindings(findings: Finding[], group: string, search: strin
     return [0, 1, 2].flatMap(i => groups.map(g => sections.get(g)?.[i]).filter((x): x is Finding => !!x));
   }
   return findings.filter(f => (group === '精选' || f.group === group) && (!key ||
-    [f.name, f.sector, f.title, f.group].join(' ').toLowerCase().includes(key) ||
+    [f.name, f.sector, f.title, f.group, f.badge].join(' ').toLowerCase().includes(key) ||
     f.companies?.some(c => (c.code + c.name).toLowerCase().includes(key)) ||
     f.stories?.some(s => s.title.toLowerCase().includes(key)) || f.table?.rows.some(r => r.join(' ').includes(key))));
 }
