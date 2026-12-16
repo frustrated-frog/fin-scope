@@ -85,6 +85,11 @@ public class LiveObservationRepository implements InitializingBean {
                 rs.getString(2), rs.getString(3), rs.getInt(4)), day.toEpochDay());
     }
 
+    public LocalDate cachedDay() {
+        Long day = db.queryForObject("SELECT MAX(day) FROM symbol", Long.class);
+        return day == null ? null : LocalDate.ofEpochDay(day);
+    }
+
     public Map<String, MinuteLine> restore(LocalDate day) {
         Map<String, MinuteLine> lines = new HashMap<>();
         db.query("""

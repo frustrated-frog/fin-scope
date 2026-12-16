@@ -11,6 +11,7 @@ import com.finscope.domain.instrument.SectorMarketEntry;
 import com.finscope.domain.instrument.SectorMarketSnapshot;
 import com.finscope.domain.marketdata.MarketDataQualityStatus;
 import com.finscope.domain.marketlive.MinuteLine;
+import com.finscope.rpc.marketintel.ProviderContractException;
 import com.finscope.rpc.marketlive.MarketMinuteClient;
 import com.finscope.rpc.quote.PythonTradingCalendarClient;
 import com.finscope.service.cache.ViewRevisionService;
@@ -19,11 +20,13 @@ import com.finscope.service.marketdata.SectorCatalogGatewayResult;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Bean;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 
 import javax.annotation.Resource;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.IntStream;
 import java.util.TreeMap;
 import java.util.concurrent.Executor;
@@ -32,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 @SpringJUnitConfig({MarketLiveService.class, LiveFeed.class, MarketLiveServiceTest.Workers.class})
 class MarketLiveServiceTest {
     static class Workers {
@@ -59,6 +63,40 @@ class MarketLiveServiceTest {
     private PythonTradingCalendarClient calendar;
     @MockBean
     private ViewRevisionService revisions;
+
+    @Test
+    void replaysOnlyVerifiedPastMinutesWhileCalendarIsDownAndRecoversWithoutArchiving() {
+        var day = LocalDate.of(2026, 12, 16);
+        var now = day.atTime(10, 0);
+        var bars = new TreeMap<Integer, MinuteLine.Bar>();
+        bars.put(600, new MinuteLine.Bar(1234, 0d));
+        var line = new MinuteLine("sh000300", "沪深300", day, 1230, bars);
+        when(calendar.previousSession(day.plusDays(1)))
+                .thenThrow(new ProviderContractException("UPSTREAM_UNAVAILABLE", "offline", true))
+                .thenThrow(new ProviderContractException("UPSTREAM_UNAVAILABLE", "offline", true))
+                .thenReturn(day);
+        when(archive.cachedDay()).thenReturn(day);
+        when(archive.restore(day)).thenReturn(Map.of(line.code(), line));
+        service.refresh(now.minusMinutes(1));
+        assertNull(service.panel(5, null).day());
+        service.refresh(now);
+        var panel = service.panel(5, null);
+        assertEquals("本地回放", panel.session());
+        assertEquals("10:00", panel.asOf());
+        assertEquals(day.toString(), panel.day());
+        assertTrue(panel.sources().isEmpty());
+        assertTrue(panel.warnings().stream().anyMatch(w -> w.contains("交易日历")));
+        assertEquals(panel.sampledAt(), service.news(5, 600).sampledAt());
+        verifyNoInteractions(client, gateway);
+        verify(archive, never()).saveMarks(anyList());
+        verify(archive, never()).save(any(), anyMap(), anyMap());
+        when(catalog.sectors()).thenReturn(List.of(new IndustryDay("2026-12-15", "881129", "通信设备",
+                null, null, null, null, null)));
+        when(client.fetch(List.of(line.code()))).thenReturn(List.of(line));
+        service.refresh(now.plusMinutes(1));
+        assertEquals("交易中", service.panel(5, null).session());
+        verify(revisions).invalidate(eq("market-live"), any());
+    }
 
     @Test
     void ignoresOldDaysFutureBarsAndStaleBreadthAndSkipsClosedRepeats() {

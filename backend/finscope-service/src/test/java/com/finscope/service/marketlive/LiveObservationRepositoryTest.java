@@ -33,6 +33,7 @@ class LiveObservationRepositoryTest {
     @Test
     void restoresExactPricesAndMissingAmountsWithoutLeakingOtherSessions() {
         var date = LocalDate.of(2026, 12, 16);
+        assertNull(archive.cachedDay());
         var bars = new TreeMap<Integer, MinuteLine.Bar>();
         bars.put(571, new MinuteLine.Bar(12.5, null));
         bars.put(572, new MinuteLine.Bar(12.7, 0d));
@@ -46,6 +47,7 @@ class LiveObservationRepositoryTest {
         assertTrue(archive.restore(date.plusDays(1)).isEmpty());
         archive.save(date.plusDays(1), Map.of("bk_881121", new MinuteLine("bk_881121", "半导体",
                 date.plusDays(1), 12.6, bars)), old);
+        assertEquals(date.plusDays(1), archive.cachedDay());
         assertTrue(archive.restore(date).isEmpty());
         assertTrue(archive.baselines(date).isEmpty());
         var firstMark = new Mark(date, "bk_881121", "存储芯片", 620);

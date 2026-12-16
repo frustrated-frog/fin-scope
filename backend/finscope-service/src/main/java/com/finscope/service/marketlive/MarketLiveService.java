@@ -13,6 +13,7 @@ import com.finscope.domain.marketlive.PulseTrack;
 import com.finscope.domain.marketlive.LivePanel;
 import com.finscope.domain.marketlive.LivePanel.Trace;
 import com.finscope.domain.marketlive.MinuteLine;
+import com.finscope.rpc.marketintel.ProviderContractException;
 import com.finscope.rpc.quote.PythonTradingCalendarClient;
 import com.finscope.service.cache.ViewRevisionService;
 import lombok.extern.slf4j.Slf4j;
@@ -236,10 +237,45 @@ public class MarketLiveService {
         return batch.sources().stream().anyMatch(s -> s.ready() < s.expected());
     }
 
+    private Snapshot snapshot(LiveSession current, LiveFeed.Batch batch, LocalDateTime now) {
+        int end = batch.end();
+        var engine = new PulseEngine(batch.lines(), batch.breadth(), batch.industries());
+        var snapshot = new Snapshot(current, batch, end, now.truncatedTo(ChronoUnit.SECONDS).toString(),
+                engine, new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
+                new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
+        if (end >= 0) {
+            snapshot.frames.put(5, engine.frame(end, 5));
+        }
+        return snapshot;
+    }
+
+    // A saved date is evidence for playback only. Never advance the calendar or archive on this path.
+    private void restoreReplay(LocalDateTime now, LocalDate ref) {
+        LocalDate day = archive.cachedDay();
+        if (day == null || !day.isBefore(ref)) {
+            return;
+        }
+        var batch = feed.replay(day);
+        int end = batch.end();
+        if (MinuteLine.tradingMinute(end) && end <= LiveSession.at(now, day).minute()) {
+            latest = snapshot(new LiveSession(day, end, "本地回放", false), batch, now);
+        }
+    }
+
     void refresh(LocalDateTime now) {
         LocalDate ref = LiveSession.reference(now);
         if (!ref.equals(reference)) {
-            tradingDay = calendar.previousSession(ref);
+            try {
+                tradingDay = calendar.previousSession(ref);
+            } catch (ProviderContractException error) {
+                failure = "交易日历暂不可用，正在重试，请核对数据日期。";
+                next = now.plusMinutes(1);
+                log.warn("盘中脉搏交易日历不可用 retry={} reason={}", next, error.getMessage());
+                if (latest == null) {
+                    restoreReplay(now, ref);
+                }
+                return;
+            }
             reference = ref;
         }
         var current = LiveSession.at(now, tradingDay);
@@ -255,14 +291,7 @@ public class MarketLiveService {
         }
         long start = System.nanoTime();
         var batch = feed.load(current, now, old == null ? Map.of() : old.batch.lines());
-        int end = batch.lines().values().stream().mapToInt(line -> line.bars().lastKey()).max().orElse(-1);
-        var engine = new PulseEngine(batch.lines(), batch.breadth(), batch.sources().get(1).expected());
-        var snapshot = new Snapshot(current, batch, end, now.truncatedTo(ChronoUnit.SECONDS).toString(),
-                engine, new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
-                new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
-        if (end >= 0) {
-            snapshot.frames.put(5, engine.frame(end, 5));
-        }
+        var snapshot = snapshot(current, batch, now);
         latest = snapshot;
         failure = null;
         if (!current.polling()) {
@@ -280,7 +309,7 @@ public class MarketLiveService {
         } catch (RuntimeException error) {
             log.warn("盘中脉搏快照已更新，版本通知失败", error);
         }
-        if (end == MinuteLine.CLOSE) {
+        if (snapshot.end == MinuteLine.CLOSE) {
             captureNews(snapshot);
         }
     }

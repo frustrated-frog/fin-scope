@@ -48,6 +48,17 @@ it('links the feed to an exact earlier minute and follows the user back to the c
   expect(screen.getByRole('slider')).toHaveValue('240');
 });
 
+it('labels an offline replay without claiming current source coverage or a new quote time', async () => {
+  serve({ ...panel, session: '本地回放', sources: [], warnings: ['交易日历暂不可用'] });
+  const user = userEvent.setup();
+  render(<MarketLiveView refreshRevision={1} />);
+  expect(await screen.findByText('本地回放')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: /行情源 离线/ }));
+  expect(screen.getByText(/缓存读取于/)).toHaveTextContent('行情截至 2026-12-16 15:00');
+  expect(screen.queryByText(/采集发起于/)).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent('交易日历暂不可用');
+});
+
 it('distinguishes partial coverage and delays and loads only the selected stock', async () => {
   const request = serve({ ...panel, session: '交易中', asOf: '14:59' });
   const user = userEvent.setup();

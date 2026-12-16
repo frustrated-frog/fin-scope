@@ -52,7 +52,24 @@ public class LiveFeed {
     private List<String> industry = List.of();
 
     record Batch(Map<String, MinuteLine> lines, List<Source> sources,
-                 Map<Integer, Map<String, Breadth>> breadth, List<String> warnings) {}
+                 Map<Integer, Map<String, Breadth>> breadth, List<String> warnings, int industries) {
+        int end() {
+            return lines.values().stream().mapToInt(line -> line.bars().lastKey()).max().orElse(-1);
+        }
+    }
+
+    private List<String> localIndustries() {
+        var rows = discoveryRepository.sectors();
+        return rows.stream().filter(row -> row.day().equals(rows.getFirst().day()))
+                .map(row -> "bk_" + row.code()).filter(s -> s.matches("bk_88[0-9]{4}")).distinct().toList();
+    }
+
+    Batch replay(LocalDate day) {
+        var lines = archive.restore(day);
+        int industries = (int) lines.values().stream().filter(MinuteLine::industry).count();
+        return new Batch(lines, List.of(), archive.history(day), List.of("仅展示本地保存的分时，未采集新行情。"),
+                Math.max(industries, localIndustries().size()));
+    }
 
     // Called only by the single refresh worker. Membership is independent of the day's quotes.
     Batch load(LiveSession session, LocalDateTime now, Map<String, MinuteLine> prior) {
@@ -66,9 +83,7 @@ public class LiveFeed {
             }
         }
         if (!session.day().equals(catalogDay) || industry.isEmpty()) {
-            var rows = discoveryRepository.sectors();
-            industry = rows.stream().filter(row -> row.day().equals(rows.getFirst().day()))
-                    .map(row -> "bk_" + row.code()).filter(s -> s.matches("bk_88[0-9]{4}")).distinct().toList();
+            industry = localIndustries();
             if (industry.isEmpty()) {
                 var snapshot = gateway.fetchSectorCatalog(SectorCategory.INDUSTRY, false).getSnapshot();
                 if (snapshot != null) {
@@ -164,7 +179,7 @@ public class LiveFeed {
             log.warn("盘中广度存档失败 day={}", session.day(), ex);
             warnings.add("涨跌家数存档暂不可用。");
         }
-        return new Batch(lines, sources, history, warnings);
+        return new Batch(lines, sources, history, warnings, industry.size());
     }
 
     private CompletableFuture<List<MinuteLine>> fetch(List<String> codes) {

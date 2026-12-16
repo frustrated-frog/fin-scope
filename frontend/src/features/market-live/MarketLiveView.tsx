@@ -19,7 +19,9 @@ function SourcePanel({ panel }: { panel: Panel }) {
   return <div className="ml-sources">
     <div>
       <h3>行情时间与覆盖</h3>
-      <p>采集发起于 {panel.sampledAt?.replace('T', ' ')}，目标 {panel.target}（北京时间）。覆盖按本轮返回且含目标分钟的标的统计。</p>
+      {panel.session === '本地回放'
+        ? <p>缓存读取于 {panel.sampledAt.replace('T', ' ')}，行情截至 {panel.day} {panel.target}（北京时间）。本轮未联网采集，行业覆盖以本地目录与缓存数量的较大值为准。</p>
+        : <p>采集发起于 {panel.sampledAt?.replace('T', ' ')}，目标 {panel.target}（北京时间）。覆盖按本轮返回且含目标分钟的标的统计。</p>}
       {panel.sources.map(s => <p key={s.name}><strong>{s.name}　{s.ready} / {s.expected}</strong>
         {'　'}{s.oldest === s.newest ? s.newest || '无当日读数' : s.oldest + ' 至 ' + s.newest}
         {s.oldest && '　最慢落后 ' + (minute(panel.target) - minute(s.oldest)) + ' 分钟'}
@@ -143,8 +145,8 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
     if (at != null) {
       return;
     }
-    const pending = !data?.day;
-    const timer = window.setTimeout(retry, pending ? 6000 : data.session === '交易中' ? 73000 : 300000);
+    const follow = data?.session === '交易中' || data?.session === '本地回放';
+    const timer = window.setTimeout(retry, !data?.day ? 6000 : follow ? 73000 : 300000);
     return () => window.clearTimeout(timer);
   }, [data, at, revision]);
   useEffect(() => {
@@ -216,7 +218,7 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
       <time>{data.day}　{data.asOf || '—'}{drag != null && ' → ' + clock(drag)}</time>
       <nav aria-label="异动窗口">{spans.map(n => <button key={n} aria-pressed={n === span} onClick={() => chooseSpan(n)}>{n} 分钟</button>)}</nav>
       <button className={ready < expected ? 'ml-warn' : ''} aria-expanded={info} onClick={() => setInfo(!info)}>
-        行情源 {ready}/{expected}　{info ? '收起 ▴' : '口径 ▾'}</button>
+        行情源 {data.session === '本地回放' ? '离线' : ready + '/' + expected}　{info ? '收起 ▴' : '口径 ▾'}</button>
     </div>
     {info && <SourcePanel panel={data} />}
     {(error || data.warnings.length > 0 || (live && late)) && <p role="alert" className="ml-warn">
