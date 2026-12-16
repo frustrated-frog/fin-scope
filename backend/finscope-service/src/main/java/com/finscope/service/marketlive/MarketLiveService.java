@@ -1,6 +1,8 @@
 package com.finscope.service.marketlive;
 
 import com.finscope.common.exception.ResourceNotFoundException;
+import com.finscope.domain.marketlive.LiveAnalysis;
+import com.finscope.domain.marketlive.PulseStructure;
 import com.finscope.domain.marketlive.LivePanel;
 import com.finscope.domain.marketlive.LivePanel.Trace;
 import com.finscope.domain.marketlive.MinuteLine;
@@ -45,22 +47,41 @@ public class MarketLiveService {
     private LocalDate tradingDay;
 
     private record Snapshot(LiveSession session, LiveFeed.Batch batch, int end, String sampled,
-                            PulseEngine engine, Map<Integer, PulseEngine.Frame> frames) {}
+                            PulseEngine engine, Map<Integer, PulseEngine.Frame> frames, Map<Integer, PulseStructure> structure) {}
 
-    public LivePanel panel(int span, Integer minute) {
+    private Snapshot checked(int span, Integer minute) {
+        var data = latest;
         if (!PulseEngine.SPANS.contains(span)) {
             throw new IllegalArgumentException("仅支持 1、3、5、15、30 分钟");
         }
-        var data = latest;
+        if (minute != null && (!MinuteLine.tradingMinute(minute) || data != null && minute > data.end)) {
+            throw new IllegalArgumentException("请选择已有交易分钟");
+        }
+        return data;
+    }
+
+    private <T> LiveAnalysis<T> analyze(int span, int minute, java.util.function.BiFunction<Snapshot, Integer, T> read) {
+        var data = checked(span, minute);
+        if (data == null) {
+            throw new ResourceNotFoundException("正在等候分钟行情");
+        }
+        return new LiveAnalysis<>(data.session.day().toString(), time(minute), data.sampled, read.apply(data, minute));
+    }
+
+    public LiveAnalysis<PulseStructure> structure(int span, int minute) {
+        return analyze(span, minute, (data, t) -> t == data.end
+                ? data.structure.computeIfAbsent(span, n -> new StructureEngine(data.engine).read(t, n))
+                : new StructureEngine(data.engine).read(t, span));
+    }
+
+    public LivePanel panel(int span, Integer minute) {
+        var data = checked(span, minute);
         String error = failure;
         if (data == null) {
             return new LivePanel(null, null, null, null, "等待行情", span, 0, List.of(), List.of(), List.of(),
                     List.of(error == null ? "正在核对交易日并读取分时" : error));
         }
         int at = minute == null ? data.end : minute;
-        if (minute != null && (!MinuteLine.tradingMinute(at) || at > data.end)) {
-            throw new IllegalArgumentException("请选择已有交易分钟");
-        }
         var frame = at < 0 ? new PulseEngine.Frame(0, List.of(), List.of())
                 : at == data.end ? data.frames.computeIfAbsent(span, n -> data.engine.frame(data.end, n))
                 : data.engine.frame(at, span);
@@ -144,7 +165,7 @@ public class MarketLiveService {
         int end = batch.lines().values().stream().mapToInt(line -> line.bars().lastKey()).max().orElse(-1);
         var engine = new PulseEngine(batch.lines(), batch.breadth(), batch.sources().get(1).expected());
         var snapshot = new Snapshot(current, batch, end, now.truncatedTo(ChronoUnit.SECONDS).toString(),
-                engine, new ConcurrentHashMap<>());
+                engine, new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
         if (end >= 0) {
             snapshot.frames.put(5, engine.frame(end, 5));
         }

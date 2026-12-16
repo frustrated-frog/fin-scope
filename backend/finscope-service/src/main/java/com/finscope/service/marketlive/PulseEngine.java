@@ -22,10 +22,10 @@ final class PulseEngine {
     private static final String WIDEN = "扩散";
     private static final String FADE = "退潮";
     private static final String ROTATE = "切换";
-    private static final String BENCHMARK = "sh000300";
-    private final Map<String, Series> all = new LinkedHashMap<>();
+    static final String BENCHMARK = "sh000300";
+    final Map<String, Series> all = new LinkedHashMap<>();
     private final Map<Integer, Map<String, Breadth>> observations;
-    private final int required;
+    final int required;
 
     PulseEngine(Map<String, MinuteLine> lines, Map<Integer, Map<String, Breadth>> observations, int industries) {
         this.observations = observations;
@@ -33,7 +33,7 @@ final class PulseEngine {
         lines.forEach((code, line) -> all.put(code, new Series(line)));
     }
 
-    private static final class Series {
+    static final class Series {
         final MinuteLine line;
         final double[] prices = new double[CLOSE + 1];
         final double[] amounts = new double[CLOSE + 1];
@@ -71,15 +71,15 @@ final class PulseEngine {
         }
     }
 
-    private static double round(double value) {
+    static double round(double value) {
         return Math.round(value * 10000) / 10000d;
     }
 
-    private static double pct(double end, double start) {
+    static double pct(double end, double start) {
         return round((end / start - 1) * 100);
     }
 
-    private Map<String, Integer> ranks(List<Series> group, int t) {
+    Map<String, Integer> ranks(List<Series> group, int t) {
         if (group.size() < required) {
             return Map.of();
         }
@@ -95,7 +95,7 @@ final class PulseEngine {
         return result;
     }
 
-    private Double breadth(Series s, int t) {
+    Double breadth(Series s, int t) {
         var sample = observations.getOrDefault(t, Map.of()).get(s.line.code());
         // The industry directory has a capture time only. Reject inconsistent price snapshots.
         if (sample == null || s.prices[t] == 0 || Math.abs(sample.daily() - s.daily(t)) > .10) {
@@ -138,7 +138,7 @@ final class PulseEngine {
 
     record Cut(Map<String, Integer> before, Map<String, Integer> rank, Map<String, Signal> events, Double benchmark) {}
 
-    private Cut cut(int t, int span) {
+    Cut cut(int t, int span) {
         var group = all.values().stream().filter(s -> s.line.industry() && s.run[t] > span).toList();
         var before = ranks(group, t - span);
         var rank = ranks(group, t);
