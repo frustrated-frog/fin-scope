@@ -90,6 +90,23 @@ class NewsResponseTest {
     }
 
     @Test
+    void comparesOnlyCompletePeerIntervalsAndNeverMakesPeersHeadlineMatches() {
+        var rows = new HashMap<String, MinuteLine>();
+        for (String name : List.of("半导体", "元件", "消费电子", "电池", "银行", "光学光电子")) {
+            String code = name.equals("半导体") ? "bk_A" : "bk_" + name;
+            rows.put(code, new MinuteLine(code, name, day, 100, line(code).bars()));
+        }
+        rows.get("bk_元件").bars().remove(612);
+        var response = new NewsResponse(new PulseEngine(rows, Map.of(), 6), List.of());
+        assertNull(response.read(614, 5, 1, false, List.of(news(600))).stories().getFirst().comparison());
+        var story = response.read(615, 5, 1, false, List.of(news(600))).stories().getFirst();
+        assertEquals(1, story.links().size());
+        assertEquals(5, story.comparison().down());
+        assertEquals(-1, story.comparison().median());
+        assertEquals(2, story.comparison().peers().size());
+    }
+
+    @Test
     void usesPairedHistoryForTheExactInstrumentAndTopicWithIndependentSampleCounts() {
         var past = new HashMap<LocalDate, Map<String, MinuteSample>>();
         var marks = new ArrayList<Mark>();

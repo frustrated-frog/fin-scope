@@ -17,7 +17,7 @@ import java.util.Map;
 import static com.finscope.common.enums.discoveries.IndustryIndicator.*;
 
 /** Economic links are hypotheses. Each leg has its own source, unit and missing dates. */
-final class IndustryRoutes {
+public final class IndustryRoutes {
     private record Path(String name, String question, String caveat, List<IndustryIndicator> inputs, List<String> sectors) {}
 
     private static final List<Path> PATHS = List.of(
@@ -41,6 +41,11 @@ final class IndustryRoutes {
                     List.of(BDI, BPI), List.of("港口航运", "钢铁")));
 
     private IndustryRoutes() {}
+
+    public static List<String> peers(String sector) {
+        return PATHS.stream().filter(path -> path.sectors.contains(sector)).flatMap(path -> path.sectors.stream())
+                .filter(name -> !name.equals(sector)).distinct().toList();
+    }
 
     static List<String> sectors() {
         return PATHS.stream().flatMap(p -> p.sectors.stream()).distinct().toList();

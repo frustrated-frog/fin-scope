@@ -8,12 +8,15 @@ import com.finscope.domain.marketlive.PulseHeadline.Mention;
 import com.finscope.domain.marketlive.PulseNews;
 import com.finscope.domain.marketlive.PulseNews.*;
 import com.finscope.domain.marketlive.PulseTrack;
+import com.finscope.service.discoveries.IndustryRoutes;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -27,6 +30,14 @@ import static com.finscope.service.marketlive.TrackingEngine.after;
 final class NewsResponse {
     private static final int MIN_DAYS = 5;
     private static final int RANGE = 30;
+    // Fixed observation groups, never used to infer a headline match or select by future performance.
+    private static final List<List<String>> GROUPS = List.of(
+            List.of("半导体", "元件", "消费电子", "光学光电子"),
+            List.of("计算机设备", "通信设备", "元件", "半导体"),
+            List.of("光伏设备", "风电设备", "电网设备", "电池"),
+            List.of("自动化设备", "电机", "通用设备"),
+            List.of("银行", "证券", "保险"),
+            List.of("房地产", "建筑材料", "家居用品"));
     private final PulseEngine engine;
     private final TrackingEngine tracking;
     private final Map<String, NavigableMap<Integer, Trigger>> events = new HashMap<>();
@@ -56,9 +67,48 @@ final class NewsResponse {
             var h = match.headline();
             var links = match.mentions().stream().map(m -> link(match, m, end, span)).toList();
             stories.add(new Story(h.id(), h.source(), h.title(), h.url(), match.kind(),
-                    stamp(h.published()), stamp(h.seen()), stamp(h.visible()), match.anchor(), links));
+                    stamp(h.published()), stamp(h.seen()), stamp(h.visible()), match.anchor(), links, comparison(match, end)));
         }
         return new PulseNews(scanned, truncated, stories);
+    }
+
+    private Comparison comparison(Match match, int end) {
+        int t = match.anchor();
+        int until = after(t, 15);
+        if (until > end) {
+            return null;
+        }
+        var related = new LinkedHashSet<String>();
+        for (var mention : match.mentions()) {
+            related.addAll(IndustryRoutes.peers(mention.name()));
+            GROUPS.stream().filter(g -> g.contains(mention.name())).forEach(related::addAll);
+        }
+        match.mentions().forEach(m -> related.remove(m.name()));
+        var peers = new ArrayList<Peer>();
+        var moves = new double[engine.all.size()];
+        int n = 0;
+        int up = 0;
+        int down = 0;
+        for (var s : engine.all.values()) {
+            if (!s.line.industry()) {
+                continue;
+            }
+            var result = tracking.outcome(s, t, until, end);
+            if (result == null) {
+                continue;
+            }
+            moves[n++] = result.move();
+            up += result.move() > 0 ? 1 : 0;
+            down += result.move() < 0 ? 1 : 0;
+            if (related.contains(s.line.name())) {
+                peers.add(new Peer(s.line.code(), s.line.name(), result.move()));
+            }
+        }
+        if (n < engine.required) {
+            return null;
+        }
+        Arrays.sort(moves, 0, n);
+        return new Comparison(n, up, down, round((moves[(n - 1) / 2] + moves[n / 2]) / 2), peers);
     }
 
     private String stamp(LocalDateTime time) {
