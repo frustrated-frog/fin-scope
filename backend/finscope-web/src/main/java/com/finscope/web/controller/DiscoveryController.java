@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.finscope.common.api.ApiResponse;
 import com.finscope.domain.discoveries.DiscoveryTape;
 import com.finscope.domain.discoveries.DiscoveryTopic;
+import com.finscope.domain.discoveries.IndustryHistory;
+import com.finscope.service.discoveries.IndustryHistoryService;
 import com.finscope.service.discoveries.DiscoveryService;
 import com.finscope.web.response.ApiResponses;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,6 +19,14 @@ import javax.annotation.Resource;
 public class DiscoveryController {
     @Resource
     private DiscoveryService service;
+
+    @Resource
+    private IndustryHistoryService history;
+
+    @GetMapping("/indicators")
+    public ApiResponse<IndustryHistory> indicators() {
+        return ApiResponses.success(history.history());
+    }
 
     @GetMapping("/tape")
     public ApiResponse<DiscoveryTape> tape() {

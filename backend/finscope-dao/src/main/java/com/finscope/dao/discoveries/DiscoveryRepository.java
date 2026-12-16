@@ -62,6 +62,16 @@ public class DiscoveryRepository {
                 rs.getString(5), rs.getInt(6), rs.getString(7), rs.getString(8), rs.getString(9)));
     }
 
+    public List<Story> industryNews(String start, String through) {
+        return jdbc.query("""
+                SELECT published_at,title,substr(content,1,200),source_name,url FROM news_report
+                WHERE published_at>=? AND published_at<=? AND (title LIKE '%铜库存%'
+                    OR title LIKE '%MMLC电池级碳酸锂%' OR title LIKE '%波罗的海干散货运价指数%')
+                ORDER BY published_at DESC,arrival_sequence DESC LIMIT 2000
+                """, (rs, n) -> new Story(rs.getString(1), rs.getString(2), rs.getString(3),
+                rs.getString(4), rs.getString(5)), start, through);
+    }
+
     public List<Story> headlines(String start, String through, int limit) {
         return jdbc.query("""
                 SELECT published_at,title,substr(content,1,200),source_name,url FROM news_report

@@ -48,6 +48,9 @@ management:
       enabled: false
 
 finscope:
+  discoveries:
+    futures-url: https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_finscope=/InnerFuturesNewService.getDailyKLine?symbol=
+    indicators-url: https://datacenter-web.eastmoney.com/api/data/v1/get
   global-market:
     tencent-minute-url: https://web.ifzq.gtimg.cn/appstock/app/usMinute/query?code=
     gold-minute-url: https://quotes.sina.cn/futures/api/json.php/GlobalFuturesService.getGlobalFuturesMinLine?symbol=XAU

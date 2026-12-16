@@ -43,6 +43,10 @@ final class TopicDigest {
     private TopicDigest() {}
 
     static Digest collect(List<Story> rows, boolean truncated) {
+        return collect(rows, truncated, Map.of());
+    }
+
+    static Digest collect(List<Story> rows, boolean truncated, Map<String, List<Reading>> archived) {
         var seen = new HashSet<String>();
         Map<String, Integer> totals = new TreeMap<>();
         var topics = RULES.stream().map(rule -> new Group(rule)).toList();
@@ -58,7 +62,15 @@ final class TopicDigest {
                 }
             }
         }
-        return new Digest(totals, topics.stream().filter(t -> !t.stories.isEmpty()).map(Group::result).toList(), truncated);
+        for (var topic : topics) {
+            for (var reading : archived.getOrDefault(topic.rule.name, List.of())) {
+                String day = reading.story().published().substring(0, 10);
+                topic.readings.merge(day, reading, (a, b) ->
+                        a.story().published().compareTo(b.story().published()) >= 0 ? a : b);
+            }
+        }
+        return new Digest(totals, topics.stream().filter(t -> !t.stories.isEmpty() || !t.readings.isEmpty())
+                .map(Group::result).toList(), truncated);
     }
 
     private record Rule(String name, String sector, Pattern match, String unit, Pattern number) {
@@ -75,7 +87,7 @@ final class TopicDigest {
     private static final class Group {
         private final Rule rule;
         private final Map<String, Integer> counts = new TreeMap<>();
-        private final Map<String, Reading> readings = new LinkedHashMap<>();
+        private final Map<String, Reading> readings = new TreeMap<>(java.util.Comparator.reverseOrder());
         private final Map<String, Story> stories = new LinkedHashMap<>();
 
         private Group(Rule rule) {
@@ -93,6 +105,9 @@ final class TopicDigest {
             Matcher matcher = rule.number.matcher(story.excerpt());
             if (matcher.find()) {
                 double value = Double.parseDouble(matcher.group(2));
+                if (!Double.isFinite(value) || (value <= 0 && !"吨".equals(rule.unit))) {
+                    return;
+                }
                 readings.put(day, new Reading("减少".equals(matcher.group(1)) ? -value : value, story));
             }
         }

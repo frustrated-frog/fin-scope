@@ -1,6 +1,8 @@
 package com.finscope.web.controller;
 
+import com.finscope.dao.discoveries.IndustryArchive;
 import com.finscope.dao.discoveries.DiscoveryRepository;
+import com.finscope.service.discoveries.IndustryHistoryService;
 import com.finscope.rpc.discoveries.IndustrySnapshotClient;
 import com.finscope.rpc.marketintel.FinanceHttpClient;
 import com.finscope.rpc.marketintel.FinanceHttpResponse;
@@ -33,6 +35,10 @@ class DiscoveryControllerTest {
     private DiscoveryRepository repository;
     @MockBean
     private FinanceHttpClient http;
+    @MockBean
+    private IndustryArchive archive;
+    @MockBean
+    private IndustryHistoryService history;
 
     @Test
     void isolatesWrongDateAndInvalidPrices() throws Exception {

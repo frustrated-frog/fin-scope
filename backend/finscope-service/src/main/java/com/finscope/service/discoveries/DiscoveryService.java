@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finscope.dao.discoveries.DiscoveryRepository;
+import com.finscope.dao.discoveries.IndustryArchive;
 import com.finscope.domain.discoveries.DiscoveryTape;
 import com.finscope.domain.discoveries.DiscoveryTape.IndexDay;
 import com.finscope.domain.discoveries.DiscoveryTape.Series;
@@ -26,6 +27,8 @@ public class DiscoveryService {
     @Resource
     private IndustrySnapshotClient industry;
     @Resource
+    private IndustryArchive archive;
+    @Resource
     private ObjectMapper json;
 
     public DiscoveryTape tape() {
@@ -37,7 +40,7 @@ public class DiscoveryService {
     public DiscoveryTopic.Digest digest() {
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
         var rows = repository.headlines(now.toLocalDate().minusDays(13).toString(), now.toString(), REPORT_LIMIT);
-        return TopicDigest.collect(rows, rows.size() == REPORT_LIMIT);
+        return TopicDigest.collect(rows, rows.size() == REPORT_LIMIT, archive.readings());
     }
 
     public JsonNode industries() {

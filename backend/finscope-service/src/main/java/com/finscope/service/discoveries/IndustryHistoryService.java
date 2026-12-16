@@ -1,0 +1,103 @@
+package com.finscope.service.discoveries;
+
+import com.finscope.common.enums.discoveries.IndustryFeed;
+import com.finscope.common.enums.discoveries.IndustryIndicator;
+import com.finscope.dao.discoveries.DiscoveryRepository;
+import com.finscope.dao.discoveries.IndustryArchive;
+import com.finscope.domain.discoveries.IndustryHistory;
+import com.finscope.rpc.discoveries.IndustryHistoryClient;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import javax.annotation.Resource;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+@Slf4j
+@Service
+public class IndustryHistoryService {
+    @Resource
+    private IndustryArchive archive;
+    @Resource
+    private IndustryHistoryClient client;
+    @Resource
+    private DiscoveryRepository evidence;
+    @Resource
+    private Executor quoteTaskExecutor;
+    private final AtomicBoolean running = new AtomicBoolean();
+    private final EnumMap<IndustryIndicator, LocalDate> checked = new EnumMap<>(IndustryIndicator.class);
+    private volatile IndustryHistory snapshot;
+    private LocalDate newsDay;
+
+    public IndustryHistory history() {
+        var current = snapshot;
+        return current != null ? current : new IndustryHistory(archive.history(), List.of());
+    }
+
+    @Scheduled(initialDelay = 10000, fixedDelay = 900000)
+    public void schedule() {
+        if (!running.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            quoteTaskExecutor.execute(() -> {
+                try {
+                    refresh(LocalDateTime.now(ZoneId.of("Asia/Shanghai")));
+                } catch (RuntimeException error) {
+                    log.warn("产业数据更新失败，保留原档案", error);
+                } finally {
+                    running.set(false);
+                }
+            });
+        } catch (RuntimeException error) {
+            running.set(false);
+            throw error;
+        }
+    }
+
+    void refresh(LocalDateTime now) {
+        LocalDate today = now.toLocalDate();
+        var news = evidence.industryNews(today.minusDays(today.equals(newsDay) ? 1 : 7).toString(), now.toString());
+        archive.saveReadings(TopicDigest.collect(news, false).topics());
+        newsDay = today;
+        List<String> failed = new ArrayList<>();
+        int updated = 0;
+        for (var item : IndustryIndicator.values()) {
+            int hour = item.feed == IndustryFeed.FREIGHT ? 22 : 16;
+            LocalDate through = now.getHour() >= hour ? today : today.minusDays(1);
+            while (through.getDayOfWeek().getValue() > 5) {
+                through = through.minusDays(1);
+            }
+            if (through.equals(checked.get(item))) {
+                continue;
+            }
+            try {
+                var rows = client.load(item, through);
+                archive.save(item, rows);
+                updated++;
+                if (through.equals(rows.lastKey()) || through.isBefore(today)) {
+                    checked.put(item, through);
+                } else {
+                    failed.add(item.symbol);
+                }
+            } catch (RuntimeException error) {
+                failed.add(item.symbol);
+                log.warn("产业序列 {} 未更新，保留已有读数，原因 {}", item.symbol, error.getMessage());
+            }
+            if (Thread.currentThread().isInterrupted()) {
+                return;
+            }
+        }
+        if (updated > 0 || !failed.isEmpty() || snapshot == null) {
+            snapshot = new IndustryHistory(archive.history(), List.copyOf(failed));
+        }
+        log.info("产业档案截至 {}，候选快讯 {}，更新序列 {}，未更新 {}", now, news.size(), updated, failed);
+    }
+}
