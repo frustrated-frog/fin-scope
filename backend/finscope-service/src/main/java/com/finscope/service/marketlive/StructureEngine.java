@@ -176,7 +176,7 @@ final class StructureEngine {
         for (var s : paired) {
             var values = new ArrayList<Double>();
             for (int j = 0; j < intervals.size(); j++) {
-                values.add(round(intervals.get(j).amount(s) * 100 / totals.get(j)));
+                values.add(intervals.get(j).amount(s) * 100 / totals.get(j));
             }
             shares.add(new Share(s.line.code(), values));
         }

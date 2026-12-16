@@ -74,6 +74,21 @@ class PulseTrackingTest {
     }
 
     @Test
+    void subtractsUnroundedPriceRatiosForExcess() {
+        var stock = series("bk_A", false);
+        var index = series("sh000300", true);
+        stock.bars().put(871, new MinuteLine.Bar(2296.17, 1d));
+        stock.bars().put(886, new MinuteLine.Bar(2290.337, 1d));
+        index.bars().put(871, new MinuteLine.Bar(4005.27, 1d));
+        index.bars().put(886, new MinuteLine.Bar(3998.53, 1d));
+        var lines = Map.of(stock.code(), stock, index.code(), index);
+        var engine = new TrackingEngine(new PulseEngine(lines, Map.of(), 1));
+        var result = engine.read(886, 5).stream().filter(e -> e.minute() == 871 && e.code().equals("bk_A"))
+                .findFirst().orElseThrow();
+        assertEquals(-.0858, result.fifteen().excess());
+    }
+
+    @Test
     void appliesSymmetricRulesAndDoesNotConfuseFadingWithReversal() {
         var strong = new Outcome(.2, null);
         var weak = new Outcome(.02, null);

@@ -61,7 +61,7 @@ class PulseStructureTest {
         var windows = engine.read(600, 5).windows();
         assertEquals(List.of(585, 590, 595, 600), windows.ends());
         assertEquals(List.of(4000d, 4000d, 3500d, 3000d), windows.totals());
-        assertEquals(List.of(37.5, 37.5, 28.5714, 16.6667),
+        assertEquals(List.of(37.5, 37.5, 100000d / 3500, 50000d / 3000),
                 windows.shares().stream().filter(s -> s.code().equals("bk_A")).findFirst().orElseThrow().percent());
         assertNull(engine.read(781, 5).sessions());
         assertNull(engine.read(785, 5).windows());
