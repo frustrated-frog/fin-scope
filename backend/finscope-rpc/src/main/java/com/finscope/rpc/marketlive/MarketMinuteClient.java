@@ -32,6 +32,8 @@ public class MarketMinuteClient {
     private ObjectMapper json;
     @Value("${finscope.market-live.ths-url}")
     private String ths;
+    @Value("${finscope.market-live.ths-backup-url}")
+    private String backup;
     @Value("${finscope.global-market.tencent-hk-minute-url}")
     private String tencent;
 
@@ -55,8 +57,17 @@ public class MarketMinuteClient {
         if (!codes.stream().allMatch(code -> code.matches("(bk_88[0-9]{4}|hs_[036][0-9]{5})"))) {
             throw new IllegalArgumentException("分时代码无效");
         }
-        String prefix = "quotebridge_v6_time_" + String.join("_", codes) + "_last(";
-        var data = read(ths + String.join(",", codes) + "/last.js", prefix);
+        String path = String.join(",", codes) + "/last.js";
+        String callback = "_time_" + String.join("_", codes) + "_last(";
+        JsonNode data;
+        try {
+            data = read(ths + path, "quotebridge_v6" + callback);
+        } catch (ProviderContractException error) {
+            if (!error.isRetryable() || "HTTP_429".equals(error.getErrorType()) || Thread.currentThread().isInterrupted()) {
+                throw error;
+            }
+            data = read(backup + path, "quotebridge_v4" + callback);
+        }
         var result = new ArrayList<MinuteLine>();
         for (String code : codes) {
             JsonNode node = data.path(code);
@@ -79,7 +90,7 @@ public class MarketMinuteClient {
             var response = http.get(index ? "TENCENT_MINUTE" : "THS_MINUTE", URI.create(url),
                     Map.of("Referer", index ? "https://gu.qq.com/" : "https://q.10jqka.com.cn/"), 256 * 1024, 4000);
             if (response.getStatus() != 200) {
-                throw invalid();
+                throw new ProviderContractException("HTTP_" + response.getStatus(), "分时源请求失败", response.getStatus() >= 500);
             }
             String body = response.getBody().strip();
             if (!index) {
@@ -93,6 +104,8 @@ public class MarketMinuteClient {
                 throw invalid();
             }
             return data;
+        } catch (ProviderContractException error) {
+            throw error;
         } catch (Exception error) {
             if (error instanceof InterruptedException) {
                 Thread.currentThread().interrupt();

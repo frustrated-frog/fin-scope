@@ -8,6 +8,7 @@ import com.finscope.domain.marketdata.MarketDataQualityStatus;
 import com.finscope.domain.marketlive.LivePanel.Breadth;
 import com.finscope.domain.marketlive.LivePanel.Source;
 import com.finscope.domain.marketlive.MinuteLine;
+import com.finscope.rpc.marketintel.ProviderContractException;
 import com.finscope.rpc.marketlive.MarketMinuteClient;
 import com.finscope.service.marketdata.MarketDataGateway;
 import lombok.extern.slf4j.Slf4j;
@@ -56,6 +57,14 @@ public class LiveFeed {
     // Called only by the single refresh worker. Membership is independent of the day's quotes.
     Batch load(LiveSession session, LocalDateTime now, Map<String, MinuteLine> prior) {
         var warnings = new ArrayList<String>();
+        if (prior.isEmpty()) {
+            try {
+                prior = archive.restore(session.day());
+            } catch (RuntimeException error) {
+                log.warn("分时归档读取失败 day={}", session.day(), error);
+                warnings.add("本地分时缓存暂不可用。");
+            }
+        }
         if (!session.day().equals(catalogDay) || industry.isEmpty()) {
             var rows = discoveryRepository.sectors();
             industry = rows.stream().filter(row -> row.day().equals(rows.getFirst().day()))
@@ -101,16 +110,35 @@ public class LiveFeed {
         if (industry.isEmpty()) {
             warnings.add("本机暂无行业目录，请在市场观察补刷新最近的收盘快照。");
         }
-        // Old data can be replayed, but it cannot advance a source clock or count as a fresh response.
+        // The source counts above never include restored bars.
+        int reused = 0;
         for (var codes : List.of(INDEX, industry, stocks)) {
             for (var code : codes) {
                 var old = prior.get(code);
                 var current = lines.get(code);
-                if (old != null && old.day().equals(session.day()) && old.bars().lastKey() <= session.minute()
-                        && (current == null || old.bars().lastKey() > current.bars().lastKey())) {
+                if (old == null || !old.day().equals(session.day()) || old.bars().lastKey() > session.minute()) {
+                    continue;
+                }
+                if (current == null) {
                     lines.put(code, old);
+                    reused++;
+                } else if (old.previous() == current.previous() && !current.bars().keySet().containsAll(old.bars().keySet())) {
+                    var merged = new TreeMap<>(old.bars());
+                    merged.putAll(current.bars());
+                    lines.put(code, new MinuteLine(code, current.name(), current.day(), current.previous(),
+                            Collections.unmodifiableNavigableMap(merged)));
+                    reused++;
                 }
             }
+        }
+        if (reused > 0) {
+            warnings.add(reused + " 个标的沿用同日已核验的分时点，缺少目标分钟的标的不参与本期比较。");
+        }
+        try {
+            archive.save(session.day(), lines, prior);
+        } catch (RuntimeException error) {
+            log.warn("分时归档更新失败 day={}", session.day(), error);
+            warnings.add("本地分时缓存更新失败。");
         }
         var sample = width.join();
         if (session.polling() && sample.isEmpty()) {
@@ -141,10 +169,10 @@ public class LiveFeed {
 
     private CompletableFuture<List<MinuteLine>> fetch(List<String> codes) {
         return CompletableFuture.supplyAsync(() -> minutes.fetch(codes), marketLiveExecutor)
-                .orTimeout(15, TimeUnit.SECONDS).exceptionally(error -> {
+                .orTimeout(22, TimeUnit.SECONDS).exceptionally(error -> {
                     log.warn("分钟行情批次未完成 first={} size={} error={}", codes.getFirst(),
-                            codes.size(), error.getCause() == null ? error.getClass().getSimpleName()
-                                    : error.getCause().getClass().getSimpleName());
+                            codes.size(), error.getCause() instanceof ProviderContractException failure
+                                    ? failure.getErrorType() : error.getClass().getSimpleName());
                     return List.of();
                 });
     }

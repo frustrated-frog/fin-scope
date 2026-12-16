@@ -20,6 +20,7 @@ import static org.mockito.Mockito.when;
 
 @SpringJUnitConfig({MarketMinuteClient.class, ObjectMapper.class})
 @TestPropertySource(properties = {"finscope.market-live.ths-url=https://example.org/time/",
+        "finscope.market-live.ths-backup-url=https://example.org/backup/",
         "finscope.global-market.tencent-hk-minute-url=https://example.org/minute?code="})
 class MarketMinuteClientTest {
     @Resource
@@ -47,6 +48,18 @@ class MarketMinuteClientTest {
         assertEquals(140d, rows.getFirst().bars().get(781).amount());
         assertThrows(ProviderContractException.class, () -> client.fetch(codes));
         assertThrows(IllegalArgumentException.class, () -> client.fetch(List.of("../url")));
+    }
+
+    @Test
+    void validatesTheFallbackCallbackAfterGatewayErrors() throws Exception {
+        when(http.get(eq("THS_MINUTE"), eq(URI.create("https://example.org/time/bk_881129/last.js")),
+                anyMap(), anyInt(), anyInt())).thenReturn(new FinanceHttpResponse(502, "", null, null));
+        when(http.get(eq("THS_MINUTE"), eq(URI.create("https://example.org/backup/bk_881129/last.js")),
+                anyMap(), anyInt(), anyInt())).thenReturn(ok("""
+                quotebridge_v4_time_bk_881129_last({"bk_881129":{"name":"通信设备","date":"20261216",
+                "pre":"10","data":"1130,10,120;1301,12,140"}})
+                """));
+        assertEquals(12, client.fetch(List.of("bk_881129")).getFirst().bars().get(781).price());
     }
 
     @Test
