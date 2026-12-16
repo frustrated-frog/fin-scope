@@ -61,6 +61,7 @@ class MarketLiveServiceTest {
     void ignoresOldDaysFutureBarsAndStaleBreadthAndSkipsClosedRepeats() {
         var day = LocalDate.of(2026, 12, 16);
         var now = day.atTime(10, 0, 8);
+        when(archive.baselines(day)).thenReturn(new TreeMap<>());
         when(calendar.previousSession(day.plusDays(1))).thenReturn(day);
         when(catalog.sectors()).thenReturn(List.of(new IndustryDay("2026-12-15", "881129", "通信设备",
                 null, null, null, null, null)));
@@ -93,6 +94,9 @@ class MarketLiveServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.structure(4, 600));
         assertSame(service.structure(1, 600).value(), service.structure(1, 600).value());
         assertEquals(view.sampledAt(), service.tracking(1, 599).sampledAt());
+        assertEquals(0, service.history(1, 600, false).value().days());
+        service.history(1, 600, true);
+        verify(archive).baselines(day);
         assertEquals(0, view.sources().getFirst().ready());
         assertEquals(1, view.sources().get(1).ready());
         assertEquals(List.of("09:59", "10:00"), service.trace("bk_881129").times());

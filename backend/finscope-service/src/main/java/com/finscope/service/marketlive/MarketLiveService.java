@@ -1,7 +1,10 @@
 package com.finscope.service.marketlive;
 
 import com.finscope.common.exception.ResourceNotFoundException;
+import com.finscope.dao.marketlive.LiveObservationRepository;
 import com.finscope.domain.marketlive.LiveAnalysis;
+import com.finscope.domain.marketlive.MinuteSample;
+import com.finscope.domain.marketlive.PulseHistory;
 import com.finscope.domain.marketlive.PulseStructure;
 import com.finscope.domain.marketlive.PulseTrack;
 import com.finscope.domain.marketlive.LivePanel;
@@ -35,6 +38,8 @@ public class MarketLiveService {
     @Resource
     private LiveFeed feed;
     @Resource
+    private LiveObservationRepository archive;
+    @Resource
     private Executor quoteTaskExecutor;
     @Resource
     private PythonTradingCalendarClient calendar;
@@ -47,10 +52,13 @@ public class MarketLiveService {
     private int quietRetries;
     private LocalDate reference;
     private LocalDate tradingDay;
+    private LocalDate historyDay;
+    private Map<LocalDate, Map<String, MinuteSample>> baselines;
 
     private record Snapshot(LiveSession session, LiveFeed.Batch batch, int end, String sampled,
                             PulseEngine engine, Map<Integer, PulseEngine.Frame> frames,
-                            Map<Integer, PulseStructure> structure, Map<Integer, List<PulseTrack>> tracks) {}
+                            Map<Integer, PulseStructure> structure, Map<Integer, List<PulseTrack>> tracks,
+                            Map<Integer, PulseHistory> history, Map<Integer, PulseHistory> sameSide) {}
 
     private Snapshot checked(int span, Integer minute) {
         var data = latest;
@@ -79,6 +87,19 @@ public class MarketLiveService {
 
     public LiveAnalysis<List<PulseTrack>> tracking(int span, int minute) {
         return analyze(span, minute, Snapshot::tracks, data -> new TrackingEngine(data.engine).read(minute, span));
+    }
+
+    private synchronized Map<LocalDate, Map<String, MinuteSample>> historyBefore(LocalDate day) {
+        if (!day.equals(historyDay)) {
+            baselines = archive.baselines(day);
+            historyDay = day;
+        }
+        return baselines;
+    }
+
+    public LiveAnalysis<PulseHistory> history(int span, int minute, boolean sameSide) {
+        return analyze(span, minute, sameSide ? Snapshot::sameSide : Snapshot::history,
+                data -> new HistoryEngine(minute, span).read(data.engine, historyBefore(data.session.day()), sameSide));
     }
 
     public LivePanel panel(int span, Integer minute) {
@@ -172,7 +193,8 @@ public class MarketLiveService {
         int end = batch.lines().values().stream().mapToInt(line -> line.bars().lastKey()).max().orElse(-1);
         var engine = new PulseEngine(batch.lines(), batch.breadth(), batch.sources().get(1).expected());
         var snapshot = new Snapshot(current, batch, end, now.truncatedTo(ChronoUnit.SECONDS).toString(),
-                engine, new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
+                engine, new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
+                new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
         if (end >= 0) {
             snapshot.frames.put(5, engine.frame(end, 5));
         }

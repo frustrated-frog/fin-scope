@@ -83,14 +83,20 @@ final class PulseEngine {
         if (group.size() < required) {
             return Map.of();
         }
-        var ordered = group.stream().sorted(Comparator.comparingDouble((Series s) -> s.daily(t)).reversed()).toList();
+        var daily = new HashMap<String, Double>();
+        group.forEach(s -> daily.put(s.line.code(), s.daily(t)));
+        return rankDaily(daily);
+    }
+
+    static Map<String, Integer> rankDaily(Map<String, Double> daily) {
+        var ordered = daily.entrySet().stream().sorted(Map.Entry.<String, Double>comparingByValue().reversed()).toList();
         var result = new HashMap<String, Integer>();
         int rank = 1;
         for (int i = 0; i < ordered.size(); i++) {
-            if (i > 0 && ordered.get(i).daily(t) != ordered.get(i - 1).daily(t)) {
+            if (i > 0 && !ordered.get(i).getValue().equals(ordered.get(i - 1).getValue())) {
                 rank = i + 1;
             }
-            result.put(ordered.get(i).line.code(), rank);
+            result.put(ordered.get(i).getKey(), rank);
         }
         return result;
     }

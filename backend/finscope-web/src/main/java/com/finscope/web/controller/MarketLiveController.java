@@ -2,6 +2,7 @@ package com.finscope.web.controller;
 
 import com.finscope.common.api.ApiResponse;
 import com.finscope.domain.marketlive.LivePanel;
+import com.finscope.domain.marketlive.PulseHistory;
 import com.finscope.domain.marketlive.LiveAnalysis;
 import com.finscope.domain.marketlive.PulseStructure;
 import com.finscope.domain.marketlive.PulseTrack;
@@ -36,6 +37,12 @@ public class MarketLiveController {
     @GetMapping("/tracking")
     public ApiResponse<LiveAnalysis<List<PulseTrack>>> tracking(@RequestParam int span, @RequestParam int minute) {
         return ApiResponses.success(service.tracking(span, minute));
+    }
+
+    @GetMapping("/history")
+    public ApiResponse<LiveAnalysis<PulseHistory>> history(@RequestParam int span, @RequestParam int minute,
+                                                          @RequestParam(defaultValue = "false") boolean sameSide) {
+        return ApiResponses.success(service.history(span, minute, sameSide));
     }
 
     @GetMapping("/{code}")
