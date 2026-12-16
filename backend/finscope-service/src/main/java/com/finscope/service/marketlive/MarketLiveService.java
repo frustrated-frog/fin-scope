@@ -5,7 +5,6 @@ import com.finscope.common.exception.ResourceNotFoundException;
 import com.finscope.dao.marketlive.LiveObservationRepository;
 import com.finscope.dao.marketlive.PulseNewsRepository;
 import com.finscope.domain.marketlive.PulseNews;
-import com.finscope.domain.marketlive.PulseHeadline;
 import com.finscope.domain.marketlive.LiveAnalysis;
 import com.finscope.domain.marketlive.MinuteSample;
 import com.finscope.domain.marketlive.PulseHistory;
@@ -65,7 +64,7 @@ public class MarketLiveService {
                             PulseEngine engine, Map<Integer, PulseEngine.Frame> frames,
                             Map<Integer, PulseStructure> structure, Map<Integer, List<PulseTrack>> tracks,
                             Map<Integer, PulseHistory> history, Map<Integer, PulseHistory> sameSide,
-                            Map<Integer, PulseNews> news) {}
+                            Map<Integer, PulseNews> news, Map<Integer, HeadlineMatcher.Book> books) {}
 
     private Snapshot checked(int span, Integer minute) {
         var data = latest;
@@ -127,9 +126,10 @@ public class MarketLiveService {
 
     private PulseNews linkNews(Snapshot data, int minute, int span) {
         var day = data.session.day();
-        var reports = headlines.firstEditions(day, minute);
-        boolean truncated = reports.size() > PulseNewsRepository.LIMIT;
-        var matches = match(data, minute, reports);
+        var book = data.session.polling() ? loadBook(data, minute) : closedBook(data);
+        if (book.truncated() && minute != data.end) {
+            book = loadBook(data, minute);
+        }
         var tracking = new TrackingEngine(data.engine);
         var tracks = minute == data.end ? data.tracks.computeIfAbsent(span, n -> tracking.read(minute, n))
                 : tracking.read(minute, span);
@@ -138,25 +138,30 @@ public class MarketLiveService {
         if (!marks.isEmpty()) {
             response.compare(marks, historyBefore(day));
         }
-        return response.read(minute, span, Math.min(reports.size(), PulseNewsRepository.LIMIT), truncated, matches);
+        return response.read(minute, span, book.counts()[minute], book.truncated(), book.through(minute));
     }
 
-    private List<PulseHeadline.Match> match(Snapshot data, int minute, List<PulseHeadline> reports) {
+    private HeadlineMatcher.Book closedBook(Snapshot data) {
+        return data.books.computeIfAbsent(data.end, minute -> loadBook(data, minute));
+    }
+
+    private HeadlineMatcher.Book loadBook(Snapshot data, int minute) {
+        var reports = headlines.firstEditions(data.session.day(), minute);
         var now = LocalDateTime.now(CHINA);
         var visible = reports.stream().limit(PulseNewsRepository.LIMIT).filter(r -> !r.visible().isAfter(now)).toList();
-        return new HeadlineMatcher(data.batch.lines()).match(visible, data.session.day(), minute);
+        return new HeadlineMatcher(data.batch.lines()).index(visible, data.session.day(), minute,
+                reports.size() > PulseNewsRepository.LIMIT);
     }
 
     private void captureNews(Snapshot data) {
         var day = data.session.day();
         try {
-            var reports = headlines.firstEditions(day, data.end);
-            if (reports.size() > PulseNewsRepository.LIMIT) {
+            var book = closedBook(data);
+            if (book.truncated()) {
                 log.warn("新闻超出单日读取上限，跳过同类样本归档 day={}", day);
                 return;
             }
-            var matches = match(data, data.end, reports);
-            archive.saveMarks(NewsResponse.marks(day, matches));
+            archive.saveMarks(NewsResponse.marks(day, book.matches()));
         } catch (RuntimeException error) {
             log.warn("盘中新闻样本归档失败 day={}", day, error);
         }
@@ -254,7 +259,7 @@ public class MarketLiveService {
         var engine = new PulseEngine(batch.lines(), batch.breadth(), batch.sources().get(1).expected());
         var snapshot = new Snapshot(current, batch, end, now.truncatedTo(ChronoUnit.SECONDS).toString(),
                 engine, new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
-                new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
+                new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
         if (end >= 0) {
             snapshot.frames.put(5, engine.frame(end, 5));
         }

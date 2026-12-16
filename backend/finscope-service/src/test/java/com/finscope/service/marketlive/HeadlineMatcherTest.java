@@ -39,6 +39,20 @@ class HeadlineMatcherTest {
     }
 
     @Test
+    void clipsTheCachedBookAtReplaysAndDoesNotReuseTheClosingMinuteForLateArrivals() {
+        var close = day.atTime(15, 0, 55);
+        var noon = day.atTime(11, 30, 5);
+        var book = matcher.index(List.of(headline("光模块", 600, false),
+                new PulseHeadline("1", "甲", "芯片项目", null, false, null, noon, noon),
+                new PulseHeadline("2", "乙", "芯片涨价", null, false, null, close, close)), day, 900, false);
+        assertEquals(1, book.through(690).size());
+        assertEquals(1, book.counts()[690]);
+        assertEquals(781, book.through(781).getFirst().anchor());
+        assertEquals(2, book.counts()[900]);
+        assertEquals(2, book.matches().size());
+    }
+
+    @Test
     void anchorsBreaksAtResumptionAndDoesNotAttachGenericIndustryAnnouncements() {
         var news = List.of(headline("银行板块回落", 720, false), headline("芯片公司股东会决议", 560, true),
                 headline("示例科技：半导体项目公告", 550, true));

@@ -17,7 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-import static com.finscope.domain.marketlive.MinuteLine.*;
+import static com.finscope.domain.marketlive.MinuteLine.CLOSE;
 
 /** Explicit mentions and named sector rules only. No semantic expansion from a price move. */
 final class HeadlineMatcher {
@@ -61,11 +61,31 @@ final class HeadlineMatcher {
         }
     }
 
+    /** Keep only matched titles and the cumulative size of each visible prefix. */
+    record Book(List<Match> matches, int[] counts, boolean truncated) {
+        List<Match> through(int minute) {
+            return matches.stream().filter(m -> m.anchor() <= minute).toList();
+        }
+    }
+
+    Book index(List<PulseHeadline> reports, LocalDate day, int end, boolean truncated) {
+        var counts = new int[CLOSE + 1];
+        for (var report : reports) {
+            int anchor = report.anchor(day);
+            if (anchor <= end) {
+                counts[anchor]++;
+            }
+        }
+        for (int t = 1; t <= end; t++) {
+            counts[t] += counts[t - 1];
+        }
+        return new Book(match(reports, day, end), counts, truncated);
+    }
+
     List<Match> match(List<PulseHeadline> reports, LocalDate day, int end) {
         var result = new ArrayList<Match>();
         var seen = new HashSet<String>();
-        var cutoff = day.atStartOfDay().plusMinutes(end + 1L);
-        var ordered = reports.stream().filter(h -> h.visible().isBefore(cutoff))
+        var ordered = reports.stream().filter(h -> h.anchor(day) <= end)
                 .sorted(Comparator.comparing(PulseHeadline::visible).thenComparing(PulseHeadline::id)).toList();
         for (var report : ordered) {
             String text = SPACE.matcher(report.title()).replaceAll("");
@@ -74,14 +94,9 @@ final class HeadlineMatcher {
             }
             var links = mentions(text, report.announcement());
             if (!links.isEmpty()) {
-                var at = report.visible();
-                int t = at.toLocalDate().isBefore(day) ? OPEN : at.getHour() * 60 + at.getMinute();
-                int anchor = t > BREAK && t <= RESUME ? RESUME + 1 : Math.max(OPEN, t);
-                if (anchor <= end) {
-                    String kind = report.announcement() ? "公告" : QUOTE.matcher(text).find() ? "行情报道"
-                            : POLICY.matcher(text).find() ? "政策线索" : "产业及公司";
-                    result.add(new Match(report, anchor, kind, links));
-                }
+                String kind = report.announcement() ? "公告" : QUOTE.matcher(text).find() ? "行情报道"
+                        : POLICY.matcher(text).find() ? "政策线索" : "产业及公司";
+                result.add(new Match(report, report.anchor(day), kind, links));
             }
         }
         return result.reversed();
