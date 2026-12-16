@@ -102,6 +102,7 @@
 .ml-events header { border-bottom: 1px solid var(--ml-edge); }
 .ml-events nav { font-size: 12px; }
 .ml-events nav button { padding: 3px 6px; }
+.ml .ml-cohort { color: var(--ml-blue); font-size: 12px; padding: 6px 12px; text-align: left; border-top: 1px solid var(--ml-edge); }
 .ml .ml-event { display: grid; grid-template-columns: 42px minmax(80px,1fr) 60px 1fr 92px; width: 100%; padding: 9px 12px; text-align: left; font-size: 12px; border-bottom: 1px solid var(--ml-edge); align-items: center; }
 .ml-event time, .ml-event b { font: 12px var(--ml-mono); }
 .ml-event b { text-align: right; }

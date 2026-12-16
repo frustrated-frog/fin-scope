@@ -62,6 +62,21 @@ it('distinguishes partial coverage and delays and loads only the selected stock'
   expect(screen.getByText('没有符合条件的标的。')).toBeVisible();
 });
 
+it('reveals the whole wave at its observation time and restores the full industry matrix', async () => {
+  const second = { ...industry, name: '半导体', code: 'bk_881121' };
+  const third = { ...industry, name: '电池', code: 'bk_881281' };
+  serve({ ...panel, rows: [industry, second, third], signals: [
+    { ...panel.signals[0], phase: '急升', related: [second.code] }
+  ] });
+  const user = userEvent.setup();
+  render(<MarketLiveView refreshRevision={0} />);
+  await user.click(await screen.findByRole('button', { name: /2 个行业同向/ }));
+  expect(await screen.findByRole('button', { name: '半导体' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: '电池' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: /查看全部行业/ }));
+  expect(screen.getByRole('button', { name: '电池' })).toBeVisible();
+});
+
 it('skips the break and debounces replay scrubbing', async () => {
   expect(slot(690)).toEqual(120);
   expect(wall(121)).toEqual(781);

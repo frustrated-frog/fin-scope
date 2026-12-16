@@ -7,7 +7,7 @@ type Item = {
   code: string; name: string; before: Value; rank: Value; multiple: Value;
   upBefore: Value; upNow: Value; counterpart: string | null;
 };
-export type Signal = Item & { time: string; phase: string; move: number };
+export type Signal = Item & { time: string; phase: string; move: number; related?: string[] };
 export type Row = Item & {
   price: number; daily: number; moves: Value[]; amount: Value; phase: string | null; excess: Value;
 };

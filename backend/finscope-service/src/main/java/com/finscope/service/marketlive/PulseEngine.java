@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static com.finscope.domain.marketlive.MinuteLine.*;
 
@@ -132,7 +133,7 @@ final class PulseEngine {
         }
         double strength = magnitude + (from == null ? 0 : Math.abs(from - to) * 1.0 / size)
                 + (multiple == null ? 0 : Math.min(3, multiple) * .1);
-        return new Signal(time(t), s.line.code(), s.line.name(), phase, null, move, multiple, from, to, a, b, round(strength));
+        return new Signal(time(t), s.line.code(), s.line.name(), phase, null, move, multiple, from, to, a, b, round(strength), List.of());
     }
 
     record Cut(Map<String, Integer> before, Map<String, Integer> rank, Map<String, Signal> events, Double benchmark) {}
@@ -162,7 +163,7 @@ final class PulseEngine {
         if (leader != null && fading != null) {
             events.put(leader.code(), new Signal(leader.time(), leader.code(), leader.name(), ROTATE,
                     fading.name(), leader.move(), leader.multiple(), leader.before(), leader.rank(),
-                    leader.upBefore(), leader.upNow(), leader.strength()));
+                    leader.upBefore(), leader.upNow(), leader.strength(), List.of()));
         }
         return new Cut(before, rank, events, benchmark);
     }
@@ -196,7 +197,28 @@ final class PulseEngine {
         }
         var sorted = events.stream().sorted(Comparator.comparing(Signal::time).reversed()
                 .thenComparing(Comparator.comparingDouble(Signal::strength).reversed()).thenComparing(Signal::code)).toList();
-        return new Frame(latest.rank.size(), rows, sorted);
+        return new Frame(latest.rank.size(), rows, group(sorted));
+    }
+
+    // Collapse simultaneous price waves only. Keep each structural transition independently inspectable.
+    private List<Signal> group(List<Signal> sorted) {
+        var groups = sorted.stream().collect(Collectors.groupingBy(e -> {
+            String phase = cluster(e.phase());
+            if (!phase.equals("急升") && !phase.equals("急跌")) {
+                return e.time() + e.code();
+            }
+            var line = all.get(e.code()).line;
+            return e.time() + phase + (line.industry() ? "行业" : line.index() ? "指数" : "自选");
+        }, LinkedHashMap::new, Collectors.toList()));
+        return groups.values().stream().map(items -> {
+            var e = items.getFirst();
+            if (items.size() == 1) {
+                return e;
+            }
+            return new Signal(e.time(), e.code(), e.name(), cluster(e.phase()), null, e.move(), e.multiple(),
+                    e.before(), e.rank(), e.upBefore(), e.upNow(), e.strength(),
+                    items.stream().skip(1).map(Signal::code).toList());
+        }).toList();
     }
 
     private String cluster(String phase) {

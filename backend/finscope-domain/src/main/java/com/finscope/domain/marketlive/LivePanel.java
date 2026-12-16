@@ -14,7 +14,8 @@ public record LivePanel(String day, String target, String asOf, String sampledAt
                       String phase, String counterpart, Double excess) {}
 
     public record Signal(String time, String code, String name, String phase, String counterpart, double move,
-                         Double multiple, Integer before, Integer rank, Double upBefore, Double upNow, double strength) {}
+                         Double multiple, Integer before, Integer rank, Double upBefore, Double upNow, double strength,
+                         List<String> related) {}
 
     public record Trace(String day, String code, double previous, List<String> times,
                         List<Double> prices, List<Double> amounts) {}

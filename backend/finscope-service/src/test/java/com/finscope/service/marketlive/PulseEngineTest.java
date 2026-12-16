@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -77,6 +78,20 @@ class PulseEngineTest {
         lines.get("bk_F").bars().remove(597);
         assertEquals(5, new PulseEngine(lines, samples, 6).frame(600, 5).ranked());
         assertEquals(0, new PulseEngine(lines, samples, 8).frame(600, 5).ranked());
+    }
+
+    @Test
+    void groupsSimultaneousMovesBySideAndUniverseWithoutDiscardingDetail() {
+        line("bk_A", 100, 103);
+        line("bk_B", 100, 101);
+        line("bk_C", 100, 98);
+        line("hs_600001", 100, 104);
+        var frame = new PulseEngine(lines, Map.of(), 3).frame(600, 5);
+        assertEquals(4, frame.rows().size());
+        assertEquals(3, frame.signals().size());
+        var event = frame.signals().stream().filter(e -> e.code().equals("bk_A")).findFirst().orElseThrow();
+        assertEquals(List.of("bk_B"), event.related());
+        assertEquals("急升", event.phase());
     }
 
     @Test

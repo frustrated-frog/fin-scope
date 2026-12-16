@@ -20,7 +20,7 @@ function SourcePanel({ panel }: { panel: Panel }) {
         {s.oldest && '　最慢落后 ' + (minute(panel.target) - minute(s.oldest)) + ' 分钟'}
         {!!s.missing.length && '　未到齐 ' + s.missing.map(code => code.slice(-6)).join('、')}</p>)}
       <p>所选窗口可对齐涨跌家数的行业 {panel.rows.filter(r => r.upBefore != null && r.upNow != null).length} 个。</p>
-      <p>自选取前 100 只沪深 A 股。休市保留最近交易日分时，按分钟回放。点击异动可回到对应时点。</p>
+      <p>自选取前 100 只沪深 A 股。休市保留最近交易日分时，按分钟回放。点击异动可回到对应时点。同分钟、同类标的同向量价异动以最强一项代表，点击展开同组。</p>
     </div>
     <div>
       <h3>判读口径</h3>
@@ -90,7 +90,8 @@ function Events({ signals, span, open }: { signals: Signal[]; span: number; open
       {items.map(e => <button key={e.code + e.time} className="ml-event" onClick={() => open(e)}>
         <time>{e.time}</time><strong>{e.name}</strong>
         <span className={sign(e.move)}>{e.phase}</span>
-        <small>{e.counterpart ? e.counterpart + '退潮' : rotation.includes(e.phase) && e.rank ?
+        <small>{e.related?.length ? (e.related.length + 1) + ' 个' + typeOf(e.code) + '同向' :
+          e.counterpart ? e.counterpart + '退潮' : rotation.includes(e.phase) && e.rank ?
           '第 ' + e.before + ' → ' + e.rank : e.multiple == null ? '—' : '成交 ' + ratio(e.multiple)}</small>
         <b className={sign(e.move)}>{span}分 {pct(e.move)}</b>
       </button>)}
@@ -104,6 +105,7 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
   const [drag, setDrag] = useState<number>();
   const [code, setCode] = useState('');
   const [group, setGroup] = useState('行业');
+  const [wave, setWave] = useState<Signal>();
   const [order, setOrder] = useState(orders[0]);
   const [query, setQuery] = useState('');
   const [info, setInfo] = useState(false);
@@ -139,6 +141,7 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
     const id = window.setInterval(() => setNow(Date.now()), 15000);
     return () => window.clearInterval(id);
   }, []);
+  const cohort = wave?.related?.length && at === minute(wave.time) && typeOf(wave.code) === group ? wave : undefined;
   const rows = useMemo(() => {
     const index = spans.indexOf(span);
     const score = (r: Row) => {
@@ -148,16 +151,19 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
       }
       return order === '跌幅' ? -n : order === '波动' ? Math.abs(n) : n;
     };
-    return (data?.rows ?? []).filter(r => typeOf(r.code) === group &&
+    const members = cohort ? new Set([cohort.code, ...(cohort.related || [])]) : null;
+    return (data?.rows ?? []).filter(r => typeOf(r.code) === group && (!members || members.has(r.code)) &&
       (r.name + r.code).toLowerCase().includes(query.trim().toLowerCase())).sort((a, b) => score(b) - score(a));
-  }, [data, span, group, order, query]);
+  }, [data, span, group, order, query, cohort]);
   const selected = rows.find(r => r.code === code) || rows[0];
+  const chooseSpan = (n: number) => { setSpan(n); setWave(undefined); };
   const select = (r: Row | Signal) => {
+    setWave('time' in r ? r : undefined);
     setCode(r.code);
     setGroup(typeOf(r.code));
     setQuery('');
   };
-  const latest = () => { setAt(undefined); setDrag(undefined); retry(); };
+  const latest = () => { setWave(undefined); setAt(undefined); setDrag(undefined); retry(); };
   if (!data) {
     return <div className="ml ml-empty">{error || '正在读取分钟快照…'} {error && <button onClick={latest}>重试最新行情</button>}</div>;
   }
@@ -172,7 +178,7 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
     <div className="ml-tools">
       <strong className={late ? 'ml-warn' : ''}>{at != null ? '回看' : late ? '行情延迟' : data.session}</strong>
       <time>{data.day}　{data.asOf || '—'}{drag != null && ' → ' + clock(drag)}</time>
-      <nav aria-label="异动窗口">{spans.map(n => <button key={n} aria-pressed={n === span} onClick={() => setSpan(n)}>{n} 分钟</button>)}</nav>
+      <nav aria-label="异动窗口">{spans.map(n => <button key={n} aria-pressed={n === span} onClick={() => chooseSpan(n)}>{n} 分钟</button>)}</nav>
       <button className={ready < expected ? 'ml-warn' : ''} aria-expanded={info} onClick={() => setInfo(!info)}>
         行情源 {ready}/{expected}　{info ? '收起 ▴' : '口径 ▾'}</button>
     </div>
@@ -184,7 +190,7 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
       <div className="ml-clock">
         <span>09:30</span>
         <input type="range" aria-label="回看交易分钟" aria-valuetext={clock(visible)} min={0} max={slot(maxAt)} value={slot(visible)}
-          onChange={e => setDrag(wall(Number(e.target.value)))} />
+          onChange={e => { setWave(undefined); setDrag(wall(Number(e.target.value))); }} />
         <span>{clock(maxAt)}</span><button onClick={latest}>{at == null ? '刷新' : '返回最新'}</button>
       </div>
       <div className="ml-tape">{data.rows.filter(r => typeOf(r.code) === '指数').map(r =>
@@ -194,11 +200,13 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
         </button>)}</div>
       <div className="ml-desk">
         <section className="ml-table">
-          <header><nav aria-label="行情范围">{groups.map(g => <button key={g} aria-pressed={group === g} onClick={() => { setGroup(g); setQuery(''); setCode(''); }}>{g}</button>)}</nav>
+          <header><nav aria-label="行情范围">{groups.map(g => <button key={g} aria-pressed={group === g} onClick={() => { setGroup(g); setQuery(''); setCode(''); setWave(undefined); }}>{g}</button>)}</nav>
             <input type="search" aria-label="搜索名称或代码" value={query} placeholder="名称 / 代码" onChange={e => setQuery(e.target.value)} />
             <select value={order} aria-label="排序" onChange={e => setOrder(e.target.value)}>{orders.map(o => <option key={o}>{o}</option>)}</select>
           </header>
-          <HeatTable rows={rows} selected={selected} span={span} setSpan={setSpan} pick={r => setCode(r.code)} />
+          {cohort && <button className="ml-cohort" onClick={() => setWave(undefined)}>
+            {cohort.time}　{cohort.phase}同组　·　查看全部{group} ×</button>}
+          <HeatTable rows={rows} selected={selected} span={span} setSpan={chooseSpan} pick={r => setCode(r.code)} />
           <footer>{rows.length} 个{group}　·　涨跌单位 %　·　颜色越深，窗口波动越大</footer>
         </section>
         <div className="ml-right">
