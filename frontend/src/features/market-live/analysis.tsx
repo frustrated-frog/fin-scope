@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { minute, useLiveData, type Panel } from './live';
 
-export const views = ['行情矩阵', '背离探测', '成交迁移', '异动追踪', '历史异常'] as const;
+export const views = ['行情矩阵', '背离探测', '成交迁移', '异动追踪', '消息联动', '历史异常'] as const;
 export type View = typeof views[number];
+export type NewsFocus = { code: string; name: string; minute: number };
 export type Context = {
   panel: Panel;
   open: (code: string, at?: number) => void;
   sync: () => void;
+  inspect: (focus: NewsFocus) => void;
 };
 type Response<T> = { day: string; asOf: string; sampledAt: string; value: T };
 
-export function useAnalysis<T>({ panel, sync }: Context, name: string, extra = '') {
+export function useAnalysis<T>({ panel, sync }: Context, name: string, extra = '', revision = 0) {
   const [rev, setRev] = useState(0);
   const path = '/' + name + '?span=' + panel.span + '&minute=' + minute(panel.asOf!) + extra;
-  const { data, error } = useLiveData<Response<T>>(path, panel.sampledAt + '/' + rev);
+  const { data, error } = useLiveData<Response<T>>(path, panel.sampledAt + '/' + rev + '/' + revision);
   const requested = useRef('');
   useEffect(() => {
     if (data && data.day === panel.day && data.asOf === panel.asOf &&

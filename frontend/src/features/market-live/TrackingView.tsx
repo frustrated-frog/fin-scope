@@ -69,7 +69,9 @@ export function TrackingView(props: Context) {
         </tr></thead><tbody>
           {value.rows.map(r => <tr key={r.code + r.minute} onClick={() => open(r.code, r.minute)}>
             <th><button aria-label={clock(r.minute) + ' ' + r.name + ' 回看'}>{clock(r.minute)}</button></th>
-            <td>{r.name}</td><td>{r.phase}</td><td className={sign(r.move)}>{pct(r.move)}</td>
+            <td>{r.name} <button className="ml-track-news" aria-label={clock(r.minute) + ' ' + r.name + ' 近30分钟消息'}
+              onClick={e => { e.stopPropagation(); props.inspect({ code: r.code, name: r.name, minute: r.minute }); }}>查消息</button></td>
+            <td>{r.phase}</td><td className={sign(r.move)}>{pct(r.move)}</td>
             <Result value={r.five} target={slot(r.minute) + 5} end={end} />
             <Result value={r.fifteen} target={slot(r.minute) + 15} end={end} />
             <Result value={r.close} target={r.minute === 900 ? 241 : 240} end={end} />

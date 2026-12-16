@@ -153,3 +153,57 @@ it('never merges different capture batches', async () => {
   expect(screen.queryByText('逆势走强')).toBeNull();
   await waitFor(() => expect(request.mock.calls.filter(([path]) => path === '/api/market-live?span=5')).toHaveLength(2));
 });
+
+const newsLink = {
+  mention: { code: industry.code, name: industry.name, topic: '通信服务', evidence: '行业名称' },
+  timing: 'OVERLAP', prior: null, next: { minute: 871, phase: '启动', move: .28 },
+  before: { move: .1, excess: .05 }, five: { move: .21, excess: .15 },
+  fifteen: { move: -.18, excess: -.06 }, thirty: null,
+  history: { count: 2, minimum: 5, up: null, median: null, excess: null },
+};
+const story = {
+  id: 'example', source: '来源甲', title: '通信服务行业动态', url: 'https://example.org/story',
+  kind: '产业及公司', published: '2026-12-16T14:10', seen: '2026-12-16T14:29:31',
+  visible: '2026-12-16T14:29:31', anchor: 869, links: [newsLink],
+};
+const reports = { scanned: 15, truncated: false, stories: [
+  { ...story, id: 'late', title: '通信服务晚到快讯', visible: '2026-12-16T14:45:21', anchor: 885, url: 'javascript:alert(1)' },
+  story,
+] };
+
+it('uses local availability for a trigger lookback, shows overlap and links back to the exact minute', async () => {
+  const tracking = { page: 1, pages: 1, total: 1, counts: { REVERSED: 1 }, phases: ['启动'],
+    rows: [{ ...industry, minute: 871, move: .28, state: 'REVERSED', five: null, fifteen: null, close: null }] };
+  const request = serve(panel, { tracking, news: reports });
+  const user = userEvent.setup();
+  render(<MarketLiveView refreshRevision={0} />);
+  await user.click(await screen.findByRole('button', { name: '异动追踪' }));
+  expect(request.mock.calls.every(([p]) => !p.includes('/market-live/news'))).toBe(true);
+  await user.click(await screen.findByRole('button', { name: '14:31 通信服务 近30分钟消息' }));
+  expect(await screen.findByRole('heading', { name: story.title })).toBeVisible();
+  expect(screen.queryByText('通信服务晚到快讯')).toBeNull();
+  expect(screen.getByText(/消息较晚收录/)).toBeVisible();
+  expect(screen.getByText('方向反转')).toBeVisible();
+  expect(screen.getByText(/有效样本 2/)).toBeVisible();
+  expect(screen.getByRole('link', { name: /查看原文/ })).toHaveAttribute('href', story.url);
+  await user.click(screen.getByRole('button', { name: /14:31 启动/ }));
+  expect(await screen.findByRole('heading', { name: '通信服务' })).toBeVisible();
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', '14:31');
+});
+
+it('filters headline timing, ignores unsafe URLs, and changes the linked instrument without another fetch', async () => {
+  const peer = { ...newsLink, timing: 'QUIET', mention: { ...newsLink.mention, code: stock.code, name: stock.name } };
+  const request = serve(panel, { news: { ...reports, stories: [{ ...reports.stories[0], links: [newsLink, peer] }] } });
+  const user = userEvent.setup();
+  render(<MarketLiveView refreshRevision={0} />);
+  await user.click(await screen.findByRole('button', { name: '消息联动' }));
+  const linked = await screen.findByRole('navigation', { name: '消息关联标的' });
+  await user.click(within(linked).getByRole('button', { name: /样本股/ }));
+  expect(screen.queryByRole('link', { name: /查看原文/ })).toBeNull();
+  expect(screen.getByRole('heading', { name: '样本股 · 价格反应' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '消息在先' }));
+  expect(screen.getByText(/没有符合条件的首版标题/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '同期' }));
+  expect(screen.getByRole('heading', { name: '通信服务 · 价格反应' })).toBeVisible();
+  expect(request.mock.calls.filter(([p]) => p.includes('/market-live/news'))).toHaveLength(1);
+});

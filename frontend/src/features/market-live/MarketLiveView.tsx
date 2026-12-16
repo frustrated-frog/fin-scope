@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useViewRevision } from '../../shared/api/useViewRevision';
-import { views, type View } from './analysis';
+import { NewsView } from './NewsView';
+import { views, type View, type NewsFocus } from './analysis';
 import { StructureView } from './StructureView';
 import { TrackingView } from './TrackingView';
 import { HistoryView } from './HistoryView';
@@ -31,6 +32,8 @@ function SourcePanel({ panel }: { panel: Panel }) {
       <p>区间涨跌与成交额均不含起点，不跨午休，缺分钟留空。成交倍数对比前一个等长区间。排名按日涨幅，配对覆盖至少 80% 且不少于 5 个行业。</p>
       <p>启动与退潮要求进出前 25%、位次变动至少占样本的 10%，并满足绝对和相对沪深 300 的涨跌门槛。两者并存时标出切换。扩散要求上涨家数占涨跌家数比例上穿 55%，增加至少 12 个百分点且价格走强。</p>
       <p>涨跌家数按采集分钟匹配，涨幅偏差超过 0.10 个百分点即舍弃。缺少采样时无法判断扩散。分时成交额不代表资金净流向。</p>
+      <p>消息联动按发布、首次收录和首版检测三者的最晚时间对齐。取当日 09:00 起的新闻与前一自然日 15:01 起的自选公告。开盘前和午休消息从下一段首个分钟点起算。</p>
+      <p>按同一场次前后各 30 分钟内的首次触发比较，有此前异动时优先标为行情在先。消息到达时异动窗口已开始则标记重叠。按行业词匹配只说明主题相关。比较后 5 分与 15 分涨跌，5 分绝对变化不足 0.05% 单独判断，回吐超过一半记为回落或回升。</p>
       <p>追踪以每段连续同类异动的首次触发为准。沿原方向变动达到触发涨跌幅的四分之一且不少于 0.05% 视为延续。15 分钟反向达标优先标为反向变化。5 分钟达标后回吐超过一半记为冲高回落或下探回升，仅 15 分钟达标记为二次启动，均未达标记为短暂脉冲。</p>
     </div>
   </div>;
@@ -60,7 +63,7 @@ function HeatTable({ rows, selected, span, pick, setSpan }: {
   </div>;
 }
 
-function Focus({ panel, row }: { panel: Panel; row: Row }) {
+function Focus({ panel, row, news }: { panel: Panel; row: Row; news: () => void }) {
   const move = row.moves[spans.indexOf(panel.span)];
   const breadth = row.upNow != null && row.upBefore != null;
   return <article className="ml-focus">
@@ -75,7 +78,7 @@ function Focus({ panel, row }: { panel: Panel; row: Row }) {
       <div><dt>成交倍数</dt><dd>{ratio(row.multiple)}</dd></div>
       <div><dt>日涨幅排名</dt><dd>{row.before != null ? row.before + ' → ' + row.rank : '—'}</dd></div>
     </dl>
-    <p>{move == null ? '区间尚未走完、跨午休或缺少连续行情。' : typeOf(row.code) === '行业' ?
+    <p><button className="ml-news-jump" onClick={news}>近 30 分钟消息 ↗</button>{move == null ? '区间尚未走完、跨午休或缺少连续行情。' : typeOf(row.code) === '行业' ?
       (breadth ? '上涨占比 ' + row.upBefore!.toFixed(1) + '% → ' + row.upNow!.toFixed(1) + '%' : '缺少配对的涨跌家数') +
       '　·　' + (panel.ranked ? panel.ranked + ' 个行业可比' : '可比行业不足') :
       '蓝色区间为所选窗口，悬停查看每分钟的价格和成交额。'}</p>
@@ -106,6 +109,8 @@ function Events({ signals, span, open }: { signals: Signal[]; span: number; open
 
 export default function MarketLiveView({ refreshRevision }: { refreshRevision: number }) {
   const [view, setView] = useState<View>('行情矩阵');
+  const [newsFocus, setNewsFocus] = useState<NewsFocus>();
+  const [newsRevision, setNewsRevision] = useState(0);
   const [span, setSpan] = useState(5);
   const [at, setAt] = useState<number>();
   const [drag, setDrag] = useState<number>();
@@ -119,8 +124,13 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
   const [maxAt, setMaxAt] = useState(900);
   const [now, setNow] = useState(Date.now);
   const retry = () => setRevision(i => i + 1);
-  useViewRevision(['market-live'], () => {
-    if (at == null) {
+  useViewRevision(view === '消息联动' ? ['market-live', 'news'] : ['market-live'], scope => {
+    if (at != null) {
+      return;
+    }
+    if (scope === 'news') {
+      setNewsRevision(value => value + 1);
+    } else {
       retry();
     }
   });
@@ -170,7 +180,7 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
     setGroup(typeOf(r.code));
     setQuery('');
   };
-  const latest = () => { setWave(undefined); setAt(undefined); setDrag(undefined); retry(); };
+  const latest = () => { setNewsFocus(undefined); setWave(undefined); setAt(undefined); setDrag(undefined); retry(); };
   if (!data) {
     return <div className="ml ml-empty">{error || '正在读取分钟快照…'} {error && <button onClick={latest}>重试最新行情</button>}</div>;
   }
@@ -184,7 +194,11 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
       setAt(time);
     }
   };
-  const context = { panel: data, open, sync: retry };
+  const inspect = (focus: NewsFocus) => {
+    setNewsFocus(focus);
+    setView('消息联动');
+  };
+  const context = { panel: data, open, sync: retry, inspect };
   const moves = data.rows.filter(r => typeOf(r.code) === '行业').map(r => r.moves[spans.indexOf(span)]);
   const advances = moves.filter(n => n != null && n > 0).length;
   const declines = moves.filter(n => n != null && n < 0).length;
@@ -211,7 +225,7 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
       <div className="ml-clock">
         <span>09:30</span>
         <input type="range" aria-label="回看交易分钟" aria-valuetext={clock(visible)} min={0} max={slot(maxAt)} value={slot(visible)}
-          onChange={e => { setWave(undefined); setDrag(wall(Number(e.target.value))); }} />
+          onChange={e => { setNewsFocus(undefined); setWave(undefined); setDrag(wall(Number(e.target.value))); }} />
         <span>{clock(maxAt)}</span><button onClick={latest}>{at == null ? '刷新' : '返回最新'}</button>
       </div>
       <div className="ml-tape">{data.rows.filter(r => typeOf(r.code) === '指数').map(r =>
@@ -221,10 +235,12 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
         </button>)}</div>
       <div className="ml-sections">
         <nav aria-label="盘中分析">{views.map(item =>
-          <button key={item} aria-pressed={view === item} onClick={() => setView(item)}>{item}</button>)}</nav>
+          <button key={item} aria-pressed={view === item} onClick={() => { setNewsFocus(undefined); setView(item); }}>{item}</button>)}</nav>
         {data.ranked > 0 && <small>行业 {span} 分钟　<span className="ml-up">涨 {advances}</span>　平 {data.ranked - advances - declines}　<span className="ml-down">跌 {declines}</span></small>}
       </div>
-      {view === '异动追踪' ? <TrackingView {...context} /> : view === '历史异常' ? <HistoryView {...context} /> :
+      {view === '消息联动' ? <NewsView {...context} focus={newsFocus} clear={() => setNewsFocus(undefined)}
+        revision={newsRevision + refreshRevision} /> :
+        view === '异动追踪' ? <TrackingView {...context} /> : view === '历史异常' ? <HistoryView {...context} /> :
         view !== '行情矩阵' ? <StructureView {...context} migration={view === '成交迁移'} replay={setAt} /> :
       <div className="ml-desk">
         <section className="ml-table">
@@ -238,7 +254,9 @@ export default function MarketLiveView({ refreshRevision }: { refreshRevision: n
           <footer>{rows.length} 个{group}　·　涨跌单位 %　·　颜色越深，窗口波动越大</footer>
         </section>
         <div className="ml-right">
-          {selected ? <Focus panel={data} row={selected} /> : <p className="ml-empty">当前范围没有可展示的行情。</p>}
+          {selected ? <Focus panel={data} row={selected} news={() => inspect({
+            code: selected.code, name: selected.name, minute: minute(data.asOf!)
+          })} /> : <p className="ml-empty">当前范围没有可展示的行情。</p>}
           <Events signals={data.signals} span={span} open={e => { select(e); setAt(minute(e.time)); }} />
         </div>
       </div>}
