@@ -16,9 +16,9 @@ type AgentConversationProps = {
 };
 
 const WORKSPACE_SUGGESTIONS = [
-  { label: '线索聚合', text: '概括最近进入工作区的文章与研究线索' },
-  { label: '主题补证', text: '结合自选、新闻和证据，哪些主题最值得继续补证？' },
-  { label: '公司研究', text: '查找一家公司的财务、产业链与已有研究材料' }
+  { code: '01', label: '线索聚合', text: '概括最近进入工作区的文章与研究线索' },
+  { code: '02', label: '主题补证', text: '结合自选、新闻和证据，哪些主题最值得继续补证？' },
+  { code: '03', label: '公司研究', text: '查找一家公司的财务、产业链与已有研究材料' }
 ] as const;
 
 const WORKSPACE_SCOPE = ['文章', '研究', '新闻', '市场', '财务', '知识'] as const;
@@ -214,6 +214,20 @@ export function AgentConversation({ endpoint, context }: AgentConversationProps)
     } finally { setRestoring(false); }
   }
 
+  function startNewConversation() {
+    selectAgentSession(endpoint, null);
+    setSessionId(null);
+    setMessages([]);
+    setActiveClarificationId(null);
+    setDraft('');
+    questionRef.current?.focus();
+  }
+
+  function switchSession(id: string | null) {
+    selectAgentSession(endpoint, id);
+    setSessionId(id);
+  }
+
   function chooseSuggestion(suggestion: string) {
     setDraft(suggestion);
     questionRef.current?.focus();
@@ -237,160 +251,280 @@ export function AgentConversation({ endpoint, context }: AgentConversationProps)
       ? '上次运行失败'
       : '就绪';
 
+  const activeSessionTitle = sessions.find((item) => item.session_id === sessionId)?.title;
+
   return (
     <section
       className="agent-conversation"
       aria-label="FinScope Agent 对话"
     >
-      <header className="agent-conversation-status">
-        <div className="agent-session-controls">
-          <label>历史对话 <select aria-label="历史对话" disabled={busy || restoring} value={sessionId ?? ''}
-            onChange={(event) => { const id = event.target.value || null; selectAgentSession(endpoint, id); setSessionId(id); }}>
-            <option value="">新对话</option>
-            {sessionId && !sessions.some((item) => item.session_id === sessionId) && <option value={sessionId}>当前对话</option>}
-            {sessions.map((item) => <option key={item.session_id} value={item.session_id}>{item.title}</option>)}
-          </select></label>
-          <button type="button" disabled={busy || restoring} onClick={() => {
-            selectAgentSession(endpoint, null); setSessionId(null); setMessages([]); setActiveClarificationId(null); setDraft('');
-          }}>新建对话</button>
-          {!busy && <button type="button" disabled={restoring} onClick={() => setHistoryRevision((value) => value + 1)}>重新连接</button>}
-          {busy && <button type="button" onClick={() => void stopRequest()}>停止运行</button>}
+      <aside className="agent-sidebar" aria-label="对话会话列表">
+        <div className="agent-sidebar-head">
+          <div className="agent-sidebar-brand">
+            <span className="agent-brand-dot" aria-hidden="true" />
+            <span>RESEARCH COPILOT</span>
+          </div>
+          <button
+            type="button"
+            className="agent-new-chat-btn"
+            disabled={busy || restoring}
+            onClick={startNewConversation}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 3.2v9.6M3.2 8h9.6" />
+            </svg>
+            新建对话
+          </button>
         </div>
-        <div className="agent-status-cluster">
+
+        <div className="agent-sidebar-list">
+          <div className="agent-sidebar-section-label">
+            <span>最近会话</span>
+            <small>{sessions.length}</small>
+          </div>
+          {sessions.length ? (
+            <ul>
+              {sessions.map((item) => {
+                const isActive = item.session_id === sessionId;
+                return (
+                  <li key={item.session_id}>
+                    <button
+                      type="button"
+                      className={isActive ? 'is-active' : ''}
+                      disabled={busy || restoring}
+                      onClick={() => switchSession(item.session_id)}
+                      title={item.title}
+                    >
+                      <strong>{item.title || '未命名会话'}</strong>
+                      {item.updated_at && <small>{item.updated_at.slice(5, 16).replace('T', ' ')}</small>}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="agent-sidebar-empty">发起首个研究提问后，历史会话会自动归档在这里。</p>
+          )}
+        </div>
+
+        <div className="agent-sidebar-foot">
           <span className="agent-readonly-badge">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <rect x="3.5" y="7" width="9" height="6.5" rx="2" />
               <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" />
             </svg>
-            只读
+            只读安全沙箱
           </span>
-          <span className={`agent-status-label is-${connectionState}`}>{statusLabel}</span>
         </div>
-      </header>
+      </aside>
 
-      {restoring && <p className="agent-history-control" role="status">正在恢复对话…</p>}
-      {before && <button className="agent-history-control" type="button" disabled={restoring || busy}
-        onClick={() => void loadEarlier()}>加载更早的消息</button>}
-      <div
-        className="agent-conversation-log"
-        ref={conversationRef}
-        role="log"
-        aria-live="polite"
-        aria-busy={busy}
-      >
-        {messages.length === 0 ? (
-          <div className="agent-empty-state">
-            <div className="agent-empty-intro">
-              <div className="agent-empty-visual" aria-hidden="true">
-                <span className="agent-empty-mark">AI</span>
-                <i className="agent-evidence-orbit agent-evidence-orbit--outer" />
-                <i className="agent-evidence-orbit agent-evidence-orbit--inner" />
-                <i className="agent-evidence-node agent-evidence-node--one" />
-                <i className="agent-evidence-node agent-evidence-node--two" />
-                <i className="agent-evidence-node agent-evidence-node--three" />
-              </div>
-              <div className="agent-empty-copy">
-                <h3>从问题出发，沿证据抵达结论。</h3>
-                <p>按需检索 FinScope 中的研究材料，串联事实、变化与判断，并在回答中保留证据边界。</p>
-                <div className="agent-evidence-scope" aria-label="可检索范围">
-                  {WORKSPACE_SCOPE.map((item) => <span key={item}>{item}</span>)}
+      <div className="agent-stage">
+        <header className="agent-conversation-status">
+          <div className="agent-session-controls">
+            <div className="agent-active-title">
+              <span className="agent-stage-code">FINSCOPE // AI</span>
+              <strong>{activeSessionTitle || '新研究对话'}</strong>
+            </div>
+            <label className="agent-session-select">
+              <span>历史对话</span>
+              <select
+                aria-label="历史对话"
+                disabled={busy || restoring}
+                value={sessionId ?? ''}
+                onChange={(event) => switchSession(event.target.value || null)}
+              >
+                <option value="">新对话</option>
+                {sessionId && !sessions.some((item) => item.session_id === sessionId) && <option value={sessionId}>当前对话</option>}
+                {sessions.map((item) => <option key={item.session_id} value={item.session_id}>{item.title}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="agent-status-cluster">
+            {!busy && (
+              <button
+                type="button"
+                className="agent-head-action"
+                disabled={restoring}
+                onClick={() => setHistoryRevision((value) => value + 1)}
+              >
+                重新连接
+              </button>
+            )}
+            {busy && (
+              <button
+                type="button"
+                className="agent-head-action is-stop"
+                onClick={() => void stopRequest()}
+              >
+                停止运行
+              </button>
+            )}
+            <span className={`agent-status-label is-${connectionState}`}>
+              <i aria-hidden="true" />
+              {statusLabel}
+            </span>
+          </div>
+        </header>
+
+        {restoring && <p className="agent-history-control" role="status">正在恢复对话…</p>}
+        {before && (
+          <button
+            className="agent-history-control"
+            type="button"
+            disabled={restoring || busy}
+            onClick={() => void loadEarlier()}
+          >
+            加载更早的消息
+          </button>
+        )}
+
+        <div
+          className="agent-conversation-log"
+          ref={conversationRef}
+          role="log"
+          aria-live="polite"
+          aria-busy={busy}
+        >
+          {messages.length === 0 ? (
+            <div className="agent-empty-state">
+              <div className="agent-empty-intro">
+                <div className="agent-empty-visual" aria-hidden="true">
+                  <span className="agent-empty-mark">AI</span>
+                  <i className="agent-evidence-orbit agent-evidence-orbit--outer" />
+                  <i className="agent-evidence-orbit agent-evidence-orbit--inner" />
+                  <i className="agent-evidence-node agent-evidence-node--one" />
+                  <i className="agent-evidence-node agent-evidence-node--two" />
+                  <i className="agent-evidence-node agent-evidence-node--three" />
+                </div>
+                <div className="agent-empty-copy">
+                  <span className="agent-empty-kicker">EVIDENCE-FIRST RESEARCH ASSISTANT</span>
+                  <h3>从问题出发，沿证据抵达结论。</h3>
+                  <p>按需检索 FinScope 中的研究材料，串联事实、变化与判断，并在回答中保留证据边界。</p>
+                  <div className="agent-evidence-scope" aria-label="可检索范围">
+                    {WORKSPACE_SCOPE.map((item) => <span key={item}>{item}</span>)}
+                  </div>
                 </div>
               </div>
-            </div>
-            <div className="agent-suggestions" aria-label="建议问题">
-              {WORKSPACE_SUGGESTIONS.map(({ label, text }) => (
-                <button type="button" key={text} onClick={() => chooseSuggestion(text)}>
-                  <small>{label}</small>
-                  <strong>{text}</strong>
-                  <span aria-hidden="true">↗</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        {messages.map((message) => (
-          <article
-            className={`agent-message is-${message.role}${message.tone ? ` is-${message.tone}` : ''}`}
-            key={message.id}
-          >
-            <span>{message.role === 'user' ? '你的问题' : 'Agent 回答'}</span>
-            {message.role === 'agent' ? (
-              <div className="agent-message-markdown">
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm, hideInternalSourceMarkers]}
-                  components={{
-                    a: ({ children, href }) => (
-                      <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
-                    )
-                  }}
-                >
-                  {message.content}
-                </ReactMarkdown>
-              </div>
-            ) : <p>{message.content}</p>}
-            {message.tools?.length ? (
-              <div className="agent-tool-trace" aria-label="本次只读工具调用">
-                {message.tools.map((tool) => (
-                  <span className={`is-${tool.status}`} key={tool.call_id}>
-                    {tool.tool_name} · {tool.status === 'succeeded' ? '完成' : '失败'}
-                  </span>
+              <div className="agent-suggestions" aria-label="建议问题">
+                {WORKSPACE_SUGGESTIONS.map(({ code, label, text }) => (
+                  <button type="button" key={text} onClick={() => chooseSuggestion(text)}>
+                    <div className="agent-suggestion-top">
+                      <small>{code} // {label}</small>
+                      <span aria-hidden="true">↗</span>
+                    </div>
+                    <strong>{text}</strong>
+                  </button>
                 ))}
               </div>
-            ) : null}
-            {message.clarificationId ? (
-              <button
-                className="agent-clarification-action"
-                type="button"
-                onClick={() => answerClarification(message.clarificationId!)}
-              >
-                回答这个追问
-              </button>
-            ) : null}
-          </article>
-        ))}
+            </div>
+          ) : null}
 
-        {busy ? (
-          <article className="agent-message is-agent is-pending" aria-label="Agent 正在分析">
-            <span>Agent 回答</span>
-            <p role="status"><i /><i /><i />{phase}</p>
-            {job?.tools.map((tool) => <small key={tool.call_id}>{tool.tool_name} · {tool.status === 'running' ? '读取中' : tool.status === 'succeeded' ? '完成' : '失败'} </small>)}
-          </article>
-        ) : null}
+          {messages.map((message) => (
+            <article
+              className={`agent-message is-${message.role}${message.tone ? ` is-${message.tone}` : ''}`}
+              key={message.id}
+            >
+              <header className="agent-message-head">
+                <span className="agent-avatar" aria-hidden="true">
+                  {message.role === 'user' ? 'YOU' : 'AI'}
+                </span>
+                <span className="agent-message-role">{message.role === 'user' ? '你的问题' : 'Agent 回答'}</span>
+              </header>
+              {message.role === 'agent' ? (
+                <div className="agent-message-markdown">
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm, hideInternalSourceMarkers]}
+                    components={{
+                      a: ({ children, href }) => (
+                        <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+                      )
+                    }}
+                  >
+                    {message.content}
+                  </ReactMarkdown>
+                </div>
+              ) : (
+                <p className="agent-user-text">{message.content}</p>
+              )}
+              {message.tools?.length ? (
+                <div className="agent-tool-trace" aria-label="本次只读工具调用">
+                  {message.tools.map((tool) => (
+                    <span className={`is-${tool.status}`} key={tool.call_id}>
+                      <i aria-hidden="true" />
+                      {tool.tool_name} · {tool.status === 'succeeded' ? '完成' : '失败'}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              {message.clarificationId ? (
+                <button
+                  className="agent-clarification-action"
+                  type="button"
+                  onClick={() => answerClarification(message.clarificationId!)}
+                >
+                  回答这个追问 →
+                </button>
+              ) : null}
+            </article>
+          ))}
+
+          {busy ? (
+            <article className="agent-message is-agent is-pending" aria-label="Agent 正在分析">
+              <header className="agent-message-head">
+                <span className="agent-avatar is-pulsing" aria-hidden="true">AI</span>
+                <span className="agent-message-role">Agent 回答</span>
+              </header>
+              <p className="agent-pending-status" role="status">
+                <span className="agent-typing-dots" aria-hidden="true"><i /><i /><i /></span>
+                {phase}
+              </p>
+              {job?.tools.length ? (
+                <div className="agent-tool-trace">
+                  {job.tools.map((tool) => (
+                    <small className={`is-${tool.status}`} key={tool.call_id}>
+                      {tool.tool_name} · {tool.status === 'running' ? '读取中' : tool.status === 'succeeded' ? '完成' : '失败'}
+                    </small>
+                  ))}
+                </div>
+              ) : null}
+            </article>
+          ) : null}
+        </div>
+
+        <form className="agent-composer" onSubmit={submitQuestion}>
+          <div className="agent-composer-frame">
+            <div className="agent-composer-shell">
+              <label className="sr-only" htmlFor="agent-question-workspace">向整个研究工作区提问</label>
+              <textarea
+                id="agent-question-workspace"
+                ref={questionRef}
+                value={draft}
+                disabled={busy || restoring}
+                maxLength={4000}
+                rows={2}
+                placeholder="向 FinScope 全域研究库提问，例如：最近有哪些证据正在改变我对某个主题的判断？"
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={handleQuestionKeyDown}
+              />
+              <div className="agent-composer-bar">
+                <small>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <rect x="3.5" y="7" width="9" height="6.5" rx="2" />
+                    <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" />
+                  </svg>
+                  {activeClarificationId ? '本次输入将作为上一条追问的回答' : '只读研究 · Enter 发送 · Shift + Enter 换行'}
+                </small>
+                <button type="submit" disabled={busy || restoring || !draft.trim()}>
+                  <span>{busy ? '分析中' : '发送'}</span>
+                  <svg viewBox="0 0 18 18" aria-hidden="true">
+                    <path d="M3 9h11M10 5l4 4-4 4" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </form>
       </div>
-
-      <form className="agent-composer" onSubmit={submitQuestion}>
-        <div className="agent-composer-heading">
-          <label htmlFor="agent-question-workspace">向整个研究工作区提问</label>
-          <span>Enter 发送 · Shift + Enter 换行</span>
-        </div>
-        <div className="agent-composer-shell">
-          <textarea
-            id="agent-question-workspace"
-            ref={questionRef}
-            value={draft}
-            disabled={busy || restoring}
-            maxLength={4000}
-            rows={3}
-            placeholder="例如：最近有哪些证据正在改变我对某个主题的判断？"
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={handleQuestionKeyDown}
-          />
-          <button type="submit" disabled={busy || restoring || !draft.trim()}>
-            <span>{busy ? '分析中' : '发送'}</span>
-            <svg viewBox="0 0 18 18" aria-hidden="true">
-              <path d="M3 9h11M10 5l4 4-4 4" />
-            </svg>
-          </button>
-        </div>
-        <small>
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="3.5" y="7" width="9" height="6.5" rx="2" />
-            <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" />
-          </svg>
-          {activeClarificationId ? '本次输入将作为上一条追问的回答。' : '只读研究 · 不写入、不刷新、不生成业务数据'}
-        </small>
-      </form>
     </section>
   );
 }
