@@ -136,9 +136,18 @@ it('前向样本尚未结算时仍按账户显示最近的开盘调度，区分�
     fireEvent.click(screen.getByText(/查看 1 只证券的行情缺口/));
     expect(screen.getByText('000001').parentElement).toHaveTextContent('首根五分钟线尚未返回');
     review.opening = [{ ...planned, account: 12, phase: 'PLANNED', expired: false }];
+    review.lastMissedOpening = { day: '2026-12-11', accounts: [
+      { account: 11, codes: ['000788', '600001'], phase: null, rounds: null },
+      { account: 12, codes: ['600001'], phase: 'WAITING', rounds: 3 },
+    ] };
     view.rerender(<CrossSectionResearch campaigns={[batch]} />);
     expect(screen.getByText('该账户暂无开盘调度记录')).toBeVisible();
     expect(screen.queryByText('000001')).toBeNull();
+    fireEvent.click(screen.getByText('最近错过开盘窗口 · 2026-12-11 · 3 条'));
+    expect(screen.getByText(/000788/)).toHaveTextContent('600001');
+    expect(screen.getByText('2 条 · 无逐户调度记录')).toBeVisible();
+    expect(screen.getByText('1 条 · 等候行情 · 调度 3 轮')).toBeVisible();
+    expect(screen.getByText(/旧档案未记录逐户取价进度/)).toBeVisible();
   } finally {
     window.history.replaceState(null, '', original);
   }

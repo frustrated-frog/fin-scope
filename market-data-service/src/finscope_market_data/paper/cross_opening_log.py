@@ -136,8 +136,52 @@ def gaps(codes, attempts):
     ]
 
 
+def has_journal(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE name='paper_cross_opening'").fetchone() is not None
+
+
+def last_missed(db, versions, now):
+    """Read the last missed session for this pair even when NAV cannot be verified."""
+    main, peer = (v["id"] for v in versions)
+    rows = db.execute(
+        """SELECT substr(coalesce(json_extract(e.value,'$.available'),p.at),1,10) AS session,
+                  p.id,json_extract(e.value,'$.code')
+           FROM paper_point p, json_each(p.point,'$.events') e
+           WHERE p.id IN (?,?) AND p.at<=?
+             AND json_extract(e.value,'$.reason')='开盘撮合窗口已过'
+             AND json_type(e.value,'$.code')='text'
+           ORDER BY session DESC,p.id,3""",
+        (main, peer, now.isoformat()),
+    )
+    day, grouped = None, {}
+    for session, account, code in rows:
+        if day and day != session:
+            break
+        day = session
+        grouped.setdefault(account, []).append(code)
+    if not day:
+        return None
+    tracked = has_journal(db)
+    legs = []
+    for account, codes in grouped.items():
+        row = None
+        if tracked:
+            row = db.execute(
+                "SELECT phase,rounds FROM paper_cross_opening WHERE day=? AND account=?", (day, account)
+            ).fetchone()
+        legs.append(
+            {
+                "account": account,
+                "codes": codes,
+                "phase": row[0] if row else None,
+                "rounds": row[1] if row else None,
+            }
+        )
+    return {"day": day, "accounts": legs}
+
+
 def latest(db, account, now):
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='paper_cross_opening'").fetchone():
+    if not has_journal(db):
         return None
     row = db.execute(
         """SELECT day,frozen,codes,first_poll,last_poll,rounds,phase,finished,rights_pending,missing

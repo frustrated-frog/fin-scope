@@ -101,5 +101,10 @@
   color: var(--st-ink-soft);
 }
 .fr-opening li span { color: var(--st-ink); font-family: var(--st-mono); margin-right: 6px; }
+.fr-opening .fr-missed { border-top: 1px solid var(--st-line-soft); padding-bottom: 0; }
+.fr-opening .fr-missed summary { color: var(--st-warn); }
+.fr-missed > div { margin-top: 8px; line-height: 1.7; }
+.fr-missed span { margin-left: 12px; color: var(--st-ink-soft); }
+.fr-missed > div > div { font-family: var(--st-mono); white-space: normal; }
 .dr-desk :is(.fr-detail, .fr-preview, .fr-gap, .dr-row) .positive { color: var(--st-up); }
 .dr-desk :is(.fr-detail, .fr-preview, .fr-gap, .dr-row) .negative { color: var(--st-down); }

@@ -780,6 +780,9 @@ def reports(jobs, selected_job=None):
                         audits = [cross_opening_log.latest(db, v["id"], review_at) for v in study["versions"]]
                         if any(audits):
                             study["forwardReview"]["opening"] = [item for item in audits if item]
+                        missed = cross_opening_log.last_missed(db, study["versions"], review_at)
+                        if missed:
+                            study["forwardReview"]["lastMissedOpening"] = missed
                     study["forwardContributions"] = cross_contributions.compact(
                         cross_contributions.forward(db, study["versions"], attribution=not request.get("personalStudy")),
                         selection["names"]

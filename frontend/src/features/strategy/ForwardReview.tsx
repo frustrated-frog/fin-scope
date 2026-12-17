@@ -21,9 +21,13 @@ type OpeningAudit = {
   phase: keyof typeof openingLabels; finished: string | null; rightsPending: boolean; expired: boolean;
   required: number; ready: number; missing: { code: string; reason: string }[];
 };
+type MissedOpening = {
+  day: string;
+  accounts: { account: number; codes: string[]; phase: keyof typeof openingLabels | null; rounds: number | null }[];
+};
 export type ForwardReview = {
   verdict: keyof typeof reviewLabels; reason: string; days: number; window: number; blockDays: number;
-  total?: Period; blocks?: Period[]; opening?: OpeningAudit[];
+  total?: Period; blocks?: Period[]; opening?: OpeningAudit[]; lastMissedOpening?: MissedOpening;
 };
 type Account = { id: number; control?: boolean; capital: number };
 type Props = { review: ForwardReview; versions: Account[] };
@@ -75,15 +79,24 @@ function openingState(row: OpeningAudit) {
 }
 
 function OpeningHistory({ review, versions }: Props) {
-  const { total, opening } = review;
+  const { total, opening, lastMissedOpening: miss } = review;
   const expired = total && (total.strategy.expired > 0 || total.control.expired > 0);
-  if (!opening?.length && !expired) {
+  if (!opening?.length && !expired && !miss) {
     return null;
   }
   const ordered = [...versions].sort((a, b) => Number(!!a.control) - Number(!!b.control));
+  const unknown = miss ? miss.accounts.some(row => !row.phase) : !opening?.length;
   return <div className="fr-opening">
-    {expired && <div className="fr-note">错过窗口按各账户计划涉及的目标与持仓证券计数，不能据此推算委托笔数。
-      {!opening?.length && '旧档案未记录逐户取价进度，无法确认每只证券的原因。'}</div>}
+    {miss && <details className="fr-missed" key={miss.day + '/' + miss.accounts.map(a => a.account).join('/')}>
+      <summary>最近错过开盘窗口 · {miss.day} · {miss.accounts.reduce((n, row) => n + row.codes.length, 0)} 条</summary>
+      {miss.accounts.map(row => <div key={row.account}>
+        <strong>{versions.find(v => v.id === row.account)?.control ? '对照' : '策略'} #{row.account}</strong>
+        <span>{row.codes.length} 条 · {row.phase ? openingLabels[row.phase] + ' · 调度 ' + row.rounds + ' 轮' : '无逐户调度记录'}</span>
+        <div>{row.codes.join('　')}</div>
+      </div>)}
+    </details>}
+    {(expired || miss) && <div className="fr-note">错过窗口按各账户计划涉及的目标与持仓证券计数，不能据此推算委托笔数。
+      {unknown && '旧档案未记录逐户取价进度，无法确认每只证券的原因。'}</div>}
     {!!opening?.length && <>
       <div className="fr-opening-heading"><strong>最近一次开盘调度</strong>
         <span>模拟交易 · 北京时间 · 首根五分钟行情 · 09:40 截止</span></div>

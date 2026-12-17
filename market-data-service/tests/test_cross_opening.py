@@ -293,6 +293,42 @@ async def test_desk_audit_is_independent_of_close_sample_and_shows_each_leg(lab,
     main, peer = review["opening"]
     assert main["account"] == 1 and main["phase"] == "MATCHED"
     assert peer["account"] == 2 and peer["expired"] and peer["missing"][0]["code"] == B
+    assert "lastMissedOpening" not in review
+    close_at = END.replace(hour=15, minute=0)
+    monkeypatch.setattr(cross_job, "datetime", SimpleNamespace(now=lambda _: close_at))
+    book = next(json.loads(r["book"]) for r in cross_live.accounts(lab) if r["id"] == 2)
+    with lab.db() as db:
+        day = CLOSE.date().isoformat()
+        events = cross_live.expire_weight_plan(book, day, OPEN.replace(day=16).date(), close_at)
+        point = {"at": close_at.isoformat(), "equity": 10000, "cash": 10000, "holdings": {}, "events": events}
+        db.execute("INSERT INTO paper_point VALUES(?,?,?)", (2, point["at"], json.dumps(point)))
+    missed = cross_job.reports(lab.jobs)[0]["studies"][0]["forwardReview"]["lastMissedOpening"]
+    assert missed == {"day": day, "accounts": [{"account": 2, "codes": [B], "phase": "WAITING", "rounds": 1}]}
+
+
+def test_last_miss_uses_original_opening_day_and_ignores_unrelated_or_future_events(lab):
+    at = CLOSE.replace(hour=15)
+    with lab.db() as db:
+        db.execute("DROP TABLE paper_cross_opening")  # Pre-journal snapshot of the temporary lab.
+        for account, day, codes in ((1, 14, [A]), (2, 14, [B, A]), (3, 15, [B]), (1, 16, [A])):
+            events = [
+                {"code": c, "available": END.replace(day=day).isoformat(), "reason": "开盘撮合窗口已过"}
+                for c in codes
+            ]
+            events.append({"code": B, "reason": "首根五分钟线尚未返回"})
+            db.execute(
+                "INSERT INTO paper_point VALUES(?,?,?)",
+                (account, at.replace(day=max(day, 15)).isoformat(), json.dumps({"events": events})),
+            )
+        versions = [{"id": 1}, {"id": 2}]
+        assert not journal.last_missed(db, versions, CLOSE)
+        result = journal.last_missed(db, versions, at)
+        assert result["day"] == "2026-12-14"
+        assert result["accounts"] == [
+            {"account": 1, "codes": [A], "phase": None, "rounds": None},
+            {"account": 2, "codes": [B, A], "phase": None, "rounds": None},
+        ]
+        assert journal.last_missed(db, versions, at.replace(day=16))["day"] == "2026-12-16"
 
 
 async def test_stale_revision_and_account_error_are_isolated(lab, clock, monkeypatch):
