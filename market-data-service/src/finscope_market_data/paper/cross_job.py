@@ -12,7 +12,7 @@ from ..research_archive import DB_NAME
 from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 from .engine import SHANGHAI
-from . import cross_effect, cross_enrollment, cross_pnl
+from . import cross_effect, cross_enrollment, cross_forward_review, cross_pnl
 from . import cross_alpha_evidence, cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_managed, cross_screen, daily_python
 from .cross_panel import CrossPanel
 from .cross_protocol import (
@@ -731,6 +731,7 @@ def reports(jobs, selected_job=None):
     a06_regime = get(jobs.lab.path.parent / FILE)
     with jobs.lab.db() as db:
         jobs.schema(db)
+        review_at = datetime.now(SHANGHAI)
         campaigns = db.execute("""SELECT j.id,j.state,j.request,j.log,w.result FROM paper_job j
             LEFT JOIN paper_walk_result w ON j.id=w.job
             WHERE j.id IN (SELECT id FROM paper_job WHERE json_extract(request,'$.crossSection')=1
@@ -740,6 +741,11 @@ def reports(jobs, selected_job=None):
                            ORDER BY max(id) DESC LIMIT 9)
                OR (json_extract(j.request,'$.dynamicUniverse')=1 AND j.id IN
                    (SELECT id FROM paper_job WHERE json_extract(request,'$.dailyPython')=1 ORDER BY id DESC LIMIT 12))
+               OR (json_extract(j.request,'$.portfolioAware')=1 AND j.id IN
+                   (SELECT CAST(substr(v.fingerprint,length('cross-section:')+1) AS INTEGER) AS parent
+                    FROM paper_version v JOIN paper_account a ON a.id=v.id
+                    WHERE v.fingerprint GLOB 'cross-section:*:control' AND a.lifecycle='RUNNING'
+                    ORDER BY v.id DESC LIMIT 24))
                OR (j.id IN (?,?) AND json_extract(j.request,'$.crossSection')=1)
             ORDER BY j.id DESC""", (selected_job, cross_comparison.latest_job(jobs.lab.path.parent))).fetchall()
         rows = []
@@ -768,6 +774,9 @@ def reports(jobs, selected_job=None):
                         study["variantStudy"] = comparison
                 selection = study.get("selection")
                 if study.get("portfolioAware") and len(study["versions"]) == 2:
+                    if not request.get("personalStudy"):
+                        study["forwardReview"] = cross_forward_review.review(
+                            db, jobs.lab.index_store, campaign["id"], study, review_at)
                     study["forwardContributions"] = cross_contributions.compact(
                         cross_contributions.forward(db, study["versions"], attribution=not request.get("personalStudy")),
                         selection["names"]

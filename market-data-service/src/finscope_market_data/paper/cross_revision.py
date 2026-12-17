@@ -3,7 +3,7 @@ from datetime import datetime, time
 from hashlib import sha256
 import json
 
-from . import cross_enrollment, cross_flow_snapshot, cross_mechanism_study, cross_pnl, cross_revision_evidence
+from . import cross_enrollment, cross_flow_snapshot, cross_forward_review, cross_mechanism_study, cross_pnl, cross_revision_evidence
 from .engine import SHANGHAI, money
 
 INPUTS = {
@@ -71,7 +71,7 @@ def new_settlements(current, earlier):
                for event in current[side]["recentOrders"])
 
 
-def choose(db, now, cutoff):
+def choose(db, now, cutoff, store=None):
     """Prefer newly settled pairs, then a first development-only investigation of an untouched parent."""
     rows = db.execute("""SELECT id FROM paper_job WHERE state='DONE' AND auto_key GLOB 'daily-candidate:*'
         AND created<? AND json_extract(request,'$.researchDate')<? ORDER BY id DESC LIMIT 12""",
@@ -86,6 +86,8 @@ def choose(db, now, cutoff):
         versions = study["versions"]
         live = cross_revision_evidence.forward(db, versions, cutoff)
         if live:
+            live["forwardReview"] = cross_forward_review.brief(
+                cross_forward_review.review(db, store, job, study, cutoff))
             earlier = next((r["dynamicParent"]["diagnosis"] for r in history
                             if r["revisionTrigger"]["kind"] == "FORWARD"), None)
             if earlier and not new_settlements(live, earlier):
@@ -105,7 +107,10 @@ def choose(db, now, cutoff):
             parent["version"] = main["id"]
         trigger = dict(job=job, kind="FORWARD" if live else "DEVELOPMENT", through=evidence["end"])
         siblings = [r["programs"][0] for r in history if r.get("programs")]
-        choices.append(((bool(live), -len(history), job), parent, trigger, lock, siblings))
+        verdict = evidence.get("forwardReview", {}).get("verdict")
+        rank = (bool(live), -len(history), verdict == cross_forward_review.Verdict.REVIEW,
+                verdict == cross_forward_review.Verdict.PRIORITY, job)
+        choices.append((rank, parent, trigger, lock, siblings))
     return max(choices, key=lambda item: item[0], default=None)
 
 
@@ -117,7 +122,7 @@ def queue(jobs, now):
         existing = db.execute("SELECT id FROM paper_job WHERE auto_key=?", (key,)).fetchone()
         if existing:
             return {"jobId": existing[0]}
-        candidate = choose(db, now, cutoff)
+        candidate = choose(db, now, cutoff, jobs.lab.index_store)
     if not candidate:
         return None
     _, parent, trigger, lock, siblings = candidate
