@@ -91,13 +91,54 @@ it('直达冻结后验证，区分没有成交和两边成交相同，回看历�
     total.control.expired = 2;
     view.rerender(<CrossSectionResearch campaigns={[batch]} />);
     expect(detail().getByText('两组均无成交')).toBeVisible();
-    expect(detail().getByText('错过撮合窗口 2 笔')).toBeVisible();
+    expect(detail().getByText('错过撮合窗口 2 条')).toBeVisible();
+    expect(detail().getByText(/旧档案未记录逐户取价进度/)).toBeVisible();
+    expect(detail().queryByLabelText('模拟开盘调度')).toBeNull();
     const stage = within(screen.getByLabelText('交易阶段归因'));
     fireEvent.click(stage.getByText('留出段'));
     expect(screen.queryByLabelText('前向持续验证')).toBeNull();
     expect(stage.getByText(/缺少历史路径/)).toBeVisible();
     fireEvent.click(stage.getByText('配对模拟'));
     expect(detail().getByText('两组均无成交')).toBeVisible();
+  } finally {
+    window.history.replaceState(null, '', original);
+  }
+});
+
+it('前向样本尚未结算时仍按账户显示最近的开盘调度，区分未启动和部分行情', () => {
+  const batch = pairedCampaign();
+  const review = batch.studies[0].forwardReview!;
+  delete review.total;
+  Object.assign(review, { days: 0, verdict: 'INCOMPLETE', reason: '等待首次共同收盘' });
+  const planned = {
+    day: '2026-12-15', frozen: '2026-12-14T20:03:01+08:00', rounds: 0,
+    first: null, last: null, finished: null, rightsPending: false, expired: true, required: 2, ready: 0,
+    missing: [{ code: '600001', reason: '没有取价回执' }, { code: '600002', reason: '没有取价回执' }],
+  };
+  review.opening = [
+    { ...planned, account: 12, phase: 'PLANNED' },
+    { ...planned, account: 11, phase: 'MATCHED', expired: false, rightsPending: true, ready: 1, rounds: 5,
+      first: '2026-12-15T09:37:29+08:00', last: '2026-12-15T09:39:30+08:00',
+      finished: '2026-12-15T09:39:32+08:00', missing: [{ code: '000001', reason: '首根五分钟线尚未返回' }] },
+  ];
+  const original = window.location.href;
+  try {
+    window.history.replaceState(null, '', '#cross-research-81-forward');
+    const view = render(<CrossSectionResearch campaigns={[batch]} />);
+    const rows = within(screen.getByRole('table', { name: '模拟开盘调度' })).getAllByRole('row');
+    expect(rows[1]).toHaveTextContent('策略 #11');
+    expect(rows[1]).toHaveTextContent('09:37:29 / 09:39:30');
+    expect(rows[1]).toHaveTextContent('1 / 2 只');
+    expect(rows[1]).toHaveTextContent('撮合完成 09:39:32');
+    expect(rows[1]).toHaveTextContent('撮合时权益待核');
+    expect(rows[2]).toHaveTextContent('对照 #12');
+    expect(rows[2]).toHaveTextContent('已截止 · 无调度记录');
+    fireEvent.click(screen.getByText(/查看 1 只证券的行情缺口/));
+    expect(screen.getByText('000001').parentElement).toHaveTextContent('首根五分钟线尚未返回');
+    review.opening = [{ ...planned, account: 12, phase: 'PLANNED', expired: false }];
+    view.rerender(<CrossSectionResearch campaigns={[batch]} />);
+    expect(screen.getByText('该账户暂无开盘调度记录')).toBeVisible();
+    expect(screen.queryByText('000001')).toBeNull();
   } finally {
     window.history.replaceState(null, '', original);
   }

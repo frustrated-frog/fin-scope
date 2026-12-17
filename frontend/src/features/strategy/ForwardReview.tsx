@@ -12,9 +12,18 @@ type Period = {
   start: string; end: string; days: number; strategy: Leg; control: Leg;
   positionDays: number; fillDays: number; gap: number; drawdownGap: number; benchmark: number | null;
 };
+const openingLabels = {
+  PLANNED: '尚未调度', FETCHING: '取价中', WAITING: '等候行情', VERIFYING: '核验权益',
+  MATCHED: '撮合完成', CONFLICT: '账户状态变更', ERROR: '处理异常', LATE_WRITE: '写入超时',
+};
+type OpeningAudit = {
+  day: string; account: number; frozen: string; rounds: number; first: string | null; last: string | null;
+  phase: keyof typeof openingLabels; finished: string | null; rightsPending: boolean; expired: boolean;
+  required: number; ready: number; missing: { code: string; reason: string }[];
+};
 export type ForwardReview = {
   verdict: keyof typeof reviewLabels; reason: string; days: number; window: number; blockDays: number;
-  total?: Period; blocks?: Period[];
+  total?: Period; blocks?: Period[]; opening?: OpeningAudit[];
 };
 type Account = { id: number; control?: boolean; capital: number };
 type Props = { review: ForwardReview; versions: Account[] };
@@ -51,7 +60,58 @@ function Differentiation({ total }: { total: Period }) {
     <span>{!strategy.fills && !control.fills ? '两组均无成交' :
       !fillDays && !positionDays ? '成交与持仓均相同' :
         '成交差异 ' + fillDays + ' 日 · 持仓差异 ' + positionDays + ' 日'}</span>
-    {expired > 0 && <span>错过撮合窗口 {expired} 笔</span>}
+    {expired > 0 && <span>错过撮合窗口 {expired} 条</span>}
+  </div>;
+}
+
+function openingState(row: OpeningAudit) {
+  if (row.expired) {
+    return row.rounds ? '截止时 · ' + openingLabels[row.phase] : '已截止 · 无调度记录';
+  }
+  if (row.phase === 'MATCHED') {
+    return (row.required ? '撮合完成' : '无需交易') + (row.finished ? ' ' + row.finished.slice(11, 19) : '');
+  }
+  return openingLabels[row.phase];
+}
+
+function OpeningHistory({ review, versions }: Props) {
+  const { total, opening } = review;
+  const expired = total && (total.strategy.expired > 0 || total.control.expired > 0);
+  if (!opening?.length && !expired) {
+    return null;
+  }
+  const ordered = [...versions].sort((a, b) => Number(!!a.control) - Number(!!b.control));
+  return <div className="fr-opening">
+    {expired && <div className="fr-note">错过窗口按各账户计划涉及的目标与持仓证券计数，不能据此推算委托笔数。
+      {!opening?.length && '旧档案未记录逐户取价进度，无法确认每只证券的原因。'}</div>}
+    {!!opening?.length && <>
+      <div className="fr-opening-heading"><strong>最近一次开盘调度</strong>
+        <span>模拟交易 · 北京时间 · 首根五分钟行情 · 09:40 截止</span></div>
+      <table aria-label="模拟开盘调度">
+        <thead><tr><th>账户</th><th>交易日</th><th>冻结时间</th><th>首次 / 最近调度</th>
+          <th>轮次</th><th>行情就绪 / 所需</th><th>处理进度</th></tr></thead>
+        <tbody>{ordered.map(v => {
+          const row = opening.find(o => o.account === v.id);
+          return <tr key={v.id}>
+            <th scope="row">{v.control ? '对照' : '策略'} #{v.id}</th>
+            {row ? <>
+              <td>{row.day}</td><td title={row.frozen}>{row.frozen.slice(5, 19).replace('T', ' ')}</td>
+              <td>{row.first && row.last ? row.first.slice(11, 19) + ' / ' + row.last.slice(11, 19) : '无调度记录'}</td>
+              <td>{row.rounds}</td><td>{row.required ? row.ready + ' / ' + row.required + ' 只' : '无需取价'}</td>
+              <td data-warning={row.expired || row.phase === 'ERROR' || row.phase === 'CONFLICT'}>
+                {openingState(row)}{row.rightsPending && <div>撮合时权益待核</div>}
+              </td>
+            </> : <td colSpan={6}>该账户暂无开盘调度记录</td>}
+          </tr>;
+        })}</tbody>
+      </table>
+      {opening.filter(row => row.rounds && row.missing.length).map(row =>
+        <details key={row.account}>
+          <summary>#{row.account} · {row.day} · 查看 {row.missing.length} 只证券的行情缺口</summary>
+          <ul>{row.missing.map(item => <li key={item.code}><span>{item.code}</span> {item.reason}</li>)}</ul>
+        </details>)}
+      <div className="fr-note">各账户单独记录最近一次计划。09:39:30 起可用已到齐的部分行情撮合，实际成交以交易明细为准。</div>
+    </>}
   </div>;
 }
 
@@ -104,7 +164,7 @@ export function ForwardReviewDetail({ review, versions }: Props) {
       </table>
       <table aria-label="前向交易质量">
         <thead><tr><th>账户</th><th>期初权益 / 元</th><th>扣费净额 / 元</th><th>税费 / 元</th><th>双边换手</th>
-          <th>成交 / 笔</th><th>未完全成交 / 笔</th><th>其中错过窗口 / 笔</th></tr></thead>
+          <th>成交 / 笔</th><th>未完全成交 / 条</th><th>其中错过窗口 / 条</th></tr></thead>
         <tbody>{([['策略', total.strategy], ['对照', total.control]] as const).map(([label, leg]) =>
           <tr key={label}><th scope="row">{label}</th><td>{leg.opening.toFixed(2)}</td>
             <td className={leg.pnl > 0 ? 'positive' : leg.pnl < 0 ? 'negative' : undefined}>{signed.format(leg.pnl)}</td>
@@ -113,6 +173,7 @@ export function ForwardReviewDetail({ review, versions }: Props) {
       </table>
       <Differentiation total={total} />
     </>}
+    <OpeningHistory review={review} versions={versions} />
     <details><summary>查看 {blockDays} + {blockDays} 日判断条件和交易口径</summary>
       <p>开户后最近 {window} 个连续共同收盘日分成两段，后段接续前段权益。两组都要有实际成交，
         全期要有成交差异，每段至少一天持仓不同。错过撮合窗口时保留盈亏，继续观察。</p>
