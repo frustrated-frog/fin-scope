@@ -602,12 +602,16 @@ async def closing_rights(paper, rows, stamp):
 
 
 async def run(paper, stop, *, review=None):
+    from . import cross_opening
+
     next_review = None
     rights_cursor = ""
     while not stop.is_set():
         stamp = now()
         try:
-            if opening_window(stamp):
+            if review is None and time(9, 29) <= stamp.time() < time(9, 40):
+                await cross_opening.execute(paper, accounts(paper), stamp)
+            elif opening_window(stamp):
                 await execute_open(paper, accounts(paper), stamp)
             elif (stamp.hour >= 17 or stamp.hour < 9) and (next_review is None or stamp >= next_review):
                 next_review = stamp + timedelta(minutes=5)
@@ -617,10 +621,12 @@ async def run(paper, stop, *, review=None):
                 if review is None:
                     day = previous_session(stamp.date() + timedelta(days=int(stamp.hour >= 17)))
                     if day:
+                        cross_opening.prepare(paper, next_session(day))
                         rights_cursor = await cross_rights.recover(paper, str(day), rights_cursor)
         except Exception:
             log.exception("沪深日频组合处理失败")
         try:
-            await asyncio.wait_for(stop.wait(), 8 if opening_window(stamp) else 30)
+            delay = cross_opening.delay(now()) if review is None else (8 if opening_window(stamp) else 30)
+            await asyncio.wait_for(stop.wait(), delay)
         except TimeoutError:
             pass

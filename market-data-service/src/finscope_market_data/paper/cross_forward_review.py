@@ -163,7 +163,7 @@ def decide(total, blocks):
     if total["days"] < WINDOW:
         return Verdict.WATCH, f"还需 {WINDOW - total['days']} 个共同收盘日"
     if any(total[side]["expired"] for side in ("strategy", "control")):
-        return Verdict.WATCH, "存在错过撮合窗口的委托，先复核执行"
+        return Verdict.WATCH, "有计划错过撮合窗口，先复核执行"
     if not all(total[side]["fills"] for side in ("strategy", "control")):
         return Verdict.WATCH, "至少一方没有实际成交"
     if not total["fillDays"] or not all(b["positionDays"] for b in blocks):

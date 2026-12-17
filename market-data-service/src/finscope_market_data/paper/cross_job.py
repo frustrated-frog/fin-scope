@@ -12,7 +12,7 @@ from ..research_archive import DB_NAME
 from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 from .engine import SHANGHAI
-from . import cross_effect, cross_enrollment, cross_forward_review, cross_pnl
+from . import cross_effect, cross_enrollment, cross_forward_review, cross_opening_log, cross_pnl
 from . import cross_alpha_evidence, cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_managed, cross_screen, daily_python
 from .cross_panel import CrossPanel
 from .cross_protocol import (
@@ -777,6 +777,9 @@ def reports(jobs, selected_job=None):
                     if not request.get("personalStudy"):
                         study["forwardReview"] = cross_forward_review.review(
                             db, jobs.lab.index_store, campaign["id"], study, review_at)
+                        audits = [cross_opening_log.latest(db, v["id"], review_at) for v in study["versions"]]
+                        if any(audits):
+                            study["forwardReview"]["opening"] = [item for item in audits if item]
                     study["forwardContributions"] = cross_contributions.compact(
                         cross_contributions.forward(db, study["versions"], attribution=not request.get("personalStudy")),
                         selection["names"]

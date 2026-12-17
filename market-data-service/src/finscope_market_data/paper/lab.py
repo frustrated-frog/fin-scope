@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, model_validator
 from finscope_market_data.models import DataCapability, MinutePriceBar, StockSymbol
 from finscope_market_data.discovery import daily_matrix
 from .opening_feed import OpeningFeed
+from . import cross_opening_log
 from . import classic_study, classic_universe, learning, managed_portfolio, performance, portfolio_signals, portfolio_orders
 from .. import financial_statistics, panel_statistics, research_panel
 from . import asset_pricing, strategy_context, strategy_feedback
@@ -128,7 +129,8 @@ class PaperLab:
               CREATE INDEX IF NOT EXISTS paper_investment_stock ON paper_investment_event(version,code,at);
               CREATE TABLE IF NOT EXISTS paper_point (
                 id INTEGER NOT NULL, at TEXT NOT NULL, point TEXT NOT NULL, PRIMARY KEY(id,at));
-            """ + decision_inputs.SCHEMA + minute_poll.SCHEMA)
+            """ + decision_inputs.SCHEMA + minute_poll.SCHEMA
+                + ("" if hasattr(self, "source_path") else cross_opening_log.SCHEMA))
             if "lifecycle" not in {r["name"] for r in db.execute("PRAGMA table_info(paper_account)")}:
                 db.execute("ALTER TABLE paper_account ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'RUNNING'")
             yield db
@@ -856,6 +858,7 @@ class PaperLab:
     async def run(self, stop):
         async with asyncio.TaskGroup() as workers:
             workers.create_task(minute_poll.guard_trading_hours(stop, stamp))
+            workers.create_task(minute_poll.guard_trading_hours(stop, stamp, opening=True))
             reconcile = True
             while not stop.is_set():
                 started = stamp()

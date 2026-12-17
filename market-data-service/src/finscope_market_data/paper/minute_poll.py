@@ -61,20 +61,28 @@ def awake_seconds(now):
     return max(0, int((end - now).total_seconds()))
 
 
-async def guard_trading_hours(stop, clock):
-    """Hold a bounded macOS idle-sleep assertion while intraday workers need the host."""
+def opening_seconds(now):
+    if now.hour != 9 or not trading_date(now.date()):
+        return 0
+    deadline = now.replace(minute=40, second=0, microsecond=0)
+    return max(0, int((deadline - now).total_seconds()))
+
+
+async def guard_trading_hours(stop, clock, *, opening=False):
+    """Use a bounded AC-only system assertion near the open in addition to the idle guard."""
     if sys.platform != "darwin":
         return
     process = None
     try:
         while not stop.is_set():
-            duration = awake_seconds(clock())
+            current = clock()
+            duration = opening_seconds(current) if opening else awake_seconds(current)
             if duration and (process is None or process.returncode is not None):
                 try:
                     process = await asyncio.create_subprocess_exec(
-                        "/usr/bin/caffeinate", "-i", "-t", str(duration), "-w", str(os.getpid()))
+                        "/usr/bin/caffeinate", "-s" if opening else "-i", "-t", str(duration), "-w", str(os.getpid()))
                 except OSError:
-                    logging.getLogger(__name__).exception("Could not hold trading-hours idle sleep assertion")
+                    logging.getLogger(__name__).exception("Could not hold trading-hours sleep assertion")
             if not duration and process is not None and process.returncode is None:
                 with suppress(ProcessLookupError):
                     process.terminate()
