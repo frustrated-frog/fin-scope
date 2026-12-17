@@ -189,33 +189,52 @@
   list-style: none;
 }
 
-.agent-sidebar-list li button {
+.agent-session-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  transition: background-color 130ms ease, border-color 130ms ease;
+}
+
+.agent-session-item:hover {
+  background: var(--ac-hover);
+}
+
+.agent-session-item.is-active {
+  border-color: color-mix(in srgb, var(--ac-cyan) 36%, var(--ac-line));
+  background: var(--ac-cyan-soft);
+  box-shadow: inset 3px 0 0 var(--ac-cyan);
+}
+
+.agent-session-trigger {
   display: grid;
   gap: 3px;
   width: 100%;
-  padding: 9px 10px;
-  border: 1px solid transparent;
+  min-width: 0;
+  padding: 9px 6px 9px 10px;
+  border: none;
   border-radius: 8px;
   background: transparent;
   color: var(--ac-ink-soft);
   text-align: left;
   cursor: pointer;
-  transition: background-color 130ms ease, border-color 130ms ease;
 }
 
-.agent-sidebar-list li button:hover:not(:disabled) {
-  background: var(--ac-hover);
+.agent-session-item:hover .agent-session-trigger,
+.agent-session-item.is-active .agent-session-trigger {
   color: var(--ac-ink);
 }
 
-.agent-sidebar-list li button.is-active {
-  border-color: color-mix(in srgb, var(--ac-cyan) 36%, var(--ac-line));
-  background: var(--ac-cyan-soft);
-  box-shadow: inset 3px 0 0 var(--ac-cyan);
-  color: var(--ac-ink);
+.agent-session-trigger:disabled {
+  cursor: default;
 }
 
-.agent-sidebar-list li strong {
+.agent-session-trigger strong {
   overflow: hidden;
   font-size: 12px;
   font-weight: 600;
@@ -223,9 +242,125 @@
   white-space: nowrap;
 }
 
-.agent-sidebar-list li small {
+.agent-session-trigger small {
   color: var(--ac-faint);
   font: 500 11px/1 var(--ac-mono);
+}
+
+.agent-session-rename-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-right: 4px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ac-faint);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 130ms ease, color 130ms ease, border-color 130ms ease, background-color 130ms ease;
+}
+
+.agent-session-item:hover .agent-session-rename-btn,
+.agent-session-item:focus-within .agent-session-rename-btn,
+.agent-session-item.is-active .agent-session-rename-btn {
+  opacity: 1;
+}
+
+.agent-session-rename-btn:hover {
+  border-color: color-mix(in srgb, var(--ac-cyan) 40%, var(--ac-line));
+  background: var(--ac-control);
+  color: var(--ac-cyan);
+}
+
+.agent-session-rename-btn svg,
+.agent-title-rename-btn svg,
+.agent-rename-actions button svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.agent-rename-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.agent-rename-form.is-sidebar {
+  padding: 5px 6px;
+  border: 1px solid color-mix(in srgb, var(--ac-cyan) 48%, var(--ac-line));
+  border-radius: 8px;
+  background: var(--ac-control);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ac-cyan) 14%, transparent);
+}
+
+.agent-rename-form.is-header {
+  padding: 3px 5px;
+  border: 1px solid color-mix(in srgb, var(--ac-cyan) 48%, var(--ac-line));
+  border-radius: 8px;
+  background: var(--ac-control);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ac-cyan) 14%, transparent);
+}
+
+.agent-rename-form input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+  color: var(--ac-ink);
+  font-size: 12px;
+  font-weight: 600;
+  outline: none;
+}
+
+.agent-rename-form.is-header input {
+  width: clamp(160px, 24vw, 320px);
+  font-size: 13px;
+}
+
+.agent-rename-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+
+.agent-rename-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--ac-line-soft);
+  border-radius: 6px;
+  background: var(--ac-inset);
+  color: var(--ac-muted);
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.agent-rename-actions button.is-confirm:hover {
+  border-color: color-mix(in srgb, var(--ac-cyan) 50%, var(--ac-line));
+  background: var(--ac-cyan-soft);
+  color: var(--ac-cyan);
+}
+
+.agent-rename-actions button.is-cancel:hover {
+  border-color: color-mix(in srgb, var(--ac-danger) 45%, var(--ac-line));
+  background: var(--ac-danger-soft);
+  color: var(--ac-danger);
 }
 
 .agent-sidebar-empty {
@@ -303,7 +438,7 @@
 
 .agent-active-title {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   min-width: 0;
 }
@@ -322,36 +457,28 @@
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 340px;
+  max-width: 460px;
 }
 
-.agent-session-select {
+.agent-title-rename-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin: 0;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   color: var(--ac-faint);
-  font-size: 11px;
-  font-weight: 600;
+  cursor: pointer;
+  transition: color 130ms ease, border-color 130ms ease, background-color 130ms ease;
 }
 
-.agent-session-select select {
-  width: auto;
-  max-width: 180px;
-  height: 30px;
-  padding: 0 9px;
-  border: 1px solid var(--ac-line);
-  border-radius: 7px;
+.agent-title-rename-btn:hover {
+  border-color: color-mix(in srgb, var(--ac-cyan) 42%, var(--ac-line));
   background: var(--ac-control);
-  color: var(--ac-ink-soft);
-  font-size: 12px;
-  box-shadow: none;
-}
-
-.agent-session-select select:focus {
-  transform: none;
-  border-color: var(--ac-cyan);
-  outline: none;
+  color: var(--ac-cyan);
 }
 
 .agent-status-cluster {
@@ -1051,10 +1178,7 @@
 
 @media (max-width: 1020px) {
   .agent-conversation {
-    grid-template-columns: 1fr;
-  }
-  .agent-sidebar {
-    display: none;
+    grid-template-columns: 208px minmax(0, 1fr);
   }
 }
 

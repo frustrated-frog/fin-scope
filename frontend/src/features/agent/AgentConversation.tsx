@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm';
 import {
   AgentApiError, AgentEndpoint, AgentPageContext, AgentSession, AgentJob,
   selectedAgentSession, selectAgentSession, newAgentSession, listAgentSessions, loadAgentHistory,
+  readAgentSessionTitles, saveAgentSessionTitle,
   newAgentInputId, startAgentRequest, readAgentRequest, cancelAgentRequest
 } from './agentClient';
 import { agentAnswer, historyMessages, ConversationMessage } from './agentHistory';
@@ -53,6 +54,10 @@ export function AgentConversation({ endpoint, context }: AgentConversationProps)
   const [activeClarificationId, setActiveClarificationId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(() => selectedAgentSession(endpoint));
+  const [customTitles, setCustomTitles] = useState<Record<string, string>>(() => readAgentSessionTitles(endpoint));
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editingSurface, setEditingSurface] = useState<'sidebar' | 'header' | null>(null);
+  const [editingTitle, setEditingTitle] = useState('');
   const [restoring, setRestoring] = useState(false);
   const [historyRevision, setHistoryRevision] = useState(0);
   const [before, setBefore] = useState<number | null>(null);
@@ -62,7 +67,21 @@ export function AgentConversation({ endpoint, context }: AgentConversationProps)
   const abortRef = useRef<AbortController | null>(null);
   const questionRef = useRef<HTMLTextAreaElement>(null);
   const conversationRef = useRef<HTMLDivElement>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => () => { abortRef.current?.abort(); }, []);
+
+  useEffect(() => {
+    setCustomTitles(readAgentSessionTitles(endpoint));
+    setEditingSessionId(null);
+    setEditingSurface(null);
+  }, [endpoint.href]);
+
+  useEffect(() => {
+    if (editingSessionId) {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }
+  }, [editingSessionId, editingSurface]);
 
   // 离开页面只停止轮询; 服务端继续持有请求, 再进入时从历史恢复并接着查看进度。
   useEffect(() => {
@@ -217,6 +236,8 @@ export function AgentConversation({ endpoint, context }: AgentConversationProps)
   function startNewConversation() {
     selectAgentSession(endpoint, null);
     setSessionId(null);
+    setEditingSessionId(null);
+    setEditingSurface(null);
     setMessages([]);
     setActiveClarificationId(null);
     setDraft('');
@@ -224,8 +245,45 @@ export function AgentConversation({ endpoint, context }: AgentConversationProps)
   }
 
   function switchSession(id: string | null) {
+    setEditingSessionId(null);
+    setEditingSurface(null);
     selectAgentSession(endpoint, id);
     setSessionId(id);
+  }
+
+  function resolveSessionTitle(item: AgentSession): string {
+    return customTitles[item.session_id] || item.title || '未命名会话';
+  }
+
+  function beginRenameSession(id: string, currentTitle: string, surface: 'sidebar' | 'header') {
+    setEditingSessionId(id);
+    setEditingSurface(surface);
+    setEditingTitle(currentTitle);
+  }
+
+  function cancelRenameSession() {
+    setEditingSessionId(null);
+    setEditingSurface(null);
+    setEditingTitle('');
+  }
+
+  function commitRenameSession(event?: FormEvent) {
+    event?.preventDefault();
+    if (!editingSessionId) {
+      return;
+    }
+    const nextTitles = saveAgentSessionTitle(endpoint, editingSessionId, editingTitle);
+    setCustomTitles(nextTitles);
+    setEditingSessionId(null);
+    setEditingSurface(null);
+    setEditingTitle('');
+  }
+
+  function handleRenameKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      cancelRenameSession();
+    }
   }
 
   function chooseSuggestion(suggestion: string) {
@@ -251,7 +309,10 @@ export function AgentConversation({ endpoint, context }: AgentConversationProps)
       ? '上次运行失败'
       : '就绪';
 
-  const activeSessionTitle = sessions.find((item) => item.session_id === sessionId)?.title;
+  const matchedSession = sessions.find((item) => item.session_id === sessionId);
+  const activeSessionTitle = sessionId
+    ? (customTitles[sessionId] || matchedSession?.title || '当前对话')
+    : '新研究对话';
 
   return (
     <section
@@ -286,18 +347,67 @@ export function AgentConversation({ endpoint, context }: AgentConversationProps)
             <ul>
               {sessions.map((item) => {
                 const isActive = item.session_id === sessionId;
+                const displayTitle = resolveSessionTitle(item);
+                const isEditingHere = editingSessionId === item.session_id && editingSurface === 'sidebar';
                 return (
                   <li key={item.session_id}>
-                    <button
-                      type="button"
-                      className={isActive ? 'is-active' : ''}
-                      disabled={busy || restoring}
-                      onClick={() => switchSession(item.session_id)}
-                      title={item.title}
-                    >
-                      <strong>{item.title || '未命名会话'}</strong>
-                      {item.updated_at && <small>{item.updated_at.slice(5, 16).replace('T', ' ')}</small>}
-                    </button>
+                    {isEditingHere ? (
+                      <form className="agent-rename-form is-sidebar" onSubmit={commitRenameSession}>
+                        <input
+                          ref={renameInputRef}
+                          type="text"
+                          aria-label="会话名称"
+                          maxLength={80}
+                          value={editingTitle}
+                          placeholder="输入会话名称"
+                          onChange={(event) => setEditingTitle(event.target.value)}
+                          onKeyDown={handleRenameKeyDown}
+                        />
+                        <div className="agent-rename-actions">
+                          <button type="submit" className="is-confirm" aria-label="保存会话名称" title="保存">
+                            <svg viewBox="0 0 16 16" aria-hidden="true">
+                              <path d="M3.2 8.4l3.1 3.1 6.5-6.8" />
+                            </svg>
+                          </button>
+                          <button
+                            type="button"
+                            className="is-cancel"
+                            aria-label="取消重命名"
+                            title="取消"
+                            onClick={cancelRenameSession}
+                          >
+                            <svg viewBox="0 0 16 16" aria-hidden="true">
+                              <path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" />
+                            </svg>
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className={`agent-session-item${isActive ? ' is-active' : ''}`}>
+                        <button
+                          type="button"
+                          className="agent-session-trigger"
+                          disabled={busy || restoring}
+                          onClick={() => switchSession(item.session_id)}
+                          onDoubleClick={() => beginRenameSession(item.session_id, displayTitle, 'sidebar')}
+                          title={displayTitle}
+                        >
+                          <strong>{displayTitle}</strong>
+                          {item.updated_at && <small>{item.updated_at.slice(5, 16).replace('T', ' ')}</small>}
+                        </button>
+                        <button
+                          type="button"
+                          className="agent-session-rename-btn"
+                          aria-label={`重命名会话 ${displayTitle}`}
+                          title="重命名会话"
+                          onClick={() => beginRenameSession(item.session_id, displayTitle, 'sidebar')}
+                        >
+                          <svg viewBox="0 0 16 16" aria-hidden="true">
+                            <path d="M11.3 2.5a1.5 1.5 0 0 1 2.2 2.2l-7.6 7.6-3.1.8.8-3.1 7.7-7.5z" />
+                          </svg>
+                        </button>
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -323,21 +433,56 @@ export function AgentConversation({ endpoint, context }: AgentConversationProps)
           <div className="agent-session-controls">
             <div className="agent-active-title">
               <span className="agent-stage-code">FINSCOPE // AI</span>
-              <strong>{activeSessionTitle || '新研究对话'}</strong>
+              {sessionId && editingSessionId === sessionId && editingSurface === 'header' ? (
+                <form className="agent-rename-form is-header" onSubmit={commitRenameSession}>
+                  <input
+                    ref={renameInputRef}
+                    type="text"
+                    aria-label="修改当前会话名称"
+                    maxLength={80}
+                    value={editingTitle}
+                    placeholder="输入会话名称"
+                    onChange={(event) => setEditingTitle(event.target.value)}
+                    onKeyDown={handleRenameKeyDown}
+                  />
+                  <div className="agent-rename-actions">
+                    <button type="submit" className="is-confirm" aria-label="保存会话名称" title="保存">
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M3.2 8.4l3.1 3.1 6.5-6.8" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      className="is-cancel"
+                      aria-label="取消重命名"
+                      title="取消"
+                      onClick={cancelRenameSession}
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" />
+                      </svg>
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <strong title={activeSessionTitle}>{activeSessionTitle}</strong>
+                  {sessionId && (
+                    <button
+                      type="button"
+                      className="agent-title-rename-btn"
+                      aria-label="修改当前会话名称"
+                      title="修改会话名称"
+                      onClick={() => beginRenameSession(sessionId, activeSessionTitle, 'header')}
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M11.3 2.5a1.5 1.5 0 0 1 2.2 2.2l-7.6 7.6-3.1.8.8-3.1 7.7-7.5z" />
+                      </svg>
+                    </button>
+                  )}
+                </>
+              )}
             </div>
-            <label className="agent-session-select">
-              <span>历史对话</span>
-              <select
-                aria-label="历史对话"
-                disabled={busy || restoring}
-                value={sessionId ?? ''}
-                onChange={(event) => switchSession(event.target.value || null)}
-              >
-                <option value="">新对话</option>
-                {sessionId && !sessions.some((item) => item.session_id === sessionId) && <option value={sessionId}>当前对话</option>}
-                {sessions.map((item) => <option key={item.session_id} value={item.session_id}>{item.title}</option>)}
-              </select>
-            </label>
           </div>
           <div className="agent-status-cluster">
             {!busy && (

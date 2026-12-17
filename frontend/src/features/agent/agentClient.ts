@@ -42,6 +42,7 @@ type SendAgentMessageInput = {
 type JsonRecord = Record<string, unknown>;
 
 const SESSION_STORAGE_KEY = 'weavria.finscope.sessionId';
+const SESSION_TITLES_STORAGE_KEY = 'weavria.finscope.sessionTitles';
 const LEGACY_SESSION_STORAGE_KEYS = [
   'weavria.marketPulse.sessionId',
   'weavria.finscopeWorkspace.sessionId'
@@ -276,6 +277,46 @@ export function selectAgentSession(endpoint: AgentEndpoint, id: string | null) {
     }
     localStorage.setItem('weavria.finscope.endpoint', endpoint.href);
   } catch { /* 浏览器禁用存储时仍允许当前页对话。 */ }
+}
+export function readAgentSessionTitles(endpoint: AgentEndpoint): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(`${SESSION_TITLES_STORAGE_KEY}:${endpoint.href}`);
+    if (!raw) {
+      return {};
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) {
+      return {};
+    }
+    const titles: Record<string, string> = {};
+    for (const [id, title] of Object.entries(parsed)) {
+      if (typeof title === 'string' && title.trim()) {
+        titles[id] = title.trim();
+      }
+    }
+    return titles;
+  } catch {
+    return {};
+  }
+}
+export function saveAgentSessionTitle(
+  endpoint: AgentEndpoint,
+  sessionId: string,
+  title: string
+): Record<string, string> {
+  const next = readAgentSessionTitles(endpoint);
+  const trimmed = title.trim();
+  if (trimmed) {
+    next[sessionId] = trimmed;
+  } else {
+    delete next[sessionId];
+  }
+  try {
+    localStorage.setItem(`${SESSION_TITLES_STORAGE_KEY}:${endpoint.href}`, JSON.stringify(next));
+  } catch {
+    /* 浏览器禁用存储时仍允许当前页内保留重命名结果。 */
+  }
+  return next;
 }
 export async function newAgentSession(endpoint: AgentEndpoint): Promise<string> {
   const payload = await requestJson(`${endpoint.href}/api/sessions`, { method: 'POST' });

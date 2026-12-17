@@ -211,4 +211,40 @@ describe('Agent execution and history', () => {
     expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/requests/pending/cancel'))).toBe(true);
     expect(screen.getByRole('textbox')).toBeEnabled();
   });
+
+  it('removes the redundant top session select and persists renamed session titles', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('weavria.finscope.sessionId:https://agent.example', 'session-old');
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/history')) {
+        return jsonResponse({ turns: [], requests: [], before: null });
+      }
+      return jsonResponse([{ session_id: 'session-old', title: '今天有关房地产有哪些消息', updated_at: '2026-12-17T10:00:00Z' }]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { unmount } = render(<AgentView agentUrl="https://agent.example" />);
+    expect(await screen.findByRole('button', { name: '重命名会话 今天有关房地产有哪些消息' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: '历史对话' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '重命名会话 今天有关房地产有哪些消息' }));
+    const sidebarInput = screen.getByRole('textbox', { name: '会话名称' });
+    await user.clear(sidebarInput);
+    await user.type(sidebarInput, '地产政策与成交跟踪{Enter}');
+
+    expect(screen.getAllByText('地产政策与成交跟踪')).toHaveLength(2);
+    expect(localStorage.getItem('weavria.finscope.sessionTitles:https://agent.example')).toContain('地产政策与成交跟踪');
+
+    // Header inline rename + Escape cancels cleanly without overwriting
+    await user.click(screen.getByRole('button', { name: '修改当前会话名称' }));
+    const headerInput = screen.getByRole('textbox', { name: '修改当前会话名称' });
+    await user.clear(headerInput);
+    await user.type(headerInput, '临时名称{Escape}');
+    expect(screen.getAllByText('地产政策与成交跟踪')).toHaveLength(2);
+
+    // Persists across remount
+    unmount();
+    render(<AgentView agentUrl="https://agent.example" />);
+    expect(await screen.findByRole('button', { name: '重命名会话 地产政策与成交跟踪' })).toBeInTheDocument();
+  });
 });
