@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..forecast.trading_calendar import previous_session
 from ..risk_factors import BENCHMARK
-from . import classic_universe, cross_contributions, performance_ledger
+from . import classic_universe, cross_contributions, cross_effect, performance_ledger
 from .engine import SHANGHAI
 from .research_capital import CapitalChoice, DEFAULT_CAPITAL, capital_title
 
@@ -428,6 +428,8 @@ def queue_revision(jobs, cutoff, *, research_only=False, leader=False):
         if existing:
             return {"jobId": existing[0]}
         choice = leader_candidate(db, cutoff) if leader else revision_candidate(db, cutoff)
+        if choice and choice[0]["pool"] == "MARKET_DAILY":
+            choice[0]["priorDevelopment"] = cross_effect.history(db, jobs.lab.path.parent, cutoff, choice[0]["job"])
     if not choice:
         return None
     parent = choice[0]
@@ -500,6 +502,8 @@ priorDevelopment 只列原研究的既往迭代在开发段较原主策略的差
         aim = ("原版开发和检验两段扣费收益为正且领先对照。保留它的优势，不假定新版本一定更好。"
                "历史数据可能有未核实权益。不得按检验段调阈值。" + LEADER_AXES[trigger["axis"]][1])
     reference = dict(trigger=trigger, parent=parent, prior=[r["name"] for r in request.get("priorRevisions", [])])
+    if parent.get("priorDevelopment"):
+        aim += cross_effect.FEEDBACK
     if request.get("dailyTiming"):
         from .cross_protocol import TIMING_INPUTS
         aim += TIMING_INPUTS
@@ -558,6 +562,7 @@ def prepare(jobs, request, invoke):
         signal_feedback = signal_studies.collect(jobs, db, cutoff)
         findings = feedback(db, cutoff)
         dynamic, studies_by_id = dynamic_revisions(db, cutoff)
+        prior_effects = cross_effect.history(db, jobs.lab.path.parent, cutoff)
         cross_section = lessons(db, cutoff.date().isoformat())
         prior = [json.loads(row[0]) for row in db.execute("""
             SELECT json_extract(request,'$.direction') FROM paper_job
@@ -585,7 +590,7 @@ def prepare(jobs, request, invoke):
     sources = (*SOURCE_LIBRARY, *studies, *prior_studies, *discover_public(invoke, cutoff.date()))
     evidence = dict(
         sources=sources, marketClose=market_observations(jobs.lab.index_store, cutoff.date()),
-        coveredPools=available, recentForward=findings, previousDirections=prior,
+        coveredPools=available, recentForward=findings, previousDirections=prior, priorDevelopment=prior_effects,
         crossSectionExperiments=cross_section, signalStudies=notes,
         entryTimingStudy=dict(scope=artifact.get("scope"), samples=entry_evidence),
         revisionCandidates={k: {"name": v["rule"]["name"], "hypothesis": v["rule"]["hypothesis"]}
@@ -606,7 +611,7 @@ signalStudies 按投资机制提供可检索的历史成果。horizons 为共同
 策略可读取按前一交易日已披露的连续四季合并净利润、经营现金流、期初及期末总资产。拟定选股或配对条件后可先按开发日试算。
 funding 选择虚拟本金（人民币元）并说明原因，考虑持股数、目标配置、整手、最低佣金和流动性。留空采用 100 万元，允许更高或更低。
 baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCandidates 中的版本，保持其原股票池，只修改一个待检验规则。\n"""
-                  + json.dumps(evidence, ensure_ascii=False))
+                  + (cross_effect.FEEDBACK if prior_effects else "") + json.dumps(evidence, ensure_ascii=False))
     source = next((s for s in sources if s["id"] == plan.sourceId), None)
     if plan.pool not in available or not source:
         raise ValueError("研究方向使用了未提供的来源或股票池")
@@ -621,6 +626,8 @@ baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCa
         terms = plan.funding
         extra = {}
         if revision:
+            if plan.pool == "MARKET_DAILY":
+                revision["priorDevelopment"] = [r for r in prior_effects if revision["job"] in (r["parent"], r["job"])]
             terms = CapitalChoice(capital=int(revision["capital"]), reason=f"沿用研究 #{revision['job']} 的本金，单独比较逻辑调整")
             plan = plan.model_copy(update={"funding": terms})
             extra = dict(dynamicParent=revision, researchOnly=bool(request.get("researchOnly") or revision["researchOnly"]))

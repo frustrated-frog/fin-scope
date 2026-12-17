@@ -12,7 +12,7 @@ from ..research_archive import DB_NAME
 from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 from .engine import SHANGHAI
-from . import cross_enrollment
+from . import cross_effect, cross_enrollment
 from . import cross_alpha_evidence, cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_managed, cross_screen, daily_python
 from .cross_panel import CrossPanel
 from .cross_protocol import (
@@ -322,6 +322,9 @@ def run(jobs, job, request, invoke, program_type):
                     jobs.lab.path.parent, panel, dict(development=development, holdout=holdout), terms["amount"], target_aware=True
                 )
             row.update(development=development, holdout=holdout)
+            if cross_effect.supported(request):
+                row["revisionEffect"] = cross_effect.report(request, row, runtime.revision_checks)
+                row["revisionEffect"]["created"] = datetime.now(SHANGHAI).isoformat()
             if revision:
                 cross_revision.audit(frozen, row, request)
             if not managed and terms and (not daily or request.get("fillRaw") or request.get("fillCloses")):
@@ -750,6 +753,11 @@ def reports(jobs, selected_job=None):
                 a06_regime = None
             for study in studies:
                 revision = study.get("revisionOf")
+                if revision and "revisionEffect" not in study and cross_effect.supported(request):
+                    extra = cross_effect.supplement(jobs.lab.path.parent, campaign["id"],
+                                                    campaign["request"], campaign["result"])
+                    if extra:
+                        study["revisionEffect"] = extra
                 if revision and revision.get("job") and not revision.get("through"):
                     revision["through"] = parent_through(db, revision["job"])
                 if study.get("portfolioAware"):

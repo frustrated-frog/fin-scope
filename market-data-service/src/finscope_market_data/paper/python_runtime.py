@@ -70,7 +70,20 @@ for line in sys.stdin:
             exec(source,ns)
             ctx=json.loads(line)
             if ctx.pop('_crossSection',False):
-                emit({'result':ns['decide'](ctx)})
+                if not ctx.pop('_revisionProbe',False):
+                    emit({'result':ns['decide'](ctx)})
+                    continue
+                checks={}
+                def revision_check(code, condition):
+                    if (type(code) is not str or code in checks or
+                            (condition is not None and type(condition) is not bool)):
+                        checks['!invalid']=None
+                    else:
+                        checks[code]=condition
+                    return condition
+                if ns.setdefault('revision_check',revision_check) is not revision_check:
+                    checks['!invalid']=None
+                emit({'result':ns['decide'](ctx),'checks':checks})
                 continue
             history={c:(history.get(c,[])+rows)[-49:] for c,rows in ctx['bars'].items()}
             for c,rows in history.items():
@@ -125,6 +138,7 @@ class PythonStrategy:
         self.factor_values = {}
         self.factor_names = None
         self.program = program
+        self.revision_checks = {} if "revision_check" in program else None
         self.image = image
         self.name = "finscope-strategy-" + uuid.uuid4().hex
         self.process = None
@@ -316,9 +330,18 @@ class PythonStrategy:
         context = dict(_crossSection=True, day=day, rows=rows, control=control, capital=capital)
         if portfolio is not None:
             context.update(portfolio)
+        trace = getattr(self, "revision_checks", None)
+        if trace is not None:
+            context["_revisionProbe"] = True
         reply = self.exchange(context)
         weights = reply["result"]
         held = (portfolio or {}).get("positionDetails", {})
+        if trace is not None and not control:
+            checks = reply.get("checks")
+            valid = (isinstance(checks, dict) and checks.keys() <= rows.keys() | held.keys() | {"*"}
+                     and ("*" not in checks or len(checks) == 1)
+                     and all(value is None or type(value) is bool for value in checks.values()))
+            trace[day] = checks if valid else None
         if portfolio is not None and isinstance(weights, dict) and "ranked" in weights:
             plan = RankedTargets.model_validate(weights)
             if not set(plan.ranked) <= rows.keys() | held.keys():
