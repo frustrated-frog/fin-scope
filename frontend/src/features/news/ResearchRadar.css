@@ -1,0 +1,847 @@
+/* ============================================================================
+   FinScope Research Radar (研究雷达) — Starlight Glass Event Intelligence Desk
+   Harmonizes with the starry obsidian workspace across mode switcher,
+   command masthead, overview KPIs, state filters, notification popover,
+   and high-priority event cards.
+   ============================================================================ */
+
+/* Unified Starlight Glass Mode Switcher (实时资讯 / 新闻河流 / 研究雷达) */
+.news-workspace .news-mode-switcher {
+  display: inline-flex;
+  justify-self: start;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid rgba(145, 188, 226, 0.18);
+  border-radius: 10px;
+  background: rgba(14, 24, 38, 0.56);
+  backdrop-filter: blur(12px) saturate(125%);
+  -webkit-backdrop-filter: blur(12px) saturate(125%);
+  box-shadow: inset 0 1px 0 rgba(215, 236, 255, 0.10);
+}
+
+.app-shell[data-theme="light"] .news-workspace .news-mode-switcher {
+  border-color: rgba(30, 64, 104, 0.15);
+  background: rgba(255, 255, 255, 0.80);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+.news-workspace .news-mode-switcher button {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+
+.news-workspace .news-mode-switcher button:hover:not(.active) {
+  color: var(--ink);
+  background: rgba(99, 220, 206, 0.08);
+}
+
+.news-workspace .news-mode-switcher button.active {
+  border-color: rgba(99, 220, 206, 0.42);
+  background: rgba(99, 220, 206, 0.14);
+  color: #63dcce;
+  font-weight: 700;
+}
+
+.app-shell[data-theme="light"] .news-workspace .news-mode-switcher button.active {
+  border-color: rgba(0, 118, 111, 0.36);
+  background: rgba(0, 118, 111, 0.11);
+  color: #00766f;
+}
+
+/* Radar Sub-Tab Switcher (事件列表 / 最近变化) */
+.news-workspace > .radar-state-filters {
+  display: inline-flex;
+  justify-self: start;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid rgba(145, 188, 226, 0.16);
+  border-radius: 8px;
+  background: rgba(12, 21, 34, 0.46);
+  backdrop-filter: blur(10px);
+}
+
+.app-shell[data-theme="light"] .news-workspace > .radar-state-filters {
+  border-color: rgba(30, 64, 104, 0.14);
+  background: rgba(242, 247, 252, 0.82);
+}
+
+/* ============================================================================
+   1. Radar View Tokens & Root Layout
+   ============================================================================ */
+
+.news-view.radar-view {
+  --rr-panel:
+    radial-gradient(ellipse 64% 88% at 4% 0%, rgba(99, 220, 206, 0.07), transparent 56%),
+    linear-gradient(150deg, rgba(22, 36, 54, 0.56) 0%, rgba(13, 22, 34, 0.44) 60%, rgba(18, 30, 46, 0.52) 100%);
+  --rr-panel-card:
+    linear-gradient(152deg, rgba(20, 33, 50, 0.54) 0%, rgba(12, 21, 33, 0.44) 100%);
+  --rr-panel-solid: rgba(16, 27, 41, 0.94);
+  --rr-head-wash: linear-gradient(180deg, rgba(165, 208, 248, 0.06) 0%, rgba(165, 208, 248, 0.01) 100%);
+  --rr-inset: rgba(10, 18, 29, 0.42);
+  --rr-control: rgba(12, 22, 35, 0.54);
+  --rr-hover: rgba(99, 220, 206, 0.085);
+  --rr-line: rgba(145, 188, 226, 0.17);
+  --rr-line-soft: rgba(145, 188, 226, 0.09);
+  --rr-line-strong: rgba(145, 188, 226, 0.30);
+  --rr-specular: inset 0 1px 0 rgba(215, 236, 255, 0.11);
+  --rr-shadow: 0 14px 36px rgba(3, 9, 20, 0.22), var(--rr-specular);
+
+  --rr-ink: #eef5fc;
+  --rr-ink-soft: #c5d6e6;
+  --rr-muted: #93abc2;
+  --rr-faint: #738ba2;
+
+  --rr-accent: #63dcce;
+  --rr-accent-soft: rgba(99, 220, 206, 0.14);
+  --rr-amber: #f5b84c;
+  --rr-amber-soft: rgba(245, 184, 76, 0.15);
+  --rr-blue: #6ec1f8;
+  --rr-blue-soft: rgba(110, 193, 248, 0.14);
+  --rr-green: #50ddb1;
+  --rr-green-soft: rgba(80, 221, 177, 0.14);
+  --rr-up: #ff867a;
+
+  --rr-radius: 10px;
+  --rr-mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
+  --rr-num-shadow: 0 1px 2px rgba(3, 9, 18, 0.42);
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  color: var(--rr-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-shell[data-theme="light"] .news-view.radar-view {
+  --rr-panel:
+    radial-gradient(ellipse 64% 88% at 4% 0%, rgba(0, 118, 111, 0.06), transparent 56%),
+    linear-gradient(152deg, rgba(255, 255, 255, 0.84) 0%, rgba(244, 248, 252, 0.76) 100%);
+  --rr-panel-card:
+    linear-gradient(152deg, rgba(255, 255, 255, 0.82) 0%, rgba(244, 248, 252, 0.74) 100%);
+  --rr-panel-solid: rgba(255, 255, 255, 0.96);
+  --rr-head-wash: linear-gradient(180deg, rgba(255, 255, 255, 0.56) 0%, rgba(240, 246, 252, 0.16) 100%);
+  --rr-inset: rgba(235, 242, 249, 0.56);
+  --rr-control: rgba(255, 255, 255, 0.88);
+  --rr-hover: rgba(0, 118, 111, 0.07);
+  --rr-line: rgba(30, 64, 104, 0.15);
+  --rr-line-soft: rgba(30, 64, 104, 0.085);
+  --rr-line-strong: rgba(30, 64, 104, 0.28);
+  --rr-specular: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --rr-shadow: 0 10px 26px rgba(16, 36, 62, 0.07), var(--rr-specular);
+
+  --rr-ink: #0f1d2b;
+  --rr-ink-soft: #2c4156;
+  --rr-muted: #52687e;
+  --rr-faint: #6c8297;
+
+  --rr-accent: #00766f;
+  --rr-accent-soft: rgba(0, 118, 111, 0.11);
+  --rr-amber: #a65e00;
+  --rr-amber-soft: rgba(166, 94, 0, 0.11);
+  --rr-blue: #1d63b8;
+  --rr-blue-soft: rgba(29, 99, 184, 0.10);
+  --rr-green: #13845c;
+  --rr-green-soft: rgba(19, 132, 92, 0.11);
+  --rr-up: #c93b3b;
+  --rr-num-shadow: none;
+}
+
+/* ============================================================================
+   2. Command Masthead, Category Rail & Overview Strip
+   ============================================================================ */
+
+.radar-view .radar-command-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  padding: 16px 20px;
+  border: 1px solid var(--rr-line);
+  border-radius: var(--rr-radius);
+  background: var(--rr-panel);
+  backdrop-filter: blur(12px) saturate(125%);
+  -webkit-backdrop-filter: blur(12px) saturate(125%);
+  box-shadow: var(--rr-shadow);
+}
+
+.radar-view .radar-command-bar::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 20px;
+  width: 24%;
+  height: 2px;
+  background: linear-gradient(90deg, var(--rr-accent), transparent);
+  opacity: 0.88;
+}
+
+.radar-view .news-live-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--rr-accent);
+  font: 700 11px/1 var(--rr-mono);
+  letter-spacing: 0.09em;
+}
+
+.radar-view .news-live-label span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rr-accent);
+  box-shadow: 0 0 8px var(--rr-accent);
+}
+
+.radar-view .news-command-copy h1 {
+  margin: 5px 0 3px;
+  color: var(--rr-ink);
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.radar-view .news-command-copy p {
+  margin: 0;
+  color: var(--rr-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.radar-view .news-sync-state {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.radar-view .news-sync-state > span,
+.radar-view .news-sync-state > strong {
+  padding: 4px 10px;
+  border: 1px solid var(--rr-line-soft);
+  border-radius: 7px;
+  background: var(--rr-inset);
+  color: var(--rr-muted);
+  font: 600 11px/1.2 var(--rr-mono);
+}
+
+.radar-view .news-sync-state > strong {
+  color: var(--rr-ink-soft);
+}
+
+.radar-view .news-sync-state > small {
+  color: var(--rr-amber);
+  font-size: 11px;
+}
+
+.radar-view .news-refresh {
+  min-height: 32px;
+  padding: 0 13px;
+  border: 1px solid color-mix(in srgb, var(--rr-accent) 44%, var(--rr-line));
+  border-radius: 7px;
+  background: var(--rr-accent-soft);
+  color: var(--rr-accent);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.radar-view .news-refresh:hover:not(:disabled) {
+  border-color: var(--rr-accent);
+  background: color-mix(in srgb, var(--rr-accent) 22%, transparent);
+}
+
+/* Category Rail */
+.radar-view .news-category-rail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--rr-line);
+  border-radius: var(--rr-radius);
+  background: var(--rr-panel);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: var(--rr-specular);
+}
+
+.radar-view .news-category-rail button {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--rr-inset);
+  color: var(--rr-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 130ms ease, background-color 130ms ease, color 130ms ease;
+}
+
+.radar-view .news-category-rail button:hover:not(.active) {
+  border-color: var(--rr-line);
+  color: var(--rr-ink);
+}
+
+.radar-view .news-category-rail button.active {
+  border-color: color-mix(in srgb, var(--rr-accent) 44%, var(--rr-line));
+  background: var(--rr-accent-soft);
+  color: var(--rr-accent);
+  font-weight: 700;
+}
+
+/* Overview Telemetry Strip + Search */
+.radar-view .radar-overview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(120px, 165px)) minmax(260px, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+
+.radar-view .radar-overview > article,
+.radar-view .radar-overview > label {
+  min-width: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--rr-line);
+  border-radius: var(--rr-radius);
+  background: var(--rr-panel);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: var(--rr-shadow);
+}
+
+.radar-view .radar-overview > article {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+}
+
+.radar-view .radar-overview > article span {
+  color: var(--rr-faint);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.radar-view .radar-overview > article strong {
+  color: var(--rr-ink);
+  font: 700 24px/1.1 var(--rr-mono);
+  text-shadow: var(--rr-num-shadow);
+}
+
+.radar-view .radar-overview > article:nth-child(2) strong {
+  color: var(--rr-amber);
+}
+
+.radar-view .radar-overview > article:nth-child(3) strong {
+  color: var(--rr-accent);
+}
+
+.radar-view .radar-overview > label.news-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.radar-view .radar-overview > label.news-search span {
+  color: var(--rr-faint);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.radar-view .radar-overview > label.news-search input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--rr-line);
+  border-radius: 7px;
+  background: var(--rr-control);
+  color: var(--rr-ink);
+  font-size: 13px;
+  box-shadow: none;
+}
+
+.radar-view .radar-overview > label.news-search input:focus {
+  transform: none;
+  border-color: var(--rr-accent);
+  outline: none;
+}
+
+/* Work Rail (State Filters + Notification Trigger) */
+.radar-view .radar-work-rail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.radar-state-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--rr-line, rgba(145, 188, 226, 0.17));
+  border-radius: 8px;
+  background: var(--rr-inset, rgba(10, 18, 29, 0.42));
+}
+
+.radar-state-filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 29px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rr-muted, var(--muted));
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.radar-state-filters button:hover:not(.active) {
+  color: var(--rr-ink, var(--ink));
+  background: rgba(99, 220, 206, 0.08);
+}
+
+.radar-state-filters button.active,
+.radar-state-filters button[aria-pressed="true"] {
+  border-color: rgba(99, 220, 206, 0.42);
+  background: rgba(99, 220, 206, 0.14);
+  color: #63dcce;
+  font-weight: 700;
+}
+
+.app-shell[data-theme="light"] .radar-state-filters button.active,
+.app-shell[data-theme="light"] .radar-state-filters button[aria-pressed="true"] {
+  border-color: rgba(0, 118, 111, 0.36);
+  background: rgba(0, 118, 111, 0.11);
+  color: #00766f;
+}
+
+.radar-notification-shell {
+  position: relative;
+}
+
+.radar-view .radar-notification-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--rr-line);
+  border-radius: 8px;
+  background: var(--rr-control);
+  color: var(--rr-ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.radar-view .radar-notification-trigger span {
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--rr-amber-soft);
+  color: var(--rr-amber);
+  font: 700 11px/1.2 var(--rr-mono);
+}
+
+.radar-view .radar-notification-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 18;
+  width: min(380px, 90vw);
+  padding: 12px;
+  border: 1px solid var(--rr-line-strong);
+  border-radius: 10px;
+  background: var(--rr-panel-solid);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 18px 42px rgba(2, 8, 18, 0.45);
+}
+
+.radar-view .radar-notification-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--rr-line-soft);
+}
+
+.radar-view .radar-notification-panel ul {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.radar-view .radar-notification-panel li button {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--rr-line-soft);
+  border-radius: 7px;
+  background: var(--rr-inset);
+  color: var(--rr-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.radar-view .radar-notification-panel li.is-unread button {
+  border-left: 3px solid var(--rr-amber);
+}
+
+/* Degraded Warning Banner */
+.radar-view .news-degraded {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 14px;
+  border: 1px solid color-mix(in srgb, var(--rr-amber) 38%, var(--rr-line));
+  border-left: 3px solid var(--rr-amber);
+  border-radius: 8px;
+  background: var(--rr-amber-soft);
+  color: var(--rr-ink-soft);
+  font-size: 12px;
+}
+
+.radar-view .news-degraded span {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--rr-amber);
+  color: #0b1117;
+  font: 800 11px/1 var(--rr-mono);
+}
+
+/* ============================================================================
+   3. High-Priority Event Feed & Cards (.radar-focus-panel + .radar-event-card)
+   ============================================================================ */
+
+.radar-view .radar-focus-panel {
+  border: 1px solid var(--rr-line);
+  border-radius: var(--rr-radius);
+  background: var(--rr-panel);
+  backdrop-filter: blur(12px) saturate(125%);
+  -webkit-backdrop-filter: blur(12px) saturate(125%);
+  box-shadow: var(--rr-shadow);
+  padding: 0;
+  overflow: hidden;
+}
+
+.radar-view .news-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--rr-line-soft);
+  background: var(--rr-head-wash);
+}
+
+.radar-view .news-section-heading > div span {
+  display: block;
+  color: var(--rr-accent);
+  font: 700 11px/1 var(--rr-mono);
+  letter-spacing: 0.08em;
+}
+
+.radar-view .news-section-heading h2 {
+  margin: 3px 0 0;
+  color: var(--rr-ink);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.radar-view .news-section-heading > strong {
+  padding: 3px 9px;
+  border: 1px solid var(--rr-line-soft);
+  border-radius: 99px;
+  background: var(--rr-inset);
+  color: var(--rr-accent);
+  font: 700 12px/1 var(--rr-mono);
+}
+
+.radar-view .radar-event-list {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 18px;
+}
+
+.radar-view .radar-event-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  gap: 16px;
+  padding: 16px 18px;
+  border: 1px solid var(--rr-line);
+  border-radius: var(--rr-radius);
+  background: var(--rr-panel-card);
+  box-shadow: var(--rr-specular);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.radar-view .radar-event-card:hover {
+  border-color: var(--rr-line-strong);
+  background: var(--rr-panel);
+}
+
+.radar-view .radar-event-card.is-related {
+  border-color: color-mix(in srgb, var(--rr-accent) 44%, var(--rr-line));
+  box-shadow: inset 3px 0 0 var(--rr-accent), var(--rr-specular);
+}
+
+.radar-view .radar-event-score {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 5px;
+  padding: 12px 8px;
+  border: 1px solid var(--rr-line-soft);
+  border-radius: 8px;
+  background: var(--rr-inset);
+}
+
+.radar-view .radar-event-score strong {
+  color: var(--rr-amber);
+  font: 800 26px/1 var(--rr-mono);
+  text-shadow: var(--rr-num-shadow);
+}
+
+.radar-view .radar-event-score span {
+  color: var(--rr-faint);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.radar-view .radar-event-score small {
+  margin-top: 2px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--rr-amber-soft);
+  color: var(--rr-amber);
+  font: 700 11px/1.1 var(--rr-mono);
+}
+
+.radar-view .radar-event-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.radar-view .radar-event-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.radar-view .radar-event-meta time {
+  color: var(--rr-faint);
+  font: 600 11px/1 var(--rr-mono);
+}
+
+.radar-view .radar-recommendation {
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--rr-amber) 36%, var(--rr-line));
+  border-radius: 5px;
+  background: var(--rr-amber-soft);
+  color: var(--rr-amber);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.radar-view .radar-hotspot-state {
+  padding: 3px 8px;
+  border: 1px solid var(--rr-line-soft);
+  border-radius: 5px;
+  background: var(--rr-inset);
+  color: var(--rr-ink-soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.radar-view .radar-interpretation-ready {
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--rr-green) 38%, var(--rr-line));
+  border-radius: 5px;
+  background: var(--rr-green-soft);
+  color: var(--rr-green);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.radar-view .radar-event-unread {
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--rr-blue-soft);
+  color: var(--rr-blue);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.radar-view .radar-event-followed {
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--rr-accent-soft);
+  color: var(--rr-accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.radar-view .radar-event-body h3 {
+  margin: 10px 0 6px;
+  color: var(--rr-ink);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.radar-view .radar-event-summary {
+  margin: 0;
+  color: var(--rr-ink-soft);
+  font-size: 13px;
+  line-height: 1.68;
+}
+
+.radar-view .radar-watchlist-reason {
+  margin: 10px 0 0;
+  color: var(--rr-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.radar-view .radar-watchlist-reason.related {
+  color: var(--rr-accent);
+}
+
+.radar-view .radar-reason-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.radar-view .radar-reason-list li {
+  color: var(--rr-muted);
+  font-size: 12px;
+}
+
+.radar-view .radar-reason-list li::before {
+  content: '✓';
+  margin-right: 5px;
+  color: var(--rr-accent);
+  font-weight: 700;
+}
+
+.radar-view .radar-event-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.radar-view .radar-event-actions button {
+  min-height: 32px;
+  padding: 0 13px;
+  border: 1px solid var(--rr-line);
+  border-radius: 7px;
+  background: var(--rr-control);
+  color: var(--rr-ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.radar-view .radar-event-actions button:hover {
+  border-color: var(--rr-accent);
+  background: var(--rr-hover);
+  color: var(--rr-accent);
+}
+
+.radar-view .radar-event-actions .secondary-button {
+  border-color: color-mix(in srgb, var(--rr-accent) 44%, var(--rr-line));
+  background: var(--rr-accent-soft);
+  color: var(--rr-accent);
+}
+
+.radar-view .radar-event-disposition {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rr-line-soft);
+}
+
+.radar-view .radar-event-disposition button {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--rr-faint);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.radar-view .radar-event-disposition button + button::before {
+  content: '·';
+  margin-right: 8px;
+  color: var(--rr-line-strong);
+}
+
+.radar-view .radar-event-disposition button:hover,
+.radar-view .radar-event-disposition button[aria-pressed="true"] {
+  color: var(--rr-accent);
+}
+
+@media (max-width: 960px) {
+  .radar-view .radar-overview {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .radar-view .radar-overview > label.news-search {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 640px) {
+  .radar-view .radar-event-card {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .radar-view .radar-command-bar,
+  .radar-view .news-category-rail,
+  .radar-view .radar-overview > article,
+  .radar-view .radar-overview > label,
+  .radar-view .radar-focus-panel {
+    background: var(--rr-panel-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

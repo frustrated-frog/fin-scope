@@ -10,6 +10,7 @@ import {RadarEventDetailDrawer} from './RadarEventDetailDrawer';
 import {loadRadarEventOverview} from './radarEventDetailApi';
 import {matchesRadarState, RadarStateFilters} from './RadarStateFilters';
 import {RadarNotificationPanel} from './RadarNotificationPanel';
+import './ResearchRadar.css';
 import type {
     RadarEvent,
     RadarEventDetail,
