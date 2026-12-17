@@ -1,10 +1,11 @@
 """Reconcile a funded strategy against its own control, by security and settlement day."""
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 import json
+from math import isfinite
 
 from ..forecast.trading_calendar import consecutive_observed_sessions
-from . import cross_trade_path, forward_attribution, research_rights
+from . import cross_pnl, cross_rights, cross_trade_path, forward_attribution, research_rights
 from .engine import money
 
 
@@ -120,14 +121,60 @@ class Recorder:
         self.points[arm].append(point)
 
 
-def forward(db, versions, cutoff="9999"):
+def settled_leg(points, capital):
+    review = trade_review(points, capital, detail=True)
+    if review.get("reason") or abs(review["unallocated"]) > .01:
+        return None
+    peak, drawdown, orders = capital, 0., []
+    for point in points:
+        if point["at"][11:16] == "15:00":
+            value = point["equity"]
+            if not isfinite(value) or value <= 0:
+                return None
+            peak = max(peak, value)
+            drawdown = max(drawdown, 1 - value / peak)
+        orders.extend(dict(e, at=point["at"]) for e in point["events"] if e["action"] in ("成交", "未成交"))
+    fills = [e for e in orders if e["action"] == "成交"]
+    metrics = {"net": points[-1]["equity"] / capital - 1, "maximumDrawdown": drawdown,
+               "fills": len(fills), "fees": money(sum(e["fee"] for e in fills))}
+    return metrics, review, orders
+
+
+def settled_attribution(db, legs, points, end, cutoff):
+    capital = legs[False]["capital"]
+    if capital <= 0:
+        return {"reason": "缺少有效本金"}
+    dates, paired = [], []
+    for side, series in zip((False, True), points):
+        # Do not let today's opening trades enter yesterday's close-to-close bridge.
+        window = [p for p in series if p["at"][:10] <= end]
+        closes = [p for p in window if p["at"][11:16] == "15:00"]
+        if not closes or len(window) > 2000 or window[-1] != closes[-1]:
+            return {"reason": "需要完整的共同收盘记录"}
+        current = [p["at"][:10] for p in closes]
+        if dates and dates != current:
+            return {"reason": "两个账户的收盘日期不一致"}
+        dates = current
+        cross_rights.reconcile(db, legs[side]["id"], window, cutoff=cutoff)
+        leg = settled_leg(window, capital)
+        if not leg:
+            return {"reason": "模拟账户有未核权益、旧价或未分摊损益"}
+        paired.append((*leg, [p["equity"] / capital for p in closes]))
+    return cross_pnl.compare(capital, dates, *paired)
+
+
+def forward(db, versions, cutoff="9999", *, attribution=False):
     legs = {v["control"]: v for v in versions}
     if len(versions) != 2 or legs.keys() != {False, True} or legs[False]["capital"] != legs[True]["capital"]:
         return dict(reason="需要同本金的主策略和对照账户")
     points = [[json.loads(raw) for raw, in db.execute(
         "SELECT point FROM paper_point WHERE id=? AND at<=? ORDER BY at", (legs[control]["id"], cutoff)
     )] for control in (False, True)]
-    return compare(points, legs[False]["capital"])
+    result = compare(points, legs[False]["capital"])
+    if attribution and result.get("end"):
+        through = None if cutoff == "9999" else datetime.fromisoformat(cutoff)
+        result["pnlAttribution"] = settled_attribution(db, legs, points, result["end"], through)
+    return result
 
 
 def compact(result, names, limit=10):

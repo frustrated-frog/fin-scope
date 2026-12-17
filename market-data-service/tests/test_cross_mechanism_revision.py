@@ -119,6 +119,8 @@ def test_forward_includes_separate_settled_cash_and_control_only_losses_excludes
         assert result["days"] == 2 and result["onlyControl"]["net"] == -110
         assert result["strategy"]["fees"] == 10 and result["control"]["maximumDrawdown"] == pytest.approx(.011)
         assert result["onlyControl"]["examples"][0]["code"] == "B"
+        assert result["pnlAttribution"]["difference"]["exit"] == 300
+        assert result["pnlAttribution"]["difference"]["cost"] == 0
         assert "2026-12-03" not in json.dumps(result)
         db.execute("UPDATE paper_point SET point=json_set(point,'$.stale',json('[1]')) WHERE id=2 AND at=?",
                    (cutoff.isoformat(),))

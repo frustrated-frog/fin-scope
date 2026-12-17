@@ -1,10 +1,9 @@
 """Bounded, settled evidence for a single five-minute parent. No holdout observations here."""
 from datetime import date
 import json
-from math import isfinite
 
 from ..forecast.trading_calendar import previous_session
-from . import cross_contributions, cross_enrollment, cross_rights
+from . import cross_contributions, cross_enrollment, cross_pnl, cross_rights
 from .engine import money
 
 ORDER_FIELDS = ("at", "code", "side", "action", "quantity", "quantityRequested", "price", "fee", "fillStatus", "reason")
@@ -73,35 +72,19 @@ def development(sample, sessions):
             return None
         legs.append((sample[side], report, sample[orders]))
     summary = evidence(sample["start"], sample["end"], sample["days"], *legs)
+    summary["pnlAttribution"] = cross_pnl.historical(sample)
     sales = partial_sales(sample, sessions)
     summary["partialSales"] = dict(count=len(sales), recent=sales[-6:])
     return summary
-
-
-def settled_leg(points, capital):
-    review = cross_contributions.trade_review(points, capital, detail=True)
-    if review.get("reason") or abs(review["unallocated"]) > .01:
-        return None
-    peak, drawdown, orders = capital, 0., []
-    for point in points:
-        if point["at"][11:16] == "15:00":
-            value = point["equity"]
-            if not isfinite(value) or value <= 0:
-                return None
-            peak = max(peak, value)
-            drawdown = max(drawdown, 1 - value / peak)
-        orders.extend(dict(e, at=point["at"]) for e in point["events"] if e["action"] in ("成交", "未成交"))
-    fills = [e for e in orders if e["action"] == "成交"]
-    metrics = dict(net=points[-1]["equity"] / capital - 1, maximumDrawdown=drawdown,
-                   fills=len(fills), fees=money(sum(e["fee"] for e in fills)))
-    return metrics, review, orders
 
 
 def forward(db, versions, cutoff):
     """Read both books through a common, complete close. Never use an intraday mark as settlement."""
     if len(versions) != 2 or {v["control"] for v in versions} != {True, False}:
         return None
-    legs, dates = [], []
+    if versions[0]["capital"] != versions[1]["capital"] or versions[0]["capital"] <= 0:
+        return None
+    legs, dates, series = [], [], []
     for version in sorted(versions, key=lambda v: v["control"]):
         account = db.execute("SELECT started FROM paper_account WHERE id=? AND lifecycle='RUNNING'",
                              (version["id"],)).fetchone()
@@ -119,10 +102,14 @@ def forward(db, versions, cutoff):
             return None
         dates = closes
         cross_rights.reconcile(db, version["id"], points, cutoff=cutoff)
-        leg = settled_leg(points, version["capital"])
+        leg = cross_contributions.settled_leg(points, version["capital"])
         if not leg:
             return None
         legs.append(leg)
+        series.append([p["equity"] / version["capital"] for p in points if p["at"][11:16] == "15:00"])
     if not any(leg[2] for leg in legs):
         return None
-    return evidence(dates[0], dates[-1], len(dates), *legs)
+    result = evidence(dates[0], dates[-1], len(dates), *legs)
+    result["pnlAttribution"] = cross_pnl.compare(versions[0]["capital"], dates,
+                                                  (*legs[0], series[0]), (*legs[1], series[1]))
+    return result

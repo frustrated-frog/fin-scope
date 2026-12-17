@@ -1,7 +1,7 @@
 """Run the dynamic strategy on the book settled by the actual research matcher."""
 from types import SimpleNamespace
 
-from . import cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_screen
+from . import cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_pnl, cross_screen
 from .cross_cycle import CycleProgram, persistence
 from .cross_focus import valuations
 from .cross_opportunity import quality_inputs
@@ -95,10 +95,15 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
     executed["contributions"] = cross_contributions.compare(attribution.points, capital, executed["indexCurve"])
     if daily:
         executed["tradeReview"] = cross_contributions.trade_review(
-            attribution.points[0], capital, panel=panel, detail=five_minute)
-    if five_minute:
+            attribution.points[0], capital, panel=panel, detail=True)
         executed["controlReview"] = cross_contributions.trade_review(
             attribution.points[1], capital, panel=panel, detail=True)
+        if not five_minute:
+            executed["pnlAttribution"] = cross_pnl.historical(executed)
+            executed.pop("controlReview")
+            executed["tradeReview"].pop("trades", None)
+            executed["tradeReview"].pop("switches", None)
+    if five_minute:
         executed["unresolved"] = sorted({claim for arm in attribution.points for p in arm
                                           for claim in p.get("unresolvedActions", [])})
     if five_minute and isinstance(runtime, PersonalRuntime):

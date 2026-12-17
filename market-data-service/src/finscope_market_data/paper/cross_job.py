@@ -12,7 +12,7 @@ from ..research_archive import DB_NAME
 from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 from .engine import SHANGHAI
-from . import cross_effect, cross_enrollment
+from . import cross_effect, cross_enrollment, cross_pnl
 from . import cross_alpha_evidence, cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_managed, cross_screen, daily_python
 from .cross_panel import CrossPanel
 from .cross_protocol import (
@@ -769,7 +769,8 @@ def reports(jobs, selected_job=None):
                 selection = study.get("selection")
                 if study.get("portfolioAware") and len(study["versions"]) == 2:
                     study["forwardContributions"] = cross_contributions.compact(
-                        cross_contributions.forward(db, study["versions"]), selection["names"]
+                        cross_contributions.forward(db, study["versions"], attribution=not request.get("personalStudy")),
+                        selection["names"]
                     )
                 if selection:
                     # Full-market lists span thousands of stocks per day. Keep only the index here.
@@ -787,6 +788,8 @@ def reports(jobs, selected_job=None):
                         study[phase].pop("decisions", None)
                         primary = (study.get("dailyExecution") or study.get("execution") or {}).get(phase)
                         if primary and primary.get("curve"):
+                            if study.get("portfolioAware") and not request.get("personalStudy"):
+                                primary["pnlAttribution"] = cross_pnl.historical(primary)
                             primary["returnSeries"] = return_series(primary)
                         for kind in ("execution", "dailyExecution", "targetExecution"):
                             executable = study.get(kind, {}).get(phase)

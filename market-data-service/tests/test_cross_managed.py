@@ -81,6 +81,11 @@ def test_next_decision_receives_fills_not_fractional_targets_and_matches_forward
     assert screen["decisions"][DAYS[1]] == [None, {}]
     assert actual["curve"][1][1] != screen["curve"][1][1]
     assert actual["control"]["fills"] == 0
+    if daily:
+        pnl = actual["pnlAttribution"]
+        assert pnl["difference"]["net"] == pytest.approx(actual["strategy"]["net"] * 10000)
+        assert pnl["control"]["net"] == 0
+        assert "trades" not in actual["tradeReview"] and "controlReview" not in actual
     state = states[DAYS[1], False]
     assert state["cash"] == 8994.5 and state["equity"] == 10094.5 and state["fees"] == 5
     assert state["positions"] == {"600001": 100}

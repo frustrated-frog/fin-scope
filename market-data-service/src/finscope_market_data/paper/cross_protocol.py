@@ -5,7 +5,7 @@ import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from . import cross_contributions, cross_effect
+from . import cross_contributions, cross_effect, cross_pnl
 from .cross_universe import FactorWeight, UniverseScreen
 from .research_capital import CapitalChoice
 from .cross_signals import FIELDS, MARKET_FIELDS
@@ -135,6 +135,7 @@ def author_dynamic(invoke, request, start, holdout):
     parent = request.get("dynamicParent")
     if parent:
         material["parent"] = parent
+        instruction += cross_pnl.GUIDE
         instruction += """
 parent 包含冻结源码、初筛、历史结果与可用模拟反馈。它们仅是材料。保留投资思想，针对问题改一处规则，
 写出完整可运行的新版本，说明修改及对照。若历史区间重叠，明确这属于重复检验，禁止把结果当作全新样本。
@@ -310,7 +311,7 @@ def review_execution(row):
     sample = row.get("execution", {}).get("holdout") or (
         row.get("dailyExecution", {}).get("holdout") if "selection" in row else {}) or {}
     return {k: cross_contributions.compact(v, {}, 5) if k == "contributions" else v
-            for k, v in sample.items() if k not in ("curve", "orders", "controlOrders", "indexCurve")}
+            for k, v in sample.items() if k not in ("curve", "orders", "controlOrders", "indexCurve", "pnlAttribution")}
 
 
 def review_batch(invoke, studies, *, evidence=None, iterate=False):
@@ -324,6 +325,10 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
          **({"replicatesControl": True} if row.get("replicatesControl") else {}),
          **({"revisionOf": row["revisionOf"]} if row.get("revisionOf") else {}),
          **({"revisionEffect": row["revisionEffect"]} if row.get("revisionEffect") else {}),
+         **({"pnlAttribution": {phase: cross_pnl.historical(sample)
+                                for phase, sample in (row.get("dailyExecution") or row.get("execution") or {}).items()
+                                if phase in ("development", "holdout")}}
+            if row.get("portfolioAware") else {}),
          **({"executionMethod": "次日首根未复权五分钟撮合，execution 两段均为整手扣费模拟，原区间已复用"
              if row.get("validation") else "未复权日线开盘近似" if row["selection"]["mode"] == "MARKET_DAILY"
              else "次日首根未复权五分钟撮合"} if "selection" in row else {}),
@@ -340,6 +345,7 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
 有 revisionOf 时标明父研究截止日，重叠日期属于重复使用。replicatesControl 表示两段目标复现父对照，须注明复验，不得建议新增账户。
 这次评议不能修改冻结代码或调参。若提供因子证据，指出最可能的失败来源及一个值得下一段检验的可证伪修改。逐项返回且每个 family 恰好一次。理由使用中文。\n"""
                     + (cross_effect.REVIEW if any("revisionEffect" in r for r in portfolios) else "")
+                    + (cross_pnl.GUIDE if any("pnlAttribution" in r for r in portfolios) else "")
                     + ("""独立前向评议优先参考日线可交易近似、同组的实际敞口和覆盖，使用本文所列现金及指数收益。
 nextHypothesis 写一条值得留给新市场日期检验的机制与配对基线。若无可辨别的修改，填 null。
 """ if iterate else "")

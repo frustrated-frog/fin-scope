@@ -3,7 +3,7 @@ from datetime import datetime, time
 from hashlib import sha256
 import json
 
-from . import cross_enrollment, cross_flow_snapshot, cross_mechanism_study, cross_revision_evidence
+from . import cross_enrollment, cross_flow_snapshot, cross_mechanism_study, cross_pnl, cross_revision_evidence
 from .engine import SHANGHAI, money
 
 INPUTS = {
@@ -42,14 +42,15 @@ def parent_record(db, job):
 
 
 def previous(db, job, now):
-    rows = db.execute("""SELECT j.id,j.request,w.result FROM paper_job j LEFT JOIN paper_walk_result w ON w.job=j.id
-        WHERE j.auto_key GLOB 'daily-mechanism-revision:*' AND j.created<?
+    rows = db.execute("""SELECT j.id,j.request,w.result,j.state FROM paper_job j LEFT JOIN paper_walk_result w ON w.job=j.id
+        WHERE (j.auto_key GLOB 'daily-mechanism-revision:*' OR j.auto_key GLOB 'verified-replay:*') AND j.created<?
         AND json_extract(j.request,'$.dynamicParent.job')=? ORDER BY j.id DESC""", (now.isoformat(), job))
     history, attempts = [], []
-    for child, raw, result in rows:
+    for child, raw, result, state in rows:
         request = json.loads(raw)
-        history.append(request)
-        if not result or len(attempts) >= 4:
+        if not request.get("replayOf"):
+            history.append(request)
+        if state != "DONE" or not result or len(attempts) >= 4:
             continue
         row = next(iter(json.loads(result)["studies"].values()), None)
         if row and row.get("validation", {}).get("revision"):
@@ -57,6 +58,9 @@ def previous(db, job, now):
             attempts.append(dict(job=child, name=row["name"], adaptation=row["adaptation"],
                                  differences=row["validation"]["revision"]["comparison"]["development"],
                                  sameOrders=sample["orders"] == sample["controlOrders"]))
+            attribution = cross_pnl.historical(sample)
+            if not attribution.get("reason"):
+                attempts[-1]["pnlAttribution"] = attribution
     return history, attempts
 
 
