@@ -11,6 +11,18 @@ type Study = CrossCampaign['studies'][number];
 type Phase = 'development' | 'holdout';
 type Sample = NonNullable<NonNullable<Study['execution']>[Phase]>;
 type Entry = { key: string; batch: CrossCampaign; study?: Study };
+type PhaseEffect = {
+  reason: string; decisionDays: number; excludedDays: number; unknownDays: number;
+  checked: number; missing: number; hits: number; hitDays: number; hitSameTargetDays: number;
+  targetDays: number; targetSameFillDays: number; orderDays: number; fillDays: number;
+  firstCheck?: { day: string; code: string };
+  examples: { day: string; codes: string[]; targetChanged: boolean; opening: string; fillChanged: boolean }[];
+};
+export type RevisionEffect = Record<Phase, PhaseEffect> & {
+  comparator: 'PARENT' | 'INTERNAL'; unavailableInputs: string[];
+  probeLine?: number; terminalChanges?: string[];
+  rightsChanges?: { phase: Phase; side: 'strategy' | 'control'; archived: number; replay: number }[];
+};
 const phases = { development: '开发段', holdout: '留出段' } as const;
 const filters = ['全部', '历史回测', '前向研究'] as const;
 const rate = new Intl.NumberFormat('zh-CN', {
@@ -108,6 +120,58 @@ function StudyPreview({ entry, phase, expanded, toggle }: {
     {study?.hypothesis && <div className="dr-hypothesis">
       <b>研究假设</b><p title={study.hypothesis}>{study.hypothesis}</p>
     </div>}
+  </section>;
+}
+
+function RevisionDiagnosis({ data, phase, change, range }: {
+  data: RevisionEffect; phase: Phase; change: (phase: Phase) => void; range?: Study[Phase];
+}) {
+  const row = data[phase];
+  const fields = data.unavailableInputs;
+  const unknown = row.decisionDays === 0 || row.unknownDays === row.decisionDays;
+  const terminal = range && data.terminalChanges?.includes(range.end);
+  const rights = data.rightsChanges?.filter(item => item.phase === phase);
+  const first = row.firstCheck;
+  const fieldNames: Record<string, string> = { rawHighs: '未复权最高价', upperLimits: '涨停价' };
+  const hitLabel = fields.length ? '输入缺失' : unknown ? '无记录' :
+    row.checked ? `${row.hits} 次` : row.missing ? '数据不足' : '未进入判断';
+  return <section className="dr-effect" aria-label="迭代诊断">
+    <header>
+      <h4>迭代诊断 · {row.reason}</h4>
+      <div className="dr-phase" role="group" aria-label="诊断阶段">
+        {(['development', 'holdout'] as const).map(key => <button type="button" key={key}
+          aria-pressed={phase === key} onClick={() => change(key)}>{phases[key]}</button>)}
+      </div>
+    </header>
+    <p>{phases[phase]}{range && ` · ${range.start} 至 ${range.end}`} · 日线开盘近似 ·
+      {data.comparator === 'PARENT' ? ' 原主策略独立对照' : ' 策略内部对照'}
+      {data.probeLine && ` · 归档复验，第 ${data.probeLine} 行条件`}</p>
+    <div className="dr-metrics">
+      <div>可核对次日开盘<b>{row.decisionDays} 日</b></div>
+      <div>条件判断<b>{unknown ? '无记录' : `${row.checked + row.missing} 次`}</b></div>
+      <div>条件触发<b>{hitLabel}</b></div>
+      <div>目标差异<b>{row.targetDays} 日</b></div>
+      <div>委托差异<b>{row.orderDays} 日</b></div>
+      <div>成交差异<b>{row.fillDays} 日</b></div>
+    </div>
+    {fields.length > 0 && <p>缺少{fields.map(key => fieldNames[key] ? `${fieldNames[key]}（${key}）` : key).join('、')}，
+      无法用这段历史验证新增条件。</p>}
+    {first && <p>首次判断 {first.day} · {first.code === '*' ? '组合' : first.code}
+      {row.hitDays > 0 && ` · 触发 ${row.hitDays} 日，其中 ${row.hitSameTargetDays} 日目标相同`}</p>}
+    {row.targetDays > 0 && <p>目标不同的信号中，{row.targetSameFillDays} 日对应的次日成交相同。</p>}
+    {(row.excludedDays > 0 || row.unknownDays > 0 || row.missing > 0) && <p>
+      {[row.excludedDays && `${row.excludedDays} 日信号缺少相邻交易日，已排除`, row.unknownDays && `缺少触发记录 ${row.unknownDays} 日`,
+        row.missing && `条件数据不足 ${row.missing} 次`].filter(Boolean).join(' · ')}</p>}
+    {terminal && <p>{range.end} 收盘候选或目标与归档有差异，已排除当日收盘信号，保留当天成交和净值核对。</p>}
+    {!!rights?.length && <p>待核权益计数（归档 → 复算） · {rights.map(item =>
+      `${item.side === 'strategy' ? '策略' : '对照'} ${item.archived} → ${item.replay}`).join(' · ')}</p>}
+    {!!row.examples.length && <details>
+      <summary>查看信号与次日成交（前 {row.examples.length} 条）</summary>
+      {row.examples.map(item => <p key={item.day}>{item.day} · {item.codes.length ?
+        '触发 ' + item.codes.map(code => code === '*' ? '组合' : code).join('、') : '无已记录触发'}
+        {' · 目标'}{item.targetChanged ? '不同' : '相同'} · {item.opening} 成交{item.fillChanged ? '不同' : '相同'}</p>)}
+      <p>比较两组独立账本，含既有持仓和补单影响。单日差异不能直接归因于新增条件。</p>
+    </details>}
   </section>;
 }
 
@@ -227,6 +291,8 @@ export function DailyResearchDesk({ campaigns, children }: {
         <h4>#{active.batch.id} {active.study?.name ?? '研究进度'} · {status(active)}</h4>
         <button type="button" onClick={() => { expand(false); desk.current?.scrollIntoView?.({ block: 'start' }); }}>返回列表 ↑</button>
       </div>
+      {active.study?.revisionEffect && <RevisionDiagnosis data={active.study.revisionEffect}
+        phase={phase} change={setPhase} range={active.study[phase]} />}
       {comparison}
       {children(active.batch, active.study)}
     </section>}

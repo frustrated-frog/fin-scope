@@ -20,6 +20,52 @@ function campaign(): CrossCampaign {
   }] };
 }
 
+it('迭代诊断与日频回测阶段联动，分开呈现触发、目标和成交差异', () => {
+  const batch = campaign();
+  const study = batch.studies[0];
+  const base = { reason: '已检查，条件未触发', decisionDays: 12, excludedDays: 1, unknownDays: 0,
+    checked: 1, missing: 0, hits: 0, hitDays: 0, hitSameTargetDays: 0, targetDays: 0, targetSameFillDays: 0,
+    orderDays: 0, fillDays: 0, examples: [] };
+  study.revisionEffect = {
+    comparator: 'PARENT', unavailableInputs: [], probeLine: 39, terminalChanges: [study.holdout!.end],
+    holdout: { ...base, firstCheck: { day: '2026-12-08', code: '300735' } },
+    development: { ...base, reason: '目标有差异，成交相同', decisionDays: 53, hits: 1, hitDays: 1,
+      targetDays: 1, targetSameFillDays: 1,
+      examples: [{ day: '2026-11-04', codes: ['000001'], targetChanged: true, opening: '2026-11-05', fillChanged: false }] },
+  };
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  fireEvent.click(screen.getByRole('button', { name: '查看详情 ↓' }));
+  const report = within(screen.getByRole('region', { name: '迭代诊断' }));
+  expect(report.getByText(/原主策略独立对照/)).toHaveTextContent('第 39 行');
+  expect(report.getByText(/首次判断/)).toHaveTextContent('300735');
+  expect(report.getByText(/收盘候选或目标/)).toBeVisible();
+  fireEvent.click(report.getByRole('button', { name: '开发段' }));
+  const phases = within(screen.getByRole('group', { name: '日频回测阶段' }));
+  expect(phases.getByRole('button', { name: '开发段' })).toHaveAttribute('aria-pressed', 'true');
+  expect(report.queryByText(/300735|收盘候选或目标/)).toBeNull();
+  expect(report.getByText(/目标有差异，成交相同/)).toBeVisible();
+  fireEvent.click(report.getByText(/查看信号与次日成交/));
+  expect(report.getByText(/000001/)).toHaveTextContent('2026-11-05 成交相同');
+  fireEvent.click(phases.getByRole('button', { name: '留出段' }));
+  expect(report.getByText(/条件未触发/)).toBeVisible();
+});
+
+it('策略引用未提供的输入时不显示零次触发，保留复验差异', () => {
+  const batch = campaign();
+  const phase = { reason: '触发情况无法验证', decisionDays: 12, excludedDays: 0, unknownDays: 0,
+    checked: 9, missing: 0, hits: 0, hitDays: 0, hitSameTargetDays: 0, targetDays: 0, targetSameFillDays: 0,
+    orderDays: 0, fillDays: 0, examples: [] };
+  batch.studies[0].revisionEffect = { comparator: 'INTERNAL', unavailableInputs: ['rawHighs', 'upperLimits'],
+    development: phase, holdout: phase, rightsChanges: [{ phase: 'holdout', side: 'strategy', archived: 15, replay: 13 }] };
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  fireEvent.click(screen.getByRole('button', { name: '查看详情 ↓' }));
+  const report = within(screen.getByLabelText('迭代诊断'));
+  expect(report.getByText(/策略内部对照/)).toBeVisible();
+  expect(report.getByText(/未复权最高价/)).toHaveTextContent('涨停价');
+  expect(report.getByText(/待核权益计数/)).toHaveTextContent('策略 15 → 13');
+  expect(report.queryByText('0 次')).toBeNull();
+});
+
 it('日频研究保留前向筛选并解释探索组原因', () => {
   const batch = campaign();
   batch.studies[0].paperTier = 'EXPLORATORY';

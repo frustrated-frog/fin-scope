@@ -289,6 +289,26 @@
   justify-content: space-between;
   align-items: center;
 }
+.dr-detail .dr-effect {
+  font-variant-numeric: tabular-nums;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--st-line);
+}
+.dr-effect .dr-metrics {
+  margin: 4px 14px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.dr-effect .dr-metrics b {
+  font-size: 14px;
+}
+.dr-effect details {
+  padding: 6px 14px;
+  font-size: 12px;
+}
+.dr-effect summary {
+  cursor: pointer;
+  color: var(--st-cyan);
+}
 .dr-method {
   margin: 4px 12px;
   border-block: 1px solid var(--st-line);
