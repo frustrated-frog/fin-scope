@@ -580,10 +580,8 @@
 }
 
 .wire .wire-list-head {
-  position: sticky;
-  top: var(--wire-sticky);
-  z-index: 3;
-  background: var(--wire-panel-solid);
+  position: static;
+  background: var(--wire-head-wash);
   border-radius: var(--wire-radius) var(--wire-radius) 0 0;
 }
 
