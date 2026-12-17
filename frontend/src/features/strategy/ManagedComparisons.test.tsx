@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import * as client from '../../shared/api/client';
 import type { VariantStudy } from './VariantComparison';
 import { CrossSectionResearch, ManagedComparisons, type CrossCampaign } from './CrossSectionResearch';
 
@@ -19,6 +20,83 @@ function campaign(): CrossCampaign {
       plan: { day: '2026-12-14', orders: 2, targets: 2, belowLot: 0, missingRaw: 0, targetExecution: true } }],
   }] };
 }
+
+it('分列逐股损益、未平仓和完整时点观察，切换回测阶段清空旧样本', () => {
+  const batch = campaign();
+  const execution = batch.studies[0].dailyExecution!;
+  const zero = { entry: 0, holding: 0, exit: 0, cost: 0, net: 0 };
+  const leg = { ...zero, closed: 1, openPositions: 1, openNet: -20, commission: 14, tax: 1, slippage: 2,
+    entryNext: { count: 2, mean: -0.012 }, exitThree: { count: 0, mean: null } };
+  const difference = { ...zero, holding: -105, cost: 5, net: -100 };
+  execution.holdout!.pnlAttribution = {
+    start: '2026-11-25', end: '2026-12-11', days: 13, capital: 10000,
+    strategy: { ...leg, holding: 325, cost: -15, net: 310 },
+    control: { ...leg, holding: 430, commission: 19, cost: -20, net: 410 },
+    difference, stocks: [{ code: '600001', strategy: 310, control: 410, ...difference }], remaining: 0, other: zero,
+    focus: { stage: '持有期', amount: -105, drivers: [{ code: '600001', amount: -105 }] },
+  };
+  execution.development!.pnlAttribution = { reason: '原档案缺少完整持仓路径' };
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  fireEvent.click(screen.getByRole('button', { name: '查看详情 ↓' }));
+  const panel = () => within(screen.getByRole('region', { name: '交易阶段归因' }));
+  expect(panel().getByText(/策略减对照/)).toHaveTextContent('-100.00 元');
+  expect(panel().getByText(/最大负贡献/)).toHaveTextContent('持有期 -105.00 元');
+  expect(panel().getByRole('table', { name: '逐股阶段差额' })).toHaveTextContent('600001');
+  fireEvent.click(panel().getByText(/查看入场和清仓/));
+  const costs = panel().getByRole('table', { name: '费用与持仓观察' });
+  expect(costs).toHaveTextContent('-20.00');
+  expect(costs).toHaveTextContent('-1.20% · 2 笔');
+  expect(costs).toHaveTextContent('无完整样本');
+  fireEvent.click(panel().getByRole('button', { name: '开发段' }));
+  const phases = within(screen.getByRole('group', { name: '日频回测阶段' }));
+  expect(phases.getByRole('button', { name: '开发段' })).toHaveAttribute('aria-pressed', 'true');
+  expect(panel().getByRole('status')).toHaveTextContent('原档案缺少完整持仓路径');
+  expect(panel().queryByRole('table')).toBeNull();
+  expect(panel().queryByRole('button', { name: '配对模拟' })).toBeNull();
+});
+
+it('归因和交易复盘双向切换账本，模拟不混入历史时点观察，另一撮合口径不沿用原数', () => {
+  const batch = campaign();
+  const study = batch.studies[0];
+  study.hasTrial = true;
+  study.dailyExecution!.holdout!.pnlAttribution = { reason: '缺少历史路径' };
+  const zero = { entry: 0, holding: 0, exit: 0, cost: 0, net: 0 };
+  const leg = { ...zero, closed: 0, openPositions: 0, openNet: 0, commission: 0, tax: 0, slippage: 0,
+    entryNext: { count: 0, mean: null }, exitThree: { count: 0, mean: null } };
+  const range = { start: '2026-12-14', end: '2026-12-16', days: 3 };
+  const difference = { ...zero, entry: 25, cost: -5, net: 20 };
+  const stock = { code: '600001', onlyStrategy: 20, onlyControl: 0, shared: 0, net: 20 };
+  study.forwardContributions = { ...range, ...stock, feeEffect: -5, receivable: 0, residual: 0, remaining: 0,
+    other: 0, stocks: [{ ...stock, name: '示例甲', days: 1 }], pnlAttribution: {
+      ...range, capital: 10000, strategy: { ...leg, ...difference, openPositions: 1, openNet: 20, commission: 5 },
+      control: leg, difference, remaining: 0, other: zero, focus: null,
+      stocks: [{ code: stock.code, strategy: 20, control: 0, ...difference }],
+    } };
+  const request = vi.spyOn(client, 'api').mockReturnValue(new Promise<never>(() => {}));
+  try {
+    render(<CrossSectionResearch campaigns={[batch]} />);
+    fireEvent.click(screen.getByRole('button', { name: '查看详情 ↓' }));
+    const panel = within(screen.getByRole('region', { name: '交易阶段归因' }));
+    const review = within(screen.getByRole('region', { name: '策略交易复盘' }));
+    expect(panel.getByRole('status')).toHaveTextContent('缺少历史路径');
+    fireEvent.click(panel.getByRole('button', { name: '配对模拟' }));
+    expect(review.getByRole('button', { name: '模拟账本' })).toHaveAttribute('aria-pressed', 'true');
+    expect(request).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+      body: expect.stringContaining('"trialSource":"forward"'),
+    }));
+    expect(panel.getByText(/3 个收盘日/)).toHaveTextContent('2026-12-14 至 2026-12-16');
+    expect(panel.getByText('示例甲 600001')).toBeVisible();
+    expect(panel.queryByText(/建仓至次日开盘/)).toBeNull();
+    fireEvent.click(review.getByRole('button', { name: '五分钟复验' }));
+    expect(panel.getByRole('status')).toHaveTextContent('此复验没有配对归因');
+    expect(panel.queryByText('示例甲 600001')).toBeNull();
+    fireEvent.click(panel.getByRole('button', { name: '留出段' }));
+    expect(review.getByRole('button', { name: '日线近似' })).toHaveAttribute('aria-pressed', 'true');
+    expect(panel.getByRole('status')).toHaveTextContent('缺少历史路径');
+  } finally {
+    request.mockRestore();
+  }
+});
 
 it('迭代诊断与日频回测阶段联动，分开呈现触发、目标和成交差异', () => {
   const batch = campaign();

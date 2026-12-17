@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import type { StageReport } from './StageAttribution';
 
 type Parts = { onlyStrategy: number; onlyControl: number; shared: number; net: number };
 export type PairedAttribution = { reason: string } | (Parts & {
+  pnlAttribution?: StageReport;
   start: string; end: string; days: number; feeEffect: number; receivable: number; residual: number;
   exposureEffect?: number | null; remaining: number; other: number;
   stocks: (Parts & { code: string; name?: string | null; days: number })[];

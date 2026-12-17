@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccountTrend } from './AccountTrend';
 import { paperTierLabels, paperTierNote } from './paperTier';
 import type { CrossCampaign } from './CrossSectionResearch';
-import { TradeReview } from './TradeReview';
+import { TradeReview, type TrialSource } from './TradeReview';
+import { StageAttribution } from './StageAttribution';
 import { VariantComparison } from './VariantComparison';
 import { TerminalSeries } from './TerminalSeries';
 import './DailyResearchDesk.css';
@@ -182,6 +183,7 @@ export function DailyResearchDesk({ campaigns, children }: {
   const [filter, setFilter] = useState<typeof filters[number]>('全部');
   const [query, setQuery] = useState('');
   const [selection, select] = useState<string>();
+  const [trial, setTrial] = useState<{ key: string; source: TrialSource }>();
   const [expanded, expand] = useState(false);
   const desk = useRef<HTMLElement>(null);
   const detail = useRef<HTMLElement>(null);
@@ -193,6 +195,18 @@ export function DailyResearchDesk({ campaigns, children }: {
   const rows = entries.filter(entry => matches(entry, filter) &&
     ('#' + entry.batch.id + ' ' + entry.batch.day + ' ' + (entry.study?.name ?? '')).toLowerCase().includes(keyword));
   const active = rows.find(row => row.key === selection) ?? rows[0];
+  const sample = sampleOf(active?.study, phase);
+  const live = active?.study?.forwardContributions;
+  const paired = live && !('reason' in live) ? live.pnlAttribution : live;
+  const original = active?.study?.dailyExecution ? 'daily' : 'minute';
+  const source = trial && trial.key === active?.key ? trial.source : original;
+  const changeSource = (value: TrialSource) => setTrial({ key: active.key, source: value });
+  const showHistory = (value: Phase) => {
+    setPhase(value);
+    setTrial(undefined);
+  };
+  const knownStocks = [sample?.contributions, live].flatMap(data =>
+    data && !('reason' in data) ? data.stocks : []);
 
   useEffect(() => {
     function openLinkedStudy() {
@@ -235,9 +249,10 @@ export function DailyResearchDesk({ campaigns, children }: {
   }
   const comparison = active?.study && <>
     {active.study.hasTrial && <TradeReview key={active.key} job={active.batch.id} phase={phase}
-      onPhase={setPhase} validation={active.study.validation} suspensions={sampleOf(active.study, phase)?.suspensions} />}
+      sourceSelection={expanded && sample?.pnlAttribution ? { value: source, onChange: changeSource } : undefined}
+      onPhase={setPhase} validation={active.study.validation} suspensions={sample?.suspensions} />}
     {active.study.variantStudy && <VariantComparison key={'variants-' + active.key} job={active.batch.id}
-      study={active.study.variantStudy} phase={phase} onPhase={setPhase} />}
+      study={active.study.variantStudy} phase={phase} onPhase={showHistory} />}
   </>;
   return <article ref={desk} className="rw-panel dr-desk" aria-label="沪深日频策略研究">
     <header>
@@ -257,7 +272,7 @@ export function DailyResearchDesk({ campaigns, children }: {
       </label>
       <div className="dr-phase" role="group" aria-label="日频回测阶段">
         {(['development', 'holdout'] as const).map(key => <button type="button" key={key}
-          aria-pressed={phase === key} onClick={() => setPhase(key)}>{phases[key]}</button>)}
+          aria-pressed={phase === key} onClick={() => showHistory(key)}>{phases[key]}</button>)}
       </div>
     </header>
     {active ? <div className="dr-workspace" data-compact={rows.length <= 5}>
@@ -292,7 +307,11 @@ export function DailyResearchDesk({ campaigns, children }: {
         <button type="button" onClick={() => { expand(false); desk.current?.scrollIntoView?.({ block: 'start' }); }}>返回列表 ↑</button>
       </div>
       {active.study?.revisionEffect && <RevisionDiagnosis data={active.study.revisionEffect}
-        phase={phase} change={setPhase} range={active.study[phase]} />}
+        phase={phase} change={showHistory} range={active.study[phase]} />}
+      {sample?.pnlAttribution && <StageAttribution key={phase} history={sample.pnlAttribution}
+        forward={paired} phase={phase} onPhase={showHistory} source={source} original={original}
+        onForward={() => changeSource('forward')}
+        names={Object.fromEntries(knownStocks.filter(row => row.name).map(row => [row.code, row.name!]))} />}
       {comparison}
       {children(active.batch, active.study)}
     </section>}

@@ -8,7 +8,7 @@ import './TradeReview.css';
 
 type Phase = 'development' | 'holdout';
 const sources = { minute: '五分钟复验', daily: '日线近似', forward: '模拟账本' };
-type Source = keyof typeof sources;
+export type TrialSource = keyof typeof sources;
 type Moves = (number | null)[];
 type Trade = {
   code: string; start: string; end?: string; path: [string, number, number][];
@@ -220,7 +220,7 @@ function OrderComparison({ data }: { data: Report }) {
 
 function ReviewBody({ data, source, rule, select, paired }: {
   paired: boolean;
-  data: Report; source: Source; rule: string; select: (rule: string) => void;
+  data: Report; source: TrialSource; rule: string; select: (rule: string) => void;
 }) {
   const [tab, changeTab] = useState(data.lotDecisions && data.differences ? '委托差异' : '逐笔复盘');
   const active = data.rows.find(r => r.rule === rule) ?? data.rows[0];
@@ -280,12 +280,15 @@ function ReviewBody({ data, source, rule, select, paired }: {
   </>;
 }
 
-export function TradeReview({ job, phase, onPhase, validation, suspensions, personal = false, ledgerStamp = '' }: {
+export function TradeReview({ job, phase, onPhase, validation, suspensions, sourceSelection, personal = false, ledgerStamp = '' }: {
   personal?: boolean; ledgerStamp?: string;
+  sourceSelection?: { value: TrialSource; onChange: (source: TrialSource) => void };
   job: number; phase: Phase; onPhase: (p: Phase) => void; validation?: Validation;
   suspensions?: Record<string, Record<string, number>>;
 }) {
-  const [source, setSource] = useState<Source>('minute');
+  const [localSource, setLocalSource] = useState<TrialSource>('minute');
+  const source = sourceSelection?.value ?? localSource;
+  const setSource = sourceSelection?.onChange ?? setLocalSource;
   const [rule, select] = useState('BASE');
   const [attempt, retry] = useState(0);
   const [loaded, setLoaded] = useState<{key: string; data?: Report; error?: string}>();
@@ -315,7 +318,7 @@ export function TradeReview({ job, phase, onPhase, validation, suspensions, pers
   }, [key, job, phase, source, personal]);
   return <section className="tr-panel" aria-label="策略交易复盘">
     <div className="tr-line tr-head"><h4>交易复盘 · {personal ? 'R' : '#'}{job}</h4>
-      <div className="dr-phase">{(Object.keys(sources) as Source[]).filter(s => !(validation || personal) || s !== 'daily').map(s =>
+      <div className="dr-phase">{(Object.keys(sources) as TrialSource[]).filter(s => !(validation || personal) || s !== 'daily').map(s =>
         <button key={s} type="button" aria-pressed={source === s} onClick={() => setSource(s)}>{sources[s]}</button>)}</div>
       {source !== 'forward' && <div className="dr-phase">{(['development', 'holdout'] as const).map(p =>
         <button key={p} type="button" aria-pressed={phase === p} onClick={() => onPhase(p)}>

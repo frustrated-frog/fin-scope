@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { DatedStockSelection, type Selection } from './DatedStockSelection';
 import { ManagedAttribution, type PairedAttribution } from './ManagedAttribution';
 import type { Validation } from './StrategyValidation';
+import type { StageReport } from './StageAttribution';
 import type { VariantStudy } from './VariantComparison';
 import { DailyResearchDesk, type RevisionEffect } from './DailyResearchDesk';
 import { paperTierLabels, paperTierNote, type PaperTier } from './paperTier';
@@ -85,6 +86,7 @@ type ExecutionLeg = {
 };
 
 type ExecutionSample = {
+  pnlAttribution?: StageReport;
   suspensions?: Record<string, Record<string, number>>;
   start?: string;
   end?: string;
