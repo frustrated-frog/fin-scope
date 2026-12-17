@@ -3,6 +3,7 @@ import { DatedStockSelection, type Selection } from './DatedStockSelection';
 import { ManagedAttribution, type PairedAttribution } from './ManagedAttribution';
 import type { Validation } from './StrategyValidation';
 import type { StageReport } from './StageAttribution';
+import type { ForwardReview } from './ForwardReview';
 import type { VariantStudy } from './VariantComparison';
 import { DailyResearchDesk, type RevisionEffect } from './DailyResearchDesk';
 import { paperTierLabels, paperTierNote, type PaperTier } from './paperTier';
@@ -35,6 +36,7 @@ type DailyStudy = {
   revisionOf?: { job: number; version?: number; through: string; comparison: string;
     trigger?: { kind: 'FORWARD' | 'HISTORY' | 'DEVELOPMENT' | 'LEADER'; label?: string; through: string } };
   forwardContributions?: PairedAttribution;
+  forwardReview?: ForwardReview;
   name: string;
   hypothesis: string;
   originalMethod: string;

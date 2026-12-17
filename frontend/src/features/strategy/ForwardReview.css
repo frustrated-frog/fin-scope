@@ -1,0 +1,80 @@
+.dr-desk :is(.fr-detail, .fr-preview, .fr-gap) {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.dr-desk [data-verdict] { color: var(--st-ink-soft); }
+.dr-desk [data-verdict="PRIORITY"] { color: var(--st-cyan); }
+.dr-desk :is([data-verdict="REVIEW"], [data-verdict="INCOMPLETE"], .fr-observed span + span) {
+  color: var(--st-warn);
+}
+.dr-desk .fr-gap {
+  text-align: center;
+  font-family: var(--st-mono);
+}
+.dr-desk .dr-list[data-forward="true"] .dr-row {
+  grid-template-columns: 38px 48px minmax(0, 1fr) 62px 84px 68px;
+}
+.fr-preview .dr-context {
+  line-height: 1.8;
+  font-size: 12px;
+}
+.fr-progress, .fr-observed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fr-progress { margin-top: 12px; }
+.fr-preview progress {
+  width: 100%;
+  height: 5px;
+  margin-block: 6px;
+  border: 0;
+  background: var(--st-line);
+  accent-color: var(--st-accent);
+}
+.fr-preview progress::-webkit-progress-bar { background: var(--st-line); }
+.fr-preview progress::-webkit-progress-value { background: var(--st-accent); }
+.fr-reason, .fr-observed { color: var(--st-ink-soft); }
+.fr-preview .dr-metrics {
+  grid-template-columns: repeat(4, 1fr);
+  margin-block: 12px;
+}
+.fr-preview .dr-metrics b { font-size: 15px; }
+.dr-desk .fr-preview table { margin-top: 8px; width: 100%; }
+.dr-desk .fr-preview :is(th, td) {
+  padding: 5px 4px;
+  font-size: 12px;
+  text-align: right;
+  border-bottom: 1px solid var(--st-line-soft);
+}
+.dr-desk .fr-preview th:first-child { text-align: left; }
+.dr-desk .fr-preview thead th { font-size: 11px; color: var(--st-ink-soft); }
+.fr-detail .dr-context, .fr-detail .fr-observed, .fr-detail details {
+  padding: 8px 14px;
+  font-size: 12px;
+}
+.fr-detail .dr-context {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fr-detail summary { cursor: pointer; color: var(--st-cyan); }
+.fr-detail table { width: 100%; }
+.dr-desk .fr-detail :is(th, td) {
+  padding: 7px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+  text-align: right;
+  border-bottom: 1px solid var(--st-line-soft);
+}
+.dr-desk .fr-detail th:first-child { text-align: left; }
+.fr-detail thead th {
+  background: var(--st-bg);
+  color: var(--st-ink-soft);
+}
+.fr-detail [data-total="true"] { font-weight: 600; }
+.dr-desk :is(.fr-detail, .fr-preview, .fr-gap, .dr-row) .positive { color: var(--st-up); }
+.dr-desk :is(.fr-detail, .fr-preview, .fr-gap, .dr-row) .negative { color: var(--st-down); }

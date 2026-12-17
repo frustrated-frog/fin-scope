@@ -21,6 +21,88 @@ function campaign(): CrossCampaign {
   }] };
 }
 
+function pairedCampaign() {
+  const batch = campaign();
+  const study = batch.studies[0];
+  const leg = { opening: 10000, pnl: 100, net: .01, drawdown: .02, fills: 6, fees: 34.5,
+    turnover: .98, unfilled: 1, expired: 0 };
+  const period = {
+    start: '2026-11-02', end: '2026-11-27', days: 20, gap: .010006, drawdownGap: -.01,
+    positionDays: 9, fillDays: 4, benchmark: .004, strategy: leg,
+    control: { ...leg, pnl: -.06, net: -.000006, drawdown: .03 },
+  };
+  study.forwardReview = {
+    verdict: 'PRIORITY', reason: '两段均领先且回撤未扩大', days: 20, window: 20, blockDays: 10,
+    total: period, blocks: [{ ...period, end: '2026-11-13', days: 10 }, { ...period, start: '2026-11-16', days: 10 }],
+  };
+  study.forwardContributions = { reason: '缺少完整逐笔明细' };
+  study.dailyExecution!.holdout!.pnlAttribution = { reason: '缺少历史路径' };
+  return batch;
+}
+
+it('前向列表与详情切换同一对模拟账户，缺少资料不沿用前一组或历史收益', () => {
+  const batch = pairedCampaign();
+  const pending = campaign();
+  pending.id = 82;
+  pending.studies[0].forwardReview = {
+    verdict: 'INCOMPLETE', reason: '双方收盘日期不一致', days: 0, window: 20, blockDays: 10,
+  };
+  render(<CrossSectionResearch campaigns={[batch, pending]} />);
+  fireEvent.click(screen.getByRole('button', { name: '前向验证' }));
+  const list = within(screen.getByLabelText('日频策略列表'));
+  const preview = within(screen.getByLabelText('选中研究概览'));
+  expect(list.getByText('优先复验')).toBeVisible();
+  expect(list.queryByText('+3.10%')).toBeNull();
+  expect(preview.getByText(/20 \/ 20 个共同收盘日/)).toBeVisible();
+  expect(preview.getByText(/主账户 #11/)).toHaveTextContent('对照 #12');
+  expect(preview.getByText('-0.0006%')).toBeVisible();
+  fireEvent.click(preview.getByText(/查看详情/));
+  const details = within(screen.getByRole('region', { name: '前向持续验证' }));
+  const blocks = details.getByRole('table', { name: '前向分段比较' });
+  expect(blocks).toHaveTextContent('11-02 至 11-13');
+  expect(blocks).toHaveTextContent('11-16 至 11-27');
+  expect(details.getByRole('table', { name: '前向交易质量' })).toHaveTextContent('34.50');
+  expect(screen.getByLabelText('交易阶段归因')).toHaveTextContent('缺少完整逐笔明细');
+  fireEvent.click(list.getByRole('button', { name: /研究 #82/ }));
+  expect(preview.getByText('双方收盘日期不一致')).toBeVisible();
+  expect(preview.queryByRole('table')).toBeNull();
+  expect(preview.queryByText('+3.10%')).toBeNull();
+  expect(screen.queryByLabelText('前向持续验证')).toBeNull();
+  fireEvent.click(within(screen.getByLabelText('日频回测阶段')).getByText('留出段'));
+  expect(preview.getByText('+3.10%')).toBeVisible();
+  expect(preview.queryByText('双方收盘日期不一致')).toBeNull();
+});
+
+it('直达冻结后验证，区分没有成交和两边成交相同，回看历史后可切回模拟', () => {
+  const batch = pairedCampaign();
+  const review = batch.studies[0].forwardReview!;
+  const total = review.total!;
+  Object.assign(total, { positionDays: 0, fillDays: 0, days: 3, gap: 0 });
+  total.control = { ...total.strategy };
+  Object.assign(review, { days: 3, verdict: 'WATCH', reason: '还需 17 个共同收盘日', blocks: [total] });
+  const original = window.location.href;
+  try {
+    window.history.replaceState(null, '', '#cross-research-81-forward');
+    const view = render(<CrossSectionResearch campaigns={[batch]} />);
+    const detail = () => within(screen.getByRole('region', { name: '前向持续验证' }));
+    expect(detail().getByText('成交与持仓均相同')).toBeVisible();
+    expect(detail().getByText('还需 17 个共同收盘日')).toBeVisible();
+    total.strategy.fills = total.control.fills = 0;
+    total.control.expired = 2;
+    view.rerender(<CrossSectionResearch campaigns={[batch]} />);
+    expect(detail().getByText('两组均无成交')).toBeVisible();
+    expect(detail().getByText('错过撮合窗口 2 笔')).toBeVisible();
+    const stage = within(screen.getByLabelText('交易阶段归因'));
+    fireEvent.click(stage.getByText('留出段'));
+    expect(screen.queryByLabelText('前向持续验证')).toBeNull();
+    expect(stage.getByText(/缺少历史路径/)).toBeVisible();
+    fireEvent.click(stage.getByText('配对模拟'));
+    expect(detail().getByText('两组均无成交')).toBeVisible();
+  } finally {
+    window.history.replaceState(null, '', original);
+  }
+});
+
 it('分列逐股损益、未平仓和完整时点观察，切换回测阶段清空旧样本', () => {
   const batch = campaign();
   const execution = batch.studies[0].dailyExecution!;

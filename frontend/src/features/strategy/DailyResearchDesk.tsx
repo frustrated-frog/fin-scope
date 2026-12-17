@@ -4,6 +4,7 @@ import { paperTierLabels, paperTierNote } from './paperTier';
 import type { CrossCampaign } from './CrossSectionResearch';
 import { TradeReview, type TrialSource } from './TradeReview';
 import { StageAttribution } from './StageAttribution';
+import { ForwardReviewDetail, ReviewPreview, reviewLabels, reviewRate } from './ForwardReview';
 import { VariantComparison } from './VariantComparison';
 import { TerminalSeries } from './TerminalSeries';
 import './DailyResearchDesk.css';
@@ -25,6 +26,7 @@ export type RevisionEffect = Record<Phase, PhaseEffect> & {
   rightsChanges?: { phase: Phase; side: 'strategy' | 'control'; archived: number; replay: number }[];
 };
 const phases = { development: '开发段', holdout: '留出段' } as const;
+export const studyLink = /^#cross-research-(\d+)(-forward)?$/;
 const filters = ['全部', '历史回测', '前向研究'] as const;
 const rate = new Intl.NumberFormat('zh-CN', {
   style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero',
@@ -90,8 +92,8 @@ function StudyChart({ sample }: { sample: Sample }) {
   </div>;
 }
 
-function StudyPreview({ entry, phase, expanded, toggle }: {
-  entry: Entry; phase: Phase; expanded: boolean; toggle: () => void;
+function StudyPreview({ entry, phase, forward, expanded, toggle }: {
+  entry: Entry; phase: Phase; forward: boolean; expanded: boolean; toggle: () => void;
 }) {
   const { batch, study } = entry;
   const sample = sampleOf(study, phase);
@@ -104,20 +106,22 @@ function StudyPreview({ entry, phase, expanded, toggle }: {
       <h4><span>#{batch.id}</span> {study?.name ?? '研究进度'}</h4>
       <button type="button" aria-expanded={expanded} onClick={toggle}>{expanded ? '收起详情 ↑' : '查看详情 ↓'}</button>
     </div>
-    <div className="dr-context">
-      {phases[phase]}{range && ` · ${range.start} 至 ${range.end} · ${range.days} 日`}
-      {sample && ` · ${study?.dailyExecution ? '日线近似' : '五分钟撮合'} · 整手 ${sample.capital.toLocaleString('zh-CN')} 元`}
-    </div>
-    {sample ? <>
-      <div className="dr-metrics">
-        <div>扣费收益<b>{result(net)}</b></div>
-        <div>较对照 / 百分点<b>{result(net != null && control != null ? net - control : null, true)}</b></div>
-        <div>最大回撤<b>{dd == null ? '—' : rate.format(-Math.abs(dd))}</b></div>
-        <div>成交 / 笔<b>{sample.strategy.fills}</b></div>
+    {forward && study?.forwardReview ? <ReviewPreview review={study.forwardReview} versions={study.versions} /> : <>
+      <div className="dr-context">
+        {phases[phase]}{range && ` · ${range.start} 至 ${range.end} · ${range.days} 日`}
+        {sample && ` · ${study?.dailyExecution ? '日线近似' : '五分钟撮合'} · 整手 ${sample.capital.toLocaleString('zh-CN')} 元`}
       </div>
-      <StudyChart sample={sample} key={entry.key + phase} />
-    </> : <p className="dr-unavailable">{study?.error || study?.notice ||
-      (study ? phases[phase] + '暂无整手回放，已有的研究结果可在详情中查看。' : batch.message)}</p>}
+      {sample ? <>
+        <div className="dr-metrics">
+          <div>扣费收益<b>{result(net)}</b></div>
+          <div>较对照 / 百分点<b>{result(net != null && control != null ? net - control : null, true)}</b></div>
+          <div>最大回撤<b>{dd == null ? '—' : rate.format(-Math.abs(dd))}</b></div>
+          <div>成交 / 笔<b>{sample.strategy.fills}</b></div>
+        </div>
+        <StudyChart sample={sample} key={entry.key + phase} />
+      </> : <p className="dr-unavailable">{study?.error || study?.notice ||
+        (study ? phases[phase] + '暂无整手回放，已有的研究结果可在详情中查看。' : batch.message)}</p>}
+    </>}
     {study?.hypothesis && <div className="dr-hypothesis">
       <b>研究假设</b><p title={study.hypothesis}>{study.hypothesis}</p>
     </div>}
@@ -184,6 +188,7 @@ export function DailyResearchDesk({ campaigns, children }: {
   const [query, setQuery] = useState('');
   const [selection, select] = useState<string>();
   const [trial, setTrial] = useState<{ key: string; source: TrialSource }>();
+  const [forward, setForward] = useState(false);
   const [expanded, expand] = useState(false);
   const desk = useRef<HTMLElement>(null);
   const detail = useRef<HTMLElement>(null);
@@ -192,17 +197,33 @@ export function DailyResearchDesk({ campaigns, children }: {
   const matches = (entry: Entry, group: string) => group === '全部' || status(entry) === group ||
     (group === '历史回测' && entry.study?.replicatesControl);
   const keyword = query.trim().toLowerCase();
-  const rows = entries.filter(entry => matches(entry, filter) &&
+  const hasReview = entries.some(entry => !!entry.study?.forwardReview);
+  const rows = entries.filter(entry => matches(entry, filter) && (!forward || !!entry.study?.forwardReview) &&
     ('#' + entry.batch.id + ' ' + entry.batch.day + ' ' + (entry.study?.name ?? '')).toLowerCase().includes(keyword));
   const active = rows.find(row => row.key === selection) ?? rows[0];
   const sample = sampleOf(active?.study, phase);
   const live = active?.study?.forwardContributions;
   const paired = live && !('reason' in live) ? live.pnlAttribution : live;
   const original = active?.study?.dailyExecution ? 'daily' : 'minute';
-  const source = trial && trial.key === active?.key ? trial.source : original;
-  const changeSource = (value: TrialSource) => setTrial({ key: active.key, source: value });
+  const source = forward ? 'forward' : trial && trial.key === active?.key ? trial.source : original;
+  const changeSource = (value: TrialSource) => {
+    const pairedView = value === 'forward' && !!active.study?.forwardReview;
+    setForward(pairedView);
+    if (pairedView) {
+      select(active.key);
+      setFilter('前向研究');
+    }
+    setTrial({ key: active.key, source: value });
+  };
+  const chooseFilter = (group: typeof filter) => {
+    setFilter(group);
+    setForward(group === '前向研究' && hasReview);
+    setTrial(undefined);
+    expand(false);
+  };
   const showHistory = (value: Phase) => {
     setPhase(value);
+    setForward(false);
     setTrial(undefined);
   };
   const knownStocks = [sample?.contributions, live].flatMap(data =>
@@ -210,13 +231,16 @@ export function DailyResearchDesk({ campaigns, children }: {
 
   useEffect(() => {
     function openLinkedStudy() {
-      const match = /^#cross-research-(\d+)$/.exec(window.location.hash);
+      const match = studyLink.exec(window.location.hash);
       const batch = match && campaigns.find(item => item.id === Number(match[1]));
       if (!batch) {
         return;
       }
       setQuery('');
-      setFilter('全部');
+      const pairedView = !!match?.[2] && !!batch.studies[0]?.forwardReview;
+      setFilter(pairedView ? '前向研究' : '全部');
+      setForward(pairedView);
+      setTrial(undefined);
       select(entryKey(batch, batch.studies[0]));
       expand(true);
     }
@@ -249,9 +273,10 @@ export function DailyResearchDesk({ campaigns, children }: {
   }
   const comparison = active?.study && <>
     {active.study.hasTrial && <TradeReview key={active.key} job={active.batch.id} phase={phase}
-      sourceSelection={expanded && sample?.pnlAttribution ? { value: source, onChange: changeSource } : undefined}
+      sourceSelection={active.study.forwardReview || (expanded && sample?.pnlAttribution)
+        ? { value: source, onChange: changeSource } : undefined}
       onPhase={setPhase} validation={active.study.validation} suspensions={sample?.suspensions} />}
-    {active.study.variantStudy && <VariantComparison key={'variants-' + active.key} job={active.batch.id}
+    {!forward && active.study.variantStudy && <VariantComparison key={'variants-' + active.key} job={active.batch.id}
       study={active.study.variantStudy} phase={phase} onPhase={showHistory} />}
   </>;
   return <article ref={desk} className="rw-panel dr-desk" aria-label="沪深日频策略研究">
@@ -259,7 +284,7 @@ export function DailyResearchDesk({ campaigns, children }: {
       <h4>沪深日频策略研究</h4>
       <div className="dr-filter" role="group" aria-label="研究状态">
         {filters.map(group => <button key={group} type="button" aria-pressed={filter === group}
-          onClick={() => { setFilter(group); expand(false); }}>
+          onClick={() => chooseFilter(group)}>
           {group}<b>{entries.filter(entry => matches(entry, group)).length}</b>
         </button>)}
       </div>
@@ -272,32 +297,42 @@ export function DailyResearchDesk({ campaigns, children }: {
       </label>
       <div className="dr-phase" role="group" aria-label="日频回测阶段">
         {(['development', 'holdout'] as const).map(key => <button type="button" key={key}
-          aria-pressed={phase === key} onClick={() => showHistory(key)}>{phases[key]}</button>)}
+          aria-pressed={!forward && phase === key} onClick={() => showHistory(key)}>{phases[key]}</button>)}
+        {hasReview && <button type="button" aria-pressed={forward}
+          onClick={() => chooseFilter('前向研究')}>前向验证</button>}
       </div>
     </header>
-    {active ? <div className="dr-workspace" data-compact={rows.length <= 5}>
-      <div className="dr-list" role="group" aria-label="日频策略列表">
-        <div className="dr-head dr-row"><span>编号</span><span>研究日</span><span>策略名称</span>
-          <span>状态</span><span>回测走势</span><span>扣费收益</span></div>
+    {active ? <div className="dr-workspace" data-compact={!forward && rows.length <= 5}>
+      <div className="dr-list" role="group" aria-label="日频策略列表" data-forward={forward}>
+        <div className="dr-head dr-row"><span>编号</span><span>{forward ? '收盘日' : '研究日'}</span><span>策略名称</span>
+          <span>{forward ? '研发判断' : '状态'}</span><span>{forward ? '较对照 / 百分点' : '回测走势'}</span><span>扣费收益</span></div>
         {rows.map(row => {
           const { batch, study, key } = row;
           const sample = sampleOf(study, phase);
-          const state = study?.paperTier ? paperTierLabels[study.paperTier] : status(row);
+          const review = forward ? study?.forwardReview : undefined;
+          const day = forward ? review?.total?.end : batch.day;
+          const state = review ? reviewLabels[review.verdict] : study?.paperTier ? paperTierLabels[study.paperTier] : status(row);
           return <button type="button" className="dr-row" key={key} aria-pressed={active.key === key}
             aria-label={`研究 #${batch.id} ${study?.name ?? '研究进度'} · ${state}`}
             onClick={() => { select(key); expand(false); }}>
-            <span>#{batch.id}</span><time dateTime={batch.day} title={batch.day}>{batch.day.slice(5)}</time>
+            <span>#{batch.id}</span><time dateTime={day} title={day}>{day?.slice(5) ?? '待核'}</time>
             <strong title={study?.name ?? batch.message}>{study?.name ?? batch.message}</strong>
-            <span data-status={state} data-paper-tier={study?.paperTier}
-              title={study?.paperTier ? paperTierNote(study.paperTier, study.tierReasons) : undefined}>{state}</span>
-            <StudyTrend sample={sample} />
-            <b>{sample?.strategy.net == null ? (sample ? '缺估值' : '无回放') : result(sample.strategy.net)}</b>
+            {review ? <>
+              <span data-verdict={review.verdict} title={review.reason}>{state}</span>
+              <span className="fr-gap">{review.total ? reviewRate(review.total.gap, true) : '—'}</span>
+              <b>{review.total ? reviewRate(review.total.strategy.net) : '—'}</b>
+            </> : <>
+              <span data-status={state} data-paper-tier={study?.paperTier}
+                title={study?.paperTier ? paperTierNote(study.paperTier, study.tierReasons) : undefined}>{state}</span>
+              <StudyTrend sample={sample} />
+              <b>{sample?.strategy.net == null ? (sample ? '缺估值' : '无回放') : result(sample.strategy.net)}</b>
+            </>}
           </button>;
         })}
       </div>
-      <StudyPreview entry={active} phase={phase} expanded={expanded} toggle={() => expand(!expanded)} />
+      <StudyPreview entry={active} phase={phase} forward={forward} expanded={expanded} toggle={() => expand(!expanded)} />
     </div> : <div className="dr-empty" role="status">没有匹配的研究
-      <button type="button" onClick={() => { setQuery(''); setFilter('全部'); }}>重置筛选</button>
+      <button type="button" onClick={() => { setQuery(''); chooseFilter('全部'); }}>重置筛选</button>
     </div>}
     {!expanded && comparison}
     {active && expanded && <section className="dr-detail" ref={detail} key={active.key}
@@ -306,7 +341,9 @@ export function DailyResearchDesk({ campaigns, children }: {
         <h4>#{active.batch.id} {active.study?.name ?? '研究进度'} · {status(active)}</h4>
         <button type="button" onClick={() => { expand(false); desk.current?.scrollIntoView?.({ block: 'start' }); }}>返回列表 ↑</button>
       </div>
-      {active.study?.revisionEffect && <RevisionDiagnosis data={active.study.revisionEffect}
+      {forward && active.study?.forwardReview && <ForwardReviewDetail
+        review={active.study.forwardReview} versions={active.study.versions} />}
+      {!forward && active.study?.revisionEffect && <RevisionDiagnosis data={active.study.revisionEffect}
         phase={phase} change={showHistory} range={active.study[phase]} />}
       {sample?.pnlAttribution && <StageAttribution key={phase} history={sample.pnlAttribution}
         forward={paired} phase={phase} onPhase={showHistory} source={source} original={original}

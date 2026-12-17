@@ -5,6 +5,7 @@ import './AlphaResearch.css';
 import { ReplayDesk, AstraDesk, ProposalDesk } from './ResearchPanels';
 import { AlphaMechanisms, type MechanismStudy, type AccountFeedback } from './AlphaMechanisms';
 import { CrossSectionResearch, ManagedComparisons, type CrossCampaign } from './CrossSectionResearch';
+import { studyLink } from './DailyResearchDesk';
 
 
 type Order = {
@@ -544,7 +545,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
   useEffect(() => {
     const ctrl = new AbortController();
     fail('');
-    const linkedJob = /^#cross-research-(\d+)$/.exec(studyHash);
+    const linkedJob = studyLink.exec(studyHash);
     api<Report>('/api/quant/paper/versions/desk-studies', {
       method: 'POST',
       body: JSON.stringify({ mode: 'alphaResearch', version: 1, date: day || undefined, researchJob: linkedJob ? Number(linkedJob[1]) : undefined }),
