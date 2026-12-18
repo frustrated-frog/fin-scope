@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta
 
 from ..providers.baostock_actions import BaostockActionProvider
 from ..providers.base import ProviderError
-from . import research_rights
+from . import action_history, research_rights
 from .engine import SHANGHAI
 
 log = logging.getLogger(__name__)
@@ -109,29 +109,57 @@ async def recover(paper, through, cursor="", *, provider=None):
     codes = sorted(pending, key=lambda c: (c <= cursor, c))[:BATCH]
     if not codes:
         return ""
+    use_history = provider is None and hasattr(paper, "full_action_history")
     provider = provider or BaostockActionProvider()
     limit = asyncio.Semaphore(3)
     updates = defaultdict(dict)
 
     async def query(code):
         items = pending[code]
+        days = {i[3] for i in items}
+        evidence = None
         async with limit:
-            data = await asyncio.to_thread(verify, provider, code, {i[3] for i in items})
-        if data is None:
-            return
-        evidence = {k: data[k] for k in ("instrumentCode", "fromDate", "throughDate", "source", "exDates")}
+            if use_history:
+                history = await paper.full_action_history(code)
+                if history:
+                    evidence = history.evidence(min(days), max(days))
+            if not evidence or days.intersection(evidence["exDates"]):
+                data = await asyncio.to_thread(verify, provider, code, days)
+                if not evidence:
+                    if data is None:
+                        return
+                    evidence = {k: data[k] for k in ("instrumentCode", "fromDate", "throughDate", "source", "exDates")}
+                elif data and set(data["exDates"]) != set(evidence["exDates"]):
+                    log.warning("权益复核来源冲突 code=%s", code)
+                    return
+            else:
+                data = None
         evidence["at"] = datetime.now(SHANGHAI).isoformat()
         for account, revision, key, day in items:
-            if day not in data["exDates"]:
+            if day not in evidence["exDates"]:
                 updates[account, revision][key] = evidence
-            elif event := cash_terms(data, day):
-                updates[account, revision][key] = {**evidence, "dividends": [event]}
+            elif data and (event := cash_terms(data, day)):
+                updates[account, revision][key] = {**data, "at": evidence["at"], "dividends": [event]}
 
     await asyncio.gather(*(query(code) for code in codes))
     count = await asyncio.to_thread(confirm, paper, updates) if updates else 0
     log.info("市场模拟权益复核 through=%s symbols=%d checked=%d confirmed=%d cursor=%s",
              through, len(pending), len(codes), count, codes[-1])
     return codes[-1]
+
+
+def covered_day(check, day):
+    if check.get("source") == BaostockActionProvider.source:
+        return True
+    if check.get("source") != action_history.SOURCE or type(check.get("historyCount")) is not int:
+        return False
+    try:
+        observed = datetime.fromisoformat(check["retrievedAt"])
+        confirmed = datetime.fromisoformat(check["at"])
+        close = datetime.fromisoformat(day + "T15:00:00+08:00")
+        return check["historyCount"] > 0 and close <= observed <= confirmed
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def reconcile(db, account, points, *, cutoff=None):
@@ -147,11 +175,13 @@ def reconcile(db, account, points, *, cutoff=None):
             claim = claims.get(key, {})
             check = claim.get("emptyCheck", {})
             code, day = claim.get("code", ""), claim.get("day", "")
-            if (check.get("source") == BaostockActionProvider.source and claim.get("verified")
+            if (covered_day(check, day) and claim.get("verified")
                     and not claim.get("conflict") and claim.get("events") == [] and key == day + "/" + code
                     and check.get("instrumentCode") == code + (".SH" if code.startswith("6") else ".SZ")
-                    and check["fromDate"] <= day <= check["throughDate"] and day not in check["exDates"]
-                    and check["at"] == claim.get("confirmedEmptyAt") and (not cutoff or check["at"] <= cutoff.isoformat())):
+                    and check.get("fromDate", "9999") <= day <= check.get("throughDate", "")
+                    and isinstance(check.get("exDates"), list) and day not in check["exDates"]
+                    and check.get("at") and check["at"] == claim.get("confirmedEmptyAt")
+                    and (not cutoff or check["at"] <= cutoff.isoformat())):
                 point.setdefault("confirmedEmpty", {})[key] = check["at"]
             else:
                 unresolved.append(key)

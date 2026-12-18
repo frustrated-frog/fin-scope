@@ -31,6 +31,7 @@ from .timeframes import ForwardFeatures
 from .datasets import ResearchDatasets
 from . import attribution, cross_targets, decision_inputs, forward_attribution, ledger_factor_risk, minute_poll, performance_ledger
 from .actions import read_actions, verified_dates
+from .action_history import ActionHistoryCache
 from .engine import RANKED_ENGINE, INTERVAL, SHANGHAI, Rule, advance, money, new_book, synchronize_signals, valid_bar
 
 from finscope_market_data.forecast.trading_calendar import next_session
@@ -97,6 +98,7 @@ class PaperLab:
         self.updating_accounts = set()
         self.updating_portfolios = set()
         self.action_queries = {}
+        self.action_history = ActionHistoryCache()
         self.action_day = None
         self.features = ForwardFeatures(self)
         self.strategy_facts = lru_cache(maxsize=12)(strategy_context.for_sessions)
@@ -593,12 +595,24 @@ class PaperLab:
             self.updating_accounts.discard(version)
         return True
 
+    async def full_action_history(self, code):
+        if not self.router or hasattr(self, "source_path"):
+            return None
+        return await self.action_history.get(self.router(), self.limit, code)
+
     async def action_events(self, code, start, end):
         start, end = str(start), str(end)
         dates = await verified_dates(self.jobs.archive, code, start, end, stamp())
         if dates == []:
             return dates
-        events = await read_actions(self.router(), self.limit, code, start, end)
+        router = self.router() if self.router else None
+        if router is not None and not hasattr(self, "source_path"):
+            history = await self.full_action_history(code)
+            events = history.select(start, end) if history else None
+            if dates and events is not None and not {r["ex_date"] for r in dates} <= {r["ex_date"] for r in events}:
+                return dates
+        else:
+            events = await read_actions(router, self.limit, code, start, end)
         if events is not None or dates is not None:
             return events if events is not None else dates
         async with self.limit:

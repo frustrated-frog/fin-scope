@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from math import isfinite
 import threading
 import time
 from typing import Any
@@ -26,7 +27,7 @@ from finscope_market_data.models import (
     StockValuationSnapshot,
     StockSymbol,
 )
-from finscope_market_data.providers.base import ProviderError
+from finscope_market_data.providers.base import NoInstrumentData, ProviderError
 from finscope_market_data.providers.http import ProviderHttpClient
 
 
@@ -307,13 +308,33 @@ class FuyaoMarketDataProvider:
             params["from"] = str(kwargs["from_date"])
         if kwargs.get("to_date"):
             params["to"] = str(kwargs["to_date"])
-        data = await self.api.get_data(
-            "/api/a-share/corporate-actions/adjustment-factors",
-            params,
-        )
-        items = [self._corporate_action(item) for item in _items(
-            data, "扶摇复权事件"
-        )]
+        try:
+            data = await self.api.get_data(
+                "/api/a-share/corporate-actions/adjustment-factors",
+                params,
+            )
+        except ProviderError as error:
+            if (error.error_type == "FUYAO_3002"
+                    and str(error) == f"No adjustment events for thscode={_thscode(symbol)}"):
+                raise NoInstrumentData(error.error_type, str(error)) from error
+            raise
+        if data.get("thscode") != _thscode(symbol) or data.get("ticker") != symbol.code:
+            raise ProviderError("SCHEMA_DRIFT", "扶摇复权事件证券不匹配", False)
+        items = []
+        for item in _items(data, "扶摇复权事件"):
+            if item.get("ticker") != symbol.code:
+                raise ProviderError("SCHEMA_DRIFT", "扶摇复权明细证券不匹配", False)
+            for field in ("dividend_per_share", "per_share_bonus", "allotment_ratio"):
+                if field == "allotment_ratio" and field not in item:
+                    continue
+                value = _float(item.get(field))
+                if isinstance(item.get(field), bool) or value is None or not isfinite(value) or value < 0:
+                    raise ProviderError("SCHEMA_DRIFT", "扶摇复权事件金额或比例无效", False)
+            if _date_time(_required(item, "ex_date_ms")).time() != datetime.min.time():
+                raise ProviderError("SCHEMA_DRIFT", "扶摇除权日期无效", False)
+            items.append(self._corporate_action(item))
+        if not items:
+            raise NoInstrumentData("EMPTY_DATA", "扶摇未返回可验证的复权历史")
         return CorporateActionsData(symbol=symbol, items=items)
 
     @staticmethod

@@ -21,7 +21,7 @@ from finscope_market_data.models import (
     StockQuote,
     StockSymbol,
 )
-from finscope_market_data.providers.base import MarketDataProvider, ProviderError
+from finscope_market_data.providers.base import MarketDataProvider, NoInstrumentData, ProviderError
 from finscope_market_data.snapshot_store import SnapshotStore
 
 
@@ -257,7 +257,7 @@ class ProviderRouter:
                         if self.retry_delay_seconds:
                             await asyncio.sleep(self.retry_delay_seconds * retry_count)
                         continue
-                    if not provider_mode:
+                    if not provider_mode and not isinstance(error, NoInstrumentData):
                         self.health.record_failure(provider, capability, error)
                     attempts.append(
                         ProviderAttempt(

@@ -12,6 +12,13 @@ class ProviderError(RuntimeError):
         self.retryable = retryable
 
 
+class NoInstrumentData(ProviderError):
+    """A valid request without a record is not a provider outage or proof of coverage."""
+
+    def __init__(self, error_type: str, message: str) -> None:
+        super().__init__(error_type, message, False)
+
+
 class MarketDataProvider(Protocol):
     provider_code: str
     provider_family: str
