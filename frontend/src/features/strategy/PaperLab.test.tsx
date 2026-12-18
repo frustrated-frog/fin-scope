@@ -73,6 +73,31 @@ test('模拟开盘计划按未成交目标估算金额，处理后隐藏计划',
   expect(screen.queryByRole('region', { name: '模拟开盘计划' })).toBeNull();
 });
 
+test('分钟账户把待核行情和普通漏跑分列，只有原始回执显示观察价', async () => {
+  const date = '2026-12-18';
+  const rule = { name: '动量', hypothesis: '短窗动量', terms: [], entry: .01, exit: 0, slots: 1 };
+  const spec = { capital: 20000, codes: ['600000'], source: '自选股', pool: 'WATCHLIST', origin: '', rule };
+  const book = { equity: 20000, cash: 20000, realized: 0, fees: 0, fills: 0, positions: {} };
+  const detail = { stockNames: { '600000': '证券甲' }, history: { curve: [], fills: 0, fees: 0 },
+    daily: [], days: [], day: '', points: [], executionHealth: {
+      date, due: 2, executed: 0, actionWaitTimes: ['09:40'], days: [
+        { date, missed: 2, missingTimes: ['09:35','09:40'], actionWaitTimes: ['09:40'],
+          lastActionGap: { at: date + 'T09:40:00+08:00', captured: date + 'T09:40:04+08:00', prices: { '600000': 10.1 } } },
+        { date: '2026-12-17', missed: 1, missingTimes: ['15:00'], actionWaitTimes: ['15:00'] },
+      ],
+    } };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => apiResponse(url.includes('/performance-ledger?')
+    ? { state: 'INSUFFICIENT_CLOSES', dates: [] } : detail)));
+  const catalog = { rows: [{ id: 3, spec, book, started: '2026-12-17T10:00:00' }], error: '', loading: false, refresh: vi.fn() };
+  render(<PaperLab accountsOnly catalog={catalog} onExperiment={vi.fn()} onAccount={vi.fn()}
+    onBrowse={vi.fn()} onCompare={vi.fn()} />);
+  await userEvent.click(await screen.findByText('查看近七天漏跑时点'));
+  expect(screen.getByText(/2026-12-18 · 公司行为待核验 1 次 · 09:40/)).toBeVisible();
+  expect(screen.getByText(/到期时点未执行 1 次 · 09:35/)).toBeVisible();
+  expect(screen.getByText(/2026-12-17 · 公司行为待核验 1 次 · 15:00/)).toBeVisible();
+  expect(screen.getByText(/仅供观察，未计入净值/)).toHaveTextContent('证券甲 10.10');
+});
+
 test('account holdings, replay and a saved review display names for an existing experiment', async () => {
   const code = '000823';
   const at = '2026-11-25T10:30:00';

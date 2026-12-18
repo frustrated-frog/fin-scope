@@ -23,7 +23,8 @@ export function DeskAccounts({ accounts, loading, error, onOpen }: {
       const stamp = d?.at || v.book?.last;
       return <button className="qd-account" key={v.id} onClick={() => onOpen(v.id, d?.day)}>
         <span><b title={v.spec.rule.name}>{v.spec.rule.name}</b><small>#{v.id} · {stamp?.slice(5, 16).replace('T', ' ') ?? '暂无执行记录'}
-          {d?.missed != null && d.missed > 0 && <em>{d.healthDay?.slice(5)} 漏 {d.missed} 次</em>}</small></span>
+          {d?.missed != null && d.missed > 0 && <em>{d.healthDay?.slice(5)} {d.actionMissed === d.missed
+            ? '权益待核 ' + d.missed + ' 次' : '漏 ' + d.missed + ' 次'}</em>}</small></span>
         <strong data-sign={Math.sign(d?.pnl ?? 0)}>{amount(d?.pnl ?? null, true)}</strong>
       </button>;
     })}</div>

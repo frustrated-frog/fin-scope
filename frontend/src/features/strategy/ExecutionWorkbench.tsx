@@ -120,7 +120,10 @@ export function ExecutionWorkbench({ accounts, selected, loading, error, onSelec
               {exposure != null && <i><b style={{width: Math.min(100,exposure*100) + '%'}}/></i>}</div></td>
             <td data-sign={Math.sign(s?.pnl ?? 0)}>{amount(s?.pnl ?? null, true)}</td><td title={s?.fees == null ? undefined : '当日税费 ¥' + amount(s.fees)}>{s?.fills ?? '—'}</td>
             <td data-alert={!!s?.blocked}>{s?.blocked ?? '—'}</td>
-            <td data-alert={!!s?.missed} title={s?.healthDay ?? '尚无到期时点'}>{s?.missed ?? '—'}
+            <td data-alert={!!s?.missed} title={s?.actionMissed
+              ? s.healthDay + ' 漏跑 ' + s.missed + ' 个时点，其中 ' + s.actionMissed + ' 个收到行情后等待权益核验'
+              : s?.healthDay ?? '尚无到期时点'}>{s?.missed ?? '—'}
+              {!!s?.actionMissed && <small className="rw-health-date">权益待核</small>}
               {s?.healthDay && s.healthDay !== s.day && <small className="rw-health-date">{s.healthDay.slice(5)}</small>}</td>
           </tr>;
         })}</tbody></table></div>

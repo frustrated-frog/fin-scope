@@ -16,6 +16,18 @@ test('keeps actual executions separate from missed slots on a later date', () =>
     ['未成交', at, '示例股票'], ['漏跑', healthDay + 'T09:40:00+08:00', '到期时点未执行'] ]);
 });
 
+test('separates action waits from other gaps without reporting fills or a zero return', () => {
+  const date = '2026-12-18';
+  const snapshot = monitorSnapshot({ day: '', points: [], executionHealth: { date, days: [
+    { date, missed: 3, missingTimes: ['09:35','09:40','15:00'], actionWaitTimes: ['09:35','15:00'] },
+  ] } });
+  expect(snapshot).toMatchObject({ missed: 3, actionMissed: 2, fills: undefined, pnl: undefined });
+  expect(snapshot.recent).toMatchObject([
+    { action: '漏跑', name: '公司行为待核验', at: date + 'T15:00:00+08:00', reason: expect.stringContaining('2 个时点已收到行情') },
+    { action: '漏跑', name: '到期时点未执行', at: date + 'T09:40:00+08:00', reason: expect.stringContaining('1 个时点缺少执行记录') },
+  ]);
+});
+
 test('distinguishes missing observations from zero and excludes dividend receivables from stock exposure', () => {
   expect(monitorSnapshot({ day: '', points: [] })).toMatchObject({ pnl: undefined, fills: undefined, blocked: undefined, missed: undefined });
   expect(stockExposure(undefined)).toBeNull();

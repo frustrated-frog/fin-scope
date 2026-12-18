@@ -20,10 +20,27 @@ export function unsubmitted(point: Checks) {
   return [...cash, ...expired];
 }
 
+export interface ExecutionDay {
+  date: string;
+  missed: number;
+  missingTimes?: string[];
+  actionWaitTimes?: string[];
+  lastActionGap?: { at: string; captured: string; prices: Record<string, number> };
+}
+
+export function missedGroups(session: ExecutionDay) {
+  const waiting = new Set(session.actionWaitTimes);
+  const times = session.missingTimes ?? [];
+  return [
+    { name: '公司行为待核验', times: times.filter(time => waiting.has(time)), reason: '已收到行情，等待权益核验，未结算' },
+    { name: '到期时点未执行', times: times.filter(time => !waiting.has(time)), reason: '缺少执行记录' },
+  ].filter(group => group.times.length);
+}
+
 interface Snapshot {
   day: string;
   daySummary?: { pnl: number; fees?: number; blocked?: number; at: string; fills: number; decisions?: { action: string; count: number }[] } | null;
-  executionHealth?: { date: string; days: { date: string; missed: number; missingTimes?: string[] }[] } | null;
+  executionHealth?: { date: string; days: ExecutionDay[] } | null;
   stockNames?: Record<string, string>;
   daily?:{ at:string; equity:number }[];
   points: (Checks & { events: Decision[] })[];
@@ -40,17 +57,17 @@ export function monitorSnapshot(data: Snapshot) {
   const healthDay = health?.days.find(d => d.date === health.date);
   const recent: ExecutionEvent[] = [...events.filter(event => event.action === '成交' || event.action === '未成交'), ...skipped];
   for (const session of health?.days ?? []) {
-    const missing = session.missingTimes;
-    if (missing?.length) {
-      recent.push({ at: session.date + 'T' + missing[missing.length - 1] + ':00+08:00', action: '漏跑',
-        name: '到期时点未执行', reason: session.date + ' 共 ' + session.missed + ' 个时点缺少执行记录' });
+    for (const group of missedGroups(session)) {
+      recent.push({ at: session.date + 'T' + group.times[group.times.length - 1] + ':00+08:00', action: '漏跑',
+        name: group.name, reason: session.date + ' 共 ' + group.times.length + ' 个时点' + group.reason });
     }
   }
   const summary = data.daySummary;
   return { signals:events.filter(e=>e.action==='信号'), trend:(data.daily??[]).slice(-20), day: data.day, at: summary?.at, pnl: summary?.pnl, fills: summary?.fills,
     fees: summary?.fees, skipped: skipped.length,
     blocked: summary?.blocked ?? summary?.decisions?.reduce((sum, group) => sum + (group.action === '未成交' ? group.count : 0), 0),
-    healthDay: healthDay?.date, missed: healthDay?.missed, latest: events[events.length - 1], recent };
+    healthDay: healthDay?.date, missed: healthDay?.missed, actionMissed: healthDay?.actionWaitTimes?.length ?? 0,
+    latest: events[events.length - 1], recent };
 }
 
 export function useAccountMonitors(accounts: PaperVersion[]) {

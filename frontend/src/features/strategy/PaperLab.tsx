@@ -6,6 +6,7 @@ import type { RuleDecision, DecisionTracking } from './AllocationReview';
 import { InvestmentSignals, type JournalEntry, type SignalOutcome, type SignalStudy, type InvestmentPoint } from './InvestmentSignals';
 import { ExecutionQuality, type QualityReport, type ExecutionLesson } from './ExecutionQuality';
 import { ExecutionSession } from './ExecutionSession';
+import { missedGroups, type ExecutionDay } from './accountMonitors';
 import { PerformanceLedger } from './PerformanceLedger';
 import { LedgerFactorRisk } from './FactorRiskPanel';
 import { AccountPortfolioRisk } from './AccountPortfolioRisk';
@@ -174,7 +175,7 @@ interface Detail {
   investmentJournal?:JournalEntry[];
   signalOutcomes?:SignalOutcome[];
   forwardPerformance?:Performance;
-  executionHealth?: {date:string; due:number; executed:number; days:{date:string; missed:number; missingTimes:string[]}[]} | null;
+  executionHealth?: {date:string; due:number; executed:number; days:ExecutionDay[]; actionWaitTimes?:string[]} | null;
   daySummary?: { openingEquity?:number; attribution?: ObservedPnl; at: string; pnl: number; fills: number; fees: number } | null;
   stockNames?: Record<string, string>;
   executionQuality?: QualityReport | null;
@@ -858,9 +859,18 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                   <details><summary>策略假设</summary><p>{spec.rule.hypothesis}</p></details>
                   {detail?.executionHealth && <div className="paper-execution-health">
                     <strong>{detail.executionHealth.date} 执行</strong><span>{detail.executionHealth.executed} / {detail.executionHealth.due} 个到期时点已运行</span>
+                    {!!detail.executionHealth.actionWaitTimes?.length && <span>收到行情后等待权益核验 · {detail.executionHealth.actionWaitTimes.length} 个时点未结算</span>}
                     {detail.executionHealth.days.some(day => day.missed > 0) && <details><summary>查看近七天漏跑时点</summary>
-                      {detail.executionHealth.days.filter(day => day.missed > 0).map(day =>
-                        <p key={day.date}>{day.date} · {day.missed} 次 · {day.missingTimes.join(' · ')}</p>)}</details>}
+                      {detail.executionHealth.days.filter(day => day.missed > 0).map(day => <div key={day.date}>
+                        {missedGroups(day).map(group => <p key={group.name}>
+                          {day.date} · {group.name} {group.times.length} 次 · {group.times.join(' · ')}
+                        </p>)}
+                        {day.lastActionGap && Object.keys(day.lastActionGap.prices).length > 0 && <p>
+                          {day.lastActionGap.at.slice(11,16)} 五分钟收盘价（元） · {day.lastActionGap.captured.slice(11,19)} 记录，仅供观察，未计入净值
+                          <br/>{Object.entries(day.lastActionGap.prices).map(([code, price]) =>
+                            (detail.stockNames?.[code] || code) + ' ' + price.toFixed(2)).join(' · ')}
+                        </p>}
+                      </div>)}</details>}
                   </div>}
                   {active.started && (
                     <>
