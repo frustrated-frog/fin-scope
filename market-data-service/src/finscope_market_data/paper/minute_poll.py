@@ -1,5 +1,6 @@
 """Keep a compact record even when a shared minute poll produces no account point."""
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -15,6 +16,7 @@ from .engine import INTERVAL, SHANGHAI
 POLL_INTERVAL_SECONDS = 25
 QUOTE_BUDGET_SECONDS = INTERVAL.total_seconds() - POLL_INTERVAL_SECONDS
 CLOSE_DELAY = timedelta(seconds=3)
+ACTION_TIMEOUT_SECONDS = 10
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS paper_minute_poll (
     started TEXT PRIMARY KEY, phase TEXT NOT NULL, updated TEXT NOT NULL,
@@ -28,6 +30,11 @@ CREATE TABLE IF NOT EXISTS paper_minute_poll_stage (
 CREATE TABLE IF NOT EXISTS paper_minute_account_attempt (
     started TEXT NOT NULL, id INTEGER NOT NULL, outcome TEXT NOT NULL, observed TEXT, finished TEXT NOT NULL,
     PRIMARY KEY(started,id));
+CREATE INDEX IF NOT EXISTS paper_minute_action_attempt ON paper_minute_account_attempt(id,observed,finished)
+    WHERE outcome='WAITING_FOR_ACTIONS';
+CREATE TABLE IF NOT EXISTS paper_minute_action_gap (
+    id INTEGER NOT NULL, observed TEXT NOT NULL, captured TEXT NOT NULL, prices TEXT NOT NULL,
+    PRIMARY KEY(id,observed));
 CREATE TABLE IF NOT EXISTS paper_minute_account_timing (
     started TEXT NOT NULL, id INTEGER NOT NULL, quotes_ready TEXT NOT NULL, evaluating TEXT NOT NULL,
     PRIMARY KEY(started,id));
@@ -101,6 +108,37 @@ async def guard_trading_hours(stop, clock, *, opening=False):
 CLOSED = "已完成收盘估值"
 CLOSED_STALE = "已完成收盘估值，部分行情沿用最近估值"
 WAITING_QUOTES = "行情缺失或延迟，等待同步"
+WAITING_ACTIONS = "已收到行情，等待核验公司行为，暂缓撮合"
+ACTION_MISSED = "收盘时公司行为待核验，未结算"
+
+
+def record_action_gap(db, row, end, captured, prices):
+    """Keep the first observed closes separate from orders, book marks and equity points."""
+    changed = db.execute(
+        """UPDATE paper_account SET status=? WHERE id=? AND revision=? AND lifecycle='RUNNING'""",
+        (WAITING_ACTIONS, row["id"], row["revision"]),
+    )
+    if not changed.rowcount:
+        return AccountOutcome.REVISION_CONFLICT
+    db.execute(
+        "INSERT OR IGNORE INTO paper_minute_action_gap VALUES(?,?,?,?)",
+        (row["id"], end.isoformat(), captured.isoformat(), json.dumps(prices, allow_nan=False)),
+    )
+    return AccountOutcome.WAITING_FOR_ACTIONS
+
+
+def action_gaps(db, version, since, now):
+    # Older polls recorded only the account-level outcome. Never infer historical prices.
+    args = (version, str(since), now.isoformat())
+    gaps = dict.fromkeys(row[0] for row in db.execute(
+        """SELECT DISTINCT observed FROM paper_minute_account_attempt
+           WHERE id=? AND observed>=? AND finished<=? AND outcome='WAITING_FOR_ACTIONS'""", args))
+    for observed, captured, prices in db.execute(
+        "SELECT observed,captured,prices FROM paper_minute_action_gap WHERE id=? AND observed>=? AND captured<=?",
+        args,
+    ):
+        gaps[observed] = {"at": observed, "captured": captured, "prices": json.loads(prices)}
+    return gaps
 
 
 def reconcile_closed(db, now):
@@ -116,6 +154,18 @@ def reconcile_closed(db, now):
                   WHERE lifecycle='RUNNING' AND status=? AND json_extract(book,'$.last')=?
                     AND EXISTS (SELECT 1 FROM paper_point p WHERE p.id=paper_account.id AND p.at=?)""",
                (CLOSED_STALE, CLOSED, WAITING_QUOTES, close, close))
+    if now < datetime.fromisoformat(close) + INTERVAL:
+        return
+    db.execute("""UPDATE paper_account SET status=?
+                  WHERE lifecycle='RUNNING' AND status IN (?,?) AND started<?
+                    AND coalesce(json_extract(book,'$.last'),'')<?
+                    AND NOT EXISTS (SELECT 1 FROM paper_point p WHERE p.id=paper_account.id AND p.at=?)
+                    AND (EXISTS (SELECT 1 FROM paper_minute_account_attempt a WHERE a.id=paper_account.id
+                                 AND a.observed=? AND a.outcome='WAITING_FOR_ACTIONS' AND a.finished<=?)
+                      OR EXISTS (SELECT 1 FROM paper_minute_action_gap g WHERE g.id=paper_account.id
+                                 AND g.observed=? AND g.captured<=?))""",
+               (ACTION_MISSED, WAITING_QUOTES, WAITING_ACTIONS, close, close, close,
+                close, now.isoformat(), close, now.isoformat()))
 
 
 def expected_bar(started):

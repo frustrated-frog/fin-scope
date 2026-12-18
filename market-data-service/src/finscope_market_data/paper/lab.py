@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
 from finscope_market_data.models import DataCapability, MinutePriceBar, StockSymbol
+from finscope_market_data.providers.base import ProviderError
 from finscope_market_data.discovery import daily_matrix
 from .opening_feed import OpeningFeed
 from . import cross_opening_log
@@ -347,7 +348,8 @@ class PaperLab:
         if account["lifecycle"] == "RUNNING":
             intervals.append((json.loads(account["book"]).get("resumedAt", account["started"]), now.isoformat()))
         observed = {row[0] for row in db.execute(
-            "SELECT at FROM paper_point WHERE id=? AND at>=?", (version, str(since)))}
+            "SELECT at FROM paper_point WHERE id=? AND at>=? AND at<=?", (version, str(since), now.isoformat()))}
+        gaps = minute_poll.action_gaps(db, version, since, now)
         reports = []
         day = next_session(since - timedelta(days=1))
         while day and day <= now.date():
@@ -355,12 +357,19 @@ class PaperLab:
             for clock in expected_times("15:00"):
                 at = datetime.fromisoformat(f"{day}T{clock}").replace(tzinfo=SHANGHAI)
                 deadline = (at + INTERVAL).isoformat()
-                if any(start < at.isoformat() and deadline <= end for start, end in intervals):
+                if deadline <= now.isoformat() and any(start < at.isoformat() and deadline <= end for start, end in intervals):
                     due.append(at.isoformat())
             if due:
-                missing = [t[11:16] for t in due if t not in observed]
-                reports.append(dict(date=str(day), due=len(due), executed=len(due)-len(missing),
-                                    missed=len(missing), missingTimes=missing))
+                missing = [t for t in due if t not in observed]
+                waiting = [t for t in missing if t in gaps]
+                report = {
+                    "date": str(day), "due": len(due), "executed": len(due) - len(missing),
+                    "missed": len(missing), "missingTimes": [t[11:16] for t in missing],
+                    "actionWaitTimes": [t[11:16] for t in waiting],
+                }
+                if waiting and gaps[waiting[-1]]:
+                    report["lastActionGap"] = gaps[waiting[-1]]
+                reports.append(report)
             day = next_session(day)
         return {**reports[-1], "days": list(reversed(reports))} if reports else None
 
@@ -618,6 +627,14 @@ class PaperLab:
         async with self.limit:
             return await verified_dates(self.jobs.archive, code, start, end, stamp(), online=True)
 
+    async def _minute_actions(self, code, start, today):
+        try:
+            async with asyncio.timeout(minute_poll.ACTION_TIMEOUT_SECONDS):
+                return await self.action_events(code, start, today)
+        except (ProviderError, OSError, TimeoutError, ValueError, sqlite3.Error) as error:
+            log.warning("分钟权益核验暂不可用 code=%s reason=%s", code, type(error).__name__)
+            return None
+
     async def forward_actions(self, histories, book, started, end):
         today = end.date().isoformat()
         if self.action_day != today:
@@ -634,17 +651,28 @@ class PaperLab:
             due = []
             if saved.get("through") != today or start < saved.get("from", today):
                 key = (code, start, today)
-                if key not in self.action_queries:
-                    self.action_queries[key] = asyncio.create_task(
-                        self.action_events(code, start, today)
-                    )
-                events = await self.action_queries[key]
+                task = self.action_queries.get(key)
+                if task is None:
+                    task = asyncio.create_task(self._minute_actions(code, start, today))
+                    self.action_queries[key] = task
+                # Cancelling one account must not cancel the lookup shared by other accounts.
+                try:
+                    events = await asyncio.shield(task)
+                finally:
+                    if task.done() and self.action_queries.get(key) is task and (
+                        task.cancelled() or task.exception() or task.result() is None
+                    ):
+                        self.action_queries.pop(key, None)
+                ledgers = (book, book.get("control", {}), book.get("ruleShadow", {}))
+                carried = any(
+                    code in ledger.get("anchors", {}) or code in ledger.get("positions", {})
+                    or any(order["code"] == code for order in ledger.get("pending", []))
+                    for ledger in ledgers
+                )
                 if events is None:
-                    self.action_queries.pop(key, None)
                     # Same-day prices need no overnight adjustment. Retain unresolved prior
                     # ledger entitlements for the next verified observation.
-                    ledgers = (book, book.get("control", {}), book.get("ruleShadow", {}))
-                    if observed >= today or all(code not in ledger.get("anchors", {}) for ledger in ledgers):
+                    if observed >= today or not carried:
                         current = [b for b in bars if b.observed_at.date() == end.date()]
                         current[-1] = current[-1].model_copy(update={"windowClipped": True, "shortHistory": True})
                         return current
@@ -652,9 +680,9 @@ class PaperLab:
                 for event in sorted(events, key=lambda item: item["ex_date"]):
                     boundary = max(boundary, event["ex_date"])
                     if observed < event["ex_date"] <= today:
-                        held = any(code in account.get("positions", {}) for account in (book, book.get("control", {}), book.get("ruleShadow", {})))
-                        if held and event.get("termsKnown") is False:
-                            self.action_queries.pop(key, None)
+                        if carried and event.get("termsKnown") is False:
+                            if self.action_queries.get(key) is task:
+                                self.action_queries.pop(key, None)
                             return []
                         due.append(event)
                 windows[code] = {"from": start, "through": today, "exDate": boundary}
@@ -683,8 +711,10 @@ class PaperLab:
         seen = stamp()
         if not end or seen - end > INTERVAL:
             with self.db() as db:
-                db.execute("UPDATE paper_account SET status=? WHERE id=? AND revision=?",
+                db.execute("UPDATE paper_account SET status=? WHERE id=? AND revision=? AND lifecycle='RUNNING'",
                            (minute_poll.WAITING_QUOTES, row["id"], row["revision"]))
+                if seen >= session_close + INTERVAL:
+                    minute_poll.reconcile_closed(db, seen)
             return minute_poll.AccountOutcome.NO_FRESH_BAR, end
         end = end.astimezone(SHANGHAI)
         if book.get("ridgeAllocation", {}).get("firstSession", "") > end.date().isoformat():
@@ -708,13 +738,17 @@ class PaperLab:
             return ready
 
         unverified = []
-        if isinstance(spec.rule,PythonRule) and spec.rule.exDateAccounting:
-            try:
-                observed_codes = set(history)
-                history=await self.forward_actions(history,book,row["started"],end)
-                unverified = sorted(observed_codes.difference(history))
+        try:
+            if isinstance(spec.rule, PythonRule) and spec.rule.exDateAccounting:
                 if not history:
-                    raise ValueError("等待核验公司行为")
+                    return minute_poll.AccountOutcome.WAITING_FOR_QUOTES, end
+                received = history
+                history = await self.forward_actions(received, book, row["started"], end)
+                unverified = sorted(received.keys() - history.keys())
+                if not history:
+                    prices = {c: bars[-1].close for c, bars in received.items() if valid_bar(bars[-1])}
+                    with self.db() as db:
+                        return minute_poll.record_action_gap(db, row, end, stamp(), prices), end
                 if multi:
                     enriched = await asyncio.gather(*(self.features.attach(c, bars, end, daily_window=bool(recipe) or spec.rule.sdkVersion == 5)
                                                       for c, bars in history.items()))
@@ -726,13 +760,9 @@ class PaperLab:
                     )
                     for code, bars in history.items():
                         bars[-1] = bars[-1].model_copy(update={"researchFacts": context.get(day, {}).get(code, {})})
-                book.setdefault("lastObserved",{}).update({c:end.isoformat() for c in history})
-            except ValueError:
-                with self.db() as db:
-                    db.execute("UPDATE paper_account SET status=? WHERE id=? AND revision=?",
-                               ("等待核验公司行为",row["id"],row["revision"]))
-                return minute_poll.AccountOutcome.WAITING_FOR_ACTIONS, end
-        try:
+                if stamp() - end > INTERVAL:
+                    return minute_poll.AccountOutcome.NO_FRESH_BAR, end
+                book.setdefault("lastObserved", {}).update({c: end.isoformat() for c in history})
             if getattr(spec.rule, "allocationPair", None):
                 from .ridge_pair import advance_pair
                 point = advance_pair(book, history, end, decision_clock, spec.codes, spec.capital)
@@ -794,8 +824,6 @@ class PaperLab:
                 point = await asyncio.to_thread(classic_tick)
             else:
                 point = await self.forward(book, spec.rule, spec, history, end, seen, decision_clock=decision_clock)
-            if unverified:
-                point["unverifiedActions"] = unverified
             limited = [c for c, bars in history.items() if getattr(bars[-1], "shortHistory", False)]
             if limited:
                 point["shortHistory"] = limited
@@ -809,10 +837,15 @@ class PaperLab:
                     synchronize_signals(ledger, tick, announced)
                 point["control"] = control["equity"]
                 point["controlEvents"] = control["events"]
+            if unverified:
+                point["unverifiedActions"] = unverified
+                for event in point["events"] + point.get("controlEvents", []):
+                    if event.get("code") in unverified and event.get("reason") == "该股票行情缺失":
+                        event["reason"] = "已收到行情，公司行为待核验"
         except Exception as error:
             log.warning("策略 %s 运行失败: %s", row["id"], type(error).__name__)
             with self.db() as db:
-                db.execute("UPDATE paper_account SET status=? WHERE id=? AND revision=?",
+                db.execute("UPDATE paper_account SET status=? WHERE id=? AND revision=? AND lifecycle='RUNNING'",
                            ("策略运行失败，本时点未执行",row["id"],row["revision"]))
             return minute_poll.AccountOutcome.STRATEGY_ERROR, end
         journal = investment_journal.record(book, point) if recipe and recipe.family in RESEARCH_FAMILIES else []
@@ -832,12 +865,14 @@ class PaperLab:
         if isinstance(spec.rule, Rule):
             sources = {code: window.source for code, window in panel.items() if isinstance(window, decision_inputs.QuoteWindow)}
             inputs = decision_inputs.encode(history, spec.codes, seen, ready, sources=sources)
-        if end == session_close:
+        if unverified:
+            status = "收盘估值不完整，部分证券公司行为待核验" if end == session_close else "部分证券公司行为待核验"
+        elif end == session_close:
             status = minute_poll.CLOSED_STALE if book["stale"] else minute_poll.CLOSED
         else:
             status = "部分行情缺失，沿用最近估值" if book["stale"] else "已同步盘中行情"
         with self.db() as db:
-            changed = db.execute("UPDATE paper_account SET book=?,revision=revision+1,status=? WHERE id=? AND revision=?",
+            changed = db.execute("UPDATE paper_account SET book=?,revision=revision+1,status=? WHERE id=? AND revision=? AND lifecycle='RUNNING'",
                                  (dumps(book), status, row["id"], row["revision"]))
             if changed.rowcount == 1:
                 db.execute("INSERT INTO paper_point VALUES(?,?,?)", (row["id"], point["at"], dumps(point)))
