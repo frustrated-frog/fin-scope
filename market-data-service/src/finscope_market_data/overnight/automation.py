@@ -23,7 +23,7 @@ from finscope_market_data.overnight.pool_risk_review import today as current_poo
 from finscope_market_data.overnight.pool_trial import freeze as freeze_pool_trial
 from finscope_market_data.overnight.direction_blend import experts
 from finscope_market_data.overnight.v2_ranking import forward_study
-from finscope_market_data.overnight.v2_evaluation import dashboard
+from finscope_market_data.overnight.v2_evaluation import dashboard, selection_board
 from finscope_market_data.overnight.history_backfill import DESIRED_DAYS
 
 logger = logging.getLogger(__name__)
@@ -105,6 +105,14 @@ class OvernightAutomation:
                 if comparison is not None:
                     job['quantFactors'] = comparison
                 self._source_view(job, jobs)
+                if job.get('sourceStudy') and job.get('shadowStudy'):
+                    try:
+                        board = selection_board(self.service.store, job, now)
+                        if board:
+                            job['selectionBoard'] = board
+                    except (OSError, ValueError, AttributeError, KeyError, TypeError) as error:
+                        logger.exception('Could not verify tail selection for %s', job.get('key'))
+                        job['selectionError'] = type(error).__name__
         if not summary:
             state['joint'] = self.service.joint.status(now) if getattr(self.service, 'joint', None) is not None else None
             state['history'] = {} if performance else {

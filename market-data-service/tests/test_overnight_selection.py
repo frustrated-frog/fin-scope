@@ -5,7 +5,7 @@ import json
 import pytest
 
 from finscope_market_data.overnight import tail_selection as model, tail_selection_review as review
-from finscope_market_data.overnight.v2_evaluation import frozen
+from finscope_market_data.overnight.v2_evaluation import frozen, selection_board
 from finscope_market_data.overnight.v2_ranking import study
 from test_overnight_automation import flow
 from test_overnight_v2 import panel
@@ -147,13 +147,14 @@ def test_boundary_ties_are_excluded_from_strict_pairs_and_split_in_sensitivity()
 
 
 def test_day_balanced_metrics_and_remove_best_apply_to_daily_differences():
-    rows = [{'profitSignal': .5, 'profit': .75, 'rawLoss': .1, 'loss': 0., 'rawExpected': 0.,
+    rows = [{'control': {'profit': .5, 'loss': .25, 'expected': 0.},
+             'profitSignal': .5, 'profit': .75, 'rawLoss': .1, 'loss': 0., 'rawExpected': 0.,
              'expected': .01, 'actual': .01}]
     days = [{'records': rows * 10}, {'records': [{**rows[0], 'actual': -.02}, {**rows[0], 'actual': None}]}]
     stats = review.scores(days)
     assert (stats['days'], stats['samples'], stats['predictions']) == (2, 11, 12)
     assert stats['actual'] == stats['actualLoss'] == .5
-    assert stats['distribution']['profitBrier'] == .25
+    assert stats['control']['profitBrier'] == stats['distribution']['profitBrier'] == .25
     assert stats['selected']['profitBrier'] == .3125 and stats['selected']['mae'] == .015
     original, selected = orders()
     pairs = []
@@ -197,3 +198,37 @@ def test_reference_picks_same_family_as_horizon_view_and_preserves_empty_extra(f
     with auto.service.store.connect() as db:
         family, order = review.reference(db, KEY)
         assert family == 'JOINT' and [r['code'] for r in order] == base
+
+
+def test_only_matching_replays_are_visible_and_live_always_has_precedence(flow):
+    from finscope_market_data.overnight.direction_dataset import TARGET
+
+    auto, _, _, _ = flow
+    store = auto.service.store
+    data, live = sample()
+    shadow = study(data, NOW, live, 20)
+    shadow.update(origin='FORWARD', computedAt='2026-09-10T14:31:00')
+    results = [{'instrumentCode': r['code'], 'reportId': r['reportId'], 'evidenceKind': 'FORWARD',
+                'costBps': 20, 'direction': {'target': TARGET, 'upProbability': .43, 'selectedModel': 'PRIOR'}}
+               for r in live]
+    job = {'key': '2026-09-10|TAIL|14:30', 'signalDate': KEY[0], 'cutoff': KEY[1], 'phase': 'PREDICT',
+           'mode': 'TAIL_ENTRY', 'results': results, 'shadowStudy': shadow,
+           'snapshotAt': '2026-09-10T14:22:00', 'finishedAt': '2026-09-10T14:32:00'}
+    now = NOW.replace(hour=16)
+    assert selection_board(store, job, now)['origin'] == 'FORWARD'
+    value = shadow.pop('selection')
+    assert selection_board(store, job, now) is None
+    folder = store.path.parent / 'overnight-v2'
+    folder.mkdir()
+    replay = {'origin': 'REPLAY', 'through': '2026-09-10T15:45:00', 'version': shadow['version'],
+              'selection': {'version': model.VERSION, 'latest': {'14:30': value}}}
+    (folder / 'summary.json').write_text(json.dumps(replay))
+    assert selection_board(store, job, now)['origin'] == 'REPLAY'
+    assert 'selection' not in shadow and 'selectionBoard' not in job
+    assert selection_board(store, job, now.replace(hour=15, minute=0)) is None
+    assert selection_board(store, {**job, 'key': job['key'] + '|RECOVERY|'}, now) is None
+    assert selection_board(store, {**job, 'results': results[1:]}, now) is None
+    shadow['selection'] = value
+    assert selection_board(store, job, now)['origin'] == 'FORWARD'
+    shadow['computedAt'] = '2026-09-10T14:35:00'
+    assert selection_board(store, job, now) is None

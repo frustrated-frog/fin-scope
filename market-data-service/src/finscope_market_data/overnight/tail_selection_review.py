@@ -92,7 +92,8 @@ def attach(db, entry, live):
     entry['selectionReview'] = {
         'day': key[0], 'costBps': value['costBps'], 'family': family, 'pairs': pairs,
         'shared': len(original), 'size': len(selected),
-        'records': [{**row, 'actual': outcomes.get(row['code'])} for row in selected]}
+        'records': [{**row, 'actual': outcomes.get(row['code']),
+                     'control': study['distribution']['targets'][model.TARGET]['control']} for row in selected]}
 
 
 def scores(windows):
@@ -106,6 +107,12 @@ def scores(windows):
         return fmean(fmean(fn(r) for r in day) for day in days)
 
     info.update(actual=daily(lambda r: r['actual'] > 0), actualLoss=daily(lambda r: r['actual'] <= LOSS_THRESHOLD))
+    info['control'] = {
+        'predicted': daily(lambda r: r['control']['profit']),
+        'predictedLoss': daily(lambda r: r['control']['loss']),
+        'profitBrier': daily(lambda r: (r['control']['profit'] - (r['actual'] > 0)) ** 2),
+        'lossBrier': daily(lambda r: (r['control']['loss'] - (r['actual'] <= LOSS_THRESHOLD)) ** 2),
+        'mae': daily(lambda r: abs(r['control']['expected'] - r['actual']))}
     for arm, profit, loss, net in [('distribution', 'profitSignal', 'rawLoss', 'rawExpected'),
                                    ('selected', 'profit', 'loss', 'expected')]:
         info[arm] = {'predicted': daily(lambda r: r[profit]), 'predictedLoss': daily(lambda r: r[loss]),

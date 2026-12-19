@@ -10,7 +10,8 @@ from finscope_market_data.overnight import (
     loss_guard, loss_review, regime_model, regime_review, scan_path, staged_forecast,
     tail_selection, tail_selection_review,
 )
-from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, HISTORY_DAYS, read_panel
+from finscope_market_data.overnight.source_comparison import on_time
+from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, HISTORY_DAYS, observations, read_panel
 from finscope_market_data.overnight.v2_execution import simulate
 from finscope_market_data.overnight.v2_ranking import VERSION, study
 
@@ -466,6 +467,38 @@ def evaluate(db, through, *, replay=False):
         logger.exception('Could not summarize loss estimates')
         summary['lossGuardError'] = type(error).__name__
     return report
+
+
+def selection_board(store, job, now):
+    """Expose only verified on-time inputs. Replays stay out of jobs and forward performance."""
+    study = job.get('shadowStudy') or {}
+    key = job['signalDate'], job['cutoff']
+    decision = datetime.fromisoformat('T'.join(key))
+    if (job.get('mode') != 'TAIL_ENTRY' or key[1] not in tail_selection.CUTOFFS
+            or job.get('phase') != 'PREDICT' or not on_time(job, decision)
+            or datetime.fromisoformat(job['finishedAt']) > now or study.get('version') != VERSION
+            or study.get('origin') != 'FORWARD' or not timely_stage(study, key, job['finishedAt'])):
+        return None
+    live = observations(job.get('candidates', []), job['results'], key[1])
+    if 'selection' in study:
+        if not tail_selection.matches(study, live, key):
+            raise ValueError('Invalid live selection')
+        return {'origin': 'FORWARD', 'computedAt': study['computedAt'], 'forecast': study['selection']}
+    if study.get('selectionError'):
+        return None
+    path = store.path.parent / 'overnight-v2' / 'summary.json'
+    if not path.is_file():
+        return None
+    replay = json.loads(path.read_bytes())
+    summary = replay.get('selection') or {}
+    if (replay.get('version') != VERSION or replay.get('origin') != 'REPLAY'
+            or summary.get('version') != tail_selection.VERSION or replay.get('selectionError')
+            or not datetime.fromisoformat(job['finishedAt']) < datetime.fromisoformat(replay['through']) <= now):
+        return None
+    value = summary.get('latest', {}).get(key[1])
+    if not tail_selection.matches({**study, 'selection': value}, live, key):
+        return None
+    return {'origin': 'REPLAY', 'computedAt': replay['through'], 'forecast': value}
 
 
 def dashboard(store, now):
