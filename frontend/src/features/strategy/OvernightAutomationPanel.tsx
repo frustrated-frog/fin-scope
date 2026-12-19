@@ -185,7 +185,8 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
         {tail && comparison && <button type="button" aria-pressed={metric === 'factors'} onClick={() => setAnalysis('factors')}>量化池与因子</button>}
       </div>
       {comparison?.shadowError && <p role="alert">V2 统计暂不可用</p>}
-      {metric === 'selection' && comparison?.shadow && <OvernightSelectionCheck data={comparison.shadow} />}
+      {metric === 'selection' && comparison?.shadow && <OvernightSelectionCheck data={comparison.shadow}
+        cutoff={chosenWindow || activeWindow} onCutoffChange={setChosenWindow} />}
       {metric === 'shadow' && comparison && <ShadowPerformance data={comparison} mode={mode} />}
       {metric === 'pool' && tail && (comparison?.poolAudit ? <OvernightPoolAudit data={comparison.poolAudit} />
         : <p role="alert">候选池统计读取失败，其他检验仍可查看。</p>)}

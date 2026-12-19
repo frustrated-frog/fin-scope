@@ -129,11 +129,12 @@ def attach(db, entry, live, through):
     family, original = reference(db, key)
     if reference_matches(family, original, live):
         benchmark = tail_benchmark.inputs(study, original, live)
+        sources = tail_benchmark.common_sources(live, selected)
         pairs = {str(k): plan(original, selected, k) for k in LIMITS}
         pairs['displayed'] = plan(original, selected, 3, shared=False)
     else:
         # Score the verified predictions, but never compare or simulate a truncated reference.
-        original, benchmark = [], {}
+        original, benchmark, sources = [], {}, {}
         pairs = {kind: {'status': 'UNVERIFIED'} for kind in ('displayed', *map(str, LIMITS))}
     outcomes = {r['code']: r['labels'][model.TARGET][1] for r in live
                 if model.TARGET in r['labels'] and not r.get('actionKnownAt')}
@@ -142,7 +143,8 @@ def attach(db, entry, live, through):
         settle(pair, outcomes)
     entry['selectionReview'] = {
         'day': key[0], 'costBps': value['costBps'], 'family': family, 'pairs': pairs,
-        'issues': issues, 'benchmark': benchmark, 'shared': len(original), 'size': len(selected), 'names': {r['code']: r.get('name') for r in original},
+        'issues': issues, 'benchmark': benchmark, 'commonSources': sources, 'shared': len(original),
+        'size': len(selected), 'names': {r['code']: r.get('name') for r in original},
         'records': [{**row, 'actual': outcomes.get(row['code']),
                      'control': study['distribution']['targets'][model.TARGET]['control']} for row in selected]}
 
@@ -256,6 +258,7 @@ def summarize(db, daily, through, replay):
         groups.append({**identity, 'start': windows[0]['day'], 'end': windows[-1]['day'],
                        'scores': scores(windows), 'top': paired_summary(windows, '3'),
                        'benchmark': tail_benchmark.summarize(windows),
+                       'commonSources': tail_benchmark.summarize(windows, 'commonSources'),
                        'displayed': paired_summary(windows, 'displayed'),
                        'other': [{'k': k, **paired_summary(windows, str(k))} for k in LIMITS if k != 3],
                        'history': [detail(w) for w in windows],

@@ -80,6 +80,12 @@ def test_separate_version_full_cohort_cost_and_model_inputs_must_match():
     assert not model.valid(value, KEY, 30)
     assert not model.valid(value, (KEY[0], '14:45'), 20)
     assert not model.matches(result, live[:-1], KEY)
+    assert not model.matches({**result, 'asOf': '2026-09-11T14:30:00'}, live, KEY)
+    for field in ('days', 'samples', 'through'):
+        modified = {**value, field: '2026-08-30T10:10' if field == 'through' else value[field] + 1}
+        modified['fingerprint'] = model.return_distribution.digest(
+            {k: v for k, v in modified.items() if k != 'fingerprint'})
+        assert not model.matches({**result, 'selection': modified}, live, KEY)
     for fields in [{'code': 'z'}, {'reportId': 'z'}, {'costBps': 30}, {'priorOnly': False}]:
         assert not model.matches(result, [{**live[0], **fields}, *live[1:]], KEY)
     bad = deepcopy(result)

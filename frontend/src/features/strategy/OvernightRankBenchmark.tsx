@@ -6,21 +6,23 @@ const methods: Record<string, string> = {
   expected: '仅回归收益', profit: '仅盈利概率', distribution: '原分布期望', adjusted: '原分布风险调整',
   direction: '收盘上涨概率', factors: '量化因子对照', risk: '涨跌风险对照', staged: '分段收益',
   environment: '市场与行业', continuation: '量价延续', path: '尾盘变化',
+  JOINT: '分时 · 联合分时', DAILY_MINUTE: '分时 · 日线＋分钟',
 };
 
 const rate = (value: number) => `${(value * 100).toFixed(1)}%`;
 
-export function OvernightRankBenchmark({ data }: { data: RankBenchmark }) {
+export function OvernightRankBenchmark({ data, fixedSources = false }: { data: RankBenchmark; fixedSources?: boolean }) {
   const { dates, windows, random } = data;
   const pool = data.methods.find(r => r.method === 'pool');
   const entries = data.methods.filter(r => r !== pool);
   return <details className="on-check-more on-benchmark">
-    <summary>同日排序横评 · {entries.length} 种方法 · 完整结算 {dates.length} / {windows} 日</summary>
-    {!pool || !random ? <p>至少要有一天两榜共同覆盖 6 只股票，且全部结算，才能比较整张榜单。</p> : <>
+    <summary>{fixedSources ? '固定分时来源复核' : `同日排序横评 · ${entries.length} 种方法`} · 完整结算 {dates.length} / {windows} 日</summary>
+    {fixedSources && <p>原榜会按覆盖数量切换分时来源。这里限定为联合分时、日线＋分钟和联合排序都覆盖的股票，事后复核来源变化的影响。</p>}
+    {!pool || !random ? <p>至少要有一天共同覆盖 6 只股票，且全部结算，才能比较整张榜单。</p> : <>
       <p>{dates.map(d => d.slice(5)).join('、')}，共 {data.samples} 只次。每种方法都用相同日期、相同股票，统一在次日 10:00 退出。边界并列时均分剩余名额。</p>
       <p>共同候选平均盈利比例 <b>{rate(pool.profit)}</b>。每天从当日候选中不重复地随机选 3 只，合计盈利比例的中间 90% 范围为 <b>{rate(random.low)} — {rate(random.high)}</b>。这只衡量当期随机波动。</p>
       <div className="on-selection-scroll">
-        <table aria-label="同日同股排序比较">
+        <table aria-label={fixedSources ? '固定分时来源对照' : '同日同股排序比较'}>
           <thead><tr><th>排序依据</th><th>前三盈利比例</th><th>相对候选 / 百分点</th><th>前三日均净收益</th>
             <th>亏损 ≥ 2% 占比</th><th>排名相关</th><th>边界并列</th></tr></thead>
           <tbody>{entries.map(r => {

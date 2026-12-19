@@ -81,3 +81,39 @@ def test_factor_overlay_requires_timely_snapshot_and_original_identifiers():
     for stamp in ('2026-09-10T06:30:00+00:00', '2026-09-09T15:22', 'bad'):
         assert 'factorRank' not in run(stamp)[0]
     assert 'factorRank' not in run('2026-09-10T06:29:59+00:00', 'REPLAY')[0]
+
+
+def test_comparing_forecast_sources_fixes_both_membership_and_all_settlement_requirements():
+    live = [{'reportId': str(i), 'code': str(i), 'forecasts': {
+        '10:00': {'JOINT': float(i), 'DAILY_MINUTE': 6. - i}}} for i in range(8)]
+    live[6]['forecasts']['10:00'].pop('JOINT')
+    live[7]['forecasts']['10:00']['DAILY_MINUTE'] = float('inf')
+    selected = [{'reportId': str(i), 'code': str(i), 'rank': i + 1} for i in range(8)]
+    sources = review.common_sources(live, selected)
+    assert sources['cohort'] == list('012345')
+    assert not review.common_sources(live[1:], selected)
+    records = [{'code': str(i), 'actual': .02 if i <= 2 else -.03} for i in range(6)]
+    first = {'day': '2026-12-14', 'records': records, 'commonSources': sources}
+    second = {**first, 'day': '2026-12-15', 'records': records[:-1]}
+    assert not review.summarize([first])['dates']
+    result = review.summarize([first, second], 'commonSources')
+    assert result['dates'] == ['2026-12-14'] and result['windows'] == 2 and result['samples'] == 6
+    methods = {m['method']: m['profit'] for m in result['methods']}
+    assert methods == {'pool': .5, 'JOINT': 0., 'DAILY_MINUTE': 1., 'selected': 1.}
+    selected[0]['reportId'] = 'other'
+    assert review.common_sources(live, selected)['signals']['selected'] is None
+
+
+def test_staged_comparator_requires_both_fits_and_market_inputs_before_decision():
+    cohort = {'a': 'a', 'b': 'b'}
+    fit = {'through': '2026-09-10T13:15', 'fingerprint': 'known'}
+    rows = [{'reportId': c, 'code': c, 'expected': i / 100} for i, c in enumerate(cohort)]
+    info = {'version': review.staged_forecast.VERSION, 'marketThrough': '2026-09-10T14:20',
+            'targets': {'OPEN': fit, '10:00': {**fit, 'rows': rows}}}
+    assert review.staged_signal(info, cohort, NOW) == {'a': 0., 'b': .01}
+    for target in ('OPEN', '10:00'):
+        for update in [{'through': NOW.isoformat()}, {'through': 'bad'}, {'through': None}, {'fingerprint': ''}]:
+            targets = {**info['targets'], target: {**info['targets'][target], **update}}
+            assert review.staged_signal({**info, 'targets': targets}, cohort, NOW) is None
+    assert review.staged_signal({**info, 'marketThrough': '2026-09-10T14:31'}, cohort, NOW) is None
+    assert review.staged_signal('broken', cohort, NOW) is None

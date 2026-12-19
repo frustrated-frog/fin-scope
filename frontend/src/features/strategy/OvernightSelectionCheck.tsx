@@ -169,8 +169,23 @@ function Accounts({ books }: { books: SelectionGroup['accounts'] }) {
   </details>;
 }
 
-export function OvernightSelectionCheck({ data }: { data: NonNullable<OvernightQuantEvaluation['shadow']> }) {
-  const [cutoff, setCutoff] = useState('14:30');
+function SourceCounts({ days }: { days: SelectionDay[] }) {
+  const sources = [...new Set(days.map(day => day.family).filter(family => family != null))];
+  if (!sources.length) {
+    return null;
+  }
+  return <span>原榜配对 {sources.map(family => {
+    const observations = days.filter(d => d.family === family);
+    return `${familyNames[family]} ${observations.filter(d => d.status === 'PAIRED').length}/${observations.length} 日`;
+  }).join(' · ')}</span>;
+}
+
+export function OvernightSelectionCheck({ data, cutoff: chosenCutoff, onCutoffChange }: {
+  data: NonNullable<OvernightQuantEvaluation['shadow']>; cutoff?: string; onCutoffChange?: (cutoff: string) => void;
+}) {
+  const [localCutoff, setLocalCutoff] = useState('14:30');
+  const cutoff = chosenCutoff ?? localCutoff;
+  const setCutoff = onCutoffChange ?? setLocalCutoff;
   const [period, setPeriod] = useState<Segment>();
   const [cost, setCost] = useState<number>();
   const forward = data.forward.selection;
@@ -205,10 +220,12 @@ export function OvernightSelectionCheck({ data }: { data: NonNullable<OvernightQ
       <div className="on-check-source">
         <b>{group.start} — {group.end}</b><span>原扫描分时榜对照 · 往返 {group.costBps} 基点</span>
         <span>信号后 5 分钟开盘价代理入场，次日 10:00 退出</span>
+        <SourceCounts days={group.history} />
       </div>
       <div className="on-check-grid"><PickRates group={group} /><ErrorTable scores={group.scores} /></div>
       <DayReview key={`${group.segment}-${cutoff}-${group.costBps}`} days={group.history} />
       {group.benchmark && <OvernightRankBenchmark data={group.benchmark} />}
+      {group.commonSources && <OvernightRankBenchmark data={group.commonSources} fixedSources />}
       <Sensitivity group={group} /><Accounts books={group.accounts} />
     </>}
   </section>;

@@ -86,6 +86,7 @@ export interface RankBenchmark {
 }
 export interface SelectionGroup {
   benchmark?: RankBenchmark;
+  commonSources?: RankBenchmark;
   cutoff: string;
   costBps: number;
   segment: 'DEVELOPMENT' | 'HOLDOUT' | 'LATER_REPLAY' | 'FORWARD';

@@ -131,6 +131,10 @@ def matches(study, live, key):
         if (not valid(value, key, cost) or not return_distribution.valid(study['distribution'], key, cost)
                 or value['distributionId'] != study['distribution']['fingerprint']):
             return False
+        fit = study['distribution']['targets'][TARGET]
+        if (study['costBps'] != cost or datetime.fromisoformat(study['asOf']) != datetime.fromisoformat('T'.join(key))
+                or any(value[field] != fit[field] for field in ('days', 'samples', 'through'))):
+            return False
         records = ranked(inputs(live, study))
         return all(all(item[k] == row[k] for k in item) for item, row in zip(records, value['rows'], strict=True))
     except (AttributeError, KeyError, TypeError, ValueError):

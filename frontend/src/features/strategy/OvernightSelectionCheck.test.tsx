@@ -109,3 +109,27 @@ test('shows the precise exclusion when the original ranking cannot be verified',
   expect(screen.getByText(/保留联合预测误差/)).toBeVisible();
   expect(screen.queryByRole('table', { name: '个股对收益差的贡献' })).not.toBeInTheDocument();
 });
+
+test('uses the board cutoff and distinguishes the displayed source from the common-source check', async () => {
+  const late = group('HOLDOUT', '14:45');
+  late.history[0].family = 'JOINT';
+  late.history[1].family = 'DAILY_MINUTE';
+  const estimates = { profit: .25, net: -.01, loss: .25, ic: .1, icDays: 1, tied: 0 };
+  late.commonSources = {
+    dates: ['2026-12-17'], samples: 6, windows: 2, random: { low: 0, high: 1 },
+    methods: ['pool', 'JOINT', 'DAILY_MINUTE', 'selected'].map(method => ({ method, ...estimates })), unavailable: [],
+  };
+  const data = { forward: summary('FORWARD', []), replay: summary('REPLAY', [group('HOLDOUT', '14:30'), late]) };
+  let cutoff = '14:45';
+  const { rerender } = render(<OvernightSelectionCheck data={data} cutoff={cutoff} onCutoffChange={t => { cutoff = t; }} />);
+  expect(screen.getByRole('button', { name: '14:45' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText('原榜配对 联合分时 1/1 日 · 日线＋分钟 0/1 日')).toBeVisible();
+  await userEvent.click(screen.getByText('固定分时来源复核 · 完整结算 1 / 2 日'));
+  const same = within(screen.getByRole('table', { name: '固定分时来源对照' }));
+  expect(same.getByText('分时 · 联合分时')).toBeVisible();
+  expect(same.getByText('分时 · 日线＋分钟')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '14:30' }));
+  expect(cutoff).toBe('14:30');
+  rerender(<OvernightSelectionCheck data={data} cutoff={cutoff} />);
+  expect(screen.queryByText(/固定分时来源复核/)).not.toBeInTheDocument();
+});

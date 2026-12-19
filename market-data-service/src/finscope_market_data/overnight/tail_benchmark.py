@@ -20,6 +20,8 @@ def signal(rows, field, cohort, *, descending=True):
     """Complete, non-constant, same-report estimates only. Never interpret code order as skill."""
     by_code = {}
     for row in rows or []:
+        if not isinstance(row, dict) or not row.get('code'):
+            return None
         code = row['code']
         if code not in cohort:
             continue
@@ -47,7 +49,12 @@ def add_factors(job, original):
         return
     if available.tzinfo is None or available >= decision or not factors.get('poolDay') or factors['poolDay'] >= job['signalDate']:
         return
-    values = {(r['code'], r.get('reportId')): r for r in factors.get('rows', [])}
+    frozen = factors.get('rows') or []
+    if any(not isinstance(r, dict) or not r.get('code') for r in frozen):
+        return
+    values = {(r['code'], r.get('reportId')): r for r in frozen}
+    if len(values) != len(frozen):
+        return
     rows = [values.get((r['code'], r['reportId'])) for r in original]
     if (not any(r and number(r.get('factorScore')) is not None for r in rows)
             or any(not r or number(r.get('score')) is None or number(r.get('probability')) is None for r in rows)):
@@ -56,6 +63,39 @@ def add_factors(job, original):
     ranks = {value: i for i, value in enumerate(sorted(set(scores), reverse=True), 1)}
     for raw, value in zip(original, scores, strict=True):
         raw['factorRank'] = ranks[value]
+
+
+def staged_signal(staged, cohort, decision):
+    """A 10:00 forecast uses both the opening gap and the change since the open."""
+    if not isinstance(staged, dict) or staged.get('version') != staged_forecast.VERSION:
+        return None
+    try:
+        targets = staged['targets']
+        if any(not targets[t]['fingerprint'] or datetime.fromisoformat(targets[t]['through']) >= decision
+               for t in ('OPEN', TARGET)):
+            return None
+        if staged.get('marketThrough') and datetime.fromisoformat(staged['marketThrough']) > decision:
+            return None
+        return signal(targets[TARGET].get('rows'), 'expected', cohort)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+def common_sources(live, selected):
+    """Hold both original forecast sources and the candidate set fixed before settlement."""
+    estimates = []
+    for row in live:
+        forecasts = row['forecasts'].get(TARGET, {})
+        if all(number(forecasts.get(name)) is not None for name in ('JOINT', 'DAILY_MINUTE')):
+            estimates.append({'code': row['code'], 'reportId': row['reportId'],
+                              'JOINT': forecasts['JOINT'], 'DAILY_MINUTE': forecasts['DAILY_MINUTE']})
+    cohort = {r['code']: r['reportId'] for r in estimates}
+    if len(cohort) < MIN_PEERS or len(cohort) != len(estimates):
+        return {}
+    return {'cohort': list(cohort), 'signals': {
+        'JOINT': signal(estimates, 'JOINT', cohort),
+        'DAILY_MINUTE': signal(estimates, 'DAILY_MINUTE', cohort),
+        'selected': signal(selected, 'rank', cohort, descending=False)}}
 
 
 def inputs(study, original, live):
@@ -80,11 +120,7 @@ def inputs(study, original, live):
         'factors': signal(original, 'factorRank', cohort, descending=False),
         'risk': signal(net, 'riskScore', cohort),
     }
-    staged = study.get('staged') or {}
-    fit = staged.get('targets', {}).get(TARGET, {})
-    timely = fit.get('through') and datetime.fromisoformat(fit['through']) < decision
-    candidates['staged'] = (signal(fit.get('rows', []), 'expected', cohort)
-                            if timely and staged.get('version') == staged_forecast.VERSION else None)
+    candidates['staged'] = staged_signal(study.get('staged'), cohort, decision)
     context = study.get('environment')
     candidates['environment'] = (signal(context['ranking'], 'score', cohort)
                                  if environment.valid(context, key, cost) and environment.ranking_matches(context, live)
@@ -138,10 +174,10 @@ def evaluate_day(fit, outcomes):
     return measures
 
 
-def summarize(windows):
+def summarize(windows, field='benchmark'):
     dates, populations, stats, methods = [], [], defaultdict(list), {}
     for window in windows:
-        fit = window.get('benchmark')
+        fit = window.get(field)
         if not fit:
             continue
         methods.update(dict.fromkeys(fit['signals']))
