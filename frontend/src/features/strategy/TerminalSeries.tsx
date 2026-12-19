@@ -44,7 +44,9 @@ export function TerminalSeries({
   }
   const min = Math.min(...values, columns ? 0 : (baseline ?? Infinity)),
     max = Math.max(...values, columns ? 0 : (baseline ?? -Infinity));
-  const x = (i: number) => 53 + (603 * i) / Math.max(1, labels.length - 1);
+  const centered = columns && lines.length === 1 && lines[0].signedColumns;
+  const spacing = 603 / Math.max(1, centered ? labels.length : labels.length - 1);
+  const x = (i: number) => 53 + spacing * (i + (centered ? 0.5 : 0));
   const bottom = height - 23;
   const y = (v: number) =>
     max === min ? (12 + bottom) / 2 : bottom - ((bottom - 12) * (v - min)) / (max - min);
@@ -94,7 +96,7 @@ export function TerminalSeries({
             onPick(
               Math.max(
                 0,
-                Math.min(labels.length - 1, Math.round(((point.x - 53) / 603) * (labels.length - 1))),
+                Math.min(labels.length - 1, Math.round((point.x - 53) / spacing - (centered ? 0.5 : 0))),
               ),
             );
           }
@@ -112,7 +114,7 @@ export function TerminalSeries({
         {columns && <line x1="53" x2="656" y1={y(0)} y2={y(0)} stroke="#718491" />}
         {lines.map((l, lineIndex) => {
           if (columns) {
-            const width = Math.min(7, 400 / (labels.length * lines.length));
+            const width = Math.min(centered ? 34 : 7, 400 / (labels.length * lines.length));
             const offset = (lineIndex - (lines.length - 1) / 2) * (width + 1);
             return (
               <g key={l.name} fill={l.color}>
@@ -172,12 +174,13 @@ export function TerminalSeries({
           );
         })}
         <line x1={x(cursor)} x2={x(cursor)} y1="8" y2={bottom + 2} stroke="#9eb4c4" strokeDasharray="3 3" />
-        <text x="53" y={height - 4}>
+        <text x={centered && labels.length === 1 ? x(0) : 53} y={height - 4}
+          textAnchor={centered && labels.length === 1 ? 'middle' : 'start'}>
           {labels[0]}
         </text>
-        <text x="656" y={height - 4} textAnchor="end">
+        {(!centered || labels.length > 1) && <text x="656" y={height - 4} textAnchor="end">
           {labels[labels.length - 1]}
-        </text>
+        </text>}
       </svg>
     </figure>
   );

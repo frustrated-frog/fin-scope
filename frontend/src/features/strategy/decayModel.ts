@@ -11,8 +11,10 @@ export type Stage = 'buy' | 'carry' | 'sell';
 export type Interval = keyof typeof intervals;
 export type Axis = 'trend' | 'rotation';
 export type Bound = 'lower' | 'upper';
+export type Detail = { kind: 'parts'; part: Stage; axis: 'band' | 'code'; focus?: string };
 export type View =
-  | { kind: 'parts'; part: Part }
+  | { kind: 'parts'; part: Part; axis?: undefined }
+  | Detail
   | { kind: Axis; label?: string }
   | { kind: 'entries'; interval: Interval }
   | { kind: 'stress'; bound: Bound };
@@ -22,6 +24,7 @@ type Rates = Record<Part | 'net' | 'index' | 'control' | 'gap', number>;
 type Entry = Blocked | ({ nextDay: string } & Record<Interval, number>);
 export type Stock = {
   code: string; stage: Stage; shares: number; basis: number; gross: number; reference: number; edge: number;
+  holdingDay: number; band: string;
   income: number; fees: number; slippage: number; new: boolean; executionOpen: number | null; observation?: Entry;
 };
 export type Day = {
@@ -39,6 +42,7 @@ export type Sample = {
   opening: number; closing: number; net: number; gap: number; pnl: number; benchmark: number; control: number;
   fees: number; slippage: number; excess: number; drawdown: number; exposure: number; mean: Rates;
   stages: Record<Stage, StageStats>; rebuilt: boolean; reconstructed: number; rows: Day[];
+  details?: Record<Stage, Record<Detail['axis'], Record<string, StageStats & { mean: number }>>>;
   entries: { total: number; paired: number; days: number; missing: Record<string, number>; mean: Record<Interval, number | null> };
 };
 type Bucket = { days: number; share: number; mean: number | null; contribution: number };
@@ -99,8 +103,20 @@ function entryMean(row: Day, interval: Interval) {
   return moves.length ? moves.reduce((a, b) => a + b, 0) / moves.length : null;
 }
 
+export function matches(stock: Stock, view: View) {
+  return view.kind === 'parts' && stock.stage === view.part &&
+    (!view.axis || !view.focus || stock[view.axis] === view.focus);
+}
+
 export function points(sample: Sample, phase: Phase, view: View, change?: Change) {
   let rows = sample.rows;
+  if (view.kind === 'parts' && view.axis && view.focus) {
+    return rows.flatMap(row => {
+      const stocks = row.stocks.filter(stock => matches(stock, view));
+      const value = stocks.reduce((sum, stock) => sum + stock.edge, 0) / row.opening;
+      return stocks.length ? [{ row, value }] : [];
+    });
+  }
   if ((view.kind === 'trend' || view.kind === 'rotation') && view.label) {
     rows = rows.filter(r => r.market[view.kind] === view.label);
   }

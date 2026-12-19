@@ -13,19 +13,23 @@ const rates = { buy: 0, carry: -.002, sell: 0, cash: 0, timing: 0, fees: -.0002,
 function sample(month: string) {
   const base = month + '-02', day = month + '-03', end = month + '-04';
   const stock = { code: '600001', stage: 'buy', shares: 100, basis: 1000, gross: 40, reference: .01,
-    edge: 30, income: 0, fees: 5, slippage: -1, new: true, executionOpen: 10,
+    edge: 30, income: 0, fees: 5, slippage: -1, new: true, executionOpen: 10, holdingDay: 1, band: '新开仓',
     observation: { nextDay: end, overnight: -.005, session: .03, nextOpen: -.02 } };
   const row = { signal: base, day, opening: 10000, closing: 10034, net: 34, excess: -66, index: 100, fills: 1,
     missed: 0, exposure: 0, rates: { ...rates, carry: 0, buy: .003 }, parts: { buy: 30, carry: 0 },
     market: { trend: '下跌', rotation: '资料不足', rotationReason: '缺少行业截面' }, stocks: [stock] };
   const second = { ...row, signal: day, day: end, opening: 10034, closing: 10013, net: -21, index: 0,
     excess: -21, fills: 0, rates, parts: { buy: 0, carry: -21 }, stocks: [{ ...stock, stage: 'carry',
-      code: '600002', new: false, gross: -21, edge: -21, fees: 0, slippage: 0, income: 3, observation: undefined }] };
+      code: '600002', new: false, gross: -21, edge: -21, fees: 0, slippage: 0, income: 3, observation: undefined,
+      holdingDay: 2, band: '第 2 日' }] };
   const stage = { weight: .2, perUnit: -.01, days: 1, stockDays: 1 };
+  const bought = { ...stage, mean: .0015 }, kept = { ...stage, mean: -.001 };
   return { base, end, days: 2, active: 2, fills: 1, missed: 0, opening: 10000, closing: 10013, net: .0013,
     gap: -.001, control: .0023, benchmark: .01, pnl: 13, fees: 5, slippage: -1, excess: -.0087, drawdown: .002,
     exposure: .15, mean: rates, stages: { buy: stage, carry: stage, sell: { ...stage, perUnit: null } },
     rebuilt: true, reconstructed: 1, rows: [row, second],
+    details: { buy: { band: { '新开仓': bought }, code: { '600001': bought } },
+      carry: { band: { '第 2 日': kept }, code: { '600002': kept } }, sell: { band: {}, code: {} } },
     entries: { total: 1, paired: 1, days: 1, missing: {}, mean: stock.observation } };
 }
 
@@ -73,6 +77,45 @@ it('首选主要拖累，分项、交易日、图表和成交共用选择，键�
   click('卖出前隔夜');
   expect(screen.getByText(/无法分离资金占比/)).toBeVisible();
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('连续持仓与证券贡献定位到参与日期，缺席时没有单位表现，返回保留原分项', async () => {
+  const data = report();
+  const development = data.development;
+  const earlier = development.details.carry.code['600002'];
+  Object.assign(development.details.carry, { code: { '600003': earlier } });
+  development.rows[1].stocks[0].code = '600003';
+  vi.spyOn(client, 'api').mockResolvedValue(data);
+  render(<StrategyDecay {...query} />);
+  await summary();
+  click('按持仓天数');
+  click('第 2 日');
+  expect(screen.getByLabelText('续持持仓天数贡献')).toHaveTextContent('1 个股日');
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuemax', '1');
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', '2026-11-04');
+  click('证券');
+  click('600003');
+  expect(screen.queryByRole('slider')).toBeNull();
+  expect(screen.getByText(/单位资金超额/)).toHaveTextContent('-100.00 → —');
+  phase('开发段');
+  expect(screen.getByLabelText('当日个股贡献明细')).toHaveTextContent('600003');
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', '2026-08-04');
+  const filter = screen.getByRole('searchbox', { name: '筛选证券代码' });
+  fireEvent.change(filter, { target: { value: '999999' } });
+  expect(screen.getByText(/没有匹配的证券/)).toBeVisible();
+  fireEvent.change(filter, { target: { value: '600002' } });
+  expect(screen.queryByRole('slider')).toBeNull();
+  phase('留出段');
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', '2026-11-04');
+  const bar = screen.getByRole('slider').querySelector('rect')!;
+  expect(Number(bar.getAttribute('x')) + Number(bar.getAttribute('width')) / 2).toBeCloseTo(354.5);
+  phase('开发段');
+  click('← 七项分解');
+  expect(screen.getByRole('button', { name: '续持' })).toHaveAttribute('aria-pressed', 'true');
+  click('买入当日');
+  click('区分新开与加仓');
+  click('新开仓');
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', '2026-08-03');
 });
 
 it('无此环境的日期不借用别组，配对入场与剔除日期独立展示', async () => {

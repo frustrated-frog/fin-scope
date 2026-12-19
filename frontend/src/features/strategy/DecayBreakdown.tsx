@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import {
   available, intervals, intervalKeys, partKeys, parts, phaseKeys, phases, signed, viewKeys, views,
-  type Change, type Market, type Part, type Report, type Sample, type Stress, type View,
+  type Change, type Detail, type Market, type Part, type Report, type Sample, type Stress, type View,
 } from './decayModel';
 
 const explanations: Record<Part, string> = {
@@ -70,7 +71,71 @@ function Impact({ data, change, part, select }: Omit<Props, 'view'> & { part: Pa
         </tr>;
       })}</tbody>
     </table>
+    {(part === 'buy' || part === 'carry' || part === 'sell') &&
+      (a?.details?.[part] || b?.details?.[part]) && !!(a?.stages[part].stockDays || b?.stages[part].stockDays) &&
+      <div className="dc-detail-bar">
+        <strong>{parts[part]}</strong>
+        <button type="button" onClick={() => select({ kind: 'parts', part, axis: 'band' })}>
+          {part === 'buy' ? '区分新开与加仓' : '按持仓天数'}</button>
+        <button type="button" onClick={() => select({ kind: 'parts', part, axis: 'code' })}>按证券</button>
+      </div>}
     <Driver a={a} b={b} change={change} part={part} />
+  </>;
+}
+
+function StockDetails({ data, change, view, select }: Omit<Props, 'view'> & { view: Detail }) {
+  const { axis, part, focus } = view;
+  const [filter, setFilter] = useState('');
+  const a = available(data.development), b = available(data.holdout);
+  const left = a?.details?.[part][axis], right = b?.details?.[part][axis];
+  const delta = (key: string) => (right?.[key]?.mean ?? 0) - (left?.[key]?.mean ?? 0);
+  const rank = (key: string) => key === '新开仓' ? 0 : Number(key.match(/\d+/)?.[0] ?? 1);
+  const labels = [...new Set([...Object.keys(left ?? {}), ...Object.keys(right ?? {})])]
+    .filter(key => axis === 'band' || key.includes(filter));
+  labels.sort((x, y) => axis === 'code' ? delta(x) - delta(y) || x.localeCompare(y) : rank(x) - rank(y));
+  const band = part === 'buy' ? '新开与加仓' : '持仓天数';
+  return <>
+    <div className="dc-detail-bar">
+      <button type="button" onClick={() => select({ kind: 'parts', part })}>← 七项分解</button>
+      <strong>{parts[part]}</strong>
+      {axis === 'code' && <input type="search" inputMode="numeric" maxLength={6} placeholder="筛选代码"
+        aria-label="筛选证券代码" value={filter} onChange={event => {
+          const code = event.target.value.replace(/\D/g, '');
+          setFilter(code);
+          const exact = code.length === 6 && (left?.[code] || right?.[code]);
+          select({ ...view, focus: exact ? code : undefined });
+        }} />}
+      <div className="dr-phase" role="group" aria-label="交易分组">
+        <button type="button" aria-pressed={axis === 'band'} onClick={() => select({ kind: 'parts', part, axis: 'band' })}>{band}</button>
+        <button type="button" aria-pressed={axis === 'code'} onClick={() => select({ kind: 'parts', part, axis: 'code' })}>证券</button>
+      </div>
+    </div>
+    <div className="dc-scroll dc-groups" key={axis + filter}>
+      <table aria-label={parts[part] + (axis === 'code' ? '证券' : band) + '贡献'}>
+        <thead><tr><th>基点/日</th><th>开发</th><th>留出</th><th>变化</th></tr></thead>
+        <tbody>
+          <tr data-picked={!focus} onClick={() => select({ ...view, focus: undefined })}>
+            <th scope="row"><button type="button" aria-pressed={!focus}>全部{parts[part]}</button></th>
+            <td><Signed n={a?.mean[part]} /></td><td><Signed n={b?.mean[part]} /></td><td><Signed n={change?.delta[part]} /></td>
+          </tr>
+          {!labels.length && <tr><td colSpan={4} role="status">没有匹配的证券，清空筛选可查看全部。</td></tr>}
+          {labels.map(label => <tr key={label} data-picked={label === focus} onClick={() => select({ ...view, focus: label })}>
+            <th scope="row"><button type="button" aria-pressed={label === focus}>{label}</button></th>
+            {[left, right].map((group, index) => <td key={phaseKeys[index]}>
+              <Signed n={group && (group[label]?.mean ?? 0)} />
+              {group && <small>{group[label] ? group[label].stockDays + ' 个股日' : '无该项'}</small>}
+            </td>)}
+            <td><Signed n={change && left && right ? delta(label) : null} /></td>
+          </tr>)}
+        </tbody>
+      </table>
+    </div>
+    <div className="dc-notes">
+      {focus && <p>{focus} · 单位资金超额　<Signed n={left?.[focus]?.perUnit} /> → <Signed n={right?.[focus]?.perUnit} /> 基点</p>}
+      <p>表中贡献按全段收益日平均。选中分组后，右图仅显示出现过该组的日期。</p>
+      <p>建仓当天计第 1 日，加仓和部分卖出不重置。股数归零后重新计时。</p>
+      <p>一只股票参与一天计一个股日。该项没有发生时贡献为零，单位表现无法计算。</p>
+    </div>
   </>;
 }
 
@@ -174,7 +239,8 @@ export function Breakdown(props: Props) {
       {viewKeys.map(kind => <button type="button" key={kind} aria-pressed={kind === view.kind}
         disabled={!change && kind !== 'entries' && kind !== 'parts'} onClick={() => open(kind)}>{views[kind]}</button>)}
     </div>
-    {view.kind === 'parts' ? <Impact {...props} part={view.part} />
+    {view.kind === 'parts' && view.axis ? <StockDetails key={view.axis} {...props} view={view} />
+      : view.kind === 'parts' ? <Impact {...props} part={view.part} />
       : view.kind === 'entries' ? <Entries {...props} />
         : view.kind === 'stress' ? change && ('reason' in change.sensitivity ?
           <div className="dc-notes">{change.sensitivity.reason}，暂不检查连续五日影响。</div> :

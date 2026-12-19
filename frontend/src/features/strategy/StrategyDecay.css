@@ -235,6 +235,41 @@
 .dc-scroll {
   max-height: 190px;
 }
+.dc-scroll.dc-groups {
+  max-height: 282px;
+  scrollbar-color: var(--st-line-strong) transparent;
+}
+.dc-detail-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--st-line);
+}
+.dc-detail-bar > button {
+  color: var(--st-cyan);
+  padding: 3px 8px;
+}
+.dc-detail-bar strong:first-child {
+  margin-right: auto;
+}
+.dc-detail-bar .dr-phase {
+  margin-left: auto;
+}
+.dr-decay .dc-detail-bar input[type="search"] {
+  min-width: 0;
+  width: 94px;
+  padding: 4px 6px;
+  font-size: 12px;
+  background: var(--st-bg);
+  color: var(--st-ink);
+  border: 1px solid var(--st-line-strong);
+  border-radius: 4px;
+}
+.dr-decay .dc-factors .dc-notes p {
+  padding: 0;
+  margin: 3px 0;
+}
 .dc-scroll thead th {
   position: sticky;
   top: 0;

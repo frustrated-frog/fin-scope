@@ -2,13 +2,13 @@ import { useState } from 'react';
 import { TerminalSeries } from './TerminalSeries';
 import { Signed } from './DecayBreakdown';
 import {
-  amount, available, intervalKeys, intervals, parts, phaseKeys, phases, points, signed, views,
+  amount, available, intervalKeys, intervals, matches, parts, phaseKeys, phases, points, signed, views,
   type Change, type Day, type Phase, type Report, type Stock, type View,
 } from './decayModel';
 
 function RowLabel({ stock }: { stock: Stock }) {
   const label = stock.stage === 'buy' ? (stock.new ? '新开' : '加仓') : stock.stage === 'carry' ? '续持' : '卖出';
-  return <th scope="row">{stock.code} <span>{label}</span></th>;
+  return <th scope="row">{stock.code} <span>{label}{stock.holdingDay && ' · 第' + stock.holdingDay + '日'}</span></th>;
 }
 
 function Stocks({ row, view }: { row: Day; view: View }) {
@@ -29,12 +29,11 @@ function Stocks({ row, view }: { row: Day; view: View }) {
   if (!row.stocks.length) {
     return <p className="dc-notes">当日未持股且无成交，日超额来自现金与指数的收益差。</p>;
   }
-  const part = view.kind === 'parts' ? view.part : 'excess';
   const stocks = row.stocks.slice().sort((a, b) =>
-    Number(b.stage === part) - Number(a.stage === part) || Math.abs(b.edge) - Math.abs(a.edge));
+    Number(matches(b, view)) - Number(matches(a, view)) || Math.abs(b.edge) - Math.abs(a.edge));
   return <table aria-label="当日个股贡献明细">
     <thead><tr><th>证券 / 阶段</th><th>股数</th><th>基数</th><th>毛损益</th><th>相对指数</th><th>税费</th><th>滑点</th></tr></thead>
-    <tbody>{stocks.map(stock => <tr key={stock.code + stock.stage} data-active={stock.stage === part}>
+    <tbody>{stocks.map(stock => <tr key={stock.code + stock.stage} data-active={matches(stock, view)}>
       <RowLabel stock={stock} /><td>{stock.shares}</td>
       <td title={stock.executionOpen == null ? '保留股数按前收盘计价' : '开盘参考价 ' + stock.executionOpen + ' 元'}>
         {amount.format(stock.basis)}</td>
@@ -49,7 +48,9 @@ function Stocks({ row, view }: { row: Day; view: View }) {
 
 function DayDetails({ row, view }: { row: Day; view: View }) {
   const market = row.market;
-  const amountOf = view.kind === 'parts' && view.part !== 'excess' ? row.parts[view.part] : null;
+  const focused = view.kind === 'parts' && view.axis && view.focus;
+  const amountOf = focused ? row.stocks.filter(s => matches(s, view)).reduce((sum, s) => sum + s.edge, 0)
+    : view.kind === 'parts' && view.part !== 'excess' ? row.parts[view.part] : null;
   const entry = view.kind === 'entries';
   return <>
     <div className="dc-readout">
@@ -57,7 +58,7 @@ function DayDetails({ row, view }: { row: Day; view: View }) {
         <span>成交 {row.fills} 笔 · 未成交 {row.missed} 笔</span></div>
       <div>扣费 <Signed n={row.net} unit="cash" />　指数折算 <Signed n={row.index} unit="cash" />
         {'　超额 '}<Signed n={row.excess} unit="cash" />
-        {view.kind === 'parts' && amountOf != null && <span>{parts[view.part]} <Signed n={amountOf} unit="cash" /> 元</span>}
+        {view.kind === 'parts' && amountOf != null && <span>{focused || parts[view.part]} <Signed n={amountOf} unit="cash" /> 元</span>}
       </div>
     </div>
     <div className="dc-market">
@@ -97,7 +98,8 @@ export function DecayDay({ data, view, change, phase, choose }: {
       pick({ scope, day: series[i].row.day });
     }
   }
-  const name = view.kind === 'parts' ? parts[view.part] : view.kind === 'entries' ? intervals[view.interval]
+  const name = view.kind === 'parts' ? parts[view.part] + (view.axis && view.focus ? ' · ' + view.focus : '')
+    : view.kind === 'entries' ? intervals[view.interval]
     : view.kind === 'stress' ? '剔除区间日超额' : (view.label ?? '全段') + ' · 日超额';
   const valid = series.some(v => v.value != null);
   return <div className="dc-daily">
