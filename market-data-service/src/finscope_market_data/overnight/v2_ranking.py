@@ -11,6 +11,7 @@ from sklearn.linear_model import LogisticRegression
 
 from finscope_market_data.overnight import (
     continuation_evidence, environment, loss_guard, return_distribution, scan_path, staged_forecast,
+    tail_selection,
 )
 from finscope_market_data.overnight.engine import TARGETS
 from finscope_market_data.overnight.joint_learning import TREE_PARAMETERS, LOSS_THRESHOLD
@@ -153,6 +154,14 @@ def study(panel, decision, live, cost):
     except Exception as error:
         logger.exception('Net distribution unavailable at %s', decision)
         result['distributionError'] = type(error).__name__
+    if 'distribution' in result and decision.strftime('%H:%M') in tail_selection.CUTOFFS:
+        try:
+            selection = tail_selection.predict(training[tail_selection.TARGET], live, result)
+            if selection:
+                result['selection'] = selection
+        except Exception as error:
+            logger.exception('Tail selection unavailable at %s', decision)
+            result['selectionError'] = type(error).__name__
     if 'distribution' in result:
         try:
             result['lossGuard'] = loss_guard.predict(returns[loss_guard.TARGET], live, result['distribution'], MIN_DAYS)

@@ -126,6 +126,7 @@ def frozen(db, through):
             value.pop('scanPath', None)
         if not timely_stage(value, key, job['finishedAt']):
             value.pop('distribution', None)
+            value.pop('selection', None)
             value.pop('lossGuard', None)
             value.pop('regime', None)
         staged = value.get('staged') or {}
@@ -319,6 +320,8 @@ def evaluate(db, through, *, replay=False):
         result = study(panel, decision, rows, rows[0]['costBps']) if replay else stored.get((day, cutoff))
         if not result:
             continue
+        if replay and result.get('selectionError'):
+            raise ValueError(f'Selection replay failed at {decision}: {result["selectionError"]}')
         if replay and result.get('environmentError'):
             raise ValueError(f'Environment replay failed at {decision}: {result["environmentError"]}')
         if replay and result.get('scanPathError'):
