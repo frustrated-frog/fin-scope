@@ -111,6 +111,15 @@ def test_desk_only_returns_same_phase_and_source_with_requested_stock_detail(rep
     assert "positionLedger" not in first.text and "indexCurve" not in first.text
 
 
+def test_registered_grid_defaults_to_prospective_window_and_rejects_unknown_modes(reports):
+    client, _, _ = reports
+    query = {"mode": "alphaMixCohort", "version": 1}
+    result = client.post(URL, json=query).json()
+    assert result["window"] == "registered" and "尚未登记" in result["reason"]
+    assert client.post(URL, json=query | {"cohortWindow": "prior"}).json()["window"] == "prior"
+    assert client.post(URL, json=query | {"cohortWindow": "all"}).status_code == 422
+
+
 def test_explicit_cross_phase_review_never_blends_execution_methods(reports):
     client, payload, keys = reports
     query = payload | {"mode": "alphaMixCheck", "second": keys[1], "partnerFamily": "QUALITY"}

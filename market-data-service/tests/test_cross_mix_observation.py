@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
@@ -6,6 +7,7 @@ import pytest
 
 from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.paper import cross_mix as mix
+from finscope_market_data.paper import cross_mix_cohort as grid
 from finscope_market_data.paper import cross_mix_observation as watch
 from finscope_market_data.paper.engine import SHANGHAI
 
@@ -47,6 +49,76 @@ def cohort():
         "createdAt": STAMP.isoformat(),
         "members": [watch.member(series(i, DAYS[:2]), BASE) for i in range(1, 4)],
     }
+
+
+def test_cohort_compares_every_pair_only_over_the_all_member_intersection():
+    books = [series(1, DAYS[:6]), series(2, DAYS[1:5]), series(3, DAYS[:4])]
+    result = grid.compare_all(books, BASE, DAYS[2:-1], "registered")
+    assert result["days"] == 2 and result["base"] == BASE and result["end"] == DAYS[3]
+    assert [pair["jobs"] for pair in result["pairs"]] == [[1, 2], [1, 3], [2, 3]]
+    for pair in result["pairs"]:
+        assert pair["base"] == BASE and pair["end"] == DAYS[3]
+        assert pair["combined"]["pnl"] == 4 and pair["days"] == 2
+        assert "rows" not in pair and pair["dependence"]["rho"] is None
+    with pytest.raises(ValueError, match="登记前"):
+        grid.compare_all(books, BASE, DAYS[2:-1], "prior")
+    with pytest.raises(ValueError, match="日程"):
+        grid.compare_all(books, BASE, DAYS[3:], "registered")
+    books[2] = series(3, DAYS[:2])
+    pending = grid.compare_all(books, BASE, DAYS[2:-1], "registered")
+    assert pending["days"] == 0 and "pairs" not in pending
+
+
+def test_cohort_keeps_all_members_exact_versions_and_separate_cutoffs(tmp_path, monkeypatch):
+    lab = SimpleNamespace(path=tmp_path / "test.db")
+    archive = cohort()
+    archive["members"].reverse()
+    registry = watch.path(tmp_path)
+    registry.write_text(json.dumps(archive))
+    with sqlite3.connect(lab.path) as db:
+        db.execute("CREATE TABLE paper_account (id INTEGER)")
+    original = lab.path.read_bytes(), registry.read_bytes()
+    cutoffs = []
+    missing = set()
+    corrupt = set()
+
+    def catalog(db, job, second, source, *, pair_only):
+        assert source == "forward" and pair_only
+        if job not in missing:
+            yield {"job": job, "family": "QUALITY"}, {}
+
+    def load(db, lab, info, study, phase, cutoff):
+        cutoffs.append(cutoff)
+        assert phase == "forward"
+        job = info["job"]
+        data = series(job, [d for d in DAYS if d <= str(cutoff.date())])
+        data.info.update(name=f"策略{job}", version=999 if job in corrupt else job * 2)
+        return data
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=SHANGHAI):
+            return STAMP + timedelta(days=55)
+
+    monkeypatch.setattr(grid, "datetime", Clock)
+    monkeypatch.setattr(grid.desk, "catalog", catalog)
+    monkeypatch.setattr(grid.desk, "read_series", load)
+    prior = grid.report(lab, "prior")
+    assert prior["base"] == DAYS[0] and prior["end"] == BASE and prior["days"] == 1
+    assert cutoffs == [STAMP] * 3
+    assert [m["job"] for m in prior["members"]] == [1, 2, 3]
+    cutoffs.clear()
+    result = grid.report(lab, "registered")
+    assert result["base"] == BASE and result["end"] == DAYS[-2] and result["days"] == watch.HORIZON
+    assert all(str(c.date()) == result["registration"]["deadline"] for c in cutoffs)
+    assert result["registration"]["pairs"] == len(result["pairs"]) == 3
+    assert not any(k in json.dumps(result) for k in ("digest", "holdings", "positionValues", "events"))
+    missing.add(2)
+    corrupt.add(3)
+    blocked = grid.report(lab, "registered")
+    assert "暂停" in blocked["reason"] and "pairs" not in blocked
+    assert "找不到" in blocked["members"][1]["reason"] and "冻结版本" in blocked["members"][2]["reason"]
+    assert original == (lab.path.read_bytes(), registry.read_bytes())
 
 
 def test_register_once_with_all_running_books_before_open(tmp_path, monkeypatch):

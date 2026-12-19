@@ -57,7 +57,7 @@ def validate(archive, now):
         or stamp > now
         or stamp < datetime.combine(date.fromisoformat(base), time(15), SHANGHAI)
         or stamp >= datetime.combine(date.fromisoformat(days[0]), time(9, 30), SHANGHAI)
-        or len(members) < 2
+        or not 2 <= len(members) <= desk.MAX_PARTNERS + 1
         or len({m["job"] for m in members}) != len(members)
         or len({m["version"] for m in members}) != len(members)
     ):
@@ -112,20 +112,24 @@ def summary(left, right, *, since=None):
     return {k: v for k, v in report.items() if k != "rows"}
 
 
-def observe(archive, books, now):
-    """Keep the initial lots and budgets. Cut off at the twentieth verified session, even on later reads."""
-    days = validate(archive, now)
-    enrolled = archive["members"]
-    n = len(enrolled)
-    base = archive["base"]
-    result = {
-        "base": base,
+def registration(archive, days):
+    n = len(archive["members"])
+    return {
+        "base": archive["base"],
         "first": days[0],
         "createdAt": archive["createdAt"],
         "target": HORIZON,
         "pairs": n * (n - 1) // 2,
         "deadline": days[-1] if len(days) == HORIZON else None,
     }
+
+
+def observe(archive, books, now):
+    """Keep the initial lots and budgets. Cut off at the twentieth verified session, even on later reads."""
+    days = validate(archive, now)
+    enrolled = archive["members"]
+    base = archive["base"]
+    result = registration(archive, days)
     for series in books:
         if member(series, base) not in enrolled:
             raise ValueError("当前策略或起始持仓与预登记成员不符")
@@ -146,6 +150,11 @@ def forward_pair(db, lab, pair, cutoff):
     ]
 
 
+def observation_cutoff(days, now):
+    end = datetime.combine(date.fromisoformat(days[-1]), time.max, SHANGHAI)
+    return min(now, end)
+
+
 def observation(db, lab, pair, now):
     try:
         archive = get(path(lab.path.parent))
@@ -155,8 +164,7 @@ def observation(db, lab, pair, now):
         if any((i["job"], i["family"]) not in keys for i, _ in pair):
             return {"reason": "该组合未纳入本期预登记"}
         days = validate(archive, now)
-        end = datetime.combine(date.fromisoformat(days[-1]), time.max, SHANGHAI)
-        books = forward_pair(db, lab, pair, min(now, end))
+        books = forward_pair(db, lab, pair, observation_cutoff(days, now))
         return observe(archive, books, now)
     except (OSError, KeyError, TypeError, IndexError, json.JSONDecodeError):
         return {"reason": "预登记观察档案不完整"}

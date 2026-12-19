@@ -1020,6 +1020,9 @@ class PaperLab:
                 if query.mode == "alphaMixCheck":
                     from .cross_mix_observation import check
                     return check(self, query)
+                if query.mode == "alphaMixCohort":
+                    from .cross_mix_cohort import report
+                    return report(self, query.cohortWindow)
                 if query.mode == "alphaSelection":
                     from .cross_job import selection_day
                     return selection_day(self.jobs, query.researchJob, query.researchFamily, query.date)
