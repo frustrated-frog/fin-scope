@@ -15,6 +15,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from finscope_market_data.forecast.trading_calendar import previous_session, next_session, event_window
+from finscope_market_data.forecast import calendar_update
 from finscope_market_data.forecast.schemas import SingleStockForecastRequest
 from finscope_market_data.forecast.service import build_forecast
 from finscope_market_data.forecast.panel import PanelArtifactStore
@@ -155,6 +156,8 @@ def create_app(
     breadth: MarketBreadthService | None = None,
     market_dumps: Any | None = None,
     settings: Settings | None = None,
+    *,
+    refresh_calendar: bool = False,
 ) -> FastAPI:
     configure_direct_market_access()
     config = settings or Settings()
@@ -241,6 +244,13 @@ def create_app(
                 )
             )
         capture_stop = asyncio.Event()
+        calendar_task = None
+        if refresh_calendar:
+            calendar_update.restore(config.data_dir)
+            if config.fuyao_api_key.strip():
+                calendar_task = asyncio.create_task(
+                    calendar_update.maintain(config.data_dir, application.state.market_dumps.api, capture_stop)
+                )
         research_task = asyncio.create_task(maintain_research_archive(config.data_dir, capture_stop, paper.index_store))
         price_task = asyncio.create_task(maintain_research_prices(config.data_dir, application.state.router, capture_stop))
         from .paper.alpha_daily import maintain as maintain_alpha
@@ -282,6 +292,9 @@ def create_app(
             yield
         finally:
             capture_stop.set()
+            if calendar_task:
+                calendar_task.cancel()
+                await asyncio.gather(calendar_task, return_exceptions=True)
             research_task.cancel()
             price_task.cancel()
             await asyncio.gather(research_task, price_task, return_exceptions=True)
@@ -880,4 +893,4 @@ class _RouterDiscoveryMarket:
         )
 
 
-app = create_app()
+app = create_app(refresh_calendar=True)

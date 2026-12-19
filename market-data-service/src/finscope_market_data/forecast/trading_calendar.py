@@ -13,6 +13,19 @@ _CLOSURES = {
 }
 
 
+def verified_through() -> int:
+    return max(_CLOSURES)
+
+
+def extend_verified_year(year, closures):
+    """Only append the next verified year. Never revise a calendar used by a frozen study."""
+    if year != verified_through() + 1 or not closures:
+        raise ValueError("交易日历必须逐年接续")
+    _CLOSURES[year] = tuple(closures)
+    next_session.cache_clear()
+    previous_session.cache_clear()
+
+
 @lru_cache(maxsize=4096)
 def next_session(after: date) -> date | None:
     current = after + timedelta(days=1)
@@ -45,7 +58,7 @@ def consecutive_observed_sessions(signal: date, outcome: date) -> bool:
     retained. Both endpoints are observed prices; long holiday gaps remain
     unverified and are excluded until an authoritative calendar covers them.
     """
-    if outcome <= signal or signal.weekday() >= 5 or outcome.weekday() >= 5:
+    if outcome <= signal or outcome.year > verified_through() or signal.weekday() >= 5 or outcome.weekday() >= 5:
         return False
     for value in (signal, outcome):
         if value.year in _CLOSURES and any(

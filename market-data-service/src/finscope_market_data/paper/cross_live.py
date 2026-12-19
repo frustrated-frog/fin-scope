@@ -405,7 +405,7 @@ def expire_weight_plan(book, as_of, next_day, published):
     events = [dict(code=code, action="未成交", fillStatus="UNFILLED", reason="开盘撮合窗口已过",
                    available=plan["day"] + "T09:30:00+08:00",
                    side=(plan.get("remaining") or {}).get(code)) for code in codes]
-    timely = published < datetime.combine(next_day, time(9, 30), SHANGHAI)
+    timely = next_day is not None and published < datetime.combine(next_day, time(9, 30), SHANGHAI)
     retry = plan["day"] == as_of and plan.get("remaining") is None and not plan.get("retryAttempt") and timely
     book["lastMissedTargetPlan"] = dict(day=plan["day"], count=len(codes), retried=str(next_day) if retry else None)
     if retry:
@@ -475,7 +475,7 @@ def evening(paper, rows, stamp, *, refreshed=None):
     if not day:
         return
     next_day = next_session(day)
-    if not next_day or stamp >= datetime.combine(next_day, time(9, 30), SHANGHAI):
+    if next_day is not None and stamp >= datetime.combine(next_day, time(9, 30), SHANGHAI):
         return
     end = datetime.combine(day, time(15), SHANGHAI)
     as_of = str(day)
@@ -484,7 +484,9 @@ def evening(paper, rows, stamp, *, refreshed=None):
         spec = json.loads(row["spec"])
         cadence = spec["rule"]["crossCadence"]
         cache = (refreshed or {}).get(row["id"]) or json.loads(row["book"])
-        plan_due = cache.get("crossPeriod") != repr(period(as_of, cadence)) or cache.get("crossRetry")
+        plan_due = next_day is not None and (
+            cache.get("crossPeriod") != repr(period(as_of, cadence)) or cache.get("crossRetry")
+        )
         if plan_due or row["id"] in (refreshed or {}) or (row["started"] < end.isoformat() and cache.get("crossMarkDay") != as_of):
             selected.append((row, spec, cache, plan_due))
     if not selected:
@@ -495,7 +497,7 @@ def evening(paper, rows, stamp, *, refreshed=None):
     benchmark = next((b.close for b in recent if b.trade_date == as_of and b.is_complete and b.close > 0), None)
     markets, panels, shortlists, statuses = {}, {}, {}, {}
     pending_signal_sets = {spec["rule"].get("crossSignalSet") for _, spec, book, due in selected if due or book["pending"]}
-    if pending_signal_sets:
+    if next_day is not None and pending_signal_sets:
         prices = validation_additions(root, as_of)
         shared = {}
         for signal_set in pending_signal_sets:
@@ -531,6 +533,11 @@ def evening(paper, rows, stamp, *, refreshed=None):
                 book["crossRetry"] = True
                 due = True
             forward_attribution.record_marks(book, point)
+        if next_day is None:
+            # Settlement depends only on today's evidence. Never guess the next opening.
+            status = f"{as_of} 已收盘，下一交易日历待核验，未生成开盘计划"
+            write_matched(paper, waiting, row, book, status, point)
+            continue
         rule = spec["rule"]
         market = markets.get(rule.get("crossSignalSet"), {})
         selection_error = None
