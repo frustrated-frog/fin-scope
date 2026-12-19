@@ -15,10 +15,10 @@ from finscope_market_data.breadth import MarketBreadthService
 DAY = date(2026,10,12)
 
 
-def package(day=DAY, missing_market=None, malformed_sequence=False):
+def package(day=DAY, missing_market=None, malformed_sequence=False, *, volume=123456, sh_code='600519', high=12):
     result = io.BytesIO()
     with zipfile.ZipFile(result,'w',zipfile.ZIP_DEFLATED) as archive:
-        for market, code, closing in [('sh','600519',11),('sz','000001',9),('bj','920002',10)]:
+        for market, code, closing in [('sh',sh_code,11),('sz','000001',9),('bj','920002',10)]:
             if market == missing_market:
                 continue
             cod = bytearray(150)
@@ -27,8 +27,8 @@ def package(day=DAY, missing_market=None, malformed_sequence=False):
             name = '样本'.encode('gbk')
             cod[40:40+len(name)] = name
             bars = bytearray(512)
-            struct.pack_into('<5d',bars,4,10,10,12,8,closing)
-            struct.pack_into('<Q',bars,56,123456)
+            struct.pack_into('<5d',bars,4,10,10,high,8,closing)
+            struct.pack_into('<Q',bars,56,volume)
             struct.pack_into('<d',bars,72,345678.9)
             suffix = day.strftime('%y%m%d')
             archive.writestr(f'{market}{suffix}.cod',cod)
@@ -46,10 +46,21 @@ def test_real_binary_layout_preserves_units_and_exchanges():
     assert rows[1].change_pct == pytest.approx(-10)
 
 
-@pytest.mark.parametrize('content', [b'html', package(missing_market='bj'), package(malformed_sequence=True)])
-def test_corrupt_or_partial_archive_is_rejected(content):
+def test_traded_closes_keep_market_identity_and_require_positive_volume():
+    parse = TdxDailyPackageService.parse_traded_closes
+    assert parse(package(), DAY) == {"SH": {"600519": 11}, "SZ": {"000001": 9}, "BJ": {"920002": 10}}
+    assert parse(package(volume=0), DAY) == {"SH": {}, "SZ": {}, "BJ": {}}
+    assert parse(package(sh_code="510300"), DAY)["SH"] == {}
+
+
+@pytest.mark.parametrize("read", [TdxDailyPackageService.parse, TdxDailyPackageService.parse_traded_closes])
+@pytest.mark.parametrize("content", [
+    b"html", package(missing_market="bj"), package(malformed_sequence=True), package(high=9),
+    package(sh_code="60051x"), package(day=date(2026, 10, 9)),
+])
+def test_corrupt_or_partial_archive_is_rejected(content, read):
     with pytest.raises(ProviderError):
-        TdxDailyPackageService.parse(content,DAY)
+        read(content, DAY)
 
 
 def test_date_specific_member_names_prevent_wrong_day_payload():

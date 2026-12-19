@@ -63,6 +63,7 @@ def test_no_lookahead_across_days_and_stop_at_close(tmp_path):
     with pytest.raises(ValueError, match="缺少"):
         tape.actions(STOCK.code, SCOPE[1])
     assert tape.full_days == {(EX, STOCK.code)}
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("start", [SCOPE[0], "2026-10-30"])
@@ -104,13 +105,13 @@ def test_confirmed_cash_remains_income_and_inconsistent_terms_block(tmp_path):
 def test_daily_closes_are_local_and_reloaded_on_file_replacement(tmp_path, monkeypatch):
     reads = []
 
-    def parse(content, day, *, a_shares_only):
-        assert str(day) == EX and a_shares_only
+    def parse(content, day):
+        assert str(day) == EX
         reads.append(content)
-        return [SimpleNamespace(symbol=STOCK, close=float(content), volume=1)]
+        return {"SH": {}, "SZ": {STOCK.code: float(content)}, "BJ": {"920002": 16.20}}
 
     prices = recheck.DailyPrices(tmp_path)
-    monkeypatch.setattr(recheck.TdxDailyPackageService, "parse", parse)
+    monkeypatch.setattr(recheck.TdxDailyPackageService, "parse_traded_closes", parse)
     assert prices.get(EX, {}) == {}
     prices.directory.mkdir()
     path = prices.directory / "20261103.zip"

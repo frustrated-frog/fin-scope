@@ -47,8 +47,8 @@ def rebuild(sample, events, tape, prices, *, exact_equity=False):
         income = distributions(tape, book, holdings, day)
         holdings, flow = ledger.roll(holdings, orders)
         book["cash"] = money(book["cash"] + flow)
-        raw = prices.get(day, {})
         suspended = sample.get("suspensions", {}).get(day, {})
+        raw = prices.get(day, {}) if any(code not in suspended for code in holdings) else {}
         values = {}
         for code, n in holdings.items():
             price = suspended.get(code, raw.get(code))

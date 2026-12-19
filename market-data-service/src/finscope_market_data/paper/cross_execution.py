@@ -3,6 +3,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, time
+from functools import cached_property
 import json
 from math import isfinite
 import sqlite3
@@ -24,10 +25,14 @@ class ArchivedTape:
     def __init__(self, root, first, last):
         self.root = root
         self.first, self.last = first, last
-        self.raw = RawTape(root, first, last)
         self.data, self.rights, self.errors = {}, {}, {}
         self.archive = root / "overnight-research.db"
         self.snapshots = root / "market-data-snapshots.db"
+
+    @cached_property
+    def raw(self):
+        # Rights-only readers must not create the minute archive directory.
+        return RawTape(self.root, self.first, self.last)
 
     @staticmethod
     def read(path):

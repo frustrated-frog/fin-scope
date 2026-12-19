@@ -22,8 +22,8 @@ PRICE_LOCK = Lock()
 
 @lru_cache(maxsize=80)
 def closes(path, day, file_id):
-    records = TdxDailyPackageService.parse(path.read_bytes(), date.fromisoformat(day), a_shares_only=True)
-    return {r.symbol.code: r.close for r in records if r.volume > 0 and r.symbol.market.value in ("SH", "SZ")}
+    prices = TdxDailyPackageService.parse_traded_closes(path.read_bytes(), date.fromisoformat(day))
+    return prices["SH"] | prices["SZ"]
 
 
 class DailyPrices:

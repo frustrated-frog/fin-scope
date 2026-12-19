@@ -152,6 +152,15 @@ class TdxDailyPackageService:
 
     @classmethod
     def parse(cls, content, business_date, *, a_shares_only=False):
+        return cls._parse(content, business_date, a_shares_only=a_shares_only, closes_only=False)
+
+    @classmethod
+    def parse_traded_closes(cls, content, business_date):
+        """Validated A-share closes by exchange, without creating unused full-market quote objects."""
+        return cls._parse(content, business_date, a_shares_only=True, closes_only=True)
+
+    @classmethod
+    def _parse(cls, content, business_date, *, a_shares_only, closes_only):
         if len(content) > cls.max_download_bytes:
             raise ProviderError('PACKAGE_TOO_LARGE', '通达信压缩包超过限额', False)
         key = business_date.strftime('%Y%m%d')[2:]
@@ -163,8 +172,9 @@ class TdxDailyPackageService:
                 if len({item.filename for item in members}) != len(members):
                     raise ValueError('duplicate archive members')
                 names = {item.filename for item in members}
-                records = []
+                records = {"SH": {}, "SZ": {}, "BJ": {}} if closes_only else []
                 for market in ('sh','sz','bj'):
+                    exchange = market.upper()
                     cod_name, bars_name = f'{market}{key}.cod', f'{market}{key}.md1'
                     if market == 'bj' and business_date < date(2022,5,6) and cod_name not in names and bars_name not in names:
                         continue
@@ -176,14 +186,14 @@ class TdxDailyPackageService:
                         row = cod[offset:offset+150]
                         code = row[:6].decode('ascii')
                         sequence = struct.unpack_from('<H',row,32)[0]
-                        if not re.fullmatch('[0-9]{6}',code) or code in codes or sequence in sequences:
+                        if not code.isdigit() or code in codes or sequence in sequences:
                             raise ValueError('invalid or duplicate mapping')
                         codes.add(code)
                         sequences.add(sequence)
                         start = sequence*512
                         if start+512 > len(blocks):
                             raise ValueError('block out of bounds')
-                        if a_shares_only and not TdxDailyRecord.is_stock_code(market.upper(), code):
+                        if a_shares_only and not TdxDailyRecord.is_stock_code(exchange, code):
                             continue
                         previous,opening,high,low,close = struct.unpack_from('<5d',blocks,start+4)
                         volume = struct.unpack_from('<Q',blocks,start+56)[0]
@@ -197,7 +207,11 @@ class TdxDailyPackageService:
                         name = row[40:72].split(b'\0')[0].decode('gbk').strip()
                         if not name:
                             raise ValueError('empty security name')
-                        records.append(TdxDailyRecord(StockSymbol(market=market.upper(),code=code),business_date,
+                        if closes_only:
+                            if volume > 0:
+                                records[exchange][code] = close
+                            continue
+                        records.append(TdxDailyRecord(StockSymbol(market=exchange,code=code),business_date,
                             name,previous,opening,high,low,close,volume,amount))
                 return records
         except (ValueError,KeyError,UnicodeError,struct.error,zipfile.BadZipFile,RuntimeError,EOFError) as error:
