@@ -60,6 +60,10 @@ def test_cohort_compares_every_pair_only_over_the_all_member_intersection():
         assert pair["base"] == BASE and pair["end"] == DAYS[3]
         assert pair["combined"]["pnl"] == 4 and pair["days"] == 2
         assert "rows" not in pair and pair["dependence"]["rho"] is None
+    # The selected two accounts have one more shared day. It must not enter the cohort detail.
+    detail = grid.compare_all(books, BASE, DAYS[2:-1], "registered", {1, 2})["selected"]
+    assert [r["day"] for r in detail.pop("rows")] == DAYS[2:4]
+    assert detail == result["pairs"][0]
     with pytest.raises(ValueError, match="登记前"):
         grid.compare_all(books, BASE, DAYS[2:-1], "prior")
     with pytest.raises(ValueError, match="日程"):
@@ -113,11 +117,17 @@ def test_cohort_keeps_all_members_exact_versions_and_separate_cutoffs(tmp_path, 
     assert all(str(c.date()) == result["registration"]["deadline"] for c in cutoffs)
     assert result["registration"]["pairs"] == len(result["pairs"]) == 3
     assert not any(k in json.dumps(result) for k in ("digest", "holdings", "positionValues", "events"))
+    detail = grid.report(lab, "registered", 3, 1)
+    assert "pairs" not in detail and len(detail["selected"].pop("rows")) == watch.HORIZON
+    assert detail["selected"] == result["pairs"][1]
+    for left, right in ((1, 1), (1, 5), (None, 2), (2, None)):
+        assert "登记研究" in grid.report(lab, "registered", left, right)["reason"]
     missing.add(2)
     corrupt.add(3)
     blocked = grid.report(lab, "registered")
     assert "暂停" in blocked["reason"] and "pairs" not in blocked
     assert "找不到" in blocked["members"][1]["reason"] and "冻结版本" in blocked["members"][2]["reason"]
+    assert "selected" not in grid.report(lab, "registered", 1, 2)
     assert original == (lab.path.read_bytes(), registry.read_bytes())
 
 

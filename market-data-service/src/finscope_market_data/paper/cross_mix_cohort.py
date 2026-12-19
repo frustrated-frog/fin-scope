@@ -25,7 +25,7 @@ def read_member(db, lab, enrolled, base, cutoff):
     raise ValueError("找不到原登记研究或其冻结模拟")
 
 
-def compare_all(books, base, schedule, window):
+def compare_all(books, base, schedule, window, selection=None):
     """Preserve the close before the first common return, together with its actual holdings."""
     days = common_return_days(*(s.intervals for s in books))
     if window == "prior":
@@ -39,6 +39,9 @@ def compare_all(books, base, schedule, window):
         if days != schedule[: len(days)] or books[0].intervals[days[0]][0] != base:
             raise ValueError("全组共同结算与预登记观察日程不符")
     aligned = [mix.Series(s.info, s.closes, {d: s.intervals[d] for d in days}) for s in books]
+    if selection:
+        left, right = [s for s in aligned if s.info["job"] in selection]
+        return {"selected": {"jobs": [left.info["job"], right.info["job"]], **mix.compare(left, right)}}
     pairs = []
     for left, right in combinations(aligned, 2):
         summary = watch.summary(left, right)
@@ -46,7 +49,7 @@ def compare_all(books, base, schedule, window):
     return {"base": pairs[0]["base"], "end": days[-1], "days": len(days), "pairs": pairs}
 
 
-def report(lab, window):
+def report(lab, window, job=None, second=None):
     now = datetime.now(SHANGHAI)
     result = {"window": window}
     try:
@@ -54,6 +57,9 @@ def report(lab, window):
         if not archive:
             return result | {"reason": "尚未登记独立组合观察"}
         days = watch.validate(archive, now)
+        selection = {job, second} if job is not None or second is not None else None
+        if selection and (len(selection) != 2 or not selection <= {m["job"] for m in archive["members"]}):
+            return result | {"reason": "逐日核对需要两项不同的登记研究"}
         result["registration"] = watch.registration(archive, days)
         # The earlier window cannot see later settlements or retrospective rights confirmations.
         cutoff = (
@@ -76,7 +82,7 @@ def report(lab, window):
         result["members"] = members
         if len(books) != len(members):
             return result | {"reason": "部分成员尚未核平，保留原登记范围，暂停全组比较"}
-        return result | compare_all(books, archive["base"], days, window)
+        return result | compare_all(books, archive["base"], days, window, selection)
     except (OSError, KeyError, TypeError, IndexError, AttributeError, ArithmeticError):
         return result | {"reason": "预登记观察档案或收盘记录不完整"}
     except ValueError as error:

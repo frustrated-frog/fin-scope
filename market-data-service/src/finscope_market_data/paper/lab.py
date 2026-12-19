@@ -1022,7 +1022,7 @@ class PaperLab:
                     return check(self, query)
                 if query.mode == "alphaMixCohort":
                     from .cross_mix_cohort import report
-                    return report(self, query.cohortWindow)
+                    return report(self, query.cohortWindow, query.researchJob, query.second)
                 if query.mode == "alphaSelection":
                     from .cross_job import selection_day
                     return selection_day(self.jobs, query.researchJob, query.researchFamily, query.date)
