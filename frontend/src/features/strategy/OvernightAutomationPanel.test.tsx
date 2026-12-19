@@ -37,7 +37,7 @@ test('loads performance separately from minute coverage and preserves it if diag
     if (input === url + '?summary=true') {
       return apiResponse(state);
     }
-    if (input === url + '?performance=true') {
+    if (input === url + '?performance=true&includePool=false') {
       return apiResponse({ jobs: [], history: { quantFactorComparison: { poolAuditError: 'ValueError' } } });
     }
     return new Response('', { status: 504 });
@@ -46,6 +46,7 @@ test('loads performance separately from minute coverage and preserves it if diag
   render(<OvernightAutomationPanel mode="TAIL_ENTRY" records={[]} renderReport={() => null} view="performance" />);
   await userEvent.click(await screen.findByRole('button', { name: '候选池漏选' }));
   expect(fetcher.mock.calls.map(([input]) => input)).not.toContain(url);
+  expect(fetcher.mock.calls.map(([input]) => input)).not.toContain(url + '?performance=true');
   await userEvent.click(screen.getByRole('button', { name: '模型研究 ↗' }));
   expect(await screen.findByText(/HTTP 504/)).toBeVisible();
   expect(fetcher.mock.calls.map(([input]) => input)).toContain(url);
@@ -320,4 +321,54 @@ test('shows only the selected same-day frozen risk list and never displays outco
   await userEvent.click(screen.getByRole('button', { name: '14:30' }));
   expect(screen.getByText(/14:30 · 涨跌风险实验/)).toBeVisible();
   expect(screen.queryByText(/14:45 · 涨跌风险实验/)).toBeNull();
+});
+
+test('loads the full pool only on demand and retries a failed pool without refreshing rankings', async () => {
+  const url = '/api/quant/overnight/automation';
+  const calls: string[] = [];
+  const response = (quantFactorComparison: unknown) => apiResponse({ jobs: [], history: { quantFactorComparison } });
+  const ranks = url + '?performance=true&includePool=false';
+  const pool = url + '?performance=true';
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    calls.push(String(input));
+    if (input === url + '?summary=true') {
+      return apiResponse(state);
+    }
+    if (input === ranks) {
+      return response({ poolAuditDeferred: true, shadow: { forward: { selection: { groups: [], version: 'v1' },
+        selectionError: 'INCOMPLETE', through: state.serverTime } } });
+    }
+    if (input === pool && calls.filter(c => c === pool).length > 1) {
+      return response({ poolAudit: { through: state.serverTime, groups: [], skipped: {} } });
+    }
+    return new Response('', { status: 504 });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<OvernightAutomationPanel mode="TAIL_ENTRY" records={[]} renderReport={() => null} view="performance" />);
+  expect(await screen.findByRole('region', { name: '次日十点主榜检验' })).toBeVisible();
+  expect(calls).not.toContain(pool);
+  await userEvent.click(screen.getByRole('button', { name: '候选池漏选' }));
+  await userEvent.click(await screen.findByRole('button', { name: '重试候选池复盘' }));
+  expect(await screen.findByRole('region', { name: '候选池漏选复盘' })).toBeVisible();
+  expect(calls.filter(c => c === pool)).toHaveLength(2);
+  await userEvent.click(screen.getByRole('button', { name: '主榜检验' }));
+  expect(screen.getByRole('region', { name: '次日十点主榜检验' })).toBeVisible();
+  expect(calls.filter(c => c === ranks)).toHaveLength(1);
+});
+
+test('can retry ranking statistics immediately after a timeout', async () => {
+  let attempts = 0;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith('?summary=true')) {
+      return apiResponse(state);
+    }
+    attempts += 1;
+    return attempts > 1 ? apiResponse({ jobs: [], history: { quantFactorComparison: { poolAuditDeferred: true } } })
+      : new Response('', { status: 504 });
+  }));
+  render(<OvernightAutomationPanel mode="TAIL_ENTRY" records={[]} renderReport={() => null} view="performance" />);
+  await userEvent.click(await screen.findByRole('button', { name: '重新读取统计' }));
+  expect(await screen.findByRole('button', { name: '候选池漏选' })).toBeVisible();
+  expect(screen.queryByText(/HTTP 504/)).toBeNull();
+  expect(attempts).toBe(2);
 });

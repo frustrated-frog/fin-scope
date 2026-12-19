@@ -65,7 +65,7 @@ export interface OvernightQuantFactors {
     probability: number | null; score: number | null; factorScore: number | null; factors: OvernightStockFactors | null }>;
 }
 export interface OvernightQuantEvaluation {
-  poolAudit?: PoolAudit; poolAuditError?: string;
+  poolAudit?: PoolAudit; poolAuditError?: string; poolAuditDeferred?: boolean;
   shadow?: { forward: ShadowSummary; replay?: ShadowSummary };
   shadowError?: string;
   sourceHistory?: Array<{ poolVersion?: string; cutoff: string; target: ExitHorizon; windows: number; paired: number; base: number | null; expanded: number | null }>;

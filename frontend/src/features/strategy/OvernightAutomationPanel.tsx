@@ -34,6 +34,7 @@ type PerformanceState = Pick<OvernightAutomationState, 'jobs' | 'joint'> & {
 
 function useAutomationState<T extends Pick<OvernightAutomationState, 'jobs'> = OvernightAutomationState>(url?: string) {
   const [state, setState] = useState<T>();
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
   useEffect(() => {
     if (!url) {
@@ -67,8 +68,12 @@ function useAutomationState<T extends Pick<OvernightAutomationState, 'jobs'> = O
     void load();
     const timer = window.setInterval(() => { void load(); }, 30000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [url]);
-  return { state, error };
+  }, [url, attempt]);
+  function retry() {
+    setError('');
+    setAttempt(current => current + 1);
+  }
+  return { state, error, retry };
 }
 
 export function OvernightAutomationPanel({ mode, records, renderReport, positions = [], navigation, view = 'today', revision = 0 }: {
@@ -86,7 +91,8 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
   const { state, error } = useAutomationState(`${automationUrl}?summary=true`);
   const details = useAutomationState(tool ? automationUrl : undefined);
   const detailsNotice = details.error || (!details.state ? '正在读取研究统计…' : '');
-  const performance = useAutomationState<PerformanceState>(view === 'performance' ? `${automationUrl}?performance=true` : undefined);
+  const performance = useAutomationState<PerformanceState>(
+    view === 'performance' ? `${automationUrl}?performance=true&includePool=false` : undefined);
   const performanceNotice = performance.error || (!performance.state ? '正在读取研究统计…' : '');
   useEffect(() => {
     setSelected(undefined);
@@ -99,6 +105,12 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
     || comparison?.shadow?.replay?.selection?.groups.length || comparison?.shadow?.forward.selectionError);
   const metric = analysis === 'selection' && !canCompare ? (comparison?.shadow ? 'shadow' : 'direction')
     : analysis === 'shadow' && !comparison?.shadow ? 'direction' : analysis;
+  const deferredPool = comparison?.poolAuditDeferred && !comparison.poolAudit;
+  const requestPool = view === 'performance' && tail && metric === 'pool' && deferredPool;
+  const poolRequest = useAutomationState<PerformanceState>(requestPool ? `${automationUrl}?performance=true` : undefined);
+  const audit = deferredPool ? poolRequest.state?.history?.quantFactorComparison : comparison;
+  const poolError = deferredPool && poolRequest.error;
+  const poolPending = deferredPool && !poolRequest.state && !poolError;
   const names = new Map(positions.map(p => [p.instrumentCode, p.instrumentName]));
   for (const job of state?.jobs ?? []) {
     for (const candidate of job.candidates ?? []) {
@@ -174,13 +186,14 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
       <button type="button" onClick={() => setTool('research')}>模型研究 ↗</button></div>
     </div>
     {error && <p role="alert" className="overnight-auto-notice">{error}。连接恢复后自动刷新；下方保留上次读取的记录。</p>}
-    {performanceNotice && view === 'performance' && <p role="status">{performanceNotice}</p>}
+    {performanceNotice && view === 'performance' && <p role="status">{performanceNotice}
+      {performance.error && <button type="button" onClick={performance.retry}>重新读取统计</button>}</p>}
     {view === 'history' ? null : view === 'performance' ? performance.state && <>
       <div className="on-studies" role="group" aria-label="检验项目">
         {canCompare && <button type="button" aria-pressed={metric === 'selection'} onClick={() => setAnalysis('selection')}>主榜检验</button>}
         {comparison?.shadow && <button type="button" aria-pressed={metric === 'shadow'} onClick={() => setAnalysis('shadow')}>V2 预测检验</button>}
         <button type="button" aria-pressed={metric === 'direction'} onClick={() => setAnalysis('direction')}>方向与误差</button>
-        {tail && (comparison?.poolAudit || comparison?.poolAuditError) &&
+        {tail && (deferredPool || comparison?.poolAudit || comparison?.poolAuditError) &&
           <button type="button" aria-pressed={metric === 'pool'} onClick={() => setAnalysis('pool')}>候选池漏选</button>}
         {tail && comparison && <button type="button" aria-pressed={metric === 'factors'} onClick={() => setAnalysis('factors')}>量化池与因子</button>}
       </div>
@@ -188,8 +201,13 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
       {metric === 'selection' && comparison?.shadow && <OvernightSelectionCheck data={comparison.shadow}
         cutoff={chosenWindow || activeWindow} onCutoffChange={setChosenWindow} />}
       {metric === 'shadow' && comparison && <ShadowPerformance data={comparison} mode={mode} />}
-      {metric === 'pool' && tail && (comparison?.poolAudit ? <OvernightPoolAudit data={comparison.poolAudit} />
-        : <p role="alert">候选池统计读取失败，其他检验仍可查看。</p>)}
+      {metric === 'pool' && tail && <>
+        {poolError && <p role="alert">{poolError}
+          <button type="button" onClick={poolRequest.retry}>重试候选池复盘</button></p>}
+        {poolPending && <p role="status">正在核对候选池行情和漏选记录…</p>}
+        {audit?.poolAudit && <OvernightPoolAudit data={audit.poolAudit} />}
+        {!poolPending && !poolError && !audit?.poolAudit && <p role="alert">候选池统计读取失败，其他检验仍可查看。</p>}
+      </>}
       {metric === 'factors' && tail && comparison && <OvernightFactorPerformance study={comparison} />}
       {metric === 'direction' && <OvernightPerformance state={performance.state.joint} mode={mode} revision={revision} />}
     </> : <>
