@@ -99,6 +99,33 @@ def test_revision_requires_identical_dated_inputs_control_and_healthy_tape(tmp_p
         cross_revision.verify_comparison(parent, child)
 
 
+def test_distinct_revision_errors_and_both_phases_archived_without_performance(tmp_path):
+    from finscope_market_data.paper.cross_revision_replay import archive_gaps
+
+    job, parent = archive(PaperLab(tmp_path / "lab.db", None))
+    child = deepcopy(parent)
+    day = "2026-09-28"
+    session = child["selection"]["sessions"][day]
+    session["flowCoverage"] = {}
+    with pytest.raises(ValueError, match="时点证据.*flowCoverage"):
+        cross_revision.verify_comparison(parent, child)
+    del session["flowCoverage"]
+    session["control"] = {}
+    with pytest.raises(ValueError, match="原主策略目标权重"):
+        cross_revision.verify_comparison(parent, child)
+    session["control"] = session["weights"]
+    child["execution"]["development"]["openingGaps"] = {"600000": [day]}
+    child["execution"]["holdout"]["unresolved"] = ["2026-12-01/600001"]
+    with pytest.raises(cross_revision.IncompleteRevision, match="开盘缺 1 个证券日") as failed:
+        cross_revision.verify_comparison(parent, child)
+    request = {"replayOf": 67, "dynamicParent": {"job": job}, "mechanismRevision": {"digest": "parent"},
+               "failedDigest": "child", "researchDate": "2026-12-11"}
+    report = json.loads(archive_gaps(tmp_path, request, failed.value.gaps).read_text())
+    assert report["gaps"]["holdout"]["unresolved"] == ["2026-12-01/600001"]
+    assert report["gaps"]["development"]["openingGaps"] == {"600000": [day]}
+    assert "net" not in report["gaps"]["holdout"]["strategy"]
+
+
 def test_forward_includes_separate_settled_cash_and_control_only_losses_excludes_future(tmp_path):
     lab = PaperLab(tmp_path / "lab.db", None)
     versions = [dict(id=i, control=i == 2, capital=10000) for i in (2, 1)]

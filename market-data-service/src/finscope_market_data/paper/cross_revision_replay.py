@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..snapshot_store import SnapshotStore
 from . import cross_job, cross_mechanism_study, cross_revision
+from .alpha_daily import save
 from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
 from .cross_universe import DatedSelection
@@ -28,7 +29,21 @@ def source(db, job):
             "failedDigest": sha256(record[0].encode()).hexdigest()}
 
 
-def evaluate(lab, job):
+def archive_gaps(root, request, gaps):
+    folder = root / "strategy-trials" / "runs"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(SHANGHAI).isoformat()
+    job = request["replayOf"]
+    path = folder / f"revision-gaps-{job}-{stamp.replace(':', '')}.json"
+    save(path, {
+        "created": stamp, "job": job, "failedDigest": request["failedDigest"],
+        "parent": request["dynamicParent"]["job"], "parentDigest": request["mechanismRevision"]["digest"],
+        "researchThrough": request["researchDate"], "gaps": gaps,
+    })
+    return path
+
+
+def evaluate(lab, job, *, record_gaps=False):
     with lab.db() as db:
         request = source(db, job)
     candidate = DynamicProgram.model_validate(request["programs"][0])
@@ -47,7 +62,13 @@ def evaluate(lab, job):
                selection=cross_job.selection_record(panel, candidate, selection, dev, hold),
                revisionOf={"job": base["job"], "through": base["through"], "trigger": request["revisionTrigger"],
                            "comparison": request["direction"]["comparison"]})
-    cross_revision.audit(parent, row, request)
+    try:
+        cross_revision.audit(parent, row, request)
+    except cross_revision.IncompleteRevision as error:
+        if record_gaps:
+            path = archive_gaps(root, request, error.gaps)
+            print(f"未登记研究，缺口清单见 {path}")
+        raise
     change = validation["revision"]["comparison"]["holdout"]
     drift = sum(len(v) for v in validation.get("adjustedReviewChanges", {}).values())
     row.update(tierReasons=["独立复验已使用的区间，仅归档历史，不开模拟账户"],
@@ -93,7 +114,10 @@ def main():
     args = parser.parse_args()
     lab = PaperLab(args.data_dir / "paper-trading.db", None,
                    index_store=SnapshotStore(args.data_dir / "market-data-snapshots.db", read_only=True))
-    request, result = evaluate(lab, args.job)
+    try:
+        request, result = evaluate(lab, args.job, record_gaps=True)
+    except cross_revision.IncompleteRevision as error:
+        parser.exit(1, f"{error}\n")
     print(cross_mechanism_study.archive(args.data_dir, request, result))
     print(next(iter(result["studies"].values()))["review"])
     if args.register:

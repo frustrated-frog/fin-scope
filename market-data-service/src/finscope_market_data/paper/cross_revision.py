@@ -154,22 +154,43 @@ def verify_parent(jobs, request, image, candidate):
     return study
 
 
+class IncompleteRevision(ValueError):
+    """Missing quotes and entitlements are retryable without changing the frozen rules."""
+
+    def __init__(self, gaps):
+        self.gaps = gaps
+        openings = sum(len(days) for g in gaps.values() for days in (g["openingGaps"] or {}).values())
+        rights = sum(len(g["unresolved"] or []) for g in gaps.values())
+        super().__init__(f"五分钟行情、估值或权益不完整（{'、'.join(gaps)}），开盘缺 {openings} 个证券日，"
+                         f"权益未决 {rights} 个证券日，请补齐后重试冻结版本")
+
+
+def tape_gaps(study):
+    gaps = {}
+    for phase in PHASES:
+        sample = study["execution"][phase]
+        if cross_enrollment.incomplete_tape(sample):
+            gaps[phase] = {key: sample.get(key) for key in ("openingGaps", "actionErrors", "unresolved")}
+            for leg in ("strategy", "control"):
+                gaps[phase][leg] = {k: sample.get(leg, {}).get(k)
+                                    for k in ("staleMarks", "unresolvedActionDays", "missingRaw")}
+    return gaps
+
+
 def verify_comparison(parent, study):
     """Do not review or publish a child if the original orders or evidence drifted."""
     before, after = (row["selection"]["sessions"] for row in (parent, study))
-    if before.keys() != after.keys():
-        raise ValueError("五分钟复验日期与原研究不一致")
+    cross_mechanism_study.verify_inputs(before, after)
     for day, saved in before.items():
-        immutable = {k: v for k, v in saved.items() if k not in ("allocations", "weights", "control")}
-        current = {k: v for k, v in after[day].items() if k not in ("allocations", "weights", "control")}
-        if immutable != current or saved.get("weights") != after[day].get("control"):
-            raise ValueError(f"{day} 初筛、时点证据或原主策略决策未复现")
+        if saved.get("weights") != after[day].get("control"):
+            raise ValueError(f"{day} 原主策略目标权重未复现，停止比较")
+    gaps = tape_gaps(study)
+    if gaps:
+        raise IncompleteRevision(gaps)
     legacy = (parent.get("validation", {}).get("mechanism") == "migration"
               and not parent["validation"].get("flowSnapshot") and study.get("validation", {}).get("legacyMigration"))
     for phase in PHASES:
         old, new = (row["execution"][phase] for row in (parent, study))
-        if cross_enrollment.incomplete_tape(new):
-            raise ValueError(f"{phase} 五分钟行情、估值或权益不完整，请补齐后重试冻结版本")
         if (old["strategy"] != new["control"] or old["orders"] != new["controlOrders"]
                 or old["indexCurve"] != new["indexCurve"]
                 or [(d, m) for d, m, _ in old["curve"]] != [(d, c) for d, _, c in new["curve"]]):

@@ -56,17 +56,20 @@ def run_phase(panel, program, runtime, selection, days, frames, capital, fill, *
                                                      daily=True, fill=fill, five_minute=True, baseline=baseline)
     executed["openingGaps"] = {code: sorted(gaps) for code, gaps in tape.gaps.items()}
     executed["actionErrors"] = daily.action_errors
+    if daily.empty_evidence:
+        executed["emptyActionEvidence"] = daily.empty_evidence
     executed["suspensions"] = tape.suspensions
     if captured is not None:
         captured.update(tape.captured_openings)
     return projected, executed
 
 
-def attach_flows(panel, selection, frames, key, end, fill, prior):
+def attach_flows(panel, selection, frames, key, end, fill, prior, *, recorded_before=None):
     if fill and not prior:
         asyncio.run(cross_flows.backfill(selection.root, selection.sessions, end))
     length = 6 if key == "migration" else 3
-    coverage = cross_flows.attach_prior(selection.root, frames, sorted(panel.index), end, length=length)
+    coverage = cross_flows.attach_prior(selection.root, frames, sorted(panel.index), end, length=length,
+                                        recorded_before=recorded_before)
     for day, data in coverage.items():
         if not cross_flows.usable(data):
             raise ValueError(f"{day} 缺少足够的历史资金流")
@@ -78,6 +81,20 @@ def attach_flows(panel, selection, frames, key, end, fill, prior):
                 raise ValueError(f"{day} 缺少可复现的行业资金证据")
             selection.sessions[day]["migration"] = sector
     return coverage
+
+
+def verify_inputs(before, after):
+    """Compare the ordered daily shortlist and each dated evidence field independently."""
+    if before.keys() != after.keys():
+        day = min(before.keys() ^ after.keys())
+        raise ValueError(f"{day} 五分钟复验日期与原研究不一致")
+    for day, saved in before.items():
+        current = after[day]
+        fields = (saved.keys() | current.keys()) - {"allocations", "weights", "control"}
+        for field in sorted(fields):
+            if field not in saved or field not in current or saved[field] != current[field]:
+                label = "初筛名单或顺序" if field in ("universe", "candidates", "ready") else "时点证据"
+                raise ValueError(f"{day} {label}未复现（{field}），停止比较")
 
 
 def evaluate(panel, program, runtime, capital, selection, key, end, fill, *, baseline=None, frozen_contracts=None,
@@ -104,12 +121,17 @@ def evaluate(panel, program, runtime, capital, selection, key, end, fill, *, bas
         if snapshot:
             coverage = {d: item["flowCoverage"] for d, item in selection.sessions.items()}
         else:
-            coverage = attach_flows(panel, selection, frames, key, end, fill, prior)
+            cutoff = datetime.fromisoformat(parent["_recordedAt"]) if prior else None
+            coverage = attach_flows(panel, selection, frames, key, end, fill, prior, recorded_before=cutoff)
+            if prior:
+                diagnostics["flowArchiveThrough"] = cutoff.isoformat()
             if prior and key == "migration":
                 diagnostics["legacyMigration"] = True
                 frozen = cross_flow_snapshot.legacy_openings(selection.root, panel.days, parent["_recordedAt"])
         diagnostics.update(complete=sum(c["complete"] for c in coverage.values()),
                            screened=sum(c["screened"] for c in coverage.values()))
+    if parent:
+        verify_inputs(prior, selection.sessions)
     execution = dict(method=METHOD)
     split = len(panel.days) - program.holdoutDays
     samples = {}

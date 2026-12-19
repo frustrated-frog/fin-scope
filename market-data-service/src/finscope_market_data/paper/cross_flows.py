@@ -85,10 +85,12 @@ def lagged(root, sessions, end, days):
     return observations
 
 
-def attach_prior(root, frames, sessions, end, *, live_cutoff=None, length=3):
+def attach_prior(root, frames, sessions, end, *, live_cutoff=None, length=3, recorded_before=None):
     """Join a complete prior trading-session window to each screened row, never today's flow."""
     if length not in (3, 6):
         raise ValueError("资金流窗口仅支持三个或六个交易日")
+    if recorded_before is not None and (live_cutoff is not None or recorded_before.tzinfo is None):
+        raise ValueError("历史资金流复验需要独立、带时区的原研究登记时间")
     folder = "prospective-flow" if live_cutoff is not None else "daily-flow"
     directory = root / "strategy-trials" / folder / date.fromisoformat(end).isoformat()
     observations = {}
@@ -104,6 +106,14 @@ def attach_prior(root, frames, sessions, end, *, live_cutoff=None, length=3):
             retrieved = datetime.fromisoformat(item["retrievedAt"])
             if (not retrieved.tzinfo or retrieved > live_cutoff
                     or retrieved.astimezone(SHANGHAI).date().isoformat() < end):
+                continue
+        if recorded_before is not None:
+            # Historical flows are reconstructed. A late backfill cannot replace a gap in the parent.
+            try:
+                retrieved = datetime.fromisoformat(item["retrievedAt"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not retrieved.tzinfo or retrieved > recorded_before:
                 continue
         observations[code] = item["values"]
     index = {day: i for i, day in enumerate(sessions)}

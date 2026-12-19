@@ -65,6 +65,15 @@ def test_lagged_flow_requires_consecutive_dated_records_and_separate_prospective
 
     write("daily-flow", record)
     assert join()
+    assert cross_flows.attach_prior(tmp_path, frames, DAYS, DAY, recorded_before=captured)[DAY]["complete"] == 1
+    earlier = captured.replace(hour=17)
+    assert cross_flows.attach_prior(tmp_path, frames, DAYS, DAY, recorded_before=earlier)[DAY]["complete"] == 0
+    assert frames[DAY][CODE]["prior_flows"] is None
+    for invalid in ("", DAY + "T15:00:00"):
+        write("daily-flow", {**record, "retrievedAt": invalid})
+        assert cross_flows.attach_prior(tmp_path, frames, DAYS, DAY, recorded_before=captured)[DAY]["complete"] == 0
+    write("daily-flow", record)
+    assert join()
     assert frames[DAY][CODE]["prior_flows"] == [1., 2., 3.]
     assert "prior_flows" not in original
     assert not join(["2026-12-08", *DAYS[1:]])
@@ -158,6 +167,33 @@ def test_missing_quote_cannot_be_classed_as_halt_without_consistent_proof(index,
     row[index] = value
     payload = dict(fields=list(FIELDS), rows=[row])
     assert BaostockSuspensionProvider.confirmed_close(payload, CODE + ".SH", DAY) is None
+
+
+def test_overlap_confirms_only_covered_empty_dates_and_preserves_ex_dates(tmp_path, monkeypatch):
+    directory = tmp_path / "strategy-trials" / "actions"
+    directory.mkdir(parents=True)
+    record = {
+        "instrumentCode": CODE + ".SH", "fromDate": DAYS[1], "throughDate": DAY,
+        "exDates": [DAYS[2]], "status": "COVERED", "source": BaostockActionProvider.source,
+    }
+    path = directory / f"{CODE}-{DAYS[1]}-{DAY}.json"
+    save(path, record)
+    tape = TrialDailyTape(tmp_path, DAYS, {}, DAYS[0], DAY, False)
+    assert tape.actions(CODE, DAYS[1]) == []
+    assert tape.actions(CODE, DAYS[0]) is None
+    assert tape.actions(CODE, DAYS[2]) is None
+    assert list(tape.empty_evidence) == [f"{DAYS[1]}/{CODE}"]
+    tape.rights[CODE] = [(DAYS[0], DAY, None, {DAY})]
+    assert tape.actions(CODE, DAY) is None
+    for field, value in (("source", "UNKNOWN"), ("instrumentCode", "600000.SH"), ("status", "INCOMPLETE"),
+                         ("throughDate", DAYS[2]), ("exDates", [DAYS[0]])):
+        save(path, {**record, field: value})
+        tape = TrialDailyTape(tmp_path, DAYS, {}, DAYS[0], DAY, False)
+        assert tape.actions(CODE, DAYS[1]) is None
+    save(path, record)
+    save(directory / f"{CODE}-{DAYS[0]}-{DAY}.json", {**record, "fromDate": DAYS[0], "exDates": [DAYS[1]]})
+    tape = TrialDailyTape(tmp_path, DAYS, {}, DAYS[0], DAY, False)
+    assert tape.actions(CODE, DAYS[1]) is None
 
 
 def test_partial_dividend_refresh_keeps_prior_evidence_but_rejects_conflicting_cash(tmp_path, monkeypatch):
