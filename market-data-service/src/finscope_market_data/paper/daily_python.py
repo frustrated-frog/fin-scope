@@ -291,9 +291,14 @@ def dynamic_revisions(db, cutoff, *, leaders=False, store=None):
                 job, dev, entry["capital"], cutoff, results.get("unavailableDates", {})
             )
             if entry["observations"] and row.get("dailyExecution") and getattr(store, "path", None):
+                from . import cross_decay_feedback
                 from .cross_regime_report import development_feedback
                 entry["observations"].extend(development_feedback(
                     store.path.parent, job, dev, entry["capital"], cutoff, results.get("unavailableDates", {})
+                ))
+                entry["observations"].extend(cross_decay_feedback.development(
+                    store, job, program["family"], dev, entry["capital"], cutoff, results.get("unavailableDates", {}),
+                    signal=row.get("development"), source="日线"
                 ))
         if request.get("dailyTiming"):
             entry["dailyTiming"] = True

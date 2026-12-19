@@ -1,52 +1,24 @@
 """Explicit, retrospective full-market desk comparison. Does not run a strategy or write the ledger."""
 
-import json
-import sqlite3
 from datetime import datetime
 
 from ..research_panel import stock_key
-from ..risk_factors import BENCHMARK
 from . import cross_decay as decay
 from . import cross_decay_evidence as evidence
 from . import cross_environment as env
-from . import cross_position_ledger as ledger
 from . import cross_regime_report as regimes
 from .cross_execution import ArchivedTape
 from .cross_mix_report import catalog
 from .engine import SHANGHAI
 
 PHASES = ("development", "holdout")
-DATA_ERRORS = (
-    OSError,
-    sqlite3.Error,
-    AttributeError,
-    KeyError,
-    IndexError,
-    TypeError,
-    ArithmeticError,
-    json.JSONDecodeError,
-)
-
-
-def verified(root, store, info, phase, sample, unavailable, cutoff):
-    """The only common input to retrospective diagnostics and development-only feedback."""
-    execution = {phase: sample, "unavailableDates": unavailable}
-    window = regimes.history(execution, phase, info["capital"])
-    days, _, events, _, _ = window
-    if days[-1] > cutoff.astimezone(SHANGHAI).date().isoformat():
-        raise ValueError("区间结束日期晚于核对日期")
-    marks, rebuilt = ledger.read(root, info["job"], info["family"], phase, sample, events[0])
-    if store is None:
-        raise ValueError("未连接沪深 300 开收盘资料")
-    index = store.research_prices({BENCHMARK}, days[0], days[-1], as_of=cutoff).get(BENCHMARK, {})
-    return decay.daily(window, marks, index), index, rebuilt
 
 
 def entry_study(store, rows, cutoff):
     keys = {stock_key(s["code"]) for r in rows for s in r["stocks"] if s["new"]} - {None}
     try:
         quotes = store.research_prices(keys, rows[0]["signal"], rows[-1]["day"], as_of=cutoff) if keys else {}
-    except (*DATA_ERRORS, ValueError):
+    except (*decay.DATA_ERRORS, ValueError):
         # A missing auxiliary quote must not hide an independently verified account.
         quotes = {}
     return evidence.entries(rows, quotes)
@@ -55,12 +27,16 @@ def entry_study(store, rows, cutoff):
 def historical(lab, info, study, phase, cutoff):
     execution = study["dailyExecution" if info["source"] == "daily" else "execution"]
     sample = execution[phase]
-    raw = study.get(phase)
-    if raw is not None and any(sample.get(k) != raw.get(k) for k in ("start", "end", "days")):
-        raise ValueError("信号与整手撮合的区间不一致")
     root = lab.path.parent
-    rows, index, rebuilt = verified(
-        root, lab.index_store, info, phase, sample, execution.get("unavailableDates", {}), cutoff
+    rows, index, rebuilt = decay.verified(
+        root,
+        lab.index_store,
+        info,
+        phase,
+        sample,
+        execution.get("unavailableDates", {}),
+        cutoff,
+        signal=study.get(phase),
     )
     result = decay.summarize(rows)
     return {
@@ -126,7 +102,7 @@ def report(lab, query):
     for phase in PHASES:
         try:
             result[phase] = historical(lab, *anchor, phase, cutoff)
-        except DATA_ERRORS:
+        except decay.DATA_ERRORS:
             result[phase] = {"reason": "缺少完整的整手账本、成交或沪深 300 开收盘资料"}
         except ValueError as error:
             result[phase] = {"reason": str(error)}

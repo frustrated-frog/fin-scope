@@ -109,6 +109,14 @@ def choose(db, now, cutoff, store=None):
             parent["version"] = main["id"]
         trigger = dict(job=job, kind="FORWARD" if live else "DEVELOPMENT", through=evidence["end"])
         parent["observations"] = cross_research_feedback.mechanism(parent, trigger)
+        if (parent["observations"] and study.get("portfolioAware") and "personalStudy" not in request
+                and study["_recordedAt"] < cutoff.isoformat() and getattr(store, "path", None)):
+            from . import cross_decay_feedback
+            execution = study["execution"]
+            parent["observations"].extend(cross_decay_feedback.development(
+                store, job, parent["program"]["family"], execution["development"], parent["capital"], cutoff,
+                execution.get("unavailableDates", {}), signal=study.get("development"), source="五分钟"
+            ))
         siblings = [r["programs"][0] for r in history if r.get("programs")]
         verdict = evidence.get("forwardReview", {}).get("verdict")
         rank = (bool(live), -len(history), verdict == cross_forward_review.Verdict.REVIEW,

@@ -1,20 +1,51 @@
 """Attribute each funded close against a CSI 300 exposure with matching trading times."""
 
+import json
+import sqlite3
 from collections import defaultdict
 from itertools import pairwise
 from math import fsum, isclose
 from statistics import fmean
 
 from ..research_panel import valid_bar
+from ..risk_factors import BENCHMARK
+from . import cross_position_ledger as ledger
+from . import cross_regime_report as regimes
 from .account_risk import drawdowns
 from .cross_enrollment import finite
-from .engine import money
+from .engine import SHANGHAI, money
 
 STAGES = ("buy", "carry", "sell")
 PARTS = ("cash", "timing", *STAGES, "fees", "slippage")
 RATES = ("net", "index", "excess", "control", "gap", *PARTS)
 MIN_DAYS = 20
 MIN_ACTIVE = 10
+DATA_ERRORS = (
+    OSError,
+    sqlite3.Error,
+    AttributeError,
+    KeyError,
+    IndexError,
+    TypeError,
+    ArithmeticError,
+    json.JSONDecodeError,
+)
+
+
+def verified(root, store, info, phase, sample, unavailable, cutoff, *, signal=None):
+    """The only common input to retrospective diagnostics and development-only feedback."""
+    if signal is not None and any(sample.get(k) != signal.get(k) for k in ("start", "end", "days")):
+        raise ValueError("信号与整手撮合的区间不一致")
+    execution = {phase: sample, "unavailableDates": unavailable}
+    window = regimes.history(execution, phase, info["capital"])
+    days, _, events, _, _ = window
+    if days[-1] > cutoff.astimezone(SHANGHAI).date().isoformat():
+        raise ValueError("区间结束日期晚于核对日期")
+    marks, rebuilt = ledger.read(root, info["job"], info["family"], phase, sample, events[0])
+    if store is None:
+        raise ValueError("未连接沪深 300 开收盘资料")
+    index = store.research_prices({BENCHMARK}, days[0], days[-1], as_of=cutoff).get(BENCHMARK, {})
+    return daily(window, marks, index), index, rebuilt
 
 
 def align_index(days, levels, prices):
