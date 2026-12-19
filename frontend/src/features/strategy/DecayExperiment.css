@@ -1,0 +1,121 @@
+.dr-decay .dx-panel {
+  margin: 0;
+  border-bottom: 1px solid var(--st-line-strong);
+  background: var(--st-panel);
+}
+.dr-decay .dx-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 15px;
+  padding: 7px 12px;
+  box-shadow: inset 3px 0 var(--st-accent);
+}
+.dx-title strong,
+.dx-title a,
+.dx-title .dx-end {
+  white-space: nowrap;
+}
+.dx-title a,
+.dx-title .dx-focus,
+.dx-notes summary,
+.dx-notes button {
+  color: var(--st-cyan);
+}
+.dx-title a {
+  font-weight: 600;
+  text-decoration: none;
+}
+.dx-title a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.dx-end,
+.dx-title .dx-focus {
+  margin-left: auto;
+}
+.dr-decay .dx-panel :is(th, td) {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  white-space: nowrap;
+}
+.dr-decay .dx-panel table {
+  margin: 0;
+}
+.dr-decay .dx-panel :is(.dc-block, .dx-wait) {
+  text-align: left;
+  font-family: var(--st-font, inherit);
+  white-space: normal;
+}
+.dx-wait progress {
+  width: 80px;
+  height: 6px;
+  margin-right: 8px;
+  accent-color: var(--st-accent);
+  vertical-align: 2px;
+}
+.dx-wait span {
+  margin-left: 15px;
+  color: var(--st-ink-soft);
+}
+.dx-gap {
+  display: grid;
+  grid-template-columns: minmax(44px, 1fr) 74px;
+  align-items: center;
+  gap: 5px;
+}
+.dr-decay .dx-gap .dc-track {
+  height: 7px;
+}
+.dx-gap .dc-track::before {
+  top: -5px;
+  bottom: -5px;
+}
+.dr-decay .dx-panel :is(th, td):first-child {
+  text-align: left;
+}
+.dx-forward {
+  background: var(--st-accent-soft);
+}
+.dx-error,
+.dx-notes,
+.dx-panel > p {
+  padding: 6px 12px;
+  margin: 0;
+}
+.dx-notes {
+  background: var(--st-bg);
+}
+.dx-notes summary {
+  width: fit-content;
+  padding: 1px 0;
+  cursor: pointer;
+}
+.dx-notes summary:hover {
+  color: var(--st-ink);
+}
+.dx-notes summary > span {
+  color: var(--st-ink-soft);
+  white-space: nowrap;
+}
+.dx-panel a:focus-visible,
+.dx-notes :is(summary, button):focus-visible {
+  outline: 2px solid var(--st-accent);
+  outline-offset: 2px;
+}
+.dr-decay .dx-notes p {
+  margin: 6px 0 4px 14px;
+  padding: 0;
+  line-height: 1.6;
+  white-space: normal;
+}
+.dx-notes b {
+  margin-right: 8px;
+  color: var(--st-ink);
+}
+.dr-decay .dx-notes button {
+  margin-left: 8px;
+  padding: 2px 6px;
+  color: var(--st-cyan);
+  font-size: 12px;
+}

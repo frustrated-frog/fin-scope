@@ -1,3 +1,5 @@
+import type { CashReplay, Experiment, Lead } from './decayExperimentModel';
+
 export const phases = { development: '开发段', holdout: '留出段' } as const;
 export const parts = {
   cash: '前收未投资', timing: '开盘调仓', buy: '买入当日', carry: '续持', sell: '卖出前隔夜',
@@ -60,9 +62,10 @@ export type Change = {
   delta: Rates; drag: Part | null; reason: string | null; regimes: Record<Axis, Market>;
   sensitivity: Stress | Blocked; stages: Record<Stage, Blocked | { weight: number; perUnit: number }>;
 };
-export type Report = Record<Phase, Sample | Blocked> & {
+export type Report = Record<Phase, Sample | (Blocked & { cashReplay?: CashReplay | Blocked })> & {
   job: number; family: string; source: 'minute' | 'daily'; asOf: string; minimum: number; minActive: number;
   regimeMinimum: number; comparison: Change | Blocked;
+  diagnosis?: Lead; experiment?: Experiment | Blocked;
 };
 
 export const phaseKeys = Object.keys(phases) as Phase[];

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Breakdown, Signed } from './DecayBreakdown';
+import { DecayCashReplay } from './DecayCashReplay';
 import { DecayDay } from './DecayDay';
+import { DecayExperiment } from './DecayExperiment';
 import {
   amount, available, parts, phaseKeys, phases, validReport,
   type Phase, type Report, type View,
@@ -79,7 +81,12 @@ function Diagnosis({ data, initial }: { data: Report; initial: Phase }) {
   return <>
     <Summary data={data} phase={phase} choose={choose} />
     <Recheck data={data} />
+    <DecayCashReplay data={data} />
     <Finding data={data} />
+    <DecayExperiment data={data} inspect={stage => {
+      choose('development');
+      select({ kind: 'parts', part: stage });
+    }} />
     {(a || b) && <div className="dc-body">
       <Breakdown view={view} data={data} change={change} select={select} />
       <DecayDay data={data} change={change} view={view} phase={phase} choose={choose} />
