@@ -12,7 +12,7 @@ from ..research_archive import DB_NAME
 from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 from .engine import SHANGHAI
-from . import cross_effect, cross_enrollment, cross_forward_review, cross_hypothesis, cross_opening_log, cross_pnl, cross_research_feedback
+from . import cross_effect, cross_enrollment, cross_environment, cross_forward_review, cross_hypothesis, cross_opening_log, cross_pnl, cross_research_feedback
 from . import cross_alpha_evidence, cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_managed, cross_screen, daily_python
 from .cross_panel import CrossPanel
 from .cross_protocol import (
@@ -179,6 +179,8 @@ def run(jobs, job, request, invoke, program_type):
         panel = CrossPanel(root, jobs.lab.index_store, request["researchStart"], day)
         if len(panel.days) < 22:
             raise ValueError("动态股票池需要至少 12 个开发和 10 个检验交易日")
+        if managed and daily and not request.get("personalStudy"):
+            cross_environment.archive(root, panel)
         if not request.get("programs"):
             jobs.update(job, "CODING", "Astra 正在冻结全市场初筛条件、候选数量和组合规则")
             holdout = (request["dynamicParent"]["program"]["holdoutDays"] if revision
