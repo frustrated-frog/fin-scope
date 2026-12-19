@@ -11,6 +11,8 @@ observations 为按来源和日期核对的研究线索。区分开发段回放�
 对照独有的证券同时统计正负表现，不能把对照利润当作可额外获得的收益。税费已计入净额。
 先排除错过窗口、缺行情、条件无输入及两组同成交。不能把执行故障解释为选股失败。
 结合一条线索提出一个能在现有输入下区分两组的改动，说明在哪种情况下反而会变差。
+previousTest 只含上次预先约定的指标与开发段结果，gap 为主策略减对照。NET 为扣费净额差，FEES 为税费差，
+DRAWDOWN 为回撤幅度差（百分点），netGap 始终为扣费净额差（元）。met 仅指这一项是否改善。
 """
 SIDES = ("strategy", "control")
 
@@ -201,6 +203,13 @@ def material(entry):
     return parent
 
 
+def previous_test(study, cutoff):
+    test = study.get("revisionTest")
+    if not test or test["assessedAt"] >= cutoff.isoformat():
+        return {}
+    return {"previousTest": {k: test[k] for k in ("metric", "comparator", "change", "development")}}
+
+
 def recent(db, cutoff):
     """Technical failures and economic observations have different meanings. Don't send untrusted logs."""
     rows = db.execute(
@@ -240,6 +249,7 @@ def recent(db, cutoff):
                     through=sample["end"],
                     method=execution.get("method"),
                     days=sample["days"],
+                    **previous_test(study, cutoff),
                     **{
                         s: {k: sample[s][k] for k in ("net", "fees", "fills")}
                         for s in SIDES

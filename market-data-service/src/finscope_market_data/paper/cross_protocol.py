@@ -4,7 +4,7 @@ import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from . import cross_contributions, cross_effect, cross_forward_review, cross_pnl, cross_research_feedback
+from . import cross_contributions, cross_effect, cross_forward_review, cross_hypothesis, cross_pnl, cross_research_feedback
 from .cross_universe import FactorWeight, UniverseScreen
 from .research_capital import CapitalChoice
 from .cross_signals import FIELDS, MARKET_FIELDS
@@ -81,6 +81,12 @@ class AuthoredScreen(UniverseScreen):
 
 class AuthoredProgram(DynamicProgram):
     screen: AuthoredScreen
+
+
+class AuthoredRevision(AuthoredProgram):
+    evidenceNumber: int = Field(strict=True)
+    primaryMetric: cross_hypothesis.Metric
+    counterexample: str = Field(min_length=8, max_length=400)
 
 
 TIMING_INPUTS = """
@@ -192,6 +198,10 @@ allocation 取 EQUAL（默认）、MIN_VARIANCE 或 RISK_PARITY。horizon 取预
         instruction += cross_effect.INPUT_LIMITS + cross_effect.PROBE
         if parent.get("priorDevelopment"):
             instruction += cross_effect.FEEDBACK
+    observations = material.get("parent", {}).get("observations", [])
+    grounded = bool(observations and not minute and request.get("portfolioAware") and not request.get("personalStudy"))
+    if grounded:
+        instruction += cross_hypothesis.AUTHOR
     prompt = contract + """
 先用 screen 指定逐日沪深初筛规则、排序字段、方向和符合机制的候选数量，再实现 decide(ctx)。
 初筛过滤按闭区间，边界为 null 表示不限，要求所选字段有值。同分按代码排序。
@@ -201,18 +211,7 @@ factors 留空则按 rankBy。组合时写一至八个不同字段及有符号�
 组合或行业模式可直接读取 rows 中的 screen_score。descending 决定最终排序方向。
 初筛数量和最终持股数可以不同。每个决策日收盘冻结目标，下一交易日开盘执行。研究起点及留出长度已固定。
 """ + instruction + json.dumps(material, ensure_ascii=False)
-    candidate = invoke(AuthoredProgram, prompt)
-    if cross_effect.supported(request):
-        try:
-            problem = cross_effect.probe_problem(candidate.code, request)
-            if problem:
-                candidate = invoke(AuthoredProgram, prompt + "\n上次" + problem
-                                   + "。用已有字段实现实际分支，缺数传 None。保持原假设和对照，不得虚构输入或强制触发。")
-                problem = cross_effect.probe_problem(candidate.code, request)
-                if problem:
-                    raise ValueError("日频迭代须修改实际规则，纠正后仍" + problem)
-        except (SyntaxError, RecursionError) as exc:
-            raise ValueError("动态迭代源码语法无效") from exc
+    candidate = checked_program(invoke, prompt, request, len(observations) if grounded else 0)
     if parent:
         previous = DynamicProgram.model_validate(parent["program"])
         if request.get("revisionTrigger"):
@@ -230,7 +229,31 @@ factors 留空则按 rankBy。组合时写一至八个不同字段及有符号�
         if (same_code and candidate.cadence == previous.cadence and
                 candidate.screen.model_dump() == previous.screen.model_dump()):
             raise ValueError("动态迭代须修改实际规则，不能只改名称、描述或注释")
+    if grounded:
+        request["revisionPlan"] = cross_hypothesis.plan(request, candidate, observations)
+        candidate = AuthoredProgram.model_validate(candidate.model_dump(include=set(AuthoredProgram.model_fields)))
     return candidate.model_copy(update=dict(start=date.fromisoformat(start), holdoutDays=holdout))
+
+
+def checked_program(invoke, prompt, request, count):
+    schema = AuthoredRevision if count else AuthoredProgram
+    for attempt in range(2):
+        candidate = invoke(schema, prompt)
+        if count and not 1 <= candidate.evidenceNumber <= count:
+            problem = f"研究依据序号无效，evidenceNumber 须在 1 到 {count} 之间"
+        elif cross_effect.supported(request):
+            try:
+                problem = cross_effect.probe_problem(candidate.code, request)
+            except (SyntaxError, RecursionError) as exc:
+                raise ValueError("动态迭代源码语法无效") from exc
+        else:
+            return candidate
+        if not problem:
+            return candidate
+        if attempt:
+            raise ValueError("日频迭代须修改实际规则，纠正后仍" + problem)
+        prompt += ("\n上次" + problem + "。用已有字段实现实际分支，缺数传 None。"
+                   "保持原假设和对照，不得虚构输入或强制触发。")
 
 
 class CrossBatch(BaseModel):
@@ -323,6 +346,7 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
          **({"replicatesControl": True} if row.get("replicatesControl") else {}),
          **({"revisionOf": row["revisionOf"]} if row.get("revisionOf") else {}),
          **({"revisionEffect": row["revisionEffect"]} if row.get("revisionEffect") else {}),
+         **({"revisionTest": row["revisionTest"]} if row.get("revisionTest") else {}),
          **({"pnlAttribution": {phase: cross_pnl.historical(sample)
                                 for phase, sample in (row.get("dailyExecution") or row.get("execution") or {}).items()
                                 if phase in ("development", "holdout")}}
@@ -343,6 +367,7 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
 有 revisionOf 时标明父研究截止日，重叠日期属于重复使用。replicatesControl 表示两段目标复现父对照，须注明复验，不得建议新增账户。
 这次评议不能修改冻结代码或调参。若提供因子证据，指出最可能的失败来源及一个值得下一段检验的可证伪修改。逐项返回且每个 family 恰好一次。理由使用中文。\n"""
                     + (cross_effect.REVIEW if any("revisionEffect" in r for r in portfolios) else "")
+                    + (cross_hypothesis.REVIEW if any("revisionTest" in r for r in portfolios) else "")
                     + (cross_pnl.GUIDE if any("pnlAttribution" in r for r in portfolios) else "")
                     + ("""独立前向评议优先参考日线可交易近似、同组的实际敞口和覆盖，使用本文所列现金及指数收益。
 nextHypothesis 写一条值得留给新市场日期检验的机制与配对基线。若无可辨别的修改，填 null。

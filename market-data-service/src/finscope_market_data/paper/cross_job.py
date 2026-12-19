@@ -12,7 +12,7 @@ from ..research_archive import DB_NAME
 from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 from .engine import SHANGHAI
-from . import cross_effect, cross_enrollment, cross_forward_review, cross_opening_log, cross_pnl
+from . import cross_effect, cross_enrollment, cross_forward_review, cross_hypothesis, cross_opening_log, cross_pnl
 from . import cross_alpha_evidence, cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_managed, cross_screen, daily_python
 from .cross_panel import CrossPanel
 from .cross_protocol import (
@@ -327,6 +327,8 @@ def run(jobs, job, request, invoke, program_type):
                 row["revisionEffect"]["created"] = datetime.now(SHANGHAI).isoformat()
             if revision:
                 cross_revision.audit(frozen, row, request)
+            elif request.get("revisionPlan"):
+                cross_hypothesis.attach(request, row)
             if not managed and terms and (not daily or request.get("fillRaw") or request.get("fillCloses")):
                 jobs.update(job, "VALIDATING", "按已选本金回放次日真实开盘撮合 · " + candidate.name)
                 required = cross_execution.needs(development)
@@ -412,8 +414,11 @@ def run(jobs, job, request, invoke, program_type):
 
 def persist_programs(jobs, job, request, programs):
     request["programs"] = [p.model_dump(mode="json") for p in programs]
+    if request.get("revisionPlan"):
+        request["revisionPlan"]["frozenAt"] = datetime.now(SHANGHAI).isoformat()
     with jobs.lab.db() as db:
-        db.execute("UPDATE paper_job SET request=? WHERE id=?", (encoded(request), job))
+        if db.execute("UPDATE paper_job SET request=? WHERE id=?", (encoded(request), job)).rowcount != 1:
+            raise ValueError("未找到待冻结的研究任务")
 
 
 def funding_inputs(panel, programs, tape, image, daily=False):

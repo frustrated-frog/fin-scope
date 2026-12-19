@@ -5,7 +5,7 @@ import json
 
 from . import cross_enrollment, cross_flow_snapshot, cross_forward_review, cross_mechanism_study, cross_pnl, cross_revision_evidence
 from .engine import SHANGHAI, money
-from . import cross_research_feedback
+from . import cross_hypothesis, cross_research_feedback
 
 INPUTS = {
     "contracts": ("rows 只含当天订单或风险关联证券。order_event 为 NEW 或 BLOCKED。BLOCKED 可能没有其他字段，"
@@ -58,7 +58,8 @@ def previous(db, job, now):
             sample = row["execution"]["development"]
             attempts.append(dict(job=child, name=row["name"], adaptation=row["adaptation"],
                                  differences=row["validation"]["revision"]["comparison"]["development"],
-                                 sameOrders=sample["orders"] == sample["controlOrders"]))
+                                 sameOrders=sample["orders"] == sample["controlOrders"],
+                                 **cross_research_feedback.previous_test(row, now)))
             attribution = cross_pnl.historical(sample)
             if not attribution.get("reason"):
                 attempts[-1]["pnlAttribution"] = attribution
@@ -214,6 +215,7 @@ def replay(panel, candidate, runtime, baseline, request, selection, *, parent):
 
 def audit(parent, row, request):
     verify_comparison(parent, row)
+    cross_hypothesis.attach(request, row)
     comparison = {}
     for phase in PHASES:
         sample = row["execution"][phase]

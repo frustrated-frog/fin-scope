@@ -58,11 +58,15 @@ def test_nightly_revision_is_unique_locks_original_and_sends_no_holdout(tmp_path
         if model is daily_python.RevisionIdea:
             return model(mechanism="信息优势", hypothesis="修正首日冲高的入场判断", falsifier="若收益不及原版则拒绝",
                          comparison="仅在下单时调整原来的价格确认")
+        assert model is cross_protocol.AuthoredRevision and "observations" in message
         return model.model_validate(dict(parent, code="def decide(ctx): return {}", cadence="MONTHLY",
+                                         evidenceNumber=1, primaryMetric="NET", counterexample="冲高后继续上涨可能踏空",
                                          screen=dict(parent["screen"], count=1)))
 
     prepared = daily_python.prepare_revision(request, author)
     program = cross_protocol.author_dynamic(author, prepared, parent["start"], parent["holdoutDays"])
+    assert prepared["revisionPlan"]["basis"]["job"] == job
+    assert prepared["revisionPlan"]["comparator"] == "PARENT" and "primaryMetric" not in program.model_dump()
     assert program.screen.count == parent["screen"]["count"] and program.cadence == "DAILY"
     assert prepared["fillRaw"]
     cross_revision.verify_parent(lab.jobs, prepared, "pinned", program)

@@ -297,6 +297,8 @@ def supplement(root, job, request, result):
 
 def history(db, root, cutoff, parent=None):
     """Only pass prior, dated development observations into a new research direction."""
+    from .cross_research_feedback import previous_test
+
     rows = db.execute(
         """SELECT j.id,j.request,w.result FROM paper_job j JOIN paper_walk_result w ON w.job=j.id
         WHERE j.state='DONE' AND j.created<? AND json_extract(j.request,'$.researchDate')<?
@@ -331,6 +333,7 @@ def history(db, root, cutoff, parent=None):
                 "comparator": effect["comparator"],
                 "unavailableInputs": effect["unavailableInputs"],
                 "development": effect["development"],
+                **previous_test(study, cutoff),
             }
         )
     return prior
