@@ -134,7 +134,7 @@ test('paginates the frozen ledger and resets the page when filtering status', as
   expect(screen.getByText('1 条记录 · 第 1 / 1 页')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '上一页' })).toBeDisabled();
   expect(within(ledger).getByText('方向未中')).toBeInTheDocument();
-  expect(screen.getByText(/全历史冻结账本共 200 条/)).toBeInTheDocument();
+  expect(await screen.findByText(/全历史冻结账本共 200 条/)).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('验证状态'), { target: { value: 'UNAVAILABLE' } });
   expect(screen.getByText(/最近记录中没有该状态/)).toBeInTheDocument();
 });
