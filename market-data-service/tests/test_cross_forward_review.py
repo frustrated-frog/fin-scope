@@ -7,6 +7,7 @@ import pytest
 
 from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.paper import cross_forward_review as forward
+from finscope_market_data.paper import cross_mix_report as mix
 from finscope_market_data.paper import cross_regime_report as regimes
 from finscope_market_data.paper import daily_python
 
@@ -94,6 +95,28 @@ def change(db, i, *, key=1, hour="15:00", **updates):
         "UPDATE paper_point SET point=? WHERE id=? AND at=?",
         (json.dumps({**json.loads(raw), **updates}), key, at(i, hour)),
     )
+
+
+def test_mix_rolling_window_preserves_base_position_and_excludes_earlier_fees(db, monkeypatch):
+    study = books(db)
+    info = {"job": 9, "family": "QUALITY", "capital": 10000, "source": "forward", "phase": "forward"}
+    cutoff = datetime.fromisoformat(at(21))
+    writes = db.total_changes
+    full = mix.simulated(db, Index(), info, study, cutoff)
+    assert full.info["version"] == 1 and full.closes[DAYS[0]]["holdings"] == {}
+    assert full.closes[DAYS[1]]["equity"] == 10010 and full.closes[DAYS[1]]["fees"] == 5
+    monkeypatch.setattr(mix, "MAX_FORWARD", 10)
+    series = mix.simulated(db, Index(), info, study, cutoff)
+    assert series.info["base"] == DAYS[11] and series.info["end"] == DAYS[-1]
+    assert series.closes[DAYS[11]]["holdings"] == {"600001": 200}
+    assert series.closes[DAYS[12]]["carried"] == 10 and series.closes[DAYS[12]]["fees"] == 0
+    assert len(series.intervals) == 10
+    with pytest.raises(ValueError, match="沪深"):
+        mix.simulated(db, Index(DAYS[11]), info, study, cutoff)
+    assert db.total_changes == writes
+    change(db, 21, stale=["600002"], key=2)
+    with pytest.raises(ValueError, match="核平"):
+        mix.simulated(db, Index(), info, study, cutoff)
 
 
 def test_regime_window_rebases_each_account_on_its_own_previous_close(db, tmp_path):

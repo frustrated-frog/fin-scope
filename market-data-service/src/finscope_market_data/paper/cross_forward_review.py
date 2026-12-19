@@ -45,7 +45,7 @@ def valid_close(point):
     return abs(money(point["equity"] - point["cash"] - point["receivable"] - sum(marks.values()))) <= 0.01
 
 
-def load_leg(db, job, family, version, cutoff):
+def load_leg(db, job, family, version, cutoff, window=WINDOW):
     key, capital = version["id"], version["capital"]
     fingerprint = f"cross-section:{job}:{family}:{capital}" + (":control" if version["control"] else "")
     row = db.execute(
@@ -59,7 +59,7 @@ def load_leg(db, job, family, version, cutoff):
     rows = db.execute(
         """SELECT at,point FROM paper_point WHERE id=? AND at>? AND at<=?
         AND substr(at,12,5)='15:00' ORDER BY at DESC LIMIT ?""",
-        (key, started, cutoff.isoformat(), WINDOW + 1),
+        (key, started, cutoff.isoformat(), window + 1),
     )
     closes = []
     for at, raw in rows:
@@ -179,7 +179,7 @@ def decide(total, blocks):
     return Verdict.WATCH, "两段表现尚未形成一致结论"
 
 
-def settled_window(db, store, job, study, cutoff):
+def settled_window(db, store, job, study, cutoff, *, window=WINDOW):
     pair = sorted(study["versions"], key=lambda v: v["control"])
     if (
         len(pair) != 2
@@ -190,13 +190,13 @@ def settled_window(db, store, job, study, cutoff):
         or pair[0]["capital"] <= 0
     ):
         raise ValueError("需要同本金的主策略和对照两个独立账户")
-    accounts = [load_leg(db, job, study["family"], v, cutoff) for v in pair]
+    accounts = [load_leg(db, job, study["family"], v, cutoff, window) for v in pair]
     dates = [[p["at"][:10] for p in closes] for _, closes in accounts]
     if not any(dates):
         return None
     if dates[0] != dates[1]:
         raise ValueError("双方收盘日期不一致，等待共同结算")
-    days = dates[0][-WINDOW:]
+    days = dates[0][-window:]
     prior = previous_session(date.fromisoformat(days[0]))
     if not prior or not all(
         consecutive_observed_sessions(a, b) for a, b in pairwise([prior, *map(date.fromisoformat, days)])
@@ -208,12 +208,12 @@ def settled_window(db, store, job, study, cutoff):
     for version, (started, closes) in zip(pair, accounts, strict=True):
         if not all(valid_close(p) for p in closes):
             raise ValueError("收盘估值、持仓市值或权益尚未核平")
-        before = closes[0] if len(closes) > WINDOW else None
+        before = closes[0] if len(closes) > window else None
         if before and before["at"][:10] != str(prior):
             raise ValueError("缺少区间前一交易日收盘")
         if not before and not str(prior) <= started[:10] <= days[0]:
             raise ValueError("开户后缺少首个收盘日")
-        legs.append(closes[-WINDOW:])
+        legs.append(closes[-window:])
         opening.append(before["equity"] if before else version["capital"])
         events.append(
             executions(

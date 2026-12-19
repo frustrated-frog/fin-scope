@@ -29,9 +29,9 @@ def history(execution, phase, capital):
     ):
         counts = [sample.get(side, {}).get(key) for side in SIDES]
         if all(type(v) is int and v >= 0 for v in counts) and any(counts):
-            raise ValueError(f"{issue}，主策略 / 对照累计 {counts[0]} / {counts[1]} 次，暂停该段环境归因")
+            raise ValueError(f"{issue}，主策略 / 对照累计 {counts[0]} / {counts[1]} 次，暂停该段归因")
     if not complete(sample) or sample.get("capital") != capital or not finite(capital) or capital <= 0:
-        raise ValueError("该段成交、估值或权益资料不完整，无法按环境核算")
+        raise ValueError("该段成交、估值或权益资料不完整，无法核算")
     if any(sample["start"] <= d <= sample["end"] for d in execution.get("unavailableDates", {})):
         raise ValueError("该段有开盘行情缺口")
     curve = sample.get("curve") or []

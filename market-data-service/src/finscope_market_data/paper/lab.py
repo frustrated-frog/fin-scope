@@ -1014,6 +1014,9 @@ class PaperLab:
                 if query.mode == "alphaRegimes":
                     from .cross_regime_report import report
                     return report(self, query.researchJob, query.researchFamily, query.trialPhase, query.trialSource)
+                if query.mode == "alphaMix":
+                    from .cross_mix_report import report
+                    return report(self, query)
                 if query.mode == "alphaSelection":
                     from .cross_job import selection_day
                     return selection_day(self.jobs, query.researchJob, query.researchFamily, query.date)

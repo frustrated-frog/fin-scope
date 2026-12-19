@@ -36,7 +36,8 @@ class PersonalCommand(BaseModel):
 class StudyQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     mode: Literal["capacity", "execution", "master", "market", "allocation", "style", "portfolio", "capitalPreview",
-                  "personalResearch", "personalTrial", "alphaResearch", "alphaTrial", "alphaRegimes", "alphaSelection", "alphaRegistry", "alphaPair", "opportunityDesk",
+                  "personalResearch", "personalTrial", "alphaResearch", "alphaTrial", "alphaRegimes", "alphaMix",
+                  "alphaSelection", "alphaRegistry", "alphaPair", "opportunityDesk",
                   "eventPopulation", "accountRanking", "accountControl", "accountMonitor"]
     accountIds: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=200)
     personal: PersonalCommand | None = None
@@ -44,6 +45,7 @@ class StudyQuery(BaseModel):
     trialPhase: Literal["development", "holdout"] = "holdout"
     trialSource: Literal["minute", "daily", "forward"] = "minute"
     researchFamily: str | None = Field(default=None, min_length=1, max_length=80)
+    partnerFamily: str | None = Field(default=None, min_length=1, max_length=80)
     page: int = Field(default=1,ge=1,le=100000)
     economic: bool = False
     eventKind: str | None = Field(default=None,max_length=32)
