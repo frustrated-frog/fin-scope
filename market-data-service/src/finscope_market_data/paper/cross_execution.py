@@ -38,6 +38,16 @@ class ArchivedTape:
     def read(path):
         return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15))
 
+    def accepts_verification(self, symbol, received, record):
+        return record.get("status") == "COVERED"
+
+    def snapshot_actions(self, code, scope, entry):
+        bounds = scope.split("|")
+        if (len(bounds) == 2 and entry.get("quality_status") in ("FRESH_PRIMARY", "FRESH_FALLBACK")
+                and entry.get("data")):
+            return (*bounds, entry["data"]["items"], set())
+        return None
+
     def load(self, code, *, include_prices=True):
         prices, rights, distributions = {}, [], []
         symbol = code + (".SH" if code.startswith("6") else ".SZ")
@@ -54,10 +64,10 @@ class ArchivedTape:
                         elif stamp[11:16] == "09:35" and valid_open(price):
                             day.setdefault("first", price)
                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='overnight_action_verification'").fetchone():
-                    for payload, in db.execute("""SELECT payload FROM overnight_action_verification
+                    for received, payload in db.execute("""SELECT received_at,payload FROM overnight_action_verification
                             WHERE code=? ORDER BY received_at DESC""", (symbol,)):
                         row = json.loads(payload)
-                        if row.get("status") == "COVERED":
+                        if self.accepts_verification(symbol, received, row):
                             rights.append((row["fromDate"], row["throughDate"], None, set(row["exDates"])))
                             for item in row.get("dividends", []):
                                 ex = item["ex_date"]
@@ -67,11 +77,9 @@ class ArchivedTape:
             with self.read(self.snapshots) as db:
                 for scope, payload in db.execute("""SELECT request_scope,payload_json FROM market_data_scoped_snapshot
                     WHERE capability='CORPORATE_ACTIONS' AND symbol_key=? ORDER BY updated_at DESC""", (stock_key(code),)):
-                    bounds = scope.split("|")
-                    entry = json.loads(payload)
-                    if len(bounds) == 2 and entry.get("quality_status") in ("FRESH_PRIMARY", "FRESH_FALLBACK") and entry.get("data"):
-                        items = entry["data"]["items"]
-                        rights.append((*bounds, items, set()))
+                    window = self.snapshot_actions(code, scope, json.loads(payload))
+                    if window is not None:
+                        rights.append(window)
         windows = self.raw.directory.glob(code + "-????-??-??-????-??-??.json") if include_prices else ()
         for path in sorted(windows):
             if path.name[7:17] > self.last or path.name[18:28] < self.first:

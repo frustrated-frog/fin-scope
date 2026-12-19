@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -122,3 +123,73 @@ def test_daily_closes_are_local_and_reloaded_on_file_replacement(tmp_path, monke
     other.replace(path)
     assert prices.get(EX, {}) == {STOCK.code: 18.77}
     assert reads == [b"18.76", b"18.77"]
+
+
+@pytest.mark.parametrize(
+    "scope,changes",
+    [
+        (SCOPE[0] + "|None", {}),
+        ("None|None", {}),
+        ("|", {}),
+        (EX + "|" + EX, {"source_code": "UNVERIFIED"}),
+        (EX + "|" + EX, {"retrieved_at": CHECK + timedelta(seconds=1)}),
+        (EX + "|" + EX, {"symbol": StockSymbol(code="600000", market="SH")}),
+        (EX + "|" + EX, {"quality_status": "STALE_FALLBACK"}),
+        (EX + "|" + EX, {"retrieved_at": CHECK.replace(hour=14, minute=59)}),
+    ],
+)
+def test_scoped_history_cannot_use_open_bounds_future_data_or_a_different_stock(tmp_path, scope, changes):
+    tape = review(tmp_path, None)
+    assert tape.snapshot_actions(STOCK.code, scope, history(**changes).model_dump(mode="json")) is None
+
+
+def test_morning_snapshot_keeps_prior_days_but_not_a_negative_for_today(tmp_path):
+    tape = review(tmp_path, None)
+    series = history(retrieved_at=CHECK.replace(hour=14, minute=59))
+    scope = SCOPE[0] + "|" + EX
+    previous = tape.snapshot_actions(STOCK.code, scope, series.model_dump(mode="json"))
+    assert previous == (SCOPE[0], SCOPE[0], [], set())
+    tape.rights[STOCK.code] = [previous]
+    assert tape.actions(STOCK.code, SCOPE[0]) == []
+    with pytest.raises(ValueError, match="有效的权益记录"):
+        tape.actions(STOCK.code, EX)
+    # An explicit ex-date is still a contradiction if another source reports an empty day.
+    series = history(retrieved_at=CHECK.replace(hour=12), data={"symbol": STOCK, "items": [CASH]})
+    tape.snapshot_actions(STOCK.code, scope, series.model_dump(mode="json"))
+    tape.rights[STOCK.code].append((*SCOPE, [], set()))
+    with pytest.raises(ValueError, match="存在除权记录"):
+        tape.actions(STOCK.code, EX)
+
+
+def test_overnight_coverage_checks_source_symbol_and_local_reception_before_using_it(tmp_path):
+    stamp = "2026-11-03T16:00:00"
+    record = {
+        "source": BaostockActionProvider.source,
+        "receivedAt": stamp,
+        "instrumentCode": "300735.SZ",
+        "fromDate": SCOPE[0],
+        "throughDate": SCOPE[0],
+        "status": "COVERED",
+        "exDates": [],
+    }
+
+    def archived(details):
+        with sqlite3.connect(tmp_path / "overnight-research.db") as db:
+            db.execute("CREATE TABLE IF NOT EXISTS overnight_action_verification(code,received_at,payload)")
+            db.execute("DELETE FROM overnight_action_verification")
+            db.execute(
+                "INSERT INTO overnight_action_verification VALUES(?,?,?)",
+                ("300735.SZ", details["receivedAt"], json.dumps(details)),
+            )
+        return review(tmp_path, None)
+
+    assert archived(record).actions(STOCK.code, SCOPE[0]) == []
+    for changes in (
+        {"source": "UNKNOWN"},
+        {"instrumentCode": "300736.SZ"},
+        {"throughDate": EX},
+        {"receivedAt": "2026-11-03T18:00:01"},
+        {"receivedAt": "2026-11-02T12:00:00"},
+    ):
+        with pytest.raises(ValueError, match="有效的权益记录"):
+            archived(record | changes).actions(STOCK.code, SCOPE[0])

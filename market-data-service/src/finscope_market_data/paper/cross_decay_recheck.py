@@ -3,11 +3,14 @@
 No network calls, reruns of a decision, updates to a paper book, or changes to the original admission record.
 """
 
-from datetime import date
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from threading import Lock
 
-from ..models import DataCapability, StockSymbol
+from pydantic import ValidationError
+
+from ..models import CorporateActionsData, DataCapability, DataEnvelope, StockSymbol
+from ..providers.baostock_actions import BaostockActionProvider
 from ..providers.base import ProviderError
 from ..providers.tdx_package import TdxDailyPackageService
 from . import action_history
@@ -15,6 +18,7 @@ from . import cross_position_rebuild as positions
 from . import cross_regime_report as regimes
 from .cross_execution import ArchivedTape, complete_cash_date
 from .cross_trial_tape import verified_action_windows
+from .engine import SHANGHAI
 
 # Bounded reuse across neighbouring studies. Keep prices only, never a decision or an eligibility result.
 PRICE_LOCK = Lock()
@@ -48,8 +52,60 @@ class ReviewTape(ArchivedTape):
         self.store = store
         self.cutoff = cutoff
         self.histories = {}
+        self.announced = set()
         self.checked_days = set()
         self.full_days = set()
+
+    def accepts_verification(self, symbol, received, record):
+        if (
+            not super().accepts_verification(symbol, received, record)
+            or record.get("instrumentCode") != symbol
+            or record.get("source") != BaostockActionProvider.source
+            or record.get("receivedAt") != received
+        ):
+            return False
+        # The overnight service writes its Shanghai clock without an offset.
+        stamp = datetime.fromisoformat(received)
+        stamp = stamp.astimezone(SHANGHAI) if stamp.tzinfo else stamp.replace(tzinfo=SHANGHAI)
+        first, last = record["fromDate"], record["throughDate"]
+        return (
+            stamp <= self.cutoff
+            and date.fromisoformat(first) <= date.fromisoformat(last) < stamp.date()
+            and isinstance(record["exDates"], list)
+            and all(first <= d <= last for d in record["exDates"])
+            and all(item["ex_date"] in record["exDates"] for item in record.get("dividends", []))
+        )
+
+    def verified(self, item, symbol):
+        if not item or item.capability != DataCapability.CORPORATE_ACTIONS:
+            return None
+        history = action_history.verified_history(item, symbol)
+        return history if history and history.received <= self.cutoff else None
+
+    def snapshot_actions(self, code, scope, entry):
+        # An intraday capture cannot attest that the closing date has no distribution.
+        start, _, end = scope.partition("|")
+        try:
+            first, last = date.fromisoformat(start), date.fromisoformat(end)
+        except ValueError:
+            return None
+        if start != str(first) or end != str(last) or end < self.first or start > self.last:
+            return None
+        symbol = StockSymbol(code=code, market="SH" if code.startswith("6") else "SZ")
+        try:
+            history = self.verified(DataEnvelope[CorporateActionsData].model_validate(entry), symbol)
+        except ValidationError as error:
+            raise ValueError(f"{code} 权益快照格式无效") from error
+        if not history:
+            return None
+        self.announced.update((day, code) for day in history.events if start <= day <= end)
+        closed = history.received.date()
+        if history.received.hour < 15:
+            closed -= timedelta(days=1)
+        through = min(last, closed)
+        if through < first:
+            return None
+        return start, str(through), history.select(start, str(through)), set()
 
     def load(self, code, *, include_prices=False):
         # A dated trial that overlaps the research window may also contradict an apparent zero.
@@ -69,11 +125,11 @@ class ReviewTape(ArchivedTape):
         if code not in self.histories:
             symbol = StockSymbol(code=code, market="SH" if code.startswith("6") else "SZ")
             capability = DataCapability.CORPORATE_ACTIONS
-            item = self.store.load_scoped(capability, symbol, "None|None")
-            history = (
-                action_history.verified_history(item, symbol) if item and item.capability == capability else None
-            )
-            self.histories[code] = history if history and history.received <= self.cutoff else None
+            try:
+                item = self.store.load_scoped(capability, symbol, "None|None")
+                self.histories[code] = self.verified(item, symbol)
+            except ValidationError as error:
+                raise ValueError(f"{code} 权益历史格式无效") from error
         return self.histories[code]
 
     def actions(self, code, day):
@@ -85,7 +141,7 @@ class ReviewTape(ArchivedTape):
             self.verify_terms(code, day, history)
             return events
         reported = any(start <= day <= end and day in dates for start, end, _, dates in self.rights.get(code, ()))
-        if reported or (history and day in history.events):
+        if reported or key in self.announced or (history and day in history.events):
             raise ValueError(f"{day} {code} 存在除权记录，缺少一致的权益条款")
         if events is None:
             if not history or not history.evidence(day, day):
