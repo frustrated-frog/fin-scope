@@ -97,7 +97,8 @@ def summarize_forward(store, now, meta=None):
             joint = forecast.get('joint') or {}
             incumbent = joint.get('incumbentProbability')
             actual = actuals.get(target)
-            if joint.get('status') != 'AVAILABLE' or incumbent is None or actual is None:
+            if ('contextSnapshot' in research or joint.get('status') != 'AVAILABLE'
+                    or incumbent is None or actual is None):
                 pending_dates[key].add(report['signalDate'])
                 continue
             groups[key].append({**joint, 'actualNetReturn': actual, 'signalDate': report['signalDate'],

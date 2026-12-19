@@ -174,7 +174,7 @@ def create_app(
     automation = OvernightAutomation(overnight, OvernightCandidateScanner(fallback=tencent_market,
         factor_directory=config.data_dir / 'discovery-research', package_directories=overnight.daily_inputs.directories),
                                      config.data_dir / 'discovery-research')
-    overnight.joint = OvernightJointResearch(overnight.store, automation.store)
+    overnight.joint = OvernightJointResearch(overnight.store, automation.store, overnight.daily_inputs.directories)
     joint_worker = OvernightJointWorker(automation, overnight.joint)
     history_backfill = OvernightHistoryBackfill(automation, BaostockMinuteHistoryProvider(),
         daily_store)

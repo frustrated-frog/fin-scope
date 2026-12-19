@@ -2,6 +2,8 @@
 from datetime import datetime
 import logging
 
+from finscope_market_data.forecast.trading_calendar import previous_session
+from finscope_market_data.overnight import previous_pool
 from finscope_market_data.overnight.engine import group_bars
 from finscope_market_data.overnight.direction_dataset import PROTOCOL as DIRECTION_PROTOCOL, TARGET as DIRECTION_TARGET, direction_features
 from finscope_market_data.overnight.direction_learning import direction_prediction
@@ -24,7 +26,8 @@ logger = logging.getLogger(__name__)
 
 
 class OvernightJointResearch:
-    def __init__(self, store, meta):
+    def __init__(self, store, meta, package_directories=()):
+        self.package_directories = package_directories
         self.models = OvernightJointStore(store)
         self.meta = meta
         self.contexts = OvernightContextStore(store)
@@ -62,26 +65,39 @@ class OvernightJointResearch:
             report['closeDirection']['tailRanking'] = {'status': 'UNAVAILABLE', 'validated': False,
                 'reason': '独立排序暂不可用，主预测保留'}
         activate_direction(report, self.meta.get(PRODUCTION_KEY) or {})
-        x = current_features(grouped, request.signal_date, request.cutoff, request.instrument_code, artifact['context'])
-        if x is None or not report['targets']:
+        if not report['targets']:
+            return
+        previous = str(previous_session(request.signal_date))
+        pool = artifact['context']
+        if previous not in pool:
+            supplement = previous_pool.fallback(self.meta, self.package_directories, cutoff, artifact.get('universeFingerprint'))
+            if not supplement:
+                return
+            pool = {previous: supplement}
+            research['contextSnapshot'] = supplement
+        x = current_features(grouped, request.signal_date, request.cutoff, request.instrument_code, pool)
+        if x is None:
             return
         monitor = self.meta.get('jointForward') or {}
         # A stored monitoring decision cannot travel backwards into historical replay.
         gates = {row['key']: row for row in monitor.get('groups', [])} if monitor.get('computedAt', '9999') < report['dataThrough'] else {}
         research.update({'status': 'SHADOW', 'reason': '联合模型与现有判断并行留档，等待真实前瞻验证',
-                         'contextDate': str(max(day for day in artifact['context'] if day < str(request.signal_date)))})
+                         'contextDate': previous})
         for target in report['targets']:
             fitted = artifact['targets'].get(target['target'])
             if not fitted:
                 continue
             forecast = prediction(fitted['model'], x)
             gate = gates.get(f"{profile.key}|{target['target']}", {})
-            adopted = bool(cohort == 'AUTOMATIC' and gate.get('eligible') and target['status'] == 'WATCH'
+            adopted = bool(cohort == 'AUTOMATIC' and 'contextSnapshot' not in research
+                           and gate.get('eligible') and target['status'] == 'WATCH'
                            and forecast['calibrationStatus'] == 'FITTED')
             target['joint'] = {**forecast, 'status': 'AVAILABLE', 'adopted': adopted,
                 'artifactId': artifact['id'], 'protocol': PROTOCOL, 'forwardStatus': gate.get('status', 'ACCUMULATING'),
                 'forwardDays': gate.get('dayCount', 0), 'incumbentProbability': target.get('upProbability'),
                 'incumbentExpectedNetReturn': target.get('expectedNetReturn')}
+            if 'contextSnapshot' in research:
+                target['joint'].update(contextSource=previous_pool.SOURCE, forwardStatus='SUPPLEMENTAL_CONTEXT')
             if adopted:
                 target.update({key: forecast[key] for key in ('upProbability', 'expectedNetReturn', 'lowerNetReturn', 'upperNetReturn')})
                 target['probabilitySource'] = 'JOINT_MODEL'

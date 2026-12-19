@@ -67,7 +67,8 @@ def main():
         universe_loader=packages.active_symbols)
     service = OvernightService(OvernightStore(config.data_dir / 'overnight-research.db'), OvernightMinuteProvider())
     automation = OvernightAutomation(service, OvernightCandidateScanner(fallback=fallback))
-    service.joint = OvernightJointResearch(service.store, automation.store)
+    service.joint = OvernightJointResearch(service.store, automation.store,
+        [config.data_dir / 'tdx-daily-packages', config.data_dir / 'paper-cross-daily-packages'])
     job = recover_today(automation, args.cutoff)
     print(json.dumps({key: job.get(key) for key in ('key', 'status', 'reason', 'results')}, ensure_ascii=False))
 

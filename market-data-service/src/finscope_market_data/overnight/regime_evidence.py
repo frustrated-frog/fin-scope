@@ -2,7 +2,7 @@
 import json
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import regime_model as model
+from finscope_market_data.overnight import previous_pool, regime_model as model
 from finscope_market_data.overnight.return_distribution import digest
 
 
@@ -12,19 +12,27 @@ def context(db, decision, report_id, profile, universe):
         return None
     row = db.execute("""SELECT a.id, json_extract(p.payload,'$.jointResearch.contextDate'),
             a.profile_key, a.created_at, a.labels_through, json_extract(a.payload,'$.universeFingerprint'),
-            json_extract(a.payload,?)
+            json_extract(a.payload,?), json_extract(p.payload,'$.jointResearch.contextSnapshot')
         FROM overnight_prediction p JOIN overnight_joint_artifact a
             ON a.id=json_extract(p.payload,'$.jointResearch.artifactId') WHERE p.id=?""",
         (f'$.context."{previous}"', report_id)).fetchone()
     if not row:
         return None
-    identifier, day, key, created, through, pool, raw = row
-    if (day != str(previous) or key != profile or pool != universe or not raw
+    identifier, day, key, created, through, pool, raw, supplement = row
+    if (day != str(previous) or key != profile or pool != universe
             or not through or not created or not through < created < decision.isoformat()):
         return None
-    market = model.market(str(decision.date()), {day: json.loads(raw)})
+    if not raw and not supplement:
+        return None
+    value = json.loads(raw or supplement)
+    source = {}
+    if supplement:
+        if raw or not previous_pool.valid(value, decision, universe):
+            return None
+        source = {k: value[k] for k in ('source', 'packageDigest', 'availableAt')}
+    market = model.market(str(decision.date()), {day: value})
     if market:
-        return {**market, 'artifactId': identifier, 'createdAt': created}
+        return {**market, **source, 'artifactId': identifier, 'createdAt': created}
     return None
 
 
@@ -64,6 +72,10 @@ def valid(value, key):
         expected = model.market(key[0], {market['date']: {'count': market['count'], 'upShare': market['breadth']}})
         if (not expected or market['regime'] != expected['regime'] or not market['artifactId']
                 or market['createdAt'] >= value['asOf']):
+            return False
+        if 'source' in market and (market['source'] != previous_pool.SOURCE
+                                   or not market['date'] + 'T15:00:00' <= market['availableAt'] < value['asOf']
+                                   or len(market['packageDigest']) != 64):
             return False
     for row in value['rows']:
         if row.get('missing'):
