@@ -4,6 +4,7 @@ import json
 from datetime import datetime
 from inspect import getsource
 
+from ..risk_factors import BENCHMARK
 from . import (
     cross_candidates,
     cross_decay_feedback,
@@ -13,6 +14,8 @@ from . import (
     engine,
 )
 from . import cross_experiment_archive as archive
+from . import cross_position_ledger as ledger
+from .alpha_daily import get
 from .cross_daily_execution import PARTICIPATION
 from .cross_protocol import DynamicProgram
 
@@ -147,7 +150,38 @@ def parent(db, job):
     return identity, request, study
 
 
-def proposal(store, prior, cutoff):
+class DevelopmentInputs:
+    """A local copy of the two inputs not covered by the parent job digest."""
+
+    def __init__(self, lab, prior, cutoff, saved):
+        identity, _, study = prior
+        daily = identity["source"] == "daily"
+        sample = study["dailyExecution" if daily else "execution"]["development"]
+        self.path = lab.path
+        self.interval = (sample["start"], sample["end"], cutoff)
+        if saved:
+            self.values = saved["result"]
+            return
+        marks = sample.get("positionLedger")
+        if marks is None:
+            path = ledger.archive_path(
+                lab.path.parent, identity["parent"], identity["family"], "development", sample
+            )
+            if not path.is_file() or path.stat().st_mtime > cutoff.timestamp():
+                raise ValueError("冻结前缺少可核验的开发段持仓账本")
+            marks = get(path)
+        if not marks or not lab.index_store:
+            raise ValueError("缺少开发段持仓或指数资料")
+        prices = lab.index_store.research_prices({BENCHMARK}, sample["start"], sample["end"], as_of=cutoff)
+        self.values = {"positions": marks, "benchmark": prices.get(BENCHMARK, {})}
+
+    def research_prices(self, symbols, first, last, *, as_of):
+        if symbols != {BENCHMARK} or (first, last, as_of) != self.interval:
+            raise ValueError("冻结资料只允许复核同一开发段的沪深 300")
+        return {BENCHMARK: self.values["benchmark"]}
+
+
+def proposal(lab, prior, cutoff, evidence):
     identity, request, study = prior
     is_daily = identity["source"] == "daily"
     execution = study["dailyExecution" if is_daily else "execution"]
@@ -157,11 +191,12 @@ def proposal(store, prior, cutoff):
         or request["researchDate"] >= cutoff.astimezone(engine.SHANGHAI).date().isoformat()
     ):
         raise ValueError("原研究尚未在冻结时点之前完成")
+    inputs = DevelopmentInputs(lab, prior, cutoff, evidence)
     observations = cross_decay_feedback.development(
-        store,
+        inputs,
         identity["parent"],
         identity["family"],
-        execution["development"],
+        {**execution["development"], "positionLedger": inputs.values["positions"]},
         request["capital"],
         cutoff,
         execution.get("unavailableDates", {}),
@@ -191,7 +226,7 @@ def proposal(store, prior, cutoff):
         "through": request["researchDate"],
         "window": WINDOW,
         "criterion": "首次共同收盘为起点，连续20个后续交易日，两组有成交、规则触发且实际成交不同，比较扣费净额。",
-    }
+    }, inputs.values
 
 
 def folder(root, job):
@@ -202,10 +237,17 @@ def seal(lab, prior, cutoff):
     identity = prior[0]
     path = folder(lab.path.parent, identity["parent"]) / "plan.json"
     saved = archive.read(path, identity)
+    when = datetime.fromisoformat(saved["createdAt"]) if saved else cutoff
+    if cutoff.tzinfo is None or when.tzinfo is None or when > cutoff:
+        raise ValueError("冻结时点变化，拒绝重选假设")
+    inputs_path = path.with_name("development.json")
+    inputs = archive.read(inputs_path, {"plan": saved["digest"]}) if saved else None
+    proposed, values = proposal(lab, prior, when, inputs)
     if not saved:
-        proposed = proposal(lab.index_store, prior, cutoff)
         saved = archive.publish(path, identity, cutoff, proposed)
-    when = datetime.fromisoformat(saved["createdAt"])
-    if when > cutoff or saved["result"] != proposal(lab.index_store, prior, when):
+    if saved["result"] != proposed:
         raise ValueError("冻结时点、时点证据或执行条款已变化，拒绝重选假设")
+    # Earlier plans keep their original digest. A later archive must reproduce the exact frozen proposal.
+    if not inputs:
+        archive.publish(inputs_path, {"plan": saved["digest"]}, cutoff, values)
     return saved
