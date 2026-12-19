@@ -12,6 +12,28 @@ from .cross_daily_execution import DailyTape
 from .cross_execution import ArchivedTape, complete_cash_date, valid_open
 
 
+def verified_action_windows(root, scope, code, *, include_exact=False):
+    """Only fully identified local windows can prove an empty ex-date."""
+    folder = root / "strategy-trials" / "actions"
+    symbol = code + (".SH" if code.startswith("6") else ".SZ")
+    if not include_exact and (folder / f"{code}-{scope[0]}-{scope[1]}.json").exists():
+        return
+    for path in sorted(folder.glob(f"{code}-????-??-??-????-??-??.json")):
+        start, end = path.name[7:17], path.name[18:28]
+        if (not include_exact and (start, end) == scope) or end < scope[0] or start > scope[1]:
+            continue
+        row = get(path)
+        if (not isinstance(row, dict) or row.get("source") != BaostockActionProvider.source
+                or row.get("instrumentCode") != symbol or row.get("status") != "COVERED"
+                or row.get("fromDate") != start or row.get("throughDate") != end
+                or not isinstance(row.get("exDates"), list)):
+            continue
+        if (date.fromisoformat(start).isoformat() == start and date.fromisoformat(end).isoformat() == end
+                and all(start <= date.fromisoformat(d).isoformat() <= end for d in row["exDates"])
+                and all(item["ex_date"] in row["exDates"] for item in row.get("dividends", []))):
+            yield row
+
+
 class TrialDailyTape(DailyTape):
     """Resolve only holding dates needed by a trial. Keep research supplements separate from live inputs."""
 
@@ -42,24 +64,7 @@ class TrialDailyTape(DailyTape):
         return True
 
     def verified_windows(self, code):
-        folder = self.root / "strategy-trials" / "actions"
-        symbol = code + (".SH" if code.startswith("6") else ".SZ")
-        if (folder / f"{code}-{self.scope[0]}-{self.scope[1]}.json").exists():
-            return
-        for path in sorted(folder.glob(f"{code}-????-??-??-????-??-??.json")):
-            start, end = path.name[7:17], path.name[18:28]
-            if (start, end) == self.scope or end < self.scope[0] or start > self.scope[1]:
-                continue
-            row = get(path)
-            if (not isinstance(row, dict) or row.get("source") != BaostockActionProvider.source
-                    or row.get("instrumentCode") != symbol or row.get("status") != "COVERED"
-                    or row.get("fromDate") != start or row.get("throughDate") != end
-                    or not isinstance(row.get("exDates"), list)):
-                continue
-            if (date.fromisoformat(start).isoformat() == start and date.fromisoformat(end).isoformat() == end
-                    and all(start <= date.fromisoformat(d).isoformat() <= end for d in row["exDates"])
-                    and all(item["ex_date"] in row["exDates"] for item in row.get("dividends", []))):
-                yield row
+        return verified_action_windows(self.root, self.scope, code)
 
     def actions(self, code, day):
         current = super().actions(code, day)

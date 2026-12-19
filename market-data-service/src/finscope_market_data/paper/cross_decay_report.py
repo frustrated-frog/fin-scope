@@ -5,6 +5,7 @@ from datetime import datetime
 from ..research_panel import stock_key
 from . import cross_decay as decay
 from . import cross_decay_evidence as evidence
+from . import cross_decay_recheck as recheck
 from . import cross_environment as env
 from . import cross_regime_report as regimes
 from .cross_execution import ArchivedTape
@@ -24,10 +25,21 @@ def entry_study(store, rows, cutoff):
     return evidence.entries(rows, quotes)
 
 
-def historical(lab, info, study, phase, cutoff):
+def historical(lab, info, study, phase, cutoff, scope):
     execution = study["dailyExecution" if info["source"] == "daily" else "execution"]
     sample = execution[phase]
     root = lab.path.parent
+    supplemental = None
+    if recheck.pending(sample):
+        try:
+            sample, supplemental = recheck.reconcile(
+                lab, info, sample, phase, scope, execution.get("unavailableDates", {}), cutoff
+            )
+        except decay.DATA_ERRORS:
+            return {"reason": "公司权益待核，缺少配对持仓或本地权益档案"}
+        except ValueError as error:
+            counts = [sample[side]["unresolvedActionDays"] for side in regimes.SIDES]
+            return {"reason": f"公司权益待核，原主策略 / 对照 {counts[0]} / {counts[1]} 次。{error}"}
     rows, index, rebuilt = decay.verified(
         root,
         lab.index_store,
@@ -46,7 +58,8 @@ def historical(lab, info, study, phase, cutoff):
         "excess": result["net"] - sample["benchmark"],
         "gap": result["net"] - sample["control"]["net"],
         "rows": rows,
-        "rebuilt": rebuilt,
+        "rebuilt": rebuilt or supplemental is not None,
+        "recheck": supplemental,
         "reconstructed": evidence.environments(root, rows, index, cutoff),
         "entries": entry_study(lab.index_store, rows, cutoff),
         "details": evidence.stage_details(rows),
@@ -88,6 +101,10 @@ def report(lab, query):
             ),
             None,
         )
+        scope = db.execute(
+            "SELECT request->>'$.researchStart', request->>'$.researchDate' FROM paper_job WHERE id=?",
+            (job,),
+        ).fetchone()
     if not anchor:
         raise ValueError("请选择已完成的全市场日频持仓研究及其原撮合方式")
     result = {
@@ -102,7 +119,7 @@ def report(lab, query):
     }
     for phase in PHASES:
         try:
-            result[phase] = historical(lab, *anchor, phase, cutoff)
+            result[phase] = historical(lab, *anchor, phase, cutoff, scope)
         except decay.DATA_ERRORS:
             result[phase] = {"reason": "缺少完整的整手账本、成交或沪深 300 开收盘资料"}
         except ValueError as error:

@@ -6,8 +6,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from finscope_market_data.models import DataCapability, DataEnvelope
+from finscope_market_data.paper import action_history, cross_decay_recheck, cross_job
 from finscope_market_data.paper import cross_decay_report as report
-from finscope_market_data.paper import cross_job
 from finscope_market_data.paper.lab import PaperLab
 from finscope_market_data.risk_factors import BENCHMARK
 
@@ -91,9 +92,11 @@ def desk(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(lab.routes())
 
-    def save(*, source="daily", private=False, pending=False, modify=None):
+    def save(*, source="daily", private=False, pending=False, modify=None, scope=False):
         key = lab.jobs.submit({"crossSection": True, "researchDate": LAST[-1]}, "decay-fixture")["jobId"]
         request = {"portfolioAware": True, "direction": {"pool": "MARKET_DAILY"}, "capital": 10000}
+        if scope:
+            request.update(researchStart=FIRST[0], researchDate=LAST[-1])
         if private:
             request["personalStudy"] = True
         execution = {"development": sample(FIRST), "holdout": sample(LAST)}
@@ -155,6 +158,7 @@ def test_explicit_study_only_returns_selected_full_market_result(desk, source):
     assert data["comparison"]["regimes"]["trend"]["frequency"] is None
     for phase, days in zip(report.PHASES, (FIRST, LAST), strict=True):
         result = data[phase]
+        assert result["recheck"] is None
         assert (result["days"], result["active"], result["fills"], result["fees"]) == (2, 2, 1, 5)
         assert result["excess"] == pytest.approx(-0.0005) and result["gap"] == pytest.approx(0.0195)
         assert result["entries"]["paired"] == 1 and not result["rebuilt"]
@@ -221,3 +225,92 @@ def test_overlapping_dates_block_cross_phase_inference(desk):
     client, save, _, _ = desk
     result = client.post(URL, json=save(modify=overlap)).json()
     assert "重叠" in result["comparison"]["reason"] and "delta" not in result["comparison"]
+
+
+@pytest.mark.parametrize(
+    "issue,blocked",
+    [
+        ("", ""),
+        ("control", "对照 2026-11-06 复核权益较原账 +0.01 元"),
+        ("both", "主策略 2026-11-06 复核权益较原账 -0.01 元。对照 2026-11-06 复核权益较原账 +0.01 元"),
+        ("ex", "2026-11-09 600001 存在除权"),
+        ("counts", "超过前收实际持仓"),
+        ("ledger", "归档的主策略持仓不一致"),
+        ("stale", "持仓估值陈旧"),
+        ("none", "缺少该日有效的权益"),
+        ("raw", "未复权收盘价"),
+    ],
+)
+def test_post_hoc_recheck_must_reproduce_both_legs_and_keep_the_archive(desk, monkeypatch, issue, blocked):
+    client, save, quotes, lab = desk
+    reads = []
+
+    def history(capability, symbol, scope):
+        assert (capability, symbol.cache_key, scope) == (
+            DataCapability.CORPORATE_ACTIONS,
+            "SH:600001",
+            "None|None",
+        )
+        reads.append(symbol.code)
+        if issue == "none":
+            return None
+        return DataEnvelope(
+            symbol=symbol,
+            source_code=action_history.SOURCE,
+            capability=capability,
+            quality_status="FRESH_PRIMARY",
+            retrieved_at=AS_OF,
+            data={
+                "symbol": symbol,
+                "items": [{"ex_date": LAST[-1] if issue == "ex" else FIRST[0], "dividend_per_share": 0.05}],
+            },
+        )
+
+    def prices(self, day, default):
+        if day == LAST[-1] and issue == "raw":
+            return default
+        return {"600001": 12 if day == LAST[-1] else 11}
+
+    def pending(study, execution):
+        segment = execution["holdout"]
+        segment["strategy"]["unresolvedActionDays"] = 1
+        segment["control"] = deepcopy(segment["strategy"])
+        segment["controlOrders"] = deepcopy(segment["orders"])
+        for point in segment["curve"]:
+            point[2] = point[1]
+        if issue == "ledger":
+            segment["positionLedger"][LAST[1]]["cash"] += 0.01
+        else:
+            segment.pop("positionLedger")
+        if issue in ("both", "control"):
+            segment["curve"][1][2] -= 0.01 / segment["capital"]
+        if issue == "both":
+            segment["curve"][1][1] += 0.01 / segment["capital"]
+        if issue == "counts":
+            segment["control"]["unresolvedActionDays"] = 2
+        if issue == "stale":
+            segment["control"]["staleMarks"] = 1
+
+    monkeypatch.setattr(cross_decay_recheck.DailyPrices, "get", prices)
+    monkeypatch.setattr(quotes, "load_scoped", history, raising=False)
+    payload = save(modify=pending, scope=True)
+
+    def archive():
+        with lab.db() as db:
+            return db.execute(
+                "SELECT result FROM paper_walk_result WHERE job=?", (payload["researchJob"],)
+            ).fetchone()[0]
+
+    original = archive()
+    data = client.post(URL, json=payload).json()
+    assert original == archive()
+    assert not (lab.path.parent / "cross-positions-v1").exists()
+    assert data["development"]["recheck"] is None
+    result = data["holdout"]
+    if blocked:
+        assert blocked in result["reason"] and "rows" not in result and "delta" not in data["comparison"]
+        return
+    assert reads == ["600001"]
+    assert result["rebuilt"] and (result["net"], result["control"]) == pytest.approx((0.0195, 0.0195))
+    assert result["recheck"] == {"original": [1, 1], "historyDays": 1, "asOf": AS_OF.isoformat()}
+    assert data["comparison"]["delta"]["excess"] == 0

@@ -39,11 +39,11 @@ def distributions(tape, book, holdings, day):
     return income
 
 
-def rebuild(sample, events, tape, prices):
+def rebuild(sample, events, tape, prices, *, exact_equity=False):
     book = new_book(sample["capital"])
     book["entitlements"] = {}
     marks, holdings = {}, {}
-    for (day, _, _), orders in zip(sample["curve"], [[], *events], strict=True):
+    for (day, level, _), orders in zip(sample["curve"], [[], *events], strict=True):
         income = distributions(tape, book, holdings, day)
         holdings, flow = ledger.roll(holdings, orders)
         book["cash"] = money(book["cash"] + flow)
@@ -62,6 +62,13 @@ def rebuild(sample, events, tape, prices):
             "receivable": book.get("dividendReceivable", 0.0),
             "earnedCash": income,
         }
+        if exact_equity:
+            equity = money(book["cash"] + marks[day]["receivable"] + sum(values.values()))
+            delta = money(equity - money(level * sample["capital"]))
+            if delta:
+                receipts = "、".join(f"{code} {value:.2f} 元" for code, value in sorted(income.items()))
+                note = f"（当日分红 {receipts}）" if receipts else ""
+                raise ValueError(f"{day} 复核权益较原账 {delta:+.2f} 元{note}")
     ledger.verify(sample, events, marks)
     return marks
 
