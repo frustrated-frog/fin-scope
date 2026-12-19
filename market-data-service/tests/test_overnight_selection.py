@@ -232,3 +232,18 @@ def test_only_matching_replays_are_visible_and_live_always_has_precedence(flow):
     assert selection_board(store, job, now)['origin'] == 'FORWARD'
     shadow['computedAt'] = '2026-09-10T14:35:00'
     assert selection_board(store, job, now) is None
+
+
+def test_paired_day_stock_contributions_reconcile_and_pending_ones_stay_unattributed():
+    original, selected = orders()
+    pair = review.plan(original, selected, 3)
+    outcomes = {str(i): (i - 3) / 100 for i in range(8)}
+    window = {'day': KEY[0], 'family': 'JOINT', 'shared': 7, 'size': 8, 'pairs': {'3': pair},
+              'names': {'1': '共同样本'}, 'records': [{'code': k, 'actual': v} for k, v in outcomes.items()]}
+    assert all(r['difference'] is None for r in review.detail(window)['picks'])
+    review.settle(pair, outcomes)
+    picks = review.detail(window)['picks']
+    assert len(picks) == 5
+    assert next(r['difference'] for r in picks if r['name'] == '共同样本') == 0
+    assert sum(r['difference'] for r in picks) == pytest.approx(
+        pair['metrics']['selected']['net'] - pair['metrics']['original']['net'])

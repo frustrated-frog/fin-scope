@@ -1,0 +1,186 @@
+import { useState } from 'react';
+import { percent } from './OvernightHorizons';
+import type { SelectionDay, SelectionGroup } from './overnightTailSelectionTypes';
+import type { OvernightQuantEvaluation } from './overnightTypes';
+import './OvernightSelection.css';
+
+type Segment = SelectionGroup['segment'];
+type Average = SelectionGroup['top']['includingTies'];
+const periods: Array<[Segment, string]> = [
+  ['FORWARD', '前向冻结'], ['HOLDOUT', '留出周'], ['DEVELOPMENT', '开发段'], ['LATER_REPLAY', '后续回放'],
+];
+const familyNames = { JOINT: '联合分时', DAILY_MINUTE: '日线＋分钟', LOCAL: '个股分时' };
+const ratio = (value?: number) => value == null ? '—' : `${(value * 100).toFixed(1)}%`;
+const points = (value?: number | null) => value == null ? '—' : `${value > 0 ? '+' : ''}${(100 * value).toFixed(2)}`;
+const dateTime = (stamp: string) => stamp.slice(0, 16).replace('T', ' ');
+
+function PickRates({ group }: { group: SelectionGroup }) {
+  const { top } = group;
+  const { original, selected } = top;
+  return <section className="on-check-block">
+    <h5>同股前三 <span>完整配对 {top.paired} / {top.windows} 日</span></h5>
+    {original && selected ? <>
+      <table aria-label="前三表现"><thead><tr><th>扣费后</th><th>分时</th><th>联合</th><th>差值 / 百分点</th></tr></thead>
+        <tbody>{([['profit', '盈利比例'], ['net', '日均净收益'], ['loss', '亏损 ≥ 2% 占比']] as const).map(([key, label]) => {
+          const change = selected[key] - original[key];
+          const format = key === 'net' ? percent : ratio;
+          return <tr key={key}><th scope="row">{label}</th><td>{format(original[key])}</td><td>{format(selected[key])}</td>
+            <td data-change={Math.sign(change)}>{points(change)}</td></tr>;
+        })}</tbody></table>
+      <p>联合净收益领先 {top.net?.wins} 日，持平 {top.net?.ties} 日。
+        {top.net?.withoutBest == null ? '至少 2 个配对日才能剔除最佳日。'
+          : `去掉改善最大的一天，收益差为 ${points(top.net.withoutBest)} 个百分点。`}</p>
+    </> : <p>尚无完整配对。两榜前三都结算且入选边界没有并列时，才计入当日结果。</p>}
+    <p>未结算 {top.pending} 日 · 边界并列 {top.tied} 日 · 候选不足 {top.short} 日（最低 6 只）</p>
+  </section>;
+}
+
+function ErrorTable({ scores }: { scores: SelectionGroup['scores'] }) {
+  const available = scores.distribution && scores.selected;
+  return <section className="on-check-block">
+    <h5>个股预测误差 <span>已结算 {scores.samples} / {scores.predictions} 只次</span></h5>
+    {available ? <>
+      <table aria-label="逐股预测误差"><thead><tr><th>方法</th><th>盈利 Brier</th><th>亏损 Brier</th><th>收益绝对误差</th></tr></thead>
+        <tbody>{([['control', '历史频率'], ['distribution', '原分布'], ['selected', '联合估计']] as const).map(([key, label]) => {
+          const entry = scores[key];
+          if (!entry) {
+            return null;
+          }
+          return <tr key={key}><th scope="row">{label}</th><td>{entry.profitBrier.toFixed(4)}</td>
+            <td>{entry.lossBrier.toFixed(4)}</td><td>{(entry.mae * 100).toFixed(3)} 个百分点</td></tr>;
+        })}</tbody></table>
+      <p>误差越小越好。Brier 衡量概率与实际结果的偏差，亏损按至少 2% 统计。</p>
+      <p>{scores.days} 日等权 · 联合预测盈利 {ratio(scores.selected?.predicted)}，实际盈利 {ratio(scores.actual)}</p>
+    </> : <p>当前窗口尚无次日 10:00 的有效结算。个股误差按每个交易日等权统计。</p>}
+  </section>;
+}
+
+function Picks({ day }: { day: SelectionDay }) {
+  const labels = { PAIRED: '计入配对', SHORT: '共同候选不足', OPEN: '等待完整结算', TIED: '边界并列，单列观察' };
+  const { lists } = day;
+  return <aside className="on-check-picks">
+    <h5>{day.day} <span>{labels[day.status]}</span></h5>
+    <p>{day.family ? familyNames[day.family] : '无原分时估计'} · 共同候选 {day.shared} / {day.size} 只</p>
+    {lists && day.picks?.length ? <table aria-label="个股对收益差的贡献">
+      <thead><tr><th>股票</th><th>入选</th><th>净收益</th><th>贡献 / 百分点</th></tr></thead>
+      <tbody>{day.picks.map(stock => {
+        const inBoth = lists.selected[stock.code] != null && lists.original[stock.code] != null;
+        return <tr key={stock.code}>
+          <th title={stock.code}>{stock.name || stock.code}</th>
+          <td>{inBoth ? '两榜' : lists.selected[stock.code] == null ? '分时' : '联合'}</td>
+          <td data-change={Math.sign(stock.net ?? 0)}>{percent(stock.net)}</td>
+          <td data-change={Math.sign(stock.difference ?? 0)}>{points(stock.difference)}</td>
+        </tr>;
+      })}</tbody>
+    </table> : lists && (['original', 'selected'] as const).map(arm => {
+      const other = lists[arm === 'original' ? 'selected' : 'original'];
+      return <div key={arm}><b>{arm === 'original' ? '分时' : '联合'}</b>
+        {Object.keys(lists[arm]).map(code => <span data-different={other[code] == null} key={code}>{code}</span>)}</div>;
+    })}
+    {day.missing?.length ? <p>缺少可用结算 · {day.missing.join('、')}</p>
+      : day.picks && day.status === 'PAIRED' && <p>贡献按联合减分时的权重差乘以个股净收益计算。</p>}
+  </aside>;
+}
+
+function DayReview({ days }: { days: SelectionDay[] }) {
+  const [date, setDate] = useState('');
+  const recent = [...days].reverse();
+  const selected = days.find(d => d.day === date) ?? recent.find(d => d.status === 'PAIRED') ?? recent[0];
+  const rows = recent.map(day => {
+    const metrics = day.status === 'PAIRED' ? day.metrics : undefined;
+    return { day, metrics, gap: metrics ? metrics.selected.net - metrics.original.net : null };
+  });
+  const scale = Math.max(0.00001, ...rows.map(({ gap }) => Math.abs(gap ?? 0)));
+  return <section className="on-check-days">
+    <div className="on-check-scroll">
+      <table aria-label="逐日入选与收益差"><thead><tr>
+        <th>信号日</th><th>分时净收益</th><th>联合净收益</th><th>收益差 / 百分点</th><th>盈利只数</th>
+      </tr></thead><tbody>{rows.map(({ day, metrics, gap }) =>
+        <tr data-current={selected?.day === day.day} key={day.day}>
+          <th scope="row"><button type="button" aria-pressed={selected?.day === day.day}
+            onClick={() => setDate(day.day)}>{day.day.slice(5)}</button></th>
+          {metrics && gap != null ? <>
+            <td data-change={Math.sign(metrics.original.net)}>{percent(metrics.original.net)}</td>
+            <td data-change={Math.sign(metrics.selected.net)}>{percent(metrics.selected.net)}</td>
+            <td><span className="on-gap" data-change={Math.sign(gap)}>
+              <i aria-hidden="true"><b style={{ width: `${Math.abs(gap) / scale * 50}%` }} /></i>{points(gap)}</span></td>
+            <td>{Math.round(metrics.original.profit * 3)} → {Math.round(metrics.selected.profit * 3)}</td>
+          </> : <td colSpan={4}>{day.status === 'TIED' ? '边界并列' : day.status === 'SHORT' ? '共同候选不足' : '等待完整结算'}</td>}
+        </tr>)}</tbody></table>
+    </div>
+    {selected && <Picks day={selected} />}
+  </section>;
+}
+
+function Sensitivity({ group }: { group: SelectionGroup }) {
+  const tests: Array<[string, Average]> = [
+    ['前三含并列', group.top.includingTies], ['完整榜前三', group.displayed],
+    ...group.other.map((g): [string, Average] => [`同股前 ${g.k} 名`, g]),
+  ];
+  return <details className="on-check-more"><summary>覆盖与并列的影响</summary>
+    <table aria-label="不同入选范围对照"><thead><tr><th>范围</th><th>完整日</th><th>盈利比例 · 分时 → 联合</th>
+      <th>日均净收益 · 分时 → 联合</th><th>去最佳日差 / 百分点</th></tr></thead>
+      <tbody>{tests.map(([label, test]) => <tr key={label}><th>{label}</th><td>{test.paired}</td>
+        <td>{ratio(test.original?.profit)} → {ratio(test.selected?.profit)}</td>
+        <td>{percent(test.original?.net)} → {percent(test.selected?.net)}</td>
+        <td>{points(test.net?.withoutBest)}</td></tr>)}</tbody></table>
+    <p>同股比较只保留两榜都覆盖的候选。完整榜保留各自范围。含并列时，剩余额度由同名次股票均分。缺一只应选股的结算就不替补。</p>
+  </details>;
+}
+
+function Accounts({ books }: { books: SelectionGroup['accounts'] }) {
+  return <details className="on-check-more"><summary>整手模拟 · 1 万与 10 万元</summary>
+    {!books.length ? <p>暂无可模拟的完整名单。</p> : <>
+      <table aria-label="两档本金整手模拟"><thead><tr><th>顺序 / 本金</th><th>估值日</th><th>累计收益</th><th>最大回撤</th>
+        <th>费用 / 元</th><th>成交 / 未成</th><th>剩余持仓</th><th>核验提示</th></tr></thead>
+        <tbody>{books.map(b => <tr key={`${b.arm}-${b.capital}`}><th>{b.arm === 'original' ? '分时' : '联合'} · {b.capital / 10000} 万</th>
+          <td>{b.end}</td><td data-change={Math.sign(b.return)}>{percent(b.return)}</td><td>{percent(b.drawdown)}</td><td>{b.fees.toFixed(2)}</td>
+          <td>{b.fills} / {b.unfilled}</td><td>{b.remaining} 只</td><td>{b.warnings} 项</td></tr>)}</tbody></table>
+      <p>各段独立本金，按五分钟行情、整手、模拟佣金与卖出税费撮合。尚未退出的持仓按估值计入，权益或估值有待核验时仅供排查。</p>
+    </>}
+  </details>;
+}
+
+export function OvernightSelectionCheck({ data }: { data: NonNullable<OvernightQuantEvaluation['shadow']> }) {
+  const [cutoff, setCutoff] = useState('14:30');
+  const [period, setPeriod] = useState<Segment>();
+  const [cost, setCost] = useState<number>();
+  const forward = data.forward.selection;
+  const replay = data.replay?.selection;
+  const available = [...(forward?.groups ?? []), ...(replay?.groups ?? [])];
+  const current = period ?? periods.find(([segment]) => available.some(g =>
+    g.segment === segment && g.cutoff === cutoff))?.[0] ?? 'FORWARD';
+  const groups = available.filter(g => g.cutoff === cutoff && g.segment === current);
+  const group = groups.find(g => g.costBps === cost) ?? groups[0];
+  const source = current === 'FORWARD' ? data.forward : data.replay;
+  return <section className="on-selection-check" aria-label="次日十点主榜检验">
+    <header>
+      <h4>次日 10:00 · 主榜检验</h4>
+      <div className="on-order" role="group" aria-label="检验决策窗口">
+        {['14:30', '14:45'].map(t => <button type="button" key={t} aria-pressed={t === cutoff} onClick={() => setCutoff(t)}>{t}</button>)}
+      </div>
+      <div className="on-order" role="group" aria-label="检验阶段">
+        {periods.filter(([segment]) => segment === 'FORWARD' || available.some(g => g.segment === segment))
+          .map(([segment, name]) => <button type="button" key={segment} aria-pressed={current === segment}
+            onClick={() => setPeriod(segment)}>{name}</button>)}
+      </div>
+      {groups.length > 1 && <label className="on-check-controls">成本
+        <select value={group.costBps} onChange={event => setCost(Number(event.target.value))}>
+          {groups.map(g => <option key={g.costBps} value={g.costBps}>{g.costBps} 基点</option>)}
+        </select></label>}
+      <span className="on-origin" data-preview={current !== 'FORWARD'}>{current === 'FORWARD' ? '当时冻结' : '历史回放'}
+        {source && ` · 截至 ${dateTime(source.through)}`}</span>
+    </header>
+    {source?.selectionError && <p role="alert">部分窗口未通过核验，当前数据不完整。</p>}
+    {!group ? <p className="on-check-empty">{current === 'FORWARD' ? `${cutoff} 暂无按时冻结的联合排序。历史试算不计入前向结果。`
+      : `${cutoff} 所选阶段没有可核验的主榜。`}</p> : <>
+      <div className="on-check-source">
+        <b>{group.start} — {group.end}</b><span>原扫描分时榜对照 · 往返 {group.costBps} 基点</span>
+        <span>信号后 5 分钟开盘价代理入场，次日 10:00 退出</span>
+      </div>
+      <div className="on-check-grid"><PickRates group={group} /><ErrorTable scores={group.scores} /></div>
+      <DayReview key={`${group.segment}-${cutoff}-${group.costBps}`} days={group.history} />
+      <Sensitivity group={group} /><Accounts books={group.accounts} />
+    </>}
+  </section>;
+}

@@ -1,0 +1,66 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, test } from 'vitest';
+import { OvernightSelectionCheck } from './OvernightSelectionCheck';
+import type { SelectionGroup } from './overnightTailSelectionTypes';
+import type { ShadowSummary } from './overnightShadowTypes';
+
+function group(segment: SelectionGroup['segment'], cutoff: string, costBps = 20): SelectionGroup {
+  const original = { net: .01, profit: 1 / 3, loss: 1 / 3 };
+  const selected = { net: -.01, profit: 2 / 3, loss: 0 };
+  const top = { paired: 1, windows: 2, tied: 0, pending: 1, short: 0, original, selected,
+    includingTies: { paired: 1, original, selected }, net: { wins: 0, ties: 0, withoutBest: null } };
+  const error = { predicted: .3, predictedLoss: .1, mae: .01, profitBrier: .246, lossBrier: .2041 };
+  const lists = { original: { c1: 1 / 3 }, selected: { c2: 1 / 3 } };
+  return {
+    cutoff, costBps, segment, start: '2026-12-17', end: '2026-12-18', top, displayed: top, other: [],
+    scores: { days: 1, samples: 7, predictions: 15, actual: .33, actualLoss: .16,
+      distribution: error, control: error, selected: { ...error, profitBrier: .21111 } },
+    history: [
+      { day: '2026-12-17', shared: 7, size: 7, status: 'PAIRED', lists, metrics: { original, selected },
+        picks: [{ code: 'c1', name: '原候选', net: .06, difference: -.02 }] },
+      { day: '2026-12-18', shared: 6, size: 8, status: 'OPEN', lists, missing: ['c1', 'c2'] },
+    ],
+    accounts: [{ arm: 'original', capital: 10000, end: '2026-12-18', return: .05, drawdown: -.1, fees: 15,
+      fills: 6, unfilled: 1, remaining: 1, warnings: 3 }],
+  };
+}
+
+function summary(origin: 'REPLAY' | 'FORWARD', groups: SelectionGroup[]): ShadowSummary {
+  return { origin, start: null, end: null, through: '2026-12-20T01:40:00', directions: [], groups: [], accounts: [],
+    selection: { groups, version: 'v1', target: '10:00', holdoutStart: '2026-12-14', holdoutEnd: '2026-12-18' } };
+}
+
+test('keeps forward records separate from the holdout, checks the selected day and discloses missing outcomes', async () => {
+  const data = { forward: summary('FORWARD', []), replay: summary('REPLAY',
+    [group('HOLDOUT', '14:30'), group('DEVELOPMENT', '14:30'), group('HOLDOUT', '14:45')]) };
+  render(<OvernightSelectionCheck data={data} />);
+  expect(screen.getByRole('button', { name: '留出周' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText('完整配对 1 / 2 日')).toBeVisible();
+  expect(screen.getByText(/至少 2 个配对日/)).toBeVisible();
+  expect(within(screen.getByRole('table', { name: '逐股预测误差' })).getByText('0.2111')).toBeVisible();
+  expect(within(screen.getByRole('table', { name: '前三表现' })).getByText('+33.33')).toBeVisible();
+  expect(within(screen.getByRole('table', { name: '个股对收益差的贡献' })).getByText('-2.00')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '12-18' }));
+  expect(screen.getByText('缺少可用结算 · c1、c2')).toBeVisible();
+  expect(screen.queryByText('原候选')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText('覆盖与并列的影响'));
+  expect(screen.getByRole('table', { name: '不同入选范围对照' })).toBeVisible();
+  await userEvent.click(screen.getByText(/整手模拟 ·/));
+  expect(within(screen.getByRole('table', { name: '两档本金整手模拟' })).getByText('3 项')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '前向冻结' }));
+  expect(screen.getByText(/暂无按时冻结/)).toBeVisible();
+  expect(screen.queryByText('完整配对 1 / 2 日')).not.toBeInTheDocument();
+});
+
+test('prefers frozen results and never pools different cost profiles', async () => {
+  const data = { forward: summary('FORWARD', [group('FORWARD', '14:30'), group('FORWARD', '14:30', 35)]),
+    replay: summary('REPLAY', [group('HOLDOUT', '14:30')]) };
+  render(<OvernightSelectionCheck data={data} />);
+  expect(screen.getByRole('button', { name: '前向冻结' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText(/原扫描分时榜对照 · 往返 20/)).toBeVisible();
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: '成本' }), '35');
+  expect(screen.getByText(/原扫描分时榜对照 · 往返 35/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '14:45' }));
+  expect(screen.getByText(/14:45 暂无按时冻结/)).toBeVisible();
+});

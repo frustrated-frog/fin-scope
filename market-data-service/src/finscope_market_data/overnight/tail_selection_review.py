@@ -20,13 +20,14 @@ def reference(db, key):
     if not raw:
         return None, []
     job = json.loads(raw[0])
-    base = [r['instrumentCode'] for r in job.get('candidates', [])]
+    names = {r['instrumentCode']: r.get('instrumentName') for r in job.get('candidates', [])}
+    base = list(names)
     cohorts = job.get('sourceCohorts') or {'base': base, 'expanded': base}
     results = job['results']
     source_comparison.enrich_archived(db, results)
     by_code = {r['instrumentCode']: r for r in results + job.get('extraResults', [])
                if r.get('evidenceKind') == 'FORWARD'}
-    family, order, _ = source_comparison.ranked_arms(cohorts, by_code, {}, model.TARGET)
+    family, order, _ = source_comparison.ranked_arms(cohorts, by_code, names, model.TARGET)
     return family if order else None, order
 
 
@@ -91,7 +92,7 @@ def attach(db, entry, live):
         settle(pair, outcomes)
     entry['selectionReview'] = {
         'day': key[0], 'costBps': value['costBps'], 'family': family, 'pairs': pairs,
-        'shared': len(original), 'size': len(selected),
+        'shared': len(original), 'size': len(selected), 'names': {r['code']: r.get('name') for r in original},
         'records': [{**row, 'actual': outcomes.get(row['code']),
                      'control': study['distribution']['targets'][model.TARGET]['control']} for row in selected]}
 
@@ -169,6 +170,22 @@ def account_checks(db, windows, cutoff, through):
     return books
 
 
+def detail(window):
+    pair = window['pairs']['3']
+    row = {k: window[k] for k in ('day', 'family', 'shared', 'size')} | pair
+    if not pair.get('lists'):
+        return row
+    original, selected = (pair['lists'][arm] for arm in ARMS)
+    outcomes = {r['code']: r['actual'] for r in window['records']}
+    picks = []
+    for code in dict.fromkeys([*selected, *original]):
+        change = selected.get(code, 0.) - original.get(code, 0.)
+        net = outcomes.get(code)
+        picks.append({'code': code, 'name': window['names'].get(code), 'net': net,
+                      'difference': change * net if pair['status'] == 'PAIRED' else None})
+    return {**row, 'picks': picks}
+
+
 def summarize(db, daily, through, replay):
     batches, latest, accounts = defaultdict(list), {}, []
     for entry in daily:
@@ -187,8 +204,7 @@ def summarize(db, daily, through, replay):
                        'scores': scores(windows), 'top': paired_summary(windows, '3'),
                        'displayed': paired_summary(windows, 'displayed'),
                        'other': [{'k': k, **paired_summary(windows, str(k))} for k in LIMITS if k != 3],
-                       'history': [{k: w[k] for k in ('day', 'family', 'shared', 'size')} | w['pairs']['3']
-                                   for w in windows],
+                       'history': [detail(w) for w in windows],
                        'accounts': [{k: v for k, v in b.items() if k not in ('events', 'flags', 'curve')}
                                     for b in books]})
     return {'version': model.VERSION, 'target': model.TARGET, 'groups': groups, 'latest': latest,

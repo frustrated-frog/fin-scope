@@ -71,6 +71,7 @@ export interface SelectionDay {
   status: 'PAIRED' | 'TIED' | 'OPEN' | 'SHORT';
   lists?: Record<Arm, Record<string, number>>;
   missing?: string[];
+  picks?: Array<{ code: string; name: string | null; net: number | null; difference: number | null }>;
   metrics?: Record<Arm, PickStats>;
 }
 export interface SelectionGroup {

@@ -10,6 +10,7 @@ import { HoldingFactorContext, OvernightFactorRanking, OvernightFactorPerformanc
 import { ShadowPerformance, ShadowRanking } from './OvernightShadow';
 import { LivePoolRisk } from './OvernightPoolRisk';
 import { OvernightPoolAudit } from './OvernightPoolAudit';
+import { OvernightSelectionCheck } from './OvernightSelectionCheck';
 import { SelectionTable, SelectionReading } from './OvernightSelection';
 import { OvernightMatrix } from './OvernightMatrix';
 import { OvernightSheet } from './OvernightSheet';
@@ -25,6 +26,7 @@ const states: Record<string, string> = {
 const formatTime = (value?: string) => value ? value.slice(0, 16).replace('T', ' ') : '待确认';
 
 const automationUrl = '/api/quant/overnight/automation';
+type AnalysisView = 'selection' | 'shadow' | 'direction' | 'pool' | 'factors';
 type RankingView = 'board' | 'horizon' | 'direction' | 'factor' | 'shadow';
 type PerformanceState = Pick<OvernightAutomationState, 'jobs' | 'joint'> & {
   history?: Pick<NonNullable<OvernightAutomationState['history']>, 'quantFactorComparison'>;
@@ -77,7 +79,7 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
   const [tool, setTool] = useState<'runtime' | 'research'>();
   const [selected, setSelected] = useState<string>();
   const [archive, setArchive] = useState<OvernightReport>();
-  const [analysis, setAnalysis] = useState<'shadow' | 'factors' | 'direction' | 'pool'>('shadow');
+  const [analysis, setAnalysis] = useState<AnalysisView>('selection');
   const [chosenWindow, setChosenWindow] = useState('');
   const [rankingView, setRankingView] = useState<RankingView>('board');
   const [expanded, setExpanded] = useState(false);
@@ -89,10 +91,14 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
   useEffect(() => {
     setSelected(undefined);
     setArchive(undefined);
-    setAnalysis('shadow');
+    setAnalysis('selection');
   }, [mode, view]);
   const comparison = performance.state?.history?.quantFactorComparison;
-  const metric = !comparison?.shadow && analysis === 'shadow' ? 'direction' : analysis;
+  const tail = mode === 'TAIL_ENTRY';
+  const canCompare = tail && !!(comparison?.shadow?.forward.selection?.groups.length
+    || comparison?.shadow?.replay?.selection?.groups.length || comparison?.shadow?.forward.selectionError);
+  const metric = analysis === 'selection' && !canCompare ? (comparison?.shadow ? 'shadow' : 'direction')
+    : analysis === 'shadow' && !comparison?.shadow ? 'direction' : analysis;
   const names = new Map(positions.map(p => [p.instrumentCode, p.instrumentName]));
   for (const job of state?.jobs ?? []) {
     for (const candidate of job.candidates ?? []) {
@@ -101,7 +107,6 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
       }
     }
   }
-  const tail = mode === 'TAIL_ENTRY';
 
   const jobs = state?.jobs.filter(job => job.mode === mode) ?? [];
   const days = jobs.map(job => job.signalDate).sort();
@@ -172,6 +177,7 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
     {performanceNotice && view === 'performance' && <p role="status">{performanceNotice}</p>}
     {view === 'history' ? null : view === 'performance' ? performance.state && <>
       <div className="on-studies" role="group" aria-label="检验项目">
+        {canCompare && <button type="button" aria-pressed={metric === 'selection'} onClick={() => setAnalysis('selection')}>主榜检验</button>}
         {comparison?.shadow && <button type="button" aria-pressed={metric === 'shadow'} onClick={() => setAnalysis('shadow')}>V2 预测检验</button>}
         <button type="button" aria-pressed={metric === 'direction'} onClick={() => setAnalysis('direction')}>方向与误差</button>
         {tail && (comparison?.poolAudit || comparison?.poolAuditError) &&
@@ -179,6 +185,7 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
         {tail && comparison && <button type="button" aria-pressed={metric === 'factors'} onClick={() => setAnalysis('factors')}>量化池与因子</button>}
       </div>
       {comparison?.shadowError && <p role="alert">V2 统计暂不可用</p>}
+      {metric === 'selection' && comparison?.shadow && <OvernightSelectionCheck data={comparison.shadow} />}
       {metric === 'shadow' && comparison && <ShadowPerformance data={comparison} mode={mode} />}
       {metric === 'pool' && tail && (comparison?.poolAudit ? <OvernightPoolAudit data={comparison.poolAudit} />
         : <p role="alert">候选池统计读取失败，其他检验仍可查看。</p>)}
