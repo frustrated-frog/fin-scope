@@ -45,7 +45,7 @@ def valid_close(point):
     return abs(money(point["equity"] - point["cash"] - point["receivable"] - sum(marks.values()))) <= 0.01
 
 
-def load_leg(db, job, family, version, cutoff, window=WINDOW):
+def load_leg(db, job, family, version, cutoff, window=WINDOW, *, from_start=False):
     key, capital = version["id"], version["capital"]
     fingerprint = f"cross-section:{job}:{family}:{capital}" + (":control" if version["control"] else "")
     row = db.execute(
@@ -58,7 +58,7 @@ def load_leg(db, job, family, version, cutoff, window=WINDOW):
     started = row[0]
     rows = db.execute(
         """SELECT at,point FROM paper_point WHERE id=? AND at>? AND at<=?
-        AND substr(at,12,5)='15:00' ORDER BY at DESC LIMIT ?""",
+        AND substr(at,12,5)='15:00' ORDER BY at """ + ("ASC" if from_start else "DESC") + " LIMIT ?",
         (key, started, cutoff.isoformat(), window + 1),
     )
     closes = []
@@ -67,7 +67,8 @@ def load_leg(db, job, family, version, cutoff, window=WINDOW):
         if point.get("at") != at:
             raise ValueError("收盘记录时点不一致")
         closes.append(point)
-    closes.reverse()
+    if not from_start:
+        closes.reverse()
     cross_rights.reconcile(db, key, closes, cutoff=cutoff)
     return started, closes
 

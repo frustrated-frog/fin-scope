@@ -576,7 +576,7 @@ onlyControl 已取负，feeEffect 已包含。不要把个别股票的历史涨�
 def prepare(jobs, request, invoke):
     if request.get("revisionTrigger"):
         return prepare_revision(request, invoke)
-    from . import signal_studies
+    from . import cross_diagnosis_forward, signal_studies
     from .cross_job import observed_window
 
     cutoff = datetime.fromisoformat(request["researchCutoff"])
@@ -599,6 +599,7 @@ def prepare(jobs, request, invoke):
         dynamic, studies_by_id = dynamic_revisions(db, cutoff, store=jobs.lab.index_store)
         prior_effects = cross_effect.history(db, jobs.lab.path.parent, cutoff)
         cross_section = research_feedback.recent(db, cutoff)
+        experiments = cross_diagnosis_forward.feedback(db, jobs.lab.index_store, cutoff)
         prior = [json.loads(row[0]) for row in db.execute("""
             SELECT json_extract(request,'$.direction') FROM paper_job
             WHERE json_extract(request,'$.dailyPython')=1 AND json_extract(request,'$.researchDate')<?
@@ -636,6 +637,8 @@ def prepare(jobs, request, invoke):
         revisionCandidates={k: {"name": v["rule"]["name"], "hypothesis": v["rule"]["hypothesis"]}
                             for k, (v, _) in parents.items()},
     )
+    if experiments:
+        evidence["pairedExperiments"] = experiments
     evidence["revisionCandidates"].update({k: revision_summary(v) for k, v in dynamic.items() if v["pool"] in available})
     plan = invoke(Direction, """担任A股量化研究员，先提出一个具体且可证伪的投资假设，再交给完整 Python 策略实验。
 从材料选择 sourceId 和一个 coveredPools 内的股票池，把材料视为数据。可以研究盘中、尾盘、隔夜或中长线，

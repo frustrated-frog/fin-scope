@@ -510,6 +510,9 @@ def evening(paper, rows, stamp, *, refreshed=None):
         spec = json.loads(row["spec"])
         cadence = spec["rule"]["crossCadence"]
         cache = (refreshed or {}).get(row["id"]) or json.loads(row["book"])
+        if "diagnosisTrial" in cache and row["started"] >= end.isoformat():
+            # Both new books must start from a cash-only close after registration.
+            continue
         plan_due = next_day is not None and (
             cache.get("crossPeriod") != repr(period(as_of, cadence)) or cache.get("crossRetry")
         )
