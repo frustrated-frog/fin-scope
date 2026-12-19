@@ -4,6 +4,7 @@ import { paperTierLabels, paperTierNote } from './paperTier';
 import type { CrossCampaign } from './CrossSectionResearch';
 import { TradeReview, type TrialSource } from './TradeReview';
 import { StageAttribution } from './StageAttribution';
+import { RegimeReview } from './RegimeReview';
 import { ForwardReviewDetail, ReviewPreview, reviewLabels, reviewRate } from './ForwardReview';
 import { VariantComparison } from './VariantComparison';
 import { TerminalSeries } from './TerminalSeries';
@@ -402,6 +403,11 @@ export function DailyResearchDesk({ campaigns, children }: {
       {forward && active.study?.forwardReview && <ForwardReviewDetail
         review={active.study.forwardReview} versions={active.study.versions} />}
       {!forward && source === original && active.study && <ResearchFeedback study={active.study} phase={phase} />}
+      {active.study?.portfolioAware && active.study.selection?.mode === 'MARKET_DAILY' &&
+        (!active.batch.state || active.batch.state === 'DONE') && (source === original || forward) &&
+        <RegimeReview job={active.batch.id} family={active.study.family} phase={phase} source={source}
+          settled={active.study.forwardReview?.total?.end} onPhase={showHistory}
+          onForward={active.study.forwardReview ? () => changeSource('forward') : undefined} />}
       {!forward && active.study?.revisionEffect && <RevisionDiagnosis data={active.study.revisionEffect}
         phase={phase} change={showHistory} range={active.study[phase]} />}
       {sample?.pnlAttribution && <StageAttribution key={phase} history={sample.pnlAttribution}
