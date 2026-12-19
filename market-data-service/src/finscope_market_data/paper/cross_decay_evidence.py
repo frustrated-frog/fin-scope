@@ -1,6 +1,6 @@
 """Retrospective checks on a reconciled return path. These observations never inform an order."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from functools import lru_cache
 from math import fsum, isclose
 from statistics import fmean
@@ -116,6 +116,63 @@ def entries(rows, history):
         "missing": dict(missing),
         "mean": {k: fmean(v[k] for v in daily) if daily else None for k in INTERVALS},
     }
+
+
+def holding_band(stage, age):
+    if stage == "buy":
+        return "新开仓" if age == 1 else "加仓"
+    if age == 2:
+        return "第 2 日"
+    if age <= 5:
+        return "第 3 至 5 日"
+    if age <= 10:
+        return "第 6 至 10 日"
+    return "第 11 日起"
+
+
+def stock_group(items, days):
+    # This is a contribution over the whole phase. A day without this stock has zero exposure.
+    amount = fsum(x[1] for x in items)
+    edge = fsum(x[2] for x in items)
+    return {
+        "days": len({x[0] for x in items}),
+        "stockDays": len(items),
+        "mean": edge / days,
+        "weight": amount / days,
+        "perUnit": edge / amount,
+    }
+
+
+def stage_details(rows):
+    """Trading-session age of the continuous position, never the age of individual lots."""
+    opened = {}
+    details = {k: {"band": defaultdict(list), "code": defaultdict(list)} for k in decay.STAGES}
+    for index, row in enumerate(rows):
+        remaining = {}
+        for stock in row["stocks"]:
+            code, stage = stock["code"], stock["stage"]
+            if stock["new"] != (code not in opened):
+                raise ValueError("连续持仓与开仓记录不一致")
+            start = opened.get(code, index)
+            if stage != "sell":
+                remaining[code] = start
+            age = index - start + 1
+            stock.update(holdingDay=age, band=holding_band(stage, age))
+            entry = index, stock["basis"] / row["opening"], stock["edge"] / row["opening"]
+            for key, series in details[stage].items():
+                series[stock[key]].append(entry)
+        opened = remaining
+
+    result = {}
+    for stage, axes in details.items():
+        result[stage] = {}
+        expected = fmean(row["rates"][stage] for row in rows)
+        for axis, series in axes.items():
+            values = {key: stock_group(items, len(rows)) for key, items in series.items()}
+            if not isclose(fsum(v["mean"] for v in values.values()), expected, abs_tol=1e-12):
+                raise ValueError("证券贡献或持仓分组与交易分项不符")
+            result[stage][axis] = values
+    return result
 
 
 def remove_block(rows, best):

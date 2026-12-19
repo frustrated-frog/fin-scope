@@ -159,6 +159,8 @@ def test_explicit_study_only_returns_selected_full_market_result(desk, source):
         assert result["excess"] == pytest.approx(-0.0005) and result["gap"] == pytest.approx(0.0195)
         assert result["entries"]["paired"] == 1 and not result["rebuilt"]
         assert result["rows"][0]["stocks"][0]["observation"]["nextDay"] == days[-1]
+        assert result["rows"][1]["stocks"][0]["holdingDay"] == 2
+        assert result["details"]["carry"]["code"]["600001"]["mean"] == pytest.approx(result["mean"]["carry"])
         assert result["rows"][0]["market"]["reason"]
 
 

@@ -120,3 +120,59 @@ def test_remove_contiguous_realized_blocks_without_restarting_the_account():
     ]
     assert result["lower"]["delta"] == pytest.approx(min(candidates))
     assert "reason" in checks.sensitivity(a, b[:-1])
+
+
+def trade_slice(code, stage, edge=1, *, new=False):
+    return {"code": code, "stage": stage, "new": new, "basis": 1000, "edge": edge}
+
+
+def holding_row(*stocks):
+    return {
+        "opening": 10000,
+        "stocks": list(stocks),
+        "rates": {k: sum(s["edge"] for s in stocks if s["stage"] == k) / 10000 for k in ("buy", "carry", "sell")},
+    }
+
+
+def test_position_age_survives_additions_and_partial_sales_but_restarts_after_exit():
+    rows = [
+        holding_row(trade_slice("A", "buy", new=True), trade_slice("B", "buy", new=True)),
+        holding_row(trade_slice("A", "carry", -3), trade_slice("A", "buy"), trade_slice("B", "carry")),
+        holding_row(trade_slice("A", "sell"), trade_slice("A", "carry"), trade_slice("B", "sell")),
+        holding_row(trade_slice("A", "sell"), trade_slice("B", "buy", new=True)),
+        holding_row(trade_slice("B", "carry")),
+    ]
+    details = checks.stage_details(rows)
+    assert [[s["holdingDay"] for s in r["stocks"]] for r in rows] == [[1, 1], [2, 2, 2], [3, 3, 3], [4, 1], [2]]
+    assert details["buy"]["band"]["新开仓"]["stockDays"] == 3
+    assert details["buy"]["band"]["加仓"]["stockDays"] == 1
+    assert details["carry"]["band"]["第 2 日"] == pytest.approx(
+        {
+            "stockDays": 3,
+            "days": 2,
+            "mean": -1 / 50000,
+            "weight": 0.06,
+            "perUnit": -1 / 3000,
+        }
+    )
+    assert details["carry"]["code"]["A"]["mean"] == pytest.approx(-2 / 50000)
+    assert details["sell"]["band"]["第 3 至 5 日"]["days"] == 2
+    assert details["sell"]["code"]["B"]["days"] == 1
+
+
+def test_long_holding_boundaries_include_every_day_exactly_once_and_reject_unexplained_lots():
+    rows = [holding_row(trade_slice("A", "buy", new=True))] + [
+        holding_row(trade_slice("A", "carry")) for _ in range(11)
+    ]
+    values = checks.stage_details(rows)["carry"]["band"]
+    assert {label: v["days"] for label, v in values.items()} == {
+        "第 2 日": 1,
+        "第 3 至 5 日": 3,
+        "第 6 至 10 日": 5,
+        "第 11 日起": 2,
+    }
+    with pytest.raises(ValueError, match="开仓"):
+        checks.stage_details(rows[1:])
+    rows[-1]["rates"]["carry"] = 0.5
+    with pytest.raises(ValueError, match="分项"):
+        checks.stage_details(rows)

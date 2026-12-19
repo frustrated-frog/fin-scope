@@ -49,6 +49,7 @@ def historical(lab, info, study, phase, cutoff):
         "rebuilt": rebuilt,
         "reconstructed": evidence.environments(root, rows, index, cutoff),
         "entries": entry_study(lab.index_store, rows, cutoff),
+        "details": evidence.stage_details(rows),
     }
 
 
