@@ -36,7 +36,7 @@ class PersonalCommand(BaseModel):
 class StudyQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     mode: Literal["capacity", "execution", "master", "market", "allocation", "style", "portfolio", "capitalPreview",
-                  "personalResearch", "personalTrial", "alphaResearch", "alphaTrial", "alphaSelection", "alphaRegistry", "alphaPair", "opportunityDesk",
+                  "personalResearch", "personalTrial", "alphaResearch", "alphaTrial", "alphaRegimes", "alphaSelection", "alphaRegistry", "alphaPair", "opportunityDesk",
                   "eventPopulation", "accountRanking", "accountControl", "accountMonitor"]
     accountIds: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=200)
     personal: PersonalCommand | None = None

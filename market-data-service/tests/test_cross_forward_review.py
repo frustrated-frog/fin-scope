@@ -7,6 +7,7 @@ import pytest
 
 from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.paper import cross_forward_review as forward
+from finscope_market_data.paper import cross_regime_report as regimes
 from finscope_market_data.paper import daily_python
 
 BASE = "2026-10-30"
@@ -93,6 +94,26 @@ def change(db, i, *, key=1, hour="15:00", **updates):
         "UPDATE paper_point SET point=? WHERE id=? AND at=?",
         (json.dumps({**json.loads(raw), **updates}), key, at(i, hour)),
     )
+
+
+def test_regime_window_rebases_each_account_on_its_own_previous_close(db, tmp_path):
+    study = books(db)
+    writes = db.total_changes
+    cutoff = datetime.fromisoformat(at(21))
+    result = regimes.analyze(tmp_path, regimes.simulation(db, Index(), 9, study, cutoff), cutoff)
+    assert result["base"] == DAYS[1] and result["end"] == DAYS[-1]
+    assert result["opening"] == [10010, 10005]
+    total = result["total"]
+    assert total["days"] == 20 and total["changed"] == 1
+    assert total["gap"] == pytest.approx(200 / 10010 - 100 / 10005)
+    assert total["strategy"] == {"fees": 5, "fills": 1}
+    assert result["groups"]["rotation"][-1]["days"] == 20
+    with pytest.raises(ValueError, match="沪深"):
+        regimes.simulation(db, Index(DAYS[2]), 9, study, cutoff)
+    assert db.total_changes == writes
+    change(db, 21, stale=["600001"])
+    with pytest.raises(ValueError, match="核平"):
+        regimes.simulation(db, Index(), 9, study, cutoff)
 
 
 def test_two_disjoint_periods_continue_actual_equity_and_ignore_later_points(db):

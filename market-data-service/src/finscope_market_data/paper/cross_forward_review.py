@@ -179,7 +179,7 @@ def decide(total, blocks):
     return Verdict.WATCH, "两段表现尚未形成一致结论"
 
 
-def evaluate(db, store, job, study, cutoff):
+def settled_window(db, store, job, study, cutoff):
     pair = sorted(study["versions"], key=lambda v: v["control"])
     if (
         len(pair) != 2
@@ -193,7 +193,7 @@ def evaluate(db, store, job, study, cutoff):
     accounts = [load_leg(db, job, study["family"], v, cutoff) for v in pair]
     dates = [[p["at"][:10] for p in closes] for _, closes in accounts]
     if not any(dates):
-        return {"verdict": Verdict.WATCH, "reason": "等待配对账户首次收盘", "days": 0}
+        return None
     if dates[0] != dates[1]:
         raise ValueError("双方收盘日期不一致，等待共同结算")
     days = dates[0][-WINDOW:]
@@ -227,6 +227,15 @@ def evaluate(db, store, job, study, cutoff):
     span = [str(prior), *days]
     prices = performance_ledger.benchmark_levels(store, span, 100000.0)
     levels = [prices.get(d) for d in span]
+    return span, legs, events, opening, levels
+
+
+def evaluate(db, store, job, study, cutoff):
+    window = settled_window(db, store, job, study, cutoff)
+    if not window:
+        return {"verdict": Verdict.WATCH, "reason": "等待配对账户首次收盘", "days": 0}
+    span, legs, events, opening, levels = window
+    days = span[1:]
     total = segment(legs, events, opening, levels, 0, len(days))
     blocks = [
         segment(legs, events, opening, levels, i, min(i + BLOCK, len(days))) for i in range(0, len(days), BLOCK)

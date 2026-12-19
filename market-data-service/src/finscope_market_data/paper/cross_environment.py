@@ -121,6 +121,8 @@ def load(root, day, cutoff):
             or row["universe"] <= 0
             or type(row["covered"]) is not int
             or not 0 <= row["covered"] <= row["universe"]
+            or any(row.get(k) is not None and not finite(row[k]) for k in ("index20", "breadth"))
+            or (row.get("breadth") is not None and not 0 <= row["breadth"] <= 1)
             or not isinstance(row["sectors"], dict)
             or any(
                 not finite(s["move"]) or type(s["n"]) is not int or s["n"] < SECTOR_SIZE
@@ -189,16 +191,15 @@ def context(read, day, outcome):
         if not prior:
             break
     earlier = read(str(prior)) if prior else None
-    captured = max(row["capturedAt"], earlier["capturedAt"] if earlier else row["capturedAt"])
+    captured = max(datetime.fromisoformat(item["capturedAt"]) for item in (row, earlier) if item)
     result = {
         "trend": trend(row),
         "index20": row.get("index20"),
         "breadth": row.get("breadth"),
         "covered": row["covered"],
         "universe": row["universe"],
-        "capturedAt": captured,
-        "reconstructed": datetime.fromisoformat(captured)
-        >= datetime.combine(date.fromisoformat(outcome), time(9, 30), SHANGHAI),
+        "capturedAt": captured.isoformat(),
+        "reconstructed": captured >= datetime.combine(date.fromisoformat(outcome), time(9, 30), SHANGHAI),
         **rotation(row, earlier),
     }
     if result["trend"] == UNKNOWN:
