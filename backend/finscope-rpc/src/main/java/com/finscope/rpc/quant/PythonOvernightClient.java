@@ -82,8 +82,17 @@ public class PythonOvernightClient {
     }
 
     public OvernightAutomationState automationState(boolean summary, boolean performance) {
+        return automationState(summary, performance, true);
+    }
+
+    public OvernightAutomationState automationState(boolean summary, boolean performance, boolean includePool) {
         try {
-            String query = summary ? "?summary=true" : performance ? "?performance=true" : "";
+            String query = "";
+            if (summary) {
+                query = "?summary=true";
+            } else if (performance) {
+                query = includePool ? "?performance=true" : "?performance=true&includePool=false";
+            }
             URI uri = endpoint("automation" + query);
             FinanceHttpResponse response = http.get("PYTHON_OVERNIGHT", uri, Collections.emptyMap(), RESEARCH_MAX_BYTES, timeoutMs);
             return json.readValue(response.getBody(), OvernightAutomationState.class);

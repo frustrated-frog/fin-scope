@@ -114,6 +114,35 @@ def test_performance_skips_archive_diagnostics_and_shares_only_past_comparisons(
     assert len(calls) == 3
 
 
+def test_rankings_skip_slow_pool_and_share_a_consistent_report_cutoff(flow, monkeypatch, tmp_path):
+    auto, now, _, _ = flow
+    auto.factor_directory = tmp_path
+    auto.service.daily_inputs = SimpleNamespace(directories=[tmp_path])
+    calls = []
+    started = now[0]
+
+    def audit(store, directories, through):
+        assert not auto._evaluation_lock.locked()
+        calls.append(through)
+        if through > started:
+            raise ValueError('invalid archive')
+        return {'through': through.isoformat()}
+
+    monkeypatch.setattr('finscope_market_data.overnight.automation.pool_dashboard', audit)
+    fast = auto.status(performance=True, include_pool=False)['history']['quantFactorComparison']
+    assert fast['poolAuditDeferred'] and 'poolAudit' not in fast and not calls
+    now[0] += timedelta(seconds=10)
+    full = auto.status(performance=True)['history']['quantFactorComparison']
+    assert 'poolAuditDeferred' not in full and full['poolAudit']['through'] == started.isoformat()
+    assert auto.status(performance=True)['history']['quantFactorComparison'] == full
+    assert fast == auto.status(performance=True, include_pool=False)['history']['quantFactorComparison']
+    assert 'poolAudit' not in fast and calls == [started]
+    now[0] += timedelta(minutes=1)
+    assert auto.status(performance=True)['history']['quantFactorComparison']['poolAuditError'] == 'ValueError'
+    later = auto.status(performance=True, include_pool=False)['history']['quantFactorComparison']
+    assert 'poolAuditError' not in later and calls == [started, now[0]]
+
+
 def test_expanded_pool_does_not_generate_after_window_deadline(flow):
     auto, now, calls, _ = flow
     from finscope_market_data.overnight.models import OvernightRequest
@@ -388,6 +417,12 @@ def test_automation_routes_are_read_only_until_worker_runs(tmp_path):
     light = client.get('/v1/quant/overnight/automation?performance=true').json()
     assert light['history'] == {'quantFactorComparison': initial['history']['quantFactorComparison']}
     assert light['joint'] == initial['joint']
+    fast = client.get('/v1/quant/overnight/automation?performance=true&includePool=false').json()
+    comparison = fast['history']['quantFactorComparison']
+    assert comparison.pop('poolAuditDeferred') is True
+    assert 'poolAudit' not in comparison
+    assert comparison == {k: v for k, v in light['history']['quantFactorComparison'].items() if k != 'poolAudit'}
+    assert client.get('/v1/quant/overnight/automation?includePool=false').json()['history'] == initial['history']
     assert 'history' not in client.get('/v1/quant/overnight/automation?summary=true&performance=true').json()
     response = client.post('/v1/quant/overnight/automation/context', json=context().model_dump(mode='json', by_alias=True))
     assert response.status_code == 200

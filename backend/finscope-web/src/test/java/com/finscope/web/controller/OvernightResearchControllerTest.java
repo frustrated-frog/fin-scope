@@ -62,6 +62,22 @@ class OvernightResearchControllerTest {
     }
 
     @Test
+    void requestsRankingsWithoutTheOptionalPoolAudit() throws Exception {
+        when(http.get(anyString(), argThat(uri -> uri != null
+                        && "performance=true&includePool=false".equals(uri.getQuery())),
+                anyMap(), anyInt(), anyInt())).thenReturn(response("""
+                {"jobs":[],"history":{"quantFactorComparison":{"poolAuditDeferred":true,
+                    "shadow":{"forward":{"selection":{"groups":[{"cutoff":"14:45"}]}}}}}}
+                """));
+        mvc.perform(get("/api/quant/overnight/automation").param("performance", "true").param("includePool", "false"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.history.quantFactorComparison.poolAuditDeferred").value(true))
+                .andExpect(jsonPath("$.data.history.quantFactorComparison.shadow.forward.selection.groups[0].cutoff")
+                        .value("14:45"))
+                .andExpect(jsonPath("$.data.history.quantFactorComparison.poolAudit").doesNotExist());
+    }
+
+    @Test
     void readsAndSettlesMixedPythonArchivesThroughTheRealClientAndService() throws Exception {
         ArrayNode reports = fixture();
         ObjectNode legacy = ((ObjectNode) reports.get(1)).deepCopy();

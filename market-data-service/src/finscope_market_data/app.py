@@ -538,8 +538,10 @@ def create_app(
         )
 
     @application.get("/v1/quant/overnight/automation")
-    async def automation_status(summary: bool = False, performance: bool = False):
-        return await asyncio.to_thread(automation.status, summary=summary, performance=performance)
+    async def automation_status(summary: bool = False, performance: bool = False,
+                                include_pool: bool = Query(default=True, alias='includePool')):
+        return await asyncio.to_thread(automation.status, summary=summary, performance=performance,
+                                       include_pool=include_pool)
 
     @application.post("/v1/quant/overnight/automation/context")
     async def automation_context(context: AutomationContext):

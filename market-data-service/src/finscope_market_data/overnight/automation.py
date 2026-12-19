@@ -42,6 +42,8 @@ class OvernightAutomation:
         self._last_error = None
         self.factor_directory = factor_directory
         self._evaluation_lock = Lock()
+        self._pool_lock = Lock()
+        self._pool_cache = None
         self._evaluation = None
         self._evaluation_through = None
         self._evaluated_at = 0.
@@ -51,7 +53,7 @@ class OvernightAutomation:
         self.store.put('context', value)
         return {'receivedAt': value['receivedAt']}
 
-    def status(self, *, summary=False, performance=False):
+    def status(self, *, summary=False, performance=False, include_pool=True):
         now = self.clock()
         context = self.store.get('context') or AutomationContext().model_dump(mode='json', by_alias=True)
         received = context.get('receivedAt')
@@ -120,15 +122,34 @@ class OvernightAutomation:
                 'coverage': self.service.store.coverage(now)[:200],
                 'jobs': [{k: v for k, v in job.items() if k != 'token'} for job in self.store.jobs(history=True)]}
             if self.factor_directory is not None:
-                state['history']['quantFactorComparison'] = self._comparison(now)
+                state['history']['quantFactorComparison'] = self._comparison(now, include_pool=not performance or include_pool)
         return state
 
-    def _comparison(self, now):
+    def _comparison(self, now, *, include_pool):
+        report, through = self._rankings(now)
+        directories = self._package_directories()
+        if not directories:
+            return report
+        if not include_pool:
+            return {**report, 'poolAuditDeferred': True}
+        # A slow scan of market-wide packages must not block a request for the rankings alone.
+        with self._pool_lock:
+            if self._pool_cache and self._pool_cache[0] is report:
+                return self._pool_cache[1]
+            try:
+                result = {**report, 'poolAudit': pool_dashboard(self.service.store, directories, through)}
+            except Exception as error:
+                logger.exception('Could not review the original overnight candidate pool')
+                result = {**report, 'poolAuditError': type(error).__name__}
+            self._pool_cache = report, result
+            return result
+
+    def _rankings(self, now):
         with self._evaluation_lock:
             through = self._evaluation_through
             if (through is not None and through.date() == now.date() and through <= now < through + timedelta(seconds=60)
                     and monotonic() - self._evaluated_at < 60):
-                return self._evaluation
+                return self._evaluation, through
             report = evaluate_windows(self.factor_directory, self.service.store, now)
             report['sourceHistory'] = source_history(self.service.store, now)
             try:
@@ -136,17 +157,10 @@ class OvernightAutomation:
             except Exception as error:
                 logger.exception('Could not summarize overnight shadow research')
                 report['shadowError'] = type(error).__name__
-            directories = self._package_directories()
-            if directories:
-                try:
-                    report['poolAudit'] = pool_dashboard(self.service.store, directories, now)
-                except Exception as error:
-                    logger.exception('Could not review the original overnight candidate pool')
-                    report['poolAuditError'] = type(error).__name__
             self._evaluation = report
             self._evaluation_through = now
             self._evaluated_at = monotonic()
-            return report
+            return report, now
 
     @lru_cache(maxsize=128)
     def _archived_daily(self, code, mode, decision):

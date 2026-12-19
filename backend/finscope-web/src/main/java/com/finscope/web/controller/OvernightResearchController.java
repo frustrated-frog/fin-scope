@@ -35,8 +35,9 @@ public class OvernightResearchController {
     @GetMapping("/automation")
     public ApiResponse<OvernightAutomationState> automationState(
             @RequestParam(defaultValue = "false") boolean summary,
-            @RequestParam(defaultValue = "false") boolean performance) {
-        return ApiResponses.success(service.automationState(summary, performance));
+            @RequestParam(defaultValue = "false") boolean performance,
+            @RequestParam(defaultValue = "true") boolean includePool) {
+        return ApiResponses.success(service.automationState(summary, performance, includePool));
     }
 
     @PostMapping("/capture")
