@@ -6,6 +6,7 @@ import { TradeReview, type TrialSource } from './TradeReview';
 import { StageAttribution } from './StageAttribution';
 import { RegimeReview } from './RegimeReview';
 import { StrategyMix } from './StrategyMix';
+import { MixCohort } from './MixCohort';
 import { ForwardReviewDetail, ReviewPreview, reviewLabels, reviewRate } from './ForwardReview';
 import { VariantComparison } from './VariantComparison';
 import { TerminalSeries } from './TerminalSeries';
@@ -36,7 +37,7 @@ export type RevisionEffect = Record<Phase, PhaseEffect> & {
   rightsChanges?: { phase: Phase; side: 'strategy' | 'control'; archived: number; replay: number }[];
 };
 const phases = { development: '开发段', holdout: '留出段' } as const;
-export const studyLink = /^#cross-research-(\d+)(-forward)?(-mix)?$/;
+export const studyLink = /^#cross-research-(\d+)(-forward)?(-mix|-cohort)?$/;
 const filters = ['全部', '历史回测', '前向研究'] as const;
 const rate = new Intl.NumberFormat('zh-CN', {
   style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero',
@@ -251,7 +252,7 @@ export function DailyResearchDesk({ campaigns, children }: {
   const [trial, setTrial] = useState<{ key: string; source: TrialSource }>();
   const [forward, setForward] = useState(false);
   const [expanded, expand] = useState(false);
-  const [mixKey, setMixKey] = useState<string>();
+  const [mix, setMix] = useState<{ key: string; cohort: boolean }>();
   const desk = useRef<HTMLElement>(null);
   const detail = useRef<HTMLElement>(null);
   const entries: Entry[] = campaigns.flatMap(batch => (batch.studies.length ? batch.studies : [undefined])
@@ -265,10 +266,11 @@ export function DailyResearchDesk({ campaigns, children }: {
   const active = rows.find(row => row.key === selection) ?? rows[0];
   const canCompare = active?.study?.portfolioAware && active.study.selection?.mode === 'MARKET_DAILY' &&
     (!active.batch.state || active.batch.state === 'DONE');
-  const comparing = canCompare && mixKey === active.key;
-  const mixPhase = comparing ? (forward ? '前向模拟' : phases[phase] + '回测') : undefined;
-  const openMix = () => {
-    setMixKey(active.key);
+  const comparing = !!canCompare && mix?.key === active.key;
+  const cohort = comparing && mix?.cohort;
+  const mixPhase = cohort ? '同批观察' : comparing ? (forward ? '前向模拟' : phases[phase] + '回测') : undefined;
+  const openMix = (all = false) => {
+    setMix({ key: active.key, cohort: all });
     setTrial(undefined);
     expand(true);
   };
@@ -312,7 +314,7 @@ export function DailyResearchDesk({ campaigns, children }: {
       setFilter(pairedView ? '前向研究' : '全部');
       setForward(pairedView);
       setTrial(undefined);
-      setMixKey(match?.[3] ? entryKey(batch, batch.studies[0]) : undefined);
+      setMix(match?.[3] ? { key: entryKey(batch, batch.studies[0]), cohort: match[3] === '-cohort' } : undefined);
       select(entryKey(batch, batch.studies[0]));
       expand(true);
     }
@@ -403,7 +405,7 @@ export function DailyResearchDesk({ campaigns, children }: {
         })}
       </div>
       <StudyPreview entry={active} phase={phase} forward={forward} expanded={expanded}
-        compare={canCompare ? openMix : undefined} toggle={() => { setMixKey(undefined); expand(!expanded); }} />
+        compare={canCompare ? () => openMix() : undefined} toggle={() => { setMix(undefined); expand(!expanded); }} />
     </div> : <div className="dr-empty" role="status">没有匹配的研究
       <button type="button" onClick={() => { setQuery(''); chooseFilter('全部'); }}>重置筛选</button>
     </div>}
@@ -413,12 +415,14 @@ export function DailyResearchDesk({ campaigns, children }: {
       <div className="dr-title">
         <h4>#{active.batch.id} {active.study?.name ?? '研究进度'} · {mixPhase ?? status(active)}</h4>
         {canCompare && <div className="dr-phase" role="group" aria-label="日频研究视图">
-          <button type="button" aria-pressed={!comparing} onClick={() => setMixKey(undefined)}>单策略复盘</button>
-          <button type="button" aria-pressed={!!comparing} onClick={openMix}>策略互补</button>
+          <button type="button" aria-pressed={!comparing} onClick={() => setMix(undefined)}>单策略复盘</button>
+          <button type="button" aria-pressed={comparing && !cohort} onClick={() => openMix()}>策略互补</button>
+          <button type="button" aria-pressed={!!cohort} onClick={() => openMix(true)}>同批观察</button>
         </div>}
         <button type="button" onClick={() => { expand(false); desk.current?.scrollIntoView?.({ block: 'start' }); }}>返回列表 ↑</button>
       </div>
-      {comparing && active.study ? <StrategyMix key={active.key} job={active.batch.id} family={active.study.family} phase={phase}
+      {cohort ? <MixCohort job={active.batch.id} settled={active.study?.forwardReview?.total?.end} />
+        : comparing && active.study ? <StrategyMix key={active.key} job={active.batch.id} family={active.study.family} phase={phase}
         source={forward ? 'forward' : original} onPhase={showHistory} settled={active.study.forwardReview?.total?.end}
         onForward={active.study.forwardReview ? () => changeSource('forward') : undefined} /> : <>
         {forward && active.study?.forwardReview && <ForwardReviewDetail

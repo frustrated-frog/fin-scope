@@ -1,0 +1,167 @@
+.mc-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(286px, 27%, 370px);
+}
+.mc-grid > div {
+  min-width: 0;
+}
+.mc-panel .mx-notice {
+  min-height: 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--st-accent);
+  color: var(--st-cyan);
+  background: var(--st-accent-soft);
+}
+.mc-meta, .mc-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 10px 12px;
+}
+.mc-meta {
+  background: var(--st-panel-2);
+  border-bottom: 1px solid var(--st-line);
+}
+.mc-meta > :last-child {
+  margin-left: auto;
+  color: var(--st-cyan);
+}
+.mc-controls {
+  justify-content: space-between;
+  color: var(--st-muted);
+  font-size: 11px;
+}
+.mc-panel > .mx-table :is(th, td) {
+  padding: 9px 12px;
+}
+.mc-panel .mc-matrix :is(td, th) {
+  text-align: center;
+  border: 1px solid var(--st-line-soft);
+  font-weight: 500;
+}
+.mc-panel .mc-matrix th {
+  font: 12px var(--st-mono);
+  padding: 6px;
+}
+.mc-panel .mc-matrix th:first-child {
+  text-align: left;
+  padding-inline: 10px;
+  width: clamp(170px, 20.5cqw, 276px);
+}
+.mc-panel .mc-matrix tbody th:first-child {
+  padding-block: 2px;
+}
+.mc-label {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  max-width: clamp(150px, calc(20.5cqw - 20px), 256px);
+}
+.mc-label b {
+  font-weight: 600;
+}
+.mc-label span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 16px;
+  white-space: normal;
+  overflow: hidden;
+}
+.mc-panel .mc-matrix small {
+  display: block;
+  font-size: 11px;
+  line-height: 19px;
+  color: var(--st-muted);
+}
+.mc-panel .mc-matrix th[data-on="true"] {
+  color: var(--st-cyan);
+  background: var(--st-accent-soft);
+}
+.mc-panel .mc-matrix td {
+  padding: 0;
+  background: var(--st-bg);
+  width: auto;
+  min-width: 54px;
+}
+.mc-panel .mc-matrix .mc-self {
+  font-size: 18px;
+  background: var(--st-panel-3);
+  color: var(--st-muted);
+}
+.dr-mix.mc-panel .mc-matrix td button {
+  display: block;
+  text-align: center;
+  width: 100%;
+  min-width: 54px;
+  font: 12px/42px var(--st-mono);
+  height: 42px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--st-ink);
+}
+.mc-panel .mc-matrix td button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--st-cyan);
+  font-weight: 700;
+}
+.mc-panel .mc-matrix td button:hover,
+.mc-panel .mc-matrix td button:focus-visible {
+  outline: 1px solid var(--st-accent);
+  outline-offset: -1px;
+}
+.mc-matrix .mx-gain, .mc-matrix .mx-loss {
+  font-weight: 600;
+}
+.mc-detail {
+  padding: 14px 12px;
+  background: var(--st-bg);
+  border-left: 1px solid var(--st-line);
+}
+.mc-name {
+  margin: 8px 0;
+}
+.mc-name b {
+  color: var(--st-cyan);
+  font-family: var(--st-mono);
+}
+.mc-detail table {
+  margin-top: 14px;
+}
+.mc-panel .mc-detail :is(th, td) {
+  padding: 7px 4px;
+  font: 12px var(--st-mono);
+  border-color: var(--st-line);
+}
+.mc-panel .mc-detail thead th {
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--st-muted);
+}
+.mc-panel .mc-detail tbody tr:last-child {
+  color: var(--st-ink);
+  background: var(--st-accent-soft);
+}
+.mc-detail dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  padding-block: 6px;
+}
+.mc-detail dd {
+  margin: 0;
+  text-align: right;
+  color: var(--st-ink);
+  font-family: var(--st-mono);
+}
+@container (max-width: 1010px) {
+  .mc-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mc-detail {
+    border-top: 1px solid var(--st-line);
+    border-left: none;
+  }
+}

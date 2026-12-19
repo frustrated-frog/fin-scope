@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../../shared/api/client';
+import { MixUnavailable, useMixReport } from './MixRequest';
 import type { TrialSource } from './TradeReview';
 import { delta, MixAnalysis, pct, rho, type MixDay, type MixSummary } from './MixAnalysis';
 import './StrategyMix.css';
@@ -29,43 +29,15 @@ function same(a: Id, b: Id) {
   return a.job === b.job && a.family === b.family;
 }
 
-function useReport<T>(body: string, settled?: string) {
-  const [attempt, retry] = useState(0);
-  const key = JSON.stringify([body, settled, attempt]);
-  const [result, set] = useState<{ key: string; data?: T; error?: string }>();
-  useEffect(() => {
-    const controller = new AbortController();
-    api<T>('/api/quant/paper/versions/desk-studies', { method: 'POST', signal: controller.signal, body })
-      .then(data => {
-        if (!controller.signal.aborted) {
-          set({ key, data });
-        }
-      })
-      .catch(error => {
-        if (!controller.signal.aborted) {
-          set({ key, error: String(error) });
-        }
-      });
-    return () => controller.abort();
-  }, [body, key]);
-  return { ...(result?.key === key ? result : undefined), refresh: () => retry(n => n + 1) };
-}
-
-function Unavailable({ error, retry }: { error?: string; retry: () => void }) {
-  return <div className="mx-notice" role="status">
-    {error ? <>{error}<button type="button" onClick={retry}>重试</button></> : '正在核对共同收盘、成交与持仓…'}
-  </div>;
-}
-
 function Check({ job, family, second, partnerFamily, settled }: Pair & { settled?: string }) {
-  const { data, error, refresh } = useReport<Review>(JSON.stringify({
+  const { data, error, refresh } = useMixReport<Review>(JSON.stringify({
     mode: 'alphaMixCheck', version: 1, researchJob: job, researchFamily: family, second, partnerFamily,
   }), settled);
   if (!data) {
-    return <Unavailable error={error} retry={refresh} />;
+    return <MixUnavailable error={error} retry={refresh} />;
   }
   if (data.job !== job || data.family !== family || data.second !== second || data.partnerFamily !== partnerFamily) {
-    return <Unavailable error="核验结果与选中的两项研究不符" retry={refresh} />;
+    return <MixUnavailable error="核验结果与选中的两项研究不符" retry={refresh} />;
   }
   const watch = data.observation;
   const stages = { ...phases, forward: '前向模拟', observation: '预登记观察' } as const;
@@ -147,7 +119,7 @@ export function StrategyMix({ job, family, phase, source, onPhase, onForward, se
   const checking = checkedStage === stage;
   // Pin the first coverage-based match on subsequent stage changes, without refetching its original report.
   const peer = selection?.defaultFor === stage ? undefined : selection;
-  const { data, error, refresh, key } = useReport<Report>(JSON.stringify({
+  const { data, error, refresh, key } = useMixReport<Report>(JSON.stringify({
     mode: 'alphaMix', version: 1, researchJob: job, researchFamily: family, trialPhase: phase,
     trialSource: source, second: peer?.job, partnerFamily: peer?.family,
   }), settled);
@@ -195,7 +167,7 @@ export function StrategyMix({ job, family, phase, source, onPhase, onForward, se
         refresh();
       }}>刷新</button>
     </header>
-    {invalid || !data ? <Unavailable error={invalid ? '比较结果与所选研究或共同区间不符' : error} retry={refresh} />
+    {invalid || !data ? <MixUnavailable error={invalid ? '比较结果与所选研究或共同区间不符' : error} retry={refresh} />
       : 'reason' in data ? <div className="mx-notice" role="status">
         {peer && <>#{peer.job} · </>}{data.blocked?.find(b => peer && same(peer, b.partner))?.reason ?? data.reason}
         {peer && <button type="button" onClick={reset}>查看本阶段可选策略</button>}
