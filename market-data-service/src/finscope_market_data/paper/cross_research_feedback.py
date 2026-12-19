@@ -234,6 +234,7 @@ def recent(db, cutoff):
         SELECT j.id, j.state, w.result FROM paper_job j LEFT JOIN paper_walk_result w ON w.job=j.id
         WHERE j.state IN ('DONE','FAILED') AND j.created<? AND j.request->>'researchDate'<?
           AND j.request->>'personalStudy' IS NULL
+          AND json_type(j.request,'$.diagnosisTrial') IS NULL
           AND (j.request->>'crossSection'=1 OR j.request->>'dailyPython'=1)
         ORDER BY j.id DESC LIMIT 6
     """,

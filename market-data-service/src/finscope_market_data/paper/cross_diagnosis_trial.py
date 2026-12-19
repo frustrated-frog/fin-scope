@@ -270,6 +270,7 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("jobs", type=int, nargs="*")
     parser.add_argument("--all", action="store_true", help="逐一筛选注册的全市场候选原版")
+    parser.add_argument("--observe", action="store_true", help="仅为通过两段核验的方案开设全新配对模拟账户")
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     args = parser.parse_args()
     if bool(args.jobs) == args.all:
@@ -287,6 +288,12 @@ def main():
             continue
         row = saved["result"]
         print(job, row["paperTier"], *(row["revisionTest"][phase] for phase in PHASES), flush=True)
+        if args.observe and row["paperTier"]:
+            from . import cross_diagnosis_books
+            from .lab import PaperLab
+
+            paper = PaperLab(lab.path, None, index_store=lab.index_store)
+            print("独立配对模拟研究", cross_diagnosis_books.register(paper, job), flush=True)
 
 
 if __name__ == "__main__":

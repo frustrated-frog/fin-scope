@@ -14,6 +14,7 @@ from ..risk_factors import BENCHMARK
 from . import alpha_forward_prices, cross_allocation, cross_lot_retention, cross_targets, forward_attribution, research_rights
 from . import cross_contracts, cross_flows, cross_migration, cross_rights, personal_micro, personal_rights
 from .alpha_daily import get
+from .cross_experiment_archive import digest as experiment_digest
 from .cross_universe import DatedSelection, UniverseScreen
 from .cross_focus import marginal_budget
 from .cross_timing import environment
@@ -336,6 +337,30 @@ def activate_allocation(book, rows, weights, policy):
     book["crossReduceOnly"] = sorted(weights.keys() - rows.keys())
 
 
+def record_trial_decision(book, rows, raw, day, program):
+    trial = book.get("diagnosisTrial")
+    if not trial or len(trial["days"]) >= trial["window"]:
+        return
+    plan = book["crossPlan"]
+    observed = (getattr(program, "revision_checks", None) or {}).get(day)
+    prices = {code: raw[code].close for code in rows.keys() & raw.keys()}
+    record = {
+        "target": plan["day"], "frozen": plan["frozen"],
+        "frame": experiment_digest([list(rows), rows, prices]),
+        "weights": experiment_digest(book["crossTargets"]),
+        "orders": plan["orders"],
+    }
+    if not trial["control"] and observed is not None:
+        record["checks"] = {
+            "checked": sum(v is not None for v in observed.values()),
+            "hits": sum(v is True for v in observed.values()),
+            "missing": sum(v is None for v in observed.values()),
+        }
+    previous = trial["days"].setdefault(day, record)
+    if previous != record:
+        raise ValueError("同一实验账户不允许改写已冻结的收盘决策")
+
+
 def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *, capital_aware=False,
                    control=False, target_aware=False, portfolio_aware=False, panel=None):
     if portfolio_aware:
@@ -358,6 +383,7 @@ def prepare_orders(book, rows, raw, day, target, program, capital, clock, end, *
         activate_allocation(book, rows, weights, policy)
     if target_aware:
         freeze_weights(book, weights, day, target, published)
+        record_trial_decision(book, rows, raw, day, program)
     else:
         plan_weights(book, raw, day, target, weights, capital, published, end, track=capital_aware)
     return True

@@ -227,6 +227,7 @@ def dynamic_revisions(db, cutoff, *, leaders=False, store=None):
         WITH available AS (
             SELECT j.id FROM paper_job j JOIN paper_walk_result w ON w.job=j.id
             WHERE j.state='DONE' AND json_extract(j.request,'$.dynamicUniverse')=1
+              AND json_type(j.request,'$.diagnosisTrial') IS NULL
               AND json_extract(j.request,'$.researchDate')<? AND j.created<?
               AND json_type(j.request,'$.personalStudy') IS NULL
               AND (?=0 OR (json_extract(j.request,'$.portfolioAware')=1
