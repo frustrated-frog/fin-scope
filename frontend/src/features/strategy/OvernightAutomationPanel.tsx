@@ -10,6 +10,7 @@ import { HoldingFactorContext, OvernightFactorRanking, OvernightFactorPerformanc
 import { ShadowPerformance, ShadowRanking } from './OvernightShadow';
 import { LivePoolRisk } from './OvernightPoolRisk';
 import { OvernightPoolAudit } from './OvernightPoolAudit';
+import { SelectionTable, SelectionReading } from './OvernightSelection';
 import { OvernightMatrix } from './OvernightMatrix';
 import { OvernightSheet } from './OvernightSheet';
 import { OvernightPerformance } from './OvernightPerformance';
@@ -24,6 +25,7 @@ const states: Record<string, string> = {
 const formatTime = (value?: string) => value ? value.slice(0, 16).replace('T', ' ') : '待确认';
 
 const automationUrl = '/api/quant/overnight/automation';
+type RankingView = 'board' | 'horizon' | 'direction' | 'factor' | 'shadow';
 type PerformanceState = Pick<OvernightAutomationState, 'jobs' | 'joint'> & {
   history?: Pick<NonNullable<OvernightAutomationState['history']>, 'quantFactorComparison'>;
 };
@@ -77,7 +79,7 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
   const [archive, setArchive] = useState<OvernightReport>();
   const [analysis, setAnalysis] = useState<'shadow' | 'factors' | 'direction' | 'pool'>('shadow');
   const [chosenWindow, setChosenWindow] = useState('');
-  const [rankingView, setRankingView] = useState<'horizon' | 'direction' | 'factor' | 'shadow'>('horizon');
+  const [rankingView, setRankingView] = useState<RankingView>('board');
   const [expanded, setExpanded] = useState(false);
   const { state, error } = useAutomationState(`${automationUrl}?summary=true`);
   const details = useAutomationState(tool ? automationUrl : undefined);
@@ -118,15 +120,33 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
         && !isBaselineDirection(direction) && row.result.evidenceKind !== 'RETROSPECTIVE'
         && row.report?.evidenceKind !== 'RETROSPECTIVE' ? direction.upProbability ?? -1 : -1;
       return { ...row, direction, score };
-    }).sort((a, b) => b.score - a.score || a.result.instrumentCode.localeCompare(b.result.instrumentCode));
+    });
+  const directionRanked = new Set(results.filter(r => r.score >= 0).map(r => r.score)).size > 1;
+  if (directionRanked || !tail) {
+    results.sort((a, b) => b.score - a.score);
+  }
   const displayLimit = research.find(job => job.cutoff === activeWindow)?.displayLimit ?? state?.candidateLimit ?? 6;
   const factorJob = mode === 'TAIL_ENTRY' ? research.find(job => job.cutoff === activeWindow && job.quantFactors?.rows) : undefined;
   const sourceJob = mode === 'TAIL_ENTRY' ? research.find(job => job.cutoff === activeWindow && job.sourceStudy) : undefined;
   const windowJob = research.find(job => job.cutoff === activeWindow && !job.key.includes('|RECOVERY|'));
   const shadowJob = mode === 'TAIL_ENTRY' && windowJob?.shadowStudy ? windowJob : undefined;
-  const showShadow = rankingView === 'shadow' && !!shadowJob;
-  const showHorizons = rankingView === 'horizon' && !!sourceJob;
-  const showFactors = rankingView === 'factor' && !!factorJob;
+  const board = sourceJob?.selectionBoard;
+  const available: Array<[RankingView, string]> = [];
+  if (board) {
+    available.push(['board', '次日 10:00 主榜']);
+  }
+  if (sourceJob) {
+    available.push(['horizon', '分时收益排序']);
+  }
+  if (shadowJob) {
+    available.push(['shadow', 'V2 排序研究']);
+  }
+  available.push(['direction', '原预测排序']);
+  if (factorJob) {
+    available.push(['factor', '量化因子对照']);
+  }
+  const activeRanking = available.some(([key]) => key === rankingView) ? rankingView
+    : board ? 'board' : sourceJob ? 'horizon' : 'direction';
   const visibleResults = mode === 'TAIL_ENTRY' && !expanded ? results.slice(0, displayLimit) : results;
   useEffect(() => { setExpanded(false); }, [mode, activeWindow, latestDay]);
   const problem = latest.find(job => (!activeWindow || job.cutoff === activeWindow) && ['FAILED', 'MISSED', 'INTERRUPTED', 'SKIPPED', 'NO_PREDICTION'].includes(job.status));
@@ -203,17 +223,26 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
       <p className="overnight-auto-notice">量价实验未完成，仍保留原预测与其他实验结果。</p>}
     {research.some(job => job.cutoff === activeWindow && job.shadowStudy?.stagedError) &&
       <p className="overnight-auto-notice">分段与融合实验本次计算失败，原预测和 V2 结果仍可查看。</p>}
-    {(factorJob || sourceJob || shadowJob) && <div className="overnight-window-filter" role="group" aria-label="候选排序">
-      {sourceJob && <button type="button" aria-pressed={showHorizons} onClick={() => setRankingView('horizon')}>分时收益排序</button>}
-      {shadowJob && <button type="button" aria-pressed={showShadow} onClick={() => setRankingView('shadow')}>V2 排序研究</button>}
-      <button type="button" title="按次日收盘上涨概率排序" aria-pressed={!showFactors && !showHorizons && !showShadow} onClick={() => setRankingView('direction')}>原预测排序</button>
-      {factorJob && <button type="button" aria-pressed={showFactors} onClick={() => setRankingView('factor')}>量化因子对照</button>}
+    {(windowJob?.selectionError || windowJob?.shadowStudy?.selectionError) &&
+      <p className="overnight-auto-notice">联合排序暂时无法核验，仍可查看原分时估计。</p>}
+    {available.length > 1 && <div className="overnight-window-filter on-view-switch" role="group" aria-label="候选排序">
+      {board ? <>
+        <button type="button" aria-pressed={activeRanking === 'board'} onClick={() => setRankingView('board')}>候选主榜</button>
+        <select aria-label="其他候选视图" value={activeRanking} onChange={e => setRankingView(e.target.value as RankingView)}>
+          <option value="board">{activeRanking === 'board' ? '其他排序与退出时点' : '返回候选主榜'}</option>
+          {available.slice(1).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </> : available.map(([key, label]) => <button type="button" key={key} aria-pressed={activeRanking === key}
+        title={key === 'direction' ? '按次日收盘上涨概率排序' : undefined} onClick={() => setRankingView(key)}>{label}</button>)}
     </div>}
-    {showShadow && shadowJob ? <ShadowRanking key={shadowJob.key} job={shadowJob}
-      onSelect={code => setSelected(`${shadowJob.key}-${code}`)} /> : showHorizons && sourceJob ? <HorizonRanking key={sourceJob.key} job={sourceJob}
-      onSelect={code => setSelected(`${sourceJob.key}-${code}`)} /> : showFactors && factorJob?.quantFactors ? <OvernightFactorRanking data={factorJob.quantFactors} results={factorJob.results}
+    {activeRanking === 'board' && board && sourceJob ? <SelectionTable key={sourceJob.key} job={sourceJob} board={board}
+      onSelect={code => setSelected(`${sourceJob.key}-${code}`)} /> : activeRanking === 'shadow' && shadowJob ? <ShadowRanking key={shadowJob.key} job={shadowJob}
+      onSelect={code => setSelected(`${shadowJob.key}-${code}`)} /> : activeRanking === 'horizon' && sourceJob ? <HorizonRanking key={sourceJob.key} job={sourceJob}
+      onSelect={code => setSelected(`${sourceJob.key}-${code}`)} /> : activeRanking === 'factor' && factorJob?.quantFactors ? <OvernightFactorRanking data={factorJob.quantFactors} results={factorJob.results}
       onSelect={code => setSelected(`${factorJob.key}-${code}`)} /> : <>
-    {mode === 'TAIL_ENTRY' && results.length > 0 && <p className="overnight-auto-detail-note">已研究 {results.length} 只，按次日上涨概率排列；历史比例和证据不足项列后。排序不代表已验证有效。</p>}
+    {mode === 'TAIL_ENTRY' && results.length > 0 && <p className="overnight-auto-detail-note">
+      {directionRanked ? `已研究 ${results.length} 只，按次日收盘上涨概率排列。历史比例和证据不足项列后。`
+        : '本窗缺少可区分个股的收盘上涨概率，保留扫描顺序。'}</p>}
     <div className="overnight-candidate-list">{visibleResults.map(({ job, result, direction }) => {
       const net = job.shadowStudy?.distribution?.targets['10:00']?.rows?.find(
         r => r.reportId === result.reportId && r.code === result.instrumentCode);
@@ -261,6 +290,8 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
     </OvernightSheet>}
     {selectedResult && <OvernightSheet title={`${selectedResult.job.candidates?.find(item => item.instrumentCode === selectedResult.result.instrumentCode)?.instrumentName ?? selectedResult.job.sourceStudy?.extra.find(item => item.instrumentCode === selectedResult.result.instrumentCode)?.instrumentName ?? selectedResult.job.instrumentName ?? selectedResult.result.instrumentCode} · ${selectedResult.job.cutoff}`} onClose={() => setSelected(undefined)}>
       <p>数据窗口 {selectedResult.job.signalDate} {selectedResult.job.cutoff} · 入选观察不等于看涨。</p>
+      {selectedResult.job.selectionBoard && <SelectionReading board={selectedResult.job.selectionBoard}
+        code={selectedResult.result.instrumentCode} reportId={selectedResult.result.reportId} />}
       {mode === 'AFTER_CLOSE_HOLDING' && <HoldingDistribution job={selectedResult.job}
         code={selectedResult.result.instrumentCode} reportId={selectedResult.result.reportId} />}
       {selectedResult.job.quantFactors && mode === 'AFTER_CLOSE_HOLDING' && <HoldingFactorContext context={selectedResult.job.quantFactors}

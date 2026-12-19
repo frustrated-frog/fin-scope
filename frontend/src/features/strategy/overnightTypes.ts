@@ -1,3 +1,4 @@
+import type { SelectionBoard } from './overnightTailSelectionTypes';
 import type { PoolAudit, RiskDay } from './overnightPoolTypes';
 import type { ShadowStudy, ShadowSummary } from './overnightShadowTypes';
 import type { OvernightJointPrediction, OvernightJointState } from './overnightJointTypes';
@@ -81,6 +82,7 @@ export interface OvernightAutomationJob {
   poolRisk?: RiskDay;
   sourceStudy?: SourceStudy;
   shadowStudy?: ShadowStudy; shadowError?: string;
+  selectionBoard?: SelectionBoard; selectionError?: string;
   windowDiagnostic?: { previousTickAt?: string; detectedAt?: string; gapSeconds?: number; scanStatus?: string };
   quoteCheck?: { verified: Record<string, unknown>; excluded: Record<string, string>; maxAgeSeconds: number };
   extraResults?: OvernightAutomationJob['results'];

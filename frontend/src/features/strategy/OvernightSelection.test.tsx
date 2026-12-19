@@ -1,0 +1,77 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, test, vi } from 'vitest';
+import { apiResponse } from '../../test/apiEnvelope';
+import { OvernightAutomationPanel } from './OvernightAutomationPanel';
+import { SelectionTable } from './OvernightSelection';
+import type { SelectionBoard } from './overnightTailSelectionTypes';
+import type { OvernightAutomationJob } from './overnightTypes';
+
+function fixture() {
+  const rows = [5, 3, 4, 1, 6, 2, 0].map((id, i) => ({
+    reportId: `r${id}`, code: `c${id}`, priorOnly: true, rank: i + 1, expected: -.006, profit: .41, loss: .32,
+    returnRank: i + 1, profitRank: i + 1, returnSignal: -.01, profitSignal: .38,
+  }));
+  const board: SelectionBoard = {
+    origin: 'REPLAY', computedAt: '2026-12-20T02:00:00', forecast: {
+      version: 'overnight-tail-selection-v1', asOf: '2026-12-18T14:45:00', target: '10:00', costBps: 20,
+      days: 23, samples: 301, through: '2026-12-18T11:00:00', returnWeight: 2, lossThreshold: -.02, rows,
+    },
+  };
+  const base = [0, 1, 3, 2, 4, 6].map(id => ({ code: `c${id}`, reportId: `r${id}`, expected: .01 }));
+  const target = { family: 'DAILY_MINUTE' as const, base, expanded: base };
+  const job: OvernightAutomationJob = {
+    key: '2026-12-18|TAIL|14:45', signalDate: '2026-12-18', mode: 'TAIL_ENTRY', cutoff: '14:45',
+    phase: 'PREDICT', status: 'PARTIAL', startedAt: '2026-12-18T14:45:00', attempts: 1, selectionBoard: board,
+    sourceStudy: { origin: 'FORWARD', base: rows.map(r => r.code), expanded: [], extra: [],
+      targets: { OPEN: target, '10:00': target, '14:30': target, CLOSE: target } },
+    candidates: rows.map(r => ({ instrumentCode: r.code, instrumentName: `样本${r.code}` })),
+    results: [...rows.map(r => ({ instrumentCode: r.code, reportId: r.reportId, status: 'WATCH',
+      direction: { target: 'NEXT_SESSION_CLOSE_VS_DECISION_PRICE', upProbability: .93, selectedModel: 'PRIOR',
+        protocol: 'prior', reason: '', status: 'BASELINE' } })), { instrumentCode: 'other', status: 'SKIPPED', reason: '报价过期' }],
+  };
+  return { job, board };
+}
+
+test('keeps the default horizon order, compares the union of both top threes and opens the matching report', async () => {
+  const { job } = fixture();
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse({ enabled: true, jobs: [job], serverTime: '2026-12-20T02:10:00' })));
+  render(<OvernightAutomationPanel mode="TAIL_ENTRY" records={[]} renderReport={() => null} />);
+  const table = await screen.findByRole('table', { name: '分时与联合候选对照' });
+  expect(within(table).getAllByRole('button')[0]).toHaveTextContent('样本c0');
+  expect(screen.getByText(/联合估计为历史试算/)).toBeVisible();
+  expect(screen.getByText('联合扣费期望为正 0 / 7 只')).toBeVisible();
+  expect(screen.queryByText('93.0%')).not.toBeInTheDocument();
+  expect(screen.queryByText('收盘上涨概率')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: /联合顺序/ }));
+  expect(within(table).getAllByRole('button')[0]).toHaveTextContent('样本c5');
+  expect(within(table).getByText('未覆盖')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: /只看两榜前三 · 重合 1 只/ }));
+  expect(within(table).getAllByRole('button').map(b => b.textContent)).toEqual(['样本c5', '样本c3', '样本c4', '样本c1', '样本c0']);
+  await userEvent.click(screen.getByRole('button', { name: '样本c3' }));
+  const details = screen.getByRole('dialog');
+  expect(within(details).getByText(/联合第 2 名 · 历史试算/)).toBeVisible();
+  expect(within(details).getByText(/回归净收益 -1.00%/)).toBeVisible();
+  await userEvent.click(within(details).getByRole('button', { name: '关闭详情' }));
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: '其他候选视图' }), 'direction');
+  expect(screen.getByText(/保留扫描顺序/)).toBeVisible();
+  expect(screen.queryByText('93.0%')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '候选主榜' }));
+  expect(screen.getByRole('button', { name: /分时顺序/ })).toHaveAttribute('aria-pressed', 'true');
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: '其他候选视图' }), 'horizon');
+  expect(screen.getByRole('group', { name: '次日退出时点' })).toBeVisible();
+});
+
+test('labels live estimates, keeps boundary ties and rejects mismatched original predictions', async () => {
+  const { job, board } = fixture();
+  board.origin = 'FORWARD';
+  board.forecast.rows[3].rank = 3;
+  job.sourceStudy!.targets['10:00'].base[0].reportId = 'wrong';
+  render(<SelectionTable board={board} job={job} onSelect={() => undefined} />);
+  expect(screen.getByText(/两组预测当时冻结/)).toBeVisible();
+  expect(screen.getByRole('button', { name: '分时顺序 · 5' })).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: /含并列/ }));
+  expect(screen.getByRole('button', { name: '样本c1' })).toBeVisible();
+  await userEvent.click(screen.getByText(/排序依据/));
+  expect(screen.getByText(/报价过期/)).toBeVisible();
+});

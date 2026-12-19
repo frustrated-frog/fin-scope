@@ -1,3 +1,4 @@
+import type { SelectionSummary } from './overnightTailSelectionTypes';
 import type { EstimateFamily, ExitHorizon } from './overnightTypes';
 
 interface Training {
@@ -234,6 +235,7 @@ export interface RegimeProfile {
 }
 
 export interface ShadowStudy {
+  selectionError?: string;
   regime?: RegimeStudy; regimeError?: string;
   lossGuard?: LossStudy; lossGuardError?: string;
   distribution?: DistributionStudy; distributionError?: string;
@@ -249,6 +251,7 @@ export interface ShadowStudy {
 }
 
 export interface ShadowSummary {
+  selection?: SelectionSummary; selectionError?: string;
   regime?: { version: string; profiles: RegimeProfile[] }; regimeError?: string;
   lossGuard?: { version: string; target: '10:00'; groups: LossGroup[] }; lossGuardError?: string;
   distribution?: {

@@ -1,0 +1,105 @@
+import type { EstimateFamily } from './overnightTypes';
+
+export interface SelectionRow {
+  code: string;
+  reportId: string;
+  priorOnly: boolean;
+  rank: number;
+  returnSignal: number;
+  profitSignal: number;
+  returnRank: number;
+  profitRank: number;
+  expected: number;
+  profit: number;
+  loss: number;
+}
+
+export interface SelectionBoard {
+  origin: 'FORWARD' | 'REPLAY';
+  computedAt: string;
+  forecast: {
+    version: string;
+    asOf: string;
+    target: '10:00';
+    costBps: number;
+    lossThreshold: number;
+    returnWeight: number;
+    days: number;
+    samples: number;
+    through: string;
+    rows: SelectionRow[];
+  };
+}
+
+type Arm = 'original' | 'selected';
+interface PickStats {
+  profit: number;
+  net: number;
+  loss: number;
+}
+interface Differences {
+  wins: number;
+  ties: number;
+  withoutBest: number | null;
+}
+interface Comparison {
+  paired: number;
+  original?: PickStats;
+  selected?: PickStats;
+  profit?: Differences;
+  net?: Differences;
+}
+interface SelectionPairs extends Comparison {
+  windows: number;
+  short: number;
+  tied: number;
+  pending: number;
+  includingTies: Comparison;
+}
+interface SelectionErrors {
+  predicted: number;
+  predictedLoss: number;
+  profitBrier: number;
+  lossBrier: number;
+  mae: number;
+}
+export interface SelectionDay {
+  day: string;
+  family?: EstimateFamily;
+  shared: number;
+  size: number;
+  status: 'PAIRED' | 'TIED' | 'OPEN' | 'SHORT';
+  lists?: Record<Arm, Record<string, number>>;
+  missing?: string[];
+  metrics?: Record<Arm, PickStats>;
+}
+export interface SelectionGroup {
+  cutoff: string;
+  costBps: number;
+  segment: 'DEVELOPMENT' | 'HOLDOUT' | 'LATER_REPLAY' | 'FORWARD';
+  start: string;
+  end: string;
+  scores: {
+    days: number;
+    samples: number;
+    predictions: number;
+    actual?: number;
+    actualLoss?: number;
+    control?: SelectionErrors;
+    distribution?: SelectionErrors;
+    selected?: SelectionErrors;
+  };
+  top: SelectionPairs;
+  displayed: SelectionPairs;
+  other: Array<SelectionPairs & { k: number }>;
+  history: SelectionDay[];
+  accounts: Array<{ arm: Arm; capital: number; end: string; return: number; drawdown: number; fees: number;
+    fills: number; unfilled: number; remaining: number; warnings: number }>;
+}
+export interface SelectionSummary {
+  version: string;
+  target: '10:00';
+  groups: SelectionGroup[];
+  holdoutStart: string;
+  holdoutEnd: string;
+}
