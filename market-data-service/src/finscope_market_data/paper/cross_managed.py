@@ -6,6 +6,7 @@ from .cross_cycle import CycleProgram, persistence
 from .cross_focus import valuations
 from .cross_opportunity import quality_inputs
 from .cross_panel import period
+from .cross_position_ledger import snapshot as position_snapshot
 from .cross_timing import TimingProgram, environment
 from .personal_costs import concentration
 from .personal_profile import PersonalRuntime
@@ -94,6 +95,8 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
                                      attribution=attribution)
     executed["contributions"] = cross_contributions.compare(attribution.points, capital, executed["indexCurve"])
     if daily:
+        if not isinstance(runtime, PersonalRuntime):
+            executed["positionLedger"] = position_snapshot(attribution.points[0])
         executed["tradeReview"] = cross_contributions.trade_review(
             attribution.points[0], capital, panel=panel, detail=True)
         executed["controlReview"] = cross_contributions.trade_review(

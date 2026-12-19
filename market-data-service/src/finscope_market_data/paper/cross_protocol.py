@@ -332,7 +332,8 @@ def review_execution(row):
     sample = row.get("execution", {}).get("holdout") or (
         row.get("dailyExecution", {}).get("holdout") if "selection" in row else {}) or {}
     return {k: cross_contributions.compact(v, {}, 5) if k == "contributions" else v
-            for k, v in sample.items() if k not in ("curve", "orders", "controlOrders", "indexCurve", "pnlAttribution")}
+            for k, v in sample.items() if k not in (
+                "curve", "orders", "controlOrders", "indexCurve", "pnlAttribution", "positionLedger")}
 
 
 def review_batch(invoke, studies, *, evidence=None, iterate=False):
@@ -342,7 +343,7 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
             for phase in ("development", "holdout")},
          **({"labelClock": row["labelClock"],
              "dailyExecution": {k: v for k, v in row.get("dailyExecution", {}).get("holdout", {}).items()
-                                if k not in ("curve", "orders", "controlOrders", "indexCurve")}} if iterate else {}),
+                                if k not in ("curve", "orders", "controlOrders", "indexCurve", "positionLedger")}} if iterate else {}),
          **({"replicatesControl": True} if row.get("replicatesControl") else {}),
          **({"revisionOf": row["revisionOf"]} if row.get("revisionOf") else {}),
          **({"revisionEffect": row["revisionEffect"]} if row.get("revisionEffect") else {}),

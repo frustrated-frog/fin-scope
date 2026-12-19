@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from finscope_market_data.paper import cross_live, cross_managed
+from finscope_market_data.paper import cross_job, cross_live, cross_managed, cross_position_ledger, cross_protocol
 from finscope_market_data.paper.engine import SHANGHAI, new_book
 from finscope_market_data.paper.python_runtime import PythonStrategy
 
@@ -86,6 +86,15 @@ def test_next_decision_receives_fills_not_fractional_targets_and_matches_forward
         assert pnl["difference"]["net"] == pytest.approx(actual["strategy"]["net"] * 10000)
         assert pnl["control"]["net"] == 0
         assert "trades" not in actual["tradeReview"] and "controlReview" not in actual
+        assert actual["positionLedger"][DAYS[1]]["positionValues"] == {"600001": 1100.0}
+        events = [[o for o in actual["orders"] if o["at"][:10] == day] for day in DAYS[1:]]
+        cross_position_ledger.verify(actual, events, actual["positionLedger"])
+        assert "positionLedger" not in cross_protocol.review_execution({"selection": {}, "dailyExecution": {"holdout": actual}})
+        preview = actual.copy()
+        cross_job.trim_execution(preview)
+        assert "positionLedger" not in preview
+    else:
+        assert "positionLedger" not in actual
     state = states[DAYS[1], False]
     assert state["cash"] == 8994.5 and state["equity"] == 10094.5 and state["fees"] == 5
     assert state["positions"] == {"600001": 100}
