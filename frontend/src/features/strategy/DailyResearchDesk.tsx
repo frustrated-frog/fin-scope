@@ -5,6 +5,7 @@ import type { CrossCampaign } from './CrossSectionResearch';
 import { TradeReview, type TrialSource } from './TradeReview';
 import { StageAttribution } from './StageAttribution';
 import { RegimeReview } from './RegimeReview';
+import { StrategyMix } from './StrategyMix';
 import { ForwardReviewDetail, ReviewPreview, reviewLabels, reviewRate } from './ForwardReview';
 import { VariantComparison } from './VariantComparison';
 import { TerminalSeries } from './TerminalSeries';
@@ -35,7 +36,7 @@ export type RevisionEffect = Record<Phase, PhaseEffect> & {
   rightsChanges?: { phase: Phase; side: 'strategy' | 'control'; archived: number; replay: number }[];
 };
 const phases = { development: '开发段', holdout: '留出段' } as const;
-export const studyLink = /^#cross-research-(\d+)(-forward)?$/;
+export const studyLink = /^#cross-research-(\d+)(-forward)?(-mix)?$/;
 const filters = ['全部', '历史回测', '前向研究'] as const;
 const rate = new Intl.NumberFormat('zh-CN', {
   style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero',
@@ -101,8 +102,8 @@ function StudyChart({ sample }: { sample: Sample }) {
   </div>;
 }
 
-function StudyPreview({ entry, phase, forward, expanded, toggle }: {
-  entry: Entry; phase: Phase; forward: boolean; expanded: boolean; toggle: () => void;
+function StudyPreview({ entry, phase, forward, expanded, toggle, compare }: {
+  entry: Entry; phase: Phase; forward: boolean; expanded: boolean; toggle: () => void; compare?: () => void;
 }) {
   const { batch, study } = entry;
   const sample = sampleOf(study, phase);
@@ -113,6 +114,7 @@ function StudyPreview({ entry, phase, forward, expanded, toggle }: {
   return <section className="dr-preview" aria-label="选中研究概览">
     <div className="dr-title">
       <h4><span>#{batch.id}</span> {study?.name ?? '研究进度'}</h4>
+      {!expanded && compare && <button type="button" onClick={compare}>策略互补</button>}
       <button type="button" aria-expanded={expanded} onClick={toggle}>{expanded ? '收起详情 ↑' : '查看详情 ↓'}</button>
     </div>
     {forward && study?.forwardReview ? <ReviewPreview review={study.forwardReview} versions={study.versions} /> : <>
@@ -249,6 +251,7 @@ export function DailyResearchDesk({ campaigns, children }: {
   const [trial, setTrial] = useState<{ key: string; source: TrialSource }>();
   const [forward, setForward] = useState(false);
   const [expanded, expand] = useState(false);
+  const [mixKey, setMixKey] = useState<string>();
   const desk = useRef<HTMLElement>(null);
   const detail = useRef<HTMLElement>(null);
   const entries: Entry[] = campaigns.flatMap(batch => (batch.studies.length ? batch.studies : [undefined])
@@ -260,6 +263,15 @@ export function DailyResearchDesk({ campaigns, children }: {
   const rows = entries.filter(entry => matches(entry, filter) && (!forward || !!entry.study?.forwardReview) &&
     ('#' + entry.batch.id + ' ' + entry.batch.day + ' ' + (entry.study?.name ?? '')).toLowerCase().includes(keyword));
   const active = rows.find(row => row.key === selection) ?? rows[0];
+  const canCompare = active?.study?.portfolioAware && active.study.selection?.mode === 'MARKET_DAILY' &&
+    (!active.batch.state || active.batch.state === 'DONE');
+  const comparing = canCompare && mixKey === active.key;
+  const mixPhase = comparing ? (forward ? '前向模拟' : phases[phase] + '回测') : undefined;
+  const openMix = () => {
+    setMixKey(active.key);
+    setTrial(undefined);
+    expand(true);
+  };
   const sample = sampleOf(active?.study, phase);
   const live = active?.study?.forwardContributions;
   const paired = live && !('reason' in live) ? live.pnlAttribution : live;
@@ -300,6 +312,7 @@ export function DailyResearchDesk({ campaigns, children }: {
       setFilter(pairedView ? '前向研究' : '全部');
       setForward(pairedView);
       setTrial(undefined);
+      setMixKey(match?.[3] ? entryKey(batch, batch.studies[0]) : undefined);
       select(entryKey(batch, batch.studies[0]));
       expand(true);
     }
@@ -325,7 +338,7 @@ export function DailyResearchDesk({ campaigns, children }: {
     if (expanded) {
       detail.current?.scrollIntoView?.({ block: 'start' });
     }
-  }, [expanded, active?.key]);
+  }, [expanded, active?.key, mixPhase]);
 
   if (!entries.length) {
     return null;
@@ -389,7 +402,8 @@ export function DailyResearchDesk({ campaigns, children }: {
           </button>;
         })}
       </div>
-      <StudyPreview entry={active} phase={phase} forward={forward} expanded={expanded} toggle={() => expand(!expanded)} />
+      <StudyPreview entry={active} phase={phase} forward={forward} expanded={expanded}
+        compare={canCompare ? openMix : undefined} toggle={() => { setMixKey(undefined); expand(!expanded); }} />
     </div> : <div className="dr-empty" role="status">没有匹配的研究
       <button type="button" onClick={() => { setQuery(''); chooseFilter('全部'); }}>重置筛选</button>
     </div>}
@@ -397,25 +411,32 @@ export function DailyResearchDesk({ campaigns, children }: {
     {active && expanded && <section className="dr-detail" ref={detail} key={active.key}
       id={'cross-research-' + active.batch.id} aria-label="日频研究详情">
       <div className="dr-title">
-        <h4>#{active.batch.id} {active.study?.name ?? '研究进度'} · {status(active)}</h4>
+        <h4>#{active.batch.id} {active.study?.name ?? '研究进度'} · {mixPhase ?? status(active)}</h4>
+        {canCompare && <div className="dr-phase" role="group" aria-label="日频研究视图">
+          <button type="button" aria-pressed={!comparing} onClick={() => setMixKey(undefined)}>单策略复盘</button>
+          <button type="button" aria-pressed={!!comparing} onClick={openMix}>策略互补</button>
+        </div>}
         <button type="button" onClick={() => { expand(false); desk.current?.scrollIntoView?.({ block: 'start' }); }}>返回列表 ↑</button>
       </div>
-      {forward && active.study?.forwardReview && <ForwardReviewDetail
-        review={active.study.forwardReview} versions={active.study.versions} />}
-      {!forward && source === original && active.study && <ResearchFeedback study={active.study} phase={phase} />}
-      {active.study?.portfolioAware && active.study.selection?.mode === 'MARKET_DAILY' &&
-        (!active.batch.state || active.batch.state === 'DONE') && (source === original || forward) &&
-        <RegimeReview job={active.batch.id} family={active.study.family} phase={phase} source={source}
-          settled={active.study.forwardReview?.total?.end} onPhase={showHistory}
-          onForward={active.study.forwardReview ? () => changeSource('forward') : undefined} />}
-      {!forward && active.study?.revisionEffect && <RevisionDiagnosis data={active.study.revisionEffect}
-        phase={phase} change={showHistory} range={active.study[phase]} />}
-      {sample?.pnlAttribution && <StageAttribution key={phase} history={sample.pnlAttribution}
-        forward={paired} phase={phase} onPhase={showHistory} source={source} original={original}
-        onForward={() => changeSource('forward')}
-        names={Object.fromEntries(knownStocks.filter(row => row.name).map(row => [row.code, row.name!]))} />}
-      {comparison}
-      {children(active.batch, active.study)}
+      {comparing && active.study ? <StrategyMix key={active.key} job={active.batch.id} family={active.study.family} phase={phase}
+        source={forward ? 'forward' : original} onPhase={showHistory} settled={active.study.forwardReview?.total?.end}
+        onForward={active.study.forwardReview ? () => changeSource('forward') : undefined} /> : <>
+        {forward && active.study?.forwardReview && <ForwardReviewDetail
+          review={active.study.forwardReview} versions={active.study.versions} />}
+        {!forward && source === original && active.study && <ResearchFeedback study={active.study} phase={phase} />}
+        {canCompare && active.study && (source === original || forward) &&
+          <RegimeReview job={active.batch.id} family={active.study.family} phase={phase} source={source}
+            settled={active.study.forwardReview?.total?.end} onPhase={showHistory}
+            onForward={active.study.forwardReview ? () => changeSource('forward') : undefined} />}
+        {!forward && active.study?.revisionEffect && <RevisionDiagnosis data={active.study.revisionEffect}
+          phase={phase} change={showHistory} range={active.study[phase]} />}
+        {sample?.pnlAttribution && <StageAttribution key={phase} history={sample.pnlAttribution}
+          forward={paired} phase={phase} onPhase={showHistory} source={source} original={original}
+          onForward={() => changeSource('forward')}
+          names={Object.fromEntries(knownStocks.filter(row => row.name).map(row => [row.code, row.name!]))} />}
+        {comparison}
+        {children(active.batch, active.study)}
+      </>}
     </section>}
   </article>;
 }

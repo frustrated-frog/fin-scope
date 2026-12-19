@@ -73,6 +73,39 @@ it('前向列表与详情切换同一对模拟账户，缺少资料不沿用前�
   expect(preview.queryByText('双方收盘日期不一致')).toBeNull();
 });
 
+it('策略互补链接直达前向组合，切回历史只读原撮合来源，收起后恢复单策略', () => {
+  const batch = pairedCampaign();
+  batch.studies[0].selection = {
+    mode: 'MARKET_DAILY', rule: { rankBy: 'quality', descending: true, count: 4, filters: [] },
+  };
+  const original = window.location.href;
+  const request = vi.spyOn(client, 'api').mockReturnValue(new Promise<never>(() => {}));
+  try {
+    window.history.replaceState(null, '', '#cross-research-81-forward-mix');
+    render(<CrossSectionResearch campaigns={[batch]} />);
+    const mix = within(screen.getByLabelText('策略互补分析'));
+    expect(mix.getByText('前向模拟')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByLabelText('前向持续验证')).toBeNull();
+    expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toMatchObject({
+      mode: 'alphaMix', researchJob: 81, researchFamily: 'QUALITY', trialSource: 'forward',
+    });
+    fireEvent.click(mix.getByText('开发段'));
+    expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toMatchObject({
+      mode: 'alphaMix', trialSource: 'daily', trialPhase: 'development',
+    });
+    fireEvent.click(screen.getByText('返回列表 ↑'));
+    expect(screen.queryByLabelText('策略互补分析')).toBeNull();
+    expect(screen.getByText('策略互补')).toBeVisible();
+    fireEvent.click(screen.getByText('查看详情 ↓'));
+    expect(screen.getByText('单策略复盘')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByLabelText('策略互补分析')).toBeNull();
+  } finally {
+    window.history.replaceState(null, '', original);
+    request.mockRestore();
+  }
+});
+
 it('直达冻结后验证，区分没有成交和两边成交相同，回看历史后可切回模拟', () => {
   const batch = pairedCampaign();
   const review = batch.studies[0].forwardReview!;
