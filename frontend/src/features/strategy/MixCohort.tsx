@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { delta, MixAnalysis, pct, rho, type MixDay, type MixSummary } from './MixAnalysis';
-import { MixUnavailable, useMixReport } from './MixRequest';
+import { StudyUnavailable, useStudyReport } from './StudyRequest';
 import './MixCohort.css';
 
 type Member = { job: number; version: number; name?: string; end?: string; reason?: string };
@@ -110,7 +110,7 @@ function sameSnapshot(sample: Sample, focus: Pair, drill: Drill) {
 
 function Ledger({ sample, focus, back }: { sample: Sample; focus: Pair; back: () => void }) {
   const [job, second] = focus.jobs;
-  const { data, error, refresh } = useMixReport<Drill | { reason: string }>(JSON.stringify({
+  const { data, error, refresh } = useStudyReport<Drill | { reason: string }>(JSON.stringify({
     mode: 'alphaMixCohort', version: 1, cohortWindow: sample.window, researchJob: job, second,
   }));
   return <section className="mc-ledger" aria-label="全组共同区间逐日明细">
@@ -119,7 +119,7 @@ function Ledger({ sample, focus, back }: { sample: Sample; focus: Pair; back: ()
       <strong>{focus.jobs.map(id => '#' + id + ' ' + sample.members.find(m => m.job === id)?.name).join(' × ')}</strong>
       <span>全组共同 {sample.days} 日</span>
     </div>
-    {!data ? <MixUnavailable error={error} retry={refresh} /> : 'reason' in data ?
+    {!data ? <StudyUnavailable error={error} retry={refresh} /> : 'reason' in data ?
       <div className="mx-notice" role="status">{data.reason}</div> : !sameSnapshot(sample, focus, data) ?
         <div className="mx-notice" role="status">成员、结算日期或表现已变化，请刷新全组矩阵。</div> :
         <MixAnalysis job={job} second={second} data={data.selected} rows={data.selected.rows} />}
@@ -198,7 +198,7 @@ function valid(sample: Sample, period: Period) {
 
 export function MixCohort({ job, settled }: { job: number; settled?: string }) {
   const [period, change] = useState<Period>('registered');
-  const { data, error, refresh, key } = useMixReport<Response>(
+  const { data, error, refresh, key } = useStudyReport<Response>(
     JSON.stringify({ mode: 'alphaMixCohort', version: 1, cohortWindow: period }), settled);
   const invalid = data && (data.window !== period || (!('reason' in data) && !valid(data, period)));
   const reg = data?.registration;
@@ -213,7 +213,7 @@ export function MixCohort({ job, settled }: { job: number; settled?: string }) {
         `${data.base} 至 ${data.end} 收盘 · ${data.days} 个共同收益日`}</span>}
       <button type="button" disabled={!data && !error} onClick={refresh}>刷新</button>
     </header>
-    {invalid || !data ? <MixUnavailable retry={refresh} error={invalid ? '登记成员、组合数量或全组结算区间不一致' : error} /> : <>
+    {invalid || !data ? <StudyUnavailable retry={refresh} error={invalid ? '登记成员、组合数量或全组结算区间不一致' : error} /> : <>
       {reg && <div className="mc-meta">
         <strong>{data.members && `${data.members.length} 个账户　`}{reg.pairs} 组</strong>
         <span>登记于 {reg.createdAt.slice(0, 16).replace('T', ' ')}　基期 {reg.base} 收盘</span>

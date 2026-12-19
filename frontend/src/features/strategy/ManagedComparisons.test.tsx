@@ -73,6 +73,35 @@ it('前向列表与详情切换同一对模拟账户，缺少资料不沿用前�
   expect(preview.queryByText('双方收盘日期不一致')).toBeNull();
 });
 
+it('只有主动打开失效诊断才请求跨段数据，退出时取消并保留当前研究', () => {
+  const batch = pairedCampaign();
+  batch.studies[0].selection = {
+    mode: 'MARKET_DAILY', rule: { rankBy: 'quality', descending: true, count: 4, filters: [] },
+  };
+  const original = window.location.href;
+  const request = vi.spyOn(client, 'api').mockReturnValue(new Promise<never>(() => {}));
+  try {
+    render(<CrossSectionResearch campaigns={[batch]} />);
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '失效诊断' }));
+    expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toEqual({
+      mode: 'alphaDecay', version: 1, researchJob: 81, researchFamily: 'QUALITY', trialSource: 'daily',
+    });
+    fireEvent.click(screen.getByText('策略互补'));
+    expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(screen.queryByLabelText('策略失效诊断')).toBeNull();
+    fireEvent.click(screen.getByText('返回列表 ↑'));
+    window.history.replaceState(null, '', '#cross-research-81-decay');
+    fireEvent(window, new HashChangeEvent('hashchange'));
+    expect(screen.getByLabelText('策略失效诊断')).toBeVisible();
+    expect(screen.queryByLabelText('策略互补分析')).toBeNull();
+    expect(screen.getByRole('button', { name: '失效诊断' })).toHaveAttribute('aria-pressed', 'true');
+  } finally {
+    window.history.replaceState(null, '', original);
+    request.mockRestore();
+  }
+});
+
 it('策略互补链接直达前向组合，切回历史只读原撮合来源，收起后恢复单策略', () => {
   const batch = pairedCampaign();
   batch.studies[0].selection = {

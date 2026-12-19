@@ -5,6 +5,7 @@ import type { CrossCampaign } from './CrossSectionResearch';
 import { TradeReview, type TrialSource } from './TradeReview';
 import { StageAttribution } from './StageAttribution';
 import { RegimeReview } from './RegimeReview';
+import { StrategyDecay } from './StrategyDecay';
 import { StrategyMix } from './StrategyMix';
 import { MixCohort } from './MixCohort';
 import { ForwardReviewDetail, ReviewPreview, reviewLabels, reviewRate } from './ForwardReview';
@@ -37,7 +38,8 @@ export type RevisionEffect = Record<Phase, PhaseEffect> & {
   rightsChanges?: { phase: Phase; side: 'strategy' | 'control'; archived: number; replay: number }[];
 };
 const phases = { development: '开发段', holdout: '留出段' } as const;
-export const studyLink = /^#cross-research-(\d+)(-forward)?(-mix|-cohort)?$/;
+type Panel = 'mix' | 'cohort' | 'decay';
+export const studyLink = /^#cross-research-(\d+)(-forward)?(-mix|-cohort|-decay)?$/;
 const filters = ['全部', '历史回测', '前向研究'] as const;
 const rate = new Intl.NumberFormat('zh-CN', {
   style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero',
@@ -103,8 +105,9 @@ function StudyChart({ sample }: { sample: Sample }) {
   </div>;
 }
 
-function StudyPreview({ entry, phase, forward, expanded, toggle, compare }: {
+function StudyPreview({ entry, phase, forward, expanded, toggle, compare, diagnose }: {
   entry: Entry; phase: Phase; forward: boolean; expanded: boolean; toggle: () => void; compare?: () => void;
+  diagnose?: () => void;
 }) {
   const { batch, study } = entry;
   const sample = sampleOf(study, phase);
@@ -115,6 +118,7 @@ function StudyPreview({ entry, phase, forward, expanded, toggle, compare }: {
   return <section className="dr-preview" aria-label="选中研究概览">
     <div className="dr-title">
       <h4><span>#{batch.id}</span> {study?.name ?? '研究进度'}</h4>
+      {!expanded && diagnose && <button type="button" onClick={diagnose}>失效诊断</button>}
       {!expanded && compare && <button type="button" onClick={compare}>策略互补</button>}
       <button type="button" aria-expanded={expanded} onClick={toggle}>{expanded ? '收起详情 ↑' : '查看详情 ↓'}</button>
     </div>
@@ -252,9 +256,10 @@ export function DailyResearchDesk({ campaigns, children }: {
   const [trial, setTrial] = useState<{ key: string; source: TrialSource }>();
   const [forward, setForward] = useState(false);
   const [expanded, expand] = useState(false);
-  const [mix, setMix] = useState<{ key: string; cohort: boolean }>();
+  const [panel, setPanel] = useState<{ key: string; view: Panel }>();
   const desk = useRef<HTMLElement>(null);
   const detail = useRef<HTMLElement>(null);
+  const selectedRow = useRef<HTMLButtonElement>(null);
   const entries: Entry[] = campaigns.flatMap(batch => (batch.studies.length ? batch.studies : [undefined])
     .map(study => ({ batch, study, key: entryKey(batch, study) })));
   const matches = (entry: Entry, group: string) => group === '全部' || status(entry) === group ||
@@ -266,11 +271,12 @@ export function DailyResearchDesk({ campaigns, children }: {
   const active = rows.find(row => row.key === selection) ?? rows[0];
   const canCompare = active?.study?.portfolioAware && active.study.selection?.mode === 'MARKET_DAILY' &&
     (!active.batch.state || active.batch.state === 'DONE');
-  const comparing = !!canCompare && mix?.key === active.key;
-  const cohort = comparing && mix?.cohort;
-  const mixPhase = cohort ? '同批观察' : comparing ? (forward ? '前向模拟' : phases[phase] + '回测') : undefined;
-  const openMix = (all = false) => {
-    setMix({ key: active.key, cohort: all });
+  const canDiagnose = canCompare && !active.study?.error && (active.study?.dailyExecution || active.study?.execution);
+  const view = canCompare && panel?.key === active.key && (panel.view !== 'decay' || canDiagnose) ? panel.view : undefined;
+  const heading = view === 'decay' ? '失效诊断' : view === 'cohort' ? '同批观察'
+    : view === 'mix' ? (forward ? '前向模拟' : phases[phase] + '回测') : undefined;
+  const openPanel = (target: Panel) => {
+    setPanel({ key: active.key, view: target });
     setTrial(undefined);
     expand(true);
   };
@@ -314,7 +320,9 @@ export function DailyResearchDesk({ campaigns, children }: {
       setFilter(pairedView ? '前向研究' : '全部');
       setForward(pairedView);
       setTrial(undefined);
-      setMix(match?.[3] ? { key: entryKey(batch, batch.studies[0]), cohort: match[3] === '-cohort' } : undefined);
+      const linked = match?.[3];
+      setPanel(linked ? { key: entryKey(batch, batch.studies[0]),
+        view: linked === '-cohort' ? 'cohort' : linked === '-decay' ? 'decay' : 'mix' } : undefined);
       select(entryKey(batch, batch.studies[0]));
       expand(true);
     }
@@ -340,7 +348,21 @@ export function DailyResearchDesk({ campaigns, children }: {
     if (expanded) {
       detail.current?.scrollIntoView?.({ block: 'start' });
     }
-  }, [expanded, active?.key, mixPhase]);
+  }, [expanded, active?.key, heading]);
+
+  useEffect(() => {
+    const row = selectedRow.current;
+    const list = row?.parentElement;
+    if (!row || !list) {
+      return;
+    }
+    const rect = row.getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    const top = bounds.top + (list.firstElementChild?.clientHeight ?? 0);
+    if (rect.top < top || rect.bottom > bounds.bottom) {
+      list.scrollTop += rect.top - top - Math.max(0, (bounds.bottom - top - rect.height) / 2);
+    }
+  }, [active?.key, rows.length, expanded]);
 
   if (!entries.length) {
     return null;
@@ -387,6 +409,7 @@ export function DailyResearchDesk({ campaigns, children }: {
           const day = forward ? review?.total?.end : batch.day;
           const state = review ? reviewLabels[review.verdict] : study?.paperTier ? paperTierLabels[study.paperTier] : status(row);
           return <button type="button" className="dr-row" key={key} aria-pressed={active.key === key}
+            ref={active.key === key ? selectedRow : undefined}
             aria-label={`研究 #${batch.id} ${study?.name ?? '研究进度'} · ${state}`}
             onClick={() => { select(key); expand(false); }}>
             <span>#{batch.id}</span><time dateTime={day} title={day}>{day?.slice(5) ?? '待核'}</time>
@@ -405,7 +428,9 @@ export function DailyResearchDesk({ campaigns, children }: {
         })}
       </div>
       <StudyPreview entry={active} phase={phase} forward={forward} expanded={expanded}
-        compare={canCompare ? () => openMix() : undefined} toggle={() => { setMix(undefined); expand(!expanded); }} />
+        compare={canCompare ? () => openPanel('mix') : undefined}
+        diagnose={canDiagnose ? () => openPanel('decay') : undefined}
+        toggle={() => { setPanel(undefined); expand(!expanded); }} />
     </div> : <div className="dr-empty" role="status">没有匹配的研究
       <button type="button" onClick={() => { setQuery(''); chooseFilter('全部'); }}>重置筛选</button>
     </div>}
@@ -413,16 +438,19 @@ export function DailyResearchDesk({ campaigns, children }: {
     {active && expanded && <section className="dr-detail" ref={detail} key={active.key}
       id={'cross-research-' + active.batch.id} aria-label="日频研究详情">
       <div className="dr-title">
-        <h4>#{active.batch.id} {active.study?.name ?? '研究进度'} · {mixPhase ?? status(active)}</h4>
+        <h4>#{active.batch.id} {active.study?.name ?? '研究进度'} · {heading ?? status(active)}</h4>
         {canCompare && <div className="dr-phase" role="group" aria-label="日频研究视图">
-          <button type="button" aria-pressed={!comparing} onClick={() => setMix(undefined)}>单策略复盘</button>
-          <button type="button" aria-pressed={comparing && !cohort} onClick={() => openMix()}>策略互补</button>
-          <button type="button" aria-pressed={!!cohort} onClick={() => openMix(true)}>同批观察</button>
+          <button type="button" aria-pressed={!view} onClick={() => setPanel(undefined)}>单策略复盘</button>
+          {canDiagnose && <button type="button" aria-pressed={view === 'decay'} onClick={() => openPanel('decay')}>失效诊断</button>}
+          <button type="button" aria-pressed={view === 'mix'} onClick={() => openPanel('mix')}>策略互补</button>
+          <button type="button" aria-pressed={view === 'cohort'} onClick={() => openPanel('cohort')}>同批观察</button>
         </div>}
         <button type="button" onClick={() => { expand(false); desk.current?.scrollIntoView?.({ block: 'start' }); }}>返回列表 ↑</button>
       </div>
-      {cohort ? <MixCohort job={active.batch.id} settled={active.study?.forwardReview?.total?.end} />
-        : comparing && active.study ? <StrategyMix key={active.key} job={active.batch.id} family={active.study.family} phase={phase}
+      {view === 'decay' && active.study ? <StrategyDecay job={active.batch.id} family={active.study.family}
+        initial={phase} source={original} /> : view === 'cohort' ?
+        <MixCohort job={active.batch.id} settled={active.study?.forwardReview?.total?.end} />
+        : view === 'mix' && active.study ? <StrategyMix key={active.key} job={active.batch.id} family={active.study.family} phase={phase}
         source={forward ? 'forward' : original} onPhase={showHistory} settled={active.study.forwardReview?.total?.end}
         onForward={active.study.forwardReview ? () => changeSource('forward') : undefined} /> : <>
         {forward && active.study?.forwardReview && <ForwardReviewDetail

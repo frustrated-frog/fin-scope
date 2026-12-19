@@ -6,6 +6,14 @@ export interface TerminalLine {
   values: (number | null)[];
   dashed?: boolean;
   area?: boolean;
+  signedColumns?: boolean;
+}
+
+function columnColor(value: number | null) {
+  if (!value) {
+    return 'var(--st-muted)';
+  }
+  return value > 0 ? 'var(--st-up)' : 'var(--st-down)';
 }
 
 export function TerminalSeries({
@@ -50,7 +58,7 @@ export function TerminalSeries({
       <div className="qt-legend">
         {lines.map((l) => (
           <span key={l.name}>
-            <i style={{ background: l.color }} />
+            <i style={{ background: l.signedColumns ? columnColor(l.values[cursor]) : l.color }} />
             {l.name}
             <b>{l.values[cursor] == null ? '—' : format(l.values[cursor]!)}</b>
           </span>
@@ -109,9 +117,11 @@ export function TerminalSeries({
             return (
               <g key={l.name} fill={l.color}>
                 {l.values.map((v, i) =>
-                  v == null ? null : (
+                  v == null || (l.signedColumns && v === 0) ? null : (
                     <rect
                       key={i}
+                      fill={l.signedColumns ? columnColor(v) : undefined}
+                      stroke={l.signedColumns && i === cursor ? 'var(--st-ink)' : undefined}
                       x={x(i) + offset - width / 2}
                       y={Math.min(y(0), y(v))}
                       width={width}

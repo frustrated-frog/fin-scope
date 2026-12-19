@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { MixUnavailable, useMixReport } from './MixRequest';
+import { StudyUnavailable, useStudyReport } from './StudyRequest';
 import type { TrialSource } from './TradeReview';
 import { delta, MixAnalysis, pct, rho, type MixDay, type MixSummary } from './MixAnalysis';
 import './StrategyMix.css';
@@ -30,14 +30,14 @@ function same(a: Id, b: Id) {
 }
 
 function Check({ job, family, second, partnerFamily, settled }: Pair & { settled?: string }) {
-  const { data, error, refresh } = useMixReport<Review>(JSON.stringify({
+  const { data, error, refresh } = useStudyReport<Review>(JSON.stringify({
     mode: 'alphaMixCheck', version: 1, researchJob: job, researchFamily: family, second, partnerFamily,
   }), settled);
   if (!data) {
-    return <MixUnavailable error={error} retry={refresh} />;
+    return <StudyUnavailable error={error} retry={refresh} />;
   }
   if (data.job !== job || data.family !== family || data.second !== second || data.partnerFamily !== partnerFamily) {
-    return <MixUnavailable error="核验结果与选中的两项研究不符" retry={refresh} />;
+    return <StudyUnavailable error="核验结果与选中的两项研究不符" retry={refresh} />;
   }
   const watch = data.observation;
   const stages = { ...phases, forward: '前向模拟', observation: '预登记观察' } as const;
@@ -119,7 +119,7 @@ export function StrategyMix({ job, family, phase, source, onPhase, onForward, se
   const checking = checkedStage === stage;
   // Pin the first coverage-based match on subsequent stage changes, without refetching its original report.
   const peer = selection?.defaultFor === stage ? undefined : selection;
-  const { data, error, refresh, key } = useMixReport<Report>(JSON.stringify({
+  const { data, error, refresh, key } = useStudyReport<Report>(JSON.stringify({
     mode: 'alphaMix', version: 1, researchJob: job, researchFamily: family, trialPhase: phase,
     trialSource: source, second: peer?.job, partnerFamily: peer?.family,
   }), settled);
@@ -167,7 +167,7 @@ export function StrategyMix({ job, family, phase, source, onPhase, onForward, se
         refresh();
       }}>刷新</button>
     </header>
-    {invalid || !data ? <MixUnavailable error={invalid ? '比较结果与所选研究或共同区间不符' : error} retry={refresh} />
+    {invalid || !data ? <StudyUnavailable error={invalid ? '比较结果与所选研究或共同区间不符' : error} retry={refresh} />
       : 'reason' in data ? <div className="mx-notice" role="status">
         {peer && <>#{peer.job} · </>}{data.blocked?.find(b => peer && same(peer, b.partner))?.reason ?? data.reason}
         {peer && <button type="button" onClick={reset}>查看本阶段可选策略</button>}
