@@ -36,13 +36,14 @@ def verify_dates(panel, program, end):
         raise ValueError("研究区间缺少连续指数、当日证券名单或足够的开发样本")
 
 
-def run_phase(panel, program, runtime, selection, days, frames, capital, fill, *, baseline=None, frozen=None, captured=None):
+def run_phase(panel, program, runtime, selection, days, frames, capital, fill, *, baseline=None, frozen=None,
+              captured=None, local_only=False):
     first = {}
     for day in days:
         for code in frames[day]:
             first.setdefault(code, day)
     required = {c: [d for d in days if d >= start] for c, start in first.items()}
-    daily = TrialDailyTape(selection.root, days, required, panel.days[0], panel.days[-1], fill)
+    daily = TrialDailyTape(selection.root, days, required, panel.days[0], panel.days[-1], fill, local_only=local_only)
     if daily.errors:
         raise ValueError("缺少未复权收盘包 " + ",".join(sorted(daily.errors)))
     tape = VerifiedOpeningTape(daily, days, fill=fill)
@@ -98,7 +99,7 @@ def verify_inputs(before, after):
 
 
 def evaluate(panel, program, runtime, capital, selection, key, end, fill, *, baseline=None, frozen_contracts=None,
-             parent=None, freeze_inputs=False):
+             parent=None, freeze_inputs=False, local_only=False):
     diagnostics = dict(mechanism=key)
     snapshot = parent and parent["validation"].get("flowSnapshot")
     prior = parent["selection"]["sessions"] if parent else None
@@ -138,7 +139,7 @@ def evaluate(panel, program, runtime, capital, selection, key, end, fill, *, bas
     for phase, days in (("development", panel.days[:split]), ("holdout", panel.days[split:])):
         samples[phase], execution[phase] = run_phase(
             panel, program, runtime, selection, days, frames, capital, fill, baseline=baseline,
-            frozen=frozen, captured=captured)
+            frozen=frozen, captured=captured, local_only=local_only)
     if freeze_inputs and key in ("inflow", "migration"):
         diagnostics["flowSnapshot"] = cross_flow_snapshot.freeze(
             selection, key, frames, openings=captured, panel=panel)

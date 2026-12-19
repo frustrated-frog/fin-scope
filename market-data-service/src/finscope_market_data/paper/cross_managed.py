@@ -123,7 +123,7 @@ def run_phase(panel, days, program, runtime, capital, selection, tape, frames, *
 
 
 def evaluate(panel, program, runtime, capital, selection, *, fill=False, baseline=None, timing=False,
-             daily_quality=False, daily_cycle=None):
+             daily_quality=False, daily_cycle=None, local_only=False):
     days = [d for d in panel.days if d >= str(program.start)]
     split = len(days) - program.holdoutDays
     if split < 12:
@@ -145,7 +145,7 @@ def evaluate(panel, program, runtime, capital, selection, *, fill=False, baselin
                 for code in rows:
                     first_seen.setdefault(code, day)
             required = {c: [d for d in dates if d >= start] for c, start in first_seen.items()}
-            tape = cross_daily_execution.DailyTape(selection.root, dates, required)
+            tape = cross_daily_execution.DailyTape(selection.root, dates, required, local_only=local_only)
         else:
             tape = cross_execution.ArchivedTape(selection.root, dates[0], dates[-1])
         samples[phase], execution[phase] = run_phase(panel, dates, program, runner, capital, selection,

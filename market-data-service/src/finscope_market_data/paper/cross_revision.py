@@ -188,6 +188,14 @@ def tape_gaps(study):
     return gaps
 
 
+def verify_parent_ledger(old, new, phase):
+    """Exact comparison shared by daily and first-five-minute historical trials."""
+    if (old["strategy"] != new["control"] or old["orders"] != new["controlOrders"]
+            or old["indexCurve"] != new["indexCurve"]
+            or [(d, m) for d, m, _ in old["curve"]] != [(d, c) for d, _, c in new["curve"]]):
+        raise ValueError(f"{phase} 原主策略委托、净值或交易归因未复现，拒绝跨口径比较")
+
+
 def verify_comparison(parent, study):
     """Do not review or publish a child if the original orders or evidence drifted."""
     before, after = (row["selection"]["sessions"] for row in (parent, study))
@@ -202,10 +210,7 @@ def verify_comparison(parent, study):
               and not parent["validation"].get("flowSnapshot") and study.get("validation", {}).get("legacyMigration"))
     for phase in PHASES:
         old, new = (row["execution"][phase] for row in (parent, study))
-        if (old["strategy"] != new["control"] or old["orders"] != new["controlOrders"]
-                or old["indexCurve"] != new["indexCurve"]
-                or [(d, m) for d, m, _ in old["curve"]] != [(d, c) for d, _, c in new["curve"]]):
-            raise ValueError(f"{phase} 原主策略委托、净值或交易归因未复现，拒绝跨口径比较")
+        verify_parent_ledger(old, new, phase)
         differences = cross_flow_snapshot.check_review(old["tradeReview"], new["controlReview"], legacy=legacy)
         if differences:
             study["validation"].setdefault("adjustedReviewChanges", {})[phase] = differences

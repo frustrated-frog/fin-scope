@@ -64,6 +64,16 @@ class TdxDailyPackageService:
         self.minimum_a_shares = minimum_a_shares
         self._lock = RLock()
 
+    def read_cached(self, business_date: date):
+        """Research replay must never evict, download or replace an archived day."""
+        path = self.cache_dir / (business_date.strftime('%Y%m%d') + '.zip')
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > self.max_download_bytes:
+            raise ProviderError('INVALID_ARCHIVE', '缺少有效的本地盘后包', False)
+        try:
+            return self._checked_parse(path.read_bytes(), business_date)
+        except ValueError as exc:
+            raise ProviderError('INVALID_ARCHIVE', '本地盘后包无法核验', False) from exc
+
     def fetch(self, business_date: date):
         if business_date > datetime.now(ZoneInfo("Asia/Shanghai")).date():
             raise ProviderError('INVALID_DATE', '通达信盘后包不能请求未来日期', False)

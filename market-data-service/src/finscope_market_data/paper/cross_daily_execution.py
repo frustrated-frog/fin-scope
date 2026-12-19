@@ -15,7 +15,7 @@ METHOD = "TDX_DAILY_OPEN_V1"
 
 
 class DailyTape(ArchivedTape):
-    def __init__(self, root, days, required):
+    def __init__(self, root, days, required, *, local_only=False):
         super().__init__(root, days[0], days[-1])
         self.previous = dict(zip(days[1:], days))
         wanted = {day: set() for series in required.values() for day in series}
@@ -33,12 +33,15 @@ class DailyTape(ArchivedTape):
             source = TdxDailyPackageService(root / "paper-cross-daily-packages", a_shares_only=True,
                                             max_packages=280, max_cache_bytes=840 * 1024**2)
             try:
-                try:
-                    rows = source.fetch(date.fromisoformat(day))
-                except ProviderError as exc:
-                    if not exc.retryable:
-                        raise
-                    rows = source.fetch(date.fromisoformat(day))
+                if local_only:
+                    rows = source.read_cached(date.fromisoformat(day))
+                else:
+                    try:
+                        rows = source.fetch(date.fromisoformat(day))
+                    except ProviderError as exc:
+                        if not exc.retryable:
+                            raise
+                        rows = source.fetch(date.fromisoformat(day))
             except (OSError, ProviderError) as exc:
                 return day, {}, getattr(exc, "error_type", type(exc).__name__)
             return day, {r.symbol.code: r for r in rows if r.symbol.code in codes and

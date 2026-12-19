@@ -37,8 +37,8 @@ def verified_action_windows(root, scope, code, *, include_exact=False):
 class TrialDailyTape(DailyTape):
     """Resolve only holding dates needed by a trial. Keep research supplements separate from live inputs."""
 
-    def __init__(self, root, days, required, start, end, fill):
-        super().__init__(root, days, required)
+    def __init__(self, root, days, required, start, end, fill, *, local_only=False):
+        super().__init__(root, days, required, local_only=local_only)
         self.scope = (start, end)
         self.fill = fill
         self.checked = set()
