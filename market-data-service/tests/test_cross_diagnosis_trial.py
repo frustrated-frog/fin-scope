@@ -179,3 +179,21 @@ def test_one_unreconciled_window_blocks_admission_but_keeps_the_independent_vali
     assert phases["holdout"]["test"]["netGap"] == -400
     assert phases["holdout"]["test"]["met"] is False
     assert "paperTier" not in row
+
+
+def test_daily_coverage_only_fills_verified_empty_dates_and_never_replaces_prior_terms(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    lab = SimpleNamespace(path=tmp_path / "paper.db", index_store=None)
+    review = trial.EmptyDates(lab, [FIRST, LAST])
+    review.tape.rights["A"] = []
+    monkeypatch.setattr(review.tape, "full_history", lambda *_: None)
+    monkeypatch.setattr(review.tape, "actions", lambda code, day: [] if day == FIRST else [{"ex_date": LAST}])
+    tape = DailyTape(tmp_path, [FIRST, LAST], {}, local_only=True, action_review=review)
+    assert tape.actions("A", FIRST) == []
+    assert tape.actions("A", LAST) is None
+    assert set(review.confirmed) == {FIRST + "/A"} and review.unresolved == [LAST + "/A"]
+    terms = [{"ex_date": LAST, "dividend_per_share": 0.09}]
+    tape.rights["A"] = [(FIRST, LAST, terms, set())]
+    assert tape.actions("A", LAST) == terms
+    assert len(review.unresolved) == 1

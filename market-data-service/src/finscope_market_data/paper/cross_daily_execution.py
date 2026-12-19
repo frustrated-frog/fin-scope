@@ -15,8 +15,9 @@ METHOD = "TDX_DAILY_OPEN_V1"
 
 
 class DailyTape(ArchivedTape):
-    def __init__(self, root, days, required, *, local_only=False):
+    def __init__(self, root, days, required, *, local_only=False, action_review=None):
         super().__init__(root, days[0], days[-1])
+        self.action_review = action_review
         self.previous = dict(zip(days[1:], days))
         wanted = {day: set() for series in required.values() for day in series}
         for code, series in required.items():
@@ -52,6 +53,12 @@ class DailyTape(ArchivedTape):
                 self.sessions[day] = rows
                 if error:
                     self.errors[day] = error
+
+    def actions(self, code, day):
+        known = super().actions(code, day)
+        if known is not None or self.action_review is None:
+            return known
+        return self.action_review(code, day)
 
     def closes(self, day, codes):
         rows = self.sessions.get(day, {})

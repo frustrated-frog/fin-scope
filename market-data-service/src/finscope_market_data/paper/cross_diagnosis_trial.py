@@ -20,6 +20,7 @@ from . import (
     cross_revision,
 )
 from . import cross_experiment_archive as archive
+from .cross_decay_recheck import ReviewTape
 from .cross_execution import ArchivedTape
 from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
@@ -28,6 +29,31 @@ from .engine import SHANGHAI, money
 from .python_runtime import PythonStrategy, image_id
 
 PHASES = cross_revision.PHASES
+
+
+class EmptyDates:
+    """Supplement absent daily coverage only. Never overwrite terms or infer a distribution."""
+
+    def __init__(self, lab, days):
+        self.tape = ReviewTape(lab.path.parent, days, (days[0], days[-1]), lab.index_store, datetime.now(SHANGHAI))
+        self.confirmed = {}
+        self.unresolved = []
+
+    def __call__(self, code, day):
+        if code not in self.tape.rights:
+            self.tape.rights[code] = self.tape.load(code)[1]
+        try:
+            events = self.tape.actions(code, day)
+        except ValueError:
+            events = None
+        if events != []:
+            self.unresolved.append(f"{day}/{code}")
+            return None
+        history = self.tape.full_history(code)
+        self.confirmed[f"{day}/{code}"] = (history.evidence(day, day) if history else None) or {
+            "source": "ARCHIVE"
+        }
+        return []
 
 
 class FrozenList(DatedSelection):
@@ -93,6 +119,9 @@ def verify_interval(parent, row, phase):
         cross_flow_snapshot.check_review(old["tradeReview"], new["controlReview"], legacy=False)
     cross_revision.verify_parent_ledger(old, new, phase)
     if not all(cross_research_feedback.complete(sample) for sample in (old, new)):
+        pending = sorted({s for s in row.get("actionReview", {}).get("unresolved", []) if first <= s[:10] <= last})
+        if pending:
+            raise ValueError(f"权益待核 {len(pending)} 个证券日，最早 {pending[0]}")
         raise ValueError("估值、行情或权益资料不完整")
 
 
@@ -197,6 +226,7 @@ def replay(lab, prior, sealed):
         PythonStrategy(original["code"], identity["image"]) as baseline,
     ):
         if identity["source"] == "daily":
+            review = EmptyDates(lab, panel.days)
             dev, hold, execution = cross_managed.evaluate(
                 panel,
                 program,
@@ -205,9 +235,11 @@ def replay(lab, prior, sealed):
                 selection,
                 baseline=baseline,
                 local_only=True,
+                action_review=review,
             )
             row["dailyExecution"] = execution
             row["frozenScreen"] = {"reranked": selection.reranked}
+            row["actionReview"] = {"confirmed": review.confirmed, "unresolved": sorted(set(review.unresolved))}
         else:
             dev, hold, execution, validation = cross_mechanism_study.evaluate(
                 panel,
