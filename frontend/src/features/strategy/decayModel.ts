@@ -42,6 +42,7 @@ export type Sample = {
   opening: number; closing: number; net: number; gap: number; pnl: number; benchmark: number; control: number;
   fees: number; slippage: number; excess: number; drawdown: number; exposure: number; mean: Rates;
   stages: Record<Stage, StageStats>; rebuilt: boolean; reconstructed: number; rows: Day[];
+  recheck?: { original: [number, number]; historyDays: number; asOf: string } | null;
   details?: Record<Stage, Record<Detail['axis'], Record<string, StageStats & { mean: number }>>>;
   entries: { total: number; paired: number; days: number; missing: Record<string, number>; mean: Record<Interval, number | null> };
 };
@@ -88,6 +89,11 @@ export function validReport(data: Report, job: number, family: string, source: R
     const value = data[key];
     if (!value || (!('reason' in value) && !(value.days > 0 && value.rows?.length === value.days &&
       value.rows[0].signal === value.base && value.rows[value.days - 1].day === value.end))) {
+      return false;
+    }
+    const proof = available(value)?.recheck;
+    if (proof && (proof.asOf !== data.asOf || !Array.isArray(proof.original) || proof.original.length !== 2 ||
+      !proof.original.some(n => n > 0) || ![...proof.original, proof.historyDays].every(n => Number.isInteger(n) && n >= 0))) {
       return false;
     }
   }

@@ -16,10 +16,13 @@ function Summary({ data, phase, choose }: { data: Report; phase: Phase; choose: 
       <tbody>{phaseKeys.map(p => {
         const s = data[p];
         if ('reason' in s) {
-          return <tr key={p}><th scope="row">{phases[p]}</th><td colSpan={10} className="dc-block">{s.reason}</td></tr>;
+          return <tr key={p}><th scope="row">{phases[p]}</th>
+            <td colSpan={10} className="dc-block">{s.reason.split('。').map((line, i) =>
+              line && <span key={i}>{line}</span>)}</td></tr>;
         }
         return <tr key={p} data-picked={phase === p} onClick={() => choose(p)}>
-          <th scope="row"><button type="button" aria-pressed={phase === p}>{phases[p]}</button></th>
+          <th scope="row"><button type="button" aria-pressed={phase === p}>{phases[p]}</button>
+            {s.recheck && <small>补核</small>}</th>
           <td>{s.base} 至 {s.end}</td><td>{s.active} / {s.days}</td>
           <td><Signed n={s.net} unit="%" /></td><td><Signed n={s.benchmark} unit="%" /></td>
           <td><Signed n={s.excess} unit="point" /></td><td><Signed n={s.gap} unit="point" /></td>
@@ -29,6 +32,25 @@ function Summary({ data, phase, choose }: { data: Report; phase: Phase; choose: 
       })}</tbody>
     </table>
   </div>;
+}
+
+function Recheck({ data }: { data: Report }) {
+  const checked = phaseKeys.flatMap(p => {
+    const proof = available(data[p])?.recheck;
+    return proof ? [{ phase: phases[p], ...proof }] : [];
+  });
+  if (!checked.length) {
+    return null;
+  }
+  return <details className="dc-recheck">
+    <summary>事后补核　原权益待核次数（主策略 / 对照）　
+      {checked.map(s => `${s.phase} ${s.original.join(' / ')}`).join('　')}　两账逐日核平，仅供复盘</summary>
+    <p>按原成交、通达信未复权收盘价及本地权益档案复核股数、现金、应收分红与每日净值。
+      原研究的准入结果保持不变，补核段不进入 Astra 研发反馈。</p>
+    {checked.map(s => <p key={s.phase}>{s.phase} · {s.historyDays > 0 ?
+      `另用扶摇完整历史确认 ${s.historyDays} 个证券交易日无除权记录，同一证券同一天两账只计一次。` :
+      '原有分段权益档案已覆盖所需日期。'}</p>)}
+  </details>;
 }
 
 function Finding({ data }: { data: Report }) {
@@ -56,6 +78,7 @@ function Diagnosis({ data, initial }: { data: Report; initial: Phase }) {
   const a = available(data.development), b = available(data.holdout);
   return <>
     <Summary data={data} phase={phase} choose={choose} />
+    <Recheck data={data} />
     <Finding data={data} />
     {(a || b) && <div className="dc-body">
       <Breakdown view={view} data={data} change={change} select={select} />

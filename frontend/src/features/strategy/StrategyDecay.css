@@ -41,6 +41,26 @@
 .dr-decay .dc-block {
   white-space: normal;
 }
+.dc-block > span {
+  display: block;
+}
+.dr-decay .dc-summary th small {
+  display: inline;
+  margin: 0 0 0 6px;
+  color: var(--st-warn);
+  font-size: 11px;
+}
+.dc-recheck {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--st-line-soft);
+}
+.dc-recheck summary {
+  color: var(--st-warn);
+  cursor: pointer;
+}
+.dc-recheck p {
+  margin: 5px 0 0 16px;
+}
 .dc-finding {
   display: flex;
   gap: 8px 24px;

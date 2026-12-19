@@ -177,3 +177,38 @@ it('换研究取消旧请求，错配结果需重试，刷新期间不沿用之�
   expect(screen.queryByRole('slider')).toBeNull();
   expect(await screen.findByText(/档案读取失败/)).toBeVisible();
 });
+
+
+it('标出两个阶段的事后补核来源，切换成交明细时保留原待核次数和研发边界', async () => {
+  const value = report();
+  const recheck = { original: [23, 21], historyDays: 9, asOf: value.asOf };
+  vi.spyOn(client, 'api').mockResolvedValue({ ...value,
+    development: { ...value.development, recheck: { ...recheck, original: [56, 55], historyDays: 0 } },
+    holdout: { ...value.holdout, recheck },
+  });
+  render(<StrategyDecay {...query} />);
+  const table = await summary();
+  expect(within(table).getAllByText('补核')).toHaveLength(2);
+  const note = screen.getByText(/事后补核/);
+  expect(note).toHaveTextContent(/开发段 56 \/ 55.*留出段 23 \/ 21.*仅供复盘/);
+  fireEvent.click(note);
+  expect(screen.getByText(/补核段不进入 Astra/)).toBeVisible();
+  expect(screen.getByText(/开发段 · 原有分段权益档案/)).toBeVisible();
+  expect(screen.getByText(/留出段 · 另用扶摇完整历史确认 9 个证券交易日/)).toBeVisible();
+  fireEvent.click(within(table).getByRole('button', { name: '开发段' }));
+  expect(note).toBeVisible();
+  expect(within(table).getByRole('button', { name: '开发段' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('原始档案不显示补核标志，刷到时间错配的事后证据时隐藏结论', async () => {
+  const value = report();
+  vi.spyOn(client, 'api').mockResolvedValueOnce(value).mockResolvedValueOnce({ ...value,
+    holdout: { ...value.holdout, recheck: { original: [7, 8], historyDays: 8, asOf: '2026-12-20' } },
+  });
+  render(<StrategyDecay {...query} />);
+  await summary();
+  expect(screen.queryByText(/事后补核/)).toBeNull();
+  click('刷新');
+  expect(await screen.findByText(/研究编号、撮合来源或区间不一致/)).toBeVisible();
+  expect(screen.queryByLabelText('两段整手回测核对')).toBeNull();
+});
