@@ -10,6 +10,7 @@ from .engine import SHANGHAI, money
 AUTHOR = """
 只从 parent.observations 选择一条研究依据，evidenceNumber 是从 1 开始的序号。引用真实记录，严禁捏造。
 adaptation 写明如何用决策时可见的输入改动一条规则。counterexample 写一个即使条件触发也可能适得其反的市场情形。
+如选择含 diagnosis 的线索，针对该阶段提出可证伪的改动，保留其他规则。核对父版已有限制，不能宣称能避开信号当晚的跳空。
 预先指定一个 primaryMetric，NET 比较扣费净额是否增加，FEES 比较税费是否减少，DRAWDOWN 比较最大回撤幅度是否缩小。
 两段分开核对。降费或降低回撤可能牺牲净额，不能直接推断整体改善。运行时禁止读取研究依据。
 """

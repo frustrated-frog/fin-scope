@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from ..research_panel import stock_key
-from . import cross_cash_replay
+from . import cross_cash_replay, cross_diagnosis
 from . import cross_decay as decay
 from . import cross_decay_evidence as evidence
 from . import cross_decay_recheck as recheck
@@ -132,5 +132,10 @@ def report(lab, query):
                 replay = {"reason": "独立权益回放档案无法核验"}
             if replay:
                 result[phase]["cashReplay"] = replay
-    result["comparison"] = compare(result["development"], result["holdout"])
+    development = result["development"]
+    if "rows" in development and not development["recheck"] and development["end"] < cutoff.date().isoformat():
+        split = cross_diagnosis.split(development["rows"])
+        if split and split[3]:
+            result["diagnosis"] = split[3]
+    result["comparison"] = compare(development, result["holdout"])
     return result

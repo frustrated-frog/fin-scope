@@ -1,6 +1,7 @@
 """Bounded hypotheses from two chronological halves of one prior development ledger."""
 
 from . import cross_decay as decay
+from . import cross_diagnosis
 from . import cross_position_ledger as ledger
 from .cross_decay_evidence import sensitivity
 from .cross_research_feedback import observation
@@ -17,13 +18,9 @@ LABELS = {
 }
 
 
-def describe(rows):
+def describe(rows, a, b, change):
     midpoint = len(rows) // 2
     left, right = rows[:midpoint], rows[midpoint:]
-    a, b = decay.summarize(left), decay.summarize(right)
-    change = decay.contrast(a, b)
-    if change["reason"]:
-        return None
     delta = change["delta"]
     parts = "、".join(f"{title} {delta[key] * 10000:+.2f}" for key, title in LABELS.items())
     limits = sensitivity(left, right)
@@ -56,7 +53,14 @@ def development(store, job, family, sample, capital, cutoff, unavailable, *, sig
                 return []
         info = {"job": job, "family": family, "capital": capital}
         rows, _, _ = decay.verified(root, store, info, "development", sample, unavailable, cutoff, signal=signal)
-        detail = describe(rows)
+        split = cross_diagnosis.split(rows)
+        if not split:
+            return []
+        a, b, change, lead = split
+        detail = describe(rows, a, b, change)
     except (*decay.DATA_ERRORS, ValueError):
         return []
-    return [observation(job, source + "开发段分期", sample, detail)] if detail else []
+    record = observation(job, source + "开发段分期", sample, detail)
+    if lead:
+        record["diagnosis"] = lead
+    return [record]

@@ -120,7 +120,12 @@ def test_odd_split_keeps_previous_holdings_and_only_includes_prior_development_a
     original = deepcopy(dev)
     (obs,) = read(store, dev)
     assert dev == original and store.reads == 1
-    assert set(obs) == {"job", "source", "start", "end", "detail"} and obs["end"] == DAYS[-1]
+    assert set(obs) == {"job", "source", "start", "end", "detail", "diagnosis"} and obs["end"] == DAYS[-1]
+    lead = obs["diagnosis"]
+    assert lead["stage"] == "carry" and lead["metric"] == "NET"
+    assert lead["before"]["end"] == lead["after"]["base"] == DAYS[20]
+    assert lead["before"]["days"] == 19 and lead["after"]["days"] == 21
+    assert lead["contributionChange"] < 0 and lead["unitChange"] < 0
     assert DAYS[20] in obs["detail"] and "20 / 21 日" in obs["detail"]
     assert "续持 -1.00" in obs["detail"] and "税费 +0.25" in obs["detail"]
     assert "600001" not in obs["detail"] and "留出" not in obs["detail"]
@@ -224,6 +229,7 @@ def test_each_author_route_carries_only_development_even_when_holdout_outcome_ch
     before = author()
     obs = before["observations"][-1]
     assert obs["source"] == ("五分钟" if minute else "日线") + "开发段分期"
+    assert obs["diagnosis"]["stage"] == "carry"
     assert obs["end"] == DAYS[-1] and "续持 -1.00" in obs["detail"]
     text = json.dumps(before, ensure_ascii=False)
     assert not any(s in text for s in ("禁止作为研发输入", "不得传入复盘结论", "-1234", "5678", "holdout"))
