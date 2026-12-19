@@ -125,7 +125,13 @@ def test_only_new_books_capture_bounded_preopening_evidence():
     raw = {"A": SimpleNamespace(close=10.0)}
     book = {
         "crossTargets": {},
-        "crossPlan": {"day": "2026-11-03", "frozen": FIRST + "T18:00:00+08:00", "orders": 0},
+        "positions": {"600001": {}},
+        "crossPlan": {
+            "day": "2026-11-03",
+            "frozen": FIRST + "T18:00:00+08:00",
+            "orders": 1,
+            "targetExecution": True,
+        },
     }
     untouched = deepcopy(book)
     cross_live.record_trial_decision(book, rows, raw, FIRST, guest)
@@ -134,6 +140,7 @@ def test_only_new_books_capture_bounded_preopening_evidence():
     cross_live.record_trial_decision(book, rows, raw, FIRST, guest)
     days = book["diagnosisTrial"]["days"]
     assert days[FIRST]["checks"] == {"hits": 1, "checked": 2, "missing": 1}
+    assert days[FIRST]["codes"] == ["600001"]
     with pytest.raises(ValueError, match="改写"):
         cross_live.record_trial_decision(book, {}, raw, FIRST, guest)
     cross_live.record_trial_decision(book, rows, raw, "2026-11-03", guest)

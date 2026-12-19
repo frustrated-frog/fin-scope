@@ -348,6 +348,7 @@ def record_trial_decision(book, rows, raw, day, program):
         "target": plan["day"], "frozen": plan["frozen"],
         "frame": experiment_digest([list(rows), rows, prices]),
         "weights": experiment_digest(book["crossTargets"]),
+        "codes": sorted(quote_codes(book)),
         "orders": plan["orders"],
     }
     if not trial["control"] and observed is not None:

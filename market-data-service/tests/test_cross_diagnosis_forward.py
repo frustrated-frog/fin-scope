@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 import test_cross_diagnosis_books as fixtures
+from test_cross_opening import first_bar
 
 from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.paper import cross_diagnosis_books as books
@@ -57,7 +58,19 @@ def populate(pair, *, identical=False, trigger=True, same_frame=True):
         book = json.loads(db.execute("SELECT book FROM paper_account WHERE id=?", (key,)).fetchone()[0])
         for i in range(22):
             if i == 1:
-                buy = {"action": "成交", "side": "BUY", "quantity": 100, "price": 10, "fee": 5, "code": code}
+                buy = {
+                    "action": "成交",
+                    "side": "BUY",
+                    "quantity": 100,
+                    "quantityRequested": 100,
+                    "executionOpen": 10,
+                    "price": 10,
+                    "fee": 5,
+                    "stampTax": 0,
+                    "code": code,
+                    "planAt": at(i, "09:30"),
+                    "available": at(i, "09:30"),
+                }
                 point = {"at": at(i, "09:35"), "events": [buy]}
                 db.execute("INSERT INTO paper_point VALUES (?,?,?)", (key, point["at"], json.dumps(point)))
             value = 1000 + i * (5 if code == "600001" else 10)
@@ -78,6 +91,7 @@ def populate(pair, *, identical=False, trigger=True, same_frame=True):
                     "target": DAYS[i + 1],
                     "frozen": at(i, "18:00"),
                     "orders": 1,
+                    "codes": [code],
                     "frame": "original" if same_frame or peer else "drift",
                     "weights": code,
                     "checks": {"checked": 1, "hits": int(i == 0 and trigger), "missing": 0},
@@ -89,6 +103,9 @@ def populate(pair, *, identical=False, trigger=True, same_frame=True):
                     VALUES(?,?,?,?,'MATCHED','[]',?)""",
                     (DAYS[i + 1], key, trace["frozen"], json.dumps([code]), at(i + 1, "09:36")),
                 )
+                end = datetime.fromisoformat(at(i + 1, "09:35"))
+                bar = first_bar(code).model_copy(update={"observed_at": end, "high": 10})
+                forward.journal.record(db, code, end, end.replace(second=6), bar, [])
         db.execute("UPDATE paper_account SET book=? WHERE id=?", (json.dumps(book), key))
 
 
@@ -118,6 +135,15 @@ def test_first_uninvested_close_then_exactly_twenty_future_returns_never_rolls(p
         "calendar",
         "asymmetric",
         "source",
+        "receipt_code",
+        "wrong_bar",
+        "late_bar",
+        "missing_bar",
+        "capacity",
+        "price_band",
+        "stamp_tax",
+        "late_execution",
+        "wrong_code",
         "missed",
         "late",
         "ledger",
@@ -139,6 +165,32 @@ def test_no_judgment_when_common_inputs_timing_or_books_cannot_be_certified(pair
         db.execute("DELETE FROM paper_point WHERE at=? AND id=1", (at(3),))
     elif case == "source":
         db.execute("UPDATE paper_cross_opening SET missing='[1]'")
+    elif case == "receipt_code":
+        db.execute("UPDATE paper_cross_opening SET codes='[\"000001\"]'")
+    elif case == "wrong_bar":
+        db.execute("UPDATE paper_cross_open_quote SET bar=json_set(bar,'$.open',9.99)")
+    elif case == "late_bar":
+        db.execute("UPDATE paper_cross_open_quote SET recorded=day||'T09:36:01+08:00'")
+    elif case == "missing_bar":
+        db.execute("DELETE FROM paper_cross_open_quote WHERE day=?", (DAYS[13],))
+    elif case == "capacity":
+        db.execute("UPDATE paper_cross_open_quote SET bar=json_set(bar,'$.volume',1000)")
+    elif case == "price_band":
+        db.execute("UPDATE paper_cross_open_quote SET bar=json_set(bar,'$.high',11)")
+    elif case == "stamp_tax":
+        db.execute(
+            "UPDATE paper_point SET point=json_set(point,'$.events[0].stampTax',1) WHERE at=?", (at(1, "09:35"),)
+        )
+    elif case == "late_execution":
+        db.execute(
+            "UPDATE paper_point SET at=?,point=json_set(point,'$.at',?) WHERE at=?",
+            (at(1, "09:40"), at(1, "09:40"), at(1, "09:35")),
+        )
+    elif case == "wrong_code":
+        db.execute(
+            "UPDATE paper_account SET book=json_set(book, ?, '600003')",
+            (f'$.diagnosisTrial.days."{DAYS[0]}".codes[0]',),
+        )
     elif case == "late":
         db.execute("UPDATE paper_cross_opening SET finished=day||'T09:40:01+08:00'")
     elif case == "missed":
@@ -165,6 +217,14 @@ def test_same_fills_or_no_trigger_are_not_a_negative_or_positive_outcome(pair, t
     populate(pair, identical=True, trigger=trigger)
     result = read(pair)
     assert set(result["test"]) == {"reason"}
+
+
+def test_empty_targets_require_neither_quote_nor_fictitious_order(pair):
+    db = pair[0]
+    trace = {DAYS[0]: {"target": DAYS[1], "frozen": at(0, "19:00"), "codes": [], "orders": 0}}
+    assert forward.opening(db, 1, trace, DAYS[0], DAYS[1], [])["codes"] == []
+    with pytest.raises(ValueError, match="未计划"):
+        forward.opening(db, 1, trace, DAYS[0], DAYS[1], [{"code": "600001"}])
 
 
 def test_only_mature_negative_or_positive_results_feed_astra_and_no_historical_review_leaks(pair):

@@ -9,8 +9,9 @@ from ..forecast.trading_calendar import next_session
 from . import cross_diagnosis_plan as plan
 from . import cross_experiment_archive as archive
 from . import cross_forward_review as review
+from . import cross_opening_log as journal
 from . import cross_position_ledger as ledger
-from . import performance_ledger
+from . import engine, performance_ledger
 from .engine import SHANGHAI, money
 
 
@@ -66,27 +67,78 @@ def reconcile(closes, events, capital):
         holdings = updated
 
 
-def opening(db, account, trace, signal, day):
+def verify_fill(event, bar, end):
+    """Reprice one target order from the recorded first bar without running or changing a book."""
+    side, quantity = event["side"], event["quantity"]
+    lot = engine.trading_lot(event["code"])
+    price = round(bar.open * (1 + engine.SLIPPAGE if side == "BUY" else 1 - engine.SLIPPAGE), 4)
+    price = min(bar.high, max(bar.low, price))
+    gross = money(quantity * price)
+    tax = gross * engine.SELL_TAX if side == "SELL" else 0.0
+    if (
+        event.get("available") != end.replace(minute=30).isoformat()
+        or event.get("planAt") != event["available"]
+        or engine.unfilled_reason(event, bar, end)
+        or event.get("executionOpen") != bar.open
+        or event["price"] != price
+        or type(quantity) is not int
+        or quantity <= 0
+        or quantity % lot
+        or quantity > int(bar.volume * 0.05)
+        or quantity > event["quantityRequested"]
+        or event["fee"] != money(max(engine.MIN_COMMISSION, gross * engine.COMMISSION_RATE) + tax)
+        or event.get("stampTax") != money(tax)
+    ):
+        raise ValueError(f"{end.date()} {event['code']} 开盘成交、整手或税费与首根五分钟行情不符")
+
+
+def opening(db, account, trace, signal, day, events):
     entry = trace.get(signal)
     if not entry or entry["target"] != day or not (signal + "T15:00:00" <= entry["frozen"] < day + "T09:30:00"):
         raise ValueError(f"{signal} 缺少开盘前已冻结的决策")
-    if entry["orders"]:
+    codes = entry["codes"]
+    if codes != sorted(set(codes)) or len(codes) != entry["orders"]:
+        raise ValueError(f"{signal} 冻结的开盘取价名单与数量不符")
+    if not codes:
+        if events:
+            raise ValueError(f"{day} 空仓且没有目标的账户出现未计划委托")
+        return entry
+    row = db.execute(
+        """
+        SELECT frozen, phase, missing, finished, codes FROM paper_cross_opening WHERE account=? AND day=?
+    """,
+        (account, day),
+    ).fetchone()
+    end = datetime.combine(date.fromisoformat(day), time(9, 35), SHANGHAI)
+    if (
+        not row
+        or row[0] != entry["frozen"]
+        or row[1] != journal.Phase.MATCHED
+        or row[2] is None
+        or json.loads(row[2]) != []
+        or not row[3]
+        or not end <= datetime.fromisoformat(row[3]) < end + timedelta(minutes=5)
+        or json.loads(row[4]) != codes
+    ):
+        raise ValueError(f"{day} 开盘回执、取价名单或撮合时点不完整")
+    quotes = journal.restore(db, set(codes), end, datetime.fromisoformat(row[3]))
+    if quotes.keys() != set(codes):
+        raise ValueError(f"{day} 缺少撮合前已记录的首根五分钟行情")
+    if events:
         row = db.execute(
-            """
-            SELECT frozen, phase, missing, finished FROM paper_cross_opening WHERE account=? AND day=?
-        """,
-            (account, day),
+            "SELECT point FROM paper_point WHERE id=? AND at=?", (account, end.isoformat())
         ).fetchone()
-        if (
-            not row
-            or row[0] != entry["frozen"]
-            or row[1] != "MATCHED"
-            or row[2] is None
-            or json.loads(row[2]) != []
-            or not row[3]
-            or not day + "T09:35:00" <= row[3] < day + "T09:40:00"
-        ):
-            raise ValueError(f"{day} 开盘回执、行情覆盖或撮合时点不完整")
+        point = json.loads(row[0]) if row else {}
+        if point.get("at") != end.isoformat() or point.get("events") != events:
+            raise ValueError(f"{day} 存在首根五分钟以外的委托或成交")
+        traded = set()
+        for event in events:
+            code = event["code"]
+            if code not in quotes or code in traded:
+                raise ValueError(f"{day} 委托证券不在计划内或重复委托")
+            traded.add(code)
+            if event["action"] == "成交":
+                verify_fill(event, quotes[code][0], end)
     return entry
 
 
@@ -94,7 +146,8 @@ def audit(db, versions, traces, days, events):
     counts = {"checked": 0, "hits": 0, "missing": 0, "hitDays": 0, "targetDays": 0}
     for i, (signal, day) in enumerate(pairwise(days)):
         main, peer = [
-            opening(db, version["id"], trace, signal, day) for version, trace in zip(versions, traces, strict=True)
+            opening(db, version["id"], trace, signal, day, orders[i])
+            for version, trace, orders in zip(versions, traces, events, strict=True)
         ]
         if not main.get("frame") or main["frame"] != peer["frame"]:
             raise ValueError(f"{signal} 父子版本候选输入不一致")
