@@ -287,7 +287,9 @@ def dynamic_revisions(db, cutoff, *, leaders=False, store=None):
                      researchOnly=bool(request.get("researchOnly")), source=request.get("researchSource"))
         if mode == "MARKET_DAILY" and entry["managed"]:
             dev = results.get("development", {})
-            entry["observations"] = research_feedback.development(job, dev, entry["capital"], cutoff)
+            entry["observations"] = research_feedback.development(
+                job, dev, entry["capital"], cutoff, results.get("unavailableDates", {})
+            )
         if request.get("dailyTiming"):
             entry["dailyTiming"] = True
         if request.get("dailyQuality"):

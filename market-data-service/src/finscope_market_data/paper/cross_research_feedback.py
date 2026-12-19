@@ -103,11 +103,14 @@ def opportunities(sample):
     )
 
 
-def development(job, sample, capital, cutoff):
+def development(job, sample, capital, cutoff, unavailable=()):
     if (
         not complete(sample)
+        or not finite(capital)
+        or capital <= 0
         or sample.get("capital") != capital
         or sample["end"] >= str(cutoff.date())
+        or any(sample["start"] <= day <= sample["end"] for day in unavailable)
     ):
         return []
     rows = [pair(job, "日线开发段", sample, capital)]
@@ -115,6 +118,16 @@ def development(job, sample, capital, cutoff):
     if missed:
         rows.append(observation(job, "日线开发段", sample, missed))
     return rows
+
+
+def desk_observations(job, study, capital, cutoff):
+    """Current research inputs. Never present a retrospective observation as a frozen objective."""
+    execution = study.get("dailyExecution") or {}
+    sample = execution.get("development") or {}
+    checks = (study.get("revisionEffect") or {}).get("development", {})
+    if checks.get("fillDays") == 0 and sample.get("end") and sample.get("start"):
+        return [observation(job, "既往开发段", sample, check_reason(checks))]
+    return development(job, sample, capital, cutoff, execution.get("unavailableDates", {}))
 
 
 def forward(job, review):

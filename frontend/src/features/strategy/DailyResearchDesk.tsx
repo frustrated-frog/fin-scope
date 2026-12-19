@@ -13,6 +13,14 @@ type Study = CrossCampaign['studies'][number];
 type Phase = 'development' | 'holdout';
 type Sample = NonNullable<NonNullable<Study['execution']>[Phase]>;
 type Entry = { key: string; batch: CrossCampaign; study?: Study };
+export type ResearchObservation = { job: number; source: string; start?: string; end: string; detail: string };
+type ObjectiveResult = { fillDays?: number } & (
+  { reason: string } | { met: boolean; gap: number; netGap: number }
+);
+export type RevisionTest = Record<Phase, ObjectiveResult> & {
+  parent: number; comparator: 'PARENT' | 'INTERNAL'; basis: ResearchObservation;
+  metric: 'NET' | 'FEES' | 'DRAWDOWN'; frozenAt: string; change: string; counterexample: string;
+};
 type PhaseEffect = {
   reason: string; decisionDays: number; excludedDays: number; unknownDays: number;
   checked: number; missing: number; hits: number; hitDays: number; hitSameTargetDays: number;
@@ -125,6 +133,55 @@ function StudyPreview({ entry, phase, forward, expanded, toggle }: {
     {study?.hypothesis && <div className="dr-hypothesis">
       <b>研究假设</b><p title={study.hypothesis}>{study.hypothesis}</p>
     </div>}
+  </section>;
+}
+
+const objectives = { NET: '提高扣费净额', FEES: '减少税费', DRAWDOWN: '降低最大回撤' };
+
+function gap(value: number, points = false) {
+  const number = value.toLocaleString('zh-CN', {
+    minimumFractionDigits: 2, maximumFractionDigits: points ? 6 : 2, signDisplay: 'exceptZero',
+  });
+  return <span className={value > 0 ? 'positive' : value < 0 ? 'negative' : undefined}>
+    {number}{points ? ' 个百分点' : ' 元'}
+  </span>;
+}
+
+function ResearchFeedback({ study, phase }: { study: Study; phase: Phase }) {
+  const test = study.revisionTest;
+  if (!test) {
+    const rows = study.researchObservations;
+    if (phase !== 'development' || !rows?.length) {
+      return null;
+    }
+    return <section className="dr-effect dr-feedback" aria-label="开发段研究反馈">
+      <header><h4>下一轮研究参考</h4><small>按开发段档案复核 · {rows[0].start} 至 {rows[0].end}</small></header>
+      {rows.map(row => <p key={row.detail}>{row.detail}</p>)}
+      {rows.length > 1 && <small>对照独有的证券仅供分析选股差异，不能把对应盈亏加到主策略。</small>}
+    </section>;
+  }
+  const { basis, metric } = test;
+  const score = test[phase];
+  const range = study[phase];
+  const compared = test.comparator === 'PARENT' ? `原主策略 #${test.parent}` : '策略内部对照';
+  const result = 'reason' in score ? '无法评价' : score.met ? '主指标改善' : '主指标未改善';
+  return <section className="dr-effect dr-feedback" aria-label="预设指标核对">
+    <header><h4>{phases[phase]} · {objectives[metric]} · {result}</h4>
+      <small>冻结于 {test.frozenAt.slice(0, 16).replace('T', ' ')} · 北京时间</small></header>
+    <p>{study.dailyExecution ? '日线开盘近似' : '开盘五分钟撮合'}
+      {range && ` · ${range.start} 至 ${range.end}`} · 主策略减{compared}
+      {score.fillDays != null && ` · 成交差异 ${score.fillDays} 日`}</p>
+    {'reason' in score ? <p>{score.reason}</p> : <p>
+      <b>{metric === 'FEES' ? '税费差' : metric === 'NET' ? '扣费净额差' : '最大回撤差'}</b>
+      {gap(score.gap, metric === 'DRAWDOWN')}
+      {metric !== 'NET' && <>　<b>扣费净额差</b>{gap(score.netGap)}</>}
+      {score.met && score.netGap < 0 && '　主指标改善，但扣费净额下降。'}
+    </p>}
+    <p><b>改动</b>{test.change}</p>
+    <p><b>依据</b>#{basis.job} · {basis.source} · {basis.start ? basis.start + ' 至 ' : '截至 '}{basis.end}　{basis.detail}</p>
+    <p><b>可能失效的情形</b>{test.counterexample}</p>
+    {range && study.revisionOf && range.start <= study.revisionOf.through &&
+      <small>与原研究区间有重叠，结果仅供复验。</small>}
   </section>;
 }
 
@@ -343,6 +400,7 @@ export function DailyResearchDesk({ campaigns, children }: {
       </div>
       {forward && active.study?.forwardReview && <ForwardReviewDetail
         review={active.study.forwardReview} versions={active.study.versions} />}
+      {!forward && source === original && active.study && <ResearchFeedback study={active.study} phase={phase} />}
       {!forward && active.study?.revisionEffect && <RevisionDiagnosis data={active.study.revisionEffect}
         phase={phase} change={showHistory} range={active.study[phase]} />}
       {sample?.pnlAttribution && <StageAttribution key={phase} history={sample.pnlAttribution}

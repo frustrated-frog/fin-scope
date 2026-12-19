@@ -63,6 +63,19 @@ def test_rejects_unsettled_inputs_or_inconsistent_time_and_funding(key):
     assert not feedback.development(1, data, 10000, CUTOFF)
 
 
+def test_retrospective_projection_has_no_holdout_or_invented_test_and_scopes_missing_dates():
+    data = sample()
+    execution = {"development": data, "holdout": {"private": "HIDDEN"}, "unavailableDates": {"2026-11-01": "x"}}
+    study = {"dailyExecution": execution}
+    rows = feedback.desk_observations(4, study, 10000, CUTOFF)
+    assert len(rows) == 2 and "HIDDEN" not in str(rows) and "revisionTest" not in study
+    execution["unavailableDates"]["2026-10-01"] = "x"
+    assert not feedback.desk_observations(4, study, 10000, CUTOFF)
+    study["revisionEffect"] = {"development": {"fillDays": 0, "checked": 0, "missing": 77}}
+    row, = feedback.desk_observations(4, study, 10000, CUTOFF)
+    assert "不能评价" in row["detail"]
+
+
 def test_no_comparison_from_incomplete_forward_and_execution_issue_is_explicit():
     total = sample()
     for key in feedback.SIDES:

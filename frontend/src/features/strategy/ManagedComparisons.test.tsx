@@ -230,6 +230,43 @@ it('归因和交易复盘双向切换账本，模拟不混入历史时点观察�
   }
 });
 
+it('预设指标跟随阶段，降费时同时提示净额下降，成交相同不记为改善', () => {
+  const batch = campaign();
+  batch.studies[0].revisionTest = {
+    parent: 11, comparator: 'INTERNAL', metric: 'FEES', change: '延长最低持有期',
+    counterexample: '市场风格快速切换时可能延迟卖出', frozenAt: '2026-12-12T19:22:11+08:00',
+    basis: { job: 11, source: '日线开发段', end: '2026-11-25', detail: '主策略税费 115 元' },
+    development: { met: true, gap: -5, netGap: -300, fillDays: 2 },
+    holdout: { reason: '两组实际成交相同', fillDays: 0 },
+  };
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  fireEvent.click(screen.getByRole('button', { name: '查看详情 ↓' }));
+  const check = screen.getByLabelText('预设指标核对');
+  expect(check).toHaveTextContent('留出段 · 减少税费 · 无法评价');
+  expect(check).toHaveTextContent('两组实际成交相同');
+  expect(check).toHaveTextContent('策略内部对照');
+  expect(check).toHaveTextContent('主策略税费 115 元');
+  expect(check).toHaveTextContent('2026-12-12 19:22');
+  fireEvent.click(within(screen.getByLabelText('日频回测阶段')).getByText('开发段'));
+  expect(check).toHaveTextContent('主指标改善，但扣费净额下降');
+  expect(check).toHaveTextContent('-5.00 元');
+  expect(check).toHaveTextContent('-300.00 元');
+  expect(check).not.toHaveTextContent('两组实际成交相同');
+});
+
+it('旧档案仅在开发段展示研究参考，不倒填预设指标', () => {
+  const batch = campaign();
+  batch.studies[0].researchObservations = [
+    { job: 81, source: '日线开发段', start: '2026-11-02', end: '2026-11-24', detail: '对照独有证券有盈有亏' },
+  ];
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  fireEvent.click(screen.getByRole('button', { name: '查看详情 ↓' }));
+  expect(screen.queryByLabelText('开发段研究反馈')).toBeNull();
+  fireEvent.click(within(screen.getByLabelText('日频回测阶段')).getByText('开发段'));
+  expect(screen.getByLabelText('开发段研究反馈')).toHaveTextContent('对照独有证券有盈有亏');
+  expect(screen.queryByLabelText('预设指标核对')).toBeNull();
+});
+
 it('迭代诊断与日频回测阶段联动，分开呈现触发、目标和成交差异', () => {
   const batch = campaign();
   const study = batch.studies[0];

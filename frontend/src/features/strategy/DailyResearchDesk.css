@@ -309,6 +309,23 @@
   cursor: pointer;
   color: var(--st-cyan);
 }
+.dr-detail .dr-feedback p {
+  margin: 6px 14px;
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.dr-feedback small {
+  font-size: 11px;
+  color: var(--st-ink-soft);
+}
+.dr-feedback > small {
+  margin-inline: 14px;
+}
+.dr-feedback p b {
+  margin-right: 8px;
+  color: var(--st-ink);
+}
 .dr-method {
   margin: 4px 12px;
   border-block: 1px solid var(--st-line);
