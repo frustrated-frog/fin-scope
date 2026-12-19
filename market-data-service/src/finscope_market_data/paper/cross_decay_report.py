@@ -81,6 +81,8 @@ def compare(a, b):
 
 
 def report(lab, query):
+    from . import cross_diagnosis_desk
+
     job, family, source = query.researchJob, query.researchFamily, query.trialSource
     if (
         not job
@@ -106,6 +108,7 @@ def report(lab, query):
             "SELECT request->>'$.researchStart', request->>'$.researchDate' FROM paper_job WHERE id=?",
             (job,),
         ).fetchone()
+        experiment = cross_diagnosis_desk.report(db, lab, job, family, source, cutoff) if anchor else None
     if not anchor:
         raise ValueError("请选择已完成的全市场日频持仓研究及其原撮合方式")
     result = {
@@ -118,6 +121,8 @@ def report(lab, query):
         "regimeMinimum": regimes.MIN_DAYS,
         "marketVersion": env.VERSION,
     }
+    if experiment:
+        result["experiment"] = experiment
     for phase in PHASES:
         try:
             result[phase] = historical(lab, *anchor, phase, cutoff, scope)

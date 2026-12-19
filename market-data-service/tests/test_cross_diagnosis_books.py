@@ -33,7 +33,7 @@ def experiment(tmp_path, monkeypatch):
         "portfolioAware": True,
         "dynamicUniverse": True,
     }
-    identity = {"parent": 46, "family": original["family"], "image": "sha256:" + "a" * 64}
+    identity = {"parent": 46, "family": original["family"], "image": "sha256:" + "a" * 64, "source": "daily"}
     prior = identity, request, parent
     folder = books.plan.folder(tmp_path, 46)
     date = datetime.fromisoformat("2025-02-03T01:20:30+08:00")
@@ -41,7 +41,9 @@ def experiment(tmp_path, monkeypatch):
         "candidate": candidate,
         "window": 20,
         "capital": 10000,
-        "plan": {"parent": 46, "metric": "NET", "comparator": "PARENT"},
+        "through": request["researchDate"],
+        "criterion": "20 个共同收益日",
+        "plan": {"parent": 46, "metric": "NET", "comparator": "PARENT", "basis": {"diagnosis": rule}},
     }
     sealed = books.archive.publish(folder / "plan.json", identity, date, frozen)
     row = deepcopy(parent)
