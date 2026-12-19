@@ -290,6 +290,11 @@ def dynamic_revisions(db, cutoff, *, leaders=False, store=None):
             entry["observations"] = research_feedback.development(
                 job, dev, entry["capital"], cutoff, results.get("unavailableDates", {})
             )
+            if entry["observations"] and row.get("dailyExecution") and getattr(store, "path", None):
+                from .cross_regime_report import development_feedback
+                entry["observations"].extend(development_feedback(
+                    store.path.parent, job, dev, entry["capital"], cutoff, results.get("unavailableDates", {})
+                ))
         if request.get("dailyTiming"):
             entry["dailyTiming"] = True
         if request.get("dailyQuality"):

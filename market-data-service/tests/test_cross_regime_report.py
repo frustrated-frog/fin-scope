@@ -1,10 +1,11 @@
 import json
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.paper import cross_environment as env
 from finscope_market_data.paper import cross_job
 from finscope_market_data.paper import cross_regime_report as regimes
@@ -128,6 +129,41 @@ def test_inconsistent_ledgers_do_not_produce_attribution(tmp_path, problem):
         s["orders"][0]["price"] = 0
     with pytest.raises(ValueError):
         regimes.analyze(tmp_path, regimes.history(execution, "development", 10000), NOW)
+
+
+def test_only_prior_comparable_development_groups_can_inform_new_hypotheses(tmp_path):
+    days = [BASE]
+    for _ in range(20):
+        days.append(str(next_session(date.fromisoformat(days[-1]))))
+    s = sample()
+    s.update(
+        days=len(days),
+        end=days[-1],
+        indexCurve=dict.fromkeys(days, 1),
+        benchmark=0,
+        curve=[[d, 1 + i / 1000, 1 - i / 2000] for i, d in enumerate(days)],
+    )
+    cutoff = datetime.fromisoformat(days[-1] + "T20:00:00+08:00")
+    for i, day in enumerate(days[:-1]):
+        archive(tmp_path, day, cutoff.isoformat())
+        if i >= 10:
+            file = env.path(tmp_path, day)
+            file.write_text(json.dumps(json.loads(file.read_text()) | {"index20": 0.01}))
+    for key, arm in (("orders", "strategy"), ("controlOrders", "control")):
+        s[key] = [s[key][0], dict(s[key][0], at=days[11], side="SELL")]
+        s[arm].update(fills=2, fees=10)
+
+    def feedback(when, missing=()):
+        return regimes.development_feedback(tmp_path, 9, s, 10000, when, missing)
+
+    later = cutoff + timedelta(days=1)
+    assert not feedback(cutoff) and not feedback(later, [FIRST])
+    (row,) = feedback(later)
+    assert row["end"] == days[-1] and row["source"] == "开发段环境复盘"
+    assert "含事后补建" in row["detail"] and "20/20" in row["detail"]
+    assert "上涨 10 日 +0.150" in row["detail"] and "震荡 10 日 +0.150" in row["detail"]
+    archive(tmp_path, BASE, (later + timedelta(days=1)).isoformat())
+    assert not feedback(later)
 
 
 def test_desk_is_scoped_to_completed_full_market_study_and_selected_phase(tmp_path):

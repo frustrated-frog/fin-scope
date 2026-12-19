@@ -11,7 +11,7 @@ from . import cross_environment as env
 from . import cross_forward_review as forward
 from .cross_enrollment import finite
 from .cross_execution import ArchivedTape
-from .cross_research_feedback import SIDES, complete
+from .cross_research_feedback import SIDES, complete, observation
 from .engine import SHANGHAI, money
 from .forward_attribution import has_execution_terms
 
@@ -176,6 +176,38 @@ def analyze(root, window, cutoff):
             for key, labels in AXES.items()
         },
     }
+
+
+def development_feedback(root, job, sample, capital, cutoff, unavailable):
+    """Only prior development observations can suggest a new hypothesis. Never rank by the outcome."""
+    try:
+        if sample["end"] >= str(cutoff.date()):
+            return []
+        window = history({"development": sample, "unavailableDates": unavailable}, "development", capital)
+        result = analyze(root, window, cutoff)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, ArithmeticError):
+        return []
+    if result["total"].get("reason"):
+        return []
+    sections = []
+    for axis, title in (("trend", "市场趋势"), ("rotation", "前五行业轮动")):
+        eligible = [row for row in result["groups"][axis] if not row.get("reason")]
+        coverage = sum(row["days"] for row in eligible)
+        if len(eligible) < 2 or 2 * coverage < result["total"]["days"]:
+            continue
+        lines = [
+            f"{row['label']} {row['days']} 日 {row['meanGap'] * 100:+.3f}（{row['withoutBest'] * 100:+.2f}）"
+            for row in eligible
+        ]
+        sections.append(f"{title}覆盖 {coverage}/{result['total']['days']} 日，" + "、".join(lines))
+    if not sections:
+        return []
+    source = "含事后补建" if any(r.get("reconstructed") for r in result["rows"]) else "开盘前归档"
+    detail = (
+        f"按前一交易日收盘分组，{source}，仅供提出假设。主策略相对对照的日均扣费贡献差"
+        "（括号内为剔除组内最佳日后的累计差），单位为期初本金的百分点。" + "。".join(sections) + "。"
+    )
+    return [observation(job, "开发段环境复盘", sample, detail)]
 
 
 def report(lab, job, family, phase, source):
