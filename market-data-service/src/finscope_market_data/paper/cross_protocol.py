@@ -1,5 +1,4 @@
 """Frozen contract for daily cross-sectional strategy experiments."""
-import ast
 from datetime import date
 import json
 from typing import Literal
@@ -190,7 +189,7 @@ allocation 取 EQUAL（默认）、MIN_VARIANCE 或 RISK_PARITY。horizon 取预
     if request.get("dailyCycle"):
         contract += CYCLE_INPUTS[request["dailyCycle"]]
     if cross_effect.supported(request):
-        instruction += cross_effect.PROBE
+        instruction += cross_effect.INPUT_LIMITS + cross_effect.PROBE
         if parent.get("priorDevelopment"):
             instruction += cross_effect.FEEDBACK
     prompt = contract + """
@@ -205,14 +204,13 @@ factors 留空则按 rankBy。组合时写一至八个不同字段及有符号�
     candidate = invoke(AuthoredProgram, prompt)
     if cross_effect.supported(request):
         try:
-            missing = cross_effect.unavailable(candidate.code, request)
-            if missing or not any(cross_effect.is_probe(n) for n in ast.walk(ast.parse(candidate.code))):
-                correction = ("上次引用了不可用的 ctx 字段 " + "、".join(missing) if missing
-                              else "上次未记录新增条件的触发情况")
-                candidate = invoke(AuthoredProgram, prompt + "\n" + correction
-                                   + "。仅用已有字段，使用 revision_check，不能假设缺失值为零或条件为假。")
-                if cross_effect.unavailable(candidate.code, request):
-                    raise ValueError("日频迭代重复引用当前未提供的输入")
+            problem = cross_effect.probe_problem(candidate.code, request)
+            if problem:
+                candidate = invoke(AuthoredProgram, prompt + "\n上次" + problem
+                                   + "。用已有字段实现实际分支，缺数传 None。保持原假设和对照，不得虚构输入或强制触发。")
+                problem = cross_effect.probe_problem(candidate.code, request)
+                if problem:
+                    raise ValueError("日频迭代须修改实际规则，纠正后仍" + problem)
         except (SyntaxError, RecursionError) as exc:
             raise ValueError("动态迭代源码语法无效") from exc
     if parent:

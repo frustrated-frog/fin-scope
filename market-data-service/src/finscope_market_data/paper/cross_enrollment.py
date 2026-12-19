@@ -2,6 +2,8 @@
 from enum import StrEnum
 from math import isfinite
 
+from .cross_effect import untested_reason
+
 
 class PaperTier(StrEnum):
     CORE = "CORE"
@@ -21,6 +23,8 @@ def incomplete_tape(sample):
 
 def assess(study):
     """Only performance shortfalls can move a valid comparison into exploration."""
+    if reason := untested_reason(study):
+        return None, [reason]
     execution = study.get("dailyExecution") or {}
     if study.get("validation"):
         execution = study.get("execution") or {}

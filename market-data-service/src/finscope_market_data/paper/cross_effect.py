@@ -20,6 +20,12 @@ PROBE = """
 收盘主策略每个符合前置条件的证券最多调用一次，传入证券代码和布尔值，缺数据传 None，组合级传 "*"。
 例如 if revision_check(code, None if momentum is None else momentum < 0): continue。
 不得自定义该函数或单独上报与决策无关的信号。输入只允许使用契约中的字段。没有 rawHighs、upperLimits。
+必须有可执行的布尔分支。不能把条件固定写成 None、True 或 False。缺少整个字段与个别样本缺值不同。
+"""
+INPUT_LIMITS = """
+日频持仓策略可用当日初筛截面、实际持仓、成本、持有天数及当前估值。初筛之外的持仓可能没有截面特征。
+不提供从买入开盘起的个股和指数收益路径、昨日超额收益或跨日自定义状态。研究材料不能在决策时读取。
+只提出能用已提供输入计算的条件。不得以价格对成本的收益替代相对指数收益。
 """
 REVIEW = """
 revisionEffect 分段列出新增条件检查、触发、目标差异和整手撮合结果。PARENT 对照独立运行的原主策略，
@@ -114,6 +120,47 @@ def unavailable(code, request):
     return sorted(keys - available)
 
 
+def probe_problem(code, request):
+    """Reject demonstrably inert checks before any development or holdout observations are used."""
+    missing = unavailable(code, request)
+    if missing:
+        return "引用了不可用的 ctx 字段 " + "、".join(missing)
+    tree = ast.parse(code)
+    probes = [node for node in ast.walk(tree) if is_probe(node)]
+    if not probes:
+        return "未记录新增条件的触发情况"
+    ignored = {node.value for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+    for node in probes:
+        if node in ignored:
+            continue
+        condition = node.args[1]
+        if (
+            isinstance(condition, ast.IfExp)
+            and isinstance(condition.body, ast.Constant)
+            and isinstance(condition.orelse, ast.Constant)
+            and condition.body.value is condition.orelse.value
+        ):
+            continue
+        if any(isinstance(part, ast.Name) for part in ast.walk(condition)):
+            return None
+    return "revision_check 只有固定条件或未使用其返回值，无法检验新增规则"
+
+
+def untested_reason(study):
+    """Keep an unobservable change distinct from a genuine negative or sparse sample."""
+    effect = study.get("revisionEffect")
+    if not effect:
+        return None
+    phases = [effect.get(key, {}) for key in PHASES]
+    if any(phase.get("checked") for phase in phases):
+        return None
+    if effect.get("unavailableInputs") or any(phase.get("missing") for phase in phases):
+        return "新增条件缺少可用输入，没有一次有效判断，不能评价规则效果"
+    if any(phase.get("unknownDays") for phase in phases):
+        return "新增条件缺少有效检查记录，不能评价规则效果"
+    return None
+
+
 def differences(sample):
     from .cross_trial_report import order_differences
 
@@ -144,6 +191,8 @@ def diagnosis(stats, missing):
         return "条件已触发，目标相同"
     if stats["unknownDays"]:
         return "缺少有效触发记录"
+    if stats["missing"] and not stats["checked"]:
+        return "每次检查都遇到输入缺失，无法判断是否触发"
     if stats["missing"]:
         return "部分条件输入缺失，已知样本未触发"
     if not stats["checked"]:

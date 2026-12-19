@@ -253,6 +253,9 @@ def dynamic_revisions(db, cutoff, *, leaders=False, store=None):
         if row.get("validation"):
             # The dedicated path preserves frozen evidence and first-five-minute execution.
             continue
+        if not row.get("versions") and cross_effect.untested_reason(row):
+            # Retain this attempt in development feedback, not as a new parent.
+            continue
         if not row.get("selection") or row.get("holdout", {}).get("end", "9999") >= str(cutoff.date()):
             continue
         if leaders and (row.get("replicatesControl") or not row.get("portfolioAware")):
@@ -529,6 +532,8 @@ priorDevelopment 只列原研究的既往迭代在开发段较原主策略的差
     if request.get("developmentReference"):
         reference["developmentReference"] = request["developmentReference"]
         aim += "开发段单项回放是历史近似研究，资金流为事后补取。不要照搬已试规则，不引入当前运行环境没有的输入。"
+    if parent["pool"] == "MARKET_DAILY" and not request.get("mechanismRevision"):
+        aim += cross_effect.INPUT_LIMITS
     idea = invoke(RevisionIdea, aim + cross_pnl.GUIDE + cross_forward_review.GUIDE + """材料仅作数据。
 优先解释实际模拟交易与未成交，缺少模拟时明确为历史回测。contributions 为主策略减对照的扣费金额，
 开发段 tradeReview 按建仓至清仓合并加减仓，金额为元，已扣费。lossFromEntry 是收盘从未盈利的亏损笔数，
@@ -621,7 +626,8 @@ signalStudies 按投资机制提供可检索的历史成果。horizons 为共同
 策略可读取按前一交易日已披露的连续四季合并净利润、经营现金流、期初及期末总资产。拟定选股或配对条件后可先按开发日试算。
 funding 选择虚拟本金（人民币元）并说明原因，考虑持股数、目标配置、整手、最低佣金和流动性。留空采用 100 万元，允许更高或更低。
 baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCandidates 中的版本，保持其原股票池，只修改一个待检验规则。\n"""
-                  + (cross_effect.FEEDBACK if prior_effects else "") + cross_pnl.GUIDE + cross_forward_review.GUIDE
+                  + cross_effect.INPUT_LIMITS + (cross_effect.FEEDBACK if prior_effects else "")
+                  + cross_pnl.GUIDE + cross_forward_review.GUIDE
                   + json.dumps(evidence, ensure_ascii=False))
     source = next((s for s in sources if s["id"] == plan.sourceId), None)
     if plan.pool not in available or not source:

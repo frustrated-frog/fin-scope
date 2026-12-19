@@ -376,6 +376,9 @@ def run(jobs, job, request, invoke, program_type):
             valid_observation = (review.observe and row["holdout"]["distinctDecisions"]
                                  and row["holdout"]["sessionsWithTargets"] and (not row.get("funding") or executable))
             if dynamic:
+                if reason := cross_effect.untested_reason(row):
+                    row["tierReasons"] = [reason]
+                    continue
                 executable = row.get("dailyExecution" if daily and not revision else "execution", {}).get("holdout", {})
                 if revision:
                     row["validation"]["revision"]["observe"] = review.observe
@@ -764,6 +767,8 @@ def reports(jobs, selected_job=None):
                                                     campaign["request"], campaign["result"])
                     if extra:
                         study["revisionEffect"] = extra
+                if not study.get("versions") and (reason := cross_effect.untested_reason(study)):
+                    study["tierReasons"] = list(dict.fromkeys([*study.get("tierReasons", []), reason]))
                 if revision and revision.get("job") and not revision.get("through"):
                     revision["through"] = parent_through(db, revision["job"])
                 if study.get("portfolioAware"):

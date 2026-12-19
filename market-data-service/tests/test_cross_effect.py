@@ -11,8 +11,10 @@ from test_cross_revision import fixture
 from finscope_market_data.paper import (
     cross_effect,
     cross_effect_replay,
+    cross_enrollment,
     cross_job,
     cross_protocol,
+    daily_python,
 )
 from finscope_market_data.paper.alpha_daily import save
 from finscope_market_data.paper.lab import PaperLab
@@ -132,7 +134,7 @@ def test_missing_contract_fields_trigger_one_pre_freeze_correction(tmp_path):
         code = (
             "def decide(ctx): return ctx.get('rawHighs', {})"
             if len(attempts) == 1
-            else "def decide(ctx): return None if revision_check('*', True) else {}"
+            else "def decide(ctx): return None if revision_check('*', ctx['cash'] > 0) else {}"
         )
         return schema(
             **{**original, "code": code, "screen": dict(original["screen"], factors=[], industryRelative=False)}
@@ -143,6 +145,59 @@ def test_missing_contract_fields_trigger_one_pre_freeze_correction(tmp_path):
     code = "ctx['upperLimits'], ctx.get('holdingTiming'), ctx['rows'].get('cap')"
     assert cross_effect.unavailable(code, {"dailyTiming": True}) == ["upperLimits"]
     assert cross_effect.unavailable(code, {}) == ["holdingTiming", "upperLimits"]
+
+
+@pytest.mark.parametrize("replacement", [
+    "return revision_check('*', None)",
+    "return revision_check('*', True)",
+    "return revision_check('*', None if ctx['cash'] else None)",
+    "revision_check('*', ctx['cash'] > 0); return {}",
+    "return {}",
+    "return revision_check('*', ctx['unknown'] > 0)",
+])
+def test_inert_revision_is_corrected_once_and_rechecked_before_freezing(tmp_path, replacement):
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    fixture(lab)
+    with lab.db() as db:
+        request = json.loads(db.execute("SELECT request FROM paper_job WHERE id=1").fetchone()[0])
+    original = request["programs"][0]
+    request.update(portfolioAware=True, dynamicParent={"program": original, "job": 1}, researchSource={})
+    attempts = []
+
+    def invoke(schema, prompt):
+        attempts.append(prompt)
+        body = "return None if revision_check('*', None) else {}" if len(attempts) == 1 else replacement
+        return schema(**{
+            **original, "code": "def decide(ctx): " + body,
+            "screen": {**original["screen"], "factors": [], "industryRelative": False},
+        })
+
+    with pytest.raises(ValueError, match="纠正后仍"):
+        cross_protocol.author_dynamic(invoke, request, "2026-08-03", 12)
+    assert len(attempts) == 2 and "固定条件" in attempts[1]
+    assert "买入开盘" in attempts[0] and request["programs"][0] == original
+
+
+def test_only_missing_inputs_are_not_a_negative_experiment_or_a_new_parent(tmp_path):
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    fixture(lab, published=False)
+    cutoff = datetime.fromisoformat("2026-12-10T15:00:00+08:00")
+    with lab.db() as db:
+        result = json.loads(db.execute("SELECT result FROM paper_walk_result WHERE job=1").fetchone()[0])
+        study = result["studies"]["QUALITY"]
+        stats = {"checked": 0, "missing": 77}
+        study["revisionEffect"] = {"development": stats, "holdout": {"checked": 0}}
+        cross_job.save(db, 1, result)
+        assert "有效判断" in cross_enrollment.assess(study)[1][0]
+        assert daily_python.dynamic_revisions(db, cutoff) == ({}, {})
+        stats.update(checked=1, hits=0)
+        cross_job.save(db, 1, result)
+        assert cross_effect.untested_reason(study) is None
+        assert "dynamic-study-1" in daily_python.dynamic_revisions(db, cutoff)[1]
+        stats.update(checked=0, missing=0)
+        assert cross_effect.untested_reason(study) is None
+    code = "if revision_check('*', None if value is None else value < 0): pass"
+    assert cross_effect.probe_problem(code, {}) is None
 
 
 def test_verified_supplement_rejects_drift_and_never_leaks_future_or_holdout(tmp_path):

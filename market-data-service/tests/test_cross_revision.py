@@ -8,6 +8,7 @@ from finscope_market_data.paper.lab import PaperLab
 from finscope_market_data.paper.research import Program
 
 CUTOFF = "2026-12-10T15:00:00+08:00"
+CHILD = "def decide(ctx): return None if revision_check('*', ctx['cash'] <= 0) else {}"
 
 
 def fixture(lab, *, published=True):
@@ -60,7 +61,7 @@ def author(request, *, changed):
         assert (cross_protocol.QUALITY_INPUTS in prompt) == bool(request.get("dailyQuality"))
         for name, instructions in cross_protocol.CYCLE_INPUTS.items():
             assert (instructions in prompt) == (request.get("dailyCycle") == name)
-        code = "def decide(ctx): return None" if changed else "# 仅改注释\n" + original["code"]
+        code = CHILD if changed else "# 仅改注释\n" + original["code"]
         return schema(**{**original, "code": code, "screen": dict(original["screen"], factors=[], industryRelative=False)})
     return cross_protocol.author_dynamic(invoke, request, "2026-08-03", 12)
 
@@ -251,8 +252,8 @@ def test_leader_plan_is_daily_idempotent_independent_and_does_not_repeat_code(tm
                 with pytest.raises(ValueError, match="不能重复"):
                     author(ready, changed=True)
             else:
-                assert author(ready, changed=True).code == "def decide(ctx): return None"
-            request["programs"] = [dict(name=axis, code="# old\n" + "def decide(ctx): return None")]
+                assert author(ready, changed=True).code == CHILD
+            request["programs"] = [{"name": axis, "code": "# old\n" + CHILD}]
             db.execute("UPDATE paper_job SET created=?,state='DONE',request=? WHERE id=?",
                        (at.isoformat(), json.dumps(request), job["jobId"]))
             previous.append(job["jobId"])
