@@ -310,7 +310,8 @@
   color: var(--st-cyan);
 }
 .dr-detail .dr-feedback p {
-  margin: 6px 14px;
+  margin: 6px 0;
+  padding: 0 14px;
   font-size: 12px;
   line-height: 1.65;
   overflow-wrap: anywhere;

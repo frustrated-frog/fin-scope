@@ -297,6 +297,22 @@ it('迭代诊断与日频回测阶段联动，分开呈现触发、目标和成�
   expect(report.getByText(/条件未触发/)).toBeVisible();
 });
 
+it('所有检查均缺数时不将检查次数计作有效判断，旧文案不覆盖缺数证据', () => {
+  const batch = campaign();
+  const phase = { reason: '部分条件输入缺失，已知样本未触发', decisionDays: 53, excludedDays: 1, unknownDays: 0,
+    checked: 0, missing: 77, hits: 0, hitDays: 0, hitSameTargetDays: 0, targetDays: 0, targetSameFillDays: 0,
+    orderDays: 0, fillDays: 0, examples: [], firstCheck: { day: '2026-09-10', code: '000792' } };
+  batch.studies[0].revisionEffect = { comparator: 'PARENT', unavailableInputs: [], development: phase, holdout: phase };
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  fireEvent.click(screen.getByRole('button', { name: '查看详情 ↓' }));
+  const report = screen.getByLabelText('迭代诊断');
+  expect(report).toHaveTextContent('有效判断0 次');
+  expect(report).toHaveTextContent('条件数据不足 77 次');
+  expect(report).toHaveTextContent('无法判断是否触发');
+  expect(report).not.toHaveTextContent('已知样本未触发');
+  expect(report).not.toHaveTextContent('首次判断');
+});
+
 it('策略引用未提供的输入时不显示零次触发，保留复验差异', () => {
   const batch = campaign();
   const phase = { reason: '触发情况无法验证', decisionDays: 12, excludedDays: 0, unknownDays: 0,

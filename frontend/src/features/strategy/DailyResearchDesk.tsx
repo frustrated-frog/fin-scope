@@ -191,6 +191,7 @@ function RevisionDiagnosis({ data, phase, change, range }: {
   const row = data[phase];
   const fields = data.unavailableInputs;
   const unknown = row.decisionDays === 0 || row.unknownDays === row.decisionDays;
+  const noInput = !unknown && !fields.length && !row.checked && row.missing > 0;
   const terminal = range && data.terminalChanges?.includes(range.end);
   const rights = data.rightsChanges?.filter(item => item.phase === phase);
   const first = row.firstCheck;
@@ -199,7 +200,7 @@ function RevisionDiagnosis({ data, phase, change, range }: {
     row.checked ? `${row.hits} 次` : row.missing ? '数据不足' : '未进入判断';
   return <section className="dr-effect" aria-label="迭代诊断">
     <header>
-      <h4>迭代诊断 · {row.reason}</h4>
+      <h4>迭代诊断 · {noInput ? '缺少有效输入，无法判断是否触发' : row.reason}</h4>
       <div className="dr-phase" role="group" aria-label="诊断阶段">
         {(['development', 'holdout'] as const).map(key => <button type="button" key={key}
           aria-pressed={phase === key} onClick={() => change(key)}>{phases[key]}</button>)}
@@ -210,7 +211,7 @@ function RevisionDiagnosis({ data, phase, change, range }: {
       {data.probeLine && ` · 归档复验，第 ${data.probeLine} 行条件`}</p>
     <div className="dr-metrics">
       <div>可核对次日开盘<b>{row.decisionDays} 日</b></div>
-      <div>条件判断<b>{unknown ? '无记录' : `${row.checked + row.missing} 次`}</b></div>
+      <div>有效判断<b>{unknown ? '无记录' : fields.length ? '输入缺失' : `${row.checked} 次`}</b></div>
       <div>条件触发<b>{hitLabel}</b></div>
       <div>目标差异<b>{row.targetDays} 日</b></div>
       <div>委托差异<b>{row.orderDays} 日</b></div>
@@ -218,7 +219,7 @@ function RevisionDiagnosis({ data, phase, change, range }: {
     </div>
     {fields.length > 0 && <p>缺少{fields.map(key => fieldNames[key] ? `${fieldNames[key]}（${key}）` : key).join('、')}，
       无法用这段历史验证新增条件。</p>}
-    {first && <p>首次判断 {first.day} · {first.code === '*' ? '组合' : first.code}
+    {first && <p>{row.missing ? '首次检查（含缺数）' : '首次判断'} {first.day} · {first.code === '*' ? '组合' : first.code}
       {row.hitDays > 0 && ` · 触发 ${row.hitDays} 日，其中 ${row.hitSameTargetDays} 日目标相同`}</p>}
     {row.targetDays > 0 && <p>目标不同的信号中，{row.targetSameFillDays} 日对应的次日成交相同。</p>}
     {(row.excludedDays > 0 || row.unknownDays > 0 || row.missing > 0) && <p>
