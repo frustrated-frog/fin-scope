@@ -246,12 +246,8 @@ def test_post_hoc_recheck_must_reproduce_both_legs_and_keep_the_archive(desk, mo
     reads = []
 
     def history(capability, symbol, scope):
-        assert (capability, symbol.cache_key, scope) == (
-            DataCapability.CORPORATE_ACTIONS,
-            "SH:600001",
-            "None|None",
-        )
-        reads.append(symbol.code)
+        assert (capability, symbol.cache_key) == (DataCapability.CORPORATE_ACTIONS, "SH:600001")
+        reads.append((symbol.code, scope))
         if issue == "none":
             return None
         return DataEnvelope(
@@ -310,7 +306,7 @@ def test_post_hoc_recheck_must_reproduce_both_legs_and_keep_the_archive(desk, mo
     if blocked:
         assert blocked in result["reason"] and "rows" not in result and "delta" not in data["comparison"]
         return
-    assert reads == ["600001"]
+    assert reads == [("600001", "None|None"), ("600001", "|")]
     assert result["rebuilt"] and (result["net"], result["control"]) == pytest.approx((0.0195, 0.0195))
     assert result["recheck"] == {"original": [1, 1], "historyDays": 1, "asOf": AS_OF.isoformat()}
     assert data["comparison"]["delta"]["excess"] == 0

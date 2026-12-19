@@ -52,6 +52,7 @@ class ReviewTape(ArchivedTape):
         self.store = store
         self.cutoff = cutoff
         self.histories = {}
+        self.other_histories = {}
         self.announced = set()
         self.checked_days = set()
         self.full_days = set()
@@ -126,8 +127,14 @@ class ReviewTape(ArchivedTape):
             symbol = StockSymbol(code=code, market="SH" if code.startswith("6") else "SZ")
             capability = DataCapability.CORPORATE_ACTIONS
             try:
-                item = self.store.load_scoped(capability, symbol, "None|None")
-                self.histories[code] = self.verified(item, symbol)
+                # The router distinguishes omitted bounds from explicit None, both mean full history.
+                candidates = [
+                    self.verified(self.store.load_scoped(capability, symbol, scope), symbol)
+                    for scope in ("None|None", "|")
+                ]
+                histories = sorted((h for h in candidates if h), key=lambda h: h.received, reverse=True)
+                self.histories[code] = histories[0] if histories else None
+                self.other_histories[code] = [h for h in histories[1:] if h != histories[0]]
             except ValidationError as error:
                 raise ValueError(f"{code} 权益历史格式无效") from error
         return self.histories[code]
@@ -139,9 +146,12 @@ class ReviewTape(ArchivedTape):
         self.checked_days.add(key)
         if events:
             self.verify_terms(code, day, history)
+            for other in self.other_histories.get(code, []):
+                self.verify_terms(code, day, other)
             return events
         reported = any(start <= day <= end and day in dates for start, end, _, dates in self.rights.get(code, ()))
-        if reported or key in self.announced or (history and day in history.events):
+        known_event = any(day in h.events for h in self.other_histories.get(code, []))
+        if reported or key in self.announced or (history and day in history.events) or known_event:
             raise ValueError(f"{day} {code} 存在除权记录，缺少一致的权益条款")
         if events is None:
             if not history or not history.evidence(day, day):

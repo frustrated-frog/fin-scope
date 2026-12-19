@@ -193,3 +193,17 @@ def test_overnight_coverage_checks_source_symbol_and_local_reception_before_usin
     ):
         with pytest.raises(ValueError, match="有效的权益记录"):
             archived(record | changes).actions(STOCK.code, SCOPE[0])
+
+
+def test_full_history_uses_unbounded_router_scope_and_never_erases_a_conflicting_ex_date(tmp_path):
+    items = {"|": history()}
+    store = SimpleNamespace(load_scoped=lambda kind, symbol, scope: items.get(scope))
+    tape = review(tmp_path, None)
+    tape.store = store
+    assert tape.actions(STOCK.code, EX) == []
+    assert (EX, STOCK.code) in tape.full_days
+    items["None|None"] = history(data={"symbol": STOCK, "items": [CASH]})
+    conflicting = review(tmp_path, None)
+    conflicting.store = store
+    with pytest.raises(ValueError, match="除权记录"):
+        conflicting.actions(STOCK.code, EX)
