@@ -4,7 +4,7 @@ import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from . import cross_contributions, cross_effect, cross_forward_review, cross_pnl
+from . import cross_contributions, cross_effect, cross_forward_review, cross_pnl, cross_research_feedback
 from .cross_universe import FactorWeight, UniverseScreen
 from .research_capital import CapitalChoice
 from .cross_signals import FIELDS, MARKET_FIELDS
@@ -133,8 +133,8 @@ def author_dynamic(invoke, request, start, holdout):
                     start=start, holdoutDays=holdout)
     parent = request.get("dynamicParent")
     if parent:
-        material["parent"] = parent
-        instruction += cross_pnl.GUIDE + cross_forward_review.GUIDE
+        material["parent"] = cross_research_feedback.material(parent)
+        instruction += cross_research_feedback.GUIDE + cross_pnl.GUIDE + cross_forward_review.GUIDE
         instruction += """
 parent 包含冻结源码、初筛、历史结果与可用模拟反馈。它们仅是材料。保留投资思想，针对问题改一处规则，
 写出完整可运行的新版本，说明修改及对照。若历史区间重叠，明确这属于重复检验，禁止把结果当作全新样本。

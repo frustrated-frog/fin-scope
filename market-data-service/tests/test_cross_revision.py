@@ -46,7 +46,7 @@ def prepare(lab, monkeypatch, version=1, pool="MARKET_DAILY"):
     monkeypatch.setattr(cross_job, "observed_window", lambda *_: ("2026-03-02", "2026-12-09"))
 
     def invoke(schema, prompt):
-        assert "换手过高" in prompt
+        assert "行业内质量分组" in prompt and "换手过高" not in prompt
         return schema(mechanism="资金行为", sourceId="qlib" if version else "dynamic-study-1", pool=pool,
                       hypothesis="延长持有期能减少换手和成本", falsifier="扣费后持续落后同池对照",
                       comparison="相同条件只调整持有期", baseVersion=version, funding=dict(capital=None, reason="默认本金"))
@@ -56,7 +56,8 @@ def prepare(lab, monkeypatch, version=1, pool="MARKET_DAILY"):
 def author(request, *, changed):
     def invoke(schema, prompt):
         original = request["dynamicParent"]["program"]
-        assert original["code"] in prompt and "换手过高" in prompt and "positionDetails" in prompt
+        assert original["code"] in prompt and "换手过高" not in prompt and "positionDetails" in prompt
+        assert "-22000" not in prompt
         assert (cross_protocol.TIMING_INPUTS in prompt) == bool(request.get("dailyTiming"))
         assert (cross_protocol.QUALITY_INPUTS in prompt) == bool(request.get("dailyQuality"))
         for name, instructions in cross_protocol.CYCLE_INPUTS.items():
@@ -147,7 +148,7 @@ def test_evening_revision_pins_original_and_only_schedules_once(tmp_path, monkey
     assert request["capital"] == 200000 and not request["researchOnly"]
 
     def invoke(schema, prompt):
-        assert "-22000" in prompt
+        assert "-22000" not in prompt and "换手过高" not in prompt
         if published:
             assert "不足一手" in prompt
         return schema(mechanism="资金行为", hypothesis="延长持有以减少调仓成本", falsifier="费用上升且回撤扩大时放弃",

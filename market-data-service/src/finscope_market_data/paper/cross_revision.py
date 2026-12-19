@@ -5,6 +5,7 @@ import json
 
 from . import cross_enrollment, cross_flow_snapshot, cross_forward_review, cross_mechanism_study, cross_pnl, cross_revision_evidence
 from .engine import SHANGHAI, money
+from . import cross_research_feedback
 
 INPUTS = {
     "contracts": ("rows 只含当天订单或风险关联证券。order_event 为 NEW 或 BLOCKED。BLOCKED 可能没有其他字段，"
@@ -106,6 +107,7 @@ def choose(db, now, cutoff, store=None):
         if main:
             parent["version"] = main["id"]
         trigger = dict(job=job, kind="FORWARD" if live else "DEVELOPMENT", through=evidence["end"])
+        parent["observations"] = cross_research_feedback.mechanism(parent, trigger)
         siblings = [r["programs"][0] for r in history if r.get("programs")]
         verdict = evidence.get("forwardReview", {}).get("verdict")
         rank = (bool(live), -len(history), verdict == cross_forward_review.Verdict.REVIEW,
