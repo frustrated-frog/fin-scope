@@ -480,6 +480,9 @@ def selection_board(store, job, now):
             or study.get('origin') != 'FORWARD' or not timely_stage(study, key, job['finishedAt'])):
         return None
     live = observations(job.get('candidates', []), job['results'], key[1])
+    reference = (job.get('sourceStudy') or {}).get('targets', {}).get(tail_selection.TARGET)
+    if reference and not tail_selection_review.reference_matches(reference.get('family'), reference['base'], live):
+        raise ValueError('Unverified original board')
     if 'selection' in study:
         if not tail_selection.matches(study, live, key):
             raise ValueError('Invalid live selection')

@@ -96,3 +96,16 @@ test('separates unverified exits from a future settlement date', async () => {
   expect(screen.getByText('退出无法核验 · c1、c2')).toBeVisible();
   expect(screen.queryByText('等待完整结算')).not.toBeInTheDocument();
 });
+
+test('shows the precise exclusion when the original ranking cannot be verified', async () => {
+  const holdout = group('HOLDOUT', '14:30');
+  holdout.top.pending = 0;
+  holdout.top.unverified = 1;
+  holdout.history[1] = { ...holdout.history[1], status: 'UNVERIFIED', lists: undefined, missing: undefined };
+  const data = { forward: summary('FORWARD', []), replay: summary('REPLAY', [holdout]) };
+  render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByRole('button', { name: '12-18' }));
+  expect(screen.getByText(/分时榜无法核验 1 日/)).toBeVisible();
+  expect(screen.getByText(/保留联合预测误差/)).toBeVisible();
+  expect(screen.queryByRole('table', { name: '个股对收益差的贡献' })).not.toBeInTheDocument();
+});

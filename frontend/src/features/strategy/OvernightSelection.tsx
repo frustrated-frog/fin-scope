@@ -34,7 +34,10 @@ export function SelectionTable({ job, board, onSelect }: {
   const base = job.sourceStudy?.targets[target];
   const byReport = new Map((job.results ?? []).map(r => [r.reportId, r]));
   const stocks = new Map((job.candidates ?? []).map(r => [r.instrumentCode, r.instrumentName]));
-  const original = new Map(base?.base.map((r, index) => [r.reportId, { ...r, rank: index + 1 }]));
+  const reference = base?.base ?? [];
+  const original = new Map(reference.map((r, index) => [r.reportId, {
+    ...r, index, rank: reference.findIndex(other => other.expected === r.expected) + 1,
+  }]));
   const items = rows.map(row => {
     const ref = original.get(row.reportId);
     const previous = ref?.code === row.code ? ref : undefined;
@@ -45,10 +48,11 @@ export function SelectionTable({ job, board, onSelect }: {
   const covered = items.filter(item => item.previous).length;
   const jointFirst = observing || !covered;
   const ordered = jointFirst ? items : [...items].sort((a, b) =>
-    (a.previous?.rank ?? items.length + 1) - (b.previous?.rank ?? items.length + 1));
+    (a.previous?.index ?? items.length) - (b.previous?.index ?? items.length));
   const inTop = ordered.filter(({ previous, row }) => (previous?.rank ?? Infinity) <= 3 || row.rank <= 3);
   const overlap = inTop.filter(({ previous, row }) => (previous?.rank ?? Infinity) <= 3 && row.rank <= 3).length;
-  const tied = rows.length > 3 && rows[2].rank === rows[3].rank;
+  const tied = (rows.length > 3 && rows[2].rank === rows[3].rank)
+    || (reference.length > 3 && reference[2].expected === reference[3].expected);
   const visible = leaders ? inTop : all ? ordered : ordered.slice(0, 6);
   const excluded = (job.results ?? []).filter(result => !rows.some(r => r.reportId === result.reportId && r.code === result.instrumentCode));
   const positive = rows.filter(r => r.expected > 0).length;
@@ -101,7 +105,7 @@ export function SelectionTable({ job, board, onSelect }: {
         onClick={() => setAll(value => !value)}>{all ? '收起' : `查看全部 ${rows.length} 只`}</button>}
       <span className="on-distribution-key"><i />盈利<i />持平或亏损不足 2%<i />亏损至少 2%</span>
       <details><summary>排序依据{excluded.length ? ` · ${excluded.length} 只未入榜` : ''}</summary>
-        <p>{covered ? '主榜沿用分时净收益顺序。' : '分时估计暂不可用，本窗只显示联合顺序。'}联合顺序以回归净收益名次计两份、条件盈利概率名次计一份，同分优先盈利概率，两项相同保留并列。缺少分时估计的股票列在分时榜末尾。</p>
+        <p>{covered ? '分时净收益相同保留并列和原显示顺序。' : '分时估计暂不可用，本窗只显示联合顺序。'}联合顺序以回归净收益名次计两份、条件盈利概率名次计一份，同分优先盈利概率，两项相同保留并列。缺少分时估计的股票列在分时榜末尾。</p>
         <p>表中的联合估计综合条件分布和历史收益分布。收盘上涨相对决策价判断，和次日 10:00 的扣费盈利分开。历史比例不参与个股方向排名。</p>
         <p>每窗至少 6 只，训练至少 8 日。此次共 {board.forecast.samples} 条记录，最新结算于 {clock(board.forecast.through)}。
           {replay && '联合结果事后计算，不计入前向成绩。'}</p>

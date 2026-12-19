@@ -18,7 +18,7 @@ function fixture() {
       days: 23, samples: 301, through: '2026-12-18T11:00:00', returnWeight: 2, lossThreshold: -.02, rows,
     },
   };
-  const base = [0, 1, 3, 2, 4, 6].map(id => ({ code: `c${id}`, reportId: `r${id}`, expected: .01 }));
+  const base = [0, 1, 3, 2, 4, 6].map((id, i) => ({ code: `c${id}`, reportId: `r${id}`, expected: .01 - i / 1000 }));
   const target = { family: 'DAILY_MINUTE' as const, base, expanded: base };
   const job: OvernightAutomationJob = {
     key: '2026-12-18|TAIL|14:45', signalDate: '2026-12-18', mode: 'TAIL_ENTRY', cutoff: '14:45',
@@ -74,4 +74,17 @@ test('labels live estimates, keeps boundary ties and rejects mismatched original
   expect(screen.getByRole('button', { name: '样本c1' })).toBeVisible();
   await userEvent.click(screen.getByText(/排序依据/));
   expect(screen.getByText(/报价过期/)).toBeVisible();
+});
+
+test('includes the entire original boundary tie while preserving scan order inside it', async () => {
+  const { job, board } = fixture();
+  const base = job.sourceStudy!.targets['10:00'].base;
+  base[3].expected = base[2].expected;
+  render(<SelectionTable board={board} job={job} onSelect={() => undefined} />);
+  await userEvent.click(screen.getByRole('button', { name: /只看两榜前三（含并列）/ }));
+  const table = screen.getByRole('table');
+  expect(within(table).getAllByRole('button').map(b => b.textContent))
+    .toEqual(['样本c0', '样本c1', '样本c3', '样本c2', '样本c4', '样本c5']);
+  expect(within(table).getAllByLabelText(/分时3，联合第/)).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: /重合/ })).not.toBeInTheDocument();
 });

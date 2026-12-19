@@ -216,6 +216,12 @@ def test_only_matching_replays_are_visible_and_live_always_has_precedence(flow):
            'snapshotAt': '2026-09-10T14:22:00', 'finishedAt': '2026-09-10T14:32:00'}
     now = NOW.replace(hour=16)
     assert selection_board(store, job, now)['origin'] == 'FORWARD'
+    reference = {'code': live[0]['code'], 'reportId': live[0]['reportId'], 'expected': .01}
+    job['sourceStudy'] = {'targets': {'10:00': {'family': 'JOINT', 'base': [reference]}}}
+    with pytest.raises(ValueError, match='Unverified original'):
+        selection_board(store, job, now)
+    results[0]['projections'] = {'10:00': {'JOINT': .01}}
+    assert selection_board(store, job, now)['origin'] == 'FORWARD'
     value = shadow.pop('selection')
     assert selection_board(store, job, now) is None
     folder = store.path.parent / 'overnight-v2'
@@ -227,7 +233,9 @@ def test_only_matching_replays_are_visible_and_live_always_has_precedence(flow):
     assert 'selection' not in shadow and 'selectionBoard' not in job
     assert selection_board(store, job, now.replace(hour=15, minute=0)) is None
     assert selection_board(store, {**job, 'key': job['key'] + '|RECOVERY|'}, now) is None
-    assert selection_board(store, {**job, 'results': results[1:]}, now) is None
+    with pytest.raises(ValueError, match='Unverified original'):
+        selection_board(store, {**job, 'results': results[1:]}, now)
+    assert selection_board(store, {**job, 'results': results[:-1]}, now) is None
     shadow['selection'] = value
     assert selection_board(store, job, now)['origin'] == 'FORWARD'
     shadow['computedAt'] = '2026-09-10T14:35:00'
@@ -273,3 +281,30 @@ def test_missing_execution_missing_observation_and_not_due_use_the_report_clock(
                    (str(i), after.isoformat(), json.dumps({'missingReasons': [reason]})))
         assert review.missing_reason(db, {'reportId': str(i)}, day, later) == expected
     db.close()
+
+
+def test_unverified_reference_does_not_remove_original_leaders_or_skip_probability_checks(monkeypatch):
+    data, live = sample()
+    snapshot = study(data, NOW, live, 20)
+    original = [{'code': r['code'], 'reportId': r['reportId'], 'expected': .1 - i * .01}
+                for i, r in enumerate(live)]
+    for r, expected in zip(live, original, strict=True):
+        r['forecasts'][model.TARGET] = {'JOINT': expected['expected']}
+    assert review.reference_matches('JOINT', original, live)
+    assert not review.reference_matches('JOINT', original[::-1], live)
+    assert not review.reference_matches('JOINT', [original[0], *original], live)
+    assert not review.reference_matches('LOCAL', original, live)
+    assert not review.reference_matches('JOINT', original, live[1:])
+    for change in [{'reportId': 'wrong'}, {'expected': .2}, {'expected': float('nan')}, {'expected': True}]:
+        assert not review.reference_matches('JOINT', [{**original[0], **change}, *original[1:]], live)
+
+    original[0]['reportId'] = 'other'
+    monkeypatch.setattr(review, 'reference', lambda *_: ('JOINT', original))
+    entry = {'day': KEY[0], 'cutoff': KEY[1], 'study': snapshot}
+    review.attach(None, entry, live, NOW.replace(hour=16))
+    summary, accounts = review.summarize(None, [entry], NOW.replace(hour=16), False)
+    group = summary['groups'][0]
+    assert group['top']['unverified'] == group['displayed']['unverified'] == 1
+    assert group['top']['short'] == group['top']['pending'] == group['top']['paired'] == 0
+    assert group['scores']['samples'] == len(live) and group['history'][0]['status'] == 'UNVERIFIED'
+    assert not accounts and not group['benchmark']['dates']

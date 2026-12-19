@@ -45,7 +45,8 @@ function PickRates({ group }: { group: SelectionGroup }) {
         {top.net?.withoutBest == null ? '至少 2 个配对日才能剔除最佳日。'
           : `去掉改善最大的一天，收益差为 ${points(top.net.withoutBest)} 个百分点。`}</p>
     </> : <p>尚无完整配对。两榜前三都结算且入选边界没有并列时，才计入当日结果。</p>}
-    <p>缺结算 {top.pending} 日 · 边界并列 {top.tied} 日 · 候选不足 {top.short} 日（最低 6 只）</p>
+    <p>缺结算 {top.pending} 日 · 边界并列 {top.tied} 日 · 候选不足 {top.short} 日（最低 6 只）
+      {!!top.unverified && ` · 分时榜无法核验 ${top.unverified} 日`}</p>
   </section>;
 }
 
@@ -72,11 +73,13 @@ function ErrorTable({ scores }: { scores: SelectionGroup['scores'] }) {
 }
 
 function Picks({ day }: { day: SelectionDay }) {
-  const labels = { PAIRED: '计入配对', SHORT: '共同候选不足', OPEN: missingLabel(day), TIED: '边界并列，单列观察' };
+  const labels = { PAIRED: '计入配对', SHORT: '共同候选不足', OPEN: missingLabel(day),
+    TIED: '边界并列，单列观察', UNVERIFIED: '分时榜无法核验' };
   const { lists } = day;
   return <aside className="on-check-picks">
     <h5>{day.day} <span>{labels[day.status]}</span></h5>
-    <p>{day.family ? familyNames[day.family] : '无原分时估计'} · 共同候选 {day.shared} / {day.size} 只</p>
+    {day.status === 'UNVERIFIED' ? <p>分时榜与原预测不一致，保留联合预测误差，跳过当日排名对照与模拟。</p>
+      : <p>{day.family ? familyNames[day.family] : '无原分时估计'} · 共同候选 {day.shared} / {day.size} 只</p>}
     {lists && day.picks?.length ? <table aria-label="个股对收益差的贡献">
       <thead><tr><th>股票</th><th>入选</th><th>净收益</th><th>贡献 / 百分点</th></tr></thead>
       <tbody>{day.picks.map(stock => {
@@ -129,7 +132,8 @@ function DayReview({ days }: { days: SelectionDay[] }) {
             <td><span className="on-gap" data-change={Math.sign(gap)}>
               <i aria-hidden="true"><b style={{ width: `${Math.abs(gap) / scale * 50}%` }} /></i>{points(gap)}</span></td>
             <td>{Math.round(metrics.original.profit * 3)} → {Math.round(metrics.selected.profit * 3)}</td>
-          </> : <td colSpan={4}>{day.status === 'TIED' ? '边界并列' : day.status === 'SHORT' ? '共同候选不足' : missingLabel(day)}</td>}
+          </> : <td colSpan={4}>{day.status === 'TIED' ? '边界并列' : day.status === 'SHORT' ? '共同候选不足'
+            : day.status === 'UNVERIFIED' ? '分时榜无法核验' : missingLabel(day)}</td>}
         </tr>)}</tbody></table>
     </div>
     {selected && <Picks day={selected} />}

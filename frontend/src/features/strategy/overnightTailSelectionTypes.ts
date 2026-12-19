@@ -52,6 +52,7 @@ interface Comparison {
 interface SelectionPairs extends Comparison {
   windows: number;
   short: number;
+  unverified?: number;
   tied: number;
   pending: number;
   includingTies: Comparison;
@@ -68,7 +69,7 @@ export interface SelectionDay {
   family?: EstimateFamily;
   shared: number;
   size: number;
-  status: 'PAIRED' | 'TIED' | 'OPEN' | 'SHORT';
+  status: 'PAIRED' | 'TIED' | 'OPEN' | 'SHORT' | 'UNVERIFIED';
   lists?: Record<Arm, Record<string, number>>;
   missing?: string[];
   issues?: Record<string, string>;

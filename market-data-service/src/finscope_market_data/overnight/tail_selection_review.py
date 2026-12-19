@@ -4,6 +4,7 @@ from datetime import date, datetime
 import json
 from statistics import fmean
 
+from finscope_market_data.discovery.daily_matrix import number
 from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.overnight import source_comparison, tail_benchmark, tail_selection as model
 from finscope_market_data.overnight.joint_learning import LOSS_THRESHOLD
@@ -32,6 +33,23 @@ def reference(db, key):
     family, order, _ = source_comparison.ranked_arms(cohorts, by_code, names, model.TARGET)
     tail_benchmark.add_factors(job, order)
     return family if order else None, order
+
+
+def reference_matches(family, original, live):
+    """The visible base order must survive the join without dropping or replacing a stock."""
+    accepted = {r['code']: r for r in live}
+    seen = set()
+    previous = float('inf')
+    for row in original:
+        code, forecast = row['code'], number(row.get('expected'))
+        frozen = accepted.get(code)
+        if (not frozen or code in seen or frozen['reportId'] != row.get('reportId')
+                or forecast is None or forecast > previous
+                or frozen['forecasts'].get(model.TARGET, {}).get(family) != forecast):
+            return False
+        seen.add(code)
+        previous = forecast
+    return True
 
 
 def leaders(order, field, limit):
@@ -109,14 +127,14 @@ def attach(db, entry, live, through):
     value = study['selection']
     selected = value['rows']
     family, original = reference(db, key)
-    accepted = {r['code']: r for r in live}
-    # Never backfill an unavailable original leader with a lower-ranked name.
-    if any(r['code'] not in accepted or accepted[r['code']]['reportId'] != r['reportId']
-           or accepted[r['code']]['forecasts'].get(model.TARGET, {}).get(family) != r['expected'] for r in original):
-        raise ValueError('Original board is not a subset of verified predictions')
-    benchmark = tail_benchmark.inputs(study, original, live)
-    pairs = {str(k): plan(original, selected, k) for k in LIMITS}
-    pairs['displayed'] = plan(original, selected, 3, shared=False)
+    if reference_matches(family, original, live):
+        benchmark = tail_benchmark.inputs(study, original, live)
+        pairs = {str(k): plan(original, selected, k) for k in LIMITS}
+        pairs['displayed'] = plan(original, selected, 3, shared=False)
+    else:
+        # Score the verified predictions, but never compare or simulate a truncated reference.
+        original, benchmark = [], {}
+        pairs = {kind: {'status': 'UNVERIFIED'} for kind in ('displayed', *map(str, LIMITS))}
     outcomes = {r['code']: r['labels'][model.TARGET][1] for r in live
                 if model.TARGET in r['labels'] and not r.get('actionKnownAt')}
     issues = {r['code']: missing_reason(db, r, key[0], through) for r in live if r['code'] not in outcomes}
@@ -173,6 +191,7 @@ def paired_summary(windows, kind):
     pairs = [w['pairs'][kind] for w in windows]
     info = compare([p for p in pairs if p['status'] == 'PAIRED'])
     info.update(windows=len(pairs), short=sum(p['status'] == 'SHORT' for p in pairs),
+                unverified=sum(p['status'] == 'UNVERIFIED' for p in pairs),
                 tied=sum(p['status'] == 'TIED' for p in pairs), pending=sum(p['status'] == 'OPEN' for p in pairs),
                 includingTies=compare([p for p in pairs if 'metrics' in p]))
     return info
