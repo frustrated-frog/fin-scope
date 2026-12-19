@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { delta, pct, rho, type MixSummary } from './MixAnalysis';
+import { delta, MixAnalysis, pct, rho, type MixDay, type MixSummary } from './MixAnalysis';
 import { MixUnavailable, useMixReport } from './MixRequest';
 import './MixCohort.css';
 
@@ -7,7 +7,11 @@ type Member = { job: number; version: number; name?: string; end?: string; reaso
 type Pair = MixSummary & { jobs: [number, number] };
 type Registration = { base: string; first: string; createdAt: string; target: number; pairs: number; deadline: string | null };
 type Sample = {
+  window: Period;
   base: string; end: string; days: number; members: Member[]; pairs: Pair[]; registration: Registration;
+};
+type Drill = {
+  window: Period; members: Member[]; registration: Registration; selected: Pair & { rows: MixDay[] };
 };
 const periods = { registered: '登记后观察', prior: '登记前模拟' };
 type Period = keyof typeof periods;
@@ -60,7 +64,7 @@ function Members({ members }: { members: Member[] }) {
   </table></div>;
 }
 
-function Detail({ pair, members }: { pair: Pair; members: Member[] }) {
+function Detail({ pair, members, open }: { pair: Pair; members: Member[]; open: () => void }) {
   const [a, b] = pair.jobs;
   const { risk, dependence, combined } = pair;
   return <section className="mc-detail" aria-label="同批选中组合">
@@ -85,6 +89,40 @@ function Detail({ pair, members }: { pair: Pair; members: Member[] }) {
     </dl>
     {pair.samePath && <div className="mx-note">两账户权益、持仓和成交完全相同。</div>}
     {dependence.reason && <div className="mx-note">{dependence.reason}，暂不计算相关性。</div>}
+    <button type="button" onClick={open}>查看共同区间逐日明细 →</button>
+  </section>;
+}
+
+function sameSnapshot(sample: Sample, focus: Pair, drill: Drill) {
+  const pair = drill.selected;
+  return drill.window === sample.window && drill.registration.createdAt === sample.registration.createdAt &&
+    drill.members.length === sample.members.length && drill.members.every((m, i) =>
+      m.job === sample.members[i].job && m.version === sample.members[i].version) &&
+    pair.jobs.join('/') === focus.jobs.join('/') && pair.base === sample.base && pair.end === sample.end &&
+    pair.days === sample.days && pair.rows.length === sample.days &&
+    pair.rows[pair.days - 1].day === sample.end &&
+    pair.rows.every((row, i) => row.day > (i ? pair.rows[i - 1].day : sample.base)) &&
+    pair.left.closing === focus.left.closing && pair.right.closing === focus.right.closing &&
+    pair.risk.underwater === focus.risk.underwater && pair.risk.bothDown === focus.risk.bothDown &&
+    pair.risk.meanOverlap === focus.risk.meanOverlap && pair.reduction === focus.reduction &&
+    pair.dependence.rho === focus.dependence.rho && pair.dependence.excessRho === focus.dependence.excessRho;
+}
+
+function Ledger({ sample, focus, back }: { sample: Sample; focus: Pair; back: () => void }) {
+  const [job, second] = focus.jobs;
+  const { data, error, refresh } = useMixReport<Drill | { reason: string }>(JSON.stringify({
+    mode: 'alphaMixCohort', version: 1, cohortWindow: sample.window, researchJob: job, second,
+  }));
+  return <section className="mc-ledger" aria-label="全组共同区间逐日明细">
+    <div className="mx-pair">
+      <button type="button" onClick={back}>← 返回矩阵</button>
+      <strong>{focus.jobs.map(id => '#' + id + ' ' + sample.members.find(m => m.job === id)?.name).join(' × ')}</strong>
+      <span>全组共同 {sample.days} 日</span>
+    </div>
+    {!data ? <MixUnavailable error={error} retry={refresh} /> : 'reason' in data ?
+      <div className="mx-notice" role="status">{data.reason}</div> : !sameSnapshot(sample, focus, data) ?
+        <div className="mx-notice" role="status">成员、结算日期或表现已变化，请刷新全组矩阵。</div> :
+        <MixAnalysis job={job} second={second} data={data.selected} rows={data.selected.rows} />}
   </section>;
 }
 
@@ -92,6 +130,10 @@ function Matrix({ sample, job }: { sample: Sample; job: number }) {
   const { members, pairs } = sample;
   const [metric, change] = useState<Metric>('drawdown');
   const [focus, select] = useState(() => pairs.find(p => p.jobs.includes(job)) ?? pairs[0]);
+  const [showLedger, open] = useState(false);
+  if (showLedger) {
+    return <Ledger sample={sample} focus={focus} back={() => open(false)} />;
+  }
   const byIds = new Map(pairs.map(p => [p.jobs.join('/'), p]));
   return <>
     <div className="mc-grid">
@@ -134,7 +176,7 @@ function Matrix({ sample, job }: { sample: Sample; job: number }) {
         </div>
         <div className="mx-guide">{explanations[metric]} 矩阵对称，每组只统计一次。</div>
       </div>
-      <Detail pair={focus} members={members} />
+      <Detail pair={focus} members={members} open={() => open(true)} />
     </div>
     <div className="mx-guide">各组按共同区间期初的实际资金合计，保留独立持仓、整手和税费。
       相关性可计算 {pairs.filter(p => p.dependence.rho != null).length} 组，未同时持仓 {pairs.filter(p => !p.risk.invested).length} 组。

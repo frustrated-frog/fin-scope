@@ -156,6 +156,22 @@
   color: var(--st-ink);
   font-family: var(--st-mono);
 }
+.mc-detail > button, .mc-ledger .mx-pair button {
+  color: var(--st-cyan);
+  background: var(--st-accent-soft);
+  border-color: var(--st-line-strong);
+}
+.mc-detail > button {
+  width: 100%;
+  margin-top: 10px;
+  padding-block: 7px;
+}
+.mc-ledger .mx-plot {
+  padding-inline: max(12px, (100% - 1020px) / 2);
+}
+.mc-ledger .mx-plot > .dr-phase {
+  right: max(12px, (100% - 1020px) / 2);
+}
 @container (max-width: 1010px) {
   .mc-grid {
     grid-template-columns: minmax(0, 1fr);
