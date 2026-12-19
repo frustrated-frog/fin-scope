@@ -15,18 +15,19 @@ MAX_PARTNERS = 32
 MAX_FORWARD = 120
 
 
-def catalog(db, job, second, source):
+def catalog(db, job, second, source, *, pair_only=False):
     """Select the anchor and a bounded peer set. No program source or prompt crosses the desk boundary."""
     rows = db.execute(
         """
         SELECT j.id, j.request->>'$.capital', w.result FROM paper_job j JOIN paper_walk_result w ON w.job=j.id
         WHERE j.state='DONE' AND json_type(j.request,'$.personalStudy') IS NULL
           AND j.request->>'$.direction.pool'='MARKET_DAILY' AND j.request->>'$.portfolioAware'=1
+          AND (?=0 OR j.id IN (?,?))
           AND (? != 'forward' OR j.id IN (?,?) OR EXISTS (
               SELECT 1 FROM paper_version v WHERE v.fingerprint GLOB 'cross-section:'||j.id||':*'))
         ORDER BY (j.id=?) DESC, (j.id=?) DESC, j.id DESC LIMIT ?
     """,
-        (source, job, second, job, second, MAX_PARTNERS + 1),
+        (pair_only, job, second, source, job, second, job, second, MAX_PARTNERS + 1),
     )
     for key, capital, raw in rows:
         for family, study in json.loads(raw).get("studies", {}).items():
@@ -38,12 +39,18 @@ def catalog(db, job, second, source):
             ):
                 continue
             historical = "daily" if study.get("dailyExecution") else "minute"
-            if (source != "forward" and source != historical) or (
+            if (source and source != "forward" and source != historical) or (
                 source == "forward" and not study.get("versions")
             ):
                 continue
             yield (
-                {"job": key, "family": family, "name": study["name"], "capital": capital, "source": source},
+                {
+                    "job": key,
+                    "family": family,
+                    "name": study["name"],
+                    "capital": capital,
+                    "source": source or historical,
+                },
                 study,
             )
 

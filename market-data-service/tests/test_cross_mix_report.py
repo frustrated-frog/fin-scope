@@ -111,6 +111,20 @@ def test_desk_only_returns_same_phase_and_source_with_requested_stock_detail(rep
     assert "positionLedger" not in first.text and "indexCurve" not in first.text
 
 
+def test_explicit_cross_phase_review_never_blends_execution_methods(reports):
+    client, payload, keys = reports
+    query = payload | {"mode": "alphaMixCheck", "second": keys[1], "partnerFamily": "QUALITY"}
+    result = client.post(URL, json=query).json()
+    assert result["development"]["combined"]["pnl"] == 190
+    assert "rows" not in result["development"]
+    for phase in ("holdout", "forward", "observation"):
+        assert "reason" in result[phase] and "combined" not in result[phase]
+    mixed = client.post(URL, json=query | {"second": keys[5]}).json()
+    assert "口径不同" in mixed["development"]["reason"]
+    for bad in (keys[0], keys[3], keys[4], None):
+        assert client.post(URL, json=query | {"second": bad}).status_code == 422
+
+
 def test_wrong_or_unavailable_pair_never_switches_to_another_ledger(reports):
     client, payload, keys = reports
     for change in (
