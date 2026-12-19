@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 
+from finscope_market_data.providers.baostock_session import check_access
 from finscope_market_data.providers.base import ProviderError
 
 FIELDS = ('code', 'dividOperateDate', 'foreAdjustFactor', 'backAdjustFactor', 'adjustFactor')
@@ -18,10 +19,12 @@ class BaostockActionProvider:
     def fetch(self, code, start, end):
         if not re.fullmatch(r'(?:(?:60\d{4}|68[89]\d{3})\.SH|(?:00|30)\d{4}\.SZ)', code) or start > end:
             raise ValueError('公司行为查询参数无效')
+        check_access()
         try:
             result = subprocess.run([sys.executable, '-m', 'finscope_market_data.providers.baostock_worker',
                 code, str(start), str(end), 'actions'], capture_output=True, text=True, timeout=30, check=False)
             if result.returncode:
+                check_access(result.returncode)
                 raise ValueError('Source unavailable')
             return self.parse(json.loads(result.stdout), code, start, end)
         except (subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as error:

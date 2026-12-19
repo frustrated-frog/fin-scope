@@ -6,14 +6,14 @@ import socket
 import sys
 
 from finscope_market_data.providers.baostock_daily import FIELDS
+from finscope_market_data.providers.baostock_session import login
 
 
 def download(symbol, start, end):
     import baostock as bs
     socket.setdefaulttimeout(8)
     with open(os.devnull, 'w') as quiet, redirect_stdout(quiet):
-        if bs.login().error_code != '0':
-            raise RuntimeError('login failed')
+        login(bs)
         try:
             result = bs.query_history_k_data_plus(symbol[:2] + '.' + symbol[2:], ','.join(FIELDS),
                 start_date=start, end_date=end, frequency='d', adjustflag='2')

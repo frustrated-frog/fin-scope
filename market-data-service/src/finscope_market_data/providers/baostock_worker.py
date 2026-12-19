@@ -6,6 +6,7 @@ import socket
 import sys
 
 from finscope_market_data.providers.baostock_minutes import FIELDS, MAX_BARS
+from finscope_market_data.providers.baostock_session import login
 
 
 def download(code, start, end, mode='minutes'):
@@ -13,8 +14,7 @@ def download(code, start, end, mode='minutes'):
 
     socket.setdefaulttimeout(8)
     with open(os.devnull, 'w') as quiet, redirect_stdout(quiet):
-        if bs.login().error_code != '0':
-            raise RuntimeError('Historical source login failed')
+        login(bs)
         try:
             if mode == 'actions':
                 result = bs.query_adjust_factor(code[-2:].lower() + '.' + code[:6], start_date=start, end_date=end)

@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 
+from .baostock_session import check_access
 from .base import ProviderError
 
 FIELDS = ("date", "code", "open", "high", "low", "close", "volume", "amount", "adjustflag", "tradestatus")
@@ -17,6 +18,7 @@ class BaostockSuspensionProvider:
     def fetch(self, symbol: str, day: date):
         if not re.fullmatch(r"(?:(?:60|68)\d{4}\.SH|(?:00|30)\d{4}\.SZ)", symbol):
             raise ValueError("停牌核验证券代码无效")
+        check_access()
         try:
             result = subprocess.run([sys.executable, "-m", "finscope_market_data.providers.baostock_worker",
                                      symbol, str(day), str(day), "status"],
@@ -24,6 +26,9 @@ class BaostockSuspensionProvider:
             payload = json.loads(result.stdout)
             if self.confirmed_close(payload, symbol, day) is not None:
                 return payload
+        except subprocess.CalledProcessError as exc:
+            check_access(exc.returncode)
+            raise ProviderError("STATUS_UNAVAILABLE", "交易状态暂不可核实") from exc
         except (subprocess.SubprocessError, OSError, ValueError) as exc:
             raise ProviderError("STATUS_UNAVAILABLE", "交易状态暂不可核实") from exc
         return None

@@ -97,7 +97,9 @@ class RawTape:
 
         try:
             return summarize(query(left, right))
-        except ProviderError:
+        except ProviderError as exc:
+            if not exc.retryable:
+                raise
             # Smaller transfers tolerate intermittent SDK responses. Propagate unresolved gaps.
             rows = []
             while left <= right:

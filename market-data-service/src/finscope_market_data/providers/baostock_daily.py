@@ -9,6 +9,7 @@ import sys
 from zoneinfo import ZoneInfo
 
 from finscope_market_data.models import DailyBar, DataCapability
+from finscope_market_data.providers.baostock_session import check_access
 from finscope_market_data.providers.base import ProviderError
 
 FIELDS = ('date', 'code', 'open', 'high', 'low', 'close', 'volume', 'amount', 'adjustflag', 'tradestatus')
@@ -33,6 +34,7 @@ class BaostockDailyBarProvider:
         count = min(max(int(kwargs.get('limit', 250)), 1), 5000)
         end = self.today()
         start = end - timedelta(days=min(10000, count * 2 + 90))
+        check_access()
         process = await asyncio.create_subprocess_exec(sys.executable, '-m',
             'finscope_market_data.providers.baostock_daily_worker', symbol.prefixed_code,
             str(start), str(end), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
@@ -46,6 +48,7 @@ class BaostockDailyBarProvider:
                 raise
             raise ProviderError('TIMEOUT', 'BaoStock 日线超时，已终止采集进程') from error
         if process.returncode != 0:
+            check_access(process.returncode)
             raise ProviderError('BAOSTOCK_UNAVAILABLE', 'BaoStock 日线暂不可用')
         try:
             return self.parse(json.loads(output), symbol, end)[-count:]

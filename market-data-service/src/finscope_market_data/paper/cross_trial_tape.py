@@ -40,6 +40,8 @@ class TrialDailyTape(DailyTape):
                 except ProviderError as exc:
                     if not record:
                         self.action_errors[code] = exc.error_type
+                    if not exc.retryable:
+                        break
                     continue
                 if record:
                     if record["exDates"] != fresh["exDates"]:

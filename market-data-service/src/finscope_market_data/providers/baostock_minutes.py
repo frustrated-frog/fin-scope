@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 from finscope_market_data.overnight.models import MinuteBar
+from finscope_market_data.providers.baostock_session import check_access
 from finscope_market_data.providers.base import ProviderError
 
 SOURCE = 'BAOSTOCK_5M_RAW'
@@ -24,12 +25,14 @@ class BaostockMinuteHistoryProvider:
             raise ValueError('历史分钟起止日期无效')
         # The SDK owns a process-global socket and has no cancellation API.
         # Isolate it from live acquisition; timeout kills/reaps the whole worker.
+        check_access()
         try:
             result = subprocess.run([sys.executable, '-m', 'finscope_market_data.providers.baostock_worker',
                 code, str(start), str(through.date())], capture_output=True, text=True, timeout=45, check=False)
         except subprocess.TimeoutExpired as error:
             raise ProviderError('TIMEOUT', '历史分钟源超时，后台稍后重试') from error
         if result.returncode != 0:
+            check_access(result.returncode)
             raise ProviderError('HISTORY_UNAVAILABLE', '历史分钟源暂不可用，请确认依赖已同步', True)
         try:
             payload = json.loads(result.stdout)
