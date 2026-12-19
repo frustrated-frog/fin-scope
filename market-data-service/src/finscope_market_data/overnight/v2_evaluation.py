@@ -8,6 +8,7 @@ from statistics import fmean
 from finscope_market_data.overnight import (
     continuation, continuation_evidence, distribution_review, environment, environment_review, return_distribution,
     loss_guard, loss_review, regime_model, regime_review, scan_path, staged_forecast,
+    tail_selection, tail_selection_review,
 )
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, HISTORY_DAYS, read_panel
 from finscope_market_data.overnight.v2_execution import simulate
@@ -343,6 +344,13 @@ def evaluate(db, through, *, replay=False):
         if replay and result.get('distributionError'):
             raise ValueError(f"Distribution replay failed at {decision}: {result['distributionError']}")
         try:
+            tail_selection_review.attach(db, entry, rows)
+        except Exception as error:
+            if replay:
+                raise
+            logger.exception('Invalid frozen tail selection at %s', decision)
+            entry['selectionError'] = type(error).__name__
+        try:
             distribution_review.attach(entry, rows)
         except Exception as error:
             if replay:
@@ -427,6 +435,15 @@ def evaluate(db, through, *, replay=False):
                'continuationDirections': continuation_directions, 'continuationAudits': audits,
                'accounts': [{k: v for k, v in b.items() if k not in ('events', 'flags', 'curve')} for b in books]}
     report = {'summary': summary, 'windows': daily, 'accounts': books}
+    if any(w.get('selectionError') or w['study'].get('selectionError') for w in daily):
+        summary['selectionError'] = 'INCOMPLETE'
+    try:
+        summary['selection'], report['selectionAccounts'] = tail_selection_review.summarize(db, daily, through, replay)
+    except Exception as error:
+        if replay:
+            raise
+        logger.exception('Could not summarize overnight tail selection')
+        summary['selectionError'] = type(error).__name__
     if any('distributionError' in w or w['study'].get('distributionError') for w in daily):
         summary['distributionError'] = 'INCOMPLETE'
     try:
@@ -462,6 +479,8 @@ def dashboard(store, now):
                 and replay.get('stagedVersion', staged_forecast.VERSION) == staged_forecast.VERSION):
             if (replay.get('distribution') or {}).get('version') != return_distribution.VERSION:
                 replay.pop('distribution', None)
+            if not replay.get('distribution') or (replay.get('selection') or {}).get('version') != tail_selection.VERSION:
+                replay.pop('selection', None)
             if not replay.get('distribution') or (replay.get('lossGuard') or {}).get('version') != loss_guard.VERSION:
                 replay.pop('lossGuard', None)
             if (replay.get('regime') or {}).get('version') != regime_model.VERSION:

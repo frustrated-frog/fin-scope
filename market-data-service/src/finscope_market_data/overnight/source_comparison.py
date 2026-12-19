@@ -70,26 +70,32 @@ def compose(scan, nominated, observations):
                         [r['instrumentCode'] for r in extra[:count]], 'extra': extra[:count]}
 
 
+def ranked_arms(cohorts, by_code, names, target):
+    """Use the exact same family choice for display and retrospective comparisons."""
+    def scored(family, arm):
+        values = []
+        for code in cohorts[arm]:
+            row = by_code.get(code, {})
+            estimate = row.get('projections', {}).get(target, {}).get(family)
+            if estimate is not None:
+                values.append({'code': code, 'name': names.get(code), 'expected': estimate,
+                               'reportId': row.get('reportId')})
+        return sorted(values, key=lambda r: (-r['expected'], r['code']))
+    # Both arms always use the same estimator family. Prefer common coverage, then daily inputs.
+    options = []
+    for family in ('DAILY_MINUTE', 'JOINT', 'LOCAL'):
+        base, expanded = scored(family, 'base'), scored(family, 'expanded')
+        options.append((min(len(base), len(expanded)), family, base, expanded))
+    _, family, base, expanded = max(options, key=lambda option: (option[0], len(option[2])))
+    return family, base, expanded
+
+
 def comparison(cohorts, candidates, results, origin, db):
     names = {r['instrumentCode']: r.get('instrumentName') for r in candidates + cohorts['extra']}
     by_code = {r['instrumentCode']: r for r in results if r.get('evidenceKind') == 'FORWARD'}
     targets = {}
     for target in TARGETS:
-        def scored(family, arm):
-            values = []
-            for code in cohorts[arm]:
-                row = by_code.get(code, {})
-                estimate = row.get('projections', {}).get(target, {}).get(family)
-                if estimate is not None:
-                    values.append({'code': code, 'name': names.get(code), 'expected': estimate,
-                                   'reportId': row.get('reportId')})
-            return sorted(values, key=lambda r: (-r['expected'], r['code']))
-        # Both arms always use the same estimator family. Prefer common coverage, then daily inputs.
-        options = []
-        for family in ('DAILY_MINUTE', 'JOINT', 'LOCAL'):
-            base, expanded = scored(family, 'base'), scored(family, 'expanded')
-            options.append((min(len(base), len(expanded)), family, base, expanded))
-        _, family, base, expanded = max(options, key=lambda option: (option[0], len(option[2])))
+        family, base, expanded = ranked_arms(cohorts, by_code, names, target)
         ranks = {}
         for side, ranked in (('baseRank', base), ('quantRank', expanded)):
             for i, row in enumerate(ranked[:3], 1):

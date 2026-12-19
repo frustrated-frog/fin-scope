@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from finscope_market_data.overnight import tail_selection as model
+from finscope_market_data.overnight import tail_selection as model, tail_selection_review as review
 from finscope_market_data.overnight.v2_evaluation import frozen
 from finscope_market_data.overnight.v2_ranking import study
 from test_overnight_automation import flow
@@ -109,3 +109,91 @@ def test_late_selection_does_not_become_a_forward_observation(flow):
     auto.store.finish(job, NOW.replace(minute=35), status='COMPLETED', shadowStudy=shadow)
     with auto.service.store.connect() as db:
         assert 'selection' not in frozen(db, NOW.replace(hour=16))[KEY]
+
+
+def orders():
+    original = [{'code': str(i), 'expected': .1 - .01 * i} for i in range(7)]
+    selected = [{'code': str(i), 'rank': rank} for rank, i in enumerate([7, 3, 1, 5, 2, 4, 6, 0], 1)]
+    return original, selected
+
+
+def test_shared_cohort_and_displayed_lists_are_frozen_before_joining_outcomes():
+    original, selected = orders()
+    pair = review.plan(original, selected, 3)
+    displayed = review.plan(original, selected, 3, shared=False)
+    assert list(pair['lists']['selected']) == ['3', '1', '5']
+    assert list(displayed['lists']['selected']) == ['7', '3', '1']
+    actual = {'0': .01, '1': .05, '2': -.02, '3': 0., '4': .3, '6': 0., '7': .1}
+    review.settle(pair, actual)
+    assert pair['missing'] == ['5'] and 'metrics' not in pair
+    review.settle(displayed, actual)
+    assert displayed['status'] == 'PAIRED'
+    assert displayed['metrics']['original']['loss'] == pytest.approx(1 / 3)
+    assert displayed['metrics']['selected']['profit'] == pytest.approx(2 / 3)
+    assert review.plan(original[:5], selected, 3)['status'] == 'SHORT'
+
+
+def test_boundary_ties_are_excluded_from_strict_pairs_and_split_in_sensitivity():
+    original, selected = orders()
+    selected[4]['rank'] = selected[3]['rank']
+    pair = review.plan(original, selected, 3)
+    assert pair['status'] == 'TIED'
+    assert pair['lists']['selected'] == {'3': 1 / 3, '1': 1 / 3, '5': 1 / 6, '2': 1 / 6}
+    review.settle(pair, {str(i): .1 if i == 5 else -.1 for i in range(7)})
+    stats = review.paired_summary([{'pairs': {'3': pair}}], '3')
+    assert stats['paired'] == 0 and stats['tied'] == 1
+    assert stats['includingTies']['selected']['profit'] == pytest.approx(1 / 6)
+    assert stats['includingTies']['net']['withoutBest'] is None
+
+
+def test_day_balanced_metrics_and_remove_best_apply_to_daily_differences():
+    rows = [{'profitSignal': .5, 'profit': .75, 'rawLoss': .1, 'loss': 0., 'rawExpected': 0.,
+             'expected': .01, 'actual': .01}]
+    days = [{'records': rows * 10}, {'records': [{**rows[0], 'actual': -.02}, {**rows[0], 'actual': None}]}]
+    stats = review.scores(days)
+    assert (stats['days'], stats['samples'], stats['predictions']) == (2, 11, 12)
+    assert stats['actual'] == stats['actualLoss'] == .5
+    assert stats['distribution']['profitBrier'] == .25
+    assert stats['selected']['profitBrier'] == .3125 and stats['selected']['mae'] == .015
+    original, selected = orders()
+    pairs = []
+    for outcome in [.12, -.03, 0.]:
+        pair = review.plan(original, selected, 3)
+        review.settle(pair, {str(i): outcome if i == 3 else 0. for i in range(7)})
+        pairs.append(pair)
+    summary = review.compare(pairs)
+    assert summary['net']['withoutBest'] == pytest.approx(-.005)
+    assert summary['profit']['wins'] == 1 and summary['profit']['ties'] == 2
+
+
+def test_forward_never_in_replay_segments_and_simulation_includes_unsettled_dates(monkeypatch):
+    assert review.segment('2026-12-13', True) == 'DEVELOPMENT'
+    assert review.segment('2026-12-14', True) == review.segment('2026-12-18', True) == 'HOLDOUT'
+    assert review.segment('2026-12-21', True) == 'LATER_REPLAY'
+    assert review.segment('2026-12-14', False) == 'FORWARD'
+    schedules = []
+    def simulate(db, schedule, cutoff, capital, through):
+        schedules.append(schedule)
+        return {'capital': capital}
+    monkeypatch.setattr(review, 'simulate', simulate)
+    pair = review.plan(*orders(), 3)
+    review.settle(pair, {'1': .01})
+    windows = [{'day': '2026-12-14', 'pairs': {'3': pair}}]
+    books = review.account_checks(None, windows, '14:45', NOW)
+    assert len(books) == 4 and all(schedule.get('2026-12-14') for schedule in schedules)
+
+
+def test_reference_picks_same_family_as_horizon_view_and_preserves_empty_extra(flow):
+    auto, _, _, _ = flow
+    base = [str(i) for i in range(6)]
+    expanded = base[:4] + ['6', '7']
+    job = auto.store.claim('2026-09-10|TAIL|14:30', NOW, {'phase': 'PREDICT', 'signalDate': KEY[0],
+            'cutoff': KEY[1], 'mode': 'TAIL_ENTRY'})
+    results = [{'instrumentCode': str(i), 'evidenceKind': 'FORWARD', 'reportId': str(i),
+                'projections': {'10:00': {'JOINT': -.01 * i, **({'DAILY_MINUTE': .01 * i} if i < 6 else {})}}}
+               for i in range(8)]
+    auto.store.finish(job, NOW.replace(minute=32), status='COMPLETED', results=results[:6],
+                      extraResults=results[6:], sourceCohorts={'base': base, 'expanded': expanded})
+    with auto.service.store.connect() as db:
+        family, order = review.reference(db, KEY)
+        assert family == 'JOINT' and [r['code'] for r in order] == base

@@ -1,0 +1,188 @@
+"""Evaluate the displayed 10:00 board on fixed cohorts before joining next-day observations."""
+from collections import defaultdict
+import json
+from statistics import fmean
+
+from finscope_market_data.overnight import source_comparison, tail_selection as model
+from finscope_market_data.overnight.joint_learning import LOSS_THRESHOLD
+from finscope_market_data.overnight.v2_execution import simulate
+
+HOLDOUT_START = '2026-12-14'
+HOLDOUT_END = '2026-12-18'
+ARMS = ('original', 'selected')
+LIMITS = (1, 3, 6)
+
+
+def reference(db, key):
+    # Reuse the dashboard's cross-arm coverage rule, including predictions for additional stocks.
+    raw = db.execute('SELECT payload FROM overnight_automation_job WHERE key=?',
+                     (f'{key[0]}|TAIL|{key[1]}',)).fetchone()
+    if not raw:
+        return None, []
+    job = json.loads(raw[0])
+    base = [r['instrumentCode'] for r in job.get('candidates', [])]
+    cohorts = job.get('sourceCohorts') or {'base': base, 'expanded': base}
+    results = job['results']
+    source_comparison.enrich_archived(db, results)
+    by_code = {r['instrumentCode']: r for r in results + job.get('extraResults', [])
+               if r.get('evidenceKind') == 'FORWARD'}
+    family, order, _ = source_comparison.ranked_arms(cohorts, by_code, {}, model.TARGET)
+    return family if order else None, order
+
+
+def leaders(order, field, limit):
+    """Split the remaining weight equally over all tied names for the sensitivity analysis only."""
+    threshold = order[limit - 1][field]
+    first = [r['code'] for r in order[:limit] if r[field] != threshold]
+    tied = [r['code'] for r in order if r[field] == threshold]
+    share = (limit - len(first)) / (len(tied) * limit)
+    return {**dict.fromkeys(first, 1 / limit), **dict.fromkeys(tied, share)}
+
+
+def plan(original, selected, limit, *, shared=True):
+    if shared:
+        common = {r['code'] for r in original} & {r['code'] for r in selected}
+        original = [r for r in original if r['code'] in common]
+        selected = [r for r in selected if r['code'] in common]
+    if min(len(original), len(selected)) < max(model.MIN_PEERS, limit + 1):
+        return {'status': 'SHORT'}
+    lists = {'original': leaders(original, 'expected', limit), 'selected': leaders(selected, 'rank', limit)}
+    return {'status': 'TIED' if any(len(v) > limit for v in lists.values()) else 'OPEN', 'lists': lists}
+
+
+def settle(pair, outcomes):
+    if not pair.get('lists'):
+        return
+    required = set().union(*pair['lists'].values())
+    missing = sorted(required - outcomes.keys())
+    if missing:
+        pair['missing'] = missing
+        return
+    pair['metrics'] = {}
+    for arm, weights in pair['lists'].items():
+        pair['metrics'][arm] = {
+            'profit': sum(w * (outcomes[c] > 0) for c, w in weights.items()),
+            'net': sum(w * outcomes[c] for c, w in weights.items()),
+            'loss': sum(w * (outcomes[c] <= LOSS_THRESHOLD) for c, w in weights.items())}
+    if pair['status'] == 'OPEN':
+        pair['status'] = 'PAIRED'
+
+
+def attach(db, entry, live):
+    key = entry['day'], entry['cutoff']
+    study = entry['study']
+    if 'selection' not in study:
+        return
+    if not model.matches(study, live, key):
+        raise ValueError('Mismatch between stored selection and automatic window')
+    value = study['selection']
+    selected = value['rows']
+    family, original = reference(db, key)
+    accepted = {r['code']: r for r in live}
+    # Never backfill an unavailable original leader with a lower-ranked name.
+    if any(r['code'] not in accepted or accepted[r['code']]['reportId'] != r['reportId']
+           or accepted[r['code']]['forecasts'].get(model.TARGET, {}).get(family) != r['expected'] for r in original):
+        raise ValueError('Original board is not a subset of verified predictions')
+    pairs = {str(k): plan(original, selected, k) for k in LIMITS}
+    pairs['displayed'] = plan(original, selected, 3, shared=False)
+    outcomes = {r['code']: r['labels'][model.TARGET][1] for r in live
+                if model.TARGET in r['labels'] and not r.get('actionKnownAt')}
+    for pair in pairs.values():
+        settle(pair, outcomes)
+    entry['selectionReview'] = {
+        'day': key[0], 'costBps': value['costBps'], 'family': family, 'pairs': pairs,
+        'shared': len(original), 'size': len(selected),
+        'records': [{**row, 'actual': outcomes.get(row['code'])} for row in selected]}
+
+
+def scores(windows):
+    days = [[r for r in w['records'] if r['actual'] is not None] for w in windows]
+    days = [day for day in days if day]
+    info = {'days': len(days), 'samples': sum(map(len, days)), 'predictions': sum(len(w['records']) for w in windows)}
+    if not days:
+        return info
+
+    def daily(fn):
+        return fmean(fmean(fn(r) for r in day) for day in days)
+
+    info.update(actual=daily(lambda r: r['actual'] > 0), actualLoss=daily(lambda r: r['actual'] <= LOSS_THRESHOLD))
+    for arm, profit, loss, net in [('distribution', 'profitSignal', 'rawLoss', 'rawExpected'),
+                                   ('selected', 'profit', 'loss', 'expected')]:
+        info[arm] = {'predicted': daily(lambda r: r[profit]), 'predictedLoss': daily(lambda r: r[loss]),
+                     'profitBrier': daily(lambda r: (r[profit] - (r['actual'] > 0)) ** 2),
+                     'lossBrier': daily(lambda r: (r[loss] - (r['actual'] <= LOSS_THRESHOLD)) ** 2),
+                     'mae': daily(lambda r: abs(r[net] - r['actual']))}
+    return info
+
+
+def compare(pairs):
+    info = {'paired': len(pairs)}
+    if not pairs:
+        return info
+    for arm in ARMS:
+        info[arm] = {m: fmean(p['metrics'][arm][m] for p in pairs) for m in ('profit', 'net', 'loss')}
+    for field in ('profit', 'net'):
+        gaps = [p['metrics']['selected'][field] - p['metrics']['original'][field] for p in pairs]
+        info[field] = {'wins': sum(g > 1e-12 for g in gaps), 'ties': sum(abs(g) <= 1e-12 for g in gaps),
+                       'withoutBest': fmean(sorted(gaps)[:-1]) if len(gaps) > 1 else None}
+    return info
+
+
+def paired_summary(windows, kind):
+    pairs = [w['pairs'][kind] for w in windows]
+    info = compare([p for p in pairs if p['status'] == 'PAIRED'])
+    info.update(windows=len(pairs), short=sum(p['status'] == 'SHORT' for p in pairs),
+                tied=sum(p['status'] == 'TIED' for p in pairs), pending=sum(p['status'] == 'OPEN' for p in pairs),
+                includingTies=compare([p for p in pairs if 'metrics' in p]))
+    return info
+
+
+def segment(day, replay):
+    if not replay:
+        return 'FORWARD'
+    if day < HOLDOUT_START:
+        return 'DEVELOPMENT'
+    if day <= HOLDOUT_END:
+        return 'HOLDOUT'
+    return 'LATER_REPLAY'
+
+
+def account_checks(db, windows, cutoff, through):
+    # Both lists were available before their settlement. Never choose simulation dates by missing outcomes.
+    eligible = [w for w in windows if w['pairs']['3']['status'] in ('OPEN', 'PAIRED')]
+    if not eligible:
+        return []
+    books = []
+    for capital in (10000, 100000):
+        for arm in ARMS:
+            schedule = {w['day']: list(w['pairs']['3']['lists'][arm]) for w in eligible}
+            book = simulate(db, schedule, cutoff, capital, through)
+            if book:
+                books.append({'arm': arm, **book})
+    return books
+
+
+def summarize(db, daily, through, replay):
+    batches, latest, accounts = defaultdict(list), {}, []
+    for entry in daily:
+        window = entry.get('selectionReview')
+        if not window:
+            continue
+        cutoff = entry['cutoff']
+        latest[cutoff] = entry['study']['selection']
+        batches[cutoff, window['costBps'], segment(entry['day'], replay)].append(window)
+    groups = []
+    for (cutoff, cost, phase), windows in batches.items():
+        identity = {'cutoff': cutoff, 'costBps': cost, 'segment': phase}
+        books = account_checks(db, windows, cutoff, through)
+        accounts.extend({**identity, **book} for book in books)
+        groups.append({**identity, 'start': windows[0]['day'], 'end': windows[-1]['day'],
+                       'scores': scores(windows), 'top': paired_summary(windows, '3'),
+                       'displayed': paired_summary(windows, 'displayed'),
+                       'other': [{'k': k, **paired_summary(windows, str(k))} for k in LIMITS if k != 3],
+                       'history': [{k: w[k] for k in ('day', 'family', 'shared', 'size')} | w['pairs']['3']
+                                   for w in windows],
+                       'accounts': [{k: v for k, v in b.items() if k not in ('events', 'flags', 'curve')}
+                                    for b in books]})
+    return {'version': model.VERSION, 'target': model.TARGET, 'groups': groups, 'latest': latest,
+            'holdoutStart': HOLDOUT_START, 'holdoutEnd': HOLDOUT_END}, accounts
