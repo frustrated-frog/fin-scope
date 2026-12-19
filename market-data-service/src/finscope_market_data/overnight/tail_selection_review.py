@@ -3,7 +3,7 @@ from collections import defaultdict
 import json
 from statistics import fmean
 
-from finscope_market_data.overnight import source_comparison, tail_selection as model
+from finscope_market_data.overnight import source_comparison, tail_benchmark, tail_selection as model
 from finscope_market_data.overnight.joint_learning import LOSS_THRESHOLD
 from finscope_market_data.overnight.v2_execution import simulate
 
@@ -28,6 +28,7 @@ def reference(db, key):
     by_code = {r['instrumentCode']: r for r in results + job.get('extraResults', [])
                if r.get('evidenceKind') == 'FORWARD'}
     family, order, _ = source_comparison.ranked_arms(cohorts, by_code, names, model.TARGET)
+    tail_benchmark.add_factors(job, order)
     return family if order else None, order
 
 
@@ -84,6 +85,7 @@ def attach(db, entry, live):
     if any(r['code'] not in accepted or accepted[r['code']]['reportId'] != r['reportId']
            or accepted[r['code']]['forecasts'].get(model.TARGET, {}).get(family) != r['expected'] for r in original):
         raise ValueError('Original board is not a subset of verified predictions')
+    benchmark = tail_benchmark.inputs(study, original, live)
     pairs = {str(k): plan(original, selected, k) for k in LIMITS}
     pairs['displayed'] = plan(original, selected, 3, shared=False)
     outcomes = {r['code']: r['labels'][model.TARGET][1] for r in live
@@ -92,7 +94,7 @@ def attach(db, entry, live):
         settle(pair, outcomes)
     entry['selectionReview'] = {
         'day': key[0], 'costBps': value['costBps'], 'family': family, 'pairs': pairs,
-        'shared': len(original), 'size': len(selected), 'names': {r['code']: r.get('name') for r in original},
+        'benchmark': benchmark, 'shared': len(original), 'size': len(selected), 'names': {r['code']: r.get('name') for r in original},
         'records': [{**row, 'actual': outcomes.get(row['code']),
                      'control': study['distribution']['targets'][model.TARGET]['control']} for row in selected]}
 
@@ -202,6 +204,7 @@ def summarize(db, daily, through, replay):
         accounts.extend({**identity, **book} for book in books)
         groups.append({**identity, 'start': windows[0]['day'], 'end': windows[-1]['day'],
                        'scores': scores(windows), 'top': paired_summary(windows, '3'),
+                       'benchmark': tail_benchmark.summarize(windows),
                        'displayed': paired_summary(windows, 'displayed'),
                        'other': [{'k': k, **paired_summary(windows, str(k))} for k in LIMITS if k != 3],
                        'history': [detail(w) for w in windows],

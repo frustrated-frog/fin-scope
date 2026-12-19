@@ -102,3 +102,13 @@
 .on-check-picks table { margin-top: 6px; }
 .on-selection-check .on-check-picks tr > * { font-size: 11px; padding: 4px 6px; }
 .on-selection-check .on-check-picks tbody th { font-size: 12px; }
+
+.on-benchmark table { margin: 10px 0; }
+.on-benchmark p b, .on-benchmark tbody tr[data-main=true] th { color: var(--on-focus); }
+.on-benchmark tbody tr[data-main=true] { background: color-mix(in srgb, var(--on-active) 45%, transparent); }
+.on-hit-track {
+  display: inline-block; position: relative; height: 8px; width: 84px; margin-right: 14px;
+  background: var(--on-inset); border-radius: 2px;
+}
+.on-hit-track i, .on-hit-track b { position: absolute; top: 0; height: 100%; background: var(--overnight-rule); }
+.on-hit-track b { width: 2px; height: 12px; top: -2px; background: var(--on-focus); }

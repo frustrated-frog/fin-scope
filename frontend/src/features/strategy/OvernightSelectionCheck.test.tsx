@@ -64,3 +64,23 @@ test('prefers frozen results and never pools different cost profiles', async () 
   await userEvent.click(screen.getByRole('button', { name: '14:45' }));
   expect(screen.getByText(/14:45 暂无按时冻结/)).toBeVisible();
 });
+
+
+test('compares only complete peer days, marks missing methods and describes fractional ties', async () => {
+  const holdout = group('HOLDOUT', '14:30');
+  holdout.benchmark = {
+    dates: ['2026-12-17'], samples: 7, windows: 2, random: { low: 0, high: 2 / 3 },
+    methods: [{ method: 'pool', profit: .4, net: -.025, loss: .3, ic: null, icDays: 0, tied: 0 },
+      { method: 'selected', profit: .5, net: -.01, loss: .2, ic: .07, icDays: 1, tied: 1 }],
+    unavailable: [{ method: 'direction', available: 0 }],
+  };
+  const data = { forward: summary('FORWARD', []), replay: summary('REPLAY', [holdout]) };
+  render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByText('同日排序横评 · 1 种方法 · 完整结算 1 / 2 日'));
+  const table = within(screen.getByRole('table', { name: '同日同股排序比较' }));
+  expect(table.getByText('+10.00')).toBeVisible();
+  expect(table.getByText('+0.070')).toBeVisible();
+  expect(table.getByText('1 日')).toBeVisible();
+  expect(screen.getByText('0.0% — 66.7%')).toBeVisible();
+  expect(screen.getByText(/收盘上涨概率 0\/1 日/)).toBeVisible();
+});

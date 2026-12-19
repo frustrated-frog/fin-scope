@@ -74,7 +74,16 @@ export interface SelectionDay {
   picks?: Array<{ code: string; name: string | null; net: number | null; difference: number | null }>;
   metrics?: Record<Arm, PickStats>;
 }
+export interface RankBenchmark {
+  dates: string[];
+  windows: number;
+  samples: number;
+  random?: { low: number; high: number };
+  methods: Array<PickStats & { method: string; ic: number | null; icDays: number; tied: number }>;
+  unavailable: Array<{ method: string; available: number }>;
+}
 export interface SelectionGroup {
+  benchmark?: RankBenchmark;
   cutoff: string;
   costBps: number;
   segment: 'DEVELOPMENT' | 'HOLDOUT' | 'LATER_REPLAY' | 'FORWARD';

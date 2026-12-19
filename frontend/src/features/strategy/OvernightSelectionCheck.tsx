@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { percent } from './OvernightHorizons';
+import { OvernightRankBenchmark } from './OvernightRankBenchmark';
 import type { SelectionDay, SelectionGroup } from './overnightTailSelectionTypes';
 import type { OvernightQuantEvaluation } from './overnightTypes';
 import './OvernightSelection.css';
@@ -180,6 +181,7 @@ export function OvernightSelectionCheck({ data }: { data: NonNullable<OvernightQ
       </div>
       <div className="on-check-grid"><PickRates group={group} /><ErrorTable scores={group.scores} /></div>
       <DayReview key={`${group.segment}-${cutoff}-${group.costBps}`} days={group.history} />
+      {group.benchmark && <OvernightRankBenchmark data={group.benchmark} />}
       <Sensitivity group={group} /><Accounts books={group.accounts} />
     </>}
   </section>;
