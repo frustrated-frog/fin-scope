@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from ..research_panel import stock_key
+from . import cross_cash_replay
 from . import cross_decay as decay
 from . import cross_decay_evidence as evidence
 from . import cross_decay_recheck as recheck
@@ -124,5 +125,12 @@ def report(lab, query):
             result[phase] = {"reason": "缺少完整的整手账本、成交或沪深 300 开收盘资料"}
         except ValueError as error:
             result[phase] = {"reason": str(error)}
+        if source == "daily" and "reason" in result[phase]:
+            try:
+                replay = cross_cash_replay.load(lab.path.parent, *anchor, phase, scope, cutoff)
+            except (*decay.DATA_ERRORS, ValueError):
+                replay = {"reason": "独立权益回放档案无法核验"}
+            if replay:
+                result[phase]["cashReplay"] = replay
     result["comparison"] = compare(result["development"], result["holdout"])
     return result

@@ -160,6 +160,26 @@ def evaluate(panel, program, runtime, capital, selection, *, fill=False, baselin
     return samples["development"], samples["holdout"], execution
 
 
+def replay_frozen(study, phase, tape, recorder):
+    """Reprice the archived targets with the allocation constraints actually used at each close."""
+    archived = study["dailyExecution"][phase]
+    sample = study[phase]
+    panel = SimpleNamespace(index=archived["indexCurve"])
+
+    def restore(day, end, books):
+        pair = sample["decisions"].get(day)
+        if pair:
+            session = study["selection"]["sessions"][day]
+            ready = dict.fromkeys(session["ready"])
+            for book, weights, policy in zip(books, pair, session.get("allocations", [None, None]), strict=True):
+                cross_live.activate_allocation(book, ready, weights, policy)
+        return pair
+
+    return cross_execution.replay(panel, {**sample, "decisions": dict(sample["decisions"])}, tape,
+                                  archived["capital"], attribution=recorder, on_close=restore,
+                                  target_match=cross_daily_execution.match_targets)
+
+
 def supplement(root, study):
     """Replay frozen targets without regenerating signals or replacing any archived measurements."""
     if not study.get("portfolioAware") or study.get("dailyExecution", {}).get("method") != "TDX_DAILY_OPEN_TARGET_V2":
@@ -171,18 +191,7 @@ def supplement(root, study):
         dates = [row[0] for row in sample["curve"]]
         tape = cross_daily_execution.DailyTape(root, dates, cross_execution.needs(sample))
         recorder = cross_contributions.Recorder()
-        panel = SimpleNamespace(index=archived["indexCurve"])
-        def restore(day, end, books):
-            pair = sample["decisions"].get(day)
-            if pair:
-                session = study["selection"]["sessions"][day]
-                ready = dict.fromkeys(session["ready"])
-                for book, weights, policy in zip(books, pair, session.get("allocations", [None, None])):
-                    cross_live.activate_allocation(book, ready, weights, policy)
-            return pair
-
-        result = cross_execution.replay(panel, sample, tape, archived["capital"], attribution=recorder, on_close=restore,
-                                        target_match=cross_daily_execution.match_targets)
+        result = replay_frozen(study, phase, tape, recorder)
         if any(result[key] != archived[key] for key in ("curve", "orders", "controlOrders", "strategy", "control")):
             raise ValueError(f"{phase} 复算与归档不一致，未补写归因")
         additions[phase] = cross_contributions.compare(recorder.points, archived["capital"], archived["indexCurve"])
