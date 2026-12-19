@@ -22,6 +22,14 @@ AXES = {"trend": env.TRENDS, "rotation": env.ROTATIONS}
 
 def history(execution, phase, capital):
     sample = execution.get(phase) or {}
+    for key, issue in (
+        ("unresolvedActionDays", "公司权益待核"),
+        ("staleMarks", "持仓估值陈旧"),
+        ("missingRaw", "缺少未复权价格"),
+    ):
+        counts = [sample.get(side, {}).get(key) for side in SIDES]
+        if all(type(v) is int and v >= 0 for v in counts) and any(counts):
+            raise ValueError(f"{issue}，主策略 / 对照累计 {counts[0]} / {counts[1]} 次，暂停该段环境归因")
     if not complete(sample) or sample.get("capital") != capital or not finite(capital) or capital <= 0:
         raise ValueError("该段成交、估值或权益资料不完整，无法按环境核算")
     if any(sample["start"] <= d <= sample["end"] for d in execution.get("unavailableDates", {})):
@@ -232,21 +240,18 @@ def report(lab, job, family, phase, source):
             or request.get("direction", {}).get("pool") != "MARKET_DAILY"
         ):
             raise ValueError("仅适用于全市场日频持仓研究")
+        historical = "daily" if study.get("dailyExecution") else "minute"
+        if source not in (historical, "forward"):
+            raise ValueError("切换到原研究撮合方式后可查看环境归因")
+        identity = {"job": job, "family": family, "phase": phase, "source": source}
         try:
             if source == "forward":
                 window = simulation(db, lab.index_store, job, study, cutoff)
             else:
-                historical = "daily" if study.get("dailyExecution") else "minute"
-                if source != historical:
-                    raise ValueError("切换到原研究撮合方式后可查看环境归因")
                 execution = study["dailyExecution" if source == "daily" else "execution"]
                 window = history(execution, phase, request["capital"])
-        except (KeyError, TypeError, IndexError, AttributeError) as error:
-            raise ValueError("研究缺少完整的配对账本或行情") from error
-    return {
-        "job": job,
-        "family": family,
-        "phase": phase,
-        "source": source,
-        **analyze(lab.path.parent, window, cutoff),
-    }
+            return identity | analyze(lab.path.parent, window, cutoff)
+        except (KeyError, TypeError, IndexError, AttributeError, ArithmeticError, json.JSONDecodeError):
+            return identity | {"reason": "研究缺少完整的配对账本或行情"}
+        except ValueError as error:
+            return identity | {"reason": str(error)}

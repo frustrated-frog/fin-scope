@@ -192,13 +192,20 @@ def test_desk_is_scoped_to_completed_full_market_study_and_selected_phase(tmp_pa
         response = client.post(url, json=payload)
         assert response.status_code == 200 and response.json()["total"]["days"] == 2
         assert "留出秘密" not in response.text
+        incomplete = client.post(url, json=payload | {"trialPhase": "holdout"}).json()
+        assert "不完整" in incomplete["reason"] and "rows" not in incomplete
+        assert "留出秘密" not in str(incomplete)
         for update in (
-            {"trialPhase": "holdout"},
             {"trialSource": "minute"},
             {"researchFamily": "OTHER"},
             {"researchJob": job + 1},
         ):
             assert client.post(url, json=payload | update).status_code == 422
+        with lab.db() as db:
+            study["dailyExecution"]["development"]["control"]["unresolvedActionDays"] = 6
+            cross_job.save(db, job, {"studies": {"RESIDUAL": study}})
+        missing = client.post(url, json=payload).json()
+        assert "公司权益待核" in missing["reason"] and "0 / 6" in missing["reason"] and "total" not in missing
         with lab.db() as db:
             db.execute(
                 "UPDATE paper_job SET request=? WHERE id=?", (json.dumps(request | {"personalStudy": True}), job)
