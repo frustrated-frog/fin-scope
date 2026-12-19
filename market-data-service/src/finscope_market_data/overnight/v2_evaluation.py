@@ -345,7 +345,7 @@ def evaluate(db, through, *, replay=False):
         if replay and result.get('distributionError'):
             raise ValueError(f"Distribution replay failed at {decision}: {result['distributionError']}")
         try:
-            tail_selection_review.attach(db, entry, rows)
+            tail_selection_review.attach(db, entry, rows, through)
         except Exception as error:
             if replay:
                 raise

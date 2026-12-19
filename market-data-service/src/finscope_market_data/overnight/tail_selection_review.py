@@ -1,8 +1,10 @@
 """Evaluate the displayed 10:00 board on fixed cohorts before joining next-day observations."""
-from collections import defaultdict
+from collections import Counter, defaultdict
+from datetime import date, datetime
 import json
 from statistics import fmean
 
+from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.overnight import source_comparison, tail_benchmark, tail_selection as model
 from finscope_market_data.overnight.joint_learning import LOSS_THRESHOLD
 from finscope_market_data.overnight.v2_execution import simulate
@@ -70,7 +72,34 @@ def settle(pair, outcomes):
         pair['status'] = 'PAIRED'
 
 
-def attach(db, entry, live):
+def missing_reason(db, row, day, through):
+    # Keep missing prices separate from an unreached exit. Only inspect snapshots visible at the audit clock.
+    if row.get('actionKnownAt') and datetime.fromisoformat(row['actionKnownAt']) < through:
+        return 'EX_DATE'
+    target_day = next_session(date.fromisoformat(day))
+    if not target_day:
+        return 'NO_CALENDAR'
+    last = db.execute('''SELECT observed_at,payload FROM overnight_outcome
+        WHERE prediction_id=? AND observed_at<? ORDER BY observed_at DESC LIMIT 1''',
+        (row['reportId'], through.isoformat())).fetchone()
+    reasons = (json.loads(last[1]).get('missingReasons') or []) if last else []
+    if 'ENTRY_NOT_EXECUTABLE' in reasons:
+        return 'ENTRY_NOT_EXECUTABLE'
+    maturity = datetime.fromisoformat(f'{target_day}T{model.TARGET}')
+    if through <= maturity:
+        return 'NOT_DUE'
+    if not last or datetime.fromisoformat(last[0]) < maturity:
+        return 'NOT_OBSERVED'
+    if 'ENTRY_DATA_MISSING' in reasons:
+        return 'ENTRY_DATA_MISSING'
+    if f'{model.TARGET}:EXIT_UNVERIFIED' in reasons:
+        return 'EXIT_UNVERIFIED'
+    if f'{model.TARGET}:DATA_MISSING_OR_NOT_DUE' in reasons:
+        return 'EXIT_DATA_MISSING'
+    return 'NOT_OBSERVED'
+
+
+def attach(db, entry, live, through):
     key = entry['day'], entry['cutoff']
     study = entry['study']
     if 'selection' not in study:
@@ -90,11 +119,12 @@ def attach(db, entry, live):
     pairs['displayed'] = plan(original, selected, 3, shared=False)
     outcomes = {r['code']: r['labels'][model.TARGET][1] for r in live
                 if model.TARGET in r['labels'] and not r.get('actionKnownAt')}
+    issues = {r['code']: missing_reason(db, r, key[0], through) for r in live if r['code'] not in outcomes}
     for pair in pairs.values():
         settle(pair, outcomes)
     entry['selectionReview'] = {
         'day': key[0], 'costBps': value['costBps'], 'family': family, 'pairs': pairs,
-        'benchmark': benchmark, 'shared': len(original), 'size': len(selected), 'names': {r['code']: r.get('name') for r in original},
+        'issues': issues, 'benchmark': benchmark, 'shared': len(original), 'size': len(selected), 'names': {r['code']: r.get('name') for r in original},
         'records': [{**row, 'actual': outcomes.get(row['code']),
                      'control': study['distribution']['targets'][model.TARGET]['control']} for row in selected]}
 
@@ -103,6 +133,7 @@ def scores(windows):
     days = [[r for r in w['records'] if r['actual'] is not None] for w in windows]
     days = [day for day in days if day]
     info = {'days': len(days), 'samples': sum(map(len, days)), 'predictions': sum(len(w['records']) for w in windows)}
+    info['missing'] = dict(Counter(reason for w in windows for reason in w.get('issues', {}).values()))
     if not days:
         return info
 
@@ -175,6 +206,7 @@ def account_checks(db, windows, cutoff, through):
 def detail(window):
     pair = window['pairs']['3']
     row = {k: window[k] for k in ('day', 'family', 'shared', 'size')} | pair
+    row['issues'] = window.get('issues', {})
     if not pair.get('lists'):
         return row
     original, selected = (pair['lists'][arm] for arm in ARMS)

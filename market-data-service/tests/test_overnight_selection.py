@@ -247,3 +247,29 @@ def test_paired_day_stock_contributions_reconcile_and_pending_ones_stay_unattrib
     assert next(r['difference'] for r in picks if r['name'] == '共同样本') == 0
     assert sum(r['difference'] for r in picks) == pytest.approx(
         pair['metrics']['selected']['net'] - pair['metrics']['original']['net'])
+
+
+def test_missing_execution_missing_observation_and_not_due_use_the_report_clock():
+    import sqlite3
+
+    db = sqlite3.connect(':memory:')
+    db.execute('CREATE TABLE overnight_outcome(prediction_id,observed_at,payload)')
+    row = {'reportId': 'one'}
+    day = '2026-12-18'
+    target = datetime(2026, 12, 21, 10, 0)
+    after = target.replace(minute=1)
+    assert review.missing_reason(db, row, day, target) == 'NOT_DUE'
+    assert review.missing_reason(db, row, day, after) == 'NOT_OBSERVED'
+    db.execute('INSERT INTO overnight_outcome VALUES(?,?,?)',
+               ('one', after.isoformat(), json.dumps({'missingReasons': ['10:00:EXIT_UNVERIFIED']})))
+    assert review.missing_reason(db, row, day, after) == 'NOT_OBSERVED'
+    later = after.replace(minute=5)
+    assert review.missing_reason(db, row, day, later) == 'EXIT_UNVERIFIED'
+    assert review.missing_reason(db, {**row, 'actionKnownAt': after.isoformat()}, day, later) == 'EX_DATE'
+    for i, (reason, expected) in enumerate([('ENTRY_NOT_EXECUTABLE', 'ENTRY_NOT_EXECUTABLE'),
+                                            ('ENTRY_DATA_MISSING', 'ENTRY_DATA_MISSING'),
+                                            ('10:00:DATA_MISSING_OR_NOT_DUE', 'EXIT_DATA_MISSING')]):
+        db.execute('INSERT INTO overnight_outcome VALUES(?,?,?)',
+                   (str(i), after.isoformat(), json.dumps({'missingReasons': [reason]})))
+        assert review.missing_reason(db, {'reportId': str(i)}, day, later) == expected
+    db.close()

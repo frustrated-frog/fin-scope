@@ -10,6 +10,19 @@ type Average = SelectionGroup['top']['includingTies'];
 const periods: Array<[Segment, string]> = [
   ['FORWARD', '前向冻结'], ['HOLDOUT', '留出周'], ['DEVELOPMENT', '开发段'], ['LATER_REPLAY', '后续回放'],
 ];
+const reasonNames: Record<string, string> = {
+  ENTRY_NOT_EXECUTABLE: '入场不可执行', EXIT_UNVERIFIED: '退出无法核验', ENTRY_DATA_MISSING: '缺入场行情',
+  EXIT_DATA_MISSING: '缺退出行情', NOT_OBSERVED: '未收到结算', NOT_DUE: '未到期', EX_DATE: '除权日',
+  NO_CALENDAR: '交易日历缺失',
+};
+function missingLabel(day: SelectionDay) {
+  const reasons = (day.missing ?? []).map(code => day.issues?.[code]).filter(r => r != null);
+  const distinct = new Set(reasons);
+  if (distinct.size === 1) {
+    return reasonNames[reasons[0]] ?? '结算不可用';
+  }
+  return distinct.size ? '结算不完整' : '等待完整结算';
+}
 const familyNames = { JOINT: '联合分时', DAILY_MINUTE: '日线＋分钟', LOCAL: '个股分时' };
 const ratio = (value?: number) => value == null ? '—' : `${(value * 100).toFixed(1)}%`;
 const points = (value?: number | null) => value == null ? '—' : `${value > 0 ? '+' : ''}${(100 * value).toFixed(2)}`;
@@ -32,7 +45,7 @@ function PickRates({ group }: { group: SelectionGroup }) {
         {top.net?.withoutBest == null ? '至少 2 个配对日才能剔除最佳日。'
           : `去掉改善最大的一天，收益差为 ${points(top.net.withoutBest)} 个百分点。`}</p>
     </> : <p>尚无完整配对。两榜前三都结算且入选边界没有并列时，才计入当日结果。</p>}
-    <p>未结算 {top.pending} 日 · 边界并列 {top.tied} 日 · 候选不足 {top.short} 日（最低 6 只）</p>
+    <p>缺结算 {top.pending} 日 · 边界并列 {top.tied} 日 · 候选不足 {top.short} 日（最低 6 只）</p>
   </section>;
 }
 
@@ -53,11 +66,13 @@ function ErrorTable({ scores }: { scores: SelectionGroup['scores'] }) {
       <p>误差越小越好。Brier 衡量概率与实际结果的偏差，亏损按至少 2% 统计。</p>
       <p>{scores.days} 日等权 · 联合预测盈利 {ratio(scores.selected?.predicted)}，实际盈利 {ratio(scores.actual)}</p>
     </> : <p>当前窗口尚无次日 10:00 的有效结算。个股误差按每个交易日等权统计。</p>}
+    {scores.missing && !!Object.keys(scores.missing).length &&
+      <p>{Object.entries(scores.missing).map(([reason, count]) => `${reasonNames[reason] ?? '结算不可用'} ${count} 只次`).join(' · ')}</p>}
   </section>;
 }
 
 function Picks({ day }: { day: SelectionDay }) {
-  const labels = { PAIRED: '计入配对', SHORT: '共同候选不足', OPEN: '等待完整结算', TIED: '边界并列，单列观察' };
+  const labels = { PAIRED: '计入配对', SHORT: '共同候选不足', OPEN: missingLabel(day), TIED: '边界并列，单列观察' };
   const { lists } = day;
   return <aside className="on-check-picks">
     <h5>{day.day} <span>{labels[day.status]}</span></h5>
@@ -78,8 +93,16 @@ function Picks({ day }: { day: SelectionDay }) {
       return <div key={arm}><b>{arm === 'original' ? '分时' : '联合'}</b>
         {Object.keys(lists[arm]).map(code => <span data-different={other[code] == null} key={code}>{code}</span>)}</div>;
     })}
-    {day.missing?.length ? <p>缺少可用结算 · {day.missing.join('、')}</p>
-      : day.picks && day.status === 'PAIRED' && <p>贡献按联合减分时的权重差乘以个股净收益计算。</p>}
+    {day.picks && day.status === 'PAIRED' && <p>贡献按联合减分时的权重差乘以个股净收益计算。</p>}
+    {day.issues && !!Object.keys(day.issues).length
+      ? <p>{Object.entries(reasonNames).map(([key, reason]) => {
+          const codes = Object.entries(day.issues ?? {}).filter(([, value]) => value === key).map(([code]) => code);
+          if (!codes.length) {
+            return null;
+          }
+          return <span key={key}>{reason} · {codes.length <= 3 ? codes.join('、') : `${codes.length} 只`}　</span>;
+        })}</p>
+      : !!day.missing?.length && <p>缺少可用结算 · {day.missing.join('、')}</p>}
   </aside>;
 }
 
@@ -106,7 +129,7 @@ function DayReview({ days }: { days: SelectionDay[] }) {
             <td><span className="on-gap" data-change={Math.sign(gap)}>
               <i aria-hidden="true"><b style={{ width: `${Math.abs(gap) / scale * 50}%` }} /></i>{points(gap)}</span></td>
             <td>{Math.round(metrics.original.profit * 3)} → {Math.round(metrics.selected.profit * 3)}</td>
-          </> : <td colSpan={4}>{day.status === 'TIED' ? '边界并列' : day.status === 'SHORT' ? '共同候选不足' : '等待完整结算'}</td>}
+          </> : <td colSpan={4}>{day.status === 'TIED' ? '边界并列' : day.status === 'SHORT' ? '共同候选不足' : missingLabel(day)}</td>}
         </tr>)}</tbody></table>
     </div>
     {selected && <Picks day={selected} />}

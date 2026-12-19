@@ -84,3 +84,15 @@ test('compares only complete peer days, marks missing methods and describes frac
   expect(screen.getByText('0.0% — 66.7%')).toBeVisible();
   expect(screen.getByText(/收盘上涨概率 0\/1 日/)).toBeVisible();
 });
+
+test('separates unverified exits from a future settlement date', async () => {
+  const holdout = group('HOLDOUT', '14:30');
+  holdout.scores.missing = { NOT_DUE: 6, EXIT_UNVERIFIED: 2 };
+  holdout.history[1].issues = { c1: 'EXIT_UNVERIFIED', c2: 'EXIT_UNVERIFIED', c3: 'NOT_DUE' };
+  const data = { forward: summary('FORWARD', []), replay: summary('REPLAY', [holdout]) };
+  render(<OvernightSelectionCheck data={data} />);
+  expect(screen.getByText('未到期 6 只次 · 退出无法核验 2 只次')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '12-18' }));
+  expect(screen.getByText('退出无法核验 · c1、c2')).toBeVisible();
+  expect(screen.queryByText('等待完整结算')).not.toBeInTheDocument();
+});
