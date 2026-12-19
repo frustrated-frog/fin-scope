@@ -11,7 +11,7 @@ from threading import Lock
 
 from finscope_market_data.overnight import continuation, regime_evidence, regime_model
 from finscope_market_data.overnight.direction_dataset import FEATURES, direction_features
-from finscope_market_data.overnight.engine import group_bars
+from finscope_market_data.overnight.engine import group_bars, input_fingerprint
 from finscope_market_data.overnight.joint_dataset import JointProfile
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.v2_evidence import FAMILIES
@@ -128,6 +128,29 @@ def weekly_model(db, decision, profile):
     return model, {'artifactId': identifier, 'createdAt': created, 'labelsThrough': through, 'profile': profile}
 
 
+def archived_vector(db, decision, report, fingerprint):
+    """Recreate the original decision vector even when minute caches have since been revised."""
+    record = db.execute('SELECT inputs FROM overnight_prediction WHERE id=?', (report['id'],)).fetchone()
+    if not record or not record[0]:
+        return None
+    try:
+        inputs = json.loads(record[0])
+        if not isinstance(inputs, list) or input_fingerprint(inputs) != report['inputFingerprint']:
+            return None
+        # Only the last six complete sessions and decision bars enter this feature set.
+        start = str(decision.date() - timedelta(days=21))
+        bars = [MinuteBar.model_validate(r) for r in inputs if r['ended_at'] >= start]
+    except (KeyError, TypeError, ValueError):
+        logger.warning('Invalid archived minutes for report %s', report['id'])
+        return None
+    if (not bars or bars[-1].ended_at != decision
+            or any(a.ended_at >= b.ended_at for a, b in zip(bars, bars[1:]))
+            or bars[-1].close != report['closeDirection'].get('referencePrice')):
+        return None
+    x = direction_features(group_bars(bars), decision.date(), report['cutoff'], report['instrumentCode'])
+    return x if valid_vector(x, fingerprint) else None
+
+
 def vector(db, decision, item, cost):
     record = db.execute('SELECT payload FROM overnight_prediction WHERE id=?', (item['reportId'],)).fetchone()
     if not record:
@@ -151,6 +174,9 @@ def vector(db, decision, item, cost):
         return x if valid_vector(x, fingerprint) else None
     if not fingerprint:
         return None
+    if report.get('inputFingerprint'):
+        # A failed archive check must not be masked by a later cache refresh.
+        return archived_vector(db, decision, report, fingerprint)
     for table in ('overnight_effective_minute', 'overnight_historical_minute'):
         records = db.execute(f"""SELECT payload FROM {table}
             WHERE code=? AND ended_at BETWEEN ? AND ? ORDER BY ended_at""",

@@ -127,6 +127,42 @@ def test_legacy_reconstruction_requires_exact_hash_and_frozen_vectors_survive_re
     db.close()
 
 
+def test_original_minutes_restore_legacy_features_without_using_revised_quotes():
+    db = sqlite3.connect(':memory:')
+    db.execute('CREATE TABLE overnight_prediction(id,payload,inputs)')
+    bars = history(10)
+    day = bars[-1].ended_at.date()
+    decision = datetime.fromisoformat(f'{day}T14:45')
+    bars = [b for b in bars if b.ended_at <= decision]
+    code = '605058.SH'
+    x = direction_features(group_bars(bars), day, '14:45', code)
+    fresh = {'group': 'FRESH', 'featureFingerprint': hashlib.sha256(json.dumps(x).encode()).hexdigest()}
+    item = {'code': code, 'reportId': 'r'}
+    inputs = [b.model_dump(mode='json', exclude={'volume'}) for b in bars]
+    report = {'id': 'r', 'instrumentCode': code, 'signalDate': str(day), 'cutoff': '14:45', 'costBps': 20,
+              'mode': 'TAIL_ENTRY', 'evidenceKind': 'FORWARD', 'dataThrough': decision.isoformat(),
+              'generatedAt': f'{day}T14:46:00', 'jointResearch': {'cohort': 'AUTOMATIC'},
+              'inputFingerprint': evidence.input_fingerprint(inputs),
+              'closeDirection': {'freshModels': [fresh], 'referencePrice': bars[-1].close}}
+    db.execute('INSERT INTO overnight_prediction VALUES (?,?,?)', ('r', json.dumps(report), json.dumps(inputs)))
+    assert evidence.vector(db, decision, item, 20) == x
+    # A revision outside the feature window still invalidates the original snapshot.
+    changed = [{**inputs[0], 'amount': 1.}, *inputs[1:]]
+    db.execute('UPDATE overnight_prediction SET inputs=?', (json.dumps(changed),))
+    assert evidence.vector(db, decision, item, 20) is None
+    for invalid in [inputs[:-1], inputs + [inputs[-1]], inputs + [{**inputs[-1], 'ended_at': f'{day}T14:50:00'}]]:
+        report['inputFingerprint'] = evidence.input_fingerprint(invalid)
+        db.execute('UPDATE overnight_prediction SET payload=?, inputs=?', (json.dumps(report), json.dumps(invalid)))
+        assert evidence.vector(db, decision, item, 20) is None
+    report['inputFingerprint'] = evidence.input_fingerprint(inputs)
+    fresh['featureFingerprint'] = 'different'
+    db.execute('UPDATE overnight_prediction SET payload=?, inputs=?', (json.dumps(report), json.dumps(inputs)))
+    assert evidence.vector(db, decision, item, 20) is None
+    db.execute("UPDATE overnight_prediction SET inputs='{'")
+    assert evidence.vector(db, decision, item, 20) is None
+    db.close()
+
+
 def test_fallback_keeps_original_slot_and_missing_top_outcome_is_never_replaced():
     rows = [{'code': c, 'reportId': c, 'forecasts': {'10:00': {'JOINT': -i}},
              'labels': {'10:00': ('2026-12-08', .02)}} for i, c in enumerate('ABCD')]

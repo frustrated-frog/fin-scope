@@ -88,10 +88,14 @@ def build_samples(grouped, request, through):
     return result
 
 
+def input_fingerprint(inputs):
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
 def predict(request, bars, now, daily_inputs=None):
     cutoff = datetime.fromisoformat(f'{request.signal_date}T{request.cutoff}:00')
     usable = [bar for bar in bars if bar.ended_at <= cutoff]
-    fingerprint = hashlib.sha256(json.dumps([b.model_dump(mode='json', exclude={'volume'}) for b in usable], sort_keys=True).encode()).hexdigest()
+    fingerprint = input_fingerprint([b.model_dump(mode='json', exclude={'volume'}) for b in usable])
     grouped = group_bars(usable)
     current = features(grouped.get(request.signal_date, {}), request.cutoff)
     following = next_session(request.signal_date)
