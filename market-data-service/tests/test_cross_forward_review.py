@@ -119,6 +119,26 @@ def test_mix_rolling_window_preserves_base_position_and_excludes_earlier_fees(db
         mix.simulated(db, Index(), info, study, cutoff)
 
 
+def test_mix_rejects_unexplained_cash_changes_even_when_equity_ties(db):
+    study = books(db)
+    info = {"job": 9, "family": "QUALITY", "capital": 10000, "source": "forward", "phase": "forward"}
+    cutoff = datetime.fromisoformat(at(3))
+    change(db, 2, equity=10040, receivable=20)
+    change(db, 3, equity=10050, cash=9015)
+    with pytest.raises(ValueError, match="现金与应收变动"):
+        mix.simulated(db, Index(), info, study, cutoff)
+    change(db, 2, earnedCash={"600002": 20})
+    with pytest.raises(ValueError, match="未核实"):
+        mix.simulated(db, Index(), info, study, cutoff)
+    change(db, 2, earnedCash={"600001": 20})
+    series = mix.simulated(db, Index(), info, study, cutoff)
+    assert series.closes[DAYS[2]]["other"] == 20
+    assert series.closes[DAYS[3]]["other"] == 0
+    change(db, 3, equity=10049.99, cash=9014.99)
+    with pytest.raises(ValueError, match="现金与应收变动"):
+        mix.simulated(db, Index(), info, study, cutoff)
+
+
 def test_regime_window_rebases_each_account_on_its_own_previous_close(db, tmp_path):
     study = books(db)
     writes = db.total_changes

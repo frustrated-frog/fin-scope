@@ -533,6 +533,10 @@ def evening(paper, rows, stamp, *, refreshed=None):
                 book["crossRetry"] = True
                 due = True
             forward_attribution.record_marks(book, point)
+            if spec["rule"].get("crossPortfolioAware") and "personalProfile" not in book:
+                earned = research_rights.earned_cash(book, as_of)
+                if earned:
+                    point["earnedCash"] = earned
         if next_day is None:
             # Settlement depends only on today's evidence. Never guess the next opening.
             status = f"{as_of} 已收盘，下一交易日历待核验，未生成开盘计划"

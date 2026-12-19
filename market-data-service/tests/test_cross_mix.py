@@ -1,11 +1,14 @@
-from datetime import date
+import json
+from datetime import date, datetime
 from statistics import correlation, fmean
+from types import SimpleNamespace
 
 import pytest
 
 from finscope_market_data.forecast.trading_calendar import next_session
+from finscope_market_data.paper import cross_live, research_rights
 from finscope_market_data.paper import cross_mix as mix
-from finscope_market_data.paper.engine import money
+from finscope_market_data.paper.engine import money, new_book
 
 DAYS = ["2026-10-30"]
 for _ in range(45):
@@ -65,6 +68,55 @@ def test_actual_capital_and_joint_drawdowns_include_the_common_base():
     assert r["dependence"]["rho"] is None and "20" in r["dependence"]["reason"]
     assert r["rows"][-1]["combined"]["change"] == pytest.approx(28000 / 30700 - 1)
     assert mix.compare(b, a)["combined"] == r["combined"]
+
+
+@pytest.mark.parametrize("personal", [True, False])
+def test_forward_close_earns_dividend_after_open_sale_only_once(tmp_path, monkeypatch, personal):
+    prior, sale, payment = DAYS[:3]
+    code = "600001"
+    book = new_book(10000)
+    book.update(cash=9995, crossTargets={})
+    if personal:
+        book["personalProfile"] = {"name": "personal"}
+    claim = {"code": code, "shares": 100, "day": sale}
+    research_rights.merge(
+        claim, [{"ex_date": sale, "pay_date": payment, "dividend_per_share": 0.2, "per_share_bonus": 0}]
+    )
+    book["entitlements"] = {sale + "/" + code: claim}
+    spec = {"rule": {"crossCadence": "DAILY", "crossPortfolioAware": True}, "capital": 10000}
+    lab = SimpleNamespace(
+        path=tmp_path / "paper.db", index_store=SimpleNamespace(daily_history_as_of=lambda *_: [])
+    )
+    closes = {}
+
+    def capture(paper, row, settled, status, point):
+        closes[point["at"][:10]] = point
+        row["book"] = json.dumps(settled)
+
+    monkeypatch.setattr(cross_live, "next_session", lambda *_: None)
+    monkeypatch.setattr(cross_live.alpha_forward_prices, "equity_closes", lambda *_: {})
+    monkeypatch.setattr(cross_live, "write", capture)
+    row = {"id": 1, "book": json.dumps(book), "spec": json.dumps(spec), "started": prior}
+    for day in [sale, payment]:
+        cross_live.evening(lab, [row], datetime.fromisoformat(day + "T18:00:00+08:00"))
+    assert closes[sale]["receivable"] == 20 and closes[payment]["receivable"] == 0
+    assert closes[payment]["cash"] == 10015 and "earnedCash" not in closes[payment]
+    if personal:
+        assert "earnedCash" not in closes[sale]
+        return
+    assert closes[sale]["earnedCash"] == {code: 20}
+    closes[prior] = mark(code, 1000, 9000)
+    fill = {"action": "成交", "code": code, "side": "SELL", "price": 10, "fee": 5, "quantity": 100}
+    series = mix.series(
+        {"job": 1, "source": "forward", "phase": "forward"},
+        [prior, sale, payment],
+        [10000, 10015, 10015],
+        closes,
+        [[fill], []],
+        [1, 1, 1],
+    )
+    assert series.closes[sale]["traded"] == -5 and series.closes[sale]["other"] == 20
+    assert series.closes[payment]["other"] == 0
 
 
 def test_align_interval_endpoints_keep_existing_stock_and_omit_pre_window_fills():

@@ -55,17 +55,26 @@ def roll(holdings, orders):
     return closing, cash_flow
 
 
+def funds_after(funds, holdings, flow, income):
+    """Bridge total cash plus outstanding dividends from actual fills and ex-date accruals."""
+    if (
+        not isinstance(income, dict)
+        or not income.keys() <= holdings.keys()
+        or not all(finite(v) and v >= 0 for v in income.values())
+    ):
+        raise ValueError("未核实的现金权益")
+    return money(funds + flow + sum(income.values()))
+
+
 def verify(sample, events, marks):
     if list(marks) != [p[0] for p in sample["curve"]] or len(events) + 1 != len(marks):
         raise ValueError("持仓账本与净值日期不一致")
     holdings, cash, exposure = {}, sample["capital"], []
     for (day, value, _), orders in zip(sample["curve"], [[], *events], strict=True):
         point = marks[day]
-        income = point["earnedCash"]
-        if not income.keys() <= holdings.keys() or not all(finite(v) and v >= 0 for v in income.values()):
-            raise ValueError("未核实的现金权益")
-        holdings, flow = roll(holdings, orders)
-        cash = money(cash + flow + sum(income.values()))
+        previous = holdings
+        holdings, flow = roll(previous, orders)
+        cash = funds_after(cash, previous, flow, point["earnedCash"])
         if point["holdings"] != holdings:
             raise ValueError(f"{day} 成交与收盘股数不符")
         if not finite(value) or value <= 0:

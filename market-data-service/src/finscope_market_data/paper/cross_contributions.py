@@ -110,13 +110,7 @@ class Recorder:
         self.points = [[], []]
 
     def record(self, arm, day, book, closing, trades):
-        cash = defaultdict(float)
-        for claim in book.get("entitlements", {}).values():
-            if claim["day"] == day:
-                for event in claim.get("events", []):
-                    if event.get("recognized"):
-                        cash[claim["code"]] += research_rights.cash_amount(claim, event)
-        point = dict(closing, events=trades, earnedCash=dict(cash))
+        point = dict(closing, events=trades, earnedCash=research_rights.earned_cash(book, day))
         forward_attribution.record_marks(book, point)
         self.points[arm].append(point)
 

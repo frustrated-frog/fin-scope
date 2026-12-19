@@ -12,7 +12,7 @@ from . import cross_forward_review as forward
 from . import forward_attribution
 from .account_risk import drawdowns
 from .cross_enrollment import finite
-from .cross_position_ledger import roll
+from .cross_position_ledger import funds_after, roll
 from .engine import money
 
 MIN_DAYS = 20
@@ -30,9 +30,13 @@ class Series:
 
 
 def changes(prior, close, orders):
-    holdings, _ = roll(prior["holdings"], orders)
+    holdings, flow = roll(prior["holdings"], orders)
     if holdings != close["holdings"]:
         raise ValueError("收盘股数不能由上日持仓与成交核平")
+    opening = money(prior["cash"] + prior["receivable"])
+    expected = funds_after(opening, prior["holdings"], flow, close.get("earnedCash", {}))
+    if money(close["cash"] + close["receivable"]) != expected:
+        raise ValueError(f"{close['at']} 现金与应收变动无法由成交、税费和已确认权益核平")
     fills = [o for o in orders if o["action"] == "成交"]
     touched = {o["code"] for o in fills}
     fees = money(fsum(o["fee"] for o in fills))

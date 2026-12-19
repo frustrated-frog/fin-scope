@@ -14,6 +14,17 @@ def cash_amount(claim, event):
     ))
 
 
+def earned_cash(book, day):
+    """Only today's recognized entitlement. A subsequent payment moves receivable into cash."""
+    cash = defaultdict(float)
+    for claim in book.get("entitlements", {}).values():
+        if claim["day"] == day:
+            for event in claim.get("events", []):
+                if event.get("recognized"):
+                    cash[claim["code"]] += cash_amount(claim, event)
+    return dict(cash)
+
+
 def apply(book, day):
     claims = book.get("entitlements", {})
     for claim in claims.values():
