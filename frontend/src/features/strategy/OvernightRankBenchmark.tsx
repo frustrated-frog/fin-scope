@@ -11,6 +11,17 @@ const methods: Record<string, string> = {
 
 const rate = (value: number) => `${(value * 100).toFixed(1)}%`;
 
+function BestOfMany({ result }: { result: NonNullable<RankBenchmark['bestOfMany']> }) {
+  const count = result.draws.toLocaleString('zh-CN');
+  const repeats = result.atLeast.toLocaleString('zh-CN');
+  return <div className="on-chance">
+    <p>{result.methods} 种排序产生 {result.distinct} 组不同的前三组合。实际最高盈利比例 <b>{rate(result.observed)}</b>。
+      同时看这些方法，随机重排中至少一榜达到或超过这个水平的比例为 <b>{rate(result.atLeast / result.draws)}</b>。</p>
+    <p>固定每日盈利只数、榜单重合和并列权重，在当天股票间重排盈利标记。
+      {result.exact ? `遍历全部 ${count} 种分配` : `模拟 ${count} 次`}，其中 {repeats} 次达到该水平。只用于判断多榜择优的偶然性。</p>
+  </div>;
+}
+
 export function OvernightRankBenchmark({ data, fixedSources = false }: { data: RankBenchmark; fixedSources?: boolean }) {
   const { dates, windows, random } = data;
   const pool = data.methods.find(r => r.method === 'pool');
@@ -21,6 +32,7 @@ export function OvernightRankBenchmark({ data, fixedSources = false }: { data: R
     {!pool || !random ? <p>至少要有一天共同覆盖 6 只股票，且全部结算，才能比较整张榜单。</p> : <>
       <p>{dates.map(d => d.slice(5)).join('、')}，共 {data.samples} 只次。每种方法都用相同日期、相同股票，统一在次日 10:00 退出。边界并列时均分剩余名额。</p>
       <p>共同候选平均盈利比例 <b>{rate(pool.profit)}</b>。每天从当日候选中不重复地随机选 3 只，合计盈利比例的中间 90% 范围为 <b>{rate(random.low)} — {rate(random.high)}</b>。这只衡量当期随机波动。</p>
+      {data.bestOfMany && <BestOfMany result={data.bestOfMany} />}
       <div className="on-selection-scroll">
         <table aria-label={fixedSources ? '固定分时来源对照' : '同日同股排序比较'}>
           <thead><tr><th>排序依据</th><th>前三盈利比例</th><th>相对候选 / 百分点</th><th>前三日均净收益</th>

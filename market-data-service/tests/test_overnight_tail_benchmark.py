@@ -117,3 +117,60 @@ def test_staged_comparator_requires_both_fits_and_market_inputs_before_decision(
             assert review.staged_signal({**info, 'targets': targets}, cohort, NOW) is None
     assert review.staged_signal({**info, 'marketThrough': '2026-09-10T14:31'}, cohort, NOW) is None
     assert review.staged_signal('broken', cohort, NOW) is None
+
+
+def comparison_day(day, codes, hits, signals):
+    return {'day': day, 'records': [{'code': c, 'actual': .01 if c in hits else 0.} for c in codes],
+            'benchmark': {'cohort': codes, 'signals': signals}}
+
+
+def test_best_of_many_counts_identical_and_overlapping_lists_only_once_per_shuffle():
+    codes = list('abcdef')
+    up = dict(zip(codes, range(6)))
+    down = dict(zip(codes, reversed(range(6))))
+    signals = {'a': up, 'b': up, 'unavailable': None}
+    window = comparison_day('2026-12-16', codes, 'def', signals)
+    same = review.summarize([window])['bestOfMany']
+    assert same == {'methods': 2, 'distinct': 1, 'draws': 20, 'atLeast': 1, 'exact': True,
+                    'observed': 1., 'seed': None}
+    signals['other'] = down
+    opposite = review.summarize([window])['bestOfMany']
+    assert opposite == {**same, 'methods': 3, 'distinct': 2, 'atLeast': 2}
+    signals['other'] = None
+    signals['b'] = None
+    assert 'bestOfMany' not in review.summarize([window])
+
+
+def test_shared_permutations_preserve_daily_profit_counts_and_boundary_weights():
+    codes = list('abcdef')
+    a = dict(zip(codes, [4, 3, 2, 2, 1, 0]))
+    b = dict(zip(codes, [0, 1, 2, 3, 4, 5]))
+    signals = {'first': a, 'second': b}
+    days = [comparison_day('2026-12-14', codes, 'abc', signals),
+            comparison_day('2026-12-15', codes, 'bef', signals)]
+    skipped = comparison_day('2026-12-16', codes, 'abc', signals)
+    skipped['records'][5]['actual'] = None
+    report = review.summarize([*days, skipped])['bestOfMany']
+    # Units of 1/6. The first list shares its last slot evenly between c and d.
+    choices = []
+    for hits in combinations(codes, 3):
+        choices.append((2 * len(set('ab') & set(hits)) + len(set('cd') & set(hits)),
+                        2 * len(set('def') & set(hits))))
+    assert report['observed'] == pytest.approx(7 / 12)
+    assert report['exact'] and report['draws'] == 400
+    assert report['atLeast'] == sum(max(x + z, y + w) >= 7 for (x, y), (z, w) in product(choices, repeat=2))
+    single = [comparison_day('2026-12-17', codes, [], signals)]
+    assert review.summarize(single)['bestOfMany']['atLeast'] == 1
+
+
+def test_large_label_space_is_reproducible_and_matches_the_known_disjoint_top_three_rate():
+    from math import comb
+
+    codes = [str(i) for i in range(18)]
+    signals = {'high': dict(zip(codes, range(18))), 'low': dict(zip(codes, reversed(range(18))))}
+    day = comparison_day('2026-12-18', codes, codes[:9], signals)
+    observed = review.summarize([day])['bestOfMany']
+    assert not observed['exact'] and observed['draws'] == review.PERMUTATIONS
+    assert observed['atLeast'] / observed['draws'] == pytest.approx(2 * comb(15, 6) / comb(18, 9), abs=.015)
+    day['benchmark']['cohort'].reverse()
+    assert observed == review.summarize([day])['bestOfMany']

@@ -81,6 +81,10 @@ export interface RankBenchmark {
   windows: number;
   samples: number;
   random?: { low: number; high: number };
+  bestOfMany?: {
+    observed: number; methods: number; distinct: number;
+    exact: boolean; draws: number; atLeast: number; seed: number | null;
+  };
   methods: Array<PickStats & { method: string; ic: number | null; icDays: number; tied: number }>;
   unavailable: Array<{ method: string; available: number }>;
 }

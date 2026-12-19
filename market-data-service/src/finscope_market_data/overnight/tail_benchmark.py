@@ -1,7 +1,8 @@
 """Same-window diagnostics for the existing sorts. No winning method is selected here."""
 from collections import defaultdict
 from datetime import datetime
-from math import comb
+from itertools import combinations
+from math import comb, prod
 from statistics import fmean
 from zoneinfo import ZoneInfo
 
@@ -14,6 +15,8 @@ from finscope_market_data.overnight.joint_learning import LOSS_THRESHOLD
 from finscope_market_data.overnight.tail_selection import MIN_PEERS, TARGET
 
 SIZE = 3
+PERMUTATIONS = 20_000
+SIMULATION_SEED = 42
 
 
 def signal(rows, field, cohort, *, descending=True):
@@ -153,6 +156,39 @@ def top_weights(values):
     return (better + tied * ((SIZE - better.sum()) / tied.sum())) / SIZE
 
 
+def best_of_many(fits, populations, methods):
+    """Compare the best observed method to the best under a shared within-day label shuffle.
+
+    Each draw keeps the number of profitable stocks on each date. The same shuffled labels
+    apply to every frozen list, so identical lists get no extra chances and ties keep their weight.
+    """
+    count = prod(comb(size, hits) for size, hits in populations)
+    exact = count <= PERMUTATIONS
+    draws = count if exact else PERMUTATIONS
+    rng = np.random.default_rng(SIMULATION_SEED)
+    scores = np.zeros((1 if exact else draws, len(methods)))
+    schedules = []
+    for fit, (size, hits) in zip(fits, populations, strict=True):
+        codes = sorted(fit['cohort'])
+        weights = np.array([top_weights(np.array([fit['signals'][m['method']][code] for code in codes]))
+                            for m in methods])
+        schedules.append(weights)
+        if exact:
+            labels = np.zeros((comb(size, hits), size))
+            for index, profitable in enumerate(combinations(range(size), hits)):
+                labels[index, list(profitable)] = 1.
+            day = labels @ weights.T
+            scores = (scores[:, None, :] + day[None, :, :]).reshape(-1, len(methods))
+        else:
+            labels = rng.permuted(np.broadcast_to(np.arange(size) < hits, (draws, size)), axis=1)
+            scores += np.einsum('di,mi->dm', labels, weights)
+    observed = max(m['profit'] for m in methods)
+    at_least = int(np.count_nonzero(scores.max(axis=1) / len(fits) >= observed - 1e-12))
+    distinct = len(np.unique(np.concatenate(schedules, axis=1), axis=0))
+    return {'observed': observed, 'methods': len(methods), 'distinct': distinct, 'exact': exact,
+            'draws': draws, 'atLeast': at_least, 'seed': None if exact else SIMULATION_SEED}
+
+
 def measure(weights, net):
     return {'profit': float(weights @ (net > 0)), 'net': float(weights @ net),
             'loss': float(weights @ (net <= LOSS_THRESHOLD))}
@@ -175,7 +211,8 @@ def evaluate_day(fit, outcomes):
 
 
 def summarize(windows, field='benchmark'):
-    dates, populations, stats, methods = [], [], defaultdict(list), {}
+    dates, populations, fits = [], [], []
+    stats, methods = defaultdict(list), {}
     for window in windows:
         fit = window.get(field)
         if not fit:
@@ -185,6 +222,7 @@ def summarize(windows, field='benchmark'):
         if not set(fit['cohort']).issubset(outcomes):
             continue
         dates.append(window['day'])
+        fits.append(fit)
         populations.append((len(fit['cohort']), sum(outcomes[code] > 0 for code in fit['cohort'])))
         for method, metrics in evaluate_day(fit, outcomes).items():
             stats[method].append(metrics)
@@ -203,4 +241,7 @@ def summarize(windows, field='benchmark'):
         row.update(method=method, ic=fmean(valid_ic) if valid_ic else None, icDays=len(valid_ic),
                    tied=sum(r.get('tied', 0) for r in rows))
         report['methods'].append(row)
+    contenders = [r for r in report['methods'] if r['method'] != 'pool']
+    if len(contenders) > 1:
+        report['bestOfMany'] = best_of_many(fits, populations, contenders)
     return report

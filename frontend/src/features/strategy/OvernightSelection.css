@@ -104,6 +104,8 @@
 .on-selection-check .on-check-picks tbody th { font-size: 12px; }
 
 .on-benchmark table { margin: 10px 0; }
+.on-benchmark .on-chance { margin-top: 8px; padding: 6px 12px; border-left: 2px solid var(--on-focus); background: var(--on-inset); }
+.on-benchmark .on-chance p:first-child { color: var(--ink); }
 .on-benchmark p b, .on-benchmark tbody tr[data-main=true] th { color: var(--on-focus); }
 .on-benchmark tbody tr[data-main=true] { background: color-mix(in srgb, var(--on-active) 45%, transparent); }
 .on-hit-track {

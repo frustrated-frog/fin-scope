@@ -133,3 +133,23 @@ test('uses the board cutoff and distinguishes the displayed source from the comm
   rerender(<OvernightSelectionCheck data={data} cutoff={cutoff} />);
   expect(screen.queryByText(/固定分时来源复核/)).not.toBeInTheDocument();
 });
+
+test('keeps the random best of all lists separate from the range for one random list', async () => {
+  const holdout = group('HOLDOUT', '14:30');
+  const base = { profit: 1., net: .01, loss: 0., ic: .1, icDays: 1, tied: 0 };
+  holdout.benchmark = {
+    dates: ['2026-12-17'], samples: 6, windows: 2, random: { low: 0, high: 1 },
+    methods: ['pool', 'selected', 'original'].map(method => ({ method, ...base })), unavailable: [],
+    bestOfMany: { observed: 1., methods: 2, distinct: 1, exact: true, draws: 20, atLeast: 1, seed: null },
+  };
+  const data = { forward: summary('FORWARD', []), replay: summary('REPLAY', [holdout]) };
+  const { rerender } = render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByText(/同日排序横评/));
+  expect(screen.getByText(/2 种排序产生 1 组不同的前三组合/)).toBeVisible();
+  expect(screen.getByText('5.0%')).toBeVisible();
+  expect(screen.getByText(/遍历全部 20 种分配，其中 1 次/)).toBeVisible();
+  holdout.benchmark.bestOfMany = { observed: .7, methods: 2, distinct: 2, exact: false, draws: 20000, atLeast: 4567, seed: 42 };
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(screen.getByText(/模拟 20,000 次，其中 4,567 次/)).toBeVisible();
+  expect(screen.getByText('22.8%')).toBeVisible();
+});
