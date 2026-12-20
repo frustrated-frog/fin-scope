@@ -307,10 +307,14 @@ def environment_summary(daily):
 
 def evaluate(db, through, *, replay=False):
     stored = {} if replay else frozen(db, through)
-    panel = read_panel(db, through) if replay or stored else {}
+    # Only replay fits on earlier days. Forward review consumes the already frozen windows.
+    panel = {}
     if replay:
+        panel = read_panel(db, through)
         staged_forecast.enrich(db, panel)
         scan_path.enrich(db, panel)
+    elif stored:
+        panel = read_panel(db, through, window_keys=stored.keys())
     daily, directions, books = [], [], []
     picks = defaultdict(list)
     audits = {}

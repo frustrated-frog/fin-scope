@@ -154,7 +154,7 @@ def exit_action(db, code, day, through):
     return ('VERIFIED', covered) if covered else ('UNKNOWN', None)
 
 
-def read_panel(db, through, cutoff=None):
+def read_panel(db, through, cutoff=None, *, window_keys=None):
     rows = defaultdict(list)
     seen = set()
     start = str(through.date() - timedelta(days=HISTORY_DAYS))
@@ -165,6 +165,8 @@ def read_panel(db, through, cutoff=None):
     for (raw,) in jobs:
         job = json.loads(raw)
         if cutoff and job.get('cutoff') != cutoff:
+            continue
+        if window_keys is not None and (job.get('signalDate'), job.get('cutoff')) not in window_keys:
             continue
         for row in archived_window(db, job, through):
             identity = row['day'], row['cutoff'], row['code']

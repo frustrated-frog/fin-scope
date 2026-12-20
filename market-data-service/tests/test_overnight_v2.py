@@ -183,3 +183,35 @@ def test_exit_action_agrees_with_books_at_the_audit_clock_and_keeps_the_first_ex
     check(ex + timedelta(seconds=1), 'EX_DATE', ex)
     check(now.replace(minute=30), 'EX_DATE', ex)
     db.close()
+
+
+def test_forward_panel_skips_unfrozen_jobs_before_reading_outcomes(monkeypatch):
+    from finscope_market_data.overnight import v2_evidence, v2_evaluation
+
+    db = sqlite3.connect(':memory:')
+    db.execute('CREATE TABLE overnight_automation_job(key,payload)')
+    days = ['2026-12-14', '2026-12-15']
+    for day in days:
+        for slot in ['14:30', '14:45', '15:00']:
+            job = {'signalDate': day, 'cutoff': slot, 'phase': 'PREDICT', 'startedAt': f'{day}T{slot}'}
+            mode = 'HOLDING' if slot == '15:00' else 'TAIL'
+            db.execute('INSERT INTO overnight_automation_job VALUES(?,?)', (f'{day}|{mode}|{slot}', json.dumps(job)))
+    calls = []
+
+    def record_window(db, job, through):
+        calls.append((job['signalDate'], job['cutoff']))
+        return []
+
+    monkeypatch.setattr(v2_evidence, 'archived_window', record_window)
+    frozen = {(days[0], '14:30'): {}, (days[1], '15:00'): {}}
+    monkeypatch.setattr(v2_evaluation, 'frozen', lambda *_: frozen)
+    through = datetime(2026, 12, 16, 10)
+    v2_evaluation.evaluate(db, through)
+    assert calls == list(frozen)
+    calls.clear()
+    v2_evaluation.evaluate(db, through, replay=True)
+    assert len(calls) == 6
+    calls.clear()
+    read_panel(db, through, '14:30')
+    assert calls == [(day, '14:30') for day in days]
+    db.close()
