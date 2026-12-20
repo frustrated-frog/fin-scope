@@ -268,8 +268,12 @@ export function OvernightSelectionCheck({ data, cutoff: chosenCutoff, onCutoffCh
           {groups.map(g => <option key={g.costBps} value={g.costBps}>{g.costBps} 基点</option>)}
         </select></label>}
       <span className="on-origin" data-preview={current !== 'FORWARD'}>{current === 'FORWARD' ? '当时冻结' : '历史回放'}
-        {source && ` · 截至 ${dateTime(source.through)}`}</span>
+        {source && (group?.settledThrough
+          ? ` · 试算 ${dateTime(source.through)} · 结算截至 ${dateTime(group.settledThrough)}`
+          : ` · 截至 ${dateTime(source.through)}`)}</span>
     </header>
+    {current === 'HOLDOUT' && replay?.refreshError &&
+      <p role="alert">留出周结算复核未完成，当前保留原试算时点的结果。</p>}
     {source?.selectionError && <p role="alert">部分窗口未通过核验，当前数据不完整。</p>}
     {!group ? <p className="on-check-empty">{current === 'FORWARD' ? `${cutoff} 暂无按时冻结的联合排序。历史试算不计入前向结果。`
       : `${cutoff} 所选阶段没有可核验的主榜。`}</p> : <>

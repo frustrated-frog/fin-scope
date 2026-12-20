@@ -96,6 +96,7 @@ export interface SelectionGroup {
   cutoff: string;
   costBps: number;
   segment: 'DEVELOPMENT' | 'HOLDOUT' | 'LATER_REPLAY' | 'FORWARD';
+  settledThrough?: string;
   start: string;
   end: string;
   scores: {
@@ -133,4 +134,5 @@ export interface SelectionSummary {
   groups: SelectionGroup[];
   holdoutStart: string;
   holdoutEnd: string;
+  refreshError?: string;
 }

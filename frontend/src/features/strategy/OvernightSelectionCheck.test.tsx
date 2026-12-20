@@ -207,3 +207,22 @@ test('labels the first settlement and audits later revisions on the same picks a
   await userEvent.click(screen.getByRole('button', { name: '12-18' }));
   expect(screen.queryByText(/当日结算变化/)).not.toBeInTheDocument();
 });
+
+test('shows the later settlement clock only for a rechecked replay and keeps the archive on failure', async () => {
+  const holdout = group('HOLDOUT', '14:30');
+  holdout.settledThrough = '2026-12-21T10:12:30';
+  const data = { forward: summary('FORWARD', []), replay: summary('REPLAY', [holdout, group('DEVELOPMENT', '14:30')]) };
+  const { rerender } = render(<OvernightSelectionCheck data={data} />);
+  expect(screen.getByText('历史回放 · 试算 2026-12-20 01:40 · 结算截至 2026-12-21 10:12')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '前向冻结' }));
+  expect(screen.getByText(/暂无按时冻结/)).toBeVisible();
+  expect(screen.queryByText(/结算截至/)).not.toBeInTheDocument();
+  delete holdout.settledThrough;
+  data.replay.selection!.refreshError = 'ValueError';
+  rerender(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByRole('button', { name: '留出周' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('当前保留原试算时点的结果');
+  expect(screen.getByText('历史回放 · 截至 2026-12-20 01:40')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '开发段' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
