@@ -153,3 +153,33 @@ test('keeps the random best of all lists separate from the range for one random 
   expect(screen.getByText(/模拟 20,000 次，其中 4,567 次/)).toBeVisible();
   expect(screen.getByText('22.8%')).toBeVisible();
 });
+
+test('keeps the price comparison visible and checks only verified exits without filling gaps', async () => {
+  const holdout = group('HOLDOUT', '14:30');
+  holdout.history[0].uncheckedActions = ['c1', 'c5'];
+  holdout.actionReview = {
+    dates: [], top: { paired: 0 }, scores: { ...holdout.scores, samples: 5, predictions: 5,
+      selected: { ...holdout.scores.selected!, profitBrier: .1901 } },
+  };
+  const data = { forward: summary('FORWARD', []), replay: summary('REPLAY', [holdout]) };
+  const { rerender } = render(<OvernightSelectionCheck data={data} />);
+  expect(screen.getByText('上表含未核验的价格收益')).toBeVisible();
+  expect(screen.getByText(/当日 2 只已结算股票缺少除权核验/)).toBeVisible();
+  expect(within(screen.getByRole('table', { name: '个股对收益差的贡献' })).getByText('＊')).toBeVisible();
+  await userEvent.click(screen.getByText(/除权核验 · 个股 5 \/ 7 只次 · 两榜前三 0 \/ 1 日/));
+  expect(screen.getByText(/尚无两榜前三都通过除权核验/)).toBeVisible();
+  expect(within(screen.getByRole('table', { name: '逐股预测误差' })).getByText('0.2111')).toBeVisible();
+  expect(within(screen.getByRole('table', { name: '除权核验后的逐股预测误差' })).getByText('0.1901')).toBeVisible();
+  holdout.actionReview.dates = ['2026-12-17'];
+  holdout.actionReview.top = holdout.top;
+  holdout.history[0].uncheckedActions = ['c5', 'c6'];
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(screen.getByText('核验通过的信号日 · 2026-12-17')).toBeVisible();
+  expect(screen.getByRole('table', { name: '除权核验后的前三表现' })).toBeVisible();
+  expect(screen.queryByText('＊')).not.toBeInTheDocument();
+  holdout.actionReview.scores = holdout.scores;
+  holdout.history[0].uncheckedActions = [];
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(screen.getByText(/已结算样本全部通过/)).toBeVisible();
+  expect(screen.queryByText('上表含未核验的价格收益')).not.toBeInTheDocument();
+});

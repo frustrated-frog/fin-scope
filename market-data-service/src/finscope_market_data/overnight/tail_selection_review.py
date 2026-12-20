@@ -138,11 +138,15 @@ def attach(db, entry, live, through):
         pairs = {kind: {'status': 'UNVERIFIED'} for kind in ('displayed', *map(str, LIMITS))}
     outcomes = {r['code']: r['labels'][model.TARGET][1] for r in live
                 if model.TARGET in r['labels'] and not r.get('actionKnownAt')}
+    # read_panel only marks COVERED records spanning the exit date. Missing coverage is not a clean bill.
+    unchecked = sorted(r['code'] for r in live if r['code'] in outcomes and (
+        not r.get('actionCoverageAt') or datetime.fromisoformat(r['actionCoverageAt']) >= through))
     issues = {r['code']: missing_reason(db, r, key[0], through) for r in live if r['code'] not in outcomes}
     for pair in pairs.values():
         settle(pair, outcomes)
     entry['selectionReview'] = {
         'day': key[0], 'costBps': value['costBps'], 'family': family, 'pairs': pairs,
+        'uncheckedActions': unchecked,
         'issues': issues, 'benchmark': benchmark, 'commonSources': sources, 'shared': len(original),
         'size': len(selected), 'names': {r['code']: r.get('name') for r in original},
         'records': [{**row, 'actual': outcomes.get(row['code']),
@@ -189,6 +193,21 @@ def compare(pairs):
     return info
 
 
+def action_review(windows):
+    """Recheck settled prices with independent ex-date coverage. Never refill an incomplete top three."""
+    days, dates, pairs = [], [], []
+    for window in windows:
+        unchecked = set(window['uncheckedActions'])
+        rows = [r for r in window['records'] if r['actual'] is not None and r['code'] not in unchecked]
+        days.append({'records': rows})
+        verified = {r['code'] for r in rows}
+        pair = window['pairs']['3']
+        if pair['status'] == 'PAIRED' and all(pair['lists'][arm].keys() <= verified for arm in ARMS):
+            dates.append(window['day'])
+            pairs.append(pair)
+    return {'dates': dates, 'top': compare(pairs), 'scores': scores(days)}
+
+
 def paired_summary(windows, kind):
     pairs = [w['pairs'][kind] for w in windows]
     info = compare([p for p in pairs if p['status'] == 'PAIRED'])
@@ -228,6 +247,8 @@ def detail(window):
     pair = window['pairs']['3']
     row = {k: window[k] for k in ('day', 'family', 'shared', 'size')} | pair
     row['issues'] = window.get('issues', {})
+    if 'uncheckedActions' in window:
+        row['uncheckedActions'] = window['uncheckedActions']
     if not pair.get('lists'):
         return row
     original, selected = (pair['lists'][arm] for arm in ARMS)
@@ -257,6 +278,7 @@ def summarize(db, daily, through, replay):
         accounts.extend({**identity, **book} for book in books)
         groups.append({**identity, 'start': windows[0]['day'], 'end': windows[-1]['day'],
                        'scores': scores(windows), 'top': paired_summary(windows, '3'),
+                       'actionReview': action_review(windows),
                        'benchmark': tail_benchmark.summarize(windows),
                        'commonSources': tail_benchmark.summarize(windows, 'commonSources'),
                        'displayed': paired_summary(windows, 'displayed'),

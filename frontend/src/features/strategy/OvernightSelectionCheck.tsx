@@ -28,13 +28,17 @@ const ratio = (value?: number) => value == null ? '—' : `${(value * 100).toFix
 const points = (value?: number | null) => value == null ? '—' : `${value > 0 ? '+' : ''}${(100 * value).toFixed(2)}`;
 const dateTime = (stamp: string) => stamp.slice(0, 16).replace('T', ' ');
 
-function PickRates({ group }: { group: SelectionGroup }) {
-  const { top } = group;
+function PickRates({ group, verified = false }: { group: SelectionGroup; verified?: boolean }) {
+  const top = verified ? group.actionReview?.top : group.top;
+  if (!top) {
+    return null;
+  }
   const { original, selected } = top;
   return <section className="on-check-block">
-    <h5>同股前三 <span>完整配对 {top.paired} / {top.windows} 日</span></h5>
+    <h5>同股前三 <span>{verified ? `通过核验 ${top.paired} / ${group.top.paired} 日`
+      : `完整配对 ${top.paired} / ${group.top.windows} 日`}</span></h5>
     {original && selected ? <>
-      <table aria-label="前三表现"><thead><tr><th>扣费后</th><th>分时</th><th>联合</th><th>差值 / 百分点</th></tr></thead>
+      <table aria-label={verified ? '除权核验后的前三表现' : '前三表现'}><thead><tr><th>扣费后</th><th>分时</th><th>联合</th><th>差值 / 百分点</th></tr></thead>
         <tbody>{([['profit', '盈利比例'], ['net', '日均净收益'], ['loss', '亏损 ≥ 2% 占比']] as const).map(([key, label]) => {
           const change = selected[key] - original[key];
           const format = key === 'net' ? percent : ratio;
@@ -44,18 +48,21 @@ function PickRates({ group }: { group: SelectionGroup }) {
       <p>联合净收益领先 {top.net?.wins} 日，持平 {top.net?.ties} 日。
         {top.net?.withoutBest == null ? '至少 2 个配对日才能剔除最佳日。'
           : `去掉改善最大的一天，收益差为 ${points(top.net.withoutBest)} 个百分点。`}</p>
-    </> : <p>尚无完整配对。两榜前三都结算且入选边界没有并列时，才计入当日结果。</p>}
-    <p>缺结算 {top.pending} 日 · 边界并列 {top.tied} 日 · 候选不足 {top.short} 日（最低 6 只）
-      {!!top.unverified && ` · 分时榜无法核验 ${top.unverified} 日`}</p>
+    </> : <p>{verified ? '尚无两榜前三都通过除权核验的配对日。'
+      : '尚无完整配对。两榜前三都结算且入选边界没有并列时，才计入当日结果。'}</p>}
+    {verified ? !!top.paired && <p>核验通过的信号日 · {group.actionReview?.dates.join('、')}</p>
+      : <p>缺结算 {group.top.pending} 日 · 边界并列 {group.top.tied} 日 · 候选不足 {group.top.short} 日（最低 6 只）
+          {!!group.top.unverified && ` · 分时榜无法核验 ${group.top.unverified} 日`}</p>}
   </section>;
 }
 
-function ErrorTable({ scores }: { scores: SelectionGroup['scores'] }) {
+function ErrorTable({ scores, verified = false }: { scores: SelectionGroup['scores']; verified?: boolean }) {
   const available = scores.distribution && scores.selected;
   return <section className="on-check-block">
-    <h5>个股预测误差 <span>已结算 {scores.samples} / {scores.predictions} 只次</span></h5>
+    <h5>个股预测误差 <span>{verified ? `通过核验 ${scores.samples} 只次`
+      : `已结算 ${scores.samples} / ${scores.predictions} 只次`}</span></h5>
     {available ? <>
-      <table aria-label="逐股预测误差"><thead><tr><th>方法</th><th>盈利 Brier</th><th>亏损 Brier</th><th>收益绝对误差</th></tr></thead>
+      <table aria-label={verified ? '除权核验后的逐股预测误差' : '逐股预测误差'}><thead><tr><th>方法</th><th>盈利 Brier</th><th>亏损 Brier</th><th>收益绝对误差</th></tr></thead>
         <tbody>{([['control', '历史频率'], ['distribution', '原分布'], ['selected', '联合估计']] as const).map(([key, label]) => {
           const entry = scores[key];
           if (!entry) {
@@ -66,10 +73,27 @@ function ErrorTable({ scores }: { scores: SelectionGroup['scores'] }) {
         })}</tbody></table>
       <p>误差越小越好。Brier 衡量概率与实际结果的偏差，亏损按至少 2% 统计。</p>
       <p>{scores.days} 日等权 · 联合预测盈利 {ratio(scores.selected?.predicted)}，实际盈利 {ratio(scores.actual)}</p>
-    </> : <p>当前窗口尚无次日 10:00 的有效结算。个股误差按每个交易日等权统计。</p>}
+    </> : <p>{verified ? '尚无通过除权核验的结算。' : '当前窗口尚无次日 10:00 的有效结算。个股误差按每个交易日等权统计。'}</p>}
     {scores.missing && !!Object.keys(scores.missing).length &&
       <p>{Object.entries(scores.missing).map(([reason, count]) => `${reasonNames[reason] ?? '结算不可用'} ${count} 只次`).join(' · ')}</p>}
   </section>;
+}
+
+function ActionCheck({ group }: { group: SelectionGroup }) {
+  const review = group.actionReview;
+  if (!review || !group.scores.samples) {
+    return null;
+  }
+  const coverage = `除权核验 · 个股 ${review.scores.samples} / ${group.scores.samples} 只次`;
+  if (review.scores.samples === group.scores.samples) {
+    return <p className="on-check-complete">{coverage}，已结算样本全部通过。</p>;
+  }
+  return <details className="on-check-more on-check-actions">
+    <summary>{coverage}{!!group.top.paired && ` · 两榜前三 ${review.top.paired} / ${group.top.paired} 日`}
+      <span>上表含未核验的价格收益</span></summary>
+    <p>下表仅保留已核验退出日无除权的个股。两榜前三有一只未通过就剔除该日配对，不补位。核验覆盖可能集中在部分日期。</p>
+    <div className="on-check-grid"><PickRates group={group} verified /><ErrorTable scores={review.scores} verified /></div>
+  </details>;
 }
 
 function Picks({ day }: { day: SelectionDay }) {
@@ -85,7 +109,7 @@ function Picks({ day }: { day: SelectionDay }) {
       <tbody>{day.picks.map(stock => {
         const inBoth = lists.selected[stock.code] != null && lists.original[stock.code] != null;
         return <tr key={stock.code}>
-          <th title={stock.code}>{stock.name || stock.code}</th>
+          <th title={stock.code}>{stock.name || stock.code}{day.uncheckedActions?.includes(stock.code) && <sup>＊</sup>}</th>
           <td>{inBoth ? '两榜' : lists.selected[stock.code] == null ? '分时' : '联合'}</td>
           <td data-change={Math.sign(stock.net ?? 0)}>{percent(stock.net)}</td>
           <td data-change={Math.sign(stock.difference ?? 0)}>{points(stock.difference)}</td>
@@ -96,6 +120,8 @@ function Picks({ day }: { day: SelectionDay }) {
       return <div key={arm}><b>{arm === 'original' ? '分时' : '联合'}</b>
         {Object.keys(lists[arm]).map(code => <span data-different={other[code] == null} key={code}>{code}</span>)}</div>;
     })}
+    {!!day.uncheckedActions?.length && <p>当日 {day.uncheckedActions.length} 只已结算股票缺少除权核验。
+      {day.picks?.some(stock => day.uncheckedActions?.includes(stock.code)) && '表中以＊标出。'}</p>}
     {day.picks && day.status === 'PAIRED' && <p>贡献按联合减分时的权重差乘以个股净收益计算。</p>}
     {day.issues && !!Object.keys(day.issues).length
       ? <p>{Object.entries(reasonNames).map(([key, reason]) => {
@@ -223,6 +249,7 @@ export function OvernightSelectionCheck({ data, cutoff: chosenCutoff, onCutoffCh
         <SourceCounts days={group.history} />
       </div>
       <div className="on-check-grid"><PickRates group={group} /><ErrorTable scores={group.scores} /></div>
+      <ActionCheck group={group} />
       <DayReview key={`${group.segment}-${cutoff}-${group.costBps}`} days={group.history} />
       {group.benchmark && <OvernightRankBenchmark data={group.benchmark} />}
       {group.commonSources && <OvernightRankBenchmark data={group.commonSources} fixedSources />}

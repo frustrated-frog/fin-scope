@@ -314,3 +314,36 @@ def test_unverified_reference_does_not_remove_original_leaders_or_skip_probabili
     assert group['top']['short'] == group['top']['pending'] == group['top']['paired'] == 0
     assert group['scores']['samples'] == len(live) and group['history'][0]['status'] == 'UNVERIFIED'
     assert not accounts and not group['benchmark']['dates']
+
+
+def test_ex_date_checks_preserve_price_metrics_and_require_both_complete_top_threes(monkeypatch):
+    data, live = sample()
+    snapshot = study(data, NOW, live, 20)
+    original = [{'code': r['code'], 'reportId': r['reportId'], 'expected': r['forecasts'][model.TARGET]['JOINT']}
+                for r in live]
+    monkeypatch.setattr(review, 'reference', lambda *_: ('JOINT', original))
+    entry = {'day': KEY[0], 'cutoff': KEY[1], 'study': snapshot}
+    through = datetime(2026, 9, 11, 16)
+    for row in live:
+        row['actionCoverageAt'] = '2026-09-11T15:30:00'
+    del live[4]['actionCoverageAt']
+    review.attach(None, entry, live, through)
+    baseline = entry['selectionReview']
+    result = review.action_review([baseline])
+    assert result['dates'] == [KEY[0]] and result['scores']['samples'] == len(live) - 1
+    assert result['top'] == review.compare([baseline['pairs']['3']])
+    assert review.detail(baseline)['uncheckedActions'] == ['4']
+
+    for leader in (0, 9):
+        live[leader]['actionCoverageAt'] = through.isoformat()
+        review.attach(None, entry, live, through)
+        current = entry['selectionReview']
+        assert current['pairs'] == baseline['pairs']
+        assert review.scores([current]) == review.scores([baseline])
+        checked = review.action_review([current])
+        assert not checked['dates'] and checked['top'] == {'paired': 0}
+        assert checked['scores']['samples'] == len(live) - 2
+        assert checked['scores']['selected']['profitBrier'] == pytest.approx(sum(
+            (r['profit'] - (r['actual'] > 0)) ** 2 for r in current['records']
+            if r['code'] not in {'4', str(leader)}) / (len(live) - 2))
+        live[leader]['actionCoverageAt'] = '2026-09-11T15:30:00'
