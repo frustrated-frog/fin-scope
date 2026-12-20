@@ -96,6 +96,25 @@ function ActionCheck({ group }: { group: SelectionGroup }) {
   </details>;
 }
 
+function RevisedReturns({ day }: { day: SelectionDay }) {
+  const revisions = Object.entries(day.revisions ?? {});
+  if (!revisions.length) {
+    return null;
+  }
+  const net = (value: number) => `${value > 0 ? '+' : ''}${(value * 100).toFixed(3)}%`;
+  return <details className="on-check-revisions">
+    <summary>当日结算变化 · {revisions.length} 只</summary>
+    <table aria-label="当日首次与末次结算"><thead><tr><th>股票</th><th>首次净收益</th><th>末次净收益</th></tr></thead>
+      <tbody>{revisions.map(([code, entry]) =>
+        <tr key={code}><th scope="row" title={code}>{day.picks?.find(p => p.code === code)?.name || code}</th>
+          <td data-change={Math.sign(entry.first)}>{net(entry.first)}<small>{dateTime(entry.firstAt).slice(5)}</small></td>
+          <td data-change={Math.sign(entry.latest ?? 0)}>{entry.latest == null ? '缺结算' : net(entry.latest)}
+            <small>{dateTime(entry.latestAt).slice(5)}</small></td></tr>)}</tbody>
+    </table>
+    <p>列出当日全部候选中结算发生变化的股票。主表和贡献仍用首次有效结算。</p>
+  </details>;
+}
+
 function Picks({ day }: { day: SelectionDay }) {
   const labels = { PAIRED: '计入配对', SHORT: '共同候选不足', OPEN: missingLabel(day),
     TIED: '边界并列，单列观察', UNVERIFIED: '分时榜无法核验' };
@@ -123,6 +142,7 @@ function Picks({ day }: { day: SelectionDay }) {
     {!!day.uncheckedActions?.length && <p>当日 {day.uncheckedActions.length} 只已结算股票缺少除权核验。
       {day.picks?.some(stock => day.uncheckedActions?.includes(stock.code)) && '表中以＊标出。'}</p>}
     {day.picks && day.status === 'PAIRED' && <p>贡献按联合减分时的权重差乘以个股净收益计算。</p>}
+    <RevisedReturns day={day} />
     {day.issues && !!Object.keys(day.issues).length
       ? <p>{Object.entries(reasonNames).map(([key, reason]) => {
           const codes = Object.entries(day.issues ?? {}).filter(([, value]) => value === key).map(([code]) => code);
@@ -171,13 +191,23 @@ function Sensitivity({ group }: { group: SelectionGroup }) {
     ['前三含并列', group.top.includingTies], ['完整榜前三', group.displayed],
     ...group.other.map((g): [string, Average] => [`同股前 ${g.k} 名`, g]),
   ];
-  return <details className="on-check-more"><summary>覆盖与并列的影响</summary>
+  const review = group.revisionReview;
+  if (review && (review.changed || review.unavailable)) {
+    tests.push(['同日前三 · 首次结算', review.first], ['同日前三 · 末次结算', review.latest]);
+  }
+  return <details className="on-check-more"><summary>覆盖与并列的影响
+    {review && !!group.scores.samples && <span> · 结算修订 {review.changed} / {group.scores.samples} 只次
+      {!!review.unavailable && ` · 末次缺失 ${review.unavailable} 只次`}</span>}</summary>
     <table aria-label="不同入选范围对照"><thead><tr><th>范围</th><th>完整日</th><th>盈利比例 · 分时 → 联合</th>
       <th>日均净收益 · 分时 → 联合</th><th>去最佳日差 / 百分点</th></tr></thead>
       <tbody>{tests.map(([label, test]) => <tr key={label}><th>{label}</th><td>{test.paired}</td>
         <td>{ratio(test.original?.profit)} → {ratio(test.selected?.profit)}</td>
         <td>{percent(test.original?.net)} → {percent(test.selected?.net)}</td>
         <td>{points(test.net?.withoutBest)}</td></tr>)}</tbody></table>
+    {review && !!group.scores.samples && <p>首次有效结算与截止前末次记录相比，前三涉及 {review.changedPicks} 只次修订。
+      全部候选中，盈利判断改变 {review.profitFlips} 只次，亏损至少 2% 的判断改变 {review.lossFlips} 只次，
+      净收益最大变化 {(review.maxChange * 100).toFixed(3)} 个百分点。
+      {!!review.unavailable && '末次缺结算的入选股所在日期不参与首末对照。'}可选中信号日查看修订明细。</p>}
     <p>同股比较只保留两榜都覆盖的候选。完整榜保留各自范围。含并列时，剩余额度由同名次股票均分。缺一只应选股的结算就不替补。</p>
   </details>;
 }
@@ -245,7 +275,7 @@ export function OvernightSelectionCheck({ data, cutoff: chosenCutoff, onCutoffCh
       : `${cutoff} 所选阶段没有可核验的主榜。`}</p> : <>
       <div className="on-check-source">
         <b>{group.start} — {group.end}</b><span>原扫描分时榜对照 · 往返 {group.costBps} 基点</span>
-        <span>信号后 5 分钟开盘价代理入场，次日 10:00 退出</span>
+        <span>信号后 5 分钟开盘价代理入场，次日 10:00 退出 · 首次有效结算</span>
         <SourceCounts days={group.history} />
       </div>
       <div className="on-check-grid"><PickRates group={group} /><ErrorTable scores={group.scores} /></div>

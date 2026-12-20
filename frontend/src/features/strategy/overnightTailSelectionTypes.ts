@@ -74,6 +74,7 @@ export interface SelectionDay {
   missing?: string[];
   issues?: Record<string, string>;
   uncheckedActions?: string[];
+  revisions?: Record<string, { first: number; firstAt: string; latest: number | null; latestAt: string }>;
   picks?: Array<{ code: string; name: string | null; net: number | null; difference: number | null }>;
   metrics?: Record<Arm, PickStats>;
 }
@@ -109,6 +110,16 @@ export interface SelectionGroup {
     selected?: SelectionErrors;
   };
   actionReview?: { dates: string[]; top: Comparison; scores: SelectionGroup['scores'] };
+  revisionReview?: {
+    changed: number;
+    changedPicks: number;
+    unavailable: number;
+    profitFlips: number;
+    lossFlips: number;
+    maxChange: number;
+    first: Comparison;
+    latest: Comparison;
+  };
   top: SelectionPairs;
   displayed: SelectionPairs;
   other: Array<SelectionPairs & { k: number }>;

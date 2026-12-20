@@ -104,6 +104,8 @@
 .on-check-actions .on-check-grid { margin: 10px -14px -10px; background: var(--on-inset); }
 .on-check-picks sup { color: var(--on-focus); line-height: 0; }
 .on-check-picks table { margin-top: 6px; }
+.on-check-revisions { margin-top: 8px; font-size: 12px; }
+.on-check-revisions td small { display: block; margin-top: 2px; color: var(--muted); font: 11px var(--on-num); }
 .on-selection-check .on-check-picks tr > * { font-size: 11px; padding: 4px 6px; }
 .on-selection-check .on-check-picks tbody th { font-size: 12px; }
 

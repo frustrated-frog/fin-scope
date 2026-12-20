@@ -183,3 +183,27 @@ test('keeps the price comparison visible and checks only verified exits without 
   expect(screen.getByText(/已结算样本全部通过/)).toBeVisible();
   expect(screen.queryByText('上表含未核验的价格收益')).not.toBeInTheDocument();
 });
+
+test('labels the first settlement and audits later revisions on the same picks and dates', async () => {
+  const holdout = group('HOLDOUT', '14:45');
+  holdout.revisionReview = { changed: 1, unavailable: 1, changedPicks: 1, maxChange: .01234,
+    profitFlips: 1, lossFlips: 0, first: { paired: 0 }, latest: { paired: 0 } };
+  holdout.history[0].revisions = {
+    c1: { first: .06, latest: null, firstAt: '2026-12-18T10:07', latestAt: '2026-12-18T16:51' },
+    c2: { first: -.011, latest: .00134, firstAt: '2026-12-18T10:09', latestAt: '2026-12-18T16:51' },
+  };
+  const data = { forward: summary('FORWARD', []), replay: summary('REPLAY', [holdout]) };
+  render(<OvernightSelectionCheck data={data} cutoff="14:45" />);
+  expect(screen.getByText(/退出 · 首次有效结算/)).toBeVisible();
+  await userEvent.click(screen.getByText(/当日结算变化 · 2 只/));
+  const table = within(screen.getByRole('table', { name: '当日首次与末次结算' }));
+  expect(table.getByText('12-18 10:07')).toBeVisible();
+  expect(table.getByText('缺结算')).toBeVisible();
+  expect(table.getByText('+0.134%')).toBeVisible();
+  expect(within(screen.getByRole('table', { name: '个股对收益差的贡献' })).getByText('+6.00%')).toBeVisible();
+  await userEvent.click(screen.getByText(/结算修订 1 \/ 7 只次 · 末次缺失 1 只次/));
+  expect(screen.getByText('同日前三 · 末次结算')).toBeVisible();
+  expect(screen.getByText(/净收益最大变化 1.234 个百分点/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '12-18' }));
+  expect(screen.queryByText(/当日结算变化/)).not.toBeInTheDocument();
+});
