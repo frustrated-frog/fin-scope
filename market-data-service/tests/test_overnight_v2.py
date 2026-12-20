@@ -4,7 +4,8 @@ import sqlite3
 
 
 from finscope_market_data.overnight.direction_dataset import TARGET
-from finscope_market_data.overnight.v2_evidence import DIRECTION, first_labels, observations, read_panel
+from finscope_market_data.overnight.v2_evidence import DIRECTION, exit_action, first_labels, observations, read_panel
+from finscope_market_data.overnight.v2_execution import rights
 from finscope_market_data.overnight.v2_ranking import study, training_groups, MIN_DAYS
 from test_overnight_automation import flow
 
@@ -147,3 +148,38 @@ def test_dashboard_separates_late_runs_and_versioned_replay(flow):
         assert not frozen(db, now[0] + timedelta(hours=1))
     summary = dashboard(auto.service.store, now[0] + timedelta(hours=1))
     assert summary['forward']['groups'] == [] and summary['replay']['origin'] == 'REPLAY'
+
+
+def test_exit_action_agrees_with_books_at_the_audit_clock_and_keeps_the_first_ex_date():
+    db = sqlite3.connect(':memory:')
+    db.execute('CREATE TABLE overnight_action_verification(code,received_at,payload)')
+    day, code = '2026-12-17', '600000.SH'
+    now = datetime(2026, 12, 18, 9)
+
+    def store(stamp, **fields):
+        record = {'instrumentCode': code, 'fromDate': '2026-10-01', 'throughDate': day,
+                  'receivedAt': stamp.isoformat(), 'status': 'COVERED', 'source': 'BAOSTOCK_ADJUST_FACTOR',
+                  'exDates': [], **fields}
+        db.execute('INSERT INTO overnight_action_verification VALUES (?,?,?)', (code, stamp.isoformat(), json.dumps(record)))
+
+    def check(stamp, status, received=None):
+        assert exit_action(db, code, day, stamp) == (status, received.isoformat() if received else None)
+        assert rights(db, code, day, stamp) == status
+
+    db.execute("INSERT INTO overnight_action_verification VALUES (?,?,'broken')", (code, day + 'T20:00:00'))
+    store(datetime(2026, 12, 17, 21))
+    invalid = [{'source': 'UNKNOWN'}, {'instrumentCode': '600001.SH'}, {'status': 'FAILED'}, {'receivedAt': day},
+               {'throughDate': '2026-12-16'}, {'fromDate': '2026-11-31'}, {'exDates': ['2026-12-18']},
+               {'exDates': day}, {'dividends': [{'ex_date': day}]}]
+    for i, fields in enumerate(invalid):
+        store(now.replace(minute=i), **fields)
+    clean = now.replace(minute=15)
+    ex = now.replace(minute=20)
+    store(clean)
+    store(ex, exDates=[day])
+    store(now.replace(minute=25))
+    check(clean, 'UNKNOWN')
+    check(ex, 'VERIFIED', clean)
+    check(ex + timedelta(seconds=1), 'EX_DATE', ex)
+    check(now.replace(minute=30), 'EX_DATE', ex)
+    db.close()

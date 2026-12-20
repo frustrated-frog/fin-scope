@@ -1,9 +1,9 @@
 """Independent, chronological Top-3 research books. Never write to an investment ledger."""
 from datetime import date, datetime, timedelta
-import json
 
 from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.overnight.models import MinuteBar
+from finscope_market_data.overnight.v2_evidence import exit_action
 from finscope_market_data.paper.engine import execute, money, new_book, INTERVAL
 
 
@@ -22,12 +22,7 @@ def attempt(db, book, code, side, end, budget):
 
 
 def rights(db, code, day, through):
-    for (raw,) in db.execute('''SELECT payload FROM overnight_action_verification
-            WHERE code=? AND received_at>=? AND received_at<? ORDER BY received_at DESC''', (code, day, through.isoformat())):
-        record = json.loads(raw)
-        if record.get('status') == 'COVERED' and record['fromDate'] <= day <= record['throughDate']:
-            return 'EX_DATE' if day in record['exDates'] else 'VERIFIED'
-    return 'UNKNOWN'
+    return exit_action(db, code, day, through)[0]
 
 
 def simulate(db, schedule, cutoff, capital, through):

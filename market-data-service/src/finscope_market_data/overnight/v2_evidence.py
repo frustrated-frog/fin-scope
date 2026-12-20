@@ -1,6 +1,6 @@
 """Bounded read-only extraction of automatic jobs, frozen forecasts and first observed labels."""
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import json
 from math import log1p
 from statistics import fmean
@@ -12,6 +12,7 @@ from finscope_market_data.overnight.direction_dataset import TARGET
 from finscope_market_data.overnight.engine import TARGETS
 from finscope_market_data.overnight.horizon_forecasts import projections
 from finscope_market_data.overnight.source_comparison import on_time
+from finscope_market_data.providers.baostock_actions import BaostockActionProvider
 
 HISTORY_DAYS = 120
 DIRECTION = 'DIRECTION'
@@ -122,6 +123,37 @@ def archived_window(db, job, through):
             for row in observations(job.get('candidates', []), results, cutoff)]
 
 
+def exit_action(db, code, day, through):
+    """An overlapping clean snapshot cannot cancel an earlier, identified ex-date."""
+    covered = None
+    for stamp, raw in db.execute('''SELECT received_at, payload FROM overnight_action_verification
+            WHERE code=? AND received_at>=? AND received_at<? ORDER BY received_at''',
+            (code, day, through.isoformat())):
+        try:
+            row = json.loads(raw)
+            if (not isinstance(row, dict) or row.get('status') != 'COVERED'
+                    or row.get('source') != BaostockActionProvider.source or row.get('instrumentCode') != code
+                    or row.get('receivedAt') != stamp):
+                continue
+            received = datetime.fromisoformat(stamp)
+            first, last = row['fromDate'], row['throughDate']
+            dates = row['exDates']
+            if (received >= through or not first <= day <= last < str(received.date())
+                    or not isinstance(dates, list)
+                    or any(str(date.fromisoformat(d)) != d for d in [first, last, *dates])
+                    or any(not first <= d <= last for d in dates)):
+                continue
+            if day in dates:
+                return 'EX_DATE', stamp
+            dividends = row.get('dividends', [])
+            if isinstance(dividends, list) and all(isinstance(d, dict) and d.get('ex_date') in dates for d in dividends):
+                covered = covered or stamp
+        except (KeyError, TypeError, ValueError):
+            # An unreadable archive cannot establish coverage or suppress a valid neighbouring record.
+            continue
+    return ('VERIFIED', covered) if covered else ('UNKNOWN', None)
+
+
 def read_panel(db, through, cutoff=None):
     rows = defaultdict(list)
     seen = set()
@@ -140,16 +172,14 @@ def read_panel(db, through, cutoff=None):
                 rows[identity[:2]].append(row)
                 seen.add(identity)
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='overnight_action_verification'").fetchone():
-        for group in rows.values():
+        for (day, _), group in rows.items():
+            exit_day = next_session(date.fromisoformat(day))
+            if not exit_day:
+                continue
             for row in group:
-                exit_day = str(next_session(datetime.fromisoformat(row['day']).date()))
-                for stamp, raw in db.execute("""SELECT received_at, payload FROM overnight_action_verification
-                        WHERE code=? AND received_at>=? AND received_at<? ORDER BY received_at""",
-                        (row['code'], exit_day, through.isoformat())):
-                    record = json.loads(raw)
-                    if (record.get('status') == 'COVERED' and record['fromDate'] <= exit_day <= record['throughDate']):
-                        row['actionCoverageAt'] = stamp
-                        if exit_day in record['exDates']:
-                            row['actionKnownAt'] = stamp
-                            break
+                status, stamp = exit_action(db, row['code'], str(exit_day), through)
+                if stamp:
+                    row['actionCoverageAt'] = stamp
+                if status == 'EX_DATE':
+                    row['actionKnownAt'] = stamp
     return dict(rows)
