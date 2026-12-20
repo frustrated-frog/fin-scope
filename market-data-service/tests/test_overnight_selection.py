@@ -289,7 +289,7 @@ def test_missing_execution_missing_observation_and_not_due_use_the_report_clock(
     db.close()
 
 
-def test_unverified_reference_does_not_remove_original_leaders_or_skip_probability_checks(monkeypatch):
+def test_unverified_reference_does_not_remove_original_leaders_or_skip_probability_checks(monkeypatch, flow):
     data, live = sample()
     snapshot = study(data, NOW, live, 20)
     original = [{'code': r['code'], 'reportId': r['reportId'], 'expected': .1 - i * .01}
@@ -307,7 +307,8 @@ def test_unverified_reference_does_not_remove_original_leaders_or_skip_probabili
     original[0]['reportId'] = 'other'
     monkeypatch.setattr(review, 'reference', lambda *_: ('JOINT', original))
     entry = {'day': KEY[0], 'cutoff': KEY[1], 'study': snapshot}
-    review.attach(None, entry, live, NOW.replace(hour=16))
+    with flow[0].service.store.connect() as db:
+        review.attach(db, entry, live, NOW.replace(hour=16))
     summary, accounts = review.summarize(None, [entry], NOW.replace(hour=16), False)
     group = summary['groups'][0]
     assert group['top']['unverified'] == group['displayed']['unverified'] == 1
@@ -316,7 +317,7 @@ def test_unverified_reference_does_not_remove_original_leaders_or_skip_probabili
     assert not accounts and not group['benchmark']['dates']
 
 
-def test_ex_date_checks_preserve_price_metrics_and_require_both_complete_top_threes(monkeypatch):
+def test_ex_date_checks_preserve_price_metrics_and_require_both_complete_top_threes(monkeypatch, flow):
     data, live = sample()
     snapshot = study(data, NOW, live, 20)
     original = [{'code': r['code'], 'reportId': r['reportId'], 'expected': r['forecasts'][model.TARGET]['JOINT']}
@@ -327,7 +328,8 @@ def test_ex_date_checks_preserve_price_metrics_and_require_both_complete_top_thr
     for row in live:
         row['actionCoverageAt'] = '2026-09-11T15:30:00'
     del live[4]['actionCoverageAt']
-    review.attach(None, entry, live, through)
+    with flow[0].service.store.connect() as db:
+        review.attach(db, entry, live, through)
     baseline = entry['selectionReview']
     result = review.action_review([baseline])
     assert result['dates'] == [KEY[0]] and result['scores']['samples'] == len(live) - 1
@@ -336,7 +338,8 @@ def test_ex_date_checks_preserve_price_metrics_and_require_both_complete_top_thr
 
     for leader in (0, 9):
         live[leader]['actionCoverageAt'] = through.isoformat()
-        review.attach(None, entry, live, through)
+        with flow[0].service.store.connect() as db:
+            review.attach(db, entry, live, through)
         current = entry['selectionReview']
         assert current['pairs'] == baseline['pairs']
         assert review.scores([current]) == review.scores([baseline])
@@ -347,3 +350,49 @@ def test_ex_date_checks_preserve_price_metrics_and_require_both_complete_top_thr
             (r['profit'] - (r['actual'] > 0)) ** 2 for r in current['records']
             if r['code'] not in {'4', str(leader)}) / (len(live) - 2))
         live[leader]['actionCoverageAt'] = '2026-09-11T15:30:00'
+
+
+def test_latest_settlement_is_clock_bounded_and_never_replaces_a_missing_pick(flow):
+    original, selected = orders()
+    outcomes = {str(i): .01 for i in range(8)}
+    first_at = '2026-12-18T10:01:00'
+    latest_at = '2026-12-18T10:16:00'
+    live = [{'code': code, 'reportId': f'r{code}', 'labels': {model.TARGET: (first_at, net)}}
+            for code, net in outcomes.items()]
+    pair = review.plan(original, selected, 3)
+    review.settle(pair, outcomes)
+    window = {'pairs': {'3': pair}, 'records': [{'code': k, 'actual': v} for k, v in outcomes.items()]}
+    with flow[0].service.store.connect() as db:
+        def insert(code, stamp, *returns):
+            items = [{'target': model.TARGET, 'actualNetReturn': net} for net in returns]
+            db.execute('INSERT INTO overnight_outcome VALUES(?,?,?)',
+                       ('r' + code, stamp, json.dumps({'targets': [*items, {'target': 'CLOSE', 'actualNetReturn': .5}]})))
+        insert('1', first_at, .01)
+        insert('1', '2026-12-18T10:05:00', .04)
+        insert('1', latest_at, .01)
+        insert('3', latest_at, -.02)
+        insert('4', latest_at, 0)
+        insert('2', '2026-12-18T10:17:00')
+        assert review.settlement_changes(db, live, outcomes, datetime.fromisoformat(first_at)) == {}
+        at_revision = review.settlement_changes(db, live, outcomes, datetime.fromisoformat(latest_at))
+        assert set(at_revision) == {'1'} and at_revision['1']['latest'] == .04
+        changes = review.settlement_changes(db, live, outcomes, datetime(2026, 12, 18, 10, 17))
+        assert set(changes) == {'3', '4'} and changes['3']['latestAt'] == latest_at
+        summary = review.revision_review([{**window, 'revisions': changes}])
+        assert summary['changed'] == summary['profitFlips'] == 2
+        assert summary['changedPicks'] == summary['lossFlips'] == 1
+        assert summary['maxChange'] == pytest.approx(.03)
+        assert summary['first'] == review.compare([pair])
+        assert summary['latest']['original'] == summary['first']['original']
+        assert summary['latest']['selected']['profit'] == pytest.approx(2 / 3)
+        assert summary['latest']['selected']['net'] == pytest.approx(0)
+        changes = review.settlement_changes(db, live, outcomes, datetime(2026, 12, 18, 10, 18))
+        missing = review.revision_review([{**window, 'revisions': changes}])
+        assert missing['unavailable'] == 1
+        assert missing['first'] == missing['latest'] == {'paired': 0}
+        assert pair['metrics']['selected']['profit'] == 1
+        insert('2', '2026-12-18T10:19:00', .01, .03)
+        insert('3', '2026-12-18T10:19:00', True)
+        db.execute("INSERT INTO overnight_outcome VALUES ('r1','2026-12-18T10:19:00','invalid')")
+        invalid = review.settlement_changes(db, live, outcomes, datetime(2026, 12, 18, 10, 20))
+        assert all(invalid[code]['latest'] is None for code in ['1', '2', '3'])

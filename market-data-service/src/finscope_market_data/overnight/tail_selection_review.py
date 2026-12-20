@@ -117,6 +117,31 @@ def missing_reason(db, row, day, through):
     return 'NOT_OBSERVED'
 
 
+def settlement_changes(db, rows, outcomes, through):
+    """Compare each first published target to the last snapshot visible at the audit clock."""
+    changes = {}
+    for row in rows:
+        code = row['code']
+        if code not in outcomes:
+            continue
+        first_at, first = row['labels'][model.TARGET]
+        last = db.execute('''SELECT observed_at,payload FROM overnight_outcome
+            WHERE prediction_id=? AND observed_at>? AND observed_at<? ORDER BY observed_at DESC LIMIT 1''',
+            (row['reportId'], first_at, through.isoformat())).fetchone()
+        if not last:
+            continue
+        try:
+            snapshot = json.loads(last[1])
+            values = [number(item.get('actualNetReturn')) for item in snapshot['targets']
+                      if item.get('target') == model.TARGET]
+            latest = values[0] if len(values) == 1 else None
+        except (AttributeError, KeyError, TypeError, ValueError):
+            latest = None
+        if latest != first:
+            changes[code] = {'first': first, 'firstAt': first_at, 'latest': latest, 'latestAt': last[0]}
+    return changes
+
+
 def attach(db, entry, live, through):
     key = entry['day'], entry['cutoff']
     study = entry['study']
@@ -146,7 +171,7 @@ def attach(db, entry, live, through):
         settle(pair, outcomes)
     entry['selectionReview'] = {
         'day': key[0], 'costBps': value['costBps'], 'family': family, 'pairs': pairs,
-        'uncheckedActions': unchecked,
+        'uncheckedActions': unchecked, 'revisions': settlement_changes(db, live, outcomes, through),
         'issues': issues, 'benchmark': benchmark, 'commonSources': sources, 'shared': len(original),
         'size': len(selected), 'names': {r['code']: r.get('name') for r in original},
         'records': [{**row, 'actual': outcomes.get(row['code']),
@@ -208,6 +233,36 @@ def action_review(windows):
     return {'dates': dates, 'top': compare(pairs), 'scores': scores(days)}
 
 
+def revision_review(windows):
+    """Hold the original picks fixed and use identical dates for both versions of the return."""
+    first, latest, gaps = [], [], []
+    leaders = missing = profit_flips = loss_flips = 0
+    for window in windows:
+        pair = window['pairs']['3']
+        outcomes = {r['code']: r['actual'] for r in window['records'] if r['actual'] is not None}
+        for code, revision in window['revisions'].items():
+            before, after = revision['first'], revision['latest']
+            if after is None:
+                missing += 1
+                outcomes.pop(code)
+                continue
+            outcomes[code] = after
+            gaps.append(abs(after - before))
+            profit_flips += (before > 0) != (after > 0)
+            loss_flips += (before <= LOSS_THRESHOLD) != (after <= LOSS_THRESHOLD)
+            if pair['status'] == 'PAIRED' and any(code in arm for arm in pair['lists'].values()):
+                leaders += 1
+        if pair['status'] == 'PAIRED':
+            revised = {'status': 'OPEN', 'lists': pair['lists']}
+            settle(revised, outcomes)
+            if revised['status'] == 'PAIRED':
+                first.append(pair)
+                latest.append(revised)
+    return {'changed': len(gaps), 'unavailable': missing, 'profitFlips': profit_flips, 'lossFlips': loss_flips,
+            'maxChange': max(gaps, default=0), 'changedPicks': leaders,
+            'first': compare(first), 'latest': compare(latest)}
+
+
 def paired_summary(windows, kind):
     pairs = [w['pairs'][kind] for w in windows]
     info = compare([p for p in pairs if p['status'] == 'PAIRED'])
@@ -249,6 +304,8 @@ def detail(window):
     row['issues'] = window.get('issues', {})
     if 'uncheckedActions' in window:
         row['uncheckedActions'] = window['uncheckedActions']
+    if window.get('revisions'):
+        row['revisions'] = window['revisions']
     if not pair.get('lists'):
         return row
     original, selected = (pair['lists'][arm] for arm in ARMS)
@@ -278,7 +335,7 @@ def summarize(db, daily, through, replay):
         accounts.extend({**identity, **book} for book in books)
         groups.append({**identity, 'start': windows[0]['day'], 'end': windows[-1]['day'],
                        'scores': scores(windows), 'top': paired_summary(windows, '3'),
-                       'actionReview': action_review(windows),
+                       'actionReview': action_review(windows), 'revisionReview': revision_review(windows),
                        'benchmark': tail_benchmark.summarize(windows),
                        'commonSources': tail_benchmark.summarize(windows, 'commonSources'),
                        'displayed': paired_summary(windows, 'displayed'),
