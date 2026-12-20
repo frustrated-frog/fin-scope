@@ -161,21 +161,37 @@ def attach(db, entry, live, through):
         # Score the verified predictions, but never compare or simulate a truncated reference.
         original, benchmark, sources = [], {}, {}
         pairs = {kind: {'status': 'UNVERIFIED'} for kind in ('displayed', *map(str, LIMITS))}
+    window = {
+        'day': key[0], 'costBps': value['costBps'], 'family': family, 'pairs': pairs,
+        'benchmark': benchmark, 'commonSources': sources, 'shared': len(original),
+        'size': len(selected), 'names': {r['code']: r.get('name') for r in original},
+        'records': [{**row, 'control': study['distribution']['targets'][model.TARGET]['control']} for row in selected]}
+    join_outcomes(db, window, live, through)
+    entry['selectionReview'] = window
+
+
+def join_outcomes(db, window, live, through):
+    """Apply first observations to a fixed plan, including a plan reopened from a replay archive."""
     outcomes = {r['code']: r['labels'][model.TARGET][1] for r in live
                 if model.TARGET in r['labels'] and not r.get('actionKnownAt')}
-    # read_panel only marks COVERED records spanning the exit date. Missing coverage is not a clean bill.
-    unchecked = sorted(r['code'] for r in live if r['code'] in outcomes and (
+    window['issues'] = {r['code']: missing_reason(db, r, window['day'], through)
+                        for r in live if r['code'] not in outcomes}
+    # read_panel only marks COVERED records spanning the exit date.
+    window['uncheckedActions'] = sorted(r['code'] for r in live if r['code'] in outcomes and (
         not r.get('actionCoverageAt') or datetime.fromisoformat(r['actionCoverageAt']) >= through))
-    issues = {r['code']: missing_reason(db, r, key[0], through) for r in live if r['code'] not in outcomes}
-    for pair in pairs.values():
+    window['revisions'] = settlement_changes(db, live, outcomes, through)
+    for row in window['records']:
+        code = row['code']
+        if (row.get('actual') is not None and row['actual'] != outcomes.get(code)
+                and window['issues'].get(code) != 'EX_DATE'):
+            raise ValueError('First published settlement changed')
+        row['actual'] = outcomes.get(code)
+    for pair in window['pairs'].values():
+        pair.pop('missing', None)
+        pair.pop('metrics', None)
+        if pair['status'] == 'PAIRED':
+            pair['status'] = 'OPEN'
         settle(pair, outcomes)
-    entry['selectionReview'] = {
-        'day': key[0], 'costBps': value['costBps'], 'family': family, 'pairs': pairs,
-        'uncheckedActions': unchecked, 'revisions': settlement_changes(db, live, outcomes, through),
-        'issues': issues, 'benchmark': benchmark, 'commonSources': sources, 'shared': len(original),
-        'size': len(selected), 'names': {r['code']: r.get('name') for r in original},
-        'records': [{**row, 'actual': outcomes.get(row['code']),
-                     'control': study['distribution']['targets'][model.TARGET]['control']} for row in selected]}
 
 
 def scores(windows):

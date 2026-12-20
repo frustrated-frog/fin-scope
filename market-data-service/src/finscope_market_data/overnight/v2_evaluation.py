@@ -8,7 +8,7 @@ from statistics import fmean
 from finscope_market_data.overnight import (
     continuation, continuation_evidence, distribution_review, environment, environment_review, return_distribution,
     loss_guard, loss_review, regime_model, regime_review, scan_path, staged_forecast,
-    tail_selection, tail_selection_review,
+    tail_holdout, tail_selection, tail_selection_review,
 )
 from finscope_market_data.overnight.source_comparison import on_time
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, HISTORY_DAYS, observations, read_panel
@@ -444,6 +444,8 @@ def evaluate(db, through, *, replay=False):
         summary['selectionError'] = 'INCOMPLETE'
     try:
         summary['selection'], report['selectionAccounts'] = tail_selection_review.summarize(db, daily, through, replay)
+        if replay:
+            tail_holdout.bind(summary['selection'], daily)
     except Exception as error:
         if replay:
             raise
@@ -521,6 +523,12 @@ def dashboard(store, now):
                 replay.pop('distribution', None)
             if not replay.get('distribution') or (replay.get('selection') or {}).get('version') != tail_selection.VERSION:
                 replay.pop('selection', None)
+            elif not replay.get('selectionError'):
+                try:
+                    tail_holdout.refresh(store, path.parent, replay, now)
+                except Exception as error:
+                    logger.exception('Could not recheck the frozen overnight holdout')
+                    replay['selection']['refreshError'] = type(error).__name__
             if not replay.get('distribution') or (replay.get('lossGuard') or {}).get('version') != loss_guard.VERSION:
                 replay.pop('lossGuard', None)
             if (replay.get('regime') or {}).get('version') != regime_model.VERSION:

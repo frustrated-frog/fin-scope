@@ -158,10 +158,16 @@ def read_panel(db, through, cutoff=None, *, window_keys=None):
     rows = defaultdict(list)
     seen = set()
     start = str(through.date() - timedelta(days=HISTORY_DAYS))
+    stop = str(through.date() + timedelta(days=1))
+    if window_keys:
+        # Explicitly frozen groups can outlive the rolling training history.
+        start = min(day for day, _ in window_keys)
+        end = date.fromisoformat(max(day for day, _ in window_keys))
+        stop = min(stop, str(end + timedelta(days=1)))
     jobs = db.execute("""SELECT payload FROM overnight_automation_job
         WHERE key>=? AND key<? AND (key GLOB '????-??-??|TAIL|*' OR key GLOB '????-??-??|HOLDING|*')
         AND json_extract(payload,'$.phase')='PREDICT' ORDER BY json_extract(payload,'$.startedAt'), key""",
-        (start, str(through.date() + timedelta(days=1))))
+        (start, stop))
     for (raw,) in jobs:
         job = json.loads(raw)
         if cutoff and job.get('cutoff') != cutoff:
