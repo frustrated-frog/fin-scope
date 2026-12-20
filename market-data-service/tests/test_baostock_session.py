@@ -55,3 +55,20 @@ async def test_access_denied_pauses_all_sdk_workers_until_expiry(monkeypatch):
         BaostockActionProvider().fetch(symbol, day, day)
     assert other.value.error_type == "ACTIONS_UNAVAILABLE" and run.call_count == 2
     baostock_session.check_access()
+
+
+def test_restoring_a_refusal_does_not_shorten_an_active_pause_or_restart_an_expired_one(monkeypatch):
+    now = datetime(2026, 12, 20, 10, 30)
+    clock = Mock(return_value=100.)
+    monkeypatch.setattr(baostock_session, "time", SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(baostock_session, "_retry_at", 0)
+    baostock_session.restore_cooldown(None, now)
+    baostock_session.restore_cooldown(now.replace(minute=0), now)
+    assert not baostock_session.cooling_down()
+    with pytest.raises(ProviderError):
+        baostock_session.check_access(baostock_session.DENIED_EXIT)
+    baostock_session.restore_cooldown(now.replace(minute=1), now)
+    clock.return_value += baostock_session.COOLDOWN_SECONDS - 1
+    assert baostock_session.cooling_down()
+    clock.return_value += 1
+    assert not baostock_session.cooling_down()

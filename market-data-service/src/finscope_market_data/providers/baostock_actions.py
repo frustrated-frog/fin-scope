@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 
-from finscope_market_data.providers.baostock_session import check_access
+from finscope_market_data.providers.baostock_session import check_access, cooling_down
 from finscope_market_data.providers.base import ProviderError
 
 FIELDS = ('code', 'dividOperateDate', 'foreAdjustFactor', 'backAdjustFactor', 'adjustFactor')
@@ -15,6 +15,10 @@ FIELDS = ('code', 'dividOperateDate', 'foreAdjustFactor', 'backAdjustFactor', 'a
 
 class BaostockActionProvider:
     source = 'BAOSTOCK_ADJUST_FACTOR'
+
+    @property
+    def paused(self):
+        return cooling_down()
 
     def fetch(self, code, start, end):
         if not re.fullmatch(r'(?:(?:60\d{4}|68[89]\d{3})\.SH|(?:00|30)\d{4}\.SZ)', code) or start > end:

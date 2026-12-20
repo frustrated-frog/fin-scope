@@ -276,3 +276,61 @@ def test_backfill_includes_supplementary_candidates_once(flow):
     for _ in range(4):
         task.tick()
     assert [call[0] for call in calls] == ['605058.SH', '600000.SH', '600001.SH']
+
+
+def test_denied_source_pauses_both_queues_without_consuming_attempts_across_restart(flow, monkeypatch):
+    from finscope_market_data.overnight.action_verification import OvernightActionVerification
+    from finscope_market_data.overnight.automation_store import AutomationStore
+    from finscope_market_data.overnight.universe import POOL_KEY
+    from finscope_market_data.providers import baostock_session
+    from finscope_market_data.providers.baostock_actions import BaostockActionProvider
+
+    original, auto, now, history_calls = flow
+    now[0] = datetime(2026, 9, 23, 0, 4)
+    stock = '605058.SH'
+    auto.store.put(POOL_KEY, {'members': [{'instrumentCode': stock}]})
+    for minute, phase, error in [(40, 'HISTORY', baostock_session.DENIED_ERROR),
+                                 (50, 'ACTIONS', baostock_session.DENIED_ERROR),
+                                 (51, 'HISTORY', 'TIMEOUT'), (52, 'PREDICT', baostock_session.DENIED_ERROR)]:
+        stamp = datetime(2026, 9, 22, 23, minute)
+        job = auto.store.claim(f'2026-09-22|{phase}|{minute}', stamp, {'phase': phase})
+        auto.store.finish(job, stamp, status='FAILED', errorType=error)
+
+    with auto.service.store.connect() as db:
+        db.execute("UPDATE overnight_automation_job SET payload=json_set(payload,'$.finishedAt','invalid') WHERE key=?",
+                   ('2026-09-22|HISTORY|40',))
+    auto.store = AutomationStore(auto.service.store)
+    denied_at = auto.store.last_backfill_failure(baostock_session.DENIED_ERROR, now[0])
+    assert denied_at == datetime(2026, 9, 22, 23, 50)
+    clock = [10.]
+    monkeypatch.setattr(baostock_session, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(baostock_session, '_retry_at', 0)
+    baostock_session.restore_cooldown(denied_at, now[0])
+    minutes = BaostockMinuteHistoryProvider()
+    minutes.fetch = original.provider.fetch
+    history = OvernightHistoryBackfill(auto, minutes)
+
+    action_calls = []
+    def fetch(code, start, end):
+        action_calls.append(code)
+        return {'instrumentCode': code, 'fromDate': str(start), 'throughDate': str(end), 'exDates': []}
+
+    source = BaostockActionProvider()
+    source.fetch = fetch
+    actions = OvernightActionVerification(auto, source)
+    clock[0] += 16 * 60 - 1
+    for _ in range(3):
+        history.tick()
+        actions.tick()
+    assert not history_calls and not action_calls
+    assert not auto.store.job(f'2026-09-23|HISTORY|{stock}')
+    assert not auto.store.job(f'2026-09-23|ACTIONS|{stock}')
+    assert auto.store.get(f'overnightHistoryRetry:{stock}') is None
+    clock[0] += 1
+    now[0] += timedelta(minutes=16)
+    history.tick()
+    actions.tick()
+    assert [row[0] for row in history_calls] == action_calls == [stock]
+    for phase in ['HISTORY', 'ACTIONS']:
+        current = auto.store.job(f'2026-09-23|{phase}|{stock}')
+        assert current['attempts'] == 1 and current['status'] == 'COMPLETED'

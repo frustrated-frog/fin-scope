@@ -37,6 +37,9 @@ class OvernightHistoryBackfill:
         if self.snapshots is not None and len((universe or {}).get('members', [])) < POOL_SIZE:
             universe = extend_universe(universe, self.snapshots.daily_bar_symbols(), now)
             self.store.put(POOL_KEY, universe)
+        # Keep local recovery running without claiming a symbol or setting its six-hour retry timer.
+        if getattr(self.provider, 'paused', False):
+            return
         pool = [row['instrumentCode'] for row in (universe or {}).get('members', [])]
         latest_session = previous_session(now.date())
         codes = [position['instrumentCode'] for position in context['positions']]

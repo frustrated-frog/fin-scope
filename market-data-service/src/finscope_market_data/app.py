@@ -38,6 +38,7 @@ from finscope_market_data.overnight.joint_worker import OvernightJointWorker
 from finscope_market_data.overnight.validation_worker import OvernightValidationWorker
 from finscope_market_data.overnight.context_capture import OvernightContextCapture
 from finscope_market_data.overnight.action_verification import OvernightActionVerification
+from finscope_market_data.providers import baostock_session
 from finscope_market_data.providers.baostock_actions import BaostockActionProvider
 from finscope_market_data.providers.baostock_minutes import BaostockMinuteHistoryProvider
 from finscope_market_data.discovery.event_provider import MarketEventProvider
@@ -186,6 +187,9 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
+        now = automation.clock()
+        denied_at = automation.store.last_backfill_failure(baostock_session.DENIED_ERROR, now)
+        baostock_session.restore_cooldown(denied_at, now)
         if application.state.router is None:
             application.state.router = build_router(config)
         if application.state.discovery is None:

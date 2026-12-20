@@ -68,6 +68,9 @@ class OvernightActionVerification:
         settings = meta.get('context') or AutomationContext().model_dump(mode='json', by_alias=True)
         if not settings['enabled'] or '13:00' <= now.strftime('%H:%M') < '18:00':
             return
+        # A source-wide pause is not a failed verification attempt for the next security.
+        if getattr(self.provider, 'paused', False):
+            return
         end = previous_session(now.date())
         if end is None:
             return

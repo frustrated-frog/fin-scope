@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from finscope_market_data.overnight.models import MinuteBar
-from finscope_market_data.providers.baostock_session import check_access
+from finscope_market_data.providers.baostock_session import check_access, cooling_down
 from finscope_market_data.providers.base import ProviderError
 
 SOURCE = 'BAOSTOCK_5M_RAW'
@@ -16,6 +16,10 @@ MAX_BARS = 18000
 
 class BaostockMinuteHistoryProvider:
     source = SOURCE
+
+    @property
+    def paused(self):
+        return cooling_down()
 
     def fetch(self, code: str, through: datetime, *, start=None):
         if not re.fullmatch(r'(?:(?:60|68)\d{4}\.SH|(?:00|30)\d{4}\.SZ)', code):

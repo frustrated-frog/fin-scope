@@ -46,6 +46,23 @@ class AutomationStore:
                     ORDER BY json_extract(payload,'$.startedAt') DESC,key DESC LIMIT ?''', (limit,)).fetchall()
         return [json.loads(row[0]) for row in rows]
 
+    def last_backfill_failure(self, error_type, now):
+        """Read a recent source-wide refusal, including jobs that finished after midnight."""
+        with self.store.connect() as db:
+            failures = db.execute('''SELECT json_extract(payload,'$.finishedAt') FROM overnight_automation_job
+                WHERE key>=? AND key<? AND json_extract(payload,'$.phase') IN ('HISTORY','ACTIONS')
+                AND json_extract(payload,'$.status')='FAILED' AND json_extract(payload,'$.errorType')=?
+                ORDER BY json_extract(payload,'$.finishedAt') DESC''',
+                (str(now.date() - timedelta(days=1)), str(now.date() + timedelta(days=1)), error_type))
+            for (stamp,) in failures:
+                try:
+                    failed_at = datetime.fromisoformat(stamp)
+                except (TypeError, ValueError):
+                    continue
+                if failed_at.tzinfo == now.tzinfo:
+                    return failed_at
+        return None
+
     def job(self, key):
         with self.store.connect() as db:
             row = db.execute('SELECT payload FROM overnight_automation_job WHERE key=?', (key,)).fetchone()
