@@ -316,6 +316,65 @@ it('预设指标跟随阶段，降费时同时提示净额下降，成交相同�
   expect(check).not.toHaveTextContent('两组实际成交相同');
 });
 
+function discoveryCampaign(): CrossCampaign {
+  const batch = campaign();
+  const plan = {
+    source: { id: 'observed-flows', title: '资金行为观察', start: '2026-01-05', end: '2026-09-07', job: 50,
+      detail: '41 个窗口，历史流量经事后重建', counterexample: '资金过于拥挤', mechanism: '资金行为', fingerprint: 'evidence',
+      idea: '连续流入是否有利', contrast: '对照选新近转正的股票' },
+    alternatives: ['市场广度'], criterion: '比较留出段扣费净额', hypothesis: '连续流入可能有利', comparison: '对照为新近转正',
+    falsifier: '留出段净额差为负', capital: 10000, chosenAt: '2026-12-11T20:10:00+08:00',
+    frozenAt: '2026-12-11T20:11:01+08:00', fingerprint: '98ab6123',
+  };
+  batch.discoveryPlan = plan;
+  batch.studies[0].discoveryTest = {
+    source: plan.source, metric: 'NET', frozenAt: plan.frozenAt, fingerprint: plan.fingerprint,
+    development: { met: false, netGap: -410, gap: -410, fillDays: 5 },
+    holdout: { reason: '两组实际成交相同' },
+  };
+  return batch;
+}
+
+it('独立研究同时展示退步和无法评价，所选阶段与研究概览联动', () => {
+  render(<CrossSectionResearch campaigns={[discoveryCampaign()]} />);
+  fireEvent.click(screen.getByRole('button', { name: '查看详情 ↓' }));
+  const panel = within(screen.getByLabelText('独立选题与扣费检验'));
+  expect(panel.getByText('历史观察 #50')).toBeVisible();
+  expect(panel.getByText('两组实际成交相同')).toBeVisible();
+  expect(panel.getByText('-410.00 元')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: /开发段/ }));
+  expect(screen.getByLabelText('选中研究概览')).toHaveTextContent('开发段');
+  expect(panel.getByRole('button', { name: /开发段/ })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(panel.getByText(/证伪条件与选题范围/));
+  expect(panel.getByText('市场广度')).toBeVisible();
+});
+
+it('拒绝把不同冻结记录的回测结果显示在当前线索下', () => {
+  const batch = discoveryCampaign();
+  batch.discoveryPlan!.fingerprint = 'other';
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  fireEvent.click(screen.getByRole('button', { name: '查看详情 ↓' }));
+  const panel = screen.getByLabelText('独立选题与扣费检验');
+  expect(panel).toHaveTextContent('冻结记录与检验结果不一致');
+  expect(panel).not.toHaveTextContent('-410.00 元');
+});
+
+it('生成程序期间保留选题与进度，不显示检验结论', () => {
+  const batch = discoveryCampaign();
+  batch.studies = [];
+  batch.discoveryPlan!.frozenAt = null;
+  batch.discoveryPlan!.fingerprint = '';
+  batch.message = '正在编写新策略';
+  render(<CrossSectionResearch campaigns={[batch]} />);
+  fireEvent.click(screen.getByRole('button', { name: '查看详情 ↓' }));
+  const panel = screen.getByLabelText('独立选题与扣费检验');
+  expect(panel).toHaveTextContent('选题于 2026-12-11 20:10');
+  expect(panel).toHaveTextContent('正在编写新策略');
+  expect(within(panel).getByText('连续流入是否有利')).toBeVisible();
+  expect(within(panel).getByText('连续流入可能有利')).not.toBeVisible();
+  expect(panel).not.toHaveTextContent('高于对照');
+});
+
 it('旧档案仅在开发段展示研究参考，不倒填预设指标', () => {
   const batch = campaign();
   batch.studies[0].researchObservations = [

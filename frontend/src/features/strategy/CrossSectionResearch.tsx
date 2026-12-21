@@ -5,7 +5,8 @@ import type { Validation } from './StrategyValidation';
 import type { StageReport } from './StageAttribution';
 import type { ForwardReview } from './ForwardReview';
 import type { VariantStudy } from './VariantComparison';
-import { DailyResearchDesk, type ResearchObservation, type RevisionEffect, type RevisionTest } from './DailyResearchDesk';
+import { DailyResearchDesk, type DiscoveryPlan, type DiscoveryTest, type ResearchObservation,
+  type RevisionEffect, type RevisionTest } from './DailyResearchDesk';
 import { paperTierLabels, paperTierNote, type PaperTier } from './paperTier';
 import { qualityFields } from './FinancialCrossSection';
 type Sample = {
@@ -34,6 +35,7 @@ type DailyStudy = {
   replicatesControl?: boolean;
   revisionEffect?: RevisionEffect;
   revisionTest?: RevisionTest;
+  discoveryTest?: DiscoveryTest;
   researchObservations?: ResearchObservation[];
   revisionOf?: { job: number; version?: number; through: string; comparison: string;
     trigger?: { kind: 'FORWARD' | 'HISTORY' | 'DEVELOPMENT' | 'LEADER'; label?: string; through: string } };
@@ -171,6 +173,7 @@ export type CrossCampaign = {
   parentDiscovery?: number | null;
   referenceJob?: number | null;
   studies: DailyStudy[];
+  discoveryPlan?: DiscoveryPlan;
   discovery?: DiscoveryEvidence | null;
 };
 

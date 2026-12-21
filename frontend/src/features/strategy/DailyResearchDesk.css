@@ -327,6 +327,45 @@
   margin-right: 8px;
   color: var(--st-ink);
 }
+.dr-new-idea {
+  margin-right: 6px;
+  font-size: 11px;
+  color: var(--st-cyan);
+}
+.dr-discovery-body {
+  display: grid;
+  grid-template-columns: 3fr minmax(354px, 2fr);
+  margin-top: 8px;
+}
+.dr-discovery-body > div + div {
+  border-left: 1px solid var(--st-line);
+}
+.dr-discovery .dr-phase {
+  align-items: stretch;
+  margin: 0 14px;
+}
+.dr-discovery .dr-phase button {
+  flex: 1;
+  white-space: normal;
+}
+.dr-discovery button:is(:hover, :focus-visible) {
+  background: var(--st-accent-soft);
+}
+.dr-discovery .dr-phase :is(strong, small) {
+  display: block;
+  margin-block: 4px;
+}
+.dr-discovery .dr-phase strong {
+  font: 600 15px var(--st-mono);
+}
+.dr-discovery details p {
+  padding-inline: 0;
+}
+@container (max-width: 750px) {
+  .dr-discovery-body {
+    grid-template-columns: 1fr;
+  }
+}
 .dr-method {
   margin: 4px 12px;
   border-block: 1px solid var(--st-line);

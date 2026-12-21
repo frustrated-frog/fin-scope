@@ -21,6 +21,15 @@ export type ResearchObservation = { job: number; source: string; start?: string;
 type ObjectiveResult = { fillDays?: number } & (
   { reason: string } | { met: boolean; gap: number; netGap: number }
 );
+export type DiscoveryPlan = {
+  source: { id: string; title: string; start: string; end: string; job?: number | null; mechanism: string;
+    detail: string; idea: string; contrast: string; counterexample: string; fingerprint: string };
+  hypothesis: string; comparison: string; falsifier: string; alternatives: string[]; criterion: string;
+  capital: number; chosenAt: string; frozenAt: string | null; fingerprint: string;
+};
+export type DiscoveryTest = Record<Phase, ObjectiveResult> & {
+  metric: 'NET'; frozenAt: string; fingerprint: string; source: DiscoveryPlan['source'];
+};
 export type RevisionTest = Record<Phase, ObjectiveResult> & {
   parent: number; comparator: 'PARENT' | 'INTERNAL'; basis: ResearchObservation;
   metric: 'NET' | 'FEES' | 'DRAWDOWN'; frozenAt: string; change: string; counterexample: string;
@@ -138,8 +147,11 @@ function StudyPreview({ entry, phase, forward, expanded, toggle, compare, diagno
       </> : <p className="dr-unavailable">{study?.error || study?.notice ||
         (study ? phases[phase] + '暂无整手回放，已有的研究结果可在详情中查看。' : batch.message)}</p>}
     </>}
-    {study?.hypothesis && <div className="dr-hypothesis">
-      <b>研究假设</b><p title={study.hypothesis}>{study.hypothesis}</p>
+    {(study?.hypothesis || batch.discoveryPlan) && <div className="dr-hypothesis">
+      <b>{batch.discoveryPlan ? '独立选题' : '研究假设'}</b>
+      <p title={study?.hypothesis || batch.discoveryPlan?.source.idea}>
+        {study?.hypothesis || batch.discoveryPlan?.source.idea}
+      </p>
     </div>}
   </section>;
 }
@@ -153,6 +165,57 @@ function gap(value: number, points = false) {
   return <span className={value > 0 ? 'positive' : value < 0 ? 'negative' : undefined}>
     {number}{points ? ' 个百分点' : ' 元'}
   </span>;
+}
+
+function DiscoveryReview({ plan, study, phase, change, message }: {
+  plan: DiscoveryPlan; study?: Study; phase: Phase; change: (phase: Phase) => void; message: string;
+}) {
+  const { source, frozenAt, fingerprint } = plan;
+  const test = study?.discoveryTest;
+  const locked = test && fingerprint && test.fingerprint === fingerprint && test.frozenAt === frozenAt &&
+    test.source.fingerprint === source.fingerprint && test.metric === 'NET';
+  const period = sampleOf(study, phase);
+  const clock = (frozenAt ?? plan.chosenAt).slice(0, 16).replace('T', ' ');
+  return <section className="dr-effect dr-feedback dr-discovery" aria-label="独立选题与扣费检验">
+    <header><h4>独立选题 · {source.mechanism} · {source.title}</h4>
+      <small>{frozenAt ? '冻结' : '选题'}于 {clock} 北京时间{fingerprint && ' · ' + fingerprint}</small></header>
+    <div className="dr-discovery-body">
+      <div>
+        <p><b>历史观察{source.job && ' #' + source.job}</b>{source.start} 至 {source.end}　{source.detail}</p>
+        <p><b>待检验假设</b>{study?.hypothesis || source.idea}</p>
+        <p><b>对照设计</b>{study?.controlDescription || source.contrast}</p>
+        <p><b>可能的反例</b>{source.counterexample}</p>
+      </div>
+      <div>
+        <p><b>扣费净额差</b>主策略减对照 · 各 {plan.capital.toLocaleString('zh-CN')} 元</p>
+        {locked ? <>
+          <div className="dr-phase" role="group" aria-label="独立选题检验区间">
+            {(['development', 'holdout'] as const).map(key => {
+              const score = test[key];
+              return <button type="button" key={key} aria-pressed={phase === key} onClick={() => change(key)}>
+                {phases[key]} · {'reason' in score ? '无法评价' : score.met ? '高于对照' : '未超过对照'}
+                {'reason' in score ? <small>{score.reason}</small> : <>
+                  <strong>{gap(score.netGap)}</strong>
+                  <small>成交不同 {score.fillDays} 日</small>
+                </>}
+              </button>;
+            })}
+          </div>
+          {period && <p>{phases[phase]} · {study?.dailyExecution ? '日线开盘近似' : '开盘五分钟撮合'}
+            {period.start && ' · ' + period.start + ' 至 ' + period.end}</p>}
+        </> : <p>{test ? '冻结记录与检验结果不一致，暂不比较。' : study?.error || message || '等待回放结果'}</p>}
+        <p>{plan.criterion}</p>
+      </div>
+    </div>
+    <details>
+      <summary>证伪条件与选题范围 · 历史区间可能与其他实验重叠</summary>
+      <p><b>选题原文</b>以下为最初提议。区间、交易规则和费用以冻结程序及系统实际回放为准。</p>
+      <p>{plan.hypothesis}</p>
+      <p>{plan.comparison}</p>
+      <p><b>证伪条件</b>{plan.falsifier}</p>
+      <p><b>其他备选线索</b>{plan.alternatives.join('、') || '本次仅有一个候选方向'}</p>
+    </details>
+  </section>;
 }
 
 function ResearchFeedback({ study, phase }: { study: Study; phase: Phase }) {
@@ -267,7 +330,8 @@ export function DailyResearchDesk({ campaigns, children }: {
   const keyword = query.trim().toLowerCase();
   const hasReview = entries.some(entry => !!entry.study?.forwardReview);
   const rows = entries.filter(entry => matches(entry, filter) && (!forward || !!entry.study?.forwardReview) &&
-    ('#' + entry.batch.id + ' ' + entry.batch.day + ' ' + (entry.study?.name ?? '')).toLowerCase().includes(keyword));
+    ['#' + entry.batch.id, entry.batch.day, entry.study?.name, entry.batch.discoveryPlan?.source.title,
+      entry.batch.discoveryPlan && '独立选题'].join(' ').toLowerCase().includes(keyword));
   const active = rows.find(row => row.key === selection) ?? rows[0];
   const canCompare = active?.study?.portfolioAware && active.study.selection?.mode === 'MARKET_DAILY' &&
     (!active.batch.state || active.batch.state === 'DONE');
@@ -413,7 +477,10 @@ export function DailyResearchDesk({ campaigns, children }: {
             aria-label={`研究 #${batch.id} ${study?.name ?? '研究进度'} · ${state}`}
             onClick={() => { select(key); expand(false); }}>
             <span>#{batch.id}</span><time dateTime={day} title={day}>{day?.slice(5) ?? '待核'}</time>
-            <strong title={study?.name ?? batch.message}>{study?.name ?? batch.message}</strong>
+            <strong title={study?.name ?? batch.message}>
+              {batch.discoveryPlan && <span className="dr-new-idea">独立</span>}
+              {study?.name ?? batch.discoveryPlan?.source.title ?? batch.message}
+            </strong>
             {review ? <>
               <span data-verdict={review.verdict} title={review.reason}>{state}</span>
               <span className="fr-gap">{review.total ? reviewRate(review.total.gap, true) : '—'}</span>
@@ -455,6 +522,9 @@ export function DailyResearchDesk({ campaigns, children }: {
         onForward={active.study.forwardReview ? () => changeSource('forward') : undefined} /> : <>
         {forward && active.study?.forwardReview && <ForwardReviewDetail
           review={active.study.forwardReview} versions={active.study.versions} />}
+        {!forward && source === original && active.batch.discoveryPlan &&
+          <DiscoveryReview plan={active.batch.discoveryPlan} study={active.study} message={active.batch.message}
+            phase={phase} change={showHistory} />}
         {!forward && source === original && active.study && <ResearchFeedback study={active.study} phase={phase} />}
         {canCompare && active.study && (source === original || forward) &&
           <RegimeReview job={active.batch.id} family={active.study.family} phase={phase} source={source}
