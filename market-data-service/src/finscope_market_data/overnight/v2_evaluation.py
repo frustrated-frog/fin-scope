@@ -8,7 +8,7 @@ from statistics import fmean
 from finscope_market_data.overnight import (
     continuation, continuation_evidence, distribution_review, environment, environment_review, return_distribution,
     loss_guard, loss_review, regime_model, regime_review, scan_path, staged_forecast,
-    tail_holdout, tail_selection, tail_selection_review,
+    tail_calibration, tail_holdout, tail_selection, tail_selection_review,
 )
 from finscope_market_data.overnight.source_comparison import on_time
 from finscope_market_data.overnight.v2_evidence import DIRECTION, FAMILIES, HISTORY_DAYS, observations, read_panel
@@ -129,6 +129,7 @@ def frozen(db, through):
         if not timely_stage(value, key, job['finishedAt']):
             value.pop('distribution', None)
             value.pop('selection', None)
+            value.pop('tailCalibration', None)
             value.pop('lossGuard', None)
             value.pop('regime', None)
         staged = value.get('staged') or {}
@@ -328,6 +329,8 @@ def evaluate(db, through, *, replay=False):
             continue
         if replay and result.get('selectionError'):
             raise ValueError(f'Selection replay failed at {decision}: {result["selectionError"]}')
+        if replay and result.get('tailCalibrationError'):
+            raise ValueError(f'Calibration replay failed at {decision}: {result["tailCalibrationError"]}')
         if replay and result.get('environmentError'):
             raise ValueError(f'Environment replay failed at {decision}: {result["environmentError"]}')
         if replay and result.get('scanPathError'):
@@ -492,7 +495,11 @@ def selection_board(store, job, now):
     if 'selection' in study:
         if not tail_selection.matches(study, live, key):
             raise ValueError('Invalid live selection')
-        return {'origin': 'FORWARD', 'computedAt': study['computedAt'], 'forecast': study['selection']}
+        board = {'origin': 'FORWARD', 'computedAt': study['computedAt'], 'forecast': study['selection']}
+        calibration = study.get('tailCalibration')
+        if calibration and tail_calibration.matches(calibration, key, live, study['costBps']):
+            board['calibration'] = calibration
+        return board
     if study.get('selectionError'):
         return None
     path = store.path.parent / 'overnight-v2' / 'summary.json'

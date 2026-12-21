@@ -6,7 +6,7 @@ from statistics import fmean
 
 from finscope_market_data.discovery.daily_matrix import number
 from finscope_market_data.forecast.trading_calendar import next_session
-from finscope_market_data.overnight import source_comparison, tail_benchmark, tail_selection as model
+from finscope_market_data.overnight import source_comparison, tail_benchmark, tail_calibration, tail_selection as model
 from finscope_market_data.overnight.joint_learning import LOSS_THRESHOLD
 from finscope_market_data.overnight.v2_execution import simulate
 
@@ -166,6 +166,18 @@ def attach(db, entry, live, through):
         'benchmark': benchmark, 'commonSources': sources, 'shared': len(original),
         'size': len(selected), 'names': {r['code']: r.get('name') for r in original},
         'records': [{**row, 'control': study['distribution']['targets'][model.TARGET]['control']} for row in selected]}
+    calibration = study.get('tailCalibration')
+    if original and calibration and tail_calibration.matches(calibration, key, live, value['costBps']):
+        estimates = {r['code']: r for r in calibration['rows']}
+        joint = {r['code']: r['expected'] for r in selected}
+        control = study['distribution']['targets'][model.TARGET]['control']['expected']
+        window['calibration'] = [{**estimates[r['code']], 'original': r['expected'],
+                                  'joint': joint[r['code']], 'control': control} for r in original]
+        ordered = sorted(window['calibration'], key=lambda r: -r['expected'])
+        pairs['calibration'] = plan(original, [{'code': r['code'], 'rank': round(-r['expected'], 8)}
+                                               for r in ordered], 3)
+    elif calibration or study.get('tailCalibrationError'):
+        window['calibrationError'] = True
     join_outcomes(db, window, live, through)
     entry['selectionReview'] = window
 
@@ -180,6 +192,19 @@ def join_outcomes(db, window, live, through):
     window['uncheckedActions'] = sorted(r['code'] for r in live if r['code'] in outcomes and (
         not r.get('actionCoverageAt') or datetime.fromisoformat(r['actionCoverageAt']) >= through))
     window['revisions'] = settlement_changes(db, live, outcomes, through)
+    if window.get('calibration'):
+        by_code = {r['code']: r for r in live}
+        for item in window['calibration']:
+            row = by_code[item['code']]
+            prices = row.get('entryPrices', {})
+            item['actual'] = outcomes.get(item['code'])
+            previous = item.get('actualOpen')
+            item['actualOpen'] = None
+            if (item['actual'] is not None and 'OPEN' in row['labels'] and prices.get('OPEN')
+                    and prices['OPEN'] > 0 and prices['OPEN'] == prices.get(model.TARGET)):
+                item['actualOpen'] = row['labels']['OPEN'][1]
+            if previous is not None and item['actual'] is not None and previous != item['actualOpen']:
+                raise ValueError('First published opening changed')
     for row in window['records']:
         code = row['code']
         if (row.get('actual') is not None and row['actual'] != outcomes.get(code)
@@ -318,6 +343,8 @@ def detail(window):
     pair = window['pairs']['3']
     row = {k: window[k] for k in ('day', 'family', 'shared', 'size')} | pair
     row['issues'] = window.get('issues', {})
+    if window.get('calibration'):
+        row['calibration'] = calibration_day(window)
     if 'uncheckedActions' in window:
         row['uncheckedActions'] = window['uncheckedActions']
     if window.get('revisions'):
@@ -335,6 +362,45 @@ def detail(window):
     return {**row, 'picks': picks}
 
 
+def calibration_day(window):
+    """Inspect misses only after the original and calibrated lists have been frozen."""
+    pair = window['pairs']['calibration']
+    result = {'status': pair['status'], 'metrics': pair.get('metrics')}
+    if not pair.get('lists'):
+        return result
+    estimates = window['calibration']
+    original = pair['lists']['original']
+    misses = [r for r in estimates if r['code'] not in original and r['actual'] is not None and r['actual'] > 0]
+    if misses:
+        best = max(misses, key=lambda r: r['actual'])
+        result['miss'] = {**best, 'name': window['names'].get(best['code']),
+                          'originalRank': 1 + sum(r['original'] > best['original'] for r in estimates),
+                          'inCalibrated': best['code'] in pair['lists']['selected']}
+    return result
+
+
+def calibration_summary(windows):
+    available = [w for w in windows if w.get('calibration')]
+    errors = sum(bool(w.get('calibrationError')) for w in windows)
+    if not available and not errors:
+        return {}
+    days = [[r for r in w['calibration'] if r['actual'] is not None] for w in available]
+    days = [rows for rows in days if rows]
+    legs = [[r for r in rows if r['actualOpen'] is not None] for rows in days]
+    legs = [rows for rows in legs if rows]
+    result = {'version': tail_calibration.VERSION, 'errors': errors, 'days': len(days),
+              'samples': sum(map(len, days)), 'legSamples': sum(map(len, legs)),
+              'top': paired_summary(available, 'calibration')}
+    if days:
+        for field in ('original', 'joint', 'control', 'expected'):
+            result[field] = fmean(fmean(abs(r[field] - r['actual']) for r in rows) for rows in days)
+    if legs:
+        result['opening'] = fmean(fmean(abs(r['opening'] - r['actualOpen']) for r in rows) for rows in legs)
+        result['increment'] = fmean(fmean(abs(r['increment'] - (r['actual'] - r['actualOpen']))
+                                         for r in rows) for rows in legs)
+    return {'calibration': result}
+
+
 def summarize(db, daily, through, replay):
     batches, latest, accounts = defaultdict(list), {}, []
     for entry in daily:
@@ -350,6 +416,7 @@ def summarize(db, daily, through, replay):
         books = account_checks(db, windows, cutoff, through)
         accounts.extend({**identity, **book} for book in books)
         groups.append({**identity, 'start': windows[0]['day'], 'end': windows[-1]['day'],
+                       **calibration_summary(windows),
                        'scores': scores(windows), 'top': paired_summary(windows, '3'),
                        'actionReview': action_review(windows), 'revisionReview': revision_review(windows),
                        'benchmark': tail_benchmark.summarize(windows),

@@ -3,7 +3,7 @@ from datetime import date, datetime
 import json
 
 from finscope_market_data.forecast.trading_calendar import next_session
-from finscope_market_data.overnight import tail_selection as model, tail_selection_review as review
+from finscope_market_data.overnight import tail_calibration, tail_selection as model, tail_selection_review as review
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.v2_evidence import read_panel
 
@@ -51,6 +51,9 @@ def refresh(store, directory, replay, through):
             rows = panel.get(key)
             if not model.matches(entry['study'], rows, key):
                 raise ValueError('Holdout input identity changed')
+            if entry['selectionReview'].get('calibration') and not tail_calibration.matches(
+                    entry['study'].get('tailCalibration'), key, rows, entry['study']['costBps']):
+                raise ValueError('Holdout calibration inputs changed')
             review.join_outcomes(db, entry['selectionReview'], rows, through)
         summary, _ = review.summarize(db, entries, through, replay=True)
 

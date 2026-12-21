@@ -34,17 +34,19 @@ def observations(candidates, results, cutoff):
             continue
         item = lookup.get(code, {})
         amount = number(item.get('amount'))
+        log_amount = log1p(amount) if amount and amount > 0 else None
         change = number(item.get('changePct'))
         daily = (result.get('dailyInputs') or {}).get('values') or {}
         forecasts = result.get('projections') or {}
         joint = result.get('joint') or {}
         features = [probability, int(direction.get('selectedModel') == 'PRIOR'), int(code.startswith('3')),
-                    change, number(item.get('volumeRatio')), log1p(amount) if amount and amount > 0 else None,
+                    change, number(item.get('volumeRatio')), log_amount,
                     number(item.get('priorityScore')), number(joint.get('upProbability')),
                     number(joint.get('downsideProbability')), number(joint.get('lowerNetReturn')),
                     *[number(daily.get(k)) for k in ('relative_momentum_20', 'volatility_20', 'amount_ratio_20')],
                     *[number(forecasts.get(t, {}).get(f)) for t in TARGETS for f in FAMILIES]]
         rows[code] = {'code': code, 'reportId': result['reportId'], 'costBps': result.get('costBps'),
+                      'scanChange': change, 'logAmount': log_amount,
                       'lane': item.get('selectionLane'), 'features': features, 'up': probability, 'forecasts': forecasts, 'cutoff': cutoff,
                       'priorOnly': direction.get('selectedModel') == 'PRIOR' or direction.get('assessmentStatus') == 'BASELINE_ONLY',
                       'experts': result['directionExperts'] if 'directionExperts' in result else experts(direction),
