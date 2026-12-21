@@ -170,6 +170,7 @@ def frozen(db, through):
             value.pop('distribution', None)
             value.pop('selection', None)
             value.pop('tailCalibration', None)
+            value.pop('morningMove', None)
             value.pop('lossGuard', None)
             value.pop('regime', None)
         staged = value.get('staged') or {}
@@ -379,6 +380,8 @@ def evaluate(db, through, *, replay=False):
             raise ValueError(f'Staged replay failed at {decision}: {result["stagedError"]}')
         if replay:
             extra = continuation_evidence.predict(db, decision, rows, rows[0]['costBps'], experiments=result)
+            if result.get('morningError'):
+                raise ValueError(f"Opening half-hour replay failed at {decision}: {result['morningError']}")
             if extra:
                 result['continuation'] = extra
         extra = result.get('continuation') or {}
@@ -541,6 +544,8 @@ def selection_board(store, job, now):
         calibration = study.get('tailCalibration')
         if calibration and tail_calibration.matches(calibration, key, live, study['costBps']):
             board['calibration'] = calibration
+            if continuation_evidence.morning_matches(study, key, study['costBps']):
+                board['morning'] = study['morningMove']
         return board
     if study.get('selectionError'):
         return None

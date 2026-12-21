@@ -6,7 +6,8 @@ from statistics import fmean
 
 from finscope_market_data.discovery.daily_matrix import number
 from finscope_market_data.forecast.trading_calendar import next_session
-from finscope_market_data.overnight import source_comparison, tail_benchmark, tail_calibration, tail_selection as model
+from finscope_market_data.overnight import continuation_evidence, morning_move, source_comparison
+from finscope_market_data.overnight import tail_benchmark, tail_calibration, tail_selection as model
 from finscope_market_data.overnight.joint_learning import LOSS_THRESHOLD
 from finscope_market_data.overnight.v2_execution import simulate
 
@@ -173,6 +174,16 @@ def attach(db, entry, live, through):
         control = study['distribution']['targets'][model.TARGET]['control']['expected']
         window['calibration'] = [{**estimates[r['code']], 'original': r['expected'],
                                   'joint': joint[r['code']], 'control': control} for r in original]
+        if continuation_evidence.morning_matches(study, key, value['costBps']):
+            morning = study['morningMove']
+            forecasts = {(r['code'], r['reportId']): r for r in morning['rows']}
+            window['morningId'] = morning['fingerprint']
+            for item in window['calibration']:
+                forecast = forecasts.get((item['code'], item['reportId']))
+                if forecast:
+                    item['morning'] = {**forecast, 'baseUp': morning['baseUp'], 'control': morning['control']}
+        elif study.get('morningMove') or study.get('morningError'):
+            window['morningError'] = True
         ordered = sorted(window['calibration'], key=lambda r: -r['expected'])
         pairs['calibration'] = plan(original, [{'code': r['code'], 'rank': round(-r['expected'], 8)}
                                                for r in ordered], 3)
@@ -366,6 +377,7 @@ def calibration_day(window):
     """Inspect misses only after the original and calibrated lists have been frozen."""
     pair = window['pairs']['calibration']
     result = {'status': pair['status'], 'metrics': pair.get('metrics')}
+    result.update(morning_summary([window]))
     if not pair.get('lists'):
         return result
     estimates = window['calibration']
@@ -377,6 +389,59 @@ def calibration_day(window):
                           'originalRank': 1 + sum(r['original'] > best['original'] for r in estimates),
                           'inCalibrated': best['code'] in pair['lists']['selected']}
     return result
+
+
+def morning_summary(windows):
+    """Compare the very same stocks on both legs. Weight days equally for loss estimates."""
+    errors = sum(bool(w.get('morningError')) for w in windows)
+    eligible = [w for w in windows if w.get('calibration')]
+    covered = [w for w in eligible if w.get('morningId')]
+    if not covered and not errors:
+        return {}
+    days = []
+    forecasts = unchecked = missing = 0
+    for window in covered:
+        matched = []
+        for row in window['calibration']:
+            if 'morning' not in row:
+                continue
+            forecasts += 1
+            if row['actualOpen'] is None or row['actual'] is None:
+                missing += 1
+                continue
+            if row['code'] in window.get('uncheckedActions', []):
+                unchecked += 1
+                continue
+            move = row['actual'] - row['actualOpen']
+            up = move > 0
+            estimate = row['morning']
+            probability, median = estimate['probability'], estimate['median']
+            low, high = estimate['p10'], estimate['p90']
+            control = estimate['control']
+            matched.append({'up': up, 'called': probability > .5, 'correct': (probability > .5) == up,
+                            'oldCorrect': (row['increment'] > 0) == up,
+                            'mae': abs(move - median), 'oldMae': abs(move - row['increment']), 'flatMae': abs(move),
+                            'brier': (probability - up) ** 2, 'baseBrier': (estimate['baseUp'] - up) ** 2,
+                            'coverage': low <= move <= high, 'width': high - low,
+                            'intervalScore': morning_move.interval_score(move, low, high),
+                            'controlScore': morning_move.interval_score(move, control['p10'], control['p90']),
+                            'totalMae': abs(row['opening'] + median - row['actual']),
+                            'oldTotalMae': abs(row['expected'] - row['actual'])})
+        if matched:
+            days.append(matched)
+    result = {'version': morning_move.VERSION, 'errors': errors, 'windows': len(eligible), 'covered': len(covered),
+              'candidates': sum(len(w['calibration']) for w in eligible), 'forecasts': forecasts,
+              'missing': missing, 'unchecked': unchecked, 'days': len(days), 'samples': sum(map(len, days))}
+    if days:
+        for field in ('correct', 'oldCorrect', 'called', 'up'):
+            result[field] = sum(r[field] for rows in days for r in rows)
+        for field in ('mae', 'oldMae', 'flatMae', 'brier', 'baseBrier', 'totalMae', 'oldTotalMae',
+                      'coverage', 'width', 'intervalScore', 'controlScore'):
+            result[field] = fmean(fmean(r[field] for r in rows) for rows in days)
+        if len(days) > 1:
+            gains = [fmean(r['oldMae'] - r['mae'] for r in rows) for rows in days]
+            result['gainWithoutBest'] = fmean(sorted(gains)[:-1])
+    return {'morning': result}
 
 
 def calibration_summary(windows):
@@ -391,6 +456,7 @@ def calibration_summary(windows):
     result = {'version': tail_calibration.VERSION, 'errors': errors, 'days': len(days),
               'samples': sum(map(len, days)), 'legSamples': sum(map(len, legs)),
               'top': paired_summary(available, 'calibration')}
+    result.update(morning_summary(available))
     if days:
         for field in ('original', 'joint', 'control', 'expected'):
             result[field] = fmean(fmean(abs(r[field] - r['actual']) for r in rows) for rows in days)

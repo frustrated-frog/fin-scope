@@ -9,7 +9,7 @@ import logging
 import math
 from threading import Lock
 
-from finscope_market_data.overnight import continuation, regime_evidence, regime_model
+from finscope_market_data.overnight import continuation, morning_move, regime_evidence, regime_model
 from finscope_market_data.overnight.direction_dataset import FEATURES, direction_features
 from finscope_market_data.overnight.engine import group_bars, input_fingerprint
 from finscope_market_data.overnight.joint_dataset import JointProfile
@@ -21,7 +21,7 @@ _TRAINING = Lock()
 _MODELS = OrderedDict()
 
 
-def training_panel(raw, holding):
+def training_panel(raw, holding, *, include_open=False):
     """Read joint_worker's first two arrays, one JSON object at a time, in joint_store's compact format."""
     panel = {'tradeRows': [], 'directionRows': []}
     decoder = json.JSONDecoder()
@@ -57,7 +57,8 @@ def training_panel(raw, holding):
                 except json.JSONDecodeError:
                     refill()
                     continue
-                if key == 'directionRows' or (not holding and row['target'] == '10:00'):
+                if key == 'directionRows' or (not holding and (
+                        row['target'] == '10:00' or (include_open and row['target'] == 'OPEN'))):
                     panel[key].append(row)
                 if consume(']'):
                     break
@@ -78,8 +79,14 @@ def cached_model(db, identifier, profile, through):
                 json_extract(payload,'$.universeFingerprint') FROM overnight_joint_artifact WHERE id=?""",
                 (identifier,)).fetchone()
             holding = profile.startswith('AFTER_CLOSE_HOLDING|')
-            panel = training_panel(raw, False)
+            panel = training_panel(raw, False, include_open=not holding)
             model = continuation.train(panel, through, holding)
+            if model and not holding:
+                try:
+                    model['morningModel'] = morning_move.train(panel, through)
+                except Exception as error:
+                    logger.exception('Opening half-hour training unavailable for %s', profile)
+                    model['morningError'] = type(error).__name__
             if model and context and universe:
                 try:
                     model['regimeModel'] = regime_model.train(panel, through, json.loads(context), universe)
@@ -126,6 +133,16 @@ def weekly_model(db, decision, profile):
     if not model:
         return None
     return model, {'artifactId': identifier, 'createdAt': created, 'labelsThrough': through, 'profile': profile}
+
+
+def morning_matches(study, key, cost):
+    value = study.get('morningMove')
+    source = study.get('continuation')
+    return (isinstance(source, dict) and source.get('version') == continuation.VERSION
+            and morning_move.valid(value, study.get('tailCalibration'))
+            and compatible(value, key, cost, morning_move.VERSION)
+            and all(value[k] == source.get(k)
+                    for k in ('artifactId', 'profile', 'createdAt', 'labelsThrough')))
 
 
 def archived_vector(db, decision, report, fingerprint):
@@ -231,6 +248,17 @@ def predict(db, decision, live, cost, *, experiments=None):
             if model['ranker'] is not None:
                 row['score'] = float(model['ranker'].predict(z)[0])
         rows.append(row)
+    if not holding and experiments is not None and experiments.get('tailCalibration'):
+        if model.get('morningError'):
+            experiments['morningError'] = model['morningError']
+        if model.get('morningModel'):
+            try:
+                morning = morning_move.predict(model['morningModel'], source, experiments['tailCalibration'], vectors)
+                if morning:
+                    experiments['morningMove'] = morning
+            except Exception as error:
+                logger.exception('Opening half-hour forecast unavailable at %s', decision)
+                experiments['morningError'] = type(error).__name__
     if experiments is not None and model.get('regimeError'):
         experiments['regimeError'] = model['regimeError']
     if experiments is not None and model.get('regimeModel'):
