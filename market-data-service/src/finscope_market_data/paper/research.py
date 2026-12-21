@@ -8,9 +8,11 @@ from functools import lru_cache
 import gzip
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -659,32 +661,64 @@ class ResearchJobs:
                 await self.work(stop)
                 return
 
-    async def work(self, stop):
+    def poll_queue(self, recover):
         with self.lab.db() as db:
-            self.schema(db)
+            if recover:
+                self.schema(db)
+                db.execute(
+                    "UPDATE paper_job SET state='QUEUED' WHERE state NOT IN ('QUEUED','DONE','FAILED','CONCLUDED','WAITING_DATA')"
+                )
+                db.execute("""UPDATE paper_job SET state='QUEUED' WHERE state='WAITING_DATA'
+                    AND json_type(request,'$.parentDiscovery')='integer'
+                    AND json_type(request,'$.programs') IS NULL""")
+            now = datetime.now(SHANGHAI)
+            if now.strftime("%H:%M") >= "15:10" and now.weekday() < 5:
+                db.execute(
+                    """UPDATE paper_job SET state='QUEUED' WHERE state='WAITING_DATA'
+                    AND json_extract(request,'$.checkedDay')<?""",
+                    (str(now.date()),),
+                )
+            return db.execute("SELECT id,request FROM paper_job WHERE state='QUEUED' ORDER BY id LIMIT 1").fetchone()
+
+    def record_failure(self, job, message):
+        with self.lab.db() as db:
             db.execute(
-                "UPDATE paper_job SET state='QUEUED' WHERE state NOT IN ('QUEUED','DONE','FAILED','CONCLUDED','WAITING_DATA')"
+                """UPDATE paper_job SET state='FAILED',log=json_insert(log,'$[#]',?)
+                   WHERE id=? AND state NOT IN ('DONE','FAILED','CONCLUDED','WAITING_DATA')""",
+                (message, job),
             )
-            db.execute("""UPDATE paper_job SET state='QUEUED' WHERE state='WAITING_DATA'
-                AND json_type(request,'$.parentDiscovery')='integer'
-                AND json_type(request,'$.programs') IS NULL""")
-        while not stop.is_set():
-            with self.lab.db() as db:
-                now = datetime.now(SHANGHAI)
-                if now.strftime("%H:%M") >= "15:10" and now.weekday() < 5:
-                    db.execute(
-                        """UPDATE paper_job SET state='QUEUED' WHERE state='WAITING_DATA'
-                        AND json_extract(request,'$.checkedDay')<?""",
-                        (str(now.date()),),
+
+    async def work(self, stop):
+        # Keep the single worker lock while SQLite is busy. Retry queue I/O only, never the experiment.
+        recover, failure, delay = True, None, 2
+        while failure or not stop.is_set():
+            try:
+                if failure:
+                    await asyncio.to_thread(self.record_failure, *failure)
+                    failure = None
+                    if stop.is_set():
+                        return
+                row = await asyncio.to_thread(self.poll_queue, recover)
+                recover, delay = False, 2
+            except sqlite3.OperationalError as exc:
+                code = getattr(exc, "sqlite_errorcode", 0) & 255
+                if code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or stop.is_set():
+                    raise
+                if delay < 30:
+                    logging.getLogger(__name__).warning(
+                        "Research queue busy (%s), retry in %ss, pending failure=%s",
+                        self.lab.path.name, delay, failure[0] if failure else None,
                     )
-                row = db.execute(
-                    "SELECT * FROM paper_job WHERE state='QUEUED' ORDER BY id LIMIT 1"
-                ).fetchone()
-            if row:
+                try:
+                    await asyncio.wait_for(stop.wait(), delay)
+                except TimeoutError:
+                    delay = min(30, delay * 2)
+                continue
+            if row and not stop.is_set():
                 try:
                     await self.process(row["id"], json.loads(row["request"]))
                 except Exception as exc:
-                    self.update(row["id"], "FAILED", str(exc)[:1400])
+                    failure = (row["id"], str(exc)[:1400])
                 continue
             try:
                 await asyncio.wait_for(stop.wait(), 2)
