@@ -12,6 +12,7 @@ from ..research_archive import DB_NAME
 from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 from .engine import SHANGHAI
+from . import cross_discovery
 from . import cross_effect, cross_enrollment, cross_environment, cross_forward_review, cross_hypothesis, cross_opening_log, cross_pnl, cross_research_feedback
 from . import cross_alpha_evidence, cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_managed, cross_screen, daily_python
 from .cross_panel import CrossPanel
@@ -157,6 +158,8 @@ def run(jobs, job, request, invoke, program_type):
         if not request.get("holdoutStart") and not prepare_followup(jobs, job, request):
             return
     revision = request.get("mechanismRevision")
+    fresh = request.get("discoveryPlan")
+    flow = cross_discovery.is_flow(request)
     day = request["researchDate"]
     dynamic = request.get("dynamicUniverse")
     managed = dynamic and request.get("portfolioAware")
@@ -188,6 +191,8 @@ def run(jobs, job, request, invoke, program_type):
             candidate = author_dynamic(invoke, request, panel.days[0], holdout)
             persist_programs(jobs, job, request, [candidate])
         programs = [DynamicProgram.model_validate(request["programs"][0])]
+        if fresh:
+            cross_discovery.verify(request, programs[0])
     elif discovery:
         jobs.update(job, "DATA", "读取用于收益机制研究的有日期行情和财报")
         first, _ = observed_window(jobs.lab.path.parent, day)
@@ -302,7 +307,13 @@ def run(jobs, job, request, invoke, program_type):
                     row["portfolioAware"] = True
                     context = PythonStrategy(original["code"], pinned_image) if original else nullcontext()
                     with context as baseline:
-                        if revision:
+                        if flow:
+                            from . import cross_mechanism_study
+                            cross_mechanism_study.verify_dates(panel, candidate, day)
+                            development, holdout, execution, row["validation"] = cross_mechanism_study.evaluate(
+                                panel, candidate, runtime, terms["amount"], selection, "inflow", day, True,
+                                freeze_inputs=True)
+                        elif revision:
                             development, holdout, execution, row["validation"] = cross_revision.replay(
                                 panel, candidate, runtime, baseline, request, selection, parent=frozen)
                         else:
@@ -313,7 +324,7 @@ def run(jobs, job, request, invoke, program_type):
                             )
                     if original and all(execution[p].get("matchesOriginalControl") for p in ("development", "holdout")):
                         row["replicatesControl"] = True
-                    row["dailyExecution" if daily and not revision else "execution"] = execution
+                    row["dailyExecution" if daily and not revision and not flow else "execution"] = execution
                 else:
                     development, holdout = cross_screen.evaluate(panel, candidate, runtime, *amounts, **options)
             if dynamic:
@@ -324,6 +335,8 @@ def run(jobs, job, request, invoke, program_type):
                     jobs.lab.path.parent, panel, dict(development=development, holdout=holdout), terms["amount"], target_aware=True
                 )
             row.update(development=development, holdout=holdout)
+            if fresh:
+                cross_discovery.attach(request, row)
             if cross_effect.supported(request):
                 row["revisionEffect"] = cross_effect.report(request, row, runtime.revision_checks)
                 row["revisionEffect"]["created"] = datetime.now(SHANGHAI).isoformat()
@@ -383,7 +396,10 @@ def run(jobs, job, request, invoke, program_type):
                 if reason := cross_effect.untested_reason(row):
                     row["tierReasons"] = [reason]
                     continue
-                executable = row.get("dailyExecution" if daily and not revision else "execution", {}).get("holdout", {})
+                if fresh and any("reason" in row["discoveryTest"][p] for p in cross_effect.PHASES):
+                    row["tierReasons"] = ["新策略的两段扣费对照尚未完整核验"]
+                    continue
+                executable = row.get("dailyExecution" if daily and not revision and not flow else "execution", {}).get("holdout", {})
                 if revision:
                     row["validation"]["revision"]["observe"] = review.observe
                     row["tierReasons"] = cross_enrollment.assess(row)[1]
@@ -415,7 +431,11 @@ def run(jobs, job, request, invoke, program_type):
 
 
 def persist_programs(jobs, job, request, programs):
+    if request.get("discoveryPlan"):
+        cross_discovery.validate(request, programs[0])
     request["programs"] = [p.model_dump(mode="json") for p in programs]
+    if request.get("discoveryPlan"):
+        cross_discovery.freeze(request)
     if request.get("revisionPlan"):
         request["revisionPlan"]["frozenAt"] = datetime.now(SHANGHAI).isoformat()
     with jobs.lab.db() as db:
@@ -857,6 +877,7 @@ def reports(jobs, selected_job=None):
             rows.append(dict(id=campaign["id"], state=campaign["state"],
                              day=request["researchDate"], sourceJob=request.get("sourceJob"), parentDiscovery=request.get("parentDiscovery"),
                              referenceJob=request.get("referenceJob"), studies=studies,
+                             **({"discoveryPlan": cross_discovery.public(request)} if request.get("discoveryPlan") else {}),
                              discovery=data.get("discovery"),
                              message=(json.loads(campaign["log"]) or ["等待日频研究"])[-1]))
     return rows

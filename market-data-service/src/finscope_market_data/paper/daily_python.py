@@ -576,7 +576,7 @@ onlyControl 已取负，feeEffect 已包含。不要把个别股票的历史涨�
 def prepare(jobs, request, invoke):
     if request.get("revisionTrigger"):
         return prepare_revision(request, invoke)
-    from . import cross_diagnosis_forward, signal_studies
+    from . import cross_diagnosis_forward, cross_discovery, signal_studies
     from .cross_job import observed_window
 
     cutoff = datetime.fromisoformat(request["researchCutoff"])
@@ -592,6 +592,9 @@ def prepare(jobs, request, invoke):
                 available[route] = dict(start=start, end=last, membership="每个信号日沪深估值名单与当日有效日线")
     if not available:
         raise ValueError("没有在开发期已登记且有足够历史跨度的候选股票池")
+    discovered = cross_discovery.propose(jobs, request, cutoff, available, invoke, Direction)
+    if discovered:
+        return discovered
     with jobs.lab.db() as db:
         jobs.schema(db)
         signal_feedback = signal_studies.collect(jobs, db, cutoff)

@@ -4,7 +4,7 @@ import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from . import cross_contributions, cross_effect, cross_forward_review, cross_hypothesis, cross_pnl, cross_research_feedback
+from . import cross_contributions, cross_discovery, cross_effect, cross_forward_review, cross_hypothesis, cross_pnl, cross_research_feedback
 from .cross_universe import FactorWeight, UniverseScreen
 from .research_capital import CapitalChoice
 from .cross_signals import FIELDS, MARKET_FIELDS
@@ -137,6 +137,8 @@ def author_dynamic(invoke, request, start, holdout):
                    if minute else "直接用初筛后的日线截面，策略和对照共用同一名单，无分钟输入。")
     material = dict(direction=request["direction"], source=request["researchSource"], capital=request["capital"],
                     start=start, holdoutDays=holdout)
+    if request.get("discoveryPlan"):
+        instruction += cross_discovery.input_contract(request)
     parent = request.get("dynamicParent")
     if parent:
         material["parent"] = cross_research_feedback.material(parent)
@@ -212,6 +214,10 @@ factors 留空则按 rankBy。组合时写一至八个不同字段及有符号�
 初筛数量和最终持股数可以不同。每个决策日收盘冻结目标，下一交易日开盘执行。研究起点及留出长度已固定。
 """ + instruction + json.dumps(material, ensure_ascii=False)
     candidate = checked_program(invoke, prompt, request, len(observations) if grounded else 0)
+    if cross_discovery.is_flow(request):
+        from .cross_mechanisms import programs
+        screen = AuthoredScreen.model_validate(programs()["inflow"].screen.model_dump())
+        candidate = candidate.model_copy(update={"cadence": "DAILY", "screen": screen})
     if parent:
         previous = DynamicProgram.model_validate(parent["program"])
         if request.get("revisionTrigger"):
@@ -239,6 +245,14 @@ def checked_program(invoke, prompt, request, count):
     schema = AuthoredRevision if count else AuthoredProgram
     for attempt in range(2):
         candidate = invoke(schema, prompt)
+        if request.get("discoveryPlan"):
+            problem = cross_discovery.problem(candidate, request)
+            if not problem:
+                return candidate
+            if attempt:
+                raise ValueError("新策略纠正后仍" + problem)
+            prompt += "\n上次" + problem + "。按原假设重新编写完整独立策略，不得虚构输入。"
+            continue
         if count and not 1 <= candidate.evidenceNumber <= count:
             problem = f"研究依据序号无效，evidenceNumber 须在 1 到 {count} 之间"
         elif cross_effect.supported(request):
@@ -348,6 +362,7 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
          **({"revisionOf": row["revisionOf"]} if row.get("revisionOf") else {}),
          **({"revisionEffect": row["revisionEffect"]} if row.get("revisionEffect") else {}),
          **({"revisionTest": row["revisionTest"]} if row.get("revisionTest") else {}),
+         **({"discoveryTest": row["discoveryTest"]} if row.get("discoveryTest") else {}),
          **({"pnlAttribution": {phase: cross_pnl.historical(sample)
                                 for phase, sample in (row.get("dailyExecution") or row.get("execution") or {}).items()
                                 if phase in ("development", "holdout")}}
@@ -369,6 +384,8 @@ def review_batch(invoke, studies, *, evidence=None, iterate=False):
 这次评议不能修改冻结代码或调参。若提供因子证据，指出最可能的失败来源及一个值得下一段检验的可证伪修改。逐项返回且每个 family 恰好一次。理由使用中文。\n"""
                     + (cross_effect.REVIEW if any("revisionEffect" in r for r in portfolios) else "")
                     + (cross_hypothesis.REVIEW if any("revisionTest" in r for r in portfolios) else "")
+                    + ("discoveryTest 按预先约定的扣费净额差评价。单列缺口与反例，历史观察与回测不能当作前向证据。"
+                       if any("discoveryTest" in r for r in portfolios) else "")
                     + (cross_pnl.GUIDE if any("pnlAttribution" in r for r in portfolios) else "")
                     + ("""独立前向评议优先参考日线可交易近似、同组的实际敞口和覆盖，使用本文所列现金及指数收益。
 nextHypothesis 写一条值得留给新市场日期检验的机制与配对基线。若无可辨别的修改，填 null。
