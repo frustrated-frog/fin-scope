@@ -215,3 +215,22 @@ def test_forward_panel_skips_unfrozen_jobs_before_reading_outcomes(monkeypatch):
     read_panel(db, through, '14:30')
     assert calls == [(day, '14:30') for day in days]
     db.close()
+
+
+def test_holdings_use_last_five_due_sessions_and_separate_missing_or_baseline_calls():
+    from finscope_market_data.overnight.v2_evaluation import due_holdings, recent_holdings
+
+    through = datetime(2026, 12, 21, 18, 30)
+    dates = list(due_holdings(through))
+    assert dates[0] == ('2026-12-18', '15:00') and dates[-1] == ('2026-12-14', '15:00')
+    assert list(due_holdings(through.replace(hour=14)))[0] == dates[1]
+    assert list(due_holdings(datetime(2026, 12, 22, 9))) == dates
+    row = {'up': .44, 'labels': {DIRECTION: ('2026-12-21T15:30:00', 1)}}
+    panel = {dates[0]: [row, {**row, 'priorOnly': True}, {**row, 'actionKnownAt': '2026-12-21T18:00:00'},
+                       {**row, 'labels': {DIRECTION: (through.isoformat(), 0)}}],
+             dates[1]: [{**row, 'labels': {}}],
+             ('2026-12-11', '15:00'): [row], ('2026-12-18', '14:30'): [row]}
+    first, second = recent_holdings(panel, through)
+    assert first == {'day': '2026-12-18', 'target': '2026-12-21', 'observations': [{'actualUp': True, 'probability': .44}],
+                     'exDate': 1, 'baseline': 1, 'pending': 1, 'unchecked': 1}
+    assert second['pending'] == 1 and not second['observations']

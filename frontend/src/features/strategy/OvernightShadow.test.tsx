@@ -306,3 +306,17 @@ test('switches from industry-adjusted ranks to frozen close probability without 
   await userEvent.click(screen.getByRole('button', { name: /1\s+B/ }));
   expect(pick).toHaveBeenCalledWith('B');
 });
+
+test('separates binary outcomes from the displayed stock calls and excludes replay', async () => {
+  const recentHoldings = [{ day: '2026-12-18', target: '2026-12-21', baseline: 1, exDate: 0, pending: 1, unchecked: 2,
+    observations: [.45, .5, .55, .47].map(probability => ({ probability, actualUp: true })) }];
+  const data = { start: '', end: '', groups: [], shadow: {
+    forward: { ...forward, start: '2026-12-18', stagedVersion: 'v3', recentHoldings },
+    replay: { ...replay, stagedVersion: 'v3', recentHoldings },
+  } };
+  render(<ShadowPerformance mode="AFTER_CLOSE_HOLDING" data={data} />);
+  expect(screen.getByRole('row', { name: '12-18 → 12-21 2 / 4 4 1 2 1' })).toBeVisible();
+  expect(screen.getByText(/排除仅历史比例/)).toHaveTextContent('待结算 1 只次');
+  await userEvent.click(screen.getByRole('button', { name: '历史回放' }));
+  expect(screen.queryByRole('region', { name: '盘后上涨漏判复核' })).not.toBeInTheDocument();
+});

@@ -1,10 +1,11 @@
 """Chronological shadow comparisons. Rank before joining outcomes, never promote a substitute."""
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import json
 import logging
 from statistics import fmean
 
+from finscope_market_data.forecast.trading_calendar import next_session, previous_session
 from finscope_market_data.overnight import (
     continuation, continuation_evidence, distribution_review, environment, environment_review, return_distribution,
     loss_guard, loss_review, regime_model, regime_review, scan_path, staged_forecast,
@@ -37,6 +38,45 @@ def pair(rows, ranking, target, k):
     return {**result, 'original': fmean(outcome[c] for c in base),
             'shadow': fmean(outcome[c] for c in selected), 'wins': sum(outcome[c] > 0 for c in selected),
             'originalWins': sum(outcome[c] > 0 for c in base)}
+
+
+def due_holdings(through):
+    # A still-open target session must not displace the oldest complete day.
+    cursor = through.date()
+    if through.hour >= 15:
+        cursor += timedelta(days=1)
+    target = previous_session(cursor)
+    for _ in range(5):
+        signal = previous_session(target) if target else None
+        if not signal:
+            break
+        yield str(signal), '15:00'
+        target = signal
+
+
+def recent_holdings(panel, through):
+    """Keep due dates even when their settlements are late. A baseline is not a stock call."""
+    days = []
+    for day, cutoff in due_holdings(through):
+        rows = panel.get((day, cutoff), [])
+        target = next_session(date.fromisoformat(day))
+        if not target or not rows:
+            continue
+        result = {'day': day, 'target': str(target), 'pending': 0, 'baseline': 0, 'exDate': 0,
+                  'unchecked': 0, 'observations': []}
+        for row in rows:
+            label = row['labels'].get(DIRECTION)
+            if row.get('priorOnly'):
+                result['baseline'] += 1
+            elif row.get('actionKnownAt'):
+                result['exDate'] += 1
+            elif not label or datetime.fromisoformat(label[0]) >= through:
+                result['pending'] += 1
+            else:
+                result['unchecked'] += int(not row.get('actionCoverageAt'))
+                result['observations'].append({'probability': row['up'], 'actualUp': bool(label[1])})
+        days.append(result)
+    return days
 
 
 def direction_errors(rows, calibration):
@@ -443,6 +483,8 @@ def evaluate(db, through, *, replay=False):
                'continuationDirections': continuation_directions, 'continuationAudits': audits,
                'accounts': [{k: v for k, v in b.items() if k not in ('events', 'flags', 'curve')} for b in books]}
     report = {'summary': summary, 'windows': daily, 'accounts': books}
+    if not replay:
+        summary['recentHoldings'] = recent_holdings(panel, through)
     if any(w.get('selectionError') or w['study'].get('selectionError') for w in daily):
         summary['selectionError'] = 'INCOMPLETE'
     try:

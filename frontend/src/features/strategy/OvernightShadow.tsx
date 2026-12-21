@@ -9,6 +9,8 @@ import { ScanPerformance, ScanRanking } from './OvernightScanPath';
 import { OvernightStagedRanking } from './OvernightStagedRanking';
 import type { ExitHorizon, OvernightAutomationJob, OvernightMode, OvernightQuantEvaluation } from './overnightTypes';
 import { horizonLabels, percent } from './OvernightHorizons';
+import { directionBand } from './overnightDirectionPresentation';
+import type { ShadowSummary } from './overnightShadowTypes';
 
 const probability = (n?: number | null) => n == null ? '样本不足' : `${(100 * n).toFixed(1)}%`;
 const family = { DAILY_MINUTE: '日线＋分钟', JOINT: '联合模型', LOCAL: '个股模型' };
@@ -85,6 +87,31 @@ export function ShadowRanking({ job, onSelect }: { job: OvernightAutomationJob; 
   </section>;
 }
 
+function RecentHoldingCalls({ days }: { days: NonNullable<ShadowSummary['recentHoldings']> }) {
+  const counts = (items: typeof days) => {
+    const observations = items.flatMap(day => day.observations);
+    const up = observations.filter(row => row.actualUp);
+    const hits = observations.filter(row => (row.probability >= .5) === row.actualUp).length;
+    return <>
+      <td>{observations.length ? `${hits} / ${observations.length}` : '无有效配对'}</td>
+      <td>{up.length}</td>
+      {[1, 0, -1].map(band => <td key={band}>{up.filter(row => directionBand(row.probability) === band).length}</td>)}
+    </>;
+  };
+  const total = (key: 'baseline' | 'exDate' | 'pending' | 'unchecked') => days.reduce((n, d) => n + d[key], 0);
+  return <section aria-label="盘后上涨漏判复核">
+    <p>近五个到期交易日 · {days.length} 日有盘后前向记录。按 50% 判断涨或不涨，另核对实际上涨时页面给出的判断。</p>
+    <table aria-label="盘后逐日方向与实际上涨分布"><thead><tr>
+      <th>信号 → 收盘</th><th>方向命中（50%）</th><th>实际上涨</th><th>判为偏涨</th><th>不明确</th><th>判为偏跌</th>
+    </tr></thead><tbody>
+      {days.map(day => <tr key={day.day}><th scope="row">{day.day.slice(5)} → {day.target.slice(5)}</th>{counts([day])}</tr>)}
+      <tr><th scope="row">合计 / 只次</th>{counts(days)}</tr>
+    </tbody></table>
+    <p>上涨概率 ≥ 55% 为偏涨，≤ 45% 为偏跌。排除仅历史比例 {total('baseline')} 只次、除权 {total('exDate')} 只次、待结算 {total('pending')} 只次。
+      {total('unchecked') > 0 && `已计入的 ${total('unchecked')} 只次缺独立除权核验，按收盘价暂计。`}</p>
+  </section>;
+}
+
 export function ShadowPerformance({ data, mode }: { data: OvernightQuantEvaluation; mode: OvernightMode }) {
   const study = data.shadow;
   const tail = mode === 'TAIL_ENTRY';
@@ -157,6 +184,8 @@ export function ShadowPerformance({ data, mode }: { data: OvernightQuantEvaluati
       </div>}
       <p>交易日等权，涨跌阈值 50%。Brier 越低越好。{staged && '少于两项有效预测时沿用原值并计入统计。识别率仅计有上涨的日子。'}
         {staged && tail && '前三按共同模型样本排名，排除仅有历史比例的股票。'}</p></> : <p>该时点暂无已结算的方向配对。</p>}
+    {!tail && staged && selected.origin === 'FORWARD' && !!selected.recentHoldings?.length &&
+      <RecentHoldingCalls days={selected.recentHoldings} />}
     {tail && !regime && !loss && !dist && !scan && !env && <><div className="overnight-window-filter" role="group" aria-label="排名范围">
       {[1, 3, 5].map(n => <button type="button" key={n} aria-pressed={k === n} onClick={() => setK(n)}>前 {n} 名</button>)}
       <span>同一批候选 · 日均等权 · 未完整结算的组合不补位</span></div>

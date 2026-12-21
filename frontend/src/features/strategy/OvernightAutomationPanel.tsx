@@ -15,7 +15,7 @@ import { SelectionTable, SelectionReading } from './OvernightSelection';
 import { OvernightMatrix } from './OvernightMatrix';
 import { OvernightSheet } from './OvernightSheet';
 import { OvernightPerformance } from './OvernightPerformance';
-import { isBaselineDirection } from './overnightDirectionPresentation';
+import { directionBand, isBaselineDirection } from './overnightDirectionPresentation';
 
 const states: Record<string, string> = {
   NO_PREDICTION: '未生成有效预测', COMPLETED: '执行完成', RUNNING: '正在处理', FAILED: '执行失败', MISSED: '错过窗口',
@@ -280,10 +280,11 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
       const currentTarget = direction?.target === 'NEXT_SESSION_CLOSE_VS_DECISION_PRICE';
       const prior = isBaselineDirection(direction);
       const probability = currentTarget && !prior ? direction?.upProbability : undefined;
+      const band = probability == null ? null : directionBand(probability);
       return <button type="button" className="overnight-candidate" key={`${job.key}-${result.instrumentCode}`}
         onClick={() => setSelected(`${job.key}-${result.instrumentCode}`)}>
         <span className="overnight-candidate-name"><b>{candidate?.instrumentName ?? job.instrumentName ?? result.instrumentCode}</b><small>{result.instrumentCode} · {job.cutoff}{job.key.includes('|RECOVERY|') ? ' · 事后补跑' : ''}</small></span>
-        <span><small>次日收盘判断</small><strong data-change={probability == null ? 0 : probability >= .55 ? 1 : probability <= .45 ? -1 : 0}>{probability == null ? '证据不足' : probability >= .55 ? '偏涨' : probability <= .45 ? '偏跌' : '不明确'}</strong><small>{prior ? '尚未发现模型优势' : direction?.validated ? '已通过前瞻验证' : probability == null ? states[result.status] ?? '等待有效预测' : '预测仍在验证'}</small></span>
+        <span><small>次日收盘判断</small><strong data-change={band ?? 0}>{band == null ? '证据不足' : band > 0 ? '偏涨' : band < 0 ? '偏跌' : '不明确'}</strong><small>{prior ? '尚未发现模型优势' : direction?.validated ? '已通过前瞻验证' : probability == null ? states[result.status] ?? '等待有效预测' : '预测仍在验证'}</small></span>
         <span><small>上涨概率</small><strong>{probability == null ? '—' : `${(probability * 100).toFixed(1)}%`}</strong><small>{currentTarget ? `相对 ${job.cutoff} 参考价` : direction ? '旧版口径 · 查看详情' : '等待涨跌预测'}</small></span>
         <span className="overnight-candidate-state"><b>查看依据 ↗</b>
           {mode === 'AFTER_CLOSE_HOLDING' && net && <small>

@@ -251,6 +251,10 @@ export interface ShadowStudy {
 }
 
 export interface ShadowSummary {
+  recentHoldings?: Array<{
+    day: string; target: string; pending: number; baseline: number; exDate: number; unchecked: number;
+    observations: Array<{ probability: number; actualUp: boolean }>;
+  }>;
   selection?: SelectionSummary; selectionError?: string;
   regime?: { version: string; profiles: RegimeProfile[] }; regimeError?: string;
   lossGuard?: { version: string; target: '10:00'; groups: LossGroup[] }; lossGuardError?: string;
