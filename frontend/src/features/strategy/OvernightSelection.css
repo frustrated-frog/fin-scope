@@ -29,6 +29,7 @@
 .on-selection-summary { padding-block: 5px 9px; color: var(--muted); }
 .on-selection-summary strong { color: var(--ink); font-weight: 500; }
 .on-selection-scroll { overflow-x: auto; }
+.on-morning-cell small { display: block; margin-top: 3px; font-variant-numeric: tabular-nums; }
 .on-selection table, .on-selection-check table {
   width: 100%; border-collapse: collapse; margin: 0; text-align: right; white-space: nowrap;
 }

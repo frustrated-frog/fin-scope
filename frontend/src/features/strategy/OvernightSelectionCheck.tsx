@@ -79,26 +79,71 @@ function ErrorTable({ scores, verified = false }: { scores: SelectionGroup['scor
   </section>;
 }
 
+const errorPoints = (value?: number) => value == null ? '—' : (value * 100).toFixed(3);
+
+function MorningCheck({ group }: { group: SelectionGroup }) {
+  const view = group.calibration?.morning;
+  if (!view) {
+    return null;
+  }
+  return <details className="on-check-more on-check-actions">
+    <summary>开盘至 10:00 · 半小时走势
+      {view.samples ? <span>方向命中 {view.correct} / {view.samples} · 区间覆盖 {ratio(view.coverage)}</span>
+        : <span>暂无有效配对</span>}</summary>
+    <p>{group.segment === 'FORWARD' ? '尾盘冻结' : '历史试算，仅供诊断'} · 覆盖 {view.covered} / {view.windows} 个校准窗口，
+      取得预测 {view.forecasts} / {view.candidates} 只次，缺同价两段结算 {view.missing} 只次，除权未核验 {view.unchecked} 只次。
+      {!!view.errors && `另有 ${view.errors} 个窗口未通过预测核验。`}</p>
+    {view.samples > 0 && <>
+      <p>上涨指十点价高于开盘价，预测概率超过 50% 计为看涨。半小时增量以尾盘入场价为分母。
+        {view.days} 个交易日等权计算误差与区间指标，方向命中逐股计数。独立对照不影响排序。</p>
+      <div className="on-check-grid">
+        <section className="on-check-block">
+          <h5>方向与幅度<span>看涨 {view.called} · 实际上涨 {view.up} 只次</span></h5>
+          <table aria-label="半小时方向与幅度"><thead><tr>
+            <th>同股对照</th><th>分段校准</th><th>半小时模型</th>
+          </tr></thead><tbody>
+            <tr><th scope="row">方向命中 / 只次</th><td>{view.oldCorrect}</td><td>{view.correct}</td></tr>
+            <tr><th scope="row">增量误差 / 百分点</th><td>{errorPoints(view.oldMae)}</td><td>{errorPoints(view.mae)}</td></tr>
+            <tr><th scope="row">含开盘段误差 / 百分点</th><td>{errorPoints(view.oldTotalMae)}</td><td>{errorPoints(view.totalMae)}</td></tr>
+          </tbody></table>
+          <p>按开盘后价格不变估算，增量平均绝对误差为 {errorPoints(view.flatMae)} 个百分点。
+            {view.gainWithoutBest != null && `去掉改善最大的一天后，原增量误差减新误差为 ${points(view.gainWithoutBest)} 个百分点。`}</p>
+        </section>
+        <section className="on-check-block">
+          <h5>概率与区间<span>目标覆盖 80% · 实际 {ratio(view.coverage)}</span></h5>
+          <table aria-label="半小时概率与区间"><thead><tr>
+            <th>越低越好</th><th>历史基准</th><th>半小时模型</th>
+          </tr></thead><tbody>
+            <tr><th scope="row">概率误差 Brier</th><td>{view.baseBrier?.toFixed(4)}</td><td>{view.brier?.toFixed(4)}</td></tr>
+            <tr><th scope="row">区间评分 / 百分点</th><td>{errorPoints(view.controlScore)}</td><td>{errorPoints(view.intervalScore)}</td></tr>
+          </tbody></table>
+          <p>概率基准取训练期上涨比例，固定猜 50% 的误差为 0.2500。区间基准对全部股票使用校准期统一范围。</p>
+          <p>模型区间平均宽度 {errorPoints(view.width)} 个百分点。区间评分为宽度加 10 倍超出区间的距离。</p>
+        </section>
+      </div>
+    </>}
+  </details>;
+}
+
 function CalibrationCheck({ group }: { group: SelectionGroup }) {
   const view = group.calibration;
   if (!view) {
     return null;
   }
   const { top } = view;
-  const error = (value?: number) => value == null ? '—' : (value * 100).toFixed(3);
   return <details className="on-check-more">
     <summary>分段校准对照 · {view.samples} 只次
-      {view.samples > 0 && <span> · 同股绝对误差 {error(view.original)} → {error(view.expected)} 个百分点</span>}
+      {view.samples > 0 && <span> · 同股绝对误差 {errorPoints(view.original)} → {errorPoints(view.expected)} 个百分点</span>}
       {!!view.errors && <span> · {view.errors} 个窗口无法核验</span>}</summary>
     {view.samples ? <>
       <table aria-label="同股分段校准误差"><thead><tr>
         <th>平均绝对误差 / 百分点</th><th>历史均值</th><th>联合估计</th><th>原分时</th><th>分段校准</th>
       </tr></thead><tbody><tr>
         <th scope="row">次日 10:00 · {view.days} 日等权</th>
-        <td>{error(view.control)}</td><td>{error(view.joint)}</td><td>{error(view.original)}</td><td>{error(view.expected)}</td>
+        <td>{errorPoints(view.control)}</td><td>{errorPoints(view.joint)}</td><td>{errorPoints(view.original)}</td><td>{errorPoints(view.expected)}</td>
       </tr></tbody></table>
       <p>{view.legSamples > 0
-        ? `两段入场价一致 ${view.legSamples} 只次，开盘误差 ${error(view.opening)}、开盘至十点增量误差 ${error(view.increment)} 个百分点。`
+        ? `两段入场价一致 ${view.legSamples} 只次，开盘误差 ${errorPoints(view.opening)}、开盘至十点增量误差 ${errorPoints(view.increment)} 个百分点。`
         : '没有可核对同一入场价的两段结算。'} 两段都以入场价为分母，往返成本只扣一次。</p>
     </> : <p>暂无同时具备原分时估计、校准预测与有效结算的个股。</p>}
     {top.original && top.selected && <p>同池前三配对 {top.paired} 日 · 原分时 → 校准试排，盈利比例 {ratio(top.original.profit)} → {ratio(top.selected.profit)}，
@@ -150,6 +195,7 @@ function Picks({ day }: { day: SelectionDay }) {
     TIED: '边界并列，单列观察', UNVERIFIED: '分时榜无法核验' };
   const { lists } = day;
   const miss = day.calibration?.miss;
+  const morning = day.calibration?.morning;
   const calibrated = day.calibration?.status === 'PAIRED' ? day.calibration.metrics : undefined;
   return <aside className="on-check-picks">
     <h5>{day.day} <span>{labels[day.status]}</span></h5>
@@ -175,6 +221,9 @@ function Picks({ day }: { day: SelectionDay }) {
       {day.picks?.some(stock => day.uncheckedActions?.includes(stock.code)) && '表中以＊标出。'}</p>}
     {day.picks && day.status === 'PAIRED' && <p>贡献按联合减分时的权重差乘以个股净收益计算。</p>}
     {calibrated && <p>当日同池前三 · 分时 {percent(calibrated.original.net)}，校准试排 {percent(calibrated.selected.net)}。</p>}
+    {morning && <p>当日早盘半小时 · {morning.samples
+      ? `方向命中 ${morning.correct} / ${morning.samples}，增量误差 ${errorPoints(morning.mae)} 个百分点，区间覆盖 ${ratio(morning.coverage)}。`
+      : '暂无有效配对。'}</p>}
     {miss && <p>分时前三外已结算盈利最高的股票为 {miss.name || miss.code}（第 {miss.originalRank} 名），
       预计 {percent(miss.original)}，校准 {percent(miss.expected)}，实际 <b data-change="1">{percent(miss.actual)}</b>。
       {miss.inCalibrated ? '进入校准试排前三（含并列）。' : '未进校准试排前三。'}</p>}
@@ -321,6 +370,7 @@ export function OvernightSelectionCheck({ data, cutoff: chosenCutoff, onCutoffCh
       <div className="on-check-grid"><PickRates group={group} /><ErrorTable scores={group.scores} /></div>
       <ActionCheck group={group} />
       <CalibrationCheck group={group} />
+      <MorningCheck group={group} />
       <DayReview key={`${group.segment}-${cutoff}-${group.costBps}`} days={group.history} />
       {group.benchmark && <OvernightRankBenchmark data={group.benchmark} />}
       {group.commonSources && <OvernightRankBenchmark data={group.commonSources} fixedSources />}

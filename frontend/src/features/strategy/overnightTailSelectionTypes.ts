@@ -17,6 +17,11 @@ export interface SelectionRow {
 export interface SelectionBoard {
   origin: 'FORWARD' | 'REPLAY';
   computedAt: string;
+  morning?: {
+    trainingDays: number;
+    calibrationDays: number;
+    rows: Array<{ code: string; reportId: string; probability: number; p10: number; median: number; p90: number }>;
+  };
   calibration?: {
     days: number;
     sourceDays: { JOINT: number; DAILY_MINUTE: number };
@@ -69,8 +74,36 @@ interface SelectionErrors {
   lossBrier: number;
   mae: number;
 }
+interface MorningReview {
+  errors: number;
+  windows: number;
+  covered: number;
+  candidates: number;
+  forecasts: number;
+  missing: number;
+  unchecked: number;
+  days: number;
+  samples: number;
+  correct?: number;
+  oldCorrect?: number;
+  called?: number;
+  up?: number;
+  brier?: number;
+  baseBrier?: number;
+  mae?: number;
+  oldMae?: number;
+  flatMae?: number;
+  totalMae?: number;
+  oldTotalMae?: number;
+  gainWithoutBest?: number;
+  coverage?: number;
+  width?: number;
+  intervalScore?: number;
+  controlScore?: number;
+}
 export interface SelectionDay {
   calibration?: {
+    morning?: MorningReview;
     status: SelectionDay['status'];
     metrics?: Record<Arm, PickStats> | null;
     miss?: { code: string; name: string | null; originalRank: number; original: number; expected: number;
@@ -103,6 +136,7 @@ export interface RankBenchmark {
 }
 export interface SelectionGroup {
   calibration?: {
+    morning?: MorningReview;
     errors: number;
     days: number;
     samples: number;

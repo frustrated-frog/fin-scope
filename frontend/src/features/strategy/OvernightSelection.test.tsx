@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { apiResponse } from '../../test/apiEnvelope';
 import { OvernightAutomationPanel } from './OvernightAutomationPanel';
-import { SelectionTable } from './OvernightSelection';
+import { SelectionReading, SelectionTable } from './OvernightSelection';
 import type { SelectionBoard } from './overnightTailSelectionTypes';
 import type { OvernightAutomationJob } from './overnightTypes';
 
@@ -102,4 +102,23 @@ test('compares the two legs by report without changing the order or substituting
   expect(within(rows[1]).getByTitle('开盘扣费 -1.00%，至十点增量 +0.60%')).toHaveTextContent('-0.40%');
   expect(rows[2]).toHaveTextContent('未匹配');
   expect(screen.queryByText('+3.00%')).not.toBeInTheDocument();
+});
+
+test('shows the frozen half-hour interval only for its own stock and report', () => {
+  const { board, job } = fixture();
+  board.origin = 'FORWARD';
+  board.morning = { trainingDays: 185, calibrationDays: 35, rows: [
+    { code: 'c0', reportId: 'r0', probability: .521, p10: -.024, median: .001, p90: .028 },
+    { code: 'c1', reportId: 'wrong', probability: .812, p10: -.005, median: .02, p90: .04 },
+    { code: 'wrong', reportId: 'r1', probability: .812, p10: -.005, median: .02, p90: .04 },
+  ] };
+  render(<><SelectionTable board={board} job={job} onSelect={() => undefined} />
+    <SelectionReading board={board} reportId="r0" code="c0" /></>);
+  const rows = within(screen.getByRole('table')).getAllByRole('row');
+  expect(rows[1]).toHaveTextContent('样本c0');
+  expect(within(rows[1]).getByTitle('半小时增量中位数 +0.10%')).toHaveTextContent('上涨 52.1%');
+  expect(rows[1]).toHaveTextContent('-2.40% 至 +2.80%');
+  expect(rows[2]).toHaveTextContent('无匹配预测');
+  expect(screen.getByText(/次日 10:00 高于开盘价/)).toHaveTextContent('中位数 +0.10%');
+  expect(screen.queryByText(/81.2%/)).not.toBeInTheDocument();
 });

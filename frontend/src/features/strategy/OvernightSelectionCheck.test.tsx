@@ -244,3 +244,26 @@ test('separates same-stock calibration from the published ranking and follows th
   await userEvent.click(screen.getByRole('button', { name: '前向冻结' }));
   expect(screen.queryByText(/分段校准对照/)).not.toBeInTheDocument();
 });
+
+test('compares half-hour forecasts on paired labels and does not score pending forecasts', async () => {
+  const g = group('HOLDOUT', '14:30');
+  const morning = { errors: 0, windows: 5, covered: 5, days: 5, candidates: 80, forecasts: 80, samples: 79,
+    missing: 1, unchecked: 0, up: 36, called: 25, correct: 36, oldCorrect: 36, coverage: .74255, width: .0541,
+    mae: .02123, oldMae: .02114, flatMae: .0212, totalMae: .02154, oldTotalMae: .02194,
+    brier: .25135, baseBrier: .24933, intervalScore: .09835, controlScore: .11226 };
+  g.calibration = { days: 5, samples: 79, legSamples: 79, errors: 0, top: g.top, morning };
+  g.history[0].calibration = { status: 'PAIRED', morning: { ...morning, samples: 15, correct: 7 } };
+  const data = { forward: summary('FORWARD', []), replay: summary('REPLAY', [g]) };
+  const { rerender } = render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
+  expect(screen.getByText(/方向命中 36 \/ 79/)).toHaveTextContent('74.3%');
+  expect(screen.getByRole('table', { name: '半小时方向与幅度' })).toHaveTextContent('2.123');
+  expect(screen.getByRole('table', { name: '半小时概率与区间' })).toHaveTextContent('9.835');
+  expect(screen.getByText(/当日早盘半小时/)).toHaveTextContent('7 / 15');
+  await userEvent.click(screen.getByRole('button', { name: '12-18' }));
+  expect(screen.queryByText(/当日早盘半小时/)).not.toBeInTheDocument();
+  g.calibration.morning = { ...morning, samples: 0, days: 0, missing: 80 };
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(screen.getByText(/暂无有效配对/)).toBeVisible();
+  expect(screen.queryByRole('table', { name: '半小时方向与幅度' })).not.toBeInTheDocument();
+});
