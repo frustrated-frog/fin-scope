@@ -222,6 +222,8 @@ def feedback(db, cutoff, *, limit=10, version_id=None):
 
 def dynamic_revisions(db, cutoff, *, leaders=False, store=None):
     """Earlier completed dynamic studies, including hypotheses never promoted to paper accounts."""
+    from . import cross_discovery
+
     versions, studies = {}, {}
     campaigns = db.execute("""
         WITH available AS (
@@ -249,10 +251,13 @@ def dynamic_revisions(db, cutoff, *, leaders=False, store=None):
     for job, raw_request, raw_result in campaigns:
         request = json.loads(raw_request)
         programs = request.get("programs", [])
-        if len(programs) != 1:
+        if len(programs) != 1 or cross_discovery.archived_issue(request):
             continue
         program = programs[0]
         row = json.loads(raw_result)["studies"].get(program["family"], {})
+        if request.get("discoveryPlan") and any(
+                "met" not in row.get("discoveryTest", {}).get(key, {}) for key in ("development", "holdout")):
+            continue
         if row.get("validation"):
             # The dedicated path preserves frozen evidence and first-five-minute execution.
             continue

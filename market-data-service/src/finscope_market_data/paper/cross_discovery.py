@@ -4,6 +4,8 @@ import ast
 import json
 from datetime import datetime
 
+from ..research_panel import valid_bar
+from ..risk_factors import BENCHMARK
 from . import cross_effect, cross_enrollment, cross_hypothesis
 from . import cross_phenomena as observations
 from .cross_experiment_archive import digest
@@ -16,6 +18,8 @@ GUIDE = """
 本轮是全市场新机制研究。只从提供的本地线索中选一条，按其 id 和 mechanism 原样填写 sourceId、mechanism。
 pool 固定 MARKET_DAILY，baseVersion 固定为 0。不要延续旧版本，不要使用旧成交的证券代码筛选。
 说明可检验的经济解释，独立设计择股、持有、退出及仓位，写出唯一对照差别和失败反例。
+window 的开发和留出区间已按指数实际交易日切分，均独立从现金开始。不可另设日期、交易费用、整手或撮合假设。
+只写机制和可执行规则。每天重新加载策略，不能依赖跨调用计数器。持仓期限可用持仓记录中的自然日数。
 观察数据均早于本次回测起点，不能作为可实现收益；历史回测日期可能在其他研究中用过。
 以主策略和对照实际成交后的扣费净额差为预设检验。选择虚拟本金并说明整手、持股数量及费用依据。
 只有资金流方向可用 prior_flows，历史流量来自事后重建，缺行情或流量须保留缺口。
@@ -25,6 +29,9 @@ AUTHOR = """
 通过 ctx["control"] 切换唯一对照差别。使用字面量下标或 get 读取该标记与 source.inputs 中的行字段。
 对照和主策略均须完整可运行。证伪条件以相同本金的留出段扣费净额差为准，说明一个会失败的场景。
 历史观察没有扣费收益预测含义，不能假设一定有交易。不可调用 revision_check 或依赖父版输入。
+每次调用 decide 都会重新执行模块。模块级只允许导入、函数和简单常量。不能用全局状态、默认参数或函数属性记住历史。
+从 positionDetails 中的 holdingCalendarDays 等账户字段判断持有期限，勿假定策略只运行一次或预知哪天结束。
+实际分段以提供的 window 和 holdoutDays 为准。和选题文字冲突时必须遵循系统分段与撮合，不得按样本长度写特例。
 """
 
 
@@ -65,6 +72,27 @@ def previous(db, cutoff):
     return sorted(programs), latest
 
 
+def window(days):
+    if len(days) < 22:
+        return None
+    holdout = min(80, max(10, len(days) // 5))
+    return {
+        "start": days[0],
+        "developmentEnd": days[-holdout - 1],
+        "holdoutStart": days[-holdout],
+        "end": days[-1],
+        "holdoutDays": holdout,
+        "sessions": len(days),
+        "calendarDigest": digest(days),
+    }
+
+
+def check_window(request, days):
+    locked = request["discoveryPlan"].get("window")
+    if locked and locked != window(days):
+        raise ValueError("研究交易日与选题时冻结的开发及留出区间不一致")
+
+
 def propose(jobs, request, cutoff, available, invoke, direction_type):
     pool = available.get("MARKET_DAILY")
     if (
@@ -85,8 +113,21 @@ def propose(jobs, request, cutoff, available, invoke, direction_type):
         cards = observations.discover(db, jobs.lab.path.parent, cutoff, pool["start"])
     if not cards:
         return None
+    end = request["researchDate"]
+    prices = jobs.lab.index_store.research_prices({BENCHMARK}, pool["start"], end)
+    periods = window(
+        sorted(
+            day
+            for day, bar in prices.get(BENCHMARK, {}).items()
+            if pool["start"] <= day <= end and valid_bar(bar, True)
+        )
+    )
+    if not periods or periods["end"] != end or pool["end"] != end:
+        return None
     choices = [c for c in cards if c["id"] != last] or cards
-    prompt = GUIDE + json.dumps({"criterion": CRITERION, "window": pool, "sources": choices}, ensure_ascii=False)
+    prompt = GUIDE + json.dumps(
+        {"criterion": CRITERION, "window": periods, "sources": choices}, ensure_ascii=False
+    )
     for attempt in range(2):
         direction = invoke(direction_type, prompt)
         source = next(
@@ -104,6 +145,7 @@ def propose(jobs, request, cutoff, available, invoke, direction_type):
         "metric": METRIC,
         "criterion": CRITERION,
         "offered": choices,
+        "window": periods,
         "priorPrograms": programs,
         "chosenAt": datetime.now(SHANGHAI).isoformat(),
     }
@@ -140,11 +182,50 @@ def input_contract(request):
     )
 
 
+def state_issue(tree):
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef)):
+            continue
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.Expr)) and node.value is not None:
+            try:
+                value = ast.literal_eval(node.value)
+                if not isinstance(value, (list, dict, set)):
+                    hash(value)
+                    continue
+            except (TypeError, ValueError):
+                pass
+        return "使用了模块级状态或初始化逻辑。沙箱每次决策重新加载代码，无法跨日保存计数"
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Global, ast.Nonlocal)):
+            return "使用了跨调用状态声明，需按当前账本判断"
+        if (
+            isinstance(node, ast.FunctionDef)
+            and node.name == "decide"
+            and (node.args.defaults or any(node.args.kw_defaults) or node.decorator_list)
+        ):
+            return "decide 须直接接收 ctx，不能用装饰器或默认参数保留状态"
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "decide":
+            return "不能用 decide 属性保留状态"
+    return None
+
+
+def archived_issue(request):
+    if not request.get("discoveryPlan") or not request.get("programs"):
+        return None
+    try:
+        return state_issue(ast.parse(request["programs"][0]["code"]))
+    except (SyntaxError, RecursionError):
+        return "无法复核原策略源码"
+
+
 def problem(candidate, request):
     try:
         signature = digest(cross_effect.signature(candidate.code))
         keys = set()
-        for node in ast.walk(ast.parse(candidate.code)):
+        tree = ast.parse(candidate.code)
+        if issue := state_issue(tree):
+            return issue
+        for node in ast.walk(tree):
             if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
                 owner, key = node.value, node.slice
             elif (
@@ -205,6 +286,9 @@ def validate(request, candidate):
     issue = problem(candidate, request)
     if issue:
         raise ValueError(issue)
+    periods = plan.get("window")
+    if periods and (periods["start"] != str(candidate.start) or periods["holdoutDays"] != candidate.holdoutDays):
+        raise ValueError("程序与选题时冻结的交易区间不一致")
     if is_flow(request):
         from .cross_mechanisms import programs
 
@@ -259,7 +343,32 @@ def public(request):
         "chosenAt": plan["chosenAt"],
         "frozenAt": lock.get("frozenAt"),
         "fingerprint": lock.get("digest", "")[:12],
+        "executionIssue": archived_issue(request),
+        "window": plan.get("window"),
     }
+
+
+def annotate(row):
+    """Explain unresolved evidence in the response, without changing a frozen result."""
+    test = row.get("discoveryTest")
+    if not test:
+        return
+    execution = row.get("dailyExecution") or row.get("execution") or {}
+    for phase in cross_effect.PHASES:
+        sample = execution.get(phase, {})
+        issues = []
+        for key, label in (
+            ("unresolvedActionDays", "权益未核清"),
+            ("staleMarks", "估值过期"),
+            ("missingRaw", "缺少原始行情"),
+        ):
+            legs = [
+                name for leg, name in (("strategy", "主策略"), ("control", "对照")) if sample.get(leg, {}).get(key)
+            ]
+            if legs:
+                issues.append("和".join(legs) + label)
+        if issues:
+            test[phase] = {"reason": "，".join(issues)}
 
 
 def attach(request, row):
@@ -284,3 +393,4 @@ def attach(request, row):
         else:
             report[phase] = cross_hypothesis.evaluate(sample, METRIC, request["capital"], None)
     row["discoveryTest"] = report
+    annotate(row)

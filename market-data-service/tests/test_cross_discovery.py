@@ -1,6 +1,6 @@
 import json
 from contextlib import nullcontext
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -22,6 +22,7 @@ from finscope_market_data.paper import (
 from finscope_market_data.paper.lab import PaperLab
 
 CUTOFF = datetime.fromisoformat("2026-12-21T15:00:00+08:00")
+DAYS = [str(CUTOFF.date() - timedelta(days=i)) for i in range(59, -1, -1)]
 DAILY = {"dailyPython": True, "researchCutoff": CUTOFF.isoformat(), "researchDate": "2026-12-21"}
 OLD = 'def decide(ctx):\n    return {} if ctx["control"] else None'
 
@@ -59,7 +60,10 @@ def revision(jobs, day, **updates):
 
 @pytest.fixture
 def jobs(tmp_path, monkeypatch):
-    lab = PaperLab(tmp_path / "paper.db", None)
+    store = SimpleNamespace(
+        research_prices=lambda *_: {discovery.BENCHMARK: {day: (1, 1, "NONE", 1) for day in DAYS}}
+    )
+    lab = PaperLab(tmp_path / "paper.db", None, index_store=store)
     monkeypatch.setattr(daily_python, "pools", lambda *_: {})
     monkeypatch.setattr(cross_job, "observed_window", lambda *_: ("2026-01-01", "2026-12-21"))
     monkeypatch.setattr(obs, "discover", lambda *_: [card(), card(True)])
@@ -105,6 +109,7 @@ def test_cadence_requires_two_regular_revisions_and_rotates_sources(jobs):
 
     def invoke(_, prompt):
         calls.append(prompt)
+        assert DAYS[-12] in prompt and "holdoutDays" in prompt
         assert obs.MISSED not in prompt and obs.FLOWS in prompt and OLD not in prompt
         return choose(True, baseVersion=int(len(calls) == 1))
 
@@ -165,7 +170,7 @@ def test_frozen_plan_and_public_report(jobs):
     plan = prepare(jobs)
     job = jobs.submit(plan)["jobId"]
     assert discovery.public(plan)["frozenAt"] is None
-    program = cross_protocol.author_dynamic(lambda *_: candidate(), plan, plan["researchStart"], 12)
+    program = cross_protocol.author_dynamic(lambda *_: candidate(), plan, DAYS[0], 12)
     cross_job.persist_programs(jobs, job, plan, [program])
     with jobs.lab.db() as db:
         saved = json.loads(db.execute("SELECT request FROM paper_job WHERE id=?", (job,)).fetchone()[0])
@@ -173,6 +178,12 @@ def test_frozen_plan_and_public_report(jobs):
     report = cross_job.reports(jobs, job)[0]["discoveryPlan"]
     assert report["source"] == card() and report["frozenAt"] and len(report["fingerprint"]) == 12
     assert "priorPrograms" not in report
+    assert report["window"]["developmentEnd"] == DAYS[-13] and report["window"]["holdoutStart"] == DAYS[-12]
+    discovery.check_window(saved, DAYS)
+    with pytest.raises(ValueError, match="交易日"):
+        discovery.check_window(saved, DAYS[:5] + DAYS[6:])
+    with pytest.raises(ValueError, match="交易区间"):
+        discovery.validate(saved, program.model_copy(update={"holdoutDays": 13}))
     saved["direction"]["comparison"] = "修改对照"
     with pytest.raises(ValueError, match="冻结后"):
         discovery.verify(saved, program)
@@ -222,10 +233,59 @@ def test_real_fills_and_net_result(jobs, problem):
         assert test["holdout"]["reason"] and "met" not in test["holdout"]
 
 
+def test_daily_input_rejects_cross_day_state_and_allows_corrected_source(jobs):
+    plan = prepare(jobs)
+    good = candidate()
+    clock = "_clocks = {}\n" + good.code.replace(
+        'if ctx["control"]:', '_clocks[ctx["control"]] = 1\n    if ctx["control"]:'
+    )
+    bad = good.model_copy(update={"code": clock})
+    assert "跨日" in discovery.archived_issue({**plan, "programs": [{"code": clock}]})
+    assert not discovery.archived_issue({"programs": [{"code": clock}]})
+    prompts = []
+
+    def invoke(_, prompt):
+        prompts.append(prompt)
+        return bad if len(prompts) == 1 else good
+
+    result = cross_protocol.author_dynamic(invoke, plan, DAYS[0], 12)
+    assert result.code == good.code and len(prompts) == 2
+    assert "跨日" in prompts[1] and DAYS[-12] in prompts[1]
+    for code in (
+        good.code.replace("(ctx)", "(ctx, cache={})"),
+        good.code + "\n    global days",
+        good.code + "\n    decide.days=1",
+    ):
+        assert discovery.problem(good.model_copy(update={"code": code}), plan)
+
+
+def test_stale_index_or_short_window_does_not_reserve_the_research_slot(jobs):
+    revision(jobs, "2026-12-18")
+    assert discovery.window(DAYS[:21]) is None
+    jobs.lab.index_store.research_prices = lambda *_: {
+        discovery.BENCHMARK: {d: (1, 1, "NONE", 1) for d in DAYS[:-1]}
+    }
+    assert (
+        discovery.propose(jobs, DAILY, CUTOFF, {"MARKET_DAILY": {"start": DAYS[0], "end": DAYS[-1]}}, None, None)
+        is None
+    )
+
+
+def test_rights_gaps_explained_per_leg_in_old_archives():
+    hold = sample()
+    hold["control"]["unresolvedActionDays"] = 1
+    row = {
+        "discoveryTest": {"development": {"met": True}, "holdout": {"reason": "资料不完整"}},
+        "dailyExecution": {"development": sample(), "holdout": hold},
+    }
+    discovery.annotate(row)
+    assert row["discoveryTest"] == {"development": {"met": True}, "holdout": {"reason": "对照权益未核清"}}
+
+
 def test_flow_runs_fixed_screen_with_chosen_capital_and_blocks_incomplete_comparison(jobs, monkeypatch):
     plan = prepare(jobs, True)
     job = jobs.submit(plan)["jobId"]
-    panel = SimpleNamespace(days=["2026-09-14"] * 30)
+    panel = SimpleNamespace(days=DAYS)
     monkeypatch.setattr(cross_job, "CrossPanel", lambda *_: panel)
     monkeypatch.setattr(cross_job.cross_environment, "archive", lambda *_: None)
     monkeypatch.setattr(cross_job, "image_id", lambda: "test")

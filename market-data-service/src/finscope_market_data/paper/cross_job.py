@@ -182,6 +182,8 @@ def run(jobs, job, request, invoke, program_type):
         panel = CrossPanel(root, jobs.lab.index_store, request["researchStart"], day)
         if len(panel.days) < 22:
             raise ValueError("动态股票池需要至少 12 个开发和 10 个检验交易日")
+        if fresh:
+            cross_discovery.check_window(request, panel.days)
         if managed and daily and not request.get("personalStudy"):
             cross_environment.archive(root, panel)
         if not request.get("programs"):
@@ -788,6 +790,7 @@ def reports(jobs, selected_job=None):
                 a06["regime"] = a06_regime
                 a06_regime = None
             for study in studies:
+                cross_discovery.annotate(study)
                 revision = study.get("revisionOf")
                 if revision and "revisionEffect" not in study and cross_effect.supported(request):
                     extra = cross_effect.supplement(jobs.lab.path.parent, campaign["id"],
@@ -800,7 +803,8 @@ def reports(jobs, selected_job=None):
                     revision["through"] = parent_through(db, revision["job"])
                 if study.get("portfolioAware"):
                     if (campaign["state"] == "DONE" and study.get("dailyExecution")
-                            and not request.get("personalStudy") and not study.get("revisionTest")):
+                            and not request.get("personalStudy") and not study.get("revisionTest")
+                            and not request.get("discoveryPlan")):
                         study["researchObservations"] = cross_research_feedback.desk_observations(
                             campaign["id"], study, request.get("capital"), review_at
                         )
