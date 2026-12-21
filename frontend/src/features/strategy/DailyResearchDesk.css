@@ -361,6 +361,11 @@
 .dr-discovery details p {
   padding-inline: 0;
 }
+.dr-discovery .dr-discovery-warning,
+.dr-discovery .dr-discovery-warning b,
+.dr-row [data-status="执行偏差"] {
+  color: var(--st-warn);
+}
 @container (max-width: 750px) {
   .dr-discovery-body {
     grid-template-columns: 1fr;

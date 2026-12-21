@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import * as client from '../../shared/api/client';
+import { AstraDesk } from './ResearchPanels';
 import type { VariantStudy } from './VariantComparison';
 import { CrossSectionResearch, ManagedComparisons, type CrossCampaign } from './CrossSectionResearch';
 
@@ -347,6 +348,25 @@ it('独立研究同时展示退步和无法评价，所选阶段与研究概览�
   expect(panel.getByRole('button', { name: /开发段/ })).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(panel.getByText(/证伪条件与选题范围/));
   expect(panel.getByText('市场广度')).toBeVisible();
+});
+
+it('程序有执行偏差时隔离胜负判断，两处研究详情均展示偏差', () => {
+  const batch = discoveryCampaign();
+  batch.discoveryPlan!.executionIssue = '计数器每次重置';
+  batch.studies[0].hypothesis = '按冻结的持有条件检验';
+  render(<>
+    <CrossSectionResearch campaigns={[batch]} />
+    <AstraDesk campaigns={[batch]} jobs={[{ id: batch.id, day: batch.day, state: 'DONE', dynamicUniverse: true,
+      message: '保留原回放', pair: [], versions: [] }]}>{() => null}</AstraDesk>
+  </>);
+  const desk = screen.getByLabelText('Astra 完整策略研究');
+  expect(desk).toHaveTextContent('计数器每次重置');
+  expect(desk).toHaveTextContent('按冻结的持有条件检验');
+  fireEvent.click(screen.getByRole('button', { name: '查看详情 ↓' }));
+  const panel = screen.getByLabelText('独立选题与扣费检验');
+  expect(panel).toHaveTextContent('计数器每次重置');
+  expect(panel).toHaveTextContent('两组实际成交相同');
+  expect(panel).not.toHaveTextContent('-410.00 元');
 });
 
 it('拒绝把不同冻结记录的回测结果显示在当前线索下', () => {

@@ -210,7 +210,8 @@ export function AstraDesk({ jobs, campaigns, children }: {
   const groups = [...new Set(jobs.map(job => job.direction?.mechanism).filter((name): name is string => !!name))];
   const entries = jobs.map(job => {
     const campaign = job.dynamicUniverse ? campaigns.find(batch => batch.id === job.id) : undefined;
-    return { job, name: researchName(job, campaign), study: campaign?.studies.length === 1 ? campaign.studies[0] : undefined };
+    return { job, name: researchName(job, campaign), plan: campaign?.discoveryPlan,
+      study: campaign?.studies.length === 1 ? campaign.studies[0] : undefined };
   }).filter(({ job, name }) => (!filter || job.direction?.mechanism === filter)
     && [name, '#' + job.id, job.day, job.direction?.hypothesis, job.source?.title]
       .join(' ').toLowerCase().includes(query.trim().toLowerCase()));
@@ -252,8 +253,14 @@ export function AstraDesk({ jobs, campaigns, children }: {
             {job.source?.title && <span>来源 {job.source.url
               ? <a href={job.source.url} target="_blank" rel="noreferrer">{job.source.title} ↗</a> : job.source.title}</span>}
           </div>
-          {current.study && <ResearchStages study={current.study} />}
-          <ReadingPane sections={[
+          {current.plan?.executionIssue ? <div className="rp-byline">执行偏差 · {current.plan.executionIssue}</div>
+            : current.study && <ResearchStages study={current.study} />}
+          <ReadingPane sections={current.plan ? [
+            ['研究假设', current.study?.hypothesis || current.plan.source.idea],
+            ['证伪条件', current.plan.falsifier],
+            ['对照方案', current.study?.controlDescription || current.plan.source.contrast],
+            ['选题依据', current.plan.source.detail],
+          ] : [
             ['研究假设', direction?.hypothesis], ['证伪条件', direction?.falsifier],
             ['对照方案', direction?.comparison], ['本金依据', job.funding?.reason],
           ]} />

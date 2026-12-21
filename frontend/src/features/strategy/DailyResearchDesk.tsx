@@ -26,6 +26,8 @@ export type DiscoveryPlan = {
     detail: string; idea: string; contrast: string; counterexample: string; fingerprint: string };
   hypothesis: string; comparison: string; falsifier: string; alternatives: string[]; criterion: string;
   capital: number; chosenAt: string; frozenAt: string | null; fingerprint: string;
+  executionIssue?: string | null;
+  window?: { start: string; developmentEnd: string; holdoutStart: string; end: string; holdoutDays: number } | null;
 };
 export type DiscoveryTest = Record<Phase, ObjectiveResult> & {
   metric: 'NET'; frozenAt: string; fingerprint: string; source: DiscoveryPlan['source'];
@@ -147,7 +149,9 @@ function StudyPreview({ entry, phase, forward, expanded, toggle, compare, diagno
       </> : <p className="dr-unavailable">{study?.error || study?.notice ||
         (study ? phases[phase] + '暂无整手回放，已有的研究结果可在详情中查看。' : batch.message)}</p>}
     </>}
-    {(study?.hypothesis || batch.discoveryPlan) && <div className="dr-hypothesis">
+    {batch.discoveryPlan?.executionIssue ? <div className="dr-hypothesis">
+      <b>执行偏差</b><p title={batch.discoveryPlan.executionIssue}>{batch.discoveryPlan.executionIssue}</p>
+    </div> : (study?.hypothesis || batch.discoveryPlan) && <div className="dr-hypothesis">
       <b>{batch.discoveryPlan ? '独立选题' : '研究假设'}</b>
       <p title={study?.hypothesis || batch.discoveryPlan?.source.idea}>
         {study?.hypothesis || batch.discoveryPlan?.source.idea}
@@ -179,6 +183,9 @@ function DiscoveryReview({ plan, study, phase, change, message }: {
   return <section className="dr-effect dr-feedback dr-discovery" aria-label="独立选题与扣费检验">
     <header><h4>独立选题 · {source.mechanism} · {source.title}</h4>
       <small>{frozenAt ? '冻结' : '选题'}于 {clock} 北京时间{fingerprint && ' · ' + fingerprint}</small></header>
+    {plan.executionIssue && <p className="dr-discovery-warning">
+      <b>执行偏差</b>{plan.executionIssue}。保留原始回放，仅供排查。
+    </p>}
     <div className="dr-discovery-body">
       <div>
         <p><b>历史观察{source.job && ' #' + source.job}</b>{source.start} 至 {source.end}　{source.detail}</p>
@@ -191,7 +198,8 @@ function DiscoveryReview({ plan, study, phase, change, message }: {
         {locked ? <>
           <div className="dr-phase" role="group" aria-label="独立选题检验区间">
             {(['development', 'holdout'] as const).map(key => {
-              const score = test[key];
+              const score = plan.executionIssue && !('reason' in test[key])
+                ? { reason: '执行与假设不一致' } : test[key];
               return <button type="button" key={key} aria-pressed={phase === key} onClick={() => change(key)}>
                 {phases[key]} · {'reason' in score ? '无法评价' : score.met ? '高于对照' : '未超过对照'}
                 {'reason' in score ? <small>{score.reason}</small> : <>
@@ -204,6 +212,8 @@ function DiscoveryReview({ plan, study, phase, change, message }: {
           {period && <p>{phases[phase]} · {study?.dailyExecution ? '日线开盘近似' : '开盘五分钟撮合'}
             {period.start && ' · ' + period.start + ' 至 ' + period.end}</p>}
         </> : <p>{test ? '冻结记录与检验结果不一致，暂不比较。' : study?.error || message || '等待回放结果'}</p>}
+        {!period && plan.window && <p>开发段 {plan.window.start} 至 {plan.window.developmentEnd}
+          <br />留出段 {plan.window.holdoutStart} 至 {plan.window.end} · {plan.window.holdoutDays} 日</p>}
         <p>{plan.criterion}</p>
       </div>
     </div>
@@ -471,7 +481,8 @@ export function DailyResearchDesk({ campaigns, children }: {
           const sample = sampleOf(study, phase);
           const review = forward ? study?.forwardReview : undefined;
           const day = forward ? review?.total?.end : batch.day;
-          const state = review ? reviewLabels[review.verdict] : study?.paperTier ? paperTierLabels[study.paperTier] : status(row);
+          const state = review ? reviewLabels[review.verdict] : batch.discoveryPlan?.executionIssue ? '执行偏差'
+            : study?.paperTier ? paperTierLabels[study.paperTier] : status(row);
           return <button type="button" className="dr-row" key={key} aria-pressed={active.key === key}
             ref={active.key === key ? selectedRow : undefined}
             aria-label={`研究 #${batch.id} ${study?.name ?? '研究进度'} · ${state}`}
