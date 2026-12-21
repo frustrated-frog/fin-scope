@@ -282,9 +282,8 @@ def test_rights_gaps_explained_per_leg_in_old_archives():
     assert row["discoveryTest"] == {"development": {"met": True}, "holdout": {"reason": "对照权益未核清"}}
 
 
-def test_flow_runs_fixed_screen_with_chosen_capital_and_blocks_incomplete_comparison(jobs, monkeypatch):
-    plan = prepare(jobs, True)
-    job = jobs.submit(plan)["jobId"]
+@pytest.fixture
+def replay(monkeypatch):
     panel = SimpleNamespace(days=DAYS)
     monkeypatch.setattr(cross_job, "CrossPanel", lambda *_: panel)
     monkeypatch.setattr(cross_job.cross_environment, "archive", lambda *_: None)
@@ -292,6 +291,42 @@ def test_flow_runs_fixed_screen_with_chosen_capital_and_blocks_incomplete_compar
     monkeypatch.setattr(cross_job, "PythonStrategy", lambda *_: nullcontext())
     monkeypatch.setattr(cross_job, "selection_record", lambda *_: {})
     monkeypatch.setattr(cross_mechanism_study, "verify_dates", lambda *_: None)
+
+
+def test_daily_replay_archives_verified_empty_dates_without_guessing_at_missing_events(jobs, monkeypatch, replay):
+    plan = prepare(jobs)
+    job = jobs.submit(plan)["jobId"]
+
+    def evaluate(panel, program, runtime, capital, selection, *, action_review):
+        tape = action_review.tape
+        tape.rights["A"] = []
+        monkeypatch.setattr(tape, "full_history", lambda *_: None)
+        monkeypatch.setattr(tape, "actions", lambda code, d: [] if d == DAYS[0] else None)
+        assert action_review("A", DAYS[0]) == []
+        assert action_review("A", DAYS[1]) is None
+        assert action_review("A", DAYS[1]) is None
+        hold = sample()
+        hold["control"]["unresolvedActionDays"] = 1
+        return {}, {}, {"development": sample(), "holdout": hold}
+
+    monkeypatch.setattr(cross_job.cross_managed, "evaluate", evaluate)
+    monkeypatch.setattr(cross_job, "review_batch", lambda *args, **kwargs: {})
+    cross_job.run(jobs, job, plan, lambda *_: candidate(), None)
+    with jobs.lab.db() as db:
+        data = json.loads(db.execute("SELECT result FROM paper_walk_result WHERE job=?", (job,)).fetchone()[0])
+    [row] = data["studies"].values()
+    assert row["actionReview"] == {
+        "confirmed": {DAYS[0] + "/A": {"source": "ARCHIVE"}},
+        "unresolved": [DAYS[1] + "/A"],
+    }
+    assert row["discoveryTest"]["holdout"] == {"reason": "对照权益未核清"}
+    [report] = cross_job.reports(jobs, job)[0]["studies"]
+    assert "actionReview" not in report and report["actionCoverage"] == {"confirmed": 1, "unresolved": 1}
+
+
+def test_flow_runs_fixed_screen_with_chosen_capital_and_blocks_incomplete_comparison(jobs, monkeypatch, replay):
+    plan = prepare(jobs, True)
+    job = jobs.submit(plan)["jobId"]
 
     def evaluate(panel, program, runtime, capital, selection, key, end, fill, *, freeze_inputs):
         assert key == "inflow" and program.cadence == "DAILY" and capital == 100000

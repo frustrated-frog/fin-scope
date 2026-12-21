@@ -20,7 +20,7 @@ from . import (
     cross_revision,
 )
 from . import cross_experiment_archive as archive
-from .cross_decay_recheck import ReviewTape
+from .cross_decay_recheck import EmptyDates
 from .cross_execution import ArchivedTape
 from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
@@ -29,31 +29,6 @@ from .engine import SHANGHAI, money
 from .python_runtime import PythonStrategy, image_id
 
 PHASES = cross_revision.PHASES
-
-
-class EmptyDates:
-    """Supplement absent daily coverage only. Never overwrite terms or infer a distribution."""
-
-    def __init__(self, lab, days):
-        self.tape = ReviewTape(lab.path.parent, days, (days[0], days[-1]), lab.index_store, datetime.now(SHANGHAI))
-        self.confirmed = {}
-        self.unresolved = []
-
-    def __call__(self, code, day):
-        if code not in self.tape.rights:
-            self.tape.rights[code] = self.tape.load(code)[1]
-        try:
-            events = self.tape.actions(code, day)
-        except ValueError:
-            events = None
-        if events != []:
-            self.unresolved.append(f"{day}/{code}")
-            return None
-        history = self.tape.full_history(code)
-        self.confirmed[f"{day}/{code}"] = (history.evidence(day, day) if history else None) or {
-            "source": "ARCHIVE"
-        }
-        return []
 
 
 class FrozenList(DatedSelection):

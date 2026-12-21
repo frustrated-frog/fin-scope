@@ -1,4 +1,4 @@
-"""Desk-only reconciliation against local evidence received after the original research.
+"""Reconciliation against locally archived corporate action evidence.
 
 No network calls, reruns of a decision, updates to a paper book, or changes to the original admission record.
 """
@@ -175,6 +175,31 @@ class ReviewTape(ArchivedTape):
         for field in ("dividend_per_share", "per_share_bonus", "allotment_ratio", "pay_date", "listing_date"):
             if len({e[field] for e in known if e.get(field) is not None}) > 1:
                 raise ValueError(f"{day} {code} 归档权益条款冲突")
+
+
+class EmptyDates:
+    """Supplement absent daily coverage only. Never overwrite terms or infer a distribution."""
+
+    def __init__(self, lab, days):
+        self.tape = ReviewTape(lab.path.parent, days, (days[0], days[-1]), lab.index_store, datetime.now(SHANGHAI))
+        self.confirmed = {}
+        self.unresolved = []
+
+    def __call__(self, code, day):
+        if code not in self.tape.rights:
+            self.tape.rights[code] = self.tape.load(code)[1]
+        try:
+            events = self.tape.actions(code, day)
+        except ValueError:
+            events = None
+        if events != []:
+            self.unresolved.append(f"{day}/{code}")
+            return None
+        history = self.tape.full_history(code)
+        self.confirmed[f"{day}/{code}"] = (history.evidence(day, day) if history else None) or {
+            "source": "ARCHIVE"
+        }
+        return []
 
 
 def pending(sample):

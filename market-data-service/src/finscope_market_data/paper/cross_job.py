@@ -318,6 +318,13 @@ def run(jobs, job, request, invoke, program_type):
                         elif revision:
                             development, holdout, execution, row["validation"] = cross_revision.replay(
                                 panel, candidate, runtime, baseline, request, selection, parent=frozen)
+                        elif fresh:
+                            from .cross_decay_recheck import EmptyDates
+                            review_dates = EmptyDates(jobs.lab, panel.days)
+                            development, holdout, execution = cross_managed.evaluate(
+                                panel, candidate, runtime, terms["amount"], selection, action_review=review_dates)
+                            row["actionReview"] = dict(confirmed=review_dates.confirmed,
+                                                       unresolved=sorted(set(review_dates.unresolved)))
                         else:
                             development, holdout, execution = cross_managed.evaluate(
                                 panel, candidate, runtime, terms["amount"], selection, fill=request.get("fillRaw", False),
@@ -791,6 +798,9 @@ def reports(jobs, selected_job=None):
                 a06_regime = None
             for study in studies:
                 cross_discovery.annotate(study)
+                if request.get("discoveryPlan") and study.get("actionReview"):
+                    review = study.pop("actionReview")
+                    study["actionCoverage"] = dict(confirmed=len(review["confirmed"]), unresolved=len(review["unresolved"]))
                 revision = study.get("revisionOf")
                 if revision and "revisionEffect" not in study and cross_effect.supported(request):
                     extra = cross_effect.supplement(jobs.lab.path.parent, campaign["id"],
