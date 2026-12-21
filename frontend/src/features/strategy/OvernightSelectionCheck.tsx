@@ -79,6 +79,36 @@ function ErrorTable({ scores, verified = false }: { scores: SelectionGroup['scor
   </section>;
 }
 
+function CalibrationCheck({ group }: { group: SelectionGroup }) {
+  const view = group.calibration;
+  if (!view) {
+    return null;
+  }
+  const { top } = view;
+  const error = (value?: number) => value == null ? '—' : (value * 100).toFixed(3);
+  return <details className="on-check-more">
+    <summary>分段校准对照 · {view.samples} 只次
+      {view.samples > 0 && <span> · 同股绝对误差 {error(view.original)} → {error(view.expected)} 个百分点</span>}
+      {!!view.errors && <span> · {view.errors} 个窗口无法核验</span>}</summary>
+    {view.samples ? <>
+      <table aria-label="同股分段校准误差"><thead><tr>
+        <th>平均绝对误差 / 百分点</th><th>历史均值</th><th>联合估计</th><th>原分时</th><th>分段校准</th>
+      </tr></thead><tbody><tr>
+        <th scope="row">次日 10:00 · {view.days} 日等权</th>
+        <td>{error(view.control)}</td><td>{error(view.joint)}</td><td>{error(view.original)}</td><td>{error(view.expected)}</td>
+      </tr></tbody></table>
+      <p>{view.legSamples > 0
+        ? `两段入场价一致 ${view.legSamples} 只次，开盘误差 ${error(view.opening)}、开盘至十点增量误差 ${error(view.increment)} 个百分点。`
+        : '没有可核对同一入场价的两段结算。'} 两段都以入场价为分母，往返成本只扣一次。</p>
+    </> : <p>暂无同时具备原分时估计、校准预测与有效结算的个股。</p>}
+    {top.original && top.selected && <p>同池前三配对 {top.paired} 日 · 原分时 → 校准试排，盈利比例 {ratio(top.original.profit)} → {ratio(top.selected.profit)}，
+      平均净收益 {percent(top.original.net)} → {percent(top.selected.net)}，亏损至少 2% 的占比 {ratio(top.original.loss)} → {ratio(top.selected.loss)}。
+      {top.net?.withoutBest != null && `去掉改善最大的一天后，净收益差 ${points(top.net.withoutBest)} 个百分点。`}</p>}
+    <p>未改动原榜。缺结算 {top.pending} 日，边界并列 {top.tied} 日，候选不足 {top.short} 日，不补位。
+      {group.segment !== 'FORWARD' && '事后回放仅用于诊断。'}</p>
+  </details>;
+}
+
 function ActionCheck({ group }: { group: SelectionGroup }) {
   const review = group.actionReview;
   if (!review || !group.scores.samples) {
@@ -119,6 +149,8 @@ function Picks({ day }: { day: SelectionDay }) {
   const labels = { PAIRED: '计入配对', SHORT: '共同候选不足', OPEN: missingLabel(day),
     TIED: '边界并列，单列观察', UNVERIFIED: '分时榜无法核验' };
   const { lists } = day;
+  const miss = day.calibration?.miss;
+  const calibrated = day.calibration?.status === 'PAIRED' ? day.calibration.metrics : undefined;
   return <aside className="on-check-picks">
     <h5>{day.day} <span>{labels[day.status]}</span></h5>
     {day.status === 'UNVERIFIED' ? <p>分时榜与原预测不一致，保留联合预测误差，跳过当日排名对照与模拟。</p>
@@ -142,6 +174,10 @@ function Picks({ day }: { day: SelectionDay }) {
     {!!day.uncheckedActions?.length && <p>当日 {day.uncheckedActions.length} 只已结算股票缺少除权核验。
       {day.picks?.some(stock => day.uncheckedActions?.includes(stock.code)) && '表中以＊标出。'}</p>}
     {day.picks && day.status === 'PAIRED' && <p>贡献按联合减分时的权重差乘以个股净收益计算。</p>}
+    {calibrated && <p>当日同池前三 · 分时 {percent(calibrated.original.net)}，校准试排 {percent(calibrated.selected.net)}。</p>}
+    {miss && <p>分时前三外已结算盈利最高的股票为 {miss.name || miss.code}（第 {miss.originalRank} 名），
+      预计 {percent(miss.original)}，校准 {percent(miss.expected)}，实际 <b data-change="1">{percent(miss.actual)}</b>。
+      {miss.inCalibrated ? '进入校准试排前三（含并列）。' : '未进校准试排前三。'}</p>}
     <RevisedReturns day={day} />
     {day.issues && !!Object.keys(day.issues).length
       ? <p>{Object.entries(reasonNames).map(([key, reason]) => {
@@ -284,6 +320,7 @@ export function OvernightSelectionCheck({ data, cutoff: chosenCutoff, onCutoffCh
       </div>
       <div className="on-check-grid"><PickRates group={group} /><ErrorTable scores={group.scores} /></div>
       <ActionCheck group={group} />
+      <CalibrationCheck group={group} />
       <DayReview key={`${group.segment}-${cutoff}-${group.costBps}`} days={group.history} />
       {group.benchmark && <OvernightRankBenchmark data={group.benchmark} />}
       {group.commonSources && <OvernightRankBenchmark data={group.commonSources} fixedSources />}

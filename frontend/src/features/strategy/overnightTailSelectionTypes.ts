@@ -17,6 +17,11 @@ export interface SelectionRow {
 export interface SelectionBoard {
   origin: 'FORWARD' | 'REPLAY';
   computedAt: string;
+  calibration?: {
+    days: number;
+    sourceDays: { JOINT: number; DAILY_MINUTE: number };
+    rows: Array<{ code: string; reportId: string; opening: number; increment: number; expected: number }>;
+  };
   forecast: {
     version: string;
     asOf: string;
@@ -65,6 +70,12 @@ interface SelectionErrors {
   mae: number;
 }
 export interface SelectionDay {
+  calibration?: {
+    status: SelectionDay['status'];
+    metrics?: Record<Arm, PickStats> | null;
+    miss?: { code: string; name: string | null; originalRank: number; original: number; expected: number;
+      actual: number; inCalibrated: boolean };
+  };
   day: string;
   family?: EstimateFamily;
   shared: number;
@@ -91,6 +102,19 @@ export interface RankBenchmark {
   unavailable: Array<{ method: string; available: number }>;
 }
 export interface SelectionGroup {
+  calibration?: {
+    errors: number;
+    days: number;
+    samples: number;
+    legSamples: number;
+    original?: number;
+    joint?: number;
+    control?: number;
+    expected?: number;
+    opening?: number;
+    increment?: number;
+    top: SelectionPairs;
+  };
   benchmark?: RankBenchmark;
   commonSources?: RankBenchmark;
   cutoff: string;

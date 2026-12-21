@@ -88,3 +88,18 @@ test('includes the entire original boundary tie while preserving scan order insi
   expect(within(table).getAllByLabelText(/分时3，联合第/)).toHaveLength(2);
   expect(screen.queryByRole('button', { name: /重合/ })).not.toBeInTheDocument();
 });
+
+test('compares the two legs by report without changing the order or substituting another forecast', () => {
+  const { board, job } = fixture();
+  board.origin = 'FORWARD';
+  board.calibration = { days: 21, sourceDays: { JOINT: 18, DAILY_MINUTE: 5 }, rows: [
+    { code: 'c0', reportId: 'r0', opening: -.01, increment: .006, expected: -.004 },
+    { code: 'c1', reportId: 'wrong', opening: .01, increment: .02, expected: .03 },
+  ] };
+  render(<SelectionTable board={board} job={job} onSelect={() => undefined} />);
+  const rows = within(screen.getByRole('table', { name: '分时与联合候选对照' })).getAllByRole('row');
+  expect(rows[1]).toHaveTextContent('样本c0');
+  expect(within(rows[1]).getByTitle('开盘扣费 -1.00%，至十点增量 +0.60%')).toHaveTextContent('-0.40%');
+  expect(rows[2]).toHaveTextContent('未匹配');
+  expect(screen.queryByText('+3.00%')).not.toBeInTheDocument();
+});

@@ -40,7 +40,7 @@
   color: var(--muted); background: var(--on-inset); font-size: 12px; font-weight: 500;
 }
 .on-selection tr > :first-child, .on-selection-check tr > :first-child { text-align: left; }
-.on-selection tr > :is(:nth-child(2), :nth-child(6)) { text-align: center; }
+.on-selection tr > :is(:nth-child(2), .on-range-cell) { text-align: center; }
 .on-selection tbody tr:hover, .on-selection-check tbody tr:hover { background: var(--on-active); }
 .on-selection tbody td, .on-selection-check tbody td { font: 12px var(--on-num); }
 .on-selection tbody td small { font-family: "PingFang SC", sans-serif; }

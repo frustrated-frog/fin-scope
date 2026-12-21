@@ -8,6 +8,10 @@ const probability = (value: number) => `${(value * 100).toFixed(1)}%`;
 const names = { JOINT: '联合分时', DAILY_MINUTE: '日线＋分钟', LOCAL: '个股分时' };
 const clock = (stamp: string) => stamp.slice(0, 16).replace('T', ' ');
 
+function legEstimate(board: SelectionBoard, row: SelectionRow) {
+  return board.calibration?.rows.find(r => r.reportId === row.reportId && r.code === row.code);
+}
+
 function RangeBar({ row }: { row: SelectionRow }) {
   const middle = Math.max(0, 1 - row.profit - row.loss);
   return <span className="on-range" role="img"
@@ -43,7 +47,7 @@ export function SelectionTable({ job, board, onSelect }: {
     const previous = ref?.code === row.code ? ref : undefined;
     const result = byReport.get(row.reportId);
     const direction = result?.instrumentCode === row.code ? result.direction : undefined;
-    return { row, previous, direction };
+    return { row, previous, direction, estimate: legEstimate(board, row) };
   });
   const covered = items.filter(item => item.previous).length;
   const jointFirst = observing || !covered;
@@ -78,15 +82,17 @@ export function SelectionTable({ job, board, onSelect }: {
       <span>{base?.family ? names[base.family] : '分时模型'}覆盖 {covered} 只</span>
       {priors > 0 && <span>{priors} 只仅有收盘历史比例</span>}
       <span>联合训练 {days} 日</span>
+      {board.calibration && <span>分段校准仅供对照 · 训练 {board.calibration.days} 日</span>}
     </div>
     <div className="on-selection-scroll">
       <table aria-label="分时与联合候选对照"><thead><tr>
         <th scope="col">股票</th><th scope="col">分时 → 联合</th>
         <th scope="col">分时净收益</th><th scope="col">联合净收益</th>
-        <th scope="col">盈利概率</th><th scope="col">联合收益分布</th>
+        {board.calibration && <th scope="col">分段校准</th>}
+        <th scope="col">盈利概率</th><th scope="col" className="on-range-cell">联合收益分布</th>
         <th scope="col">亏损 ≥ 2% 概率</th>{showDirection && <th scope="col">收盘上涨概率</th>}
       </tr></thead>
-      <tbody>{visible.map(({ row, previous, direction }) => {
+      <tbody>{visible.map(({ row, previous, direction, estimate }) => {
         const current = jointFirst ? row.rank : previous?.rank;
         return <tr key={row.reportId} data-leader={current != null && current <= 3}>
           <th scope="row"><button type="button" onClick={() => onSelect(row.code)}>{stocks.get(row.code) || row.code}</button>
@@ -94,7 +100,10 @@ export function SelectionTable({ job, board, onSelect }: {
           <td title={`回归收益第 ${row.returnRank} 名，条件盈利概率第 ${row.profitRank} 名`}><RankPair original={previous?.rank} joint={row.rank} observing={jointFirst} /></td>
           <td data-change={Math.sign(previous?.expected ?? 0)}>{previous ? percent(previous.expected) : <small>未覆盖</small>}</td>
           <td data-change={Math.sign(row.expected)}>{percent(row.expected)}</td>
-          <td>{probability(row.profit)}</td><td><RangeBar row={row} /></td><td>{probability(row.loss)}</td>
+          {board.calibration && <td data-change={Math.sign(estimate?.expected ?? 0)}
+            title={estimate && `开盘扣费 ${percent(estimate.opening)}，至十点增量 ${percent(estimate.increment)}`}>
+            {estimate ? percent(estimate.expected) : <small>未匹配</small>}</td>}
+          <td>{probability(row.profit)}</td><td className="on-range-cell"><RangeBar row={row} /></td><td>{probability(row.loss)}</td>
           {showDirection && <td>{row.priorOnly ? <small>仅历史比例</small> : direction?.upProbability != null
             ? probability(direction.upProbability) : <small>无方向预测</small>}</td>}
         </tr>;
@@ -107,6 +116,7 @@ export function SelectionTable({ job, board, onSelect }: {
       <details><summary>排序依据{excluded.length ? ` · ${excluded.length} 只未入榜` : ''}</summary>
         <p>{covered ? '分时净收益相同保留并列和原显示顺序。' : '分时估计暂不可用，本窗只显示联合顺序。'}联合顺序以回归净收益名次计两份、条件盈利概率名次计一份，同分优先盈利概率，两项相同保留并列。缺少分时估计的股票列在分时榜末尾。</p>
         <p>表中的联合估计综合条件分布和历史收益分布。收盘上涨相对决策价判断，和次日 10:00 的扣费盈利分开。历史比例不参与个股方向排名。</p>
+        {board.calibration && <p>分段校准将开盘扣费收益与开盘到 10:00 的增量相加，两段都以入场价为分母。联合分时有 {board.calibration.sourceDays.JOINT} 日可用，日线＋分钟有 {board.calibration.sourceDays.DAILY_MINUTE} 日可用。校准值不影响当前顺序。</p>}
         <p>每窗至少 6 只，训练至少 8 日。此次共 {board.forecast.samples} 条记录，最新结算于 {clock(board.forecast.through)}。
           {replay && '联合结果事后计算，不计入前向成绩。'}</p>
         {excluded.map(r => <p key={r.instrumentCode}>{stocks.get(r.instrumentCode) ?? r.instrumentCode} · {r.reason ?? '没有完整的按时预测'}</p>)}
@@ -120,9 +130,11 @@ export function SelectionReading({ board, code, reportId }: { board: SelectionBo
   if (!row) {
     return null;
   }
+  const estimate = legEstimate(board, row);
   return <div className="on-selection-reading">
     <b>次日 10:00 · 联合第 {row.rank} 名 · {board.origin === 'REPLAY' ? '历史试算' : '当时冻结'}</b>
     <p>排序用回归净收益 {percent(row.returnSignal)}（第 {row.returnRank} 名，计两份）和条件盈利概率 {probability(row.profitSignal)}（第 {row.profitRank} 名，计一份）。</p>
     <p>合并两组收益分布后，扣费期望 {percent(row.expected)}，盈利概率 {probability(row.profit)}，亏损至少 2% 的概率 {probability(row.loss)}。</p>
+    {estimate && <p>分段校准对照 · 开盘扣费 {percent(estimate.opening)}，至 10:00 增量 {percent(estimate.increment)}，合计 {percent(estimate.expected)}。</p>}
   </div>;
 }

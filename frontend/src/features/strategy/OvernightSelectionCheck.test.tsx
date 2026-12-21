@@ -226,3 +226,21 @@ test('shows the later settlement clock only for a rechecked replay and keeps the
   await userEvent.click(screen.getByRole('button', { name: '开发段' }));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
+
+test('separates same-stock calibration from the published ranking and follows the selected day', async () => {
+  const g = group('HOLDOUT', '14:30');
+  g.calibration = { days: 5, samples: 79, legSamples: 76, errors: 0, top: g.top,
+    control: .02165, joint: .02151, original: .02497, expected: .02194, opening: .013, increment: .02114 };
+  g.history[0].calibration = { status: 'PAIRED', metrics: g.history[0].metrics,
+    miss: { code: 'c7', name: '漏选样本', originalRank: 8, original: -.01, expected: .002, actual: .05, inCalibrated: true } };
+  const data = { forward: summary('FORWARD', []), replay: summary('REPLAY', [g]) };
+  render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByText(/分段校准对照/));
+  expect(screen.getByRole('table', { name: '同股分段校准误差' })).toHaveTextContent('2.194');
+  expect(screen.getByText(/两段入场价一致 76/)).toHaveTextContent('2.114');
+  expect(screen.getByText(/漏选样本/)).toHaveTextContent('进入校准试排前三');
+  await userEvent.click(screen.getByRole('button', { name: '12-18' }));
+  expect(screen.queryByText(/漏选样本/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '前向冻结' }));
+  expect(screen.queryByText(/分段校准对照/)).not.toBeInTheDocument();
+});
