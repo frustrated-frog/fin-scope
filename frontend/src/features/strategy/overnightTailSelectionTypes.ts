@@ -1,5 +1,57 @@
 import type { EstimateFamily } from './overnightTypes';
 
+export interface OpeningRow {
+  code: string;
+  name?: string | null;
+  reportId: string;
+  expected: number;
+  status: 'PENDING' | 'SETTLED' | 'NO_QUOTE' | 'MISSING_EXIT' | 'EX_DATE';
+  frozenAt?: string;
+  first?: number;
+  close?: number;
+  probability?: number;
+  p10?: number;
+  p90?: number;
+  expectedMove?: number;
+  actualMove?: number;
+  updatedNet?: number;
+  actualNet?: number;
+  verified?: boolean;
+}
+
+interface OpeningMetrics {
+  samples: number;
+  quotes: number;
+  candidates: number;
+  unchecked: number;
+  correct?: number;
+  called?: number;
+  up?: number;
+  brier?: number;
+  coverage?: number;
+  flatMae?: number;
+  mae?: number;
+  tailMae?: number;
+  updatedMae?: number;
+}
+
+export interface OpeningGroup extends OpeningMetrics {
+  cutoff: string;
+  costBps: number;
+  days: number;
+  gainWithoutBest?: number;
+  windows: Array<OpeningMetrics & {
+    day: string; signalDate: string; trainingThrough: string; family: EstimateFamily; rows: OpeningRow[];
+  }>;
+}
+
+export interface OpeningReport {
+  origin: 'FORWARD' | 'REPLAY';
+  through: string;
+  groups: OpeningGroup[];
+  skipped: Array<{ day: string; reason: 'NOT_FROZEN' | 'UNVERIFIED' | 'SHORT' | 'NO_TAIL' }>;
+}
+
 export interface SelectionRow {
   code: string;
   reportId: string;

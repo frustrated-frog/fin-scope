@@ -1,0 +1,138 @@
+import { useState } from 'react';
+import { percent } from './OvernightHorizons';
+import type { OpeningGroup, OpeningRow } from './overnightTailSelectionTypes';
+import type { OvernightQuantEvaluation } from './overnightTypes';
+import './OvernightSelection.css';
+import './OvernightOpeningCheck.css';
+
+const points = (n?: number) => n == null ? '—' : (100 * n).toFixed(3);
+const ratio = (n?: number) => n == null ? '—' : `${(100 * n).toFixed(1)}%`;
+function move(n?: number) {
+  if (n == null || n === 0 || Math.abs(n) >= .00005) {
+    return percent(n);
+  }
+  return Math.abs(n) < .000005 ? (n > 0 ? '微涨' : '微跌') : `${n > 0 ? '+' : ''}${(100 * n).toFixed(3)}%`;
+}
+const missing = { NO_TAIL: '前一交易日无准时原榜', SHORT: '训练或校准样本不足', UNVERIFIED: '冻结记录核验失败', NOT_FROZEN: '无前向冻结' };
+const statuses = { NO_QUOTE: '无有效首根线', PENDING: '等待十点', MISSING_EXIT: '缺有效结算', EX_DATE: '除权日剔除', SETTLED: '已结算' };
+const families = { JOINT: '联合分时', DAILY_MINUTE: '日线＋分钟', LOCAL: '个股分时' };
+
+function Measures({ group }: { group: OpeningGroup }) {
+  if (!group.samples) {
+    return <p className="on-check-empty">已取得 {group.quotes} / {group.candidates} 份预测，尚无可配对的十点结算。</p>;
+  }
+  return <div className="on-check-grid">
+    <section className="on-check-block">
+      <h5>平均绝对误差<span>{group.days} 日等权 · 单位为百分点</span></h5>
+      <table aria-label="十点预测误差"><thead><tr><th>预测区间</th><th>对照</th><th>对照误差</th><th>修正误差</th></tr></thead>
+        <tbody><tr><th scope="row">09:35 至十点</th><td>价格不变</td><td>{points(group.flatMae)}</td><td>{points(group.mae)}</td></tr>
+          <tr><th scope="row">尾盘至十点</th><td>原分时榜</td><td>{points(group.tailMae)}</td><td>{points(group.updatedMae)}</td></tr></tbody>
+      </table>
+      <p>全程误差包含已经看到的前五分钟。
+        {group.gainWithoutBest != null && `去掉改善最大的一天后，剩余时段误差比价格不变${group.gainWithoutBest < 0 ? '高' : '低'} ${points(Math.abs(group.gainWithoutBest))} 个百分点。`}</p>
+    </section>
+    <section className="on-check-block">
+      <h5>剩余 25 分钟方向<span>超过 50% 计为看涨 · 平盘计未涨</span></h5>
+      <table aria-label="剩余时段方向与区间"><thead><tr>
+        <th>方向命中</th><th>看涨 / 实涨</th><th>全猜未涨命中</th><th>Brier</th><th>区间覆盖</th>
+      </tr></thead><tbody><tr>
+        <td>{group.correct} / {group.samples}</td><td>{group.called} / {group.up}</td>
+        <td>{group.up == null ? '—' : group.samples - group.up} / {group.samples}</td>
+        <td>{group.brier?.toFixed(4)}</td><td>{ratio(group.coverage)}</td>
+      </tr></tbody></table>
+      <p>固定猜 50% 的概率误差为 0.2500，越低越好。区间目标覆盖 80%。
+        {group.candidates} 只次中有 {group.quotes} 份预测，已配对 {group.samples} 只次，其中 {group.unchecked} 只次待核除权。</p>
+    </section>
+  </div>;
+}
+
+function Interval({ row, span }: { row: OpeningRow; span: number }) {
+  if (row.p10 == null || row.p90 == null) {
+    return <small>未覆盖</small>;
+  }
+  const left = (n: number) => `${50 + 50 * n / span}%`;
+  const text = `${percent(row.p10)} 至 ${percent(row.p90)}`;
+  return <span className="on-opening-interval" role="img" aria-label={`80% 区间 ${text}，实际 ${percent(row.actualMove)}`} title={text}>
+    <i style={{ left: left(row.p10), width: `${50 * (row.p90 - row.p10) / span}%` }} />
+    {row.actualMove != null && <b data-outside={row.actualMove < row.p10 || row.actualMove > row.p90}
+      style={{ left: left(row.actualMove) }} />}
+  </span>;
+}
+
+function StockRows({ rows, replay }: { rows: OpeningRow[]; replay: boolean }) {
+  const span = Math.max(.01, ...rows.flatMap(r => [Math.abs(r.p10 ?? 0), Math.abs(r.p90 ?? 0), Math.abs(r.actualMove ?? 0)]));
+  return <div className="on-check-scroll">
+    <table aria-label="开盘后逐股修正"><thead><tr>
+      <th>原榜顺序</th><th>{replay ? '09:35 价格 / 元' : '冻结时刻'}</th><th>前五分钟</th>
+      <th>上涨概率</th><th>预计后 25 分钟</th><th>80% 区间与实际</th><th>实际后 25 分钟</th>
+      <th>原榜预计净收益</th><th>更新后估算</th><th>实际净收益</th>
+    </tr></thead><tbody>{rows.map((r, i) => <tr key={r.reportId}>
+      <th scope="row" title={r.code}><small>{String(i + 1).padStart(2, '0')}</small> {r.name || r.code}</th>
+      <td title={r.close == null ? undefined : `09:35 收盘价 ${r.close.toFixed(2)} 元`}>
+        {replay ? r.close?.toFixed(2) ?? '—' : r.frozenAt?.slice(11, 19) ?? '—'}</td>
+      <td data-change={Math.sign(r.first ?? 0)}>{percent(r.first)}</td><td>{ratio(r.probability)}</td>
+      <td data-change={Math.sign(r.expectedMove ?? 0)}>{move(r.expectedMove)}</td>
+      <td><Interval row={r} span={span} /></td>
+      <td data-change={Math.sign(r.actualMove ?? 0)}>{r.actualMove != null ? move(r.actualMove) : <small>{statuses[r.status]}</small>}</td>
+      <td data-change={Math.sign(r.expected)}>{percent(r.expected)}</td>
+      <td data-change={Math.sign(r.updatedNet ?? 0)}>{percent(r.updatedNet)}</td>
+      <td data-change={Math.sign(r.actualNet ?? 0)}>{percent(r.actualNet)}{r.verified === false && <sup title="除权待核">＊</sup>}</td>
+    </tr>)}</tbody></table>
+  </div>;
+}
+
+export function OvernightOpeningCheck({ data, cutoff, onCutoffChange }: {
+  data: NonNullable<OvernightQuantEvaluation['shadow']>; cutoff: string; onCutoffChange: (value: string) => void;
+}) {
+  const [source, setSource] = useState<'FORWARD' | 'REPLAY'>();
+  const [date, setDate] = useState('');
+  const [cost, setCost] = useState<number>();
+  const replay = source ? source === 'REPLAY' : !data.openingError && !data.opening?.groups.length && !!data.openingReplay;
+  const report = replay ? data.openingReplay : data.opening;
+  const groups = report?.groups.filter(g => g.cutoff === cutoff) ?? [];
+  const group = groups.find(g => g.costBps === cost) ?? groups[0];
+  const day = group?.windows.find(w => w.day === date) ?? group?.windows[0];
+  const error = replay ? data.openingReplayError : data.openingError;
+  return <section className="on-selection-check on-opening" aria-label="开盘后预测修正">
+    <header>
+      <h4>09:35 → 10:00 <span>剩余走势</span></h4>
+      <div className="on-order" role="group" aria-label="原尾盘档位">
+        {['14:30', '14:45'].map(time => <button type="button" key={time}
+          aria-pressed={time === cutoff} onClick={() => onCutoffChange(time)}>{time}</button>)}
+      </div>
+      <div className="on-order" role="group" aria-label="修正记录来源">
+        <button type="button" aria-pressed={!replay} onClick={() => setSource('FORWARD')}>前向冻结</button>
+        <button type="button" aria-pressed={replay} onClick={() => setSource('REPLAY')}>历史回放</button>
+      </div>
+      {groups.length > 1 && <select aria-label="往返成本" value={group.costBps} onChange={e => setCost(Number(e.target.value))}>
+        {groups.map(g => <option key={g.costBps} value={g.costBps}>{g.costBps} 基点</option>)}
+      </select>}
+      <span className="on-origin" data-preview={replay}>{replay ? '事后回放 · 不计前向成绩' : '当时冻结'}
+        {report && ` · 截至 ${report.through.slice(0, 16).replace('T', ' ')}`}</span>
+    </header>
+    {error && <p role="alert">当前来源读取失败，未替换为其他记录。</p>}
+    {replay && !data.openingError && data.opening?.skipped[0] && !data.opening.groups.length &&
+      <p className="on-check-empty">最近兑现日 {data.opening.skipped[0].day} · {missing[data.opening.skipped[0].reason]}。下方仅展示历史试算。</p>}
+    {group && day ? <>
+      <div className="on-check-source">
+        <b>{group.windows[group.windows.length - 1].day} — {group.windows[0].day}</b>
+        <span>兑现日 · 往返 {group.costBps} 基点 · 同股首次十点结算</span>
+        <span>{replay ? '使用存档分钟线，无法确认当时到达时间' : '首根五分钟线结束后取价，09:40 前逐股冻结'}</span>
+      </div>
+      <Measures group={group} />
+      <div className="on-opening-days">
+        <div className="on-order" role="group" aria-label="兑现日">
+          {group.windows.map(w => <button type="button" key={w.day} aria-pressed={w.day === day.day}
+            onClick={() => setDate(w.day)}>{w.day.slice(5)}</button>)}
+        </div>
+        <span>{day.signalDate} {cutoff} · {families[day.family]} → {day.day} 十点</span>
+        <b>{day.samples ? `当日命中 ${day.correct} / ${day.samples}` : `已取价 ${day.quotes} / ${day.candidates}`}</b>
+      </div>
+      <StockRows rows={day.rows} replay={replay} />
+      <p className="on-check-empty">蓝带为剩余涨跌幅区间，中央线为零，圆点为实际值，越界标橙。更新后净收益仅在结算后用同一入场价折算。
+        ＊除权待核。训练与校准截至 {day.trainingThrough}，原榜顺序保持不变。</p>
+    </> : !error && <p className="on-check-empty">{cutoff} 暂无{replay ? '回放' : '按时冻结的修正'}记录。缺行情不补位，未到期不评分。</p>}
+    {!!report?.skipped.length && <p className="on-check-empty">
+      {report.skipped.map(s => `${s.day.slice(5)} ${missing[s.reason]}`).join(' · ')}</p>}
+  </section>;
+}

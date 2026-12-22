@@ -1,0 +1,57 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, test, vi } from 'vitest';
+import type { ShadowSummary } from './overnightShadowTypes';
+import type { OpeningReport } from './overnightTailSelectionTypes';
+import { OvernightOpeningCheck } from './OvernightOpeningCheck';
+
+const through = '2026-12-22T18:56:00';
+const forward: ShadowSummary = { origin: 'FORWARD', start: null, end: null, through, directions: [], groups: [], accounts: [] };
+const stats = { samples: 1, quotes: 1, candidates: 1, unchecked: 1, correct: 0, called: 0, up: 1, brier: .27,
+  coverage: 1, flatMae: .02, mae: .03, tailMae: .05, updatedMae: .03 };
+const latest = { ...stats, day: '2026-12-22', signalDate: '2026-12-21', trainingThrough: '2026-12-21', family: 'JOINT' as const,
+  rows: [{ code: 'A', name: '样本甲', reportId: 'first', status: 'SETTLED' as const, expected: -.01, first: .02,
+    close: 11, expectedMove: -.01, probability: .48, p10: -.03, p90: .04, actualMove: .02, actualNet: .04,
+    updatedNet: .01, verified: false }] };
+const openingReplay: OpeningReport = { origin: 'REPLAY', through, skipped: [], groups: [
+  { ...stats, cutoff: '14:45', costBps: 20, days: 2, windows: [latest,
+    { ...latest, day: '2026-12-21', signalDate: '2026-12-18', rows: [{ ...latest.rows[0], name: '样本乙' }] }] },
+] };
+
+test('keeps the flat benchmark, the prior net estimate and the selected day distinct', async () => {
+  const change = vi.fn();
+  const opening: OpeningReport = { origin: 'FORWARD', through, groups: [], skipped: [{ day: '2026-12-22', reason: 'NO_TAIL' }] };
+  render(<OvernightOpeningCheck data={{ forward, openingReplay, opening }} cutoff="14:45" onCutoffChange={change} />);
+  expect(screen.getByText(/事后回放 · 不计前向成绩/)).toBeVisible();
+  const metrics = screen.getByRole('table', { name: '十点预测误差' });
+  expect(within(metrics).getByText('价格不变').closest('tr')).toHaveTextContent('2.0003.000');
+  expect(within(metrics).getByText('原分时榜').closest('tr')).toHaveTextContent('5.0003.000');
+  expect(screen.getByRole('img', { name: '80% 区间 -3.00% 至 +4.00%，实际 +2.00%' })).toBeVisible();
+  expect(screen.getByText(/样本甲/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '12-21' }));
+  expect(screen.getByText(/样本乙/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '14:30' }));
+  expect(change).toHaveBeenCalledWith('14:30');
+  await userEvent.click(screen.getByRole('button', { name: '前向冻结' }));
+  expect(screen.queryByText(/样本乙/)).not.toBeInTheDocument();
+  expect(screen.getByText(/前一交易日无准时原榜/)).toBeVisible();
+});
+
+test('shows frozen time while withholding realized metrics before settlement', () => {
+  const base = { samples: 0, candidates: 2, quotes: 1, unchecked: 0 };
+  const pending = { ...latest, ...base, rows: [
+    { code: 'X', reportId: 'live', status: 'PENDING' as const, frozenAt: '2026-12-22T09:35:45',
+      probability: .51, expectedMove: -.000036, expected: .011 },
+    { code: 'Y', reportId: 'missing', status: 'NO_QUOTE' as const, expected: -.004 },
+  ] };
+  const opening: OpeningReport = { origin: 'FORWARD', through, skipped: [], groups: [
+    { ...base, cutoff: '14:30', costBps: 10, days: 0, windows: [pending] },
+  ] };
+  render(<OvernightOpeningCheck data={{ forward, openingReplay, opening }} cutoff="14:30" onCutoffChange={() => undefined} />);
+  expect(screen.getByText('09:35:45')).toBeVisible();
+  expect(screen.getByText('-0.004%')).toBeVisible();
+  expect(screen.getByText('等待十点')).toBeVisible();
+  expect(screen.getByText('无有效首根线')).toBeVisible();
+  expect(screen.getByText(/尚无可配对/)).toBeVisible();
+  expect(screen.queryByRole('table', { name: '十点预测误差' })).not.toBeInTheDocument();
+});

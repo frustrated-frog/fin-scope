@@ -1,4 +1,4 @@
-import type { SelectionBoard } from './overnightTailSelectionTypes';
+import type { OpeningReport, SelectionBoard } from './overnightTailSelectionTypes';
 import type { PoolAudit, RiskDay } from './overnightPoolTypes';
 import type { ShadowStudy, ShadowSummary } from './overnightShadowTypes';
 import type { OvernightJointPrediction, OvernightJointState } from './overnightJointTypes';
@@ -66,7 +66,10 @@ export interface OvernightQuantFactors {
 }
 export interface OvernightQuantEvaluation {
   poolAudit?: PoolAudit; poolAuditError?: string; poolAuditDeferred?: boolean;
-  shadow?: { forward: ShadowSummary; replay?: ShadowSummary };
+  shadow?: {
+    forward: ShadowSummary; replay?: ShadowSummary;
+    opening?: OpeningReport; openingReplay?: OpeningReport; openingError?: string; openingReplayError?: string;
+  };
   shadowError?: string;
   sourceHistory?: Array<{ poolVersion?: string; cutoff: string; target: ExitHorizon; windows: number; paired: number; base: number | null; expanded: number | null }>;
   start: string; end: string; groups: Array<{ origin: 'REPLAY' | 'FORWARD'; cutoff: string; target: string;

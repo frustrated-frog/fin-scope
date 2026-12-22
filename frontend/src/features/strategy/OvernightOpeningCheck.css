@@ -1,0 +1,27 @@
+.on-opening .on-opening-days {
+  display: flex; align-items: center; gap: 14px; padding: 10px 14px;
+  border-top: 1px solid var(--overnight-rule); color: var(--muted);
+}
+.on-opening-days b { margin-left: auto; color: var(--ink); font-weight: 500; }
+.on-opening .on-check-scroll { max-height: 360px; }
+.on-opening .on-check-scroll tr > * { padding: 7px; }
+.on-opening .on-check-scroll th:first-child { padding-left: 14px; }
+.on-opening .on-check-scroll th small { margin-right: 6px; font-family: var(--on-num); }
+.on-opening .on-check-scroll thead th { z-index: 1; }
+.on-opening .on-check-scroll tr > :nth-child(6) { text-align: center; }
+.on-opening-interval {
+  display: inline-block; position: relative; width: clamp(90px, 10vw, 165px);
+  height: 12px; vertical-align: middle; background: var(--on-inset);
+}
+.on-opening-interval::after {
+  content: ''; position: absolute; inset: 0 50% 0 auto; border-right: 1px solid var(--muted);
+}
+.on-opening-interval i {
+  position: absolute; inset-block: 2px; border-radius: 2px;
+  background: color-mix(in srgb, var(--overnight-blue) 58%, transparent);
+}
+.on-opening-interval b {
+  position: absolute; z-index: 1; top: 50%; transform: translate(-50%, -50%);
+  border-radius: 50%; width: 6px; height: 6px; background: var(--ink);
+}
+.on-opening-interval b[data-outside=true] { background: var(--overnight-amber); }

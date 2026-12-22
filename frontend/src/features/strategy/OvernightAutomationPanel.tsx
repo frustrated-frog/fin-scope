@@ -11,6 +11,7 @@ import { ShadowPerformance, ShadowRanking } from './OvernightShadow';
 import { LivePoolRisk } from './OvernightPoolRisk';
 import { OvernightPoolAudit } from './OvernightPoolAudit';
 import { OvernightSelectionCheck } from './OvernightSelectionCheck';
+import { OvernightOpeningCheck } from './OvernightOpeningCheck';
 import { SelectionTable, SelectionReading } from './OvernightSelection';
 import { OvernightMatrix } from './OvernightMatrix';
 import { OvernightSheet } from './OvernightSheet';
@@ -26,7 +27,7 @@ const states: Record<string, string> = {
 const formatTime = (value?: string) => value ? value.slice(0, 16).replace('T', ' ') : '待确认';
 
 const automationUrl = '/api/quant/overnight/automation';
-type AnalysisView = 'selection' | 'shadow' | 'direction' | 'pool' | 'factors';
+type AnalysisView = 'selection' | 'opening' | 'shadow' | 'direction' | 'pool' | 'factors';
 type RankingView = 'board' | 'horizon' | 'direction' | 'factor' | 'shadow';
 type PerformanceState = Pick<OvernightAutomationState, 'jobs' | 'joint'> & {
   history?: Pick<NonNullable<OvernightAutomationState['history']>, 'quantFactorComparison'>;
@@ -191,6 +192,8 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
     {view === 'history' ? null : view === 'performance' ? performance.state && <>
       <div className="on-studies" role="group" aria-label="检验项目">
         {canCompare && <button type="button" aria-pressed={metric === 'selection'} onClick={() => setAnalysis('selection')}>主榜检验</button>}
+        {tail && comparison?.shadow && <button type="button" aria-pressed={metric === 'opening'}
+          onClick={() => setAnalysis('opening')}>09:35 修正</button>}
         {comparison?.shadow && <button type="button" aria-pressed={metric === 'shadow'} onClick={() => setAnalysis('shadow')}>V2 预测检验</button>}
         <button type="button" aria-pressed={metric === 'direction'} onClick={() => setAnalysis('direction')}>方向与误差</button>
         {tail && (deferredPool || comparison?.poolAudit || comparison?.poolAuditError) &&
@@ -200,6 +203,8 @@ export function OvernightAutomationPanel({ mode, records, renderReport, position
       {comparison?.shadowError && <p role="alert">V2 统计暂不可用</p>}
       {metric === 'selection' && comparison?.shadow && <OvernightSelectionCheck data={comparison.shadow}
         cutoff={chosenWindow || activeWindow} onCutoffChange={setChosenWindow} />}
+      {metric === 'opening' && tail && comparison?.shadow && <OvernightOpeningCheck data={comparison.shadow}
+        cutoff={chosenWindow || activeWindow || '14:30'} onCutoffChange={setChosenWindow} />}
       {metric === 'shadow' && comparison && <ShadowPerformance data={comparison} mode={mode} />}
       {metric === 'pool' && tail && <>
         {poolError && <p role="alert">{poolError}
