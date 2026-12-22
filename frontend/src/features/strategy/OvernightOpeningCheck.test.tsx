@@ -126,6 +126,7 @@ test('does not assign a rank or a hit before the collection window closes', asyn
 test.each([
   ['activityProbability', '开盘量价'],
   ['typicalProbability', '十日走势与量能'],
+  ['balancedProbability', '开盘与十点预期差'],
 ] as const)('reports the chosen %s model and preserves the archived probability', async (field, name) => {
   const directionSelection = { field, days: 9, samples: 152, through: '2026-12-18' };
   const window = { ...latest, directionSelection, rows: [{ ...latest.rows[0], probability: .53, cohortProbability: .47 }] };

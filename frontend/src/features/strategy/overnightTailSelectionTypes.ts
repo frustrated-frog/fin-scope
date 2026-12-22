@@ -110,7 +110,7 @@ export interface OpeningGroup extends OpeningMetrics {
   windows: Array<OpeningMetrics & {
     day: string; signalDate: string; trainingThrough: string; family: EstimateFamily; rows: OpeningRow[];
     directionSelection?: {
-      field: 'baseProbability' | 'cohortProbability' | 'activityProbability' | 'typicalProbability';
+      field: 'baseProbability' | 'cohortProbability' | 'activityProbability' | 'typicalProbability' | 'balancedProbability';
       days: number; samples: number; through: string | null;
     } | null;
   }>;

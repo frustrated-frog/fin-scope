@@ -22,6 +22,7 @@ const statuses = { NO_QUOTE: '无有效首根线', PENDING: '等待十点', MISS
 const families = { JOINT: '联合分时', DAILY_MINUTE: '日线＋分钟', LOCAL: '个股分时' };
 const directionNames = {
   baseProbability: '基础版', cohortProbability: '原榜方向', activityProbability: '开盘量价', typicalProbability: '十日走势与量能',
+  balancedProbability: '开盘与十点预期差',
 };
 
 function DirectionCheck({ stats }: { stats: OpeningDirection }) {

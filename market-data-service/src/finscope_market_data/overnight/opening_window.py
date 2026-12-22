@@ -37,7 +37,7 @@ def intact(value):
     return value.get('fingerprint') == digest({k: v for k, v in value.items() if k != 'fingerprint'})
 
 
-def cohorts(db, day):
+def cohorts(db, day, *, spreads=None):
     signal = previous_session(date.fromisoformat(day))
     if not signal:
         return {}
@@ -63,11 +63,23 @@ def cohorts(db, day):
             continue
         result[cutoff] = {'signalDate': str(signal), 'costBps': costs.pop(), 'family': family,
                           'rows': [{k: r[k] for k in ('code', 'name', 'reportId', 'expected')} for r in rows]}
+    if spreads is not None:
+        for code, value in opening_direction.joint_spreads(result, prior).items():
+            spreads[day, code] = value
     return result
 
 
 def codes(cohorts):
     return sorted({r['code'] for group in cohorts.values() for r in group['rows']})
+
+
+def sources_match(plan, groups, spreads):
+    if groups != plan['groups']:
+        return False
+    balance = (plan.get('cohortModel') or {}).get('balance')
+    if balance is None:
+        return True
+    return balance['references'] == {c: value for (day, c), value in spreads.items() if day == plan['day']}
 
 
 def read(db, key):
@@ -79,16 +91,20 @@ def valid_plan(plan, day, through):
     start, end = bounds(day)
     fit = plan['model']
     cohort = plan.get('cohortModel')
+    balance = cohort.get('balance') if cohort else None
     extremes = plan.get('extremeModel')
     activity = plan.get('activityModel')
     typical = activity.get('typical') if activity else None
     selection = plan.get('directionSelection')
     return (plan['version'] == model.VERSION and plan['origin'] == 'FORWARD' and plan['day'] == day
             and intact(plan) and start <= datetime.fromisoformat(plan['frozenAt']) < min(end, through)
+            and (balance is None or (balance.get('version') == opening_direction.BALANCED_VERSION
+                 and balance.get('cohortId') == cohort['trainingId']))
             and (typical is None or (cohort is not None and typical.get('version') == opening_activity.TYPICAL_VERSION
                  and typical.get('cohortId') == cohort['trainingId']))
             and (selection is None or (activity is not None and selection['field'] in opening_direction.FIELDS
                  and (selection['field'] != opening_direction.TYPICAL or typical is not None)
+                 and (selection['field'] != opening_direction.BALANCED or balance is not None)
                  and (selection['through'] is None or selection['through'] < day)))
             and (activity is None or (cohort is not None and activity.get('version') == opening_activity.VERSION
                  and activity.get('cohortId') == cohort['trainingId']))
@@ -106,6 +122,8 @@ def forecast(plan, code, bar):
     values = model.predict(plan['model'], bar)
     if plan.get('cohortModel'):
         values['cohortProbability'] = opening_direction.predict(plan['cohortModel'], bar)
+        if plan['cohortModel'].get('balance'):
+            values[opening_direction.BALANCED] = opening_direction.predict_balanced(plan['cohortModel'], code, bar)
         if plan.get('activityModel'):
             values['activityProbability'] = opening_activity.predict(
                 plan['activityModel'], code, bar, values['cohortProbability'])
@@ -142,8 +160,10 @@ def exit_price(entry, net, cost):
     return entry * (1 + net + cost / 10000)
 
 
-def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, by_cutoff=None):
+def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, by_cutoff=None, spreads=None):
     """Use actual past candidate lists, not the pre-selection returns of today's winners."""
+    if spreads is None:
+        spreads = {}
     cursor = date.fromisoformat(day)
     through = datetime.fromisoformat(day)
     sessions = []
@@ -153,9 +173,9 @@ def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, by_cutoff=None)
             break
         trade = str(cursor)
         seen, rows = set(), []
-        groups = cohorts(db, trade)
+        groups = cohorts(db, trade, spreads=spreads)
         plan = read(db, plan_key(trade))
-        if plan and (not valid_plan(plan, trade, through) or plan['groups'] != groups):
+        if plan and (not valid_plan(plan, trade, through) or not sources_match(plan, groups, spreads)):
             continue
         quotes = {}
         for cutoff, group in groups.items():
@@ -200,10 +220,11 @@ def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, by_cutoff=None)
 
 
 def prepare(db, day):
-    groups = cohorts(db, day)
+    spreads = {}
+    groups = cohorts(db, day, spreads=spreads)
     names = codes(groups)
     by_cutoff = {}
-    holdout = calibration(db, day, by_cutoff=by_cutoff) if len(names) >= MIN_PEERS else []
+    holdout = calibration(db, day, by_cutoff=by_cutoff, spreads=spreads) if len(names) >= MIN_PEERS else []
     fit = None
     if holdout:
         split = min(r[0] for r in holdout)
@@ -211,7 +232,7 @@ def prepare(db, day):
         fit = model.fit(training + holdout, day)
     plan = {'version': model.VERSION, 'day': day, 'groups': groups, 'model': fit}
     if fit:
-        plan['cohortModel'] = opening_direction.fit(holdout, day)
+        plan['cohortModel'] = opening_direction.fit(holdout, day, spreads=spreads)
         if plan['cohortModel']:
             plan['activityModel'] = opening_activity.fit(db, holdout, names, day, plan['cohortModel'])
             if plan['activityModel']:
@@ -220,7 +241,9 @@ def prepare(db, day):
                     for row in by_cutoff.get(cutoff, ()):
                         forward.setdefault(row[:2], row)
                 plan['directionSelection'] = opening_direction.select(
-                    forward.values(), day, by_cutoff=by_cutoff, include_typical=bool(plan['activityModel'].get('typical')))
+                    forward.values(), day, by_cutoff=by_cutoff,
+                    include_typical=bool(plan['activityModel'].get('typical')),
+                    include_balanced=bool(plan['cohortModel'].get('balance')))
             plan['extremeModel'] = opening_extremes.fit(training + holdout, day)
     return plan
 
