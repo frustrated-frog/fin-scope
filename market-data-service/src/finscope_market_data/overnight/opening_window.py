@@ -5,7 +5,8 @@ import json
 import logging
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import opening_direction, opening_update as model, tail_selection_review as review
+from finscope_market_data.overnight import opening_direction, opening_extremes, opening_update as model
+from finscope_market_data.overnight import tail_selection_review as review
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.source_comparison import on_time
@@ -78,8 +79,12 @@ def valid_plan(plan, day, through):
     start, end = bounds(day)
     fit = plan['model']
     cohort = plan.get('cohortModel')
+    extremes = plan.get('extremeModel')
     return (plan['version'] == model.VERSION and plan['origin'] == 'FORWARD' and plan['day'] == day
             and intact(plan) and start <= datetime.fromisoformat(plan['frozenAt']) < min(end, through)
+            and (extremes is None or (fit is not None and cohort is not None
+                 and extremes.get('version') == opening_extremes.VERSION
+                 and extremes.get('trainingId') == fit['trainingId']))
             and (cohort is None or (fit is not None and cohort['version'] == opening_direction.VERSION
                  and cohort['days'] == model.CALIBRATION_DAYS and cohort['start'] == fit['calibrationStart']
                  and cohort['through'] == fit['through']))
@@ -91,6 +96,8 @@ def forecast(plan, bar):
     values = model.predict(plan['model'], bar)
     if plan.get('cohortModel'):
         values['cohortProbability'] = opening_direction.predict(plan['cohortModel'], bar)
+    if plan.get('extremeModel'):
+        values.update(opening_extremes.predict(plan['extremeModel'], bar))
     return values
 
 
@@ -105,9 +112,9 @@ def verified_quote(plan, code, record, through):
             or record['code'] != code or not intact(record)):
         return False
     values = forecast(plan, bar)
-    if ('cohortProbability' in record) != ('cohortProbability' in values):
+    if any((k in record) != (k in values) for k in ('cohortProbability', *opening_extremes.FIELDS)):
         return False
-    return all(k in record and abs(record[k] - v) <= 1.e-12 for k, v in values.items())
+    return all(type(record.get(k)) in (int, float) and abs(record[k] - v) <= 1.e-12 for k, v in values.items())
 
 
 def exit_price(entry, net, cost):
@@ -171,6 +178,8 @@ def prepare(db, day):
     plan = {'version': model.VERSION, 'day': day, 'groups': groups, 'model': fit}
     if fit:
         plan['cohortModel'] = opening_direction.fit(holdout, day)
+        if plan['cohortModel']:
+            plan['extremeModel'] = opening_extremes.fit(training + holdout, day)
     return plan
 
 

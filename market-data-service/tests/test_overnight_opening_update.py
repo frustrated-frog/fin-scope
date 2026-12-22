@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import opening_direction, opening_update as model, opening_review as review, opening_window as window
+from finscope_market_data.overnight import opening_direction, opening_extremes, opening_update as model
+from finscope_market_data.overnight import opening_review as review, opening_window as window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.automation import OvernightAutomation
 from finscope_market_data.overnight.direction_dataset import TARGET
@@ -262,3 +263,74 @@ def test_direction_comparison_ignores_unpaired_and_never_refills_missing_exits()
     assert (cohort['hits'], cohort['strongHits'], cohort['missed'], cohort['falseAlarms']) == (2, 2, 1, 2)
     assert cohort['correct'] == cohort['verifiedCorrect'] == 5
     assert cohort['brier'] == pytest.approx(((.01 + .25 + .36 + .64 + .01 + .16 + .09) / 7 + .16) / 2)
+
+
+def test_extremes_share_history_require_all_classes_and_exclude_future(opening):
+    auto, _, _ = opening
+    with auto.service.store.connect() as db:
+        rows = list(model.history(db, CODES, DAY))
+    assert opening_extremes.fit(rows, DAY) is None
+    moves = dict(zip(CODES, [-.01, .01, 0., 0., 0., 0.]))
+    samples = [(d, c, x, moves[c]) for d, c, x, _ in rows]
+    fit = opening_extremes.fit(samples, DAY)
+    assert fit['trainingId'] == model.fit(samples, DAY)['trainingId']
+    assert fit['strongPrior'] == pytest.approx(1 / 6)
+    assert fit == opening_extremes.fit(samples[::-1] + [(DAY, CODES[1], [], 1.)], DAY)
+    with pytest.raises(ValueError, match='Duplicate'):
+        opening_extremes.fit(samples + [samples[0]], DAY)
+    assert opening_extremes.fit([r for r in samples if r[1] != CODES[0]], DAY) is None
+
+
+def test_extremes_are_sealed_with_opening_quote_and_compared_only_after_close(opening):
+    auto, now, _ = opening
+    with auto.service.store.connect() as db:
+        for code, close, net in ((CODES[0], 11.5, .15), (CODES[1], 10.5, .098)):
+            db.execute("""UPDATE overnight_minute SET payload=json_set(payload,'$.high',12,'$.low',10,'$.close',?)
+                          WHERE code=? AND substr(ended_at,12,5)='10:00'""", (close, code))
+            db.execute("""UPDATE overnight_outcome SET payload=json_set(payload,'$.targets[0].actualNetReturn',?)
+                          WHERE prediction_id LIKE ?""", (net, '%' + code))
+    auto.tick()
+    plan = auto.store.get(window.plan_key(DAY))
+    record = auto.store.get(window.quote_key(DAY, CODES[0]))
+    assert window.valid_plan(plan, DAY, END) and window.verified_quote(plan, CODES[0], record, END)
+    assert 0 < record['strongProbability'] < 1 - record['dropProbability'] < 1
+    assert record['strongPrior'] == pytest.approx(1 / 6)
+    for field in opening_extremes.FIELDS:
+        bad = {k: v for k, v in record.items() if k not in ('fingerprint', field)}
+        assert not window.verified_quote(plan, CODES[0], window.seal(bad), END)
+        assert not window.verified_quote(plan, CODES[0], window.seal({**bad, field: None}), END)
+    bad_plan = {k: v for k, v in plan.items() if k != 'fingerprint'}
+    bad_plan['extremeModel'] = {**plan['extremeModel'], 'trainingId': 'other'}
+    assert not window.valid_plan(window.seal(bad_plan), DAY, END)
+    with auto.service.store.connect() as db:
+        early = review.report(db, now[0] + timedelta(seconds=1), count=1)['groups'][0]
+        assert 'extremes' not in early and 'strongRank' not in early['windows'][0]['rows'][0]
+        locked = review.report(db, END, count=1)['groups'][0]
+        assert locked['extremes']['brier'] is None
+        assert locked['extremes']['quarter']['trial']['alerts'] == 1
+        assert locked['windows'][0]['rows'][0]['strongRank'] == 1
+        outcome(db, locked['windows'][0]['rows'][1]['reportId'], DAY + 'T10:01:00', .2)
+        scored = review.report(db, START.replace(hour=11), count=1)['groups'][0]['extremes']
+        assert scored['strong'] == 1 and scored['quarter']['trial']['settled'] == 0
+
+
+def test_extreme_comparison_separates_strict_signals_from_volatility_and_counts_missing_slots():
+    def row(up, down, actual, direction=.5):
+        return {'strongProbability': up, 'dropProbability': down, 'strongPrior': .2,
+                'cohortProbability': direction, 'actualMove': actual, 'verified': True,
+                'status': 'SETTLED' if actual is not None else 'MISSING_EXIT'}
+
+    batch = [row(.45, .45, -.01), row(.4, .3, .01), row(.32, .1, None), row(.2, .1, 0., .8),
+             row(.3, .6, .009, .7), row(.1, .1, .01), row(.1, .2, 0.), row(.1, .1, .002)]
+    second = [row(.2, .1, .01)]
+    assert opening_extremes.compare([{'rows': batch}]) is None
+    opening_extremes.mark(batch)
+    opening_extremes.mark(second)
+    stats = opening_extremes.compare([{'rows': batch}, {'rows': second}, {'rows': [{'probability': .9}]}])
+    assert stats['samples'] == 8 and stats['strong'] == 3 and stats['days'] == 2
+    assert stats['trial']['alerts'] == stats['direction']['alerts'] == 2
+    assert stats['trial']['settled'] == stats['trial']['hits'] == 1
+    assert stats['direction']['falseAlarms'] == 2 and stats['direction']['nonUp'] == 1
+    assert stats['quarter']['trial']['hits'] == 1 and stats['quarter']['trial']['drops'] == 1
+    assert stats['quarter']['swing']['hits'] == 0 and stats['quarter']['direction']['alerts'] == 2
+    assert stats['priorBrier'] == pytest.approx(((.64 * 2 + .04 * 5) / 7 + .64) / 2)

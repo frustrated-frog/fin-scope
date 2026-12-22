@@ -64,15 +64,21 @@ def history(db, codes, day):
                 yield session, code, features(opening), bar.close / opening.close - 1
 
 
-def fit(samples, day):
+def sample_before(samples, day):
+    """The point and event forecasts must see exactly the same dated observations."""
     samples = sorted(r for r in samples if r[0] < day)
     if len({r[:2] for r in samples}) != len(samples):
         raise ValueError('Duplicate opening sample')
     counts = Counter(r[0] for r in samples)
     dates = sorted(d for d, n in counts.items() if n >= MIN_PEERS)
+    sample = [r for r in samples if counts[r[0]] >= MIN_PEERS]
+    return sample, dates
+
+
+def fit(samples, day):
+    sample, dates = sample_before(samples, day)
     if len(dates) < TRAIN_DAYS + CALIBRATION_DAYS:
         return None
-    sample = [r for r in samples if counts[r[0]] >= MIN_PEERS]
     days, _, x, y = map(np.asarray, zip(*sample))
     split = dates[-CALIBRATION_DAYS]
     train = days < split

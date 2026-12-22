@@ -4,7 +4,8 @@ import json
 from statistics import fmean
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import opening_direction, opening_update as model, opening_window as window, v2_evidence
+from finscope_market_data.overnight import opening_direction, opening_extremes, opening_update as model
+from finscope_market_data.overnight import opening_window as window, v2_evidence
 from finscope_market_data.overnight.tail_selection import TARGET
 
 
@@ -27,6 +28,8 @@ def evaluate_row(db, day, cost, candidate, quote, through):
     bar = quote['bar']
     if 'cohortProbability' in quote:
         row['cohortProbability'] = quote['cohortProbability']
+    if 'strongProbability' in quote:
+        row.update({k: quote[k] for k in opening_extremes.FIELDS})
     row.update(source=quote['source'], frozenAt=quote.get('frozenAt'), open=bar['open'], close=bar['close'],
                first=bar['close'] / bar['open'] - 1, probability=quote['probability'], expectedMove=quote['expected'],
                p10=quote['p10'], p90=quote['p90'], status='PENDING')
@@ -67,19 +70,19 @@ def compare_direction(windows):
         alarms = sum(r[field] > .5 and r['actualMove'] <= 0 for r in paired)
         selected = [r for r in paired if rank in r]
         return {'hits': hits, 'missed': len(up) - hits, 'falseAlarms': alarms,
-                'strongHits': sum(r[field] > .5 and r['actualMove'] >= .01 for r in up),
+                'strongHits': sum(r[field] > .5 and r['actualMove'] >= opening_extremes.MOVE for r in up),
                 'correct': hits + len(paired) - len(up) - alarms,
                 'verifiedCorrect': sum((r[field] > .5) == (r['actualMove'] > 0) for r in verified),
                 'brier': fmean(fmean((r[field] - (r['actualMove'] > 0)) ** 2 for r in batch)
                                for batch in days) if days else None,
                 'selected': sum(rank in r for r in quotes), 'settled': len(selected),
                 'winners': sum(r['actualMove'] > 0 for r in selected),
-                'strong': sum(r['actualMove'] >= .01 for r in selected),
-                'drops': sum(r['actualMove'] <= -.01 for r in selected)}
+                'strong': sum(r['actualMove'] >= opening_extremes.MOVE for r in selected),
+                'drops': sum(r['actualMove'] <= -opening_extremes.MOVE for r in selected)}
 
     return {'version': opening_direction.VERSION, 'quotes': len(quotes), 'days': len(days),
             'samples': len(paired), 'verified': len(verified), 'up': len(up),
-            'strong': sum(r['actualMove'] >= .01 for r in up),
+            'strong': sum(r['actualMove'] >= opening_extremes.MOVE for r in up),
             'recovered': sum(r['probability'] <= .5 < r['cohortProbability'] for r in up),
             'lost': sum(r['cohortProbability'] <= .5 < r['probability'] for r in up),
             'base': score('probability', 'baseRank'), 'cohort': score('cohortProbability', 'cohortRank')}
@@ -154,6 +157,7 @@ def report(db, through, *, replay=False, count=5, archive=None):
             rows = [evaluate_row(db, day, group['costBps'], r, quotes.get(r['code']), through) for r in group['rows']]
             if through >= window.bounds(day)[1]:
                 opening_direction.rank(rows)
+                opening_extremes.mark(rows)
             windows.append({'day': day, 'cutoff': cutoff, 'signalDate': group['signalDate'], 'family': group['family'],
                             'costBps': group['costBps'], 'trainingThrough': plan['model']['through'],
                             'rows': rows, **metrics(rows)})
@@ -164,6 +168,9 @@ def report(db, through, *, replay=False, count=5, archive=None):
         comparison = compare_direction(same)
         if comparison:
             group['direction'] = comparison
+        extremes = opening_extremes.compare(same)
+        if extremes:
+            group['extremes'] = extremes
         groups.append(group)
     return {'version': model.VERSION, 'origin': 'REPLAY' if replay else 'FORWARD',
             'through': through.isoformat(), 'groups': groups, 'skipped': skipped}
