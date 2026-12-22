@@ -1,23 +1,27 @@
 """Direction challenger fitted only on earlier, deduplicated original tail cohorts."""
-from collections import Counter
+from collections import Counter, defaultdict
+from statistics import fmean
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 
 from finscope_market_data.overnight import continuation, opening_update
 from finscope_market_data.overnight.return_distribution import digest
-from finscope_market_data.overnight.tail_selection import MIN_PEERS
+from finscope_market_data.overnight.tail_selection import MIN_DAYS, MIN_PEERS
 
 VERSION = 'opening-cohort-direction-v1'
+BASE = 'baseProbability'
+COHORT = 'cohortProbability'
+ACTIVITY = 'activityProbability'
 
 
-def fit(holdout, day):
+def fit(holdout, day, *, minimum_days=opening_update.CALIBRATION_DAYS):
     rows = sorted(row for row in holdout if row[0] < day)
     if len({r[:2] for r in rows}) != len(rows):
         raise ValueError('Duplicate cohort direction sample')
     counts = Counter(row[0] for row in rows)
     dates = sorted(d for d, count in counts.items() if count >= MIN_PEERS)
-    if len(dates) < opening_update.CALIBRATION_DAYS:
+    if len(dates) < minimum_days:
         return None
     dates = dates[-opening_update.CALIBRATION_DAYS:]
     sample = [(d, code, x[:5], move) for d, code, x, move in rows if d in dates]
@@ -41,6 +45,41 @@ def fit(holdout, day):
 def predict(model, bar):
     z = continuation.scale(np.asarray(opening_update.features(bar)[:5]), model)
     return float(.5 + .5 * np.tanh((z @ model['coef'] + model['bias']) / 2))
+
+
+def select(observations, day):
+    """Select once before taking quotes, using only paired, verified forward observations."""
+    batches = defaultdict(dict)
+    for session, code, actual, probabilities in observations:
+        if session >= day:
+            continue
+        if code in batches[session]:
+            raise ValueError('Duplicate forward direction observation')
+        batches[session][code] = (actual > 0, probabilities)
+    dates = sorted(d for d, rows in batches.items() if len(rows) >= MIN_PEERS)[-opening_update.CALIBRATION_DAYS:]
+    rows = [list(batches[d].values()) for d in dates]
+    n = sum(map(len, rows))
+    up = sum(actual for batch in rows for actual, _ in batch)
+    result = {'field': BASE, 'days': len(dates), 'samples': n, 'through': dates[-1] if dates else None,
+              'constantCorrect': max(up, n - up), 'evidenceId': digest({d: batches[d] for d in dates})}
+    if len(dates) < MIN_DAYS:
+        return result
+    scores = {}
+    correct = {}
+    for key in (BASE, COHORT, ACTIVITY):
+        correct[key] = [sum((p[key] > .5) == actual for actual, p in batch) for batch in rows]
+        gains = [v - b for v, b in zip(correct[key], correct[BASE])]
+        scores[key] = {'correct': sum(correct[key]), 'withoutBest': sum(gains) - max(gains),
+                       'dailyAccuracy': fmean(v / len(batch) for v, batch in zip(correct[key], rows)),
+                       'brier': fmean(fmean((p[key] - actual) ** 2 for actual, p in batch) for batch in rows)}
+    result['scores'] = scores
+    base = scores[BASE]
+    eligible = [key for key, score in scores.items()
+                if score['withoutBest'] > 0 and score['correct'] > result['constantCorrect']
+                and score['dailyAccuracy'] > base['dailyAccuracy'] and score['brier'] < base['brier']]
+    if eligible:
+        result['field'] = max(eligible, key=lambda k: (scores[k]['correct'], -scores[k]['brier']))
+    return result
 
 
 def rank(rows):

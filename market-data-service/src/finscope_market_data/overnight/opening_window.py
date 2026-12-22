@@ -5,13 +5,13 @@ import json
 import logging
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import opening_direction, opening_extremes, opening_update as model
+from finscope_market_data.overnight import opening_activity, opening_direction, opening_extremes, opening_update as model
 from finscope_market_data.overnight import tail_selection_review as review
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.source_comparison import on_time
 from finscope_market_data.overnight.tail_selection import CUTOFFS, MIN_PEERS
-from finscope_market_data.overnight.v2_evidence import first_labels, read_panel
+from finscope_market_data.overnight.v2_evidence import exit_action, first_labels, read_panel
 
 logger = logging.getLogger(__name__)
 BATCH = 6
@@ -80,8 +80,15 @@ def valid_plan(plan, day, through):
     fit = plan['model']
     cohort = plan.get('cohortModel')
     extremes = plan.get('extremeModel')
+    activity = plan.get('activityModel')
+    selection = plan.get('directionSelection')
     return (plan['version'] == model.VERSION and plan['origin'] == 'FORWARD' and plan['day'] == day
             and intact(plan) and start <= datetime.fromisoformat(plan['frozenAt']) < min(end, through)
+            and (selection is None or (activity is not None and selection['field'] in
+                 (opening_direction.BASE, opening_direction.COHORT, opening_direction.ACTIVITY)
+                 and (selection['through'] is None or selection['through'] < day)))
+            and (activity is None or (cohort is not None and activity.get('version') == opening_activity.VERSION
+                 and activity.get('cohortId') == cohort['trainingId']))
             and (extremes is None or (fit is not None and cohort is not None
                  and extremes.get('version') == opening_extremes.VERSION
                  and extremes.get('trainingId') == fit['trainingId']))
@@ -92,12 +99,18 @@ def valid_plan(plan, day, through):
                  <= fit['through'] < day and fit['days'] >= model.TRAIN_DAYS + model.CALIBRATION_DAYS)))
 
 
-def forecast(plan, bar):
+def forecast(plan, code, bar):
     values = model.predict(plan['model'], bar)
     if plan.get('cohortModel'):
         values['cohortProbability'] = opening_direction.predict(plan['cohortModel'], bar)
+        if plan.get('activityModel'):
+            values['activityProbability'] = opening_activity.predict(
+                plan['activityModel'], code, bar, values['cohortProbability'])
     if plan.get('extremeModel'):
         values.update(opening_extremes.predict(plan['extremeModel'], bar))
+    if plan.get('directionSelection'):
+        values[opening_direction.BASE] = values['probability']
+        values['probability'] = values[plan['directionSelection']['field']]
     return values
 
 
@@ -111,8 +124,9 @@ def verified_quote(plan, code, record, through):
             or not model.usable(bar, plan['day'], model.START) or record['planId'] != plan['fingerprint']
             or record['code'] != code or not intact(record)):
         return False
-    values = forecast(plan, bar)
-    if any((k in record) != (k in values) for k in ('cohortProbability', *opening_extremes.FIELDS)):
+    values = forecast(plan, code, bar)
+    optional = (opening_direction.BASE, opening_direction.COHORT, opening_direction.ACTIVITY, *opening_extremes.FIELDS)
+    if any((k in record) != (k in values) for k in optional):
         return False
     return all(type(record.get(k)) in (int, float) and abs(record[k] - v) <= 1.e-12 for k, v in values.items())
 
@@ -121,7 +135,7 @@ def exit_price(entry, net, cost):
     return entry * (1 + net + cost / 10000)
 
 
-def calibration(db, day):
+def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, forward=None):
     """Use actual past candidate lists, not the pre-selection returns of today's winners."""
     cursor = date.fromisoformat(day)
     through = datetime.fromisoformat(day)
@@ -142,6 +156,7 @@ def calibration(db, day):
                 if code in seen:
                     continue
                 seen.add(code)
+                quote = None
                 if plan and plan['model']:
                     quote = read(db, quote_key(trade, code))
                     if not quote or not verified_quote(plan, code, quote, through):
@@ -158,18 +173,24 @@ def calibration(db, day):
                     continue
                 close = exit_price(prices[model.TARGET], outcomes[model.TARGET][1], group['costBps'])
                 if close > 0:
-                    rows.append((trade, code, model.features(first), round(close / first.close - 1, 12)))
+                    move = round(close / first.close - 1, 12)
+                    rows.append((trade, code, model.features(first), move))
+                    if (forward is not None and quote and opening_direction.BASE in quote
+                            and exit_action(db, code, trade, through)[0] == 'VERIFIED'):
+                        fields = (opening_direction.BASE, opening_direction.COHORT, opening_direction.ACTIVITY)
+                        forward.append((trade, code, move, {k: quote[k] for k in fields}))
         if len(rows) >= MIN_PEERS:
             sessions.append(rows)
             if len(sessions) == model.CALIBRATION_DAYS:
-                return [row for batch in sessions for row in batch]
-    return []
+                break
+    return [row for batch in sessions for row in batch] if len(sessions) >= minimum_days else []
 
 
 def prepare(db, day):
     groups = cohorts(db, day)
     names = codes(groups)
-    holdout = calibration(db, day) if len(names) >= MIN_PEERS else []
+    forward = []
+    holdout = calibration(db, day, forward=forward) if len(names) >= MIN_PEERS else []
     fit = None
     if holdout:
         split = min(r[0] for r in holdout)
@@ -179,6 +200,9 @@ def prepare(db, day):
     if fit:
         plan['cohortModel'] = opening_direction.fit(holdout, day)
         if plan['cohortModel']:
+            plan['activityModel'] = opening_activity.fit(db, holdout, names, day, plan['cohortModel'])
+            if plan['activityModel']:
+                plan['directionSelection'] = opening_direction.select(forward, day)
             plan['extremeModel'] = opening_extremes.fit(training + holdout, day)
     return plan
 
@@ -186,7 +210,7 @@ def prepare(db, day):
 def snapshot(plan, code, bar, source, received, frozen):
     return seal({'planId': plan['fingerprint'], 'code': code, 'source': source,
                  'receivedAt': received.isoformat(), 'frozenAt': frozen.isoformat(),
-                 'bar': bar.model_dump(mode='json'), **forecast(plan, bar)})
+                 'bar': bar.model_dump(mode='json'), **forecast(plan, code, bar)})
 
 
 class OpeningWindow:

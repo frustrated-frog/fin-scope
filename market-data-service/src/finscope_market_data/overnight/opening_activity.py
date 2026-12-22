@@ -1,0 +1,95 @@
+"""Estimate the sign of the 09:35–10:00 return using stock-specific opening activity."""
+from collections import defaultdict
+from datetime import date
+from functools import lru_cache
+from math import expm1, log
+from statistics import median
+
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+
+from finscope_market_data.forecast.trading_calendar import previous_session
+from finscope_market_data.overnight import continuation, opening_update
+from finscope_market_data.overnight.return_distribution import digest
+
+VERSION = 'opening-activity-v1'
+LOOKBACK = 10
+
+
+@lru_cache(maxsize=256)
+def previous_dates(day):
+    cursor = date.fromisoformat(day)
+    dates = []
+    for _ in range(LOOKBACK):
+        cursor = previous_session(cursor)
+        if cursor is None:
+            break
+        dates.append(str(cursor))
+    return tuple(dates)
+
+
+def references(db, requests):
+    """Read each symbol once. The reference for each observation ends before its own session."""
+    for code, sessions in sorted(requests.items()):
+        prior = previous_dates(min(sessions))
+        start = prior[-1] if prior else min(sessions)
+        history = {(d, stamp): bar for d, stamp, bar in opening_update.bars(db, code, start, max(sessions))}
+        for session in sorted(sessions):
+            dates = previous_dates(session)
+            first = [history[d, opening_update.START] for d in dates if (d, opening_update.START) in history]
+            if len(first) < LOOKBACK // 2:
+                continue
+            opening = history.get((dates[0], opening_update.START))
+            close = history.get((dates[0], opening_update.TARGET))
+            move = close.close / opening.close - 1 if opening and close else None
+            yield (session, code), (move, median((b.high - b.low) / b.open for b in first),
+                                    median(b.amount for b in first))
+
+
+def features(measurements, reference):
+    if reference is None:
+        return [None, None, None]
+    move, width, amount = reference
+    return [move, log(measurements[2] / width), log(expm1(measurements[4]) / amount)]
+
+
+def fit(db, holdout, names, day, cohort):
+    if not cohort:
+        return None
+    sample = sorted(r for r in holdout if cohort['start'] <= r[0] <= cohort['through'] and r[0] < day)
+    if (len(sample) != cohort['samples'] or len({r[:2] for r in sample}) != len(sample)
+            or digest([(d, c, x[:5], y) for d, c, x, y in sample]) != cohort['trainingId']):
+        raise ValueError('Opening activity and direction training cohorts differ')
+    requests = defaultdict(set)
+    for d, code, _, _ in sample:
+        requests[code].add(d)
+    for code in names:
+        requests[code].add(day)
+    refs = dict(references(db, requests))
+    data = [(d, code, features(x, refs.get((d, code))), y) for d, code, x, y in sample]
+    x = np.asarray([row[2] for row in data], dtype=float)
+    days, _, _, moves = zip(*data)
+    w = continuation.weights(np.asarray(days))
+    mass = w @ np.isfinite(x)
+    if np.any(mass == 0):
+        return None
+    center = np.nansum(w[:, None] * x, axis=0) / mass
+    spread = np.sqrt(np.nansum(w[:, None] * (x - center) ** 2, axis=0) / mass)
+    model = {'version': VERSION, 'trainingId': digest(data), 'cohortId': cohort['trainingId'],
+             'center': center.tolist(), 'spread': np.maximum(spread, 1.e-8).tolist(),
+             'references': {code: refs[day, code] for code in names if (day, code) in refs}}
+    # A missing previous close contributes no evidence, not a synthetic flat return.
+    z = np.nan_to_num(continuation.scale(x, model))
+    classifier = LogisticRegression(C=.12, max_iter=200).fit(z, np.asarray(moves) > 0, sample_weight=w)
+    # Test only the reversal hypothesis. Disable contrary slopes rather than extrapolating them.
+    model.update(coef=np.minimum(classifier.coef_[0], 0.).tolist(), bias=float(classifier.intercept_[0]) / 3)
+    return model
+
+
+def predict(model, code, bar, fallback):
+    reference = model['references'].get(code)
+    if reference is None:
+        return fallback
+    x = np.asarray(features(opening_update.features(bar), reference), dtype=float)
+    z = np.nan_to_num(continuation.scale(x, model))
+    return float(.5 + .5 * np.tanh((z @ model['coef'] + model['bias']) / 2))

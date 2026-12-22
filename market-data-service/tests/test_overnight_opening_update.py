@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import opening_direction, opening_extremes, opening_update as model
+from finscope_market_data.overnight import opening_accuracy, opening_activity, opening_direction, opening_extremes
+from finscope_market_data.overnight import opening_update as model
 from finscope_market_data.overnight import opening_review as review, opening_window as window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.automation import OvernightAutomation
@@ -224,11 +225,17 @@ def test_direction_is_frozen_reverified_and_legacy_quotes_stay_unpaired(opening)
     plan = auto.store.get(window.plan_key(DAY))
     quote = auto.store.get(window.quote_key(DAY, CODES[0]))
     assert 0 < quote['cohortProbability'] < 1 and window.verified_quote(plan, CODES[0], quote, END)
+    assert 0 < quote['activityProbability'] < 1 and quote['probability'] == quote['baseProbability']
+    assert plan['directionSelection']['days'] == 0  # Replayed calibration bars never vote.
     changed = {k: v for k, v in quote.items() if k != 'fingerprint'}
+    assert not window.verified_quote(plan, CODES[0], window.seal({**changed, 'activityProbability': 0.}), END)
     assert not window.verified_quote(plan, CODES[0], window.seal({**changed, 'cohortProbability': 0.}), END)
     del changed['cohortProbability']
     assert not window.verified_quote(plan, CODES[0], window.seal(changed), END)
-    legacy = window.seal({k: v for k, v in plan.items() if k not in ('cohortModel', 'fingerprint')})
+    del changed['activityProbability']
+    del changed['baseProbability']
+    removed = ('activityModel', 'cohortModel', 'directionSelection', 'fingerprint')
+    legacy = window.seal({k: v for k, v in plan.items() if k not in removed})
     assert window.valid_plan(legacy, DAY, END)
     assert window.verified_quote(legacy, CODES[0], window.seal({**changed, 'planId': legacy['fingerprint']}), END)
     with auto.service.store.connect() as db:
@@ -334,3 +341,81 @@ def test_extreme_comparison_separates_strict_signals_from_volatility_and_counts_
     assert stats['quarter']['trial']['hits'] == 1 and stats['quarter']['trial']['drops'] == 1
     assert stats['quarter']['swing']['hits'] == 0 and stats['quarter']['direction']['alerts'] == 2
     assert stats['priorBrier'] == pytest.approx(((.64 * 2 + .04 * 5) / 7 + .64) / 2)
+
+
+def test_activity_uses_only_prior_sessions_and_does_not_carry_stale_returns(opening):
+    auto, _, _ = opening
+    code = CODES[0]
+    last = str(previous_session(START.date()))
+    with auto.service.store.connect() as db:
+        def reference():
+            return dict(opening_activity.references(db, {code: {DAY}}))[DAY, code]
+
+        before = reference()
+        assert before[0] == pytest.approx(10.9 / 10.975 - 1)
+        for stamp in ('09:35', '10:00'):
+            db.execute('INSERT INTO overnight_minute VALUES(?,?,?)',
+                       (code, f'{DAY}T{stamp}:00', price(DAY, stamp, 18.).model_dump_json()))
+        assert before == reference()
+        db.execute('DELETE FROM overnight_minute WHERE code=? AND ended_at=?', (code, last + 'T10:00:00'))
+        assert reference() == (None, before[1], before[2])
+
+
+def test_activity_replay_matches_live_fit_without_using_todays_result(opening):
+    auto, _, _ = opening
+    end = START.replace(hour=11)
+    with auto.service.store.connect() as db:
+        db.execute("UPDATE overnight_outcome SET payload=json_set(payload,'$.targets[0].actualNetReturn',0.2)"
+                   " WHERE prediction_id LIKE ?", ('%' + CODES[0],))
+        plan = window.prepare(db, DAY)
+        candidate = plan['groups']['14:30']['rows'][0]
+        code = candidate['code']
+        bar = price(DAY, '09:35')
+        current = window.forecast(plan, code, bar)
+        assert all(value <= 0. for value in plan['activityModel']['coef'])
+        assert opening_activity.predict(plan['activityModel'], 'missing', bar, .41) == .41
+        db.execute('INSERT INTO overnight_minute VALUES(?,?,?)', (code, DAY + 'T09:35:00', bar.model_dump_json()))
+        outcome(db, candidate['reportId'], DAY + 'T10:01:00', .2)
+        assert plan == window.prepare(db, DAY)
+        archive = []
+        study = opening_accuracy.evaluate(db, end, archive, count=1)
+        assert study['origin'] == 'RESEARCH_REPLAY'
+        assert study['groups'][0]['fullHistory']['samples'] == 1
+        assert archive[0]['quotes'][code]['activityProbability'] == current['activityProbability']
+        assert archive[0]['baseline']['through'] < DAY
+        assert not review.report(db, end, count=1)['groups']
+
+
+def test_forward_selection_requires_persistent_paired_gain_and_rechecks_today():
+    rows = []
+    for i in range(8):
+        day = f'2026-12-{i + 1:02d}'
+        for k, code in enumerate(CODES):
+            rows.append((day, code, .01 if k < 3 else 0., {
+                'baseProbability': .49, 'cohortProbability': .51,
+                'activityProbability': .6 if k < 3 else .4}))
+    assert opening_direction.select(rows, '2026-12-08')['field'] == 'baseProbability'
+    chosen = opening_direction.select(rows, DAY)
+    assert chosen['field'] == 'activityProbability' and chosen['samples'] == 48
+    assert chosen['scores']['activityProbability']['withoutBest'] == 21
+    assert chosen == opening_direction.select(rows + [(DAY, CODES[0], 0., {})], DAY)
+    with pytest.raises(ValueError, match='Duplicate'):
+        opening_direction.select(rows + [rows[0]], DAY)
+    once = [(d, c, y, p if d.endswith('01') else {**p, 'activityProbability': .49}) for d, c, y, p in rows]
+    assert opening_direction.select(once, DAY)['field'] == 'baseProbability'
+    # Winning more directions by being overconfident on the mistakes must not qualify.
+    overconfident = [(d, c, y, {**p, 'activityProbability': 1. if c in CODES[:5] else 0.}) for d, c, y, p in rows]
+    assert opening_direction.select(overconfident, DAY)['field'] == 'baseProbability'
+
+
+def test_paired_accuracy_keeps_fallbacks_and_separates_missing_and_unverified():
+    def row(old, new, move, verified=True, fallback=False):
+        return {'cohortProbability': old, 'activityProbability': new, 'actualMove': move, 'verified': verified,
+                'activityFallback': fallback, 'status': 'SETTLED' if move is not None else 'PENDING'}
+
+    result = review.accuracy([{'rows': [row(.5, .51, .01), row(.8, .5, 0., False), row(.8, .2, None)]},
+                              {'rows': [row(.6, .6, -.02, fallback=True), {'status': 'NO_QUOTE'}]}])
+    assert (result['quotes'], result['samples'], result['verified'], result['fallbacks']) == (4, 3, 2, 1)
+    assert result['previous']['correct'] == 0 and result['activity']['correct'] == 2
+    assert result['activity']['dailyAccuracy'] == .5 and result['gainWithoutBest'] == 0
+    assert result['activity']['verifiedCorrect'] == 1 and result['activity']['falseAlarms'] == 1

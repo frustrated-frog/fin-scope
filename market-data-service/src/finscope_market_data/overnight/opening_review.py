@@ -4,7 +4,7 @@ import json
 from statistics import fmean
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import opening_direction, opening_extremes, opening_update as model
+from finscope_market_data.overnight import opening_activity, opening_direction, opening_extremes, opening_update as model
 from finscope_market_data.overnight import opening_window as window, v2_evidence
 from finscope_market_data.overnight.tail_selection import TARGET
 
@@ -17,7 +17,7 @@ def replay_quotes(db, plan):
         bar = model.archived_open(db, code, day)
         if bar:
             quotes[code] = {'source': 'ARCHIVED_5M', 'bar': bar.model_dump(mode='json'),
-                            **window.forecast(plan, bar)}
+                            **window.forecast(plan, code, bar)}
     return quotes
 
 
@@ -28,11 +28,22 @@ def evaluate_row(db, day, cost, candidate, quote, through):
     bar = quote['bar']
     if 'cohortProbability' in quote:
         row['cohortProbability'] = quote['cohortProbability']
+    if 'activityProbability' in quote:
+        row['activityProbability'] = quote['activityProbability']
+    if opening_direction.BASE in quote:
+        row[opening_direction.BASE] = quote[opening_direction.BASE]
     if 'strongProbability' in quote:
         row.update({k: quote[k] for k in opening_extremes.FIELDS})
     row.update(source=quote['source'], frozenAt=quote.get('frozenAt'), open=bar['open'], close=bar['close'],
                first=bar['close'] / bar['open'] - 1, probability=quote['probability'], expectedMove=quote['expected'],
                p10=quote['p10'], p90=quote['p90'], status='PENDING')
+    row = settle(db, day, cost, row, through)
+    if row['status'] == 'SETTLED':
+        row['updatedNet'] = row['close'] * (1 + row['expectedMove']) / row['entry'] - 1 - cost / 10000
+    return row
+
+
+def settle(db, day, cost, row, through):
     if through <= datetime.fromisoformat(f'{day}T{TARGET}'):
         return row
     prices = {}
@@ -49,9 +60,42 @@ def evaluate_row(db, day, cost, candidate, quote, through):
     if exit_price <= 0:
         return {**row, 'status': 'MISSING_EXIT'}
     actual = round(exit_price / row['close'] - 1, 12)
-    updated_net = row['close'] * (1 + row['expectedMove']) / entry - 1 - cost / 10000
     return {**row, 'status': 'SETTLED', 'verified': action == 'VERIFIED', 'observedAt': stamp, 'entry': entry,
-            'actualMove': actual, 'actualNet': net, 'updatedNet': updated_net}
+            'actualMove': actual, 'actualNet': net}
+
+
+def accuracy(windows):
+    """Paired decisions only. Every stock, including explicit fallbacks, keeps its original weight."""
+    batches = [[r for r in w['rows'] if 'activityProbability' in r and 'cohortProbability' in r]
+               for w in windows]
+    quotes = [r for batch in batches for r in batch]
+    if not quotes:
+        return None
+    settled = [[r for r in batch if r['status'] == 'SETTLED'] for batch in batches]
+    days = [batch for batch in settled if batch]
+    scored = [r for batch in days for r in batch]
+    verified = [r for r in scored if r['verified']]
+
+    def correct(row, key):
+        return (row[key] > .5) == (row['actualMove'] > 0)
+
+    def score(key):
+        return {'correct': sum(correct(r, key) for r in scored),
+                'verifiedCorrect': sum(correct(r, key) for r in verified),
+                'hits': sum(r[key] > .5 and r['actualMove'] > 0 for r in scored),
+                'falseAlarms': sum(r[key] > .5 and r['actualMove'] <= 0 for r in scored),
+                'dailyAccuracy': fmean(fmean(correct(r, key) for r in batch) for batch in days) if days else None,
+                'brier': fmean(fmean((r[key] - (r['actualMove'] > 0)) ** 2 for r in batch)
+                               for batch in days) if days else None}
+
+    old, new = 'cohortProbability', 'activityProbability'
+    gains = [sum(correct(r, new) - correct(r, old) for r in batch) for batch in days]
+    return {'version': opening_activity.VERSION, 'days': len(days), 'quotes': len(quotes), 'samples': len(scored),
+            'verified': len(verified), 'fallbacks': sum(r['activityFallback'] for r in scored),
+            'allDownCorrect': sum(r['actualMove'] <= 0 for r in scored),
+            'improvedDays': sum(g > 0 for g in gains), 'worseDays': sum(g < 0 for g in gains),
+            'gainWithoutBest': sum(gains) - max(gains) if len(gains) > 1 else None,
+            'previous': score(old), 'activity': score(new)}
 
 
 def compare_direction(windows):
@@ -155,11 +199,15 @@ def report(db, through, *, replay=False, count=5, archive=None):
             archive.append({'plan': plan, 'quotes': quotes})
         for cutoff, group in plan['groups'].items():
             rows = [evaluate_row(db, day, group['costBps'], r, quotes.get(r['code']), through) for r in group['rows']]
+            for row in rows:
+                if 'activityProbability' in row:
+                    row['activityFallback'] = row['code'] not in plan['activityModel']['references']
             if through >= window.bounds(day)[1]:
                 opening_direction.rank(rows)
                 opening_extremes.mark(rows)
             windows.append({'day': day, 'cutoff': cutoff, 'signalDate': group['signalDate'], 'family': group['family'],
                             'costBps': group['costBps'], 'trainingThrough': plan['model']['through'],
+                            'directionSelection': plan.get('directionSelection'),
                             'rows': rows, **metrics(rows)})
     groups = []
     for cutoff, cost in sorted({(w['cutoff'], w['costBps']) for w in windows}):
@@ -168,6 +216,9 @@ def report(db, through, *, replay=False, count=5, archive=None):
         comparison = compare_direction(same)
         if comparison:
             group['direction'] = comparison
+        paired = accuracy(same)
+        if paired:
+            group['accuracy'] = paired
         extremes = opening_extremes.compare(same)
         if extremes:
             group['extremes'] = extremes
