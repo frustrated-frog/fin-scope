@@ -5,7 +5,7 @@ import json
 import logging
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import opening_update as model, tail_selection_review as review
+from finscope_market_data.overnight import opening_direction, opening_update as model, tail_selection_review as review
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.source_comparison import on_time
@@ -77,10 +77,21 @@ def read(db, key):
 def valid_plan(plan, day, through):
     start, end = bounds(day)
     fit = plan['model']
+    cohort = plan.get('cohortModel')
     return (plan['version'] == model.VERSION and plan['origin'] == 'FORWARD' and plan['day'] == day
             and intact(plan) and start <= datetime.fromisoformat(plan['frozenAt']) < min(end, through)
+            and (cohort is None or (fit is not None and cohort['version'] == opening_direction.VERSION
+                 and cohort['days'] == model.CALIBRATION_DAYS and cohort['start'] == fit['calibrationStart']
+                 and cohort['through'] == fit['through']))
             and (fit is None or (fit['start'] <= fit['trainingThrough'] < fit['calibrationStart']
                  <= fit['through'] < day and fit['days'] >= model.TRAIN_DAYS + model.CALIBRATION_DAYS)))
+
+
+def forecast(plan, bar):
+    values = model.predict(plan['model'], bar)
+    if plan.get('cohortModel'):
+        values['cohortProbability'] = opening_direction.predict(plan['cohortModel'], bar)
+    return values
 
 
 def verified_quote(plan, code, record, through):
@@ -93,7 +104,10 @@ def verified_quote(plan, code, record, through):
             or not model.usable(bar, plan['day'], model.START) or record['planId'] != plan['fingerprint']
             or record['code'] != code or not intact(record)):
         return False
-    return all(abs(record[k] - v) <= 1.e-12 for k, v in model.predict(plan['model'], bar).items())
+    values = forecast(plan, bar)
+    if ('cohortProbability' in record) != ('cohortProbability' in values):
+        return False
+    return all(k in record and abs(record[k] - v) <= 1.e-12 for k, v in values.items())
 
 
 def exit_price(entry, net, cost):
@@ -154,13 +168,16 @@ def prepare(db, day):
         split = min(r[0] for r in holdout)
         training = list(model.history(db, names, split))
         fit = model.fit(training + holdout, day)
-    return {'version': model.VERSION, 'day': day, 'groups': groups, 'model': fit}
+    plan = {'version': model.VERSION, 'day': day, 'groups': groups, 'model': fit}
+    if fit:
+        plan['cohortModel'] = opening_direction.fit(holdout, day)
+    return plan
 
 
 def snapshot(plan, code, bar, source, received, frozen):
     return seal({'planId': plan['fingerprint'], 'code': code, 'source': source,
                  'receivedAt': received.isoformat(), 'frozenAt': frozen.isoformat(),
-                 'bar': bar.model_dump(mode='json'), **model.predict(plan['model'], bar)})
+                 'bar': bar.model_dump(mode='json'), **forecast(plan, bar)})
 
 
 class OpeningWindow:

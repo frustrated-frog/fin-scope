@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import opening_update as model, opening_review as review, opening_window as window
+from finscope_market_data.overnight import opening_direction, opening_update as model, opening_review as review, opening_window as window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.automation import OvernightAutomation
 from finscope_market_data.overnight.direction_dataset import TARGET
@@ -197,3 +197,68 @@ def test_daily_weighting_and_missing_prices_in_summary():
     result = review.summarize([stats([0., 0.]), stats([.03])])
     assert result['samples'] == 3 and result['correct'] == 2 and result['candidates'] == 5
     assert result['mae'] == .015 and result['coverage'] == .5
+
+
+def test_direction_uses_only_prior_cohorts_once_and_needs_both_classes(opening):
+    auto, _, _ = opening
+    with auto.service.store.connect() as db:
+        samples = window.calibration(db, DAY)
+        assert opening_direction.fit(samples[:-1], DAY) is None
+        assert opening_direction.fit(samples, DAY) is None  # All fixture exits are below 11.
+        mixed = [(d, c, x, .03 if c == CODES[0] else y) for d, c, x, y in samples]
+        fitted = opening_direction.fit(mixed, DAY)
+        assert fitted['samples'] == model.CALIBRATION_DAYS * len(CODES)
+        assert fitted['through'] < DAY and fitted['days'] == 20
+        assert fitted == opening_direction.fit(mixed[::-1] + [(DAY, CODES[0], [1.e5] * 9, 1.)], DAY)
+        with pytest.raises(ValueError, match='Duplicate'):
+            opening_direction.fit(mixed + [mixed[-1]], DAY)
+
+
+def test_direction_is_frozen_reverified_and_legacy_quotes_stay_unpaired(opening):
+    auto, now, _ = opening
+    with auto.service.store.connect() as db:
+        db.execute("UPDATE overnight_outcome SET payload=json_set(payload,'$.targets[0].actualNetReturn',0.2)"
+                   " WHERE prediction_id LIKE ?", ('%' + CODES[0],))
+    auto.tick()
+    plan = auto.store.get(window.plan_key(DAY))
+    quote = auto.store.get(window.quote_key(DAY, CODES[0]))
+    assert 0 < quote['cohortProbability'] < 1 and window.verified_quote(plan, CODES[0], quote, END)
+    changed = {k: v for k, v in quote.items() if k != 'fingerprint'}
+    assert not window.verified_quote(plan, CODES[0], window.seal({**changed, 'cohortProbability': 0.}), END)
+    del changed['cohortProbability']
+    assert not window.verified_quote(plan, CODES[0], window.seal(changed), END)
+    legacy = window.seal({k: v for k, v in plan.items() if k not in ('cohortModel', 'fingerprint')})
+    assert window.valid_plan(legacy, DAY, END)
+    assert window.verified_quote(legacy, CODES[0], window.seal({**changed, 'planId': legacy['fingerprint']}), END)
+    with auto.service.store.connect() as db:
+        pending = review.report(db, now[0] + timedelta(seconds=5), count=1)
+        locked = review.report(db, END, count=1)
+        for group in pending['groups']:
+            assert group['direction']['cohort']['selected'] == 0
+        for group in locked['groups']:
+            assert group['direction']['cohort']['selected'] == 1
+            assert group['direction']['cohort']['brier'] is None
+            assert group['windows'][0]['rows'][0]['cohortRank'] == 1
+        outcome(db, locked['groups'][0]['windows'][0]['rows'][1]['reportId'], DAY + 'T10:01:00', .2)
+        stats = review.report(db, START.replace(hour=11), count=1)['groups'][0]['direction']
+        assert stats['samples'] == 1 and stats['cohort']['settled'] == 0
+
+
+def test_direction_comparison_ignores_unpaired_and_never_refills_missing_exits():
+    def row(p, q, move, verified=True):
+        return {'probability': p, 'cohortProbability': q, 'actualMove': move,
+                'verified': verified, 'status': 'MISSING_EXIT' if move is None else 'SETTLED'}
+
+    old = {'status': 'SETTLED', 'probability': 1., 'actualMove': .5}
+    assert review.compare_direction([{'rows': [old]}]) is None
+    rows = [row(.9, .1, None), row(.5, .9, .01), row(.8, .5, .001, False), row(.3, .6, 0.),
+            row(.2, .8, -.01), row(.5, .1, 0.), row(.5, .4, 0.), row(.5, .3, 0.), old]
+    opening_direction.rank(rows)
+    result = review.compare_direction([{'rows': rows}, {'rows': [row(.5, .6, .03)]}])
+    base, cohort = result['base'], result['cohort']
+    assert (result['samples'], result['verified'], result['up'], result['recovered'], result['lost']) == (8, 7, 3, 2, 1)
+    assert (base['selected'], base['settled'], base['winners']) == (2, 1, 1)
+    assert (cohort['selected'], cohort['settled'], cohort['strong'], cohort['drops']) == (2, 2, 1, 1)
+    assert (cohort['hits'], cohort['strongHits'], cohort['missed'], cohort['falseAlarms']) == (2, 2, 1, 2)
+    assert cohort['correct'] == cohort['verifiedCorrect'] == 5
+    assert cohort['brier'] == pytest.approx(((.01 + .25 + .36 + .64 + .01 + .16 + .09) / 7 + .16) / 2)
