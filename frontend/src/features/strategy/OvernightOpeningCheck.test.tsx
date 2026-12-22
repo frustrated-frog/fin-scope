@@ -24,6 +24,7 @@ test('keeps the flat benchmark, the prior net estimate and the selected day dist
   render(<OvernightOpeningCheck data={{ forward, openingReplay, opening }} cutoff="14:45" onCutoffChange={change} />);
   expect(screen.getByText(/事后回放 · 不计前向成绩/)).toBeVisible();
   expect(screen.queryByRole('button', { name: '上涨识别' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '强涨检验' })).not.toBeInTheDocument();
   const metrics = screen.getByRole('table', { name: '十点预测误差' });
   expect(within(metrics).getByText('价格不变').closest('tr')).toHaveTextContent('2.0003.000');
   expect(within(metrics).getByText('原分时榜').closest('tr')).toHaveTextContent('5.0003.000');
@@ -79,4 +80,45 @@ test('compares paired calls and fixed-size ranks without changing original rows 
   expect(within(rank).getByText('原模型').closest('tr')).toHaveTextContent('10———');
   expect(within(rank).getByText('原榜试验').closest('tr')).toHaveTextContent('11110');
   expect(within(rows).getByText(/样本甲/)).toBeVisible();
+});
+
+test('compares one-percent events with both volume of alerts and two-sided volatility held visible', async () => {
+  const miss = { alerts: 1, settled: 1, hits: 0, missed: 1, falseAlarms: 1, nonUp: 0, drops: 0,
+    verified: 1, verifiedHits: 0 };
+  const hit = { ...miss, hits: 1, missed: 0, falseAlarms: 0, verifiedHits: 1 };
+  const pending = { ...miss, settled: 0, falseAlarms: 0, verified: 0 };
+  const extremes = { version: 'trial', days: 1, quotes: 8, samples: 7, strong: 1, brier: .14, priorBrier: .18,
+    direction: miss, trial: pending, quarter: { direction: miss, swing: hit, trial: hit } };
+  const window = { ...latest, rows: [{ ...latest.rows[0], actualMove: .009999, cohortProbability: .49,
+    strongProbability: .25, dropProbability: .31, strongPrior: .2, strongRank: 1, strongAlert: false }] };
+  const group = { ...openingReplay.groups[0], extremes, windows: [window, openingReplay.groups[0].windows[1]] };
+  render(<OvernightOpeningCheck data={{ forward, openingReplay: { ...openingReplay, groups: [group] } }}
+    cutoff="14:45" onCutoffChange={vi.fn()} />);
+  await userEvent.click(screen.getByRole('button', { name: '强涨检验' }));
+  const fixed = screen.getByRole('table', { name: '强涨与波动排序对照' });
+  expect(within(fixed).getByText('双向波动').closest('tr')).toHaveTextContent('1110001 / 1');
+  const strict = screen.getByRole('table', { name: '强涨严格条件同量对照' });
+  expect(within(strict).getByText('严格条件').closest('tr')).toHaveTextContent('10—————');
+  expect(screen.getByText(/历史频率 0.1800 · 模型 0.1400/)).toBeVisible();
+  const table = screen.getByRole('table', { name: '逐股强涨检验' });
+  expect(within(table).getByText('56.0%')).toBeVisible();
+  expect(within(table).getByText('未达')).toBeVisible();
+  expect(within(table).getByText('<+1.00%')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '12-21' }));
+  expect(screen.getByText(/所选日没有可核验的强涨预测/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '走势修正' }));
+  expect(screen.getByText(/样本乙/)).toBeVisible();
+});
+
+test('does not assign a rank or a hit before the collection window closes', async () => {
+  const row = { ...latest.rows[0], status: 'PENDING' as const, actualMove: undefined, verified: undefined,
+    strongProbability: .31, dropProbability: .23, strongPrior: .2 };
+  const group = { ...openingReplay.groups[0], samples: 0, windows: [{ ...latest, samples: 0, rows: [row] }] };
+  const opening: OpeningReport = { origin: 'FORWARD', through: '2026-12-22T09:37:00', skipped: [], groups: [group] };
+  render(<OvernightOpeningCheck data={{ forward, opening }} cutoff="14:45" onCutoffChange={vi.fn()} />);
+  await userEvent.click(screen.getByRole('button', { name: '强涨检验' }));
+  expect(screen.getByText(/取价中/)).toBeVisible();
+  expect(screen.getByText('等待十点')).toBeVisible();
+  expect(screen.queryByText('符合')).not.toBeInTheDocument();
+  expect(screen.queryByText(/强涨 Brier/)).not.toBeInTheDocument();
 });

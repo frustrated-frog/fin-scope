@@ -15,6 +15,8 @@
 }
 .on-opening .on-opening-direction tr > * { padding-inline: 5px; }
 .on-opening .on-opening-direction tbody tr:nth-child(2) th { color: var(--on-focus); }
+.on-opening .on-extreme-scores tr > * { padding: 6px 5px; }
+.on-opening .on-extreme-scores tbody tr:last-child th { color: var(--on-focus); }
 .on-opening-rank {
   display: inline-block; min-width: 18px; text-align: center;
   color: var(--on-focus); background: var(--on-active); border-radius: 3px; font: 11px/16px var(--on-num);

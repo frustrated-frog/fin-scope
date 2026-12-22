@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { percent } from './OvernightHorizons';
+import { OvernightOpeningExtremes } from './OvernightOpeningExtremes';
 import type { OpeningDirection, OpeningGroup, OpeningRow } from './overnightTailSelectionTypes';
 import type { OvernightQuantEvaluation } from './overnightTypes';
 import './OvernightSelection.css';
@@ -8,6 +9,9 @@ import './OvernightOpeningCheck.css';
 const points = (n?: number) => n == null ? '—' : (100 * n).toFixed(3);
 const ratio = (n?: number) => n == null ? '—' : `${(100 * n).toFixed(1)}%`;
 function move(n?: number) {
+  if (n != null && Math.abs(n) >= .00995 && Math.abs(n) < .01) {
+    return n > 0 ? '<+1.00%' : '>-1.00%';
+  }
   if (n == null || n === 0 || Math.abs(n) >= .00005) {
     return percent(n);
   }
@@ -102,28 +106,51 @@ function Probability({ value, rank }: { value?: number; rank?: number }) {
   return <td>{rank != null && <><span className="on-opening-rank" aria-label={`入选第 ${rank} 名`}>#{rank}</span>{' '}</>}{text}</td>;
 }
 
-function StockRows({ rows, replay }: { rows: OpeningRow[]; replay: boolean }) {
+function StockRows({ rows, replay, extremes }: { rows: OpeningRow[]; replay: boolean; extremes: boolean }) {
   const paired = rows.some(r => r.cohortProbability != null);
   const span = Math.max(.01, ...rows.flatMap(r => [Math.abs(r.p10 ?? 0), Math.abs(r.p90 ?? 0), Math.abs(r.actualMove ?? 0)]));
+  if (extremes && !rows.some(r => r.strongProbability != null)) {
+    return <p className="on-check-empty">所选日没有可核验的强涨预测，保留原修正记录。</p>;
+  }
   return <div className="on-check-scroll">
-    <table aria-label="开盘后逐股修正"><thead><tr>
+    <table aria-label={extremes ? '逐股强涨检验' : '开盘后逐股修正'}><thead><tr>
       <th>原榜顺序</th><th>{replay ? '09:35 价格 / 元' : '冻结时刻'}</th><th>前五分钟</th>
-      <th>{paired ? '上涨概率 · 原' : '上涨概率'}</th>{paired && <th>上涨概率 · 试验</th>}
-      <th>预计后 25 分钟</th><th className="on-interval-label">80% 区间与实际</th><th>实际后 25 分钟</th>
-      <th>原榜预计净收益</th><th>更新后估算</th><th>实际净收益</th>
+      {extremes ? <>
+        <th>上涨概率</th><th>双向波动</th><th>涨 ≥1% 概率</th><th>跌 ≥1% 概率</th>
+        <th>历史强涨率</th><th>严格条件</th><th>实际后 25 分钟</th>
+      </> : <>
+        <th>{paired ? '上涨概率 · 原' : '上涨概率'}</th>{paired && <th>上涨概率 · 试验</th>}
+        <th>预计后 25 分钟</th><th className="on-interval-label">80% 区间与实际</th><th>实际后 25 分钟</th>
+        <th>原榜预计净收益</th><th>更新后估算</th><th>实际净收益</th>
+      </>}
     </tr></thead><tbody>{rows.map((r, i) => <tr key={r.reportId}>
       <th scope="row" title={r.code}><small>{String(i + 1).padStart(2, '0')}</small> {r.name || r.code}</th>
       <td title={r.close == null ? undefined : `09:35 收盘价 ${r.close.toFixed(2)} 元`}>
         {replay ? r.close?.toFixed(2) ?? '—' : r.frozenAt?.slice(11, 19) ?? '—'}</td>
       <td data-change={Math.sign(r.first ?? 0)}>{percent(r.first)}</td>
-      <Probability value={r.probability} rank={r.baseRank} />
-      {paired && <Probability value={r.cohortProbability} rank={r.cohortRank} />}
-      <td data-change={Math.sign(r.expectedMove ?? 0)}>{move(r.expectedMove)}</td>
-      <td className="on-interval-label"><Interval row={r} span={span} /></td>
-      <td data-change={Math.sign(r.actualMove ?? 0)}>{r.actualMove != null ? move(r.actualMove) : <small>{statuses[r.status]}</small>}</td>
-      <td data-change={Math.sign(r.expected)}>{percent(r.expected)}</td>
-      <td data-change={Math.sign(r.updatedNet ?? 0)}>{percent(r.updatedNet)}</td>
-      <td data-change={Math.sign(r.actualNet ?? 0)}>{percent(r.actualNet)}{r.verified === false && <sup title="除权待核">＊</sup>}</td>
+      {extremes ? <>
+        <Probability value={r.cohortProbability} rank={r.directionRank} />
+        <Probability value={r.strongProbability != null && r.dropProbability != null ? r.strongProbability + r.dropProbability : undefined}
+          rank={r.swingRank} />
+        <Probability value={r.strongProbability} rank={r.strongRank} />
+        <Probability value={r.dropProbability} />
+        <Probability value={r.strongPrior} />
+        <td>{r.strongAlert == null ? '—' : r.strongAlert ? '符合' : '未达'}</td>
+      </> : <>
+        <Probability value={r.probability} rank={r.baseRank} />
+        {paired && <Probability value={r.cohortProbability} rank={r.cohortRank} />}
+        <td data-change={Math.sign(r.expectedMove ?? 0)}>{move(r.expectedMove)}</td>
+        <td className="on-interval-label"><Interval row={r} span={span} /></td>
+      </>}
+      <td data-change={Math.sign(r.actualMove ?? 0)}>
+        {r.actualMove != null ? move(r.actualMove) : <small>{statuses[r.status]}</small>}
+        {extremes && r.verified === false && <sup title="除权待核">＊</sup>}
+      </td>
+      {!extremes && <>
+        <td data-change={Math.sign(r.expected)}>{percent(r.expected)}</td>
+        <td data-change={Math.sign(r.updatedNet ?? 0)}>{percent(r.updatedNet)}</td>
+        <td data-change={Math.sign(r.actualNet ?? 0)}>{percent(r.actualNet)}{r.verified === false && <sup title="除权待核">＊</sup>}</td>
+      </>}
     </tr>)}</tbody></table>
   </div>;
 }
@@ -134,11 +161,14 @@ export function OvernightOpeningCheck({ data, cutoff, onCutoffChange }: {
   const [source, setSource] = useState<'FORWARD' | 'REPLAY'>();
   const [date, setDate] = useState('');
   const [cost, setCost] = useState<number>();
+  const [showExtremes, setShowExtremes] = useState(false);
   const replay = source ? source === 'REPLAY' : !data.openingError && !data.opening?.groups.length && !!data.openingReplay;
   const report = replay ? data.openingReplay : data.opening;
   const groups = report?.groups.filter(g => g.cutoff === cutoff) ?? [];
   const group = groups.find(g => g.costBps === cost) ?? groups[0];
   const day = group?.windows.find(w => w.day === date) ?? group?.windows[0];
+  const available = group?.windows.some(w => w.rows.some(r => r.strongProbability != null)) ?? false;
+  const extremes = available && showExtremes;
   const error = replay ? data.openingReplayError : data.openingError;
   return <section className="on-selection-check on-opening" aria-label="开盘后预测修正">
     <header>
@@ -162,23 +192,29 @@ export function OvernightOpeningCheck({ data, cutoff, onCutoffChange }: {
       <p className="on-check-empty">最近兑现日 {data.opening.skipped[0].day} · {missing[data.opening.skipped[0].reason]}。下方仅展示历史试算。</p>}
     {group && day ? <>
       <div className="on-check-source">
+        {available && <div className="on-order" role="group" aria-label="开盘检验目标">
+          <button type="button" aria-pressed={!extremes} onClick={() => setShowExtremes(false)}>走势修正</button>
+          <button type="button" aria-pressed={extremes} onClick={() => setShowExtremes(true)}>强涨检验</button>
+        </div>}
         <b>{group.windows[group.windows.length - 1].day} — {group.windows[0].day}</b>
         <span>兑现日 · 往返 {group.costBps} 基点 · 同股首次十点结算</span>
         <span>{replay ? '使用存档分钟线，无法确认当时到达时间' : '首根五分钟线结束后取价，09:40 前逐股冻结'}</span>
       </div>
-      <Measures group={group} />
+      {extremes ? <OvernightOpeningExtremes stats={group.extremes} /> : <Measures group={group} />}
       <div className="on-opening-days">
         <div className="on-order" role="group" aria-label="兑现日">
           {group.windows.map(w => <button type="button" key={w.day} aria-pressed={w.day === day.day}
             onClick={() => setDate(w.day)}>{w.day.slice(5)}</button>)}
         </div>
         <span>{day.signalDate} {cutoff} · {families[day.family]} → {day.day} 十点</span>
-        <b>{day.samples ? `原模型当日命中 ${day.correct} / ${day.samples}` : `已取价 ${day.quotes} / ${day.candidates}`}</b>
+        {extremes ? <b>当日双向概率覆盖 {day.rows.filter(r => r.strongProbability != null).length} / {day.candidates}</b>
+          : <b>{day.samples ? `原模型当日命中 ${day.correct} / ${day.samples}` : `已取价 ${day.quotes} / ${day.candidates}`}</b>}
       </div>
-      <StockRows rows={day.rows} replay={replay} />
-      <p className="on-check-empty">蓝带为剩余涨跌幅区间，中央线为零，圆点为实际值，越界标橙。更新后净收益仅在结算后用同一入场价折算。
+      <StockRows rows={day.rows} replay={replay} extremes={extremes} />
+      {extremes ? <p className="on-check-empty">蓝色序号为各列前 25% 名次。上涨概率来自原榜方向试验，历史强涨率取此前 20 个有效原榜日。训练与校准截至 {day.trainingThrough}。＊除权待核。</p>
+        : <p className="on-check-empty">蓝带为剩余涨跌幅区间，中央线为零，圆点为实际值，越界标橙。更新后净收益仅在结算后用同一入场价折算。
         ＊除权待核。训练与校准截至 {day.trainingThrough}，原榜顺序保持不变。
-        {group.direction && '原榜试验仅用此前 20 个有效原榜日预测方向。蓝色序号标出各自概率前 25%，不改变原模型的幅度和区间。'}</p>
+        {group.direction && '原榜试验仅用此前 20 个有效原榜日预测方向。蓝色序号标出各自概率前 25%，不改变原模型的幅度和区间。'}</p>}
     </> : !error && <p className="on-check-empty">{cutoff} 暂无{replay ? '回放' : '按时冻结的修正'}记录。缺行情不补位，未到期不评分。</p>}
     {!!report?.skipped.length && <p className="on-check-empty">
       {report.skipped.map(s => `${s.day.slice(5)} ${missing[s.reason]}`).join(' · ')}</p>}
