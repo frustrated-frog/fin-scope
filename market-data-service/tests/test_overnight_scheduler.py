@@ -57,6 +57,23 @@ def test_gap_is_recorded_without_guessing_cause_or_backfilling(flow):
     assert auto.store.job(job['key']) == job
 
 
+def test_wake_inside_second_slot_records_both_missing_scans_without_replacing_them(flow):
+    auto, now, calls, scans = flow
+    now[0] = datetime(2026, 12, 22, 13, 46, 10)
+    auto.tick()
+    now[0] = datetime(2026, 12, 22, 14, 45, 7)
+    auto.tick()
+    for cutoff in ('14:30', '14:45'):
+        job = auto.store.job(f'2026-12-22|TAIL|{cutoff}')
+        assert job['status'] == 'MISSED' and job['reasonCode'] == 'SCAN_NOT_READY'
+        assert job['windowDiagnostic']['gapSeconds'] == 3537
+        assert job['windowDiagnostic']['scanStatus'] == 'NOT_STARTED'
+    now[0] = now[0].replace(minute=55)
+    auto.tick()
+    assert auto.store.job(job['key']) == job
+    assert not calls and not scans
+
+
 def test_concurrent_ticks_do_not_queue_duplicate_work(flow, monkeypatch):
     auto, _, _, _ = flow
     entered, release = Event(), Event()

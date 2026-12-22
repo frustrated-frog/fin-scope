@@ -907,7 +907,7 @@ class PaperLab:
     async def run(self, stop):
         async with asyncio.TaskGroup() as workers:
             workers.create_task(minute_poll.guard_trading_hours(stop, stamp))
-            workers.create_task(minute_poll.guard_trading_hours(stop, stamp, opening=True))
+            workers.create_task(minute_poll.guard_trading_hours(stop, stamp, system_sleep=True))
             reconcile = True
             while not stop.is_set():
                 started = stamp()

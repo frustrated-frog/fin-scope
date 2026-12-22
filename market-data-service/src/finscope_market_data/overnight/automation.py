@@ -239,6 +239,12 @@ class OvernightAutomation:
         if next_session(now.date() - timedelta(days=1)) == now.date():
             self._holdings(context)
 
+    def _window_diagnostic(self, scan, now):
+        heartbeat = self.store.get('heartbeat') or {}
+        return {'scanStatus': scan.get('status') if scan else 'NOT_STARTED',
+                'previousTickAt': heartbeat.get('previousTickAt'), 'detectedAt': now.isoformat(),
+                'gapSeconds': heartbeat.get('gapSeconds'), 'queueDelaySeconds': heartbeat.get('queueDelaySeconds')}
+
     def _tail(self, day, prepare, cutoff, context):
         now = self.clock()
         cutoff_at = datetime.fromisoformat(f'{day}T{cutoff}')
@@ -251,10 +257,7 @@ class OvernightAutomation:
             if existing:
                 return
             scan = self.store.job(f'{day}|SCAN|{cutoff}')
-            heartbeat = self.store.get('heartbeat') or {}
-            diagnostic = {'scanStatus': scan.get('status') if scan else 'NOT_STARTED',
-                'previousTickAt': heartbeat.get('previousTickAt'), 'detectedAt': now.isoformat(),
-                'gapSeconds': heartbeat.get('gapSeconds'), 'queueDelaySeconds': heartbeat.get('queueDelaySeconds')}
+            diagnostic = self._window_diagnostic(scan, now)
             reason_code = 'PREDICTION_WINDOW_EXPIRED' if scan and scan.get('status') == 'COMPLETED' else 'SCAN_NOT_READY'
             self.store.miss(key, now, {**metadata, 'reasonCode': reason_code, 'windowDiagnostic': diagnostic})
             return
@@ -295,6 +298,7 @@ class OvernightAutomation:
         scan = self.store.job(scan_key)
         if not scan or scan['status'] != 'COMPLETED' or datetime.fromisoformat(scan['snapshotAt']) >= cutoff_at:
             self.store.finish(job, now, status='MISSED', reasonCode='SCAN_NOT_READY',
+                              windowDiagnostic=self._window_diagnostic(scan, now),
                               reason='决策前没有有效候选快照；下个窗口自动再扫描')
             return
         requests = [OvernightRequest(instrument_code=row['instrumentCode'], signal_date=day,

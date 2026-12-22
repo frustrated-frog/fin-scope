@@ -75,19 +75,28 @@ def opening_seconds(now):
     return max(0, int((deadline - now).total_seconds()))
 
 
-async def guard_trading_hours(stop, clock, *, opening=False):
-    """Use a bounded AC-only system assertion near the open in addition to the idle guard."""
+def system_guard_seconds(now):
+    if now.hour == 9:
+        return opening_seconds(now)
+    end = now.replace(hour=14, minute=50, second=0, microsecond=0)
+    if end.replace(hour=13, minute=30) <= now < end and trading_date(now.date()):
+        return int((end - now).total_seconds())
+    return 0
+
+
+async def guard_trading_hours(stop, clock, *, system_sleep=False):
+    """Bound AC-only system assertions to opening and tail windows. Never schedule a wake."""
     if sys.platform != "darwin":
         return
     process = None
     try:
         while not stop.is_set():
             current = clock()
-            duration = opening_seconds(current) if opening else awake_seconds(current)
+            duration = system_guard_seconds(current) if system_sleep else awake_seconds(current)
             if duration and (process is None or process.returncode is not None):
                 try:
                     process = await asyncio.create_subprocess_exec(
-                        "/usr/bin/caffeinate", "-s" if opening else "-i", "-t", str(duration), "-w", str(os.getpid()))
+                        "/usr/bin/caffeinate", "-s" if system_sleep else "-i", "-t", str(duration), "-w", str(os.getpid()))
                 except OSError:
                     logging.getLogger(__name__).exception("Could not hold trading-hours sleep assertion")
             if not duration and process is not None and process.returncode is None:

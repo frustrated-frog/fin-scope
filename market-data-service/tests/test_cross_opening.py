@@ -378,7 +378,7 @@ async def test_opening_wake_and_retry_schedule_are_bounded(monkeypatch):
     spawn = AsyncMock(side_effect=start_process)
     monkeypatch.setattr(minute_poll.sys, "platform", "darwin")
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
-    await minute_poll.guard_trading_hours(stop, lambda: start, opening=True)
+    await minute_poll.guard_trading_hours(stop, lambda: start, system_sleep=True)
     assert spawn.await_args.args[:4] == ("/usr/bin/caffeinate", "-s", "-t", "2400")
     process.terminate.assert_called_once()
     process.wait.assert_awaited_once()
