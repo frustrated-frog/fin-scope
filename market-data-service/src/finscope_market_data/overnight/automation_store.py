@@ -33,6 +33,23 @@ class AutomationStore:
             db.execute('INSERT OR IGNORE INTO overnight_automation_meta VALUES(?,?)', (key, json.dumps(value)))
             return json.loads(db.execute('SELECT payload FROM overnight_automation_meta WHERE key=?', (key,)).fetchone()[0])
 
+    def freeze_window(self, key, clock, start, end, build):
+        """Check the decision clock after obtaining the SQLite write lock. Never amend a frozen value."""
+        with self.store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            old = db.execute('SELECT payload FROM overnight_automation_meta WHERE key=?', (key,)).fetchone()
+            if old:
+                return json.loads(old[0])
+            now = clock()
+            if not start <= now < end:
+                return None
+            value = build(now)
+            raw = json.dumps(value, allow_nan=False)
+            if not now <= clock() < end:
+                return None
+            db.execute('INSERT INTO overnight_automation_meta VALUES(?,?)', (key, raw))
+            return value
+
     def jobs(self, limit=100, history=False, phase=None):
         with self.store.connect() as db:
             if phase or history:

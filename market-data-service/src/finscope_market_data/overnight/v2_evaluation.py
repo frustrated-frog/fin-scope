@@ -8,7 +8,7 @@ from statistics import fmean
 from finscope_market_data.forecast.trading_calendar import next_session, previous_session
 from finscope_market_data.overnight import (
     continuation, continuation_evidence, distribution_review, environment, environment_review, return_distribution,
-    loss_guard, loss_review, regime_model, regime_review, scan_path, staged_forecast,
+    loss_guard, loss_review, opening_review, opening_update, regime_model, regime_review, scan_path, staged_forecast,
     tail_calibration, tail_holdout, tail_selection, tail_selection_review,
 )
 from finscope_market_data.overnight.source_comparison import on_time
@@ -568,6 +568,21 @@ def dashboard(store, now):
     with store.connect() as db:
         db.execute('BEGIN')
         result = {'forward': evaluate(db, now)['summary']}
+        try:
+            result['opening'] = opening_review.report(db, now)
+        except Exception as error:
+            logger.exception('Could not verify frozen opening quotes')
+            result['openingError'] = type(error).__name__
+    opening_path = store.path.parent / 'overnight-opening' / 'summary.json'
+    if opening_path.is_file():
+        try:
+            opening = json.loads(opening_path.read_bytes())
+            if (opening['version'] == opening_update.VERSION and opening['origin'] == 'REPLAY'
+                    and datetime.fromisoformat(opening['through']) <= now):
+                result['openingReplay'] = opening
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            logger.exception('Could not read opening replay')
+            result['openingReplayError'] = type(error).__name__
     path = store.path.parent / 'overnight-v2' / 'summary.json'
     if path.is_file():
         replay = json.loads(path.read_bytes())

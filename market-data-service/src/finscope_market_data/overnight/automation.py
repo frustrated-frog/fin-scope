@@ -16,6 +16,7 @@ from finscope_market_data.overnight.quant_factor_evaluation import evaluate_wind
 from finscope_market_data.overnight.horizon_forecasts import projections
 from finscope_market_data.overnight.source_comparison import comparison, compose, enrich_archived, nominations, on_time, source_history
 from finscope_market_data.overnight.models import OvernightRequest
+from finscope_market_data.overnight.opening_window import OpeningWindow
 from finscope_market_data.overnight.scanner import MAX_QUOTE_AGE
 from finscope_market_data.overnight.pool_audit import dashboard as pool_dashboard
 from finscope_market_data.overnight.pool_risk_job import prepare as prepare_pool_risk
@@ -37,6 +38,7 @@ class OvernightAutomation:
         self.service = service
         self.scanner = scanner
         self.store = AutomationStore(service.store)
+        self.opening = OpeningWindow(service, self.store)
         self.clock = service.clock
         self._tick_lock = Lock()
         self._last_error = None
@@ -237,6 +239,7 @@ class OvernightAutomation:
                     self.store.miss_holding_window(day, now)
             day += timedelta(days=1)
         if next_session(now.date() - timedelta(days=1)) == now.date():
+            self.opening.tick(self.clock())
             self._holdings(context)
 
     def _window_diagnostic(self, scan, now):
@@ -482,7 +485,8 @@ class OvernightAutomation:
                     # The database itself may be unavailable. Recovery must not depend on a write.
                     logger.exception('Automatic overnight research failed; next tick will retry')
                 try:
-                    await asyncio.wait_for(stop.wait(), timeout=POLL_SECONDS)
+                    delay = 3 if '09:34:40' <= self.clock().strftime('%H:%M:%S') < '09:40:00' else POLL_SECONDS
+                    await asyncio.wait_for(stop.wait(), timeout=min(delay, POLL_SECONDS))
                 except TimeoutError:
                     pass
 

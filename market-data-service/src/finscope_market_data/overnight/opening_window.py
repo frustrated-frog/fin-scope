@@ -1,0 +1,229 @@
+"""Freeze the previous tail cohorts before requesting any of today's opening quotes."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
+import json
+import logging
+
+from finscope_market_data.forecast.trading_calendar import previous_session
+from finscope_market_data.overnight import opening_update as model, tail_selection_review as review
+from finscope_market_data.overnight.models import MinuteBar
+from finscope_market_data.overnight.return_distribution import digest
+from finscope_market_data.overnight.source_comparison import on_time
+from finscope_market_data.overnight.tail_selection import CUTOFFS, MIN_PEERS
+from finscope_market_data.overnight.v2_evidence import first_labels, read_panel
+
+logger = logging.getLogger(__name__)
+BATCH = 6
+
+
+def bounds(day):
+    return datetime.fromisoformat(f'{day}T{model.START}:03'), datetime.fromisoformat(f'{day}T{model.DEADLINE}')
+
+
+def plan_key(day):
+    return f'opening|{day}'
+
+
+def quote_key(day, code):
+    return f'{plan_key(day)}|{code}'
+
+
+def seal(value):
+    return {**value, 'fingerprint': digest(value)}
+
+
+def intact(value):
+    return value.get('fingerprint') == digest({k: v for k, v in value.items() if k != 'fingerprint'})
+
+
+def cohorts(db, day):
+    signal = previous_session(date.fromisoformat(day))
+    if not signal:
+        return {}
+    keys = [(str(signal), c) for c in CUTOFFS]
+    # At midnight no outcome from the session being predicted can enter the reference.
+    prior = read_panel(db, datetime.fromisoformat(day), window_keys=keys)
+    result = {}
+    for key in keys:
+        _, cutoff = key
+        live = prior.get(key, [])
+        if not live:
+            continue
+        raw = db.execute('SELECT payload FROM overnight_automation_job WHERE key=?',
+                         (f'{signal}|TAIL|{cutoff}',)).fetchone()
+        job = json.loads(raw[0])
+        if job.get('mode') != 'TAIL_ENTRY' or not on_time(job, datetime.fromisoformat('T'.join(key))):
+            continue
+        family, rows = review.reference(db, key)
+        if not rows or not review.reference_matches(family, rows, live):
+            continue
+        costs = {r['costBps'] for r in live}
+        if len(costs) != 1:
+            continue
+        result[cutoff] = {'signalDate': str(signal), 'costBps': costs.pop(), 'family': family,
+                          'rows': [{k: r[k] for k in ('code', 'name', 'reportId', 'expected')} for r in rows]}
+    return result
+
+
+def codes(cohorts):
+    return sorted({r['code'] for group in cohorts.values() for r in group['rows']})
+
+
+def read(db, key):
+    row = db.execute('SELECT payload FROM overnight_automation_meta WHERE key=?', (key,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def valid_plan(plan, day, through):
+    start, end = bounds(day)
+    fit = plan['model']
+    return (plan['version'] == model.VERSION and plan['origin'] == 'FORWARD' and plan['day'] == day
+            and intact(plan) and start <= datetime.fromisoformat(plan['frozenAt']) < min(end, through)
+            and (fit is None or (fit['start'] <= fit['trainingThrough'] < fit['calibrationStart']
+                 <= fit['through'] < day and fit['days'] >= model.TRAIN_DAYS + model.CALIBRATION_DAYS)))
+
+
+def verified_quote(plan, code, record, through):
+    received = datetime.fromisoformat(record['receivedAt'])
+    frozen = datetime.fromisoformat(record['frozenAt'])
+    bar = MinuteBar.model_validate(record['bar'])
+    _, end = bounds(plan['day'])
+    if (record['source'] not in ('EASTMONEY_5M_RAW', 'SINA_5M_RAW')
+            or not datetime.fromisoformat(plan['frozenAt']) <= received <= frozen < min(through, end)
+            or not model.usable(bar, plan['day'], model.START) or record['planId'] != plan['fingerprint']
+            or record['code'] != code or not intact(record)):
+        return False
+    return all(abs(record[k] - v) <= 1.e-12 for k, v in model.predict(plan['model'], bar).items())
+
+
+def exit_price(entry, net, cost):
+    return entry * (1 + net + cost / 10000)
+
+
+def calibration(db, day):
+    """Use actual past candidate lists, not the pre-selection returns of today's winners."""
+    cursor = date.fromisoformat(day)
+    through = datetime.fromisoformat(day)
+    sessions = []
+    for _ in range(60):
+        cursor = previous_session(cursor)
+        if not cursor:
+            break
+        trade = str(cursor)
+        seen, rows = set(), []
+        groups = cohorts(db, trade)
+        plan = read(db, plan_key(trade))
+        if plan and (not valid_plan(plan, trade, through) or plan['groups'] != groups):
+            continue
+        for group in groups.values():
+            for candidate in group['rows']:
+                code = candidate['code']
+                if code in seen:
+                    continue
+                seen.add(code)
+                if plan and plan['model']:
+                    quote = read(db, quote_key(trade, code))
+                    if not quote or not verified_quote(plan, code, quote, through):
+                        continue
+                    first = MinuteBar.model_validate(quote['bar'])
+                else:
+                    first = model.archived_open(db, code, trade)
+                if not first:
+                    continue
+                labels = {'id': candidate['reportId'], 'targetDate': trade}
+                prices = {}
+                outcomes = first_labels(db, labels, through, entry_prices=prices)
+                if model.TARGET not in outcomes or not prices.get(model.TARGET) or prices[model.TARGET] <= 0:
+                    continue
+                close = exit_price(prices[model.TARGET], outcomes[model.TARGET][1], group['costBps'])
+                if close > 0:
+                    rows.append((trade, code, model.features(first), round(close / first.close - 1, 12)))
+        if len(rows) >= MIN_PEERS:
+            sessions.append(rows)
+            if len(sessions) == model.CALIBRATION_DAYS:
+                return [row for batch in sessions for row in batch]
+    return []
+
+
+def prepare(db, day):
+    groups = cohorts(db, day)
+    names = codes(groups)
+    holdout = calibration(db, day) if len(names) >= MIN_PEERS else []
+    fit = None
+    if holdout:
+        split = min(r[0] for r in holdout)
+        training = list(model.history(db, names, split))
+        fit = model.fit(training + holdout, day)
+    return {'version': model.VERSION, 'day': day, 'groups': groups, 'model': fit}
+
+
+def snapshot(plan, code, bar, source, received, frozen):
+    return seal({'planId': plan['fingerprint'], 'code': code, 'source': source,
+                 'receivedAt': received.isoformat(), 'frozenAt': frozen.isoformat(),
+                 'bar': bar.model_dump(mode='json'), **model.predict(plan['model'], bar)})
+
+
+class OpeningWindow:
+    def __init__(self, service, store):
+        self.service = service
+        self.store = store
+        self.attempts = {}
+        self.day = None
+        self.complete = False
+
+    def _fetch(self, plan, code, start, end):
+        clock = self.service.clock
+        requested = clock()
+        if not start <= requested < end:
+            return
+        try:
+            bars = self.service.provider.fetch(code, requested)
+            received = clock()
+            if not requested <= received < end:
+                return
+            matching = [bar for bar in bars if bar.ended_at == start.replace(second=0)]
+            if len(matching) != 1 or not model.usable(matching[0], plan['day'], model.START):
+                return
+            if bars.source not in ('EASTMONEY_5M_RAW', 'SINA_5M_RAW'):
+                return
+            self.store.freeze_window(quote_key(plan['day'], code), clock, received, end,
+                lambda at: snapshot(plan, code, matching[0], bars.source, received, at))
+        except Exception:
+            logger.exception('Could not freeze opening update for %s on %s', code, plan['day'])
+
+    def tick(self, now):
+        day = str(now.date())
+        start, end = bounds(day)
+        if not start <= now < end or (day == self.day and self.complete):
+            return
+        if self.day != day:
+            self.day = day
+            self.attempts.clear()
+            self.complete = False
+        plan = self.store.get(plan_key(day))
+        if plan is None:
+            with self.service.store.connect() as db:
+                db.execute('BEGIN')
+                value = prepare(db, day)
+            plan = self.store.freeze_window(plan_key(day), self.service.clock, start, end,
+                lambda at: seal({**value, 'origin': 'FORWARD', 'frozenAt': at.isoformat()}))
+        if not plan or not plan.get('model'):
+            self.complete = bool(plan)
+            return
+        if (not intact(plan) or plan['day'] != day or plan['version'] != model.VERSION
+                or plan['origin'] != 'FORWARD' or not start <= datetime.fromisoformat(plan['frozenAt']) < end):
+            raise ValueError('Opening plan mismatch')
+        with self.service.store.connect() as db:
+            existing = {k for k, in db.execute('SELECT key FROM overnight_automation_meta WHERE key GLOB ?',
+                                               (quote_key(day, '*'),))}
+        pending = [code for code in codes(plan['groups']) if quote_key(day, code) not in existing
+                   and self.attempts.get(code, 0) < 3]
+        # Rotate failures behind untried names. Existing records survive retries and restarts.
+        pending.sort(key=lambda code: self.attempts.get(code, 0))
+        if not pending:
+            self.complete = True
+            return
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix='overnight-opening') as pool:
+            for code in pending[:BATCH]:
+                self.attempts[code] = self.attempts.get(code, 0) + 1
+                pool.submit(self._fetch, plan, code, start, end)

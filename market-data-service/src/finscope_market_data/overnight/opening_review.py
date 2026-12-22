@@ -1,0 +1,127 @@
+"""Score the 09:35 update on first-published 10:00 prices. Never mix replay with live rows."""
+from datetime import datetime, timedelta
+import json
+from statistics import fmean
+
+from finscope_market_data.forecast.trading_calendar import previous_session
+from finscope_market_data.overnight import opening_update as model, opening_window as window, v2_evidence
+from finscope_market_data.overnight.tail_selection import TARGET
+
+
+def replay_quotes(db, plan):
+    """Unversioned historical bars do not establish that a provider responded on time."""
+    day = plan['day']
+    quotes = {}
+    for code in window.codes(plan['groups']):
+        bar = model.archived_open(db, code, day)
+        if bar:
+            quotes[code] = {'source': 'ARCHIVED_5M', 'bar': bar.model_dump(mode='json'),
+                            **model.predict(plan['model'], bar)}
+    return quotes
+
+
+def evaluate_row(db, day, cost, candidate, quote, through):
+    row = {**candidate, 'status': 'NO_QUOTE'}
+    if not quote:
+        return row
+    bar = quote['bar']
+    row.update(source=quote['source'], frozenAt=quote.get('frozenAt'), open=bar['open'], close=bar['close'],
+               first=bar['close'] / bar['open'] - 1, probability=quote['probability'], expectedMove=quote['expected'],
+               p10=quote['p10'], p90=quote['p90'], status='PENDING')
+    if through <= datetime.fromisoformat(f'{day}T{TARGET}'):
+        return row
+    prices = {}
+    labels = v2_evidence.first_labels(db, {'id': row['reportId'], 'targetDate': day}, through, entry_prices=prices)
+    if TARGET not in labels or not prices.get(TARGET) or prices[TARGET] <= 0:
+        return {**row, 'status': 'MISSING_EXIT'}
+    action, _ = v2_evidence.exit_action(db, row['code'], day, through)
+    if action == 'EX_DATE':
+        return {**row, 'status': 'EX_DATE'}
+    stamp, net = labels[TARGET]
+    entry = prices[TARGET]
+    # Entry and cost are used only at settlement. The residual target is a raw price ratio.
+    exit_price = window.exit_price(entry, net, cost)
+    if exit_price <= 0:
+        return {**row, 'status': 'MISSING_EXIT'}
+    actual = round(exit_price / row['close'] - 1, 12)
+    updated_net = row['close'] * (1 + row['expectedMove']) / entry - 1 - cost / 10000
+    return {**row, 'status': 'SETTLED', 'verified': action == 'VERIFIED', 'observedAt': stamp, 'entry': entry,
+            'actualMove': actual, 'actualNet': net, 'updatedNet': updated_net}
+
+
+def metrics(rows):
+    scored = [r for r in rows if r['status'] == 'SETTLED']
+    result = {'candidates': len(rows), 'quotes': sum('close' in r for r in rows), 'samples': len(scored),
+              'unchecked': sum(not r['verified'] for r in scored)}
+    if not scored:
+        return result
+    result.update(correct=sum((r['probability'] > .5) == (r['actualMove'] > 0) for r in scored),
+                  up=sum(r['actualMove'] > 0 for r in scored), called=sum(r['probability'] > .5 for r in scored),
+                  brier=fmean((r['probability'] - (r['actualMove'] > 0)) ** 2 for r in scored),
+                  coverage=fmean(r['p10'] <= r['actualMove'] <= r['p90'] for r in scored),
+                  mae=fmean(abs(r['expectedMove'] - r['actualMove']) for r in scored),
+                  flatMae=fmean(abs(r['actualMove']) for r in scored),
+                  tailMae=fmean(abs(r['expected'] - r['actualNet']) for r in scored),
+                  updatedMae=fmean(abs(r['updatedNet'] - r['actualNet']) for r in scored))
+    return result
+
+
+def summarize(windows):
+    days = [w for w in windows if w['samples']]
+    result = {'days': len(days), **{k: sum(w[k] for w in windows)
+                                    for k in ('candidates', 'quotes', 'samples', 'unchecked')}}
+    if days:
+        for field in ('correct', 'up', 'called'):
+            result[field] = sum(w[field] for w in days)
+        for field in ('brier', 'coverage', 'mae', 'flatMae', 'tailMae', 'updatedMae'):
+            result[field] = fmean(w[field] for w in days)
+        if len(days) > 1:
+            result['gainWithoutBest'] = fmean(sorted(w['flatMae'] - w['mae'] for w in days)[:-1])
+    return result
+
+
+def sessions(through, count, replay):
+    cursor = through.date()
+    if through.strftime('%H:%M') >= (TARGET if replay else model.START):
+        cursor += timedelta(days=1)
+    for _ in range(count):
+        cursor = previous_session(cursor)
+        if not cursor or not previous_session(cursor):
+            break
+        yield str(cursor)
+
+
+def report(db, through, *, replay=False, count=5, archive=None):
+    windows, skipped = [], []
+    for day in sessions(through, count, replay):
+        plan = window.prepare(db, day) if replay else window.read(db, window.plan_key(day))
+        if not plan:
+            skipped.append({'day': day, 'reason': 'NOT_FROZEN'})
+            continue
+        if not replay and (not window.valid_plan(plan, day, through) or plan['groups'] != window.cohorts(db, day)):
+            skipped.append({'day': day, 'reason': 'UNVERIFIED'})
+            continue
+        if not plan['model']:
+            skipped.append({'day': day, 'reason': 'SHORT' if plan['groups'] else 'NO_TAIL'})
+            continue
+        quotes = {}
+        if replay:
+            quotes = replay_quotes(db, plan)
+        else:
+            for code in window.codes(plan['groups']):
+                record = window.read(db, window.quote_key(day, code))
+                if record and window.verified_quote(plan, code, record, through):
+                    quotes[code] = record
+        if archive is not None:
+            archive.append({'plan': plan, 'quotes': quotes})
+        for cutoff, group in plan['groups'].items():
+            rows = [evaluate_row(db, day, group['costBps'], r, quotes.get(r['code']), through) for r in group['rows']]
+            windows.append({'day': day, 'cutoff': cutoff, 'signalDate': group['signalDate'], 'family': group['family'],
+                            'costBps': group['costBps'], 'trainingThrough': plan['model']['through'],
+                            'rows': rows, **metrics(rows)})
+    groups = []
+    for cutoff, cost in sorted({(w['cutoff'], w['costBps']) for w in windows}):
+        same = [w for w in windows if w['cutoff'] == cutoff and w['costBps'] == cost]
+        groups.append({'cutoff': cutoff, 'costBps': cost, 'windows': same, **summarize(same)})
+    return {'version': model.VERSION, 'origin': 'REPLAY' if replay else 'FORWARD',
+            'through': through.isoformat(), 'groups': groups, 'skipped': skipped}
