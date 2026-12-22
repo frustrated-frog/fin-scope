@@ -123,13 +123,16 @@ test('does not assign a rank or a hit before the collection window closes', asyn
   expect(screen.queryByText(/强涨 Brier/)).not.toBeInTheDocument();
 });
 
-test('reports the model actually chosen each day and preserves the archived probability', async () => {
-  const directionSelection = { field: 'activityProbability' as const, days: 9, samples: 152, through: '2026-12-18' };
+test.each([
+  ['activityProbability', '开盘量价'],
+  ['typicalProbability', '十日走势与量能'],
+] as const)('reports the chosen %s model and preserves the archived probability', async (field, name) => {
+  const directionSelection = { field, days: 9, samples: 152, through: '2026-12-18' };
   const window = { ...latest, directionSelection, rows: [{ ...latest.rows[0], probability: .53, cohortProbability: .47 }] };
   const group = { ...openingReplay.groups[0], windows: [window, openingReplay.groups[0].windows[1]] };
   render(<OvernightOpeningCheck data={{ forward, openingReplay: { ...openingReplay, groups: [group] } }}
     cutoff="14:45" onCutoffChange={vi.fn()} />);
-  expect(screen.getByText(/主预测 · 开盘量价/)).toHaveAttribute('title', expect.stringContaining('9 个有效前向日'));
+  expect(screen.getByText(new RegExp(`主预测 · ${name}`))).toHaveAttribute('title', expect.stringContaining('9 个有效前向日'));
   const table = screen.getByRole('table', { name: '开盘后逐股修正' });
   expect(within(table).getByText('53.0%')).toBeVisible();
   expect(within(table).getByText('47.0%')).toBeVisible();

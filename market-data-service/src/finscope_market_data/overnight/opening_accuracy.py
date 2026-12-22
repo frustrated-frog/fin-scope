@@ -29,6 +29,10 @@ def evaluate(db, through, archive, count=30):
             quotes[code] = {'bar': bar.model_dump(mode='json'), 'cohortProbability': previous,
                             'activityProbability': opening_activity.predict(model, code, bar, previous),
                             'activityFallback': code not in model['references']}
+            typical = model.get('typical')
+            if typical:
+                quotes[code].update(typicalProbability=opening_activity.predict_typical(typical, code, bar, previous),
+                                    typicalFallback=code not in typical['references'])
         archive.append({'day': day, 'baseline': baseline, 'model': model, 'quotes': quotes})
         for cutoff, group in groups.items():
             rows = []

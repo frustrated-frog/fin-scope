@@ -216,6 +216,18 @@ def test_direction_uses_only_prior_cohorts_once_and_needs_both_classes(opening):
             opening_direction.fit(mixed + [mixed[-1]], DAY)
 
 
+def test_calibration_uses_second_exit_when_first_is_missing_and_deduplicates(opening):
+    auto, _, _ = opening
+    trade = previous_session(START.date())
+    with auto.service.store.connect() as db:
+        save_cohort(db, trade, '14:45', True)
+        db.execute('DELETE FROM overnight_outcome WHERE prediction_id=?',
+                   (f'{previous_session(trade)}-14:30-{CODES[0]}',))
+        rows = window.calibration(db, DAY)
+        assert len(rows) == len({r[:2] for r in rows}) == model.CALIBRATION_DAYS * len(CODES)
+        assert any(r[:2] == (str(trade), CODES[0]) for r in rows)
+
+
 def test_direction_is_frozen_reverified_and_legacy_quotes_stay_unpaired(opening):
     auto, now, _ = opening
     with auto.service.store.connect() as db:
@@ -226,13 +238,26 @@ def test_direction_is_frozen_reverified_and_legacy_quotes_stay_unpaired(opening)
     quote = auto.store.get(window.quote_key(DAY, CODES[0]))
     assert 0 < quote['cohortProbability'] < 1 and window.verified_quote(plan, CODES[0], quote, END)
     assert 0 < quote['activityProbability'] < 1 and quote['probability'] == quote['baseProbability']
+    assert 0 < quote['typicalProbability'] < 1
     assert plan['directionSelection']['days'] == 0  # Replayed calibration bars never vote.
     changed = {k: v for k, v in quote.items() if k != 'fingerprint'}
+    assert not window.verified_quote(plan, CODES[0], window.seal({**changed, 'typicalProbability': 0.}), END)
+    del changed['typicalProbability']
+    assert not window.verified_quote(plan, CODES[0], window.seal(changed), END)
+    prior = {k: v for k, v in plan.items() if k != 'fingerprint'}
+    activity = {k: v for k, v in plan['activityModel'].items() if k != 'typical'}
+    old = window.seal({**prior, 'activityModel': activity})
+    assert window.valid_plan(old, DAY, END)
+    assert window.verified_quote(old, CODES[0], window.seal({**changed, 'planId': old['fingerprint']}), END)
+    stale = {**plan['activityModel']['typical'], 'version': 'old'}
+    assert not window.valid_plan(window.seal({**prior, 'activityModel': {**activity, 'typical': stale}}), DAY, END)
+    changed['typicalProbability'] = quote['typicalProbability']
     assert not window.verified_quote(plan, CODES[0], window.seal({**changed, 'activityProbability': 0.}), END)
     assert not window.verified_quote(plan, CODES[0], window.seal({**changed, 'cohortProbability': 0.}), END)
     del changed['cohortProbability']
     assert not window.verified_quote(plan, CODES[0], window.seal(changed), END)
     del changed['activityProbability']
+    del changed['typicalProbability']
     del changed['baseProbability']
     removed = ('activityModel', 'cohortModel', 'directionSelection', 'fingerprint')
     legacy = window.seal({k: v for k, v in plan.items() if k not in removed})
@@ -361,6 +386,25 @@ def test_activity_uses_only_prior_sessions_and_does_not_carry_stale_returns(open
         assert reference() == (None, before[1], before[2])
 
 
+def test_typical_uses_median_of_prior_pairs_and_requires_exact_prior_amount(opening):
+    auto, _, _ = opening
+    code = CODES[0]
+    last = str(previous_session(START.date()))
+    with auto.service.store.connect() as db:
+        def reference():
+            refs = {}
+            list(opening_activity.references(db, {code: {DAY}}, typical=refs))
+            return refs.get((DAY, code))
+
+        before = reference()
+        assert before == pytest.approx((1.e7, 10.9 / 10.975 - 1))
+        db.execute('UPDATE overnight_minute SET payload=? WHERE code=? AND ended_at=?',
+                   (price(last, '10:00', 16.).model_dump_json(), code, last + 'T10:00:00'))
+        assert reference() == before
+        db.execute('DELETE FROM overnight_minute WHERE code=? AND ended_at=?', (code, last + 'T09:35:00'))
+        assert reference() is None
+
+
 def test_activity_replay_matches_live_fit_without_using_todays_result(opening):
     auto, _, _ = opening
     end = START.replace(hour=11)
@@ -374,6 +418,10 @@ def test_activity_replay_matches_live_fit_without_using_todays_result(opening):
         current = window.forecast(plan, code, bar)
         assert all(value <= 0. for value in plan['activityModel']['coef'])
         assert opening_activity.predict(plan['activityModel'], 'missing', bar, .41) == .41
+        typical = plan['activityModel']['typical']
+        assert opening_activity.predict_typical(typical, 'missing', bar, .41) == .41
+        higher = bar.model_copy(update={'amount': bar.amount * 2})
+        assert opening_activity.predict_typical(typical, code, higher, .41) < current['typicalProbability']
         db.execute('INSERT INTO overnight_minute VALUES(?,?,?)', (code, DAY + 'T09:35:00', bar.model_dump_json()))
         outcome(db, candidate['reportId'], DAY + 'T10:01:00', .2)
         assert plan == window.prepare(db, DAY)
@@ -382,6 +430,8 @@ def test_activity_replay_matches_live_fit_without_using_todays_result(opening):
         assert study['origin'] == 'RESEARCH_REPLAY'
         assert study['groups'][0]['fullHistory']['samples'] == 1
         assert archive[0]['quotes'][code]['activityProbability'] == current['activityProbability']
+        assert archive[0]['quotes'][code]['typicalProbability'] == current['typicalProbability']
+        assert study['groups'][0]['fullHistory']['typicalComparison']['samples'] == 1
         assert archive[0]['baseline']['through'] < DAY
         assert not review.report(db, end, count=1)['groups']
 
@@ -408,6 +458,24 @@ def test_forward_selection_requires_persistent_paired_gain_and_rechecks_today():
     assert opening_direction.select(overconfident, DAY)['field'] == 'baseProbability'
 
 
+def test_selection_checks_each_cutoff_and_never_invents_missing_forward_probabilities():
+    rows = []
+    for i in range(8):
+        for k, code in enumerate(CODES):
+            rows.append((f'2026-12-{i + 1:02d}', code, .01 if k < 3 else 0., {
+                'baseProbability': .49, 'cohortProbability': .49, 'activityProbability': .49,
+                'typicalProbability': .6 if k < 4 else .4}))
+    assert opening_direction.select(rows, DAY)['field'] == 'baseProbability'
+    paired = {'14:30': rows, '14:45': rows}
+    chosen = opening_direction.select(rows, DAY, by_cutoff=paired, include_typical=True)
+    assert chosen['field'] == 'typicalProbability' and chosen['samples'] == 48
+    assert chosen['byCutoff']['14:45']['correct']['typicalProbability'] == 40
+    paired['14:45'] = [r for r in rows if r[1] in CODES[3:]]
+    assert opening_direction.select(rows, DAY, by_cutoff=paired, include_typical=True)['field'] == 'baseProbability'
+    del rows[0][3]['typicalProbability']
+    assert 'typicalProbability' not in opening_direction.select(rows, DAY, include_typical=True)['scores']
+
+
 def test_paired_accuracy_keeps_fallbacks_and_separates_missing_and_unverified():
     def row(old, new, move, verified=True, fallback=False):
         return {'cohortProbability': old, 'activityProbability': new, 'actualMove': move, 'verified': verified,
@@ -419,3 +487,9 @@ def test_paired_accuracy_keeps_fallbacks_and_separates_missing_and_unverified():
     assert result['previous']['correct'] == 0 and result['activity']['correct'] == 2
     assert result['activity']['dailyAccuracy'] == .5 and result['gainWithoutBest'] == 0
     assert result['activity']['verifiedCorrect'] == 1 and result['activity']['falseAlarms'] == 1
+    assert 'typicalComparison' not in result
+    mixed = review.accuracy([{'rows': [row(.8, .4, .01), {**row(.4, .7, -.01), 'typicalProbability': .4,
+                                                           'typicalFallback': True}]}])
+    paired = mixed['typicalComparison']
+    assert mixed['samples'] == 2 and paired['samples'] == paired['fallbacks'] == 1
+    assert paired['previous']['correct'] == paired['typical']['correct'] == 1 and paired['activity']['correct'] == 0

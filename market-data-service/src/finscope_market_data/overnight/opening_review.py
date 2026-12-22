@@ -26,12 +26,7 @@ def evaluate_row(db, day, cost, candidate, quote, through):
     if not quote:
         return row
     bar = quote['bar']
-    if 'cohortProbability' in quote:
-        row['cohortProbability'] = quote['cohortProbability']
-    if 'activityProbability' in quote:
-        row['activityProbability'] = quote['activityProbability']
-    if opening_direction.BASE in quote:
-        row[opening_direction.BASE] = quote[opening_direction.BASE]
+    row.update({k: quote[k] for k in opening_direction.FIELDS if k in quote})
     if 'strongProbability' in quote:
         row.update({k: quote[k] for k in opening_extremes.FIELDS})
     row.update(source=quote['source'], frozenAt=quote.get('frozenAt'), open=bar['open'], close=bar['close'],
@@ -66,7 +61,16 @@ def settle(db, day, cost, row, through):
 
 def accuracy(windows):
     """Paired decisions only. Every stock, including explicit fallbacks, keeps its original weight."""
-    batches = [[r for r in w['rows'] if 'activityProbability' in r and 'cohortProbability' in r]
+    result = paired_accuracy(windows, opening_direction.ACTIVITY)
+    if result:
+        typical = paired_accuracy(windows, opening_direction.TYPICAL)
+        if typical:
+            result['typicalComparison'] = typical
+    return result
+
+
+def paired_accuracy(windows, field):
+    batches = [[r for r in w['rows'] if opening_direction.ACTIVITY in r and opening_direction.COHORT in r and field in r]
                for w in windows]
     quotes = [r for batch in batches for r in batch]
     if not quotes:
@@ -88,14 +92,20 @@ def accuracy(windows):
                 'brier': fmean(fmean((r[key] - (r['actualMove'] > 0)) ** 2 for r in batch)
                                for batch in days) if days else None}
 
-    old, new = 'cohortProbability', 'activityProbability'
-    gains = [sum(correct(r, new) - correct(r, old) for r in batch) for batch in days]
-    return {'version': opening_activity.VERSION, 'days': len(days), 'quotes': len(quotes), 'samples': len(scored),
-            'verified': len(verified), 'fallbacks': sum(r['activityFallback'] for r in scored),
-            'allDownCorrect': sum(r['actualMove'] <= 0 for r in scored),
-            'improvedDays': sum(g > 0 for g in gains), 'worseDays': sum(g < 0 for g in gains),
-            'gainWithoutBest': sum(gains) - max(gains) if len(gains) > 1 else None,
-            'previous': score(old), 'activity': score(new)}
+    # Both trials compare to the same original cohort model, on their own paired dates.
+    typical = field == opening_direction.TYPICAL
+    fallback = 'typicalFallback' if typical else 'activityFallback'
+    gains = [sum(correct(r, field) - correct(r, opening_direction.COHORT) for r in batch) for batch in days]
+    result = {'version': opening_activity.TYPICAL_VERSION if typical else opening_activity.VERSION,
+              'days': len(days), 'quotes': len(quotes), 'samples': len(scored),
+              'verified': len(verified), 'fallbacks': sum(r[fallback] for r in scored),
+              'allDownCorrect': sum(r['actualMove'] <= 0 for r in scored),
+              'improvedDays': sum(g > 0 for g in gains), 'worseDays': sum(g < 0 for g in gains),
+              'gainWithoutBest': sum(gains) - max(gains) if len(gains) > 1 else None,
+              'previous': score(opening_direction.COHORT), 'activity': score(opening_direction.ACTIVITY)}
+    if typical:
+        result['typical'] = score(field)
+    return result
 
 
 def compare_direction(windows):
@@ -202,6 +212,8 @@ def report(db, through, *, replay=False, count=5, archive=None):
             for row in rows:
                 if 'activityProbability' in row:
                     row['activityFallback'] = row['code'] not in plan['activityModel']['references']
+                if opening_direction.TYPICAL in row:
+                    row['typicalFallback'] = row['code'] not in plan['activityModel']['typical']['references']
             if through >= window.bounds(day)[1]:
                 opening_direction.rank(rows)
                 opening_extremes.mark(rows)

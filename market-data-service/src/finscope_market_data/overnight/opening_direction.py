@@ -13,6 +13,8 @@ VERSION = 'opening-cohort-direction-v1'
 BASE = 'baseProbability'
 COHORT = 'cohortProbability'
 ACTIVITY = 'activityProbability'
+TYPICAL = 'typicalProbability'
+FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL)
 
 
 def fit(holdout, day, *, minimum_days=opening_update.CALIBRATION_DAYS):
@@ -47,7 +49,7 @@ def predict(model, bar):
     return float(.5 + .5 * np.tanh((z @ model['coef'] + model['bias']) / 2))
 
 
-def select(observations, day):
+def select(observations, day, *, by_cutoff=None, include_typical=False):
     """Select once before taking quotes, using only paired, verified forward observations."""
     batches = defaultdict(dict)
     for session, code, actual, probabilities in observations:
@@ -66,7 +68,10 @@ def select(observations, day):
         return result
     scores = {}
     correct = {}
-    for key in (BASE, COHORT, ACTIVITY):
+    for key in FIELDS:
+        # Never infer missing scores on plans frozen before a model was introduced.
+        if key == TYPICAL and (not include_typical or any(key not in p for batch in rows for _, p in batch)):
+            continue
         correct[key] = [sum((p[key] > .5) == actual for actual, p in batch) for batch in rows]
         gains = [v - b for v, b in zip(correct[key], correct[BASE])]
         scores[key] = {'correct': sum(correct[key]), 'withoutBest': sum(gains) - max(gains),
@@ -74,9 +79,20 @@ def select(observations, day):
                        'brier': fmean(fmean((p[key] - actual) ** 2 for actual, p in batch) for batch in rows)}
     result['scores'] = scores
     base = scores[BASE]
+    per_cutoff = {}
+    for cutoff, records in (by_cutoff or {}).items():
+        paired = [(d, c, move, p) for d, c, move, p in records if d in dates]
+        if not paired:
+            continue
+        hits = {key: sum((p[key] > .5) == (move > 0) for _, _, move, p in paired)
+                for key in scores if all(key in p for _, _, _, p in paired)}
+        per_cutoff[cutoff] = {'samples': len(paired), 'correct': hits, 'evidenceId': digest(paired)}
+    result['byCutoff'] = per_cutoff
+    # One quote and one forecast per stock. A win on one list cannot cover a loss on the other.
     eligible = [key for key, score in scores.items()
                 if score['withoutBest'] > 0 and score['correct'] > result['constantCorrect']
-                and score['dailyAccuracy'] > base['dailyAccuracy'] and score['brier'] < base['brier']]
+                and score['dailyAccuracy'] > base['dailyAccuracy'] and score['brier'] < base['brier']
+                and all(s['correct'].get(key, -1) >= s['correct'][BASE] for s in per_cutoff.values())]
     if eligible:
         result['field'] = max(eligible, key=lambda k: (scores[k]['correct'], -scores[k]['brier']))
     return result

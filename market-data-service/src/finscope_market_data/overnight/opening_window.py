@@ -81,11 +81,14 @@ def valid_plan(plan, day, through):
     cohort = plan.get('cohortModel')
     extremes = plan.get('extremeModel')
     activity = plan.get('activityModel')
+    typical = activity.get('typical') if activity else None
     selection = plan.get('directionSelection')
     return (plan['version'] == model.VERSION and plan['origin'] == 'FORWARD' and plan['day'] == day
             and intact(plan) and start <= datetime.fromisoformat(plan['frozenAt']) < min(end, through)
-            and (selection is None or (activity is not None and selection['field'] in
-                 (opening_direction.BASE, opening_direction.COHORT, opening_direction.ACTIVITY)
+            and (typical is None or (cohort is not None and typical.get('version') == opening_activity.TYPICAL_VERSION
+                 and typical.get('cohortId') == cohort['trainingId']))
+            and (selection is None or (activity is not None and selection['field'] in opening_direction.FIELDS
+                 and (selection['field'] != opening_direction.TYPICAL or typical is not None)
                  and (selection['through'] is None or selection['through'] < day)))
             and (activity is None or (cohort is not None and activity.get('version') == opening_activity.VERSION
                  and activity.get('cohortId') == cohort['trainingId']))
@@ -106,6 +109,10 @@ def forecast(plan, code, bar):
         if plan.get('activityModel'):
             values['activityProbability'] = opening_activity.predict(
                 plan['activityModel'], code, bar, values['cohortProbability'])
+            typical = plan['activityModel'].get('typical')
+            if typical:
+                values[opening_direction.TYPICAL] = opening_activity.predict_typical(
+                    typical, code, bar, values[opening_direction.COHORT])
     if plan.get('extremeModel'):
         values.update(opening_extremes.predict(plan['extremeModel'], bar))
     if plan.get('directionSelection'):
@@ -125,7 +132,7 @@ def verified_quote(plan, code, record, through):
             or record['code'] != code or not intact(record)):
         return False
     values = forecast(plan, code, bar)
-    optional = (opening_direction.BASE, opening_direction.COHORT, opening_direction.ACTIVITY, *opening_extremes.FIELDS)
+    optional = (*opening_direction.FIELDS, *opening_extremes.FIELDS)
     if any((k in record) != (k in values) for k in optional):
         return False
     return all(type(record.get(k)) in (int, float) and abs(record[k] - v) <= 1.e-12 for k, v in values.items())
@@ -135,7 +142,7 @@ def exit_price(entry, net, cost):
     return entry * (1 + net + cost / 10000)
 
 
-def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, forward=None):
+def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, by_cutoff=None):
     """Use actual past candidate lists, not the pre-selection returns of today's winners."""
     cursor = date.fromisoformat(day)
     through = datetime.fromisoformat(day)
@@ -150,16 +157,20 @@ def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, forward=None):
         plan = read(db, plan_key(trade))
         if plan and (not valid_plan(plan, trade, through) or plan['groups'] != groups):
             continue
-        for group in groups.values():
+        quotes = {}
+        for cutoff, group in groups.items():
             for candidate in group['rows']:
                 code = candidate['code']
-                if code in seen:
+                # A missing 14:30 exit must not suppress a valid 14:45 observation.
+                if code in seen and (by_cutoff is None or not quotes.get(code)):
                     continue
-                seen.add(code)
                 quote = None
                 if plan and plan['model']:
-                    quote = read(db, quote_key(trade, code))
-                    if not quote or not verified_quote(plan, code, quote, through):
+                    if code not in quotes:
+                        record = read(db, quote_key(trade, code))
+                        quotes[code] = record if record and verified_quote(plan, code, record, through) else None
+                    quote = quotes[code]
+                    if not quote:
                         continue
                     first = MinuteBar.model_validate(quote['bar'])
                 else:
@@ -174,11 +185,13 @@ def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, forward=None):
                 close = exit_price(prices[model.TARGET], outcomes[model.TARGET][1], group['costBps'])
                 if close > 0:
                     move = round(close / first.close - 1, 12)
-                    rows.append((trade, code, model.features(first), move))
-                    if (forward is not None and quote and opening_direction.BASE in quote
+                    if code not in seen:
+                        seen.add(code)
+                        rows.append((trade, code, model.features(first), move))
+                    if (by_cutoff is not None and quote and opening_direction.BASE in quote
                             and exit_action(db, code, trade, through)[0] == 'VERIFIED'):
-                        fields = (opening_direction.BASE, opening_direction.COHORT, opening_direction.ACTIVITY)
-                        forward.append((trade, code, move, {k: quote[k] for k in fields}))
+                        probabilities = {k: quote[k] for k in opening_direction.FIELDS if k in quote}
+                        by_cutoff.setdefault(cutoff, []).append((trade, code, move, probabilities))
         if len(rows) >= MIN_PEERS:
             sessions.append(rows)
             if len(sessions) == model.CALIBRATION_DAYS:
@@ -189,8 +202,8 @@ def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, forward=None):
 def prepare(db, day):
     groups = cohorts(db, day)
     names = codes(groups)
-    forward = []
-    holdout = calibration(db, day, forward=forward) if len(names) >= MIN_PEERS else []
+    by_cutoff = {}
+    holdout = calibration(db, day, by_cutoff=by_cutoff) if len(names) >= MIN_PEERS else []
     fit = None
     if holdout:
         split = min(r[0] for r in holdout)
@@ -202,7 +215,12 @@ def prepare(db, day):
         if plan['cohortModel']:
             plan['activityModel'] = opening_activity.fit(db, holdout, names, day, plan['cohortModel'])
             if plan['activityModel']:
-                plan['directionSelection'] = opening_direction.select(forward, day)
+                forward = {}
+                for cutoff in CUTOFFS:
+                    for row in by_cutoff.get(cutoff, ()):
+                        forward.setdefault(row[:2], row)
+                plan['directionSelection'] = opening_direction.select(
+                    forward.values(), day, by_cutoff=by_cutoff, include_typical=bool(plan['activityModel'].get('typical')))
             plan['extremeModel'] = opening_extremes.fit(training + holdout, day)
     return plan
 

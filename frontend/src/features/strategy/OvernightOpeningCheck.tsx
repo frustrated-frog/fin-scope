@@ -20,7 +20,9 @@ function move(n?: number) {
 const missing = { NO_TAIL: '前一交易日无准时原榜', SHORT: '训练或校准样本不足', UNVERIFIED: '冻结记录核验失败', NOT_FROZEN: '无前向冻结' };
 const statuses = { NO_QUOTE: '无有效首根线', PENDING: '等待十点', MISSING_EXIT: '缺有效结算', EX_DATE: '除权日剔除', SETTLED: '已结算' };
 const families = { JOINT: '联合分时', DAILY_MINUTE: '日线＋分钟', LOCAL: '个股分时' };
-const directionNames = { baseProbability: '基础版', cohortProbability: '原榜方向', activityProbability: '开盘量价' };
+const directionNames = {
+  baseProbability: '基础版', cohortProbability: '原榜方向', activityProbability: '开盘量价', typicalProbability: '十日走势与量能',
+};
 
 function DirectionCheck({ stats }: { stats: OpeningDirection }) {
   const [ranked, setRanked] = useState(false);
