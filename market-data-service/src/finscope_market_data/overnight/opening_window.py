@@ -37,7 +37,7 @@ def intact(value):
     return value.get('fingerprint') == digest({k: v for k, v in value.items() if k != 'fingerprint'})
 
 
-def cohorts(db, day, *, spreads=None):
+def cohorts(db, day, *, priors=None):
     signal = previous_session(date.fromisoformat(day))
     if not signal:
         return {}
@@ -63,9 +63,8 @@ def cohorts(db, day, *, spreads=None):
             continue
         result[cutoff] = {'signalDate': str(signal), 'costBps': costs.pop(), 'family': family,
                           'rows': [{k: r[k] for k in ('code', 'name', 'reportId', 'expected')} for r in rows]}
-    if spreads is not None:
-        for code, value in opening_direction.joint_spreads(result, prior).items():
-            spreads[day, code] = value
+    if priors is not None:
+        priors.collect(day, result, prior)
     return result
 
 
@@ -73,13 +72,16 @@ def codes(cohorts):
     return sorted({r['code'] for group in cohorts.values() for r in group['rows']})
 
 
-def sources_match(plan, groups, spreads):
+def sources_match(plan, groups, priors):
     if groups != plan['groups']:
         return False
-    balance = (plan.get('cohortModel') or {}).get('balance')
-    if balance is None:
-        return True
-    return balance['references'] == {c: value for (day, c), value in spreads.items() if day == plan['day']}
+    cohort = plan.get('cohortModel') or {}
+    for key, values in (('balance', priors.spreads), ('confirmation', priors.curves)):
+        if cohort.get(key):
+            expected = {c: value for (day, c), value in values.items() if day == plan['day']}
+            if cohort[key]['references'] != expected:
+                return False
+    return True
 
 
 def read(db, key):
@@ -92,6 +94,7 @@ def valid_plan(plan, day, through):
     fit = plan['model']
     cohort = plan.get('cohortModel')
     balance = cohort.get('balance') if cohort else None
+    confirmation = cohort.get('confirmation') if cohort else None
     extremes = plan.get('extremeModel')
     activity = plan.get('activityModel')
     typical = activity.get('typical') if activity else None
@@ -100,11 +103,13 @@ def valid_plan(plan, day, through):
             and intact(plan) and start <= datetime.fromisoformat(plan['frozenAt']) < min(end, through)
             and (balance is None or (balance.get('version') == opening_direction.BALANCED_VERSION
                  and balance.get('cohortId') == cohort['trainingId']))
+            and (confirmation is None or (balance is not None
+                 and confirmation.get('version') == opening_direction.CONFIRMED_VERSION
+                 and confirmation.get('cohortId') == cohort['trainingId']))
             and (typical is None or (cohort is not None and typical.get('version') == opening_activity.TYPICAL_VERSION
                  and typical.get('cohortId') == cohort['trainingId']))
-            and (selection is None or (activity is not None and selection['field'] in opening_direction.FIELDS
-                 and (selection['field'] != opening_direction.TYPICAL or typical is not None)
-                 and (selection['field'] != opening_direction.BALANCED or balance is not None)
+            and (selection is None or (activity is not None and cohort is not None
+                 and selection['field'] in opening_direction.available_fields(cohort, activity)
                  and (selection['through'] is None or selection['through'] < day)))
             and (activity is None or (cohort is not None and activity.get('version') == opening_activity.VERSION
                  and activity.get('cohortId') == cohort['trainingId']))
@@ -123,7 +128,7 @@ def forecast(plan, code, bar):
     if plan.get('cohortModel'):
         values['cohortProbability'] = opening_direction.predict(plan['cohortModel'], bar)
         if plan['cohortModel'].get('balance'):
-            values[opening_direction.BALANCED] = opening_direction.predict_balanced(plan['cohortModel'], code, bar)
+            values.update(opening_direction.horizon_probabilities(plan['cohortModel'], code, bar))
         if plan.get('activityModel'):
             values['activityProbability'] = opening_activity.predict(
                 plan['activityModel'], code, bar, values['cohortProbability'])
@@ -160,10 +165,10 @@ def exit_price(entry, net, cost):
     return entry * (1 + net + cost / 10000)
 
 
-def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, by_cutoff=None, spreads=None):
+def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, by_cutoff=None, priors=None):
     """Use actual past candidate lists, not the pre-selection returns of today's winners."""
-    if spreads is None:
-        spreads = {}
+    if priors is None:
+        priors = opening_direction.HorizonInputs()
     cursor = date.fromisoformat(day)
     through = datetime.fromisoformat(day)
     sessions = []
@@ -173,9 +178,9 @@ def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, by_cutoff=None,
             break
         trade = str(cursor)
         seen, rows = set(), []
-        groups = cohorts(db, trade, spreads=spreads)
+        groups = cohorts(db, trade, priors=priors)
         plan = read(db, plan_key(trade))
-        if plan and (not valid_plan(plan, trade, through) or not sources_match(plan, groups, spreads)):
+        if plan and (not valid_plan(plan, trade, through) or not sources_match(plan, groups, priors)):
             continue
         quotes = {}
         for cutoff, group in groups.items():
@@ -220,11 +225,11 @@ def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, by_cutoff=None,
 
 
 def prepare(db, day):
-    spreads = {}
-    groups = cohorts(db, day, spreads=spreads)
+    priors = opening_direction.HorizonInputs()
+    groups = cohorts(db, day, priors=priors)
     names = codes(groups)
     by_cutoff = {}
-    holdout = calibration(db, day, by_cutoff=by_cutoff, spreads=spreads) if len(names) >= MIN_PEERS else []
+    holdout = calibration(db, day, by_cutoff=by_cutoff, priors=priors) if len(names) >= MIN_PEERS else []
     fit = None
     if holdout:
         split = min(r[0] for r in holdout)
@@ -232,7 +237,7 @@ def prepare(db, day):
         fit = model.fit(training + holdout, day)
     plan = {'version': model.VERSION, 'day': day, 'groups': groups, 'model': fit}
     if fit:
-        plan['cohortModel'] = opening_direction.fit(holdout, day, spreads=spreads)
+        plan['cohortModel'] = opening_direction.fit(holdout, day, priors=priors)
         if plan['cohortModel']:
             plan['activityModel'] = opening_activity.fit(db, holdout, names, day, plan['cohortModel'])
             if plan['activityModel']:
@@ -242,8 +247,7 @@ def prepare(db, day):
                         forward.setdefault(row[:2], row)
                 plan['directionSelection'] = opening_direction.select(
                     forward.values(), day, by_cutoff=by_cutoff,
-                    include_typical=bool(plan['activityModel'].get('typical')),
-                    include_balanced=bool(plan['cohortModel'].get('balance')))
+                    fields=opening_direction.available_fields(plan['cohortModel'], plan['activityModel']))
             plan['extremeModel'] = opening_extremes.fit(training + holdout, day)
     return plan
 

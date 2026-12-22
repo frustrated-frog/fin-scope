@@ -63,7 +63,8 @@ def accuracy(windows):
     """Paired decisions only. Every stock, including explicit fallbacks, keeps its original weight."""
     result = paired_accuracy(windows, opening_direction.ACTIVITY)
     if result:
-        for name, field in (('typical', opening_direction.TYPICAL), ('balanced', opening_direction.BALANCED)):
+        for name, field in (('typical', opening_direction.TYPICAL), ('balanced', opening_direction.BALANCED),
+                            ('confirmed', opening_direction.CONFIRMED)):
             comparison = paired_accuracy(windows, field)
             if comparison:
                 result[name + 'Comparison'] = comparison
@@ -71,8 +72,9 @@ def accuracy(windows):
 
 
 def paired_accuracy(windows, field):
-    batches = [[r for r in w['rows'] if opening_direction.ACTIVITY in r and opening_direction.COHORT in r and field in r]
-               for w in windows]
+    previous = opening_direction.BALANCED if field == opening_direction.CONFIRMED else opening_direction.COHORT
+    required = {opening_direction.ACTIVITY, previous, field}
+    batches = [[r for r in w['rows'] if required.issubset(r)] for w in windows]
     quotes = [r for batch in batches for r in batch]
     if not quotes:
         return None
@@ -94,22 +96,27 @@ def paired_accuracy(windows, field):
                 'brier': fmean(fmean((r[key] - (r['actualMove'] > 0)) ** 2 for r in batch)
                                for batch in days) if days else None}
 
-    # Compare to the original cohort model on each trial's own paired dates.
+    # Compare the confirmation to the unfiltered forecast on exactly the same stocks.
     name, version = {
         opening_direction.ACTIVITY: ('activity', opening_activity.VERSION),
         opening_direction.TYPICAL: ('typical', opening_activity.TYPICAL_VERSION),
         opening_direction.BALANCED: ('balanced', opening_direction.BALANCED_VERSION),
+        opening_direction.CONFIRMED: ('confirmed', opening_direction.CONFIRMED_VERSION),
     }[field]
-    gains = [sum(correct(r, field) - correct(r, opening_direction.COHORT) for r in batch) for batch in days]
+    gains = [sum(correct(r, field) - correct(r, previous) for r in batch) for batch in days]
     result = {'version': version,
               'days': len(days), 'quotes': len(quotes), 'samples': len(scored),
               'verified': len(verified), 'fallbacks': sum(r[name + 'Fallback'] for r in scored),
               'allDownCorrect': sum(r['actualMove'] <= 0 for r in scored),
               'improvedDays': sum(g > 0 for g in gains), 'worseDays': sum(g < 0 for g in gains),
               'gainWithoutBest': sum(gains) - max(gains) if len(gains) > 1 else None,
-              'previous': score(opening_direction.COHORT), 'activity': score(opening_direction.ACTIVITY)}
+              'previous': score(previous), 'activity': score(opening_direction.ACTIVITY)}
     if field != opening_direction.ACTIVITY:
         result[name] = score(field)
+    if field == opening_direction.CONFIRMED:
+        result['previousField'] = previous
+        result['blockedFalseAlarms'] = result['previous']['falseAlarms'] - result[name]['falseAlarms']
+        result['lostHits'] = result['previous']['hits'] - result[name]['hits']
     return result
 
 
@@ -197,9 +204,9 @@ def report(db, through, *, replay=False, count=5, archive=None):
             skipped.append({'day': day, 'reason': 'NOT_FROZEN'})
             continue
         if not replay:
-            spreads = {}
-            groups = window.cohorts(db, day, spreads=spreads)
-            if not window.valid_plan(plan, day, through) or not window.sources_match(plan, groups, spreads):
+            priors = opening_direction.HorizonInputs()
+            groups = window.cohorts(db, day, priors=priors)
+            if not window.valid_plan(plan, day, through) or not window.sources_match(plan, groups, priors):
                 skipped.append({'day': day, 'reason': 'UNVERIFIED'})
                 continue
         if not plan['model']:
@@ -224,6 +231,8 @@ def report(db, through, *, replay=False, count=5, archive=None):
                     row['typicalFallback'] = row['code'] not in plan['activityModel']['typical']['references']
                 if opening_direction.BALANCED in row:
                     row['balancedFallback'] = row['code'] not in plan['cohortModel']['balance']['references']
+                if opening_direction.CONFIRMED in row:
+                    row['confirmedFallback'] = row['code'] not in plan['cohortModel']['confirmation']['references']
             if through >= window.bounds(day)[1]:
                 opening_direction.rank(rows)
                 opening_extremes.mark(rows)

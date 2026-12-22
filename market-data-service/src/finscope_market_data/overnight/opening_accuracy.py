@@ -9,14 +9,14 @@ RESEARCH_MINIMUM_DAYS = 10
 def evaluate(db, through, archive, count=30):
     windows, skipped = [], []
     for day in opening_review.sessions(through, count, True):
-        spreads = {}
-        groups = opening_window.cohorts(db, day, spreads=spreads)
+        priors = opening_direction.HorizonInputs()
+        groups = opening_window.cohorts(db, day, priors=priors)
         names = opening_window.codes(groups)
         if len(names) < MIN_PEERS:
             skipped.append({'day': day, 'reason': 'NO_COHORT'})
             continue
-        holdout = opening_window.calibration(db, day, minimum_days=RESEARCH_MINIMUM_DAYS, spreads=spreads)
-        baseline = opening_direction.fit(holdout, day, minimum_days=RESEARCH_MINIMUM_DAYS, spreads=spreads)
+        holdout = opening_window.calibration(db, day, minimum_days=RESEARCH_MINIMUM_DAYS, priors=priors)
+        baseline = opening_direction.fit(holdout, day, minimum_days=RESEARCH_MINIMUM_DAYS, priors=priors)
         model = opening_activity.fit(db, holdout, names, day, baseline)
         if not model:
             skipped.append({'day': day, 'reason': 'SHORT'})
@@ -31,8 +31,10 @@ def evaluate(db, through, archive, count=30):
                             'activityProbability': opening_activity.predict(model, code, bar, previous),
                             'activityFallback': code not in model['references']}
             if baseline.get('balance'):
-                quotes[code].update(balancedProbability=opening_direction.predict_balanced(baseline, code, bar),
-                                    balancedFallback=code not in baseline['balance']['references'])
+                quotes[code].update(opening_direction.horizon_probabilities(baseline, code, bar))
+                quotes[code]['balancedFallback'] = code not in baseline['balance']['references']
+                if baseline.get('confirmation'):
+                    quotes[code]['confirmedFallback'] = code not in baseline['confirmation']['references']
             typical = model.get('typical')
             if typical:
                 quotes[code].update(typicalProbability=opening_activity.predict_typical(typical, code, bar, previous),

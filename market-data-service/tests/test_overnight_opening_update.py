@@ -458,7 +458,8 @@ def test_forward_selection_requires_persistent_paired_gain_and_rechecks_today():
     assert opening_direction.select(overconfident, DAY)['field'] == 'baseProbability'
 
 
-def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening):
+@pytest.mark.parametrize('with_close', [False, True])
+def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, with_close):
     auto, _, _ = opening
     with auto.service.store.connect() as db:
         db.execute("UPDATE overnight_outcome SET payload=json_set(payload,'$.targets[0].actualNetReturn',0.2)"
@@ -469,6 +470,8 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening):
                 continue
             expected = .03 if report['cutoff'] == '14:45' else .01
             report['targets'].append({'target': 'OPEN', 'joint': {'status': 'AVAILABLE', 'expectedNetReturn': expected}})
+            if with_close and report['cutoff'] == '14:30':
+                report['targets'].append({'target': 'CLOSE', 'joint': {'status': 'AVAILABLE', 'expectedNetReturn': .02}})
             db.execute('UPDATE overnight_prediction SET payload=? WHERE id=?', (json.dumps(report), report_id))
     auto.tick()
     plan = auto.store.get(window.plan_key(DAY))
@@ -485,6 +488,15 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening):
     assert quote['probability'] == quote['baseProbability']
     missing = auto.store.get(window.quote_key(DAY, CODES[-1]))
     assert missing['balancedProbability'] == opening_direction.predict({**baseline, 'bias': 0.}, price(DAY, '09:35'))
+    if with_close:
+        assert baseline['confirmation']['references'][code] == pytest.approx([-.01, .02])
+        assert quote['confirmedProbability'] <= quote['balancedProbability']
+        assert missing['confirmedProbability'] == missing['balancedProbability']
+        changed = {k: v for k, v in quote.items() if k not in ('confirmedProbability', 'fingerprint')}
+        assert not window.verified_quote(plan, code, window.seal(changed), END)
+        assert not window.verified_quote(plan, code, window.seal({**changed, 'confirmedProbability': 1.}), END)
+    else:
+        assert 'confirmation' not in baseline and 'confirmedProbability' not in quote
     altered = {k: v for k, v in quote.items() if k not in ('balancedProbability', 'fingerprint')}
     assert not window.verified_quote(plan, code, window.seal(altered), END)
     assert not window.verified_quote(plan, code, window.seal({**altered, 'balancedProbability': 0.}), END)
@@ -503,6 +515,13 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening):
         assert result['samples'] == 2 and result['fallbacks'] == 1
         assert result['balanced']['hits'] + result['balanced']['misses'] == 2
         assert result['balanced'] == replay['groups'][0]['fullHistory']['balancedComparison']['balanced']
+        if with_close:
+            paired = review.report(db, end, count=1)['groups'][0]['accuracy']['confirmedComparison']
+            assert paired['previous'] == result['balanced'] and paired['fallbacks'] == 1
+            assert archive[0]['quotes'][code]['confirmedProbability'] == quote['confirmedProbability']
+            db.execute("UPDATE overnight_prediction SET payload=json_set(payload,'$.targets[2].joint.expectedNetReturn',0.3)"
+                       " WHERE id=?", (report_id,))
+            assert review.report(db, end, count=1)['skipped'][0]['reason'] == 'UNVERIFIED'
         db.execute("UPDATE overnight_prediction SET payload=json_set(payload,'$.targets[1].joint.expectedNetReturn',0.4)"
                    " WHERE id=?", (report_id,))
         assert review.report(db, end, count=1)['skipped'][0]['reason'] == 'UNVERIFIED'
@@ -514,13 +533,17 @@ def test_balance_ignores_future_forecasts_and_single_class_training(opening):
         sample = window.calibration(db, DAY)
     rows = [(d, c, x, 1. if c == CODES[0] else y) for d, c, x, y in sample]
     one_side = {(d, c): i for i, (d, c, _, _) in enumerate(rows) if c != CODES[0]}
-    assert 'balance' not in opening_direction.fit(rows, DAY, spreads=one_side)
+    priors = opening_direction.HorizonInputs(one_side)
+    assert 'balance' not in opening_direction.fit(rows, DAY, priors=priors)
     spreads = {**one_side, **{(d, CODES[0]): -.2 for d, _, _, _ in rows}}
-    fitted = opening_direction.fit(rows, DAY, spreads=spreads)
+    priors = opening_direction.HorizonInputs(spreads, {k: [v, -v] for k, v in spreads.items()})
+    fitted = opening_direction.fit(rows, DAY, priors=priors)
+    assert fitted['confirmation']['samples'] == len(rows)
     spreads['2026-12-22', CODES[0]] = 5.
-    assert fitted == opening_direction.fit(rows[::-1], DAY, spreads=spreads)
+    priors.curves['2026-12-22', CODES[0]] = [10., -5.]
+    assert fitted == opening_direction.fit(rows[::-1], DAY, priors=priors)
     spreads[DAY, CODES[0]] = 2.
-    current = opening_direction.fit(rows, DAY, spreads=spreads)['balance']
+    current = opening_direction.fit(rows, DAY, priors=priors)['balance']
     assert current == {**fitted['balance'], 'references': {CODES[0]: 2.}}
 
 
@@ -533,18 +556,39 @@ def test_selection_checks_each_cutoff_and_never_invents_missing_forward_probabil
                 'typicalProbability': .6 if k < 4 else .4}))
     assert opening_direction.select(rows, DAY)['field'] == 'baseProbability'
     paired = {'14:30': rows, '14:45': rows}
-    chosen = opening_direction.select(rows, DAY, by_cutoff=paired, include_typical=True)
+    fields = opening_direction.FIELDS
+    chosen = opening_direction.select(rows, DAY, by_cutoff=paired, fields=fields)
     assert chosen['field'] == 'typicalProbability' and chosen['samples'] == 48
     assert chosen['byCutoff']['14:45']['correct']['typicalProbability'] == 40
     paired['14:45'] = [r for r in rows if r[1] in CODES[3:]]
-    assert opening_direction.select(rows, DAY, by_cutoff=paired, include_typical=True)['field'] == 'baseProbability'
+    assert opening_direction.select(rows, DAY, by_cutoff=paired, fields=fields)['field'] == 'baseProbability'
     del rows[0][3]['typicalProbability']
-    assert 'typicalProbability' not in opening_direction.select(rows, DAY, include_typical=True)['scores']
+    assert 'typicalProbability' not in opening_direction.select(rows, DAY, fields=fields)['scores']
     for _, _, move, predictions in rows:
         predictions['balancedProbability'] = .6 if move > 0 else .4
-    assert opening_direction.select(rows, DAY, by_cutoff=paired, include_balanced=True)['field'] == 'balancedProbability'
+    assert opening_direction.select(rows, DAY, by_cutoff=paired, fields=fields)['field'] == 'balancedProbability'
     del rows[-1][3]['balancedProbability']
-    assert opening_direction.select(rows, DAY, by_cutoff=paired, include_balanced=True)['field'] == 'baseProbability'
+    assert opening_direction.select(rows, DAY, by_cutoff=paired, fields=fields)['field'] == 'baseProbability'
+
+
+def test_confirmation_needs_multiple_days_of_improvement_over_unfiltered_calls():
+    rows = []
+    for day in range(1, 9):
+        for i, code in enumerate(CODES):
+            p = .6 if i < 3 else .4
+            rows.append((f'2026-12-{day:02d}', code, .01 if i < 3 else 0.,
+                         {'baseProbability': .49, 'cohortProbability': .49, 'activityProbability': .49,
+                          'balancedProbability': p, 'confirmedProbability': p}))
+
+    def choice():
+        return opening_direction.select(rows, DAY, fields=opening_direction.FIELDS)['field']
+
+    rows[4][3]['balancedProbability'] = .6
+    assert choice() == 'balancedProbability'
+    rows[10][3]['balancedProbability'] = .6
+    assert choice() == 'confirmedProbability'
+    del rows[0][3]['confirmedProbability']
+    assert choice() == 'balancedProbability'
 
 
 def test_paired_accuracy_keeps_fallbacks_and_separates_missing_and_unverified():

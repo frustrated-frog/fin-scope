@@ -1,5 +1,6 @@
 """Direction challenger fitted only on earlier, deduplicated original tail cohorts."""
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from statistics import fmean
 
 import numpy as np
@@ -12,31 +13,45 @@ from finscope_market_data.overnight.tail_selection import MIN_DAYS, MIN_PEERS
 
 VERSION = 'opening-cohort-direction-v1'
 BALANCED_VERSION = 'opening-balanced-direction-v1'
+CONFIRMED_VERSION = 'opening-confirmed-direction-v1'
 BASE = 'baseProbability'
 COHORT = 'cohortProbability'
 ACTIVITY = 'activityProbability'
 TYPICAL = 'typicalProbability'
 BALANCED = 'balancedProbability'
-FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL, BALANCED)
+CONFIRMED = 'confirmedProbability'
+FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL, BALANCED, CONFIRMED)
 
 
-def joint_spreads(groups, prior):
-    """Average the two horizons' difference once per stock, before opening or settling."""
-    values = defaultdict(list)
-    for cutoff, group in groups.items():
-        if group['family'] != 'JOINT':
-            continue
-        reports = {row['reportId']: row['forecasts'] for row in prior[group['signalDate'], cutoff]}
-        for row in group['rows']:
-            forecasts = reports[row['reportId']]
-            opening = number(forecasts.get('OPEN', {}).get('JOINT'))
-            target = number(forecasts.get(opening_update.TARGET, {}).get('JOINT'))
-            if opening is not None and target is not None:
+@dataclass
+class HorizonInputs:
+    """Forecasts from accepted prior-day reports only. Never read realized OPEN or CLOSE prices."""
+    spreads: dict = field(default_factory=dict)
+    curves: dict = field(default_factory=dict)
+
+    def collect(self, day, groups, prior):
+        values, complete = defaultdict(list), defaultdict(list)
+        for cutoff, group in groups.items():
+            if group['family'] != 'JOINT':
+                continue
+            reports = {r['reportId']: r['forecasts'] for r in prior[group['signalDate'], cutoff]}
+            for row in group['rows']:
+                forecasts = reports[row['reportId']]
+                opening, target, close = (number(forecasts.get(t, {}).get('JOINT'))
+                                          for t in ('OPEN', opening_update.TARGET, 'CLOSE'))
+                if opening is None or target is None:
+                    continue
                 values[row['code']].append(target - opening)
-    return {code: fmean(diffs) for code, diffs in values.items()}
+                if close is not None:
+                    complete[row['code']].append((target - opening, close - target))
+        for code, diffs in values.items():
+            self.spreads[day, code] = fmean(diffs)
+        # Both legs must come from the same report. Average once per stock across cutoffs.
+        for code, pairs in complete.items():
+            self.curves[day, code] = [fmean(column) for column in zip(*pairs)]
 
 
-def fit_balance(sample, day, spreads, cohort_id):
+def fit_balance(sample, day, spreads, cohort_id, version):
     # Estimate only the incremental slope. A missing tail forecast contributes zero
     # log-odds, without replacing the observed opening movement or dropping the stock.
     rows = [(d, c, spreads[d, c], y > 0) for d, c, _, y in sample if (d, c) in spreads]
@@ -44,20 +59,20 @@ def fit_balance(sample, day, spreads, cohort_id):
         return None
     days, _, x, up = map(np.asarray, zip(*rows))
     weights = continuation.weights(days)
-    center = float(np.average(x, weights=weights))
-    spread = float(np.sqrt(np.average((x - center) ** 2, weights=weights)))
-    if spread < 1.e-8:
+    center = np.average(x, axis=0, weights=weights)
+    spread = np.sqrt(np.average((x - center) ** 2, axis=0, weights=weights))
+    if np.any(spread < 1.e-8):
         return None
-    model = {'version': BALANCED_VERSION, 'trainingId': digest(rows), 'cohortId': cohort_id,
-             'center': center, 'spread': spread, 'days': len(set(days)), 'samples': len(rows),
+    model = {'version': version, 'trainingId': digest(rows), 'cohortId': cohort_id,
+             'center': center.tolist(), 'spread': spread.tolist(), 'days': len(set(days)), 'samples': len(rows),
              'references': {c: value for (d, c), value in spreads.items() if d == day}}
-    z = continuation.scale(x, model)
-    fit = LogisticRegression(C=.12, fit_intercept=False, max_iter=200).fit(z[:, None], up, sample_weight=weights)
-    model['coef'] = float(fit.coef_[0, 0])
+    z = continuation.scale(x, model).reshape(len(rows), -1)
+    fit = LogisticRegression(C=.12, fit_intercept=False, max_iter=200).fit(z, up, sample_weight=weights)
+    model['coef'] = fit.coef_[0].tolist() if x.ndim == 2 else float(fit.coef_[0, 0])
     return model
 
 
-def fit(holdout, day, *, minimum_days=opening_update.CALIBRATION_DAYS, spreads=None):
+def fit(holdout, day, *, minimum_days=opening_update.CALIBRATION_DAYS, priors=None):
     rows = sorted(row for row in holdout if row[0] < day)
     if len({r[:2] for r in rows}) != len(rows):
         raise ValueError('Duplicate cohort direction sample')
@@ -81,10 +96,13 @@ def fit(holdout, day, *, minimum_days=opening_update.CALIBRATION_DAYS, spreads=N
     direction = LogisticRegression(C=.12, max_iter=200).fit(
         continuation.scale(features, model), up, sample_weight=weights)
     model.update(coef=direction.coef_[0].tolist(), bias=float(direction.intercept_[0]) / 3)
-    if spreads:
-        balance = fit_balance(sample, day, spreads, model['trainingId'])
+    if priors and priors.spreads:
+        balance = fit_balance(sample, day, priors.spreads, model['trainingId'], BALANCED_VERSION)
         if balance:
             model['balance'] = balance
+            confirmation = fit_balance(sample, day, priors.curves, model['trainingId'], CONFIRMED_VERSION)
+            if confirmation:
+                model['confirmation'] = confirmation
     return model
 
 
@@ -97,18 +115,39 @@ def predict(model, bar):
     return float(.5 + .5 * np.tanh((opening_score(model, bar) + model['bias']) / 2))
 
 
-def predict_balanced(model, code, bar):
+def horizon_probabilities(model, code, bar):
     # Center the opening score at even odds. Do not carry forward the recent market's
     # proportion of down days as an intercept common to all of today's candidates.
-    score = opening_score(model, bar)
+    opening = opening_score(model, bar)
+    score = opening
     balance = model['balance']
     prior = balance['references'].get(code)
     if prior is not None:
         score += balance['coef'] * continuation.scale(prior, balance)
-    return float(.5 + .5 * np.tanh(score / 2))
+    result = {BALANCED: float(.5 + .5 * np.tanh(score / 2))}
+    confirmation = model.get('confirmation')
+    if confirmation:
+        curve = confirmation['references'].get(code)
+        if curve is not None:
+            z = continuation.scale(np.asarray(curve), confirmation)
+            # A second estimate may veto a bullish call, never introduce a new one.
+            score = min(score, opening + z @ confirmation['coef'])
+        result[CONFIRMED] = float(.5 + .5 * np.tanh(score / 2))
+    return result
 
 
-def select(observations, day, *, by_cutoff=None, include_typical=False, include_balanced=False):
+def available_fields(cohort, activity):
+    fields = [BASE, COHORT, ACTIVITY]
+    if activity.get('typical'):
+        fields.append(TYPICAL)
+    if cohort.get('balance'):
+        fields.append(BALANCED)
+        if cohort.get('confirmation'):
+            fields.append(CONFIRMED)
+    return fields
+
+
+def select(observations, day, *, by_cutoff=None, fields=(BASE, COHORT, ACTIVITY)):
     """Select once before taking quotes, using only paired, verified forward observations."""
     batches = defaultdict(dict)
     for session, code, actual, probabilities in observations:
@@ -127,11 +166,9 @@ def select(observations, day, *, by_cutoff=None, include_typical=False, include_
         return result
     scores = {}
     correct = {}
-    for key in FIELDS:
+    for key in fields:
         # Never infer missing scores on plans frozen before a model was introduced.
-        if (key == TYPICAL and not include_typical) or (key == BALANCED and not include_balanced):
-            continue
-        if key in (TYPICAL, BALANCED) and any(key not in p for batch in rows for _, p in batch):
+        if key in (TYPICAL, BALANCED, CONFIRMED) and any(key not in p for batch in rows for _, p in batch):
             continue
         correct[key] = [sum((p[key] > .5) == actual for actual, p in batch) for batch in rows]
         gains = [v - b for v, b in zip(correct[key], correct[BASE])]
@@ -149,11 +186,23 @@ def select(observations, day, *, by_cutoff=None, include_typical=False, include_
                 for key in scores if all(key in p for _, _, _, p in paired)}
         per_cutoff[cutoff] = {'samples': len(paired), 'correct': hits, 'evidenceId': digest(paired)}
     result['byCutoff'] = per_cutoff
+    if CONFIRMED in scores and BALANCED in scores:
+        gains = [a - b for a, b in zip(correct[CONFIRMED], correct[BALANCED])]
+        scores[CONFIRMED]['withoutBestVsBalanced'] = sum(gains) - max(gains)
+
+    def improves_balance():
+        # Do not switch on the strength of one day's avoided false alarms.
+        return (BALANCED in scores and scores[CONFIRMED]['withoutBestVsBalanced'] > 0
+                and scores[CONFIRMED]['brier'] < scores[BALANCED]['brier']
+                and all(BALANCED in s['correct'] and s['correct'][CONFIRMED] >= s['correct'][BALANCED]
+                        for s in per_cutoff.values()))
+
     # One quote and one forecast per stock. A win on one list cannot cover a loss on the other.
     eligible = [key for key, score in scores.items()
                 if score['withoutBest'] > 0 and score['correct'] > result['constantCorrect']
                 and score['dailyAccuracy'] > base['dailyAccuracy'] and score['brier'] < base['brier']
-                and all(s['correct'].get(key, -1) >= s['correct'][BASE] for s in per_cutoff.values())]
+                and all(s['correct'].get(key, -1) >= s['correct'][BASE] for s in per_cutoff.values())
+                and (key != CONFIRMED or improves_balance())]
     if eligible:
         result['field'] = max(eligible, key=lambda k: (scores[k]['correct'], -scores[k]['brier']))
     return result
