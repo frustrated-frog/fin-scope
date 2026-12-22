@@ -69,16 +69,16 @@ test('compares paired calls and fixed-size ranks without changing original rows 
   const report = { ...openingReplay, groups: [{ ...openingReplay.groups[0], direction, windows: [trial] }] };
   render(<OvernightOpeningCheck data={{ forward, openingReplay: report }} cutoff="14:45" onCutoffChange={vi.fn()} />);
   const comparison = screen.getByRole('table', { name: '同股上涨识别' });
-  expect(within(comparison).getByText('原榜试验').closest('tr')).toHaveTextContent('1001 / 1—0.2300');
-  expect(screen.getByText(/试验找回 1 次漏报/)).toBeVisible();
+  expect(within(comparison).getByText('原榜方向').closest('tr')).toHaveTextContent('1001 / 1—0.2300');
+  expect(screen.getByText(/原榜方向找回主预测的 1 次漏报/)).toBeVisible();
   const rows = screen.getByRole('table', { name: '开盘后逐股修正' });
   expect(within(rows).getByText('48.0%')).toBeVisible();
   expect(within(rows).getByText('52.0%')).toBeVisible();
   expect(within(rows).getByLabelText('入选第 1 名')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '概率前 25%' }));
   const rank = screen.getByRole('table', { name: '上涨概率前四分之一' });
-  expect(within(rank).getByText('原模型').closest('tr')).toHaveTextContent('10———');
-  expect(within(rank).getByText('原榜试验').closest('tr')).toHaveTextContent('11110');
+  expect(within(rank).getByText('主预测').closest('tr')).toHaveTextContent('10———');
+  expect(within(rank).getByText('原榜方向').closest('tr')).toHaveTextContent('11110');
   expect(within(rows).getByText(/样本甲/)).toBeVisible();
 });
 
@@ -121,4 +121,18 @@ test('does not assign a rank or a hit before the collection window closes', asyn
   expect(screen.getByText('等待十点')).toBeVisible();
   expect(screen.queryByText('符合')).not.toBeInTheDocument();
   expect(screen.queryByText(/强涨 Brier/)).not.toBeInTheDocument();
+});
+
+test('reports the model actually chosen each day and preserves the archived probability', async () => {
+  const directionSelection = { field: 'activityProbability' as const, days: 9, samples: 152, through: '2026-12-18' };
+  const window = { ...latest, directionSelection, rows: [{ ...latest.rows[0], probability: .53, cohortProbability: .47 }] };
+  const group = { ...openingReplay.groups[0], windows: [window, openingReplay.groups[0].windows[1]] };
+  render(<OvernightOpeningCheck data={{ forward, openingReplay: { ...openingReplay, groups: [group] } }}
+    cutoff="14:45" onCutoffChange={vi.fn()} />);
+  expect(screen.getByText(/主预测 · 开盘量价/)).toHaveAttribute('title', expect.stringContaining('9 个有效前向日'));
+  const table = screen.getByRole('table', { name: '开盘后逐股修正' });
+  expect(within(table).getByText('53.0%')).toBeVisible();
+  expect(within(table).getByText('47.0%')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '12-21' }));
+  expect(screen.getByText(/主预测 · 基础版/)).toBeVisible();
 });

@@ -20,10 +20,11 @@ function move(n?: number) {
 const missing = { NO_TAIL: '前一交易日无准时原榜', SHORT: '训练或校准样本不足', UNVERIFIED: '冻结记录核验失败', NOT_FROZEN: '无前向冻结' };
 const statuses = { NO_QUOTE: '无有效首根线', PENDING: '等待十点', MISSING_EXIT: '缺有效结算', EX_DATE: '除权日剔除', SETTLED: '已结算' };
 const families = { JOINT: '联合分时', DAILY_MINUTE: '日线＋分钟', LOCAL: '个股分时' };
+const directionNames = { baseProbability: '基础版', cohortProbability: '原榜方向', activityProbability: '开盘量价' };
 
 function DirectionCheck({ stats }: { stats: OpeningDirection }) {
   const [ranked, setRanked] = useState(false);
-  const scores = [['原模型', stats.base], ['原榜试验', stats.cohort]] as const;
+  const scores = [['主预测', stats.base], ['原榜方向', stats.cohort]] as const;
   return <section className="on-check-block on-opening-direction">
     <div className="on-direction-header">
       <div className="on-order" role="group" aria-label="方向对照口径">
@@ -49,8 +50,8 @@ function DirectionCheck({ stats }: { stats: OpeningDirection }) {
         <td>{stats.verified ? `${s.verifiedCorrect} / ${stats.verified}` : '—'}</td>
         <td>{s.brier?.toFixed(4) ?? '—'}</td>
       </tr>)}</tbody></table>
-      <p>超过 50% 算看涨。试验找回 {stats.recovered} 次漏报，丢失原来命中的 {stats.lost} 次。
-        {stats.strong > 0 && `涨幅 ≥1% 共 ${stats.strong} 次，原模型命中 ${stats.base.strongHits} 次，试验命中 ${stats.cohort.strongHits} 次。`}
+      <p>超过 50% 算看涨。原榜方向找回主预测的 {stats.recovered} 次漏报，另漏掉主预测命中的 {stats.lost} 次。
+        {stats.strong > 0 && `涨幅 ≥1% 共 ${stats.strong} 次，主预测命中 ${stats.base.strongHits} 次，原榜方向命中 ${stats.cohort.strongHits} 次。`}
         已核仅含除权已核验样本。全猜未涨命中 {stats.samples - stats.up} 次。</p>
     </>}
   </section>;
@@ -70,7 +71,7 @@ function Measures({ group }: { group: OpeningGroup }) {
       </table>
       <p>全程误差包含已经看到的前五分钟。
         {group.gainWithoutBest != null && `去掉改善最大的一天后，剩余时段误差比价格不变${group.gainWithoutBest < 0 ? '高' : '低'} ${points(Math.abs(group.gainWithoutBest))} 个百分点。`}
-        {direction && `原模型取价 ${group.quotes} / ${group.candidates}，结算 ${group.samples}，80% 区间覆盖 ${ratio(group.coverage)}。`}</p>
+        {direction && `已取价 ${group.quotes} / ${group.candidates}，结算 ${group.samples}，80% 区间覆盖 ${ratio(group.coverage)}。`}</p>
     </section>
     {direction ? <DirectionCheck stats={direction} /> : <section className="on-check-block">
       <h5>剩余 25 分钟方向<span>超过 50% 计为看涨 · 平盘计未涨</span></h5>
@@ -119,7 +120,7 @@ function StockRows({ rows, replay, extremes }: { rows: OpeningRow[]; replay: boo
         <th>上涨概率</th><th>双向波动</th><th>涨 ≥1% 概率</th><th>跌 ≥1% 概率</th>
         <th>历史强涨率</th><th>严格条件</th><th>实际后 25 分钟</th>
       </> : <>
-        <th>{paired ? '上涨概率 · 原' : '上涨概率'}</th>{paired && <th>上涨概率 · 试验</th>}
+        <th>{paired ? '上涨概率 · 主' : '上涨概率'}</th>{paired && <th>上涨概率 · 原榜</th>}
         <th>预计后 25 分钟</th><th className="on-interval-label">80% 区间与实际</th><th>实际后 25 分钟</th>
         <th>原榜预计净收益</th><th>更新后估算</th><th>实际净收益</th>
       </>}
@@ -167,6 +168,7 @@ export function OvernightOpeningCheck({ data, cutoff, onCutoffChange }: {
   const groups = report?.groups.filter(g => g.cutoff === cutoff) ?? [];
   const group = groups.find(g => g.costBps === cost) ?? groups[0];
   const day = group?.windows.find(w => w.day === date) ?? group?.windows[0];
+  const selection = day?.directionSelection;
   const available = group?.windows.some(w => w.rows.some(r => r.strongProbability != null)) ?? false;
   const extremes = available && showExtremes;
   const error = replay ? data.openingReplayError : data.openingError;
@@ -208,13 +210,15 @@ export function OvernightOpeningCheck({ data, cutoff, onCutoffChange }: {
         </div>
         <span>{day.signalDate} {cutoff} · {families[day.family]} → {day.day} 十点</span>
         {extremes ? <b>当日双向概率覆盖 {day.rows.filter(r => r.strongProbability != null).length} / {day.candidates}</b>
-          : <b>{day.samples ? `原模型当日命中 ${day.correct} / ${day.samples}` : `已取价 ${day.quotes} / ${day.candidates}`}</b>}
+          : <b title={selection ? `择模依据为此前 ${selection.days} 个有效前向日，共 ${selection.samples} 只次` : undefined}>
+            主预测 · {directionNames[selection?.field ?? 'baseProbability']} · {day.samples ? `命中 ${day.correct} / ${day.samples}` : `已取价 ${day.quotes} / ${day.candidates}`}
+          </b>}
       </div>
       <StockRows rows={day.rows} replay={replay} extremes={extremes} />
       {extremes ? <p className="on-check-empty">蓝色序号为各列前 25% 名次。上涨概率来自原榜方向试验，历史强涨率取此前 20 个有效原榜日。训练与校准截至 {day.trainingThrough}。＊除权待核。</p>
         : <p className="on-check-empty">蓝带为剩余涨跌幅区间，中央线为零，圆点为实际值，越界标橙。更新后净收益仅在结算后用同一入场价折算。
         ＊除权待核。训练与校准截至 {day.trainingThrough}，原榜顺序保持不变。
-        {group.direction && '原榜试验仅用此前 20 个有效原榜日预测方向。蓝色序号标出各自概率前 25%，不改变原模型的幅度和区间。'}</p>}
+        {group.direction && '蓝色序号标出各自概率前 25%。主预测在取价前选定，选中原榜方向时两列相同。'}</p>}
     </> : !error && <p className="on-check-empty">{cutoff} 暂无{replay ? '回放' : '按时冻结的修正'}记录。缺行情不补位，未到期不评分。</p>}
     {!!report?.skipped.length && <p className="on-check-empty">
       {report.skipped.map(s => `${s.day.slice(5)} ${missing[s.reason]}`).join(' · ')}</p>}
