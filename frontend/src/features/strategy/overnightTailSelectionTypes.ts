@@ -10,6 +10,9 @@ export interface OpeningRow {
   first?: number;
   close?: number;
   probability?: number;
+  cohortProbability?: number;
+  baseRank?: number;
+  cohortRank?: number;
   p10?: number;
   p90?: number;
   expectedMove?: number;
@@ -35,11 +38,41 @@ interface OpeningMetrics {
   updatedMae?: number;
 }
 
+interface OpeningDirectionScore {
+  hits: number;
+  missed: number;
+  falseAlarms: number;
+  strongHits: number;
+  correct: number;
+  verifiedCorrect: number;
+  brier: number | null;
+  selected: number;
+  settled: number;
+  winners: number;
+  strong: number;
+  drops: number;
+}
+
+export interface OpeningDirection {
+  version: string;
+  quotes: number;
+  days: number;
+  samples: number;
+  verified: number;
+  up: number;
+  strong: number;
+  recovered: number;
+  lost: number;
+  base: OpeningDirectionScore;
+  cohort: OpeningDirectionScore;
+}
+
 export interface OpeningGroup extends OpeningMetrics {
   cutoff: string;
   costBps: number;
   days: number;
   gainWithoutBest?: number;
+  direction?: OpeningDirection;
   windows: Array<OpeningMetrics & {
     day: string; signalDate: string; trainingThrough: string; family: EstimateFamily; rows: OpeningRow[];
   }>;

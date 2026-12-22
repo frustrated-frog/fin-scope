@@ -23,6 +23,7 @@ test('keeps the flat benchmark, the prior net estimate and the selected day dist
   const opening: OpeningReport = { origin: 'FORWARD', through, groups: [], skipped: [{ day: '2026-12-22', reason: 'NO_TAIL' }] };
   render(<OvernightOpeningCheck data={{ forward, openingReplay, opening }} cutoff="14:45" onCutoffChange={change} />);
   expect(screen.getByText(/事后回放 · 不计前向成绩/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: '上涨识别' })).not.toBeInTheDocument();
   const metrics = screen.getByRole('table', { name: '十点预测误差' });
   expect(within(metrics).getByText('价格不变').closest('tr')).toHaveTextContent('2.0003.000');
   expect(within(metrics).getByText('原分时榜').closest('tr')).toHaveTextContent('5.0003.000');
@@ -41,7 +42,7 @@ test('shows frozen time while withholding realized metrics before settlement', (
   const base = { samples: 0, candidates: 2, quotes: 1, unchecked: 0 };
   const pending = { ...latest, ...base, rows: [
     { code: 'X', reportId: 'live', status: 'PENDING' as const, frozenAt: '2026-12-22T09:35:45',
-      probability: .51, expectedMove: -.000036, expected: .011 },
+      probability: .51, cohortProbability: .50003, expectedMove: -.000036, expected: .011 },
     { code: 'Y', reportId: 'missing', status: 'NO_QUOTE' as const, expected: -.004 },
   ] };
   const opening: OpeningReport = { origin: 'FORWARD', through, skipped: [], groups: [
@@ -49,9 +50,33 @@ test('shows frozen time while withholding realized metrics before settlement', (
   ] };
   render(<OvernightOpeningCheck data={{ forward, openingReplay, opening }} cutoff="14:30" onCutoffChange={() => undefined} />);
   expect(screen.getByText('09:35:45')).toBeVisible();
+  expect(screen.getByText('>50.0%')).toBeVisible();
   expect(screen.getByText('-0.004%')).toBeVisible();
   expect(screen.getByText('等待十点')).toBeVisible();
   expect(screen.getByText('无有效首根线')).toBeVisible();
   expect(screen.getByText(/尚无可配对/)).toBeVisible();
   expect(screen.queryByRole('table', { name: '十点预测误差' })).not.toBeInTheDocument();
+});
+
+test('compares paired calls and fixed-size ranks without changing original rows or counting missing exits', async () => {
+  const base = { hits: 0, falseAlarms: 0, missed: 1, correct: 0, verifiedCorrect: 0, strongHits: 0,
+    brier: .27, selected: 1, settled: 0, winners: 0, strong: 0, drops: 0 };
+  const direction = { version: 'trial', quotes: 6, days: 1, samples: 1, up: 1, verified: 0,
+    strong: 1, recovered: 1, lost: 0, base, cohort: { ...base, hits: 1, correct: 1, missed: 0,
+      strongHits: 1, brier: .23, settled: 1, winners: 1, strong: 1 } };
+  const trial = { ...latest, rows: [{ ...latest.rows[0], cohortProbability: .52, cohortRank: 1 }] };
+  const report = { ...openingReplay, groups: [{ ...openingReplay.groups[0], direction, windows: [trial] }] };
+  render(<OvernightOpeningCheck data={{ forward, openingReplay: report }} cutoff="14:45" onCutoffChange={vi.fn()} />);
+  const comparison = screen.getByRole('table', { name: '同股上涨识别' });
+  expect(within(comparison).getByText('原榜试验').closest('tr')).toHaveTextContent('1001 / 1—0.2300');
+  expect(screen.getByText(/试验找回 1 次漏报/)).toBeVisible();
+  const rows = screen.getByRole('table', { name: '开盘后逐股修正' });
+  expect(within(rows).getByText('48.0%')).toBeVisible();
+  expect(within(rows).getByText('52.0%')).toBeVisible();
+  expect(within(rows).getByLabelText('入选第 1 名')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '概率前 25%' }));
+  const rank = screen.getByRole('table', { name: '上涨概率前四分之一' });
+  expect(within(rank).getByText('原模型').closest('tr')).toHaveTextContent('10———');
+  expect(within(rank).getByText('原榜试验').closest('tr')).toHaveTextContent('11110');
+  expect(within(rows).getByText(/样本甲/)).toBeVisible();
 });

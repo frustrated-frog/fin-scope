@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { percent } from './OvernightHorizons';
-import type { OpeningGroup, OpeningRow } from './overnightTailSelectionTypes';
+import type { OpeningDirection, OpeningGroup, OpeningRow } from './overnightTailSelectionTypes';
 import type { OvernightQuantEvaluation } from './overnightTypes';
 import './OvernightSelection.css';
 import './OvernightOpeningCheck.css';
@@ -17,10 +17,46 @@ const missing = { NO_TAIL: '前一交易日无准时原榜', SHORT: '训练或�
 const statuses = { NO_QUOTE: '无有效首根线', PENDING: '等待十点', MISSING_EXIT: '缺有效结算', EX_DATE: '除权日剔除', SETTLED: '已结算' };
 const families = { JOINT: '联合分时', DAILY_MINUTE: '日线＋分钟', LOCAL: '个股分时' };
 
+function DirectionCheck({ stats }: { stats: OpeningDirection }) {
+  const [ranked, setRanked] = useState(false);
+  const scores = [['原模型', stats.base], ['原榜试验', stats.cohort]] as const;
+  return <section className="on-check-block on-opening-direction">
+    <div className="on-direction-header">
+      <div className="on-order" role="group" aria-label="方向对照口径">
+        <button type="button" aria-pressed={!ranked} onClick={() => setRanked(false)}>上涨识别</button>
+        <button type="button" aria-pressed={ranked} onClick={() => setRanked(true)}>概率前 25%</button>
+      </div>
+      <span>{stats.days} 日配对 {stats.samples} 只次 · 实涨 {stats.up}</span>
+    </div>
+    {ranked ? <>
+      <table aria-label="上涨概率前四分之一"><thead><tr>
+        <th>模型</th><th>入选</th><th>已结算</th><th>上涨</th><th>涨 ≥1%</th><th>跌 ≥1%</th>
+      </tr></thead><tbody>{scores.map(([label, s]) => <tr key={label}>
+        <th scope="row">{label}</th><td>{s.selected}</td><td>{s.settled}</td>
+        <td>{s.settled ? s.winners : '—'}</td><td>{s.settled ? s.strong : '—'}</td><td>{s.settled ? s.drops : '—'}</td>
+      </tr>)}</tbody></table>
+      <p>09:40 后在同日双份预测中各取前 25%，至少 6 只才排，人数向下取整。不限于看涨股，缺结算不补位。蓝色序号为各自入选名次。</p>
+    </> : <>
+      <table aria-label="同股上涨识别"><thead><tr>
+        <th>模型</th><th>抓对上涨</th><th>误报</th><th>漏报</th><th>方向命中</th><th>已核命中</th><th>Brier</th>
+      </tr></thead><tbody>{scores.map(([label, s]) => <tr key={label}>
+        <th scope="row">{label}</th><td>{s.hits}</td><td>{s.falseAlarms}</td><td>{s.missed}</td>
+        <td>{s.correct} / {stats.samples}</td>
+        <td>{stats.verified ? `${s.verifiedCorrect} / ${stats.verified}` : '—'}</td>
+        <td>{s.brier?.toFixed(4) ?? '—'}</td>
+      </tr>)}</tbody></table>
+      <p>超过 50% 算看涨。试验找回 {stats.recovered} 次漏报，丢失原来命中的 {stats.lost} 次。
+        {stats.strong > 0 && `涨幅 ≥1% 共 ${stats.strong} 次，原模型命中 ${stats.base.strongHits} 次，试验命中 ${stats.cohort.strongHits} 次。`}
+        已核仅含除权已核验样本。全猜未涨命中 {stats.samples - stats.up} 次。</p>
+    </>}
+  </section>;
+}
+
 function Measures({ group }: { group: OpeningGroup }) {
   if (!group.samples) {
     return <p className="on-check-empty">已取得 {group.quotes} / {group.candidates} 份预测，尚无可配对的十点结算。</p>;
   }
+  const direction = group.direction?.samples ? group.direction : undefined;
   return <div className="on-check-grid">
     <section className="on-check-block">
       <h5>平均绝对误差<span>{group.days} 日等权 · 单位为百分点</span></h5>
@@ -29,9 +65,10 @@ function Measures({ group }: { group: OpeningGroup }) {
           <tr><th scope="row">尾盘至十点</th><td>原分时榜</td><td>{points(group.tailMae)}</td><td>{points(group.updatedMae)}</td></tr></tbody>
       </table>
       <p>全程误差包含已经看到的前五分钟。
-        {group.gainWithoutBest != null && `去掉改善最大的一天后，剩余时段误差比价格不变${group.gainWithoutBest < 0 ? '高' : '低'} ${points(Math.abs(group.gainWithoutBest))} 个百分点。`}</p>
+        {group.gainWithoutBest != null && `去掉改善最大的一天后，剩余时段误差比价格不变${group.gainWithoutBest < 0 ? '高' : '低'} ${points(Math.abs(group.gainWithoutBest))} 个百分点。`}
+        {direction && `原模型取价 ${group.quotes} / ${group.candidates}，结算 ${group.samples}，80% 区间覆盖 ${ratio(group.coverage)}。`}</p>
     </section>
-    <section className="on-check-block">
+    {direction ? <DirectionCheck stats={direction} /> : <section className="on-check-block">
       <h5>剩余 25 分钟方向<span>超过 50% 计为看涨 · 平盘计未涨</span></h5>
       <table aria-label="剩余时段方向与区间"><thead><tr>
         <th>方向命中</th><th>看涨 / 实涨</th><th>全猜未涨命中</th><th>Brier</th><th>区间覆盖</th>
@@ -42,7 +79,7 @@ function Measures({ group }: { group: OpeningGroup }) {
       </tr></tbody></table>
       <p>固定猜 50% 的概率误差为 0.2500，越低越好。区间目标覆盖 80%。
         {group.candidates} 只次中有 {group.quotes} 份预测，已配对 {group.samples} 只次，其中 {group.unchecked} 只次待核除权。</p>
-    </section>
+    </section>}
   </div>;
 }
 
@@ -59,20 +96,30 @@ function Interval({ row, span }: { row: OpeningRow; span: number }) {
   </span>;
 }
 
+function Probability({ value, rank }: { value?: number; rank?: number }) {
+  // A displayed 50.0% must not hide a positive call just above the decision boundary.
+  const text = value != null && value > .5 && ratio(value) === '50.0%' ? '>50.0%' : ratio(value);
+  return <td>{rank != null && <><span className="on-opening-rank" aria-label={`入选第 ${rank} 名`}>#{rank}</span>{' '}</>}{text}</td>;
+}
+
 function StockRows({ rows, replay }: { rows: OpeningRow[]; replay: boolean }) {
+  const paired = rows.some(r => r.cohortProbability != null);
   const span = Math.max(.01, ...rows.flatMap(r => [Math.abs(r.p10 ?? 0), Math.abs(r.p90 ?? 0), Math.abs(r.actualMove ?? 0)]));
   return <div className="on-check-scroll">
     <table aria-label="开盘后逐股修正"><thead><tr>
       <th>原榜顺序</th><th>{replay ? '09:35 价格 / 元' : '冻结时刻'}</th><th>前五分钟</th>
-      <th>上涨概率</th><th>预计后 25 分钟</th><th>80% 区间与实际</th><th>实际后 25 分钟</th>
+      <th>{paired ? '上涨概率 · 原' : '上涨概率'}</th>{paired && <th>上涨概率 · 试验</th>}
+      <th>预计后 25 分钟</th><th className="on-interval-label">80% 区间与实际</th><th>实际后 25 分钟</th>
       <th>原榜预计净收益</th><th>更新后估算</th><th>实际净收益</th>
     </tr></thead><tbody>{rows.map((r, i) => <tr key={r.reportId}>
       <th scope="row" title={r.code}><small>{String(i + 1).padStart(2, '0')}</small> {r.name || r.code}</th>
       <td title={r.close == null ? undefined : `09:35 收盘价 ${r.close.toFixed(2)} 元`}>
         {replay ? r.close?.toFixed(2) ?? '—' : r.frozenAt?.slice(11, 19) ?? '—'}</td>
-      <td data-change={Math.sign(r.first ?? 0)}>{percent(r.first)}</td><td>{ratio(r.probability)}</td>
+      <td data-change={Math.sign(r.first ?? 0)}>{percent(r.first)}</td>
+      <Probability value={r.probability} rank={r.baseRank} />
+      {paired && <Probability value={r.cohortProbability} rank={r.cohortRank} />}
       <td data-change={Math.sign(r.expectedMove ?? 0)}>{move(r.expectedMove)}</td>
-      <td><Interval row={r} span={span} /></td>
+      <td className="on-interval-label"><Interval row={r} span={span} /></td>
       <td data-change={Math.sign(r.actualMove ?? 0)}>{r.actualMove != null ? move(r.actualMove) : <small>{statuses[r.status]}</small>}</td>
       <td data-change={Math.sign(r.expected)}>{percent(r.expected)}</td>
       <td data-change={Math.sign(r.updatedNet ?? 0)}>{percent(r.updatedNet)}</td>
@@ -126,11 +173,12 @@ export function OvernightOpeningCheck({ data, cutoff, onCutoffChange }: {
             onClick={() => setDate(w.day)}>{w.day.slice(5)}</button>)}
         </div>
         <span>{day.signalDate} {cutoff} · {families[day.family]} → {day.day} 十点</span>
-        <b>{day.samples ? `当日命中 ${day.correct} / ${day.samples}` : `已取价 ${day.quotes} / ${day.candidates}`}</b>
+        <b>{day.samples ? `原模型当日命中 ${day.correct} / ${day.samples}` : `已取价 ${day.quotes} / ${day.candidates}`}</b>
       </div>
       <StockRows rows={day.rows} replay={replay} />
       <p className="on-check-empty">蓝带为剩余涨跌幅区间，中央线为零，圆点为实际值，越界标橙。更新后净收益仅在结算后用同一入场价折算。
-        ＊除权待核。训练与校准截至 {day.trainingThrough}，原榜顺序保持不变。</p>
+        ＊除权待核。训练与校准截至 {day.trainingThrough}，原榜顺序保持不变。
+        {group.direction && '原榜试验仅用此前 20 个有效原榜日预测方向。蓝色序号标出各自概率前 25%，不改变原模型的幅度和区间。'}</p>
     </> : !error && <p className="on-check-empty">{cutoff} 暂无{replay ? '回放' : '按时冻结的修正'}记录。缺行情不补位，未到期不评分。</p>}
     {!!report?.skipped.length && <p className="on-check-empty">
       {report.skipped.map(s => `${s.day.slice(5)} ${missing[s.reason]}`).join(' · ')}</p>}
