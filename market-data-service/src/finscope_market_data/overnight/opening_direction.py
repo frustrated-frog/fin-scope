@@ -7,7 +7,7 @@ import numpy as np
 from sklearn.linear_model import LogisticRegression
 
 from finscope_market_data.discovery.daily_matrix import number
-from finscope_market_data.overnight import continuation, opening_update
+from finscope_market_data.overnight import continuation, opening_persistence, opening_update
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.tail_selection import MIN_DAYS, MIN_PEERS
 
@@ -24,7 +24,8 @@ BALANCED = 'balancedProbability'
 CONFIRMED = 'confirmedProbability'
 FUSED = 'fusedProbability'
 REBOUND = 'reboundProbability'
-FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL, BALANCED, CONFIRMED, FUSED, REBOUND)
+PERSISTENCE = 'persistenceProbability'
+FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL, BALANCED, CONFIRMED, FUSED, REBOUND, PERSISTENCE)
 
 
 @dataclass
@@ -138,7 +139,7 @@ def rebound_input(model, bar):
     return opening_position(bar) if model['status'] == 'FITTED' else None
 
 
-def fit(holdout, day, *, minimum_days=opening_update.CALIBRATION_DAYS, priors=None):
+def fit(holdout, day, *, minimum_days=opening_update.CALIBRATION_DAYS, priors=None, history=None):
     rows = sorted(row for row in holdout if row[0] < day)
     if len({r[:2] for r in rows}) != len(rows):
         raise ValueError('Duplicate cohort direction sample')
@@ -175,6 +176,8 @@ def fit(holdout, day, *, minimum_days=opening_update.CALIBRATION_DAYS, priors=No
                     model['fusion'] = {'spread': spread, 'curve': curve, 'paired': priors.paired_codes(day)}
     if 'fusion' in model:
         model['rebound'] = fit_rebound(sample, day, priors.opening_positions, model['trainingId'])
+        if history is not None:
+            model['persistence'] = opening_persistence.fit(history, day, model['trainingId'])
     return model
 
 
@@ -222,7 +225,11 @@ def horizon_probabilities(model, code, bar):
         result[REBOUND] = result[FUSED]
         if position is not None and position < 0:
             delta = max(0., rebound['coef'] * continuation.scale(position, rebound))
-            result[REBOUND] = float(.5 + .5 * np.tanh((score + delta) / 2))
+            score += delta
+            result[REBOUND] = float(.5 + .5 * np.tanh(score / 2))
+        if model.get('persistence'):
+            delta = opening_persistence.adjustment(model['persistence'], code)
+            result[PERSISTENCE] = float(.5 + .5 * np.tanh((score + delta) / 2))
     return result
 
 
@@ -231,7 +238,7 @@ def available_fields(cohort, activity):
     if activity.get('typical'):
         fields.append(TYPICAL)
     for key, probability in (('balance', BALANCED), ('confirmation', CONFIRMED),
-                             ('fusion', FUSED), ('rebound', REBOUND)):
+                             ('fusion', FUSED), ('rebound', REBOUND), ('persistence', PERSISTENCE)):
         if not cohort.get(key):
             break
         fields.append(probability)
@@ -259,7 +266,7 @@ def select(observations, day, *, by_cutoff=None, fields=(BASE, COHORT, ACTIVITY)
     correct = {}
     for key in fields:
         # Never infer missing scores on plans frozen before a model was introduced.
-        if key in (TYPICAL, BALANCED, CONFIRMED, FUSED, REBOUND) and any(key not in p for batch in rows for _, p in batch):
+        if key not in (BASE, COHORT, ACTIVITY) and any(key not in p for batch in rows for _, p in batch):
             continue
         correct[key] = [sum((p[key] > .5) == actual for actual, p in batch) for batch in rows]
         gains = [v - b for v, b in zip(correct[key], correct[BASE])]
@@ -288,18 +295,16 @@ def select(observations, day, *, by_cutoff=None, fields=(BASE, COHORT, ACTIVITY)
                 and all(previous in s['correct'] and s['correct'].get(candidate, -1) >= s['correct'][previous]
                         for s in per_cutoff.values()))
 
-    confirmed = improves(CONFIRMED, BALANCED, 'withoutBestVsBalanced')
-    fused = (improves(FUSED, CONFIRMED, 'withoutBestVsConfirmed')
-             and improves(FUSED, BALANCED, 'withoutBestVsBalanced'))
-    rebound = (improves(REBOUND, FUSED, 'withoutBestVsFused')
-               and improves(REBOUND, CONFIRMED, 'withoutBestVsConfirmed')
-               and improves(REBOUND, BALANCED, 'withoutBestVsBalanced'))
+    # Each refinement must beat every predecessor, even when a predecessor never became primary.
+    versions = (BALANCED, CONFIRMED, FUSED, REBOUND, PERSISTENCE)
+    improved = {key: all(improves(key, earlier, 'withoutBestVs' + earlier.removesuffix('Probability').capitalize())
+                         for earlier in reversed(versions[:i])) for i, key in enumerate(versions)}
     # One quote and one forecast per stock. A win on one list cannot cover a loss on the other.
     eligible = [key for key, score in scores.items()
                 if score['withoutBest'] > 0 and score['correct'] > result['constantCorrect']
                 and score['dailyAccuracy'] > base['dailyAccuracy'] and score['brier'] < base['brier']
                 and all(s['correct'].get(key, -1) >= s['correct'][BASE] for s in per_cutoff.values())
-                and (key != CONFIRMED or confirmed) and (key != FUSED or fused) and (key != REBOUND or rebound)]
+                and improved.get(key, True)]
     if eligible:
         result['field'] = max(eligible, key=lambda k: (scores[k]['correct'], -scores[k]['brier']))
     return result

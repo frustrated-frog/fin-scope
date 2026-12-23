@@ -51,9 +51,13 @@ def archived_open(db, code, day):
     return first[2] if first else None
 
 
-def history(db, codes, day):
+def history_start(day):
+    return str(date.fromisoformat(day) - timedelta(days=180))
+
+
+def history(db, codes, day, *, start=None):
     # Training and evaluation labels are same-day, unadjusted close / close returns.
-    start = str(date.fromisoformat(day) - timedelta(days=180))
+    start = start or history_start(day)
     for code in sorted(codes):
         first = {}
         for session, at, bar in bars(db, code, start, day):

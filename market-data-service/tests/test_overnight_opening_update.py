@@ -7,7 +7,7 @@ import pytest
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_accuracy, opening_activity, opening_direction, opening_extremes
-from finscope_market_data.overnight import opening_update as model
+from finscope_market_data.overnight import opening_persistence, opening_update as model
 from finscope_market_data.overnight import opening_review as review, opening_window as window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.automation import OvernightAutomation
@@ -506,6 +506,17 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
         assert rebound['coef'] < 0 and rebound['days'] == model.CALIBRATION_DAYS
         assert rebound['samples'] == len(CODES) * model.CALIBRATION_DAYS
         assert quote['reboundProbability'] == quote['fusedProbability']
+        assert quote['persistenceProbability'] == quote['reboundProbability']
+        assert missing['persistenceProbability'] > missing['reboundProbability']
+        assert window.verified_quote(plan, CODES[-1], missing, END)
+        changed = {k: v for k, v in missing.items() if k not in ('persistenceProbability', 'fingerprint')}
+        assert not window.verified_quote(plan, CODES[-1], window.seal(changed), END)
+        old = {k: v for k, v in plan.items() if k != 'fingerprint'}
+        old['cohortModel'] = {k: v for k, v in baseline.items() if k != 'persistence'}
+        old = window.seal(old)
+        assert window.valid_plan(old, DAY, END)
+        old_quote = window.seal({**changed, 'planId': old['fingerprint']})
+        assert window.verified_quote(old, CODES[-1], old_quote, END)
         measured = price(DAY, '09:35', 10.85).model_copy(update={'volume': 1.e7 / 10.84})
         revised = window.snapshot(plan, code, measured, quote['source'], START, START)
         assert revised['reboundProbability'] > revised['fusedProbability']
@@ -560,6 +571,10 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
             assert rebound['fallbacks'] == rebound['samples'] == 2
             assert rebound['previous'] == rebound['rebound']
             assert rebound == replay['reboundByStock'][0]['comparison']
+            persistence = review.report(db, end, count=1)['persistenceByStock'][0]['comparison']
+            assert persistence['previous'] == rebound['rebound']
+            assert persistence['fallbacks'] == 0 and persistence['raisedProbabilities'] == 1
+            assert persistence == replay['persistenceByStock'][0]['comparison']
             assert archive[0]['quotes'][code]['fusedProbability'] == quote['fusedProbability']
             db.execute("UPDATE overnight_prediction SET payload=json_set(payload,'$.targets[2].factorForecast.expectedNetReturn',0.3)"
                        " WHERE id=?", (report_id,))
@@ -715,6 +730,59 @@ def test_rebound_requires_incremental_forward_gain_on_multiple_days():
     assert select()['scores']['reboundProbability']['withoutBestVsFused'] == 1
     del rows[0][3]['reboundProbability']
     assert 'reboundProbability' not in select()['scores']
+
+
+def test_stock_persistence_uses_two_disjoint_windows_before_today_and_counts_flat_as_non_up():
+    def history(older, recent):
+        moves = [True] * older + [False] * (60 - older) + [True] * recent + [False] * (20 - recent)
+        return [(str(START.date() - timedelta(days=80 - i)), CODES[0], [], .01 if up else 0.)
+                for i, up in enumerate(moves)]
+
+    rows = history(31, 12)
+    fitted = opening_persistence.fit(rows, DAY, 'original')
+    assert opening_persistence.valid(fitted, DAY, 'original', CODES)
+    assert not opening_persistence.valid(fitted, DAY, 'other', CODES)
+    assert not opening_persistence.valid(fitted, rows[-1][0], 'original', CODES)
+    assert not opening_persistence.valid(fitted, DAY, 'original', CODES[1:])
+    for bad in ({'recentUps': 21}, {'olderUps': True}, {'start': None}, {'through': DAY}):
+        refs = {CODES[0]: {**fitted['references'][CODES[0]], **bad}}
+        changed = {**fitted, 'references': refs, 'trainingId': window.digest(refs)}
+        assert not opening_persistence.valid(changed, DAY, 'original', CODES)
+    assert opening_persistence.adjustment(fitted, CODES[0]) == pytest.approx(.025 * (2 / 60 ** .5 + 4 / 20 ** .5))
+    assert opening_persistence.adjustment(fitted, CODES[1]) == 0
+    for sample in (rows[:-1], history(30, 12), history(31, 10)):
+        assert opening_persistence.adjustment(opening_persistence.fit(sample, DAY, 'original'), CODES[0]) == 0
+    extra = [(day, CODES[0], [], .01) for day in ('2026-09-01', DAY, '2026-12-22')]
+    assert opening_persistence.fit(reversed(extra + rows), DAY, 'original') == fitted
+    assert not opening_persistence.fit([('2026-05-01', CODES[0], [], .01)] + rows[1:], DAY, 'original')['references']
+    with pytest.raises(ValueError, match='Duplicate'):
+        opening_persistence.fit(rows + rows[:1], DAY, 'original')
+
+
+def test_persistence_requires_multiple_days_full_pairs_and_no_loss_on_either_list():
+    rows = []
+    for day in range(1, 9):
+        for i, code in enumerate(CODES):
+            up = i < 3
+            probabilities = dict.fromkeys(opening_direction.FIELDS, .49)
+            probabilities['persistenceProbability'] = .6 if up else .49
+            probabilities['reboundProbability'] = .6 if up else .49
+            rows.append((f'2026-12-{day:02d}', code, .01 if up else 0., probabilities))
+
+    def select():
+        return opening_direction.select(rows, DAY, fields=opening_direction.FIELDS,
+                                        by_cutoff={'14:30': rows, '14:45': rows[18:]})
+
+    rows[0][3]['reboundProbability'] = .49
+    assert select()['field'] == 'reboundProbability'
+    for i in (6, 12):
+        rows[i][3]['reboundProbability'] = .49
+    assert select()['field'] == 'persistenceProbability'
+    assert select()['scores']['persistenceProbability']['withoutBestVsRebound'] == 2
+    rows[-1][3]['persistenceProbability'] = .51
+    assert select()['field'] == 'reboundProbability'
+    del rows[0][3]['persistenceProbability']
+    assert 'persistenceProbability' not in select()['scores']
 
 
 def test_paired_rebound_audit_counts_recovered_rises_and_new_large_losses_once():

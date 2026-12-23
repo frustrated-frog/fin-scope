@@ -31,6 +31,7 @@ def run(database, output, *, accuracy=False):
     print(path)
     print('fusedByStock', summary['fusedByStock'])
     print('reboundByStock', summary['reboundByStock'])
+    print('persistenceByStock', summary['persistenceByStock'])
     for group in summary['groups']:
         print({k: v for k, v in group.items() if k != 'windows'})
 

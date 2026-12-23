@@ -16,7 +16,8 @@ def evaluate(db, through, archive, count=30):
             skipped.append({'day': day, 'reason': 'NO_COHORT'})
             continue
         holdout = opening_window.calibration(db, day, minimum_days=RESEARCH_MINIMUM_DAYS, priors=priors)
-        baseline = opening_direction.fit(holdout, day, minimum_days=RESEARCH_MINIMUM_DAYS, priors=priors)
+        baseline = opening_direction.fit(holdout, day, minimum_days=RESEARCH_MINIMUM_DAYS, priors=priors,
+                                         history=opening_update.history(db, names, day))
         model = opening_activity.fit(db, holdout, names, day, baseline)
         if not model:
             skipped.append({'day': day, 'reason': 'SHORT'})
@@ -40,6 +41,8 @@ def evaluate(db, through, archive, count=30):
                 if baseline.get('rebound'):
                     position = opening_direction.rebound_input(baseline['rebound'], bar)
                     quotes[code]['reboundFallback'] = position is None
+                if baseline.get('persistence'):
+                    quotes[code]['persistenceFallback'] = code not in baseline['persistence']['references']
             typical = model.get('typical')
             if typical:
                 quotes[code].update(typicalProbability=opening_activity.predict_typical(typical, code, bar, previous),
@@ -68,4 +71,6 @@ def evaluate(db, through, archive, count=30):
             'fusedByStock': opening_review.by_stock(full, opening_direction.FUSED),
             'includingShortHistory': opening_review.by_stock(windows, opening_direction.FUSED),
             'reboundByStock': opening_review.by_stock(full, opening_direction.REBOUND),
-            'reboundIncludingShortHistory': opening_review.by_stock(windows, opening_direction.REBOUND)}
+            'reboundIncludingShortHistory': opening_review.by_stock(windows, opening_direction.REBOUND),
+            'persistenceByStock': opening_review.by_stock(full, opening_direction.PERSISTENCE),
+            'persistenceIncludingShortHistory': opening_review.by_stock(windows, opening_direction.PERSISTENCE)}

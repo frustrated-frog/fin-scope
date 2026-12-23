@@ -130,6 +130,7 @@ test.each([
   ['confirmedProbability', '尾盘三时点确认'],
   ['fusedProbability', '双模型三时点确认'],
   ['reboundProbability', '开盘低位反弹'],
+  ['persistenceProbability', '个股早盘双周期确认'],
 ] as const)('reports the chosen %s model and preserves the archived probability', async (field, name) => {
   const directionSelection = { field, days: 9, samples: 152, through: '2026-12-18' };
   const window = { ...latest, directionSelection, rows: [{ ...latest.rows[0], probability: .53, cohortProbability: .47 }] };

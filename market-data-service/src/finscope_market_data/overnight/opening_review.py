@@ -6,7 +6,7 @@ from statistics import fmean
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_direction, opening_extremes, opening_update as model
-from finscope_market_data.overnight import opening_window as window, v2_evidence
+from finscope_market_data.overnight import opening_persistence, opening_window as window, v2_evidence
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.tail_selection import TARGET
 
@@ -67,7 +67,7 @@ def accuracy(windows):
     if result:
         for name, field in (('typical', opening_direction.TYPICAL), ('balanced', opening_direction.BALANCED),
                             ('confirmed', opening_direction.CONFIRMED), ('fused', opening_direction.FUSED),
-                            ('rebound', opening_direction.REBOUND)):
+                            ('rebound', opening_direction.REBOUND), ('persistence', opening_direction.PERSISTENCE)):
             comparison = paired_accuracy(windows, field)
             if comparison:
                 result[name + 'Comparison'] = comparison
@@ -80,6 +80,7 @@ def by_stock(windows, field):
     reference, fallback = {
         opening_direction.FUSED: (opening_direction.CONFIRMED, 'fusedFallback'),
         opening_direction.REBOUND: (opening_direction.FUSED, 'reboundFallback'),
+        opening_direction.PERSISTENCE: (opening_direction.REBOUND, 'persistenceFallback'),
     }[field]
     keys = ('close', 'actualMove', 'verified', fallback, opening_direction.ACTIVITY, reference, field)
     for batch in windows:
@@ -104,7 +105,8 @@ def by_stock(windows, field):
 
 
 def paired_accuracy(windows, field):
-    previous = {opening_direction.REBOUND: opening_direction.FUSED,
+    previous = {opening_direction.PERSISTENCE: opening_direction.REBOUND,
+                opening_direction.REBOUND: opening_direction.FUSED,
                 opening_direction.CONFIRMED: opening_direction.BALANCED,
                 opening_direction.FUSED: opening_direction.CONFIRMED}.get(field, opening_direction.COHORT)
     required = {opening_direction.ACTIVITY, previous, field}
@@ -138,6 +140,7 @@ def paired_accuracy(windows, field):
         opening_direction.CONFIRMED: ('confirmed', opening_direction.CONFIRMED_VERSION),
         opening_direction.FUSED: ('fused', opening_direction.FUSED_VERSION),
         opening_direction.REBOUND: ('rebound', opening_direction.REBOUND_VERSION),
+        opening_direction.PERSISTENCE: ('persistence', opening_persistence.VERSION),
     }[field]
     gains = [sum(correct(r, field) - correct(r, previous) for r in batch) for batch in days]
     result = {'version': version,
@@ -153,8 +156,9 @@ def paired_accuracy(windows, field):
         result['previousField'] = previous
         result['blockedFalseAlarms'] = result['previous']['falseAlarms'] - result[name]['falseAlarms']
         result['lostHits'] = result['previous']['hits'] - result[name]['hits']
-    if field == opening_direction.REBOUND:
+    if field in (opening_direction.REBOUND, opening_direction.PERSISTENCE):
         raised = [r for r in scored if r[previous] <= .5 < r[field]]
+        result['raisedProbabilities'] = sum(r[previous] < r[field] for r in scored)
         result.update(previousField=previous, recoveredHits=sum(r['actualMove'] > 0 for r in raised),
                       addedFalseAlarms=sum(r['actualMove'] <= 0 for r in raised),
                       recoveredStrong=sum(r['actualMove'] >= opening_extremes.MOVE for r in raised),
@@ -281,6 +285,8 @@ def report(db, through, *, replay=False, count=5, archive=None):
                     rebound = plan['cohortModel']['rebound']
                     bar = MinuteBar.model_validate(quotes[row['code']]['bar'])
                     row['reboundFallback'] = opening_direction.rebound_input(rebound, bar) is None
+                if opening_direction.PERSISTENCE in row:
+                    row['persistenceFallback'] = row['code'] not in plan['cohortModel']['persistence']['references']
             if through >= window.bounds(day)[1]:
                 opening_direction.rank(rows)
                 opening_extremes.mark(rows)
@@ -305,4 +311,5 @@ def report(db, through, *, replay=False, count=5, archive=None):
     return {'version': model.VERSION, 'origin': 'REPLAY' if replay else 'FORWARD',
             'through': through.isoformat(), 'groups': groups, 'skipped': skipped,
             'fusedByStock': by_stock(windows, opening_direction.FUSED),
-            'reboundByStock': by_stock(windows, opening_direction.REBOUND)}
+            'reboundByStock': by_stock(windows, opening_direction.REBOUND),
+            'persistenceByStock': by_stock(windows, opening_direction.PERSISTENCE)}

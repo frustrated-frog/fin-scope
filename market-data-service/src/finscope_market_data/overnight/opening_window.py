@@ -6,7 +6,7 @@ import logging
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_direction, opening_extremes, opening_update as model
-from finscope_market_data.overnight import tail_selection_review as review
+from finscope_market_data.overnight import opening_persistence, tail_selection_review as review
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.source_comparison import on_time
@@ -101,6 +101,7 @@ def valid_plan(plan, day, through):
     confirmation = cohort.get('confirmation') if cohort else None
     fusion = cohort.get('fusion') if cohort else None
     rebound = cohort.get('rebound') if cohort else None
+    persistence = cohort.get('persistence') if cohort else None
     extremes = plan.get('extremeModel')
     activity = plan.get('activityModel')
     typical = activity.get('typical') if activity else None
@@ -119,6 +120,8 @@ def valid_plan(plan, day, through):
                          for key in ('spread', 'curve'))))
             and (rebound is None or (fusion is not None
                  and opening_direction.valid_rebound(rebound, cohort['trainingId'])))
+            and (persistence is None or (rebound is not None and opening_persistence.valid(
+                 persistence, day, cohort['trainingId'], codes(plan['groups']))))
             and (typical is None or (cohort is not None and typical.get('version') == opening_activity.TYPICAL_VERSION
                  and typical.get('cohortId') == cohort['trainingId']))
             and (selection is None or (activity is not None and cohort is not None
@@ -249,11 +252,13 @@ def prepare(db, day):
     fit = None
     if holdout:
         split = min(r[0] for r in holdout)
-        training = list(model.history(db, names, split))
+        # Read once. Keep the original training split, including its 180-day lookback.
+        history = list(model.history(db, names, day, start=model.history_start(split)))
+        training = [row for row in history if row[0] < split]
         fit = model.fit(training + holdout, day)
     plan = {'version': model.VERSION, 'day': day, 'groups': groups, 'model': fit}
     if fit:
-        plan['cohortModel'] = opening_direction.fit(holdout, day, priors=priors)
+        plan['cohortModel'] = opening_direction.fit(holdout, day, priors=priors, history=history)
         if plan['cohortModel']:
             plan['activityModel'] = opening_activity.fit(db, holdout, names, day, plan['cohortModel'])
             if plan['activityModel']:
