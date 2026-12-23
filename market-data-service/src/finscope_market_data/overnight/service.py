@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import logging
 
+from finscope_market_data.overnight import holding_direction
 from finscope_market_data.overnight.engine import predict, settle
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,14 @@ class OvernightService:
             report['evidenceKind'] = 'RETROSPECTIVE'
         if request.mode == 'AFTER_CLOSE_HOLDING' and completed.date() != request.signal_date:
             report['evidenceKind'] = 'RETROSPECTIVE'
+        if request.mode == 'AFTER_CLOSE_HOLDING' and cohort == 'AUTOMATIC':
+            try:
+                shadow = holding_direction.predict(report)
+                if shadow:
+                    report[holding_direction.KEY] = shadow
+            except (KeyError, TypeError, ValueError, ArithmeticError):
+                logger.exception('Holding comparison unavailable for %s', request.instrument_code)
+                warnings.append('收盘预期方向对照不可用，保留原预测')
         report['sourceCode'] = source
         report['acquisition'] = acquisition
         history = self.store.history_import(request.instrument_code)
