@@ -1,4 +1,5 @@
 """Score the 09:35 update on first-published 10:00 prices. Never mix replay with live rows."""
+from collections import defaultdict
 from datetime import datetime, timedelta
 import json
 from statistics import fmean
@@ -64,15 +65,42 @@ def accuracy(windows):
     result = paired_accuracy(windows, opening_direction.ACTIVITY)
     if result:
         for name, field in (('typical', opening_direction.TYPICAL), ('balanced', opening_direction.BALANCED),
-                            ('confirmed', opening_direction.CONFIRMED)):
+                            ('confirmed', opening_direction.CONFIRMED), ('fused', opening_direction.FUSED)):
             comparison = paired_accuracy(windows, field)
             if comparison:
                 result[name + 'Comparison'] = comparison
     return result
 
 
+def fused_by_stock(windows):
+    """Count a stock once per day and cost. Keep the sole settled copy, reject conflicting copies."""
+    paired = defaultdict(list)
+    keys = ('close', 'actualMove', 'verified', 'fusedFallback', opening_direction.ACTIVITY,
+            opening_direction.CONFIRMED, opening_direction.FUSED)
+    for batch in windows:
+        for row in batch['rows']:
+            if row['status'] == 'SETTLED' and all(k in row for k in keys):
+                paired[batch['costBps'], batch['day'], row['code']].append(row)
+    groups = []
+    for cost in sorted({key[0] for key in paired}):
+        days = defaultdict(list)
+        conflicts, duplicates = 0, 0
+        for (fee, day, _), copies in paired.items():
+            if fee != cost:
+                continue
+            if any(any(row[k] != copies[0][k] for k in keys) for row in copies[1:]):
+                conflicts += 1
+                continue
+            duplicates += len(copies) - 1
+            days[day].append(copies[0])
+        summary = paired_accuracy([{'rows': batch} for batch in days.values()], opening_direction.FUSED)
+        groups.append({'costBps': cost, 'conflicts': conflicts, 'duplicates': duplicates, 'comparison': summary})
+    return groups
+
+
 def paired_accuracy(windows, field):
-    previous = opening_direction.BALANCED if field == opening_direction.CONFIRMED else opening_direction.COHORT
+    previous = {opening_direction.CONFIRMED: opening_direction.BALANCED,
+                opening_direction.FUSED: opening_direction.CONFIRMED}.get(field, opening_direction.COHORT)
     required = {opening_direction.ACTIVITY, previous, field}
     batches = [[r for r in w['rows'] if required.issubset(r)] for w in windows]
     quotes = [r for batch in batches for r in batch]
@@ -102,6 +130,7 @@ def paired_accuracy(windows, field):
         opening_direction.TYPICAL: ('typical', opening_activity.TYPICAL_VERSION),
         opening_direction.BALANCED: ('balanced', opening_direction.BALANCED_VERSION),
         opening_direction.CONFIRMED: ('confirmed', opening_direction.CONFIRMED_VERSION),
+        opening_direction.FUSED: ('fused', opening_direction.FUSED_VERSION),
     }[field]
     gains = [sum(correct(r, field) - correct(r, previous) for r in batch) for batch in days]
     result = {'version': version,
@@ -113,7 +142,7 @@ def paired_accuracy(windows, field):
               'previous': score(previous), 'activity': score(opening_direction.ACTIVITY)}
     if field != opening_direction.ACTIVITY:
         result[name] = score(field)
-    if field == opening_direction.CONFIRMED:
+    if field in (opening_direction.CONFIRMED, opening_direction.FUSED):
         result['previousField'] = previous
         result['blockedFalseAlarms'] = result['previous']['falseAlarms'] - result[name]['falseAlarms']
         result['lostHits'] = result['previous']['hits'] - result[name]['hits']
@@ -233,6 +262,8 @@ def report(db, through, *, replay=False, count=5, archive=None):
                     row['balancedFallback'] = row['code'] not in plan['cohortModel']['balance']['references']
                 if opening_direction.CONFIRMED in row:
                     row['confirmedFallback'] = row['code'] not in plan['cohortModel']['confirmation']['references']
+                if opening_direction.FUSED in row:
+                    row['fusedFallback'] = row['code'] not in plan['cohortModel']['fusion']['paired']
             if through >= window.bounds(day)[1]:
                 opening_direction.rank(rows)
                 opening_extremes.mark(rows)
@@ -255,4 +286,4 @@ def report(db, through, *, replay=False, count=5, archive=None):
             group['extremes'] = extremes
         groups.append(group)
     return {'version': model.VERSION, 'origin': 'REPLAY' if replay else 'FORWARD',
-            'through': through.isoformat(), 'groups': groups, 'skipped': skipped}
+            'through': through.isoformat(), 'groups': groups, 'skipped': skipped, 'fusedByStock': fused_by_stock(windows)}

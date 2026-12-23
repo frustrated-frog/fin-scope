@@ -35,6 +35,8 @@ def evaluate(db, through, archive, count=30):
                 quotes[code]['balancedFallback'] = code not in baseline['balance']['references']
                 if baseline.get('confirmation'):
                     quotes[code]['confirmedFallback'] = code not in baseline['confirmation']['references']
+                if baseline.get('fusion'):
+                    quotes[code]['fusedFallback'] = code not in baseline['fusion']['paired']
             typical = model.get('typical')
             if typical:
                 quotes[code].update(typicalProbability=opening_activity.predict_typical(typical, code, bar, previous),
@@ -57,5 +59,7 @@ def evaluate(db, through, archive, count=30):
         full = [w for w in same if w['trainingDays'] == opening_update.CALIBRATION_DAYS]
         groups.append({'cutoff': cutoff, 'costBps': cost, 'windows': same, 'combined': opening_review.accuracy(same),
                        'fullHistory': opening_review.accuracy(full), 'recent': opening_review.accuracy(same[:5])})
+    full = [w for w in windows if w['trainingDays'] == opening_update.CALIBRATION_DAYS]
     return {'origin': 'RESEARCH_REPLAY', 'through': through.isoformat(), 'minimumDays': RESEARCH_MINIMUM_DAYS,
-            'groups': groups, 'skipped': skipped}
+            'groups': groups, 'skipped': skipped, 'fusedByStock': opening_review.fused_by_stock(full),
+            'includingShortHistory': opening_review.fused_by_stock(windows)}

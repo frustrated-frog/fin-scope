@@ -24,6 +24,7 @@ const directionNames = {
   baseProbability: '基础版', cohortProbability: '原榜方向', activityProbability: '开盘量价', typicalProbability: '十日走势与量能',
   balancedProbability: '开盘与十点预期差',
   confirmedProbability: '尾盘三时点确认',
+  fusedProbability: '双模型三时点确认',
 };
 
 function DirectionCheck({ stats }: { stats: OpeningDirection }) {

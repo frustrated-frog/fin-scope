@@ -76,10 +76,14 @@ def sources_match(plan, groups, priors):
     if groups != plan['groups']:
         return False
     cohort = plan.get('cohortModel') or {}
-    for key, values in (('balance', priors.spreads), ('confirmation', priors.curves)):
-        if cohort.get(key):
+    fusion = cohort.get('fusion') or {}
+    if fusion and fusion.get('paired') != priors.paired_codes(plan['day']):
+        return False
+    for fit, values in ((cohort.get('balance'), priors.spreads), (cohort.get('confirmation'), priors.curves),
+                        (fusion.get('spread'), priors.mixed_spreads), (fusion.get('curve'), priors.mixed_curves)):
+        if fit:
             expected = {c: value for (day, c), value in values.items() if day == plan['day']}
-            if cohort[key]['references'] != expected:
+            if fit['references'] != expected:
                 return False
     return True
 
@@ -95,6 +99,7 @@ def valid_plan(plan, day, through):
     cohort = plan.get('cohortModel')
     balance = cohort.get('balance') if cohort else None
     confirmation = cohort.get('confirmation') if cohort else None
+    fusion = cohort.get('fusion') if cohort else None
     extremes = plan.get('extremeModel')
     activity = plan.get('activityModel')
     typical = activity.get('typical') if activity else None
@@ -106,6 +111,11 @@ def valid_plan(plan, day, through):
             and (confirmation is None or (balance is not None
                  and confirmation.get('version') == opening_direction.CONFIRMED_VERSION
                  and confirmation.get('cohortId') == cohort['trainingId']))
+            and (fusion is None or (confirmation is not None and isinstance(fusion.get('paired'), list)
+                 and all(fusion.get(key, {}).get('version') == opening_direction.FUSED_VERSION
+                         and fusion[key].get('cohortId') == cohort['trainingId']
+                         and all(code in fusion[key].get('references', {}) for code in fusion['paired'])
+                         for key in ('spread', 'curve'))))
             and (typical is None or (cohort is not None and typical.get('version') == opening_activity.TYPICAL_VERSION
                  and typical.get('cohortId') == cohort['trainingId']))
             and (selection is None or (activity is not None and cohort is not None

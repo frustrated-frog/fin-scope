@@ -472,6 +472,10 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
             report['targets'].append({'target': 'OPEN', 'joint': {'status': 'AVAILABLE', 'expectedNetReturn': expected}})
             if with_close and report['cutoff'] == '14:30':
                 report['targets'].append({'target': 'CLOSE', 'joint': {'status': 'AVAILABLE', 'expectedNetReturn': .02}})
+                for item in report['targets']:
+                    item['factorForecast'] = {'status': 'RESEARCH', 'expectedNetReturn': 0.}
+                if report['instrumentCode'] == CODES[1]:
+                    del report['targets'][-1]['factorForecast']
             db.execute('UPDATE overnight_prediction SET payload=? WHERE id=?', (json.dumps(report), report_id))
     auto.tick()
     plan = auto.store.get(window.plan_key(DAY))
@@ -490,6 +494,17 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
     assert missing['balancedProbability'] == opening_direction.predict({**baseline, 'bias': 0.}, price(DAY, '09:35'))
     if with_close:
         assert baseline['confirmation']['references'][code] == pytest.approx([-.01, .02])
+        fusion = baseline['fusion']
+        assert fusion['spread']['references'][code] == pytest.approx(-.0175)
+        assert fusion['curve']['references'][code] == pytest.approx([-.005, .01])
+        assert code in fusion['paired'] and CODES[1] not in fusion['paired']
+        assert quote['fusedProbability'] <= quote['confirmedProbability']
+        fallback = auto.store.get(window.quote_key(DAY, CODES[1]))
+        assert fallback['fusedProbability'] == fallback['confirmedProbability']
+        assert missing['fusedProbability'] == missing['confirmedProbability']
+        changed = {k: v for k, v in quote.items() if k not in ('fusedProbability', 'fingerprint')}
+        assert not window.verified_quote(plan, code, window.seal(changed), END)
+        assert not window.verified_quote(plan, code, window.seal({**changed, 'fusedProbability': 1.}), END)
         assert quote['confirmedProbability'] <= quote['balancedProbability']
         assert missing['confirmedProbability'] == missing['balancedProbability']
         changed = {k: v for k, v in quote.items() if k not in ('confirmedProbability', 'fingerprint')}
@@ -519,6 +534,19 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
             paired = review.report(db, end, count=1)['groups'][0]['accuracy']['confirmedComparison']
             assert paired['previous'] == result['balanced'] and paired['fallbacks'] == 1
             assert archive[0]['quotes'][code]['confirmedProbability'] == quote['confirmedProbability']
+            fused = review.report(db, end, count=1)['groups'][0]['accuracy']['fusedComparison']
+            assert fused['previous'] == paired['confirmed'] and fused['fallbacks'] == 1
+            replayed = replay['groups'][0]['fullHistory']['fusedComparison']
+            # Only the two settled symbols have archived bars. All six were quoted live.
+            assert fused['quotes'] == len(CODES) and replayed['quotes'] == 2
+            assert fused == {**replayed, 'quotes': len(CODES)}
+            assert archive[0]['quotes'][code]['fusedProbability'] == quote['fusedProbability']
+            db.execute("UPDATE overnight_prediction SET payload=json_set(payload,'$.targets[2].factorForecast.expectedNetReturn',0.3)"
+                       " WHERE id=?", (report_id,))
+            assert review.report(db, end, count=1)['skipped'][0]['reason'] == 'UNVERIFIED'
+            db.execute("UPDATE overnight_prediction SET payload=json_set(payload,'$.targets[2].factorForecast.expectedNetReturn',0.0)"
+                       " WHERE id=?", (report_id,))
+            assert review.report(db, end, count=1)['groups']
             db.execute("UPDATE overnight_prediction SET payload=json_set(payload,'$.targets[2].joint.expectedNetReturn',0.3)"
                        " WHERE id=?", (report_id,))
             assert review.report(db, end, count=1)['skipped'][0]['reason'] == 'UNVERIFIED'
@@ -589,6 +617,44 @@ def test_confirmation_needs_multiple_days_of_improvement_over_unfiltered_calls()
     assert choice() == 'confirmedProbability'
     del rows[0][3]['confirmedProbability']
     assert choice() == 'balancedProbability'
+
+
+def test_dual_confirmation_needs_paired_forward_gains_over_three_horizon_model():
+    rows = []
+    for day in range(1, 9):
+        for i, code in enumerate(CODES):
+            p = .6 if i < 3 else .4
+            rows.append((f'2026-12-{day:02d}', code, .01 if i < 3 else 0.,
+                         {'baseProbability': .49, 'cohortProbability': .49, 'activityProbability': .49,
+                          'balancedProbability': p, 'confirmedProbability': p, 'fusedProbability': p}))
+
+    def select():
+        return opening_direction.select(rows, DAY, fields=opening_direction.FIELDS, by_cutoff={'14:30': rows})
+
+    for i in (4, 10):
+        rows[i][3]['balancedProbability'] = .6
+    rows[4][3]['confirmedProbability'] = .6
+    assert select()['field'] != 'fusedProbability'
+    rows[10][3]['confirmedProbability'] = .6
+    assert select()['field'] == 'fusedProbability'
+    assert select()['scores']['fusedProbability']['withoutBestVsConfirmed'] == 1
+    del rows[0][3]['fusedProbability']
+    assert 'fusedProbability' not in select()['scores']
+
+
+def test_dual_confirmation_combines_identical_exits_once_and_keeps_fees_separate():
+    row = {'code': CODES[0], 'close': 11., 'status': 'SETTLED', 'actualMove': 0., 'verified': True,
+           'fusedFallback': False, 'activityProbability': .51, 'confirmedProbability': .6, 'fusedProbability': .49}
+    second = {**row, 'code': CODES[1], 'fusedFallback': True, 'fusedProbability': .6}
+    third = {**row, 'code': CODES[2]}
+    windows = [{'day': DAY, 'costBps': 20, 'rows': [row, {**second, 'status': 'MISSING_EXIT'}, third]},
+               {'day': DAY, 'costBps': 20, 'rows': [row, second, {**third, 'actualMove': .03}]},
+               {'day': DAY, 'costBps': 30, 'rows': [row]}]
+    first, other = review.fused_by_stock(windows)
+    assert first['duplicates'] == 1 and first['conflicts'] == 1
+    assert first['comparison']['samples'] == 2 and first['comparison']['fallbacks'] == 1
+    assert first['comparison']['blockedFalseAlarms'] == 1
+    assert other['costBps'] == 30 and other['comparison']['samples'] == 1
 
 
 def test_paired_accuracy_keeps_fallbacks_and_separates_missing_and_unverified():

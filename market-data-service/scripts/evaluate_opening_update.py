@@ -29,6 +29,7 @@ def run(database, output, *, accuracy=False):
         temporary.write_text(json.dumps(summary, ensure_ascii=False, allow_nan=False))
         temporary.replace(output / 'summary.json')
     print(path)
+    print('fusedByStock', summary['fusedByStock'])
     for group in summary['groups']:
         print({k: v for k, v in group.items() if k != 'windows'})
 

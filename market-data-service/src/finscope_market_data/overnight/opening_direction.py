@@ -14,13 +14,15 @@ from finscope_market_data.overnight.tail_selection import MIN_DAYS, MIN_PEERS
 VERSION = 'opening-cohort-direction-v1'
 BALANCED_VERSION = 'opening-balanced-direction-v1'
 CONFIRMED_VERSION = 'opening-confirmed-direction-v1'
+FUSED_VERSION = 'opening-dual-forecast-v1'
 BASE = 'baseProbability'
 COHORT = 'cohortProbability'
 ACTIVITY = 'activityProbability'
 TYPICAL = 'typicalProbability'
 BALANCED = 'balancedProbability'
 CONFIRMED = 'confirmedProbability'
-FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL, BALANCED, CONFIRMED)
+FUSED = 'fusedProbability'
+FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL, BALANCED, CONFIRMED, FUSED)
 
 
 @dataclass
@@ -28,27 +30,45 @@ class HorizonInputs:
     """Forecasts from accepted prior-day reports only. Never read realized OPEN or CLOSE prices."""
     spreads: dict = field(default_factory=dict)
     curves: dict = field(default_factory=dict)
+    mixed_spreads: dict = field(default_factory=dict)
+    mixed_curves: dict = field(default_factory=dict)
+    paired: set = field(default_factory=set)
+
+    def paired_codes(self, day):
+        return sorted(code for session, code in self.paired if session == day)
 
     def collect(self, day, groups, prior):
         values, complete = defaultdict(list), defaultdict(list)
+        mixed, curves = defaultdict(list), defaultdict(list)
         for cutoff, group in groups.items():
             if group['family'] != 'JOINT':
                 continue
             reports = {r['reportId']: r['forecasts'] for r in prior[group['signalDate'], cutoff]}
             for row in group['rows']:
                 forecasts = reports[row['reportId']]
-                opening, target, close = (number(forecasts.get(t, {}).get('JOINT'))
-                                          for t in ('OPEN', opening_update.TARGET, 'CLOSE'))
+                horizons = [forecasts.get(t, {}) for t in ('OPEN', opening_update.TARGET, 'CLOSE')]
+                opening, target, close = [number(h.get('JOINT')) for h in horizons]
                 if opening is None or target is None:
                     continue
-                values[row['code']].append(target - opening)
+                code = row['code']
+                values[code].append(target - opening)
                 if close is not None:
-                    complete[row['code']].append((target - opening, close - target))
+                    complete[code].append((target - opening, close - target))
+                    # Never splice together forecasts from different reports or mix only
+                    # one leg. On earlier single-source days training keeps the JOINT curve.
+                    daily = [number(h.get('DAILY_MINUTE')) for h in horizons]
+                    if None not in daily:
+                        self.paired.add((day, code))
+                        opening, target, close = [fmean(pair) for pair in zip((opening, target, close), daily)]
+                    curves[code].append((target - opening, close - target))
+                mixed[code].append(target - opening)
         for code, diffs in values.items():
             self.spreads[day, code] = fmean(diffs)
+            self.mixed_spreads[day, code] = fmean(mixed[code])
         # Both legs must come from the same report. Average once per stock across cutoffs.
         for code, pairs in complete.items():
             self.curves[day, code] = [fmean(column) for column in zip(*pairs)]
+            self.mixed_curves[day, code] = [fmean(column) for column in zip(*curves[code])]
 
 
 def fit_balance(sample, day, spreads, cohort_id, version):
@@ -103,6 +123,10 @@ def fit(holdout, day, *, minimum_days=opening_update.CALIBRATION_DAYS, priors=No
             confirmation = fit_balance(sample, day, priors.curves, model['trainingId'], CONFIRMED_VERSION)
             if confirmation:
                 model['confirmation'] = confirmation
+                spread = fit_balance(sample, day, priors.mixed_spreads, model['trainingId'], FUSED_VERSION)
+                curve = fit_balance(sample, day, priors.mixed_curves, model['trainingId'], FUSED_VERSION)
+                if spread and curve:
+                    model['fusion'] = {'spread': spread, 'curve': curve, 'paired': priors.paired_codes(day)}
     return model
 
 
@@ -133,6 +157,15 @@ def horizon_probabilities(model, code, bar):
             # A second estimate may veto a bullish call, never introduce a new one.
             score = min(score, opening + z @ confirmation['coef'])
         result[CONFIRMED] = float(.5 + .5 * np.tanh(score / 2))
+        fusion = model.get('fusion')
+        if fusion:
+            # Require a complete pair today. Missing daily inputs retain the prior call.
+            if code in fusion['paired']:
+                spread, curve = fusion['spread'], fusion['curve']
+                x = continuation.scale(spread['references'][code], spread)
+                z = continuation.scale(np.asarray(curve['references'][code]), curve)
+                score = min(score, opening + x * spread['coef'], opening + z @ curve['coef'])
+            result[FUSED] = float(.5 + .5 * np.tanh(score / 2))
     return result
 
 
@@ -144,6 +177,8 @@ def available_fields(cohort, activity):
         fields.append(BALANCED)
         if cohort.get('confirmation'):
             fields.append(CONFIRMED)
+            if cohort.get('fusion'):
+                fields.append(FUSED)
     return fields
 
 
@@ -168,7 +203,7 @@ def select(observations, day, *, by_cutoff=None, fields=(BASE, COHORT, ACTIVITY)
     correct = {}
     for key in fields:
         # Never infer missing scores on plans frozen before a model was introduced.
-        if key in (TYPICAL, BALANCED, CONFIRMED) and any(key not in p for batch in rows for _, p in batch):
+        if key in (TYPICAL, BALANCED, CONFIRMED, FUSED) and any(key not in p for batch in rows for _, p in batch):
             continue
         correct[key] = [sum((p[key] > .5) == actual for actual, p in batch) for batch in rows]
         gains = [v - b for v, b in zip(correct[key], correct[BASE])]
@@ -186,23 +221,26 @@ def select(observations, day, *, by_cutoff=None, fields=(BASE, COHORT, ACTIVITY)
                 for key in scores if all(key in p for _, _, _, p in paired)}
         per_cutoff[cutoff] = {'samples': len(paired), 'correct': hits, 'evidenceId': digest(paired)}
     result['byCutoff'] = per_cutoff
-    if CONFIRMED in scores and BALANCED in scores:
-        gains = [a - b for a, b in zip(correct[CONFIRMED], correct[BALANCED])]
-        scores[CONFIRMED]['withoutBestVsBalanced'] = sum(gains) - max(gains)
 
-    def improves_balance():
+    def improves(candidate, previous, metric):
         # Do not switch on the strength of one day's avoided false alarms.
-        return (BALANCED in scores and scores[CONFIRMED]['withoutBestVsBalanced'] > 0
-                and scores[CONFIRMED]['brier'] < scores[BALANCED]['brier']
-                and all(BALANCED in s['correct'] and s['correct'][CONFIRMED] >= s['correct'][BALANCED]
+        if candidate not in scores or previous not in scores:
+            return False
+        gains = [a - b for a, b in zip(correct[candidate], correct[previous])]
+        scores[candidate][metric] = sum(gains) - max(gains)
+        return (scores[candidate][metric] > 0 and scores[candidate]['brier'] < scores[previous]['brier']
+                and all(previous in s['correct'] and s['correct'].get(candidate, -1) >= s['correct'][previous]
                         for s in per_cutoff.values()))
 
+    confirmed = improves(CONFIRMED, BALANCED, 'withoutBestVsBalanced')
+    fused = (improves(FUSED, CONFIRMED, 'withoutBestVsConfirmed')
+             and improves(FUSED, BALANCED, 'withoutBestVsBalanced'))
     # One quote and one forecast per stock. A win on one list cannot cover a loss on the other.
     eligible = [key for key, score in scores.items()
                 if score['withoutBest'] > 0 and score['correct'] > result['constantCorrect']
                 and score['dailyAccuracy'] > base['dailyAccuracy'] and score['brier'] < base['brier']
                 and all(s['correct'].get(key, -1) >= s['correct'][BASE] for s in per_cutoff.values())
-                and (key != CONFIRMED or improves_balance())]
+                and (key != CONFIRMED or confirmed) and (key != FUSED or fused)]
     if eligible:
         result['field'] = max(eligible, key=lambda k: (scores[k]['correct'], -scores[k]['brier']))
     return result
