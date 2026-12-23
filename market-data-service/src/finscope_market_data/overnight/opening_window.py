@@ -6,7 +6,7 @@ import logging
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_direction, opening_extremes, opening_update as model
-from finscope_market_data.overnight import opening_persistence, tail_selection_review as review
+from finscope_market_data.overnight import opening_gap, opening_persistence, tail_selection_review as review
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.source_comparison import on_time
@@ -102,6 +102,7 @@ def valid_plan(plan, day, through):
     fusion = cohort.get('fusion') if cohort else None
     rebound = cohort.get('rebound') if cohort else None
     persistence = cohort.get('persistence') if cohort else None
+    gap = cohort.get('gap') if cohort else None
     extremes = plan.get('extremeModel')
     activity = plan.get('activityModel')
     typical = activity.get('typical') if activity else None
@@ -122,6 +123,8 @@ def valid_plan(plan, day, through):
                  and opening_direction.valid_rebound(rebound, cohort['trainingId'])))
             and (persistence is None or (rebound is not None and opening_persistence.valid(
                  persistence, day, cohort['trainingId'], codes(plan['groups']))))
+            and (gap is None or (persistence is not None and opening_gap.valid(
+                 gap, day, codes(plan['groups']), cohort['trainingId'])))
             and (typical is None or (cohort is not None and typical.get('version') == opening_activity.TYPICAL_VERSION
                  and typical.get('cohortId') == cohort['trainingId']))
             and (selection is None or (activity is not None and cohort is not None
@@ -243,6 +246,13 @@ def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, by_cutoff=None,
     return [row for batch in sessions for row in batch] if len(sessions) >= minimum_days else []
 
 
+def fit_cohort(db, day, names, holdout, priors, history, *, minimum_days=model.CALIBRATION_DAYS):
+    cohort = opening_direction.fit(holdout, day, minimum_days=minimum_days, priors=priors, history=history)
+    if cohort and cohort.get('persistence'):
+        cohort['gap'] = opening_gap.freeze(db, day, names, cohort['trainingId'])
+    return cohort
+
+
 def prepare(db, day):
     priors = opening_direction.HorizonInputs()
     groups = cohorts(db, day, priors=priors)
@@ -258,7 +268,7 @@ def prepare(db, day):
         fit = model.fit(training + holdout, day)
     plan = {'version': model.VERSION, 'day': day, 'groups': groups, 'model': fit}
     if fit:
-        plan['cohortModel'] = opening_direction.fit(holdout, day, priors=priors, history=history)
+        plan['cohortModel'] = fit_cohort(db, day, names, holdout, priors, history)
         if plan['cohortModel']:
             plan['activityModel'] = opening_activity.fit(db, holdout, names, day, plan['cohortModel'])
             if plan['activityModel']:

@@ -27,6 +27,7 @@ const directionNames = {
   fusedProbability: '双模型三时点确认',
   reboundProbability: '开盘低位反弹',
   persistenceProbability: '个股早盘双周期确认',
+  gapProbability: '低开缺口反弹',
 };
 
 function DirectionCheck({ stats }: { stats: OpeningDirection }) {

@@ -7,7 +7,7 @@ import pytest
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_accuracy, opening_activity, opening_direction, opening_extremes
-from finscope_market_data.overnight import opening_persistence, opening_update as model
+from finscope_market_data.overnight import opening_gap, opening_persistence, opening_update as model
 from finscope_market_data.overnight import opening_review as review, opening_window as window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.automation import OvernightAutomation
@@ -482,6 +482,10 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
                 if report['instrumentCode'] == CODES[1]:
                     del report['targets'][-1]['factorForecast']
             db.execute('UPDATE overnight_prediction SET payload=? WHERE id=?', (json.dumps(report), report_id))
+        for stamp in ('14:30', '15:00'):
+            anchor = price(previous_session(START.date()), stamp, 11.6)
+            db.execute('INSERT INTO overnight_minute VALUES(?,?,?)',
+                       (CODES[0], anchor.ended_at.isoformat(), anchor.model_dump_json()))
     auto.tick()
     plan = auto.store.get(window.plan_key(DAY))
     baseline = plan['cohortModel']
@@ -508,11 +512,21 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
         assert quote['reboundProbability'] == quote['fusedProbability']
         assert quote['persistenceProbability'] == quote['reboundProbability']
         assert missing['persistenceProbability'] > missing['reboundProbability']
+        assert quote['gapProbability'] > quote['persistenceProbability']
+        assert missing['gapProbability'] == missing['persistenceProbability']
+        edited = {k: v for k, v in quote.items() if k not in ('gapProbability', 'fingerprint')}
+        assert not window.verified_quote(plan, code, window.seal(edited), END)
+        assert not window.verified_quote(plan, code, window.seal({**edited, 'gapProbability': .99}), END)
         assert window.verified_quote(plan, CODES[-1], missing, END)
         changed = {k: v for k, v in missing.items() if k not in ('persistenceProbability', 'fingerprint')}
         assert not window.verified_quote(plan, CODES[-1], window.seal(changed), END)
         old = {k: v for k, v in plan.items() if k != 'fingerprint'}
-        old['cohortModel'] = {k: v for k, v in baseline.items() if k != 'persistence'}
+        old['cohortModel'] = {k: v for k, v in baseline.items() if k != 'gap'}
+        prior = window.seal(old)
+        assert window.valid_plan(prior, DAY, END)
+        assert window.verified_quote(prior, code, window.seal({**edited, 'planId': prior['fingerprint']}), END)
+        old['cohortModel'] = {k: v for k, v in baseline.items() if k not in ('persistence', 'gap')}
+        del changed['gapProbability']
         old = window.seal(old)
         assert window.valid_plan(old, DAY, END)
         old_quote = window.seal({**changed, 'planId': old['fingerprint']})
@@ -575,6 +589,10 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
             assert persistence['previous'] == rebound['rebound']
             assert persistence['fallbacks'] == 0 and persistence['raisedProbabilities'] == 1
             assert persistence == replay['persistenceByStock'][0]['comparison']
+            gap = review.report(db, end, count=1)['gapByStock'][0]['comparison']
+            assert gap['previous'] == persistence['persistence']
+            assert gap['fallbacks'] == gap['raisedProbabilities'] == 1
+            assert gap == replay['gapByStock'][0]['comparison']
             assert archive[0]['quotes'][code]['fusedProbability'] == quote['fusedProbability']
             db.execute("UPDATE overnight_prediction SET payload=json_set(payload,'$.targets[2].factorForecast.expectedNetReturn',0.3)"
                        " WHERE id=?", (report_id,))
@@ -732,6 +750,39 @@ def test_rebound_requires_incremental_forward_gain_on_multiple_days():
     assert 'reboundProbability' not in select()['scores']
 
 
+def test_gap_needs_two_prior_prices_and_a_discount_at_both_open_and_first_close(opening):
+    auto, _, _ = opening
+    prior = previous_session(START.date())
+    with auto.service.store.connect() as db:
+        def save(code, stamp, bar, table='overnight_minute'):
+            db.execute(f'INSERT INTO {table} VALUES(?,?,?)', (code, stamp, bar.model_dump_json()))
+
+        for at, value in (('14:30', 11.6), ('15:00', 12.)):
+            bar = price(prior, at, value)
+            stamp = bar.ended_at.isoformat()
+            save(CODES[0], stamp, bar)
+            save(CODES[1], stamp, bar, 'overnight_historical_minute')
+            save(CODES[2], stamp, bar.model_copy(update={'amount': 0.}))
+            save(CODES[3], stamp, price(DAY, at, value))
+            save(CODES[4], f'{DAY}T{at}:00', price(DAY, at, value))
+        frozen = opening_gap.freeze(db, DAY, CODES, 'original')
+    # A partial live day cannot borrow a closing bar from history.
+    assert frozen['references'] == {CODES[0]: [11.6, 12.]}
+    assert opening_gap.valid(frozen, DAY, CODES, 'original')
+    assert not opening_gap.valid({**frozen, 'session': DAY}, DAY, CODES, 'original')
+    assert not opening_gap.valid(frozen, DAY, CODES[1:], 'original')
+    assert not opening_gap.valid(frozen, DAY, CODES, 'other')
+    assert not opening_gap.valid({**frozen, 'references': {}}, DAY, CODES, 'original')
+    bar = price(DAY, '09:35')
+    assert 0 < opening_gap.adjustment(frozen, CODES[0], bar) < .15
+    assert opening_gap.adjustment(frozen, CODES[1], bar) == 0
+    recovered = price(DAY, '09:35', 11.5)
+    assert opening_gap.adjustment(frozen, CODES[0], recovered) == 0
+    selloff = recovered.model_copy(update={'open': 11.5, 'close': 11.})
+    assert opening_gap.adjustment(frozen, CODES[0], selloff) == 0
+    assert opening_gap.adjustment(frozen, CODES[0], price(DAY, '09:35', 10.7)) == pytest.approx(.15)
+
+
 def test_stock_persistence_uses_two_disjoint_windows_before_today_and_counts_flat_as_non_up():
     def history(older, recent):
         moves = [True] * older + [False] * (60 - older) + [True] * recent + [False] * (20 - recent)
@@ -783,6 +834,26 @@ def test_persistence_requires_multiple_days_full_pairs_and_no_loss_on_either_lis
     assert select()['field'] == 'reboundProbability'
     del rows[0][3]['persistenceProbability']
     assert 'persistenceProbability' not in select()['scores']
+
+
+def test_gap_cannot_be_promoted_by_one_day_or_filled_in_for_an_older_plan():
+    rows = []
+    for d in range(8):
+        for i, code in enumerate(CODES):
+            probabilities = dict.fromkeys(opening_direction.FIELDS, .49)
+            probabilities['persistenceProbability'] = probabilities['gapProbability'] = .6 if i < 3 else .49
+            rows.append((f'2026-12-{d+1:02d}', code, .01 if i < 3 else -.01, probabilities))
+
+    def select():
+        return opening_direction.select(rows, DAY, fields=opening_direction.FIELDS, by_cutoff={'14:30': rows})
+
+    rows[0][3]['persistenceProbability'] = .49
+    assert select()['field'] == 'persistenceProbability'
+    rows[6][3]['persistenceProbability'] = .49
+    assert select()['field'] == 'gapProbability'
+    assert select()['scores']['gapProbability']['withoutBestVsPersistence'] == 1
+    del rows[-1][3]['gapProbability']
+    assert 'gapProbability' not in select()['scores']
 
 
 def test_paired_rebound_audit_counts_recovered_rises_and_new_large_losses_once():

@@ -6,9 +6,21 @@ from statistics import fmean
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_direction, opening_extremes, opening_update as model
-from finscope_market_data.overnight import opening_persistence, opening_window as window, v2_evidence
+from finscope_market_data.overnight import opening_gap, opening_persistence, opening_window as window, v2_evidence
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.tail_selection import TARGET
+
+# One definition per paired comparison, shared by per-list and deduplicated reports.
+COMPARISONS = {
+    opening_direction.ACTIVITY: ('activity', opening_activity.VERSION, opening_direction.COHORT),
+    opening_direction.TYPICAL: ('typical', opening_activity.TYPICAL_VERSION, opening_direction.COHORT),
+    opening_direction.BALANCED: ('balanced', opening_direction.BALANCED_VERSION, opening_direction.COHORT),
+    opening_direction.CONFIRMED: ('confirmed', opening_direction.CONFIRMED_VERSION, opening_direction.BALANCED),
+    opening_direction.FUSED: ('fused', opening_direction.FUSED_VERSION, opening_direction.CONFIRMED),
+    opening_direction.REBOUND: ('rebound', opening_direction.REBOUND_VERSION, opening_direction.FUSED),
+    opening_direction.PERSISTENCE: ('persistence', opening_persistence.VERSION, opening_direction.REBOUND),
+    opening_direction.GAP: ('gap', opening_gap.VERSION, opening_direction.PERSISTENCE),
+}
 
 
 def replay_quotes(db, plan):
@@ -65,9 +77,9 @@ def accuracy(windows):
     """Paired decisions only. Every stock, including explicit fallbacks, keeps its original weight."""
     result = paired_accuracy(windows, opening_direction.ACTIVITY)
     if result:
-        for name, field in (('typical', opening_direction.TYPICAL), ('balanced', opening_direction.BALANCED),
-                            ('confirmed', opening_direction.CONFIRMED), ('fused', opening_direction.FUSED),
-                            ('rebound', opening_direction.REBOUND), ('persistence', opening_direction.PERSISTENCE)):
+        for field, (name, _, _) in COMPARISONS.items():
+            if field == opening_direction.ACTIVITY:
+                continue
             comparison = paired_accuracy(windows, field)
             if comparison:
                 result[name + 'Comparison'] = comparison
@@ -77,11 +89,8 @@ def accuracy(windows):
 def by_stock(windows, field):
     """Count a stock once per day and cost. Keep the sole settled copy, reject conflicting copies."""
     paired = defaultdict(list)
-    reference, fallback = {
-        opening_direction.FUSED: (opening_direction.CONFIRMED, 'fusedFallback'),
-        opening_direction.REBOUND: (opening_direction.FUSED, 'reboundFallback'),
-        opening_direction.PERSISTENCE: (opening_direction.REBOUND, 'persistenceFallback'),
-    }[field]
+    name, _, reference = COMPARISONS[field]
+    fallback = name + 'Fallback'
     keys = ('close', 'actualMove', 'verified', fallback, opening_direction.ACTIVITY, reference, field)
     for batch in windows:
         for row in batch['rows']:
@@ -105,10 +114,7 @@ def by_stock(windows, field):
 
 
 def paired_accuracy(windows, field):
-    previous = {opening_direction.PERSISTENCE: opening_direction.REBOUND,
-                opening_direction.REBOUND: opening_direction.FUSED,
-                opening_direction.CONFIRMED: opening_direction.BALANCED,
-                opening_direction.FUSED: opening_direction.CONFIRMED}.get(field, opening_direction.COHORT)
+    name, version, previous = COMPARISONS[field]
     required = {opening_direction.ACTIVITY, previous, field}
     batches = [[r for r in w['rows'] if required.issubset(r)] for w in windows]
     quotes = [r for batch in batches for r in batch]
@@ -132,16 +138,6 @@ def paired_accuracy(windows, field):
                 'brier': fmean(fmean((r[key] - (r['actualMove'] > 0)) ** 2 for r in batch)
                                for batch in days) if days else None}
 
-    # Compare the confirmation to the unfiltered forecast on exactly the same stocks.
-    name, version = {
-        opening_direction.ACTIVITY: ('activity', opening_activity.VERSION),
-        opening_direction.TYPICAL: ('typical', opening_activity.TYPICAL_VERSION),
-        opening_direction.BALANCED: ('balanced', opening_direction.BALANCED_VERSION),
-        opening_direction.CONFIRMED: ('confirmed', opening_direction.CONFIRMED_VERSION),
-        opening_direction.FUSED: ('fused', opening_direction.FUSED_VERSION),
-        opening_direction.REBOUND: ('rebound', opening_direction.REBOUND_VERSION),
-        opening_direction.PERSISTENCE: ('persistence', opening_persistence.VERSION),
-    }[field]
     gains = [sum(correct(r, field) - correct(r, previous) for r in batch) for batch in days]
     result = {'version': version,
               'days': len(days), 'quotes': len(quotes), 'samples': len(scored),
@@ -156,7 +152,7 @@ def paired_accuracy(windows, field):
         result['previousField'] = previous
         result['blockedFalseAlarms'] = result['previous']['falseAlarms'] - result[name]['falseAlarms']
         result['lostHits'] = result['previous']['hits'] - result[name]['hits']
-    if field in (opening_direction.REBOUND, opening_direction.PERSISTENCE):
+    if field in (opening_direction.REBOUND, opening_direction.PERSISTENCE, opening_direction.GAP):
         raised = [r for r in scored if r[previous] <= .5 < r[field]]
         result['raisedProbabilities'] = sum(r[previous] < r[field] for r in scored)
         result.update(previousField=previous, recoveredHits=sum(r['actualMove'] > 0 for r in raised),
@@ -287,6 +283,8 @@ def report(db, through, *, replay=False, count=5, archive=None):
                     row['reboundFallback'] = opening_direction.rebound_input(rebound, bar) is None
                 if opening_direction.PERSISTENCE in row:
                     row['persistenceFallback'] = row['code'] not in plan['cohortModel']['persistence']['references']
+                if opening_direction.GAP in row:
+                    row['gapFallback'] = row['code'] not in plan['cohortModel']['gap']['references']
             if through >= window.bounds(day)[1]:
                 opening_direction.rank(rows)
                 opening_extremes.mark(rows)
@@ -312,4 +310,5 @@ def report(db, through, *, replay=False, count=5, archive=None):
             'through': through.isoformat(), 'groups': groups, 'skipped': skipped,
             'fusedByStock': by_stock(windows, opening_direction.FUSED),
             'reboundByStock': by_stock(windows, opening_direction.REBOUND),
-            'persistenceByStock': by_stock(windows, opening_direction.PERSISTENCE)}
+            'persistenceByStock': by_stock(windows, opening_direction.PERSISTENCE),
+            'gapByStock': by_stock(windows, opening_direction.GAP)}

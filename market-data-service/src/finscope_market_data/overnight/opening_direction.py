@@ -7,7 +7,7 @@ import numpy as np
 from sklearn.linear_model import LogisticRegression
 
 from finscope_market_data.discovery.daily_matrix import number
-from finscope_market_data.overnight import continuation, opening_persistence, opening_update
+from finscope_market_data.overnight import continuation, opening_gap, opening_persistence, opening_update
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.tail_selection import MIN_DAYS, MIN_PEERS
 
@@ -25,7 +25,11 @@ CONFIRMED = 'confirmedProbability'
 FUSED = 'fusedProbability'
 REBOUND = 'reboundProbability'
 PERSISTENCE = 'persistenceProbability'
-FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL, BALANCED, CONFIRMED, FUSED, REBOUND, PERSISTENCE)
+GAP = 'gapProbability'
+REFINEMENTS = (('balance', BALANCED), ('confirmation', CONFIRMED), ('fusion', FUSED),
+               ('rebound', REBOUND), ('persistence', PERSISTENCE), ('gap', GAP))
+VERSIONS = tuple(key for _, key in REFINEMENTS)
+FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL, *VERSIONS)
 
 
 @dataclass
@@ -227,9 +231,13 @@ def horizon_probabilities(model, code, bar):
             delta = max(0., rebound['coef'] * continuation.scale(position, rebound))
             score += delta
             result[REBOUND] = float(.5 + .5 * np.tanh(score / 2))
-        if model.get('persistence'):
-            delta = opening_persistence.adjustment(model['persistence'], code)
-            result[PERSISTENCE] = float(.5 + .5 * np.tanh((score + delta) / 2))
+    if not rebound or not model.get('persistence'):
+        return result
+    score += opening_persistence.adjustment(model['persistence'], code)
+    result[PERSISTENCE] = float(.5 + .5 * np.tanh(score / 2))
+    if model.get('gap'):
+        score += opening_gap.adjustment(model['gap'], code, bar)
+        result[GAP] = float(.5 + .5 * np.tanh(score / 2))
     return result
 
 
@@ -237,8 +245,7 @@ def available_fields(cohort, activity):
     fields = [BASE, COHORT, ACTIVITY]
     if activity.get('typical'):
         fields.append(TYPICAL)
-    for key, probability in (('balance', BALANCED), ('confirmation', CONFIRMED),
-                             ('fusion', FUSED), ('rebound', REBOUND), ('persistence', PERSISTENCE)):
+    for key, probability in REFINEMENTS:
         if not cohort.get(key):
             break
         fields.append(probability)
@@ -296,9 +303,8 @@ def select(observations, day, *, by_cutoff=None, fields=(BASE, COHORT, ACTIVITY)
                         for s in per_cutoff.values()))
 
     # Each refinement must beat every predecessor, even when a predecessor never became primary.
-    versions = (BALANCED, CONFIRMED, FUSED, REBOUND, PERSISTENCE)
     improved = {key: all(improves(key, earlier, 'withoutBestVs' + earlier.removesuffix('Probability').capitalize())
-                         for earlier in reversed(versions[:i])) for i, key in enumerate(versions)}
+                         for earlier in reversed(VERSIONS[:i])) for i, key in enumerate(VERSIONS)}
     # One quote and one forecast per stock. A win on one list cannot cover a loss on the other.
     eligible = [key for key, score in scores.items()
                 if score['withoutBest'] > 0 and score['correct'] > result['constantCorrect']
