@@ -15,6 +15,7 @@ VERSION = 'opening-cohort-direction-v1'
 BALANCED_VERSION = 'opening-balanced-direction-v1'
 CONFIRMED_VERSION = 'opening-confirmed-direction-v1'
 FUSED_VERSION = 'opening-dual-forecast-v1'
+REBOUND_VERSION = 'opening-vwap-rebound-v1'
 BASE = 'baseProbability'
 COHORT = 'cohortProbability'
 ACTIVITY = 'activityProbability'
@@ -22,17 +23,19 @@ TYPICAL = 'typicalProbability'
 BALANCED = 'balancedProbability'
 CONFIRMED = 'confirmedProbability'
 FUSED = 'fusedProbability'
-FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL, BALANCED, CONFIRMED, FUSED)
+REBOUND = 'reboundProbability'
+FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL, BALANCED, CONFIRMED, FUSED, REBOUND)
 
 
 @dataclass
 class HorizonInputs:
-    """Forecasts from accepted prior-day reports only. Never read realized OPEN or CLOSE prices."""
+    """Prior tail forecasts and first-bar measurements from earlier settled cohorts."""
     spreads: dict = field(default_factory=dict)
     curves: dict = field(default_factory=dict)
     mixed_spreads: dict = field(default_factory=dict)
     mixed_curves: dict = field(default_factory=dict)
     paired: set = field(default_factory=set)
+    opening_positions: dict = field(default_factory=dict)
 
     def paired_codes(self, day):
         return sorted(code for session, code in self.paired if session == day)
@@ -71,9 +74,23 @@ class HorizonInputs:
             self.mixed_curves[day, code] = [fmean(column) for column in zip(*curves[code])]
 
 
+def opening_position(bar):
+    """Signed distance shared by the first bar's close and volume-weighted mean price."""
+    if bar.volume is None or bar.volume <= 0 or bar.amount <= 0 or bar.high <= bar.low:
+        return None
+    vwap = bar.amount / bar.volume
+    if not bar.low <= vwap <= bar.high:
+        return None
+    width = bar.high - bar.low
+    close = (bar.close - bar.low) / width - .5
+    mean = (vwap - bar.low) / width - .5
+    if close * mean <= 0 or min(abs(close), abs(mean)) < 1.e-12:
+        return 0.
+    return min(close, mean) if close > 0 else max(close, mean)
+
+
 def fit_balance(sample, day, spreads, cohort_id, version):
-    # Estimate only the incremental slope. A missing tail forecast contributes zero
-    # log-odds, without replacing the observed opening movement or dropping the stock.
+    # Estimate only the incremental slope. A missing measurement contributes no log-odds.
     rows = [(d, c, spreads[d, c], y > 0) for d, c, _, y in sample if (d, c) in spreads]
     if len({r[0] for r in rows}) < MIN_DAYS or len({r[3] for r in rows}) < 2:
         return None
@@ -90,6 +107,35 @@ def fit_balance(sample, day, spreads, cohort_id, version):
     fit = LogisticRegression(C=.12, fit_intercept=False, max_iter=200).fit(z, up, sample_weight=weights)
     model['coef'] = fit.coef_[0].tolist() if x.ndim == 2 else float(fit.coef_[0, 0])
     return model
+
+
+def fit_rebound(sample, day, positions, cohort_id):
+    # Use only the opening bars actually paired with earlier original-list settlements.
+    prior = {(d, c): positions[d, c] for d, c, _, _ in sample if d < day and (d, c) in positions}
+    counts = Counter(d for d, _ in prior)
+    usable = {key: value for key, value in prior.items() if counts[key[0]] >= MIN_PEERS}
+    model = fit_balance(sample, day, usable, cohort_id, REBOUND_VERSION)
+    if not model:
+        # Explicitly freeze a fallback on short histories so that difficult days stay in the audit.
+        return {'version': REBOUND_VERSION, 'cohortId': cohort_id, 'status': 'INSUFFICIENT',
+                'days': len({d for d, _ in usable}), 'samples': len(usable),
+                'trainingId': digest(sorted(usable.items()))}
+    # Contradictory history disables the correction. Never invert the hypothesis.
+    model.update(status='FITTED', coef=min(0., model['coef']))
+    return model
+
+
+def valid_rebound(model, cohort_id):
+    if model.get('version') != REBOUND_VERSION or model.get('cohortId') != cohort_id:
+        return False
+    if model.get('status') == 'INSUFFICIENT':
+        return 'coef' not in model
+    return (model.get('status') == 'FITTED' and model.get('days', 0) >= MIN_DAYS
+            and model.get('spread', 0) > 0 and model.get('coef', 1) <= 0)
+
+
+def rebound_input(model, bar):
+    return opening_position(bar) if model['status'] == 'FITTED' else None
 
 
 def fit(holdout, day, *, minimum_days=opening_update.CALIBRATION_DAYS, priors=None):
@@ -127,6 +173,8 @@ def fit(holdout, day, *, minimum_days=opening_update.CALIBRATION_DAYS, priors=No
                 curve = fit_balance(sample, day, priors.mixed_curves, model['trainingId'], FUSED_VERSION)
                 if spread and curve:
                     model['fusion'] = {'spread': spread, 'curve': curve, 'paired': priors.paired_codes(day)}
+    if 'fusion' in model:
+        model['rebound'] = fit_rebound(sample, day, priors.opening_positions, model['trainingId'])
     return model
 
 
@@ -150,22 +198,31 @@ def horizon_probabilities(model, code, bar):
         score += balance['coef'] * continuation.scale(prior, balance)
     result = {BALANCED: float(.5 + .5 * np.tanh(score / 2))}
     confirmation = model.get('confirmation')
-    if confirmation:
-        curve = confirmation['references'].get(code)
-        if curve is not None:
-            z = continuation.scale(np.asarray(curve), confirmation)
-            # A second estimate may veto a bullish call, never introduce a new one.
-            score = min(score, opening + z @ confirmation['coef'])
-        result[CONFIRMED] = float(.5 + .5 * np.tanh(score / 2))
-        fusion = model.get('fusion')
-        if fusion:
-            # Require a complete pair today. Missing daily inputs retain the prior call.
-            if code in fusion['paired']:
-                spread, curve = fusion['spread'], fusion['curve']
-                x = continuation.scale(spread['references'][code], spread)
-                z = continuation.scale(np.asarray(curve['references'][code]), curve)
-                score = min(score, opening + x * spread['coef'], opening + z @ curve['coef'])
-            result[FUSED] = float(.5 + .5 * np.tanh(score / 2))
+    if not confirmation:
+        return result
+    curve = confirmation['references'].get(code)
+    if curve is not None:
+        z = continuation.scale(np.asarray(curve), confirmation)
+        # A second estimate may veto a bullish call, never introduce a new one.
+        score = min(score, opening + z @ confirmation['coef'])
+    result[CONFIRMED] = float(.5 + .5 * np.tanh(score / 2))
+    fusion = model.get('fusion')
+    if not fusion:
+        return result
+    # Require a complete pair today. Missing daily inputs retain the prior call.
+    if code in fusion['paired']:
+        spread, curve = fusion['spread'], fusion['curve']
+        x = continuation.scale(spread['references'][code], spread)
+        z = continuation.scale(np.asarray(curve['references'][code]), curve)
+        score = min(score, opening + x * spread['coef'], opening + z @ curve['coef'])
+    result[FUSED] = float(.5 + .5 * np.tanh(score / 2))
+    rebound = model.get('rebound')
+    if rebound:
+        position = rebound_input(rebound, bar)
+        result[REBOUND] = result[FUSED]
+        if position is not None and position < 0:
+            delta = max(0., rebound['coef'] * continuation.scale(position, rebound))
+            result[REBOUND] = float(.5 + .5 * np.tanh((score + delta) / 2))
     return result
 
 
@@ -173,12 +230,11 @@ def available_fields(cohort, activity):
     fields = [BASE, COHORT, ACTIVITY]
     if activity.get('typical'):
         fields.append(TYPICAL)
-    if cohort.get('balance'):
-        fields.append(BALANCED)
-        if cohort.get('confirmation'):
-            fields.append(CONFIRMED)
-            if cohort.get('fusion'):
-                fields.append(FUSED)
+    for key, probability in (('balance', BALANCED), ('confirmation', CONFIRMED),
+                             ('fusion', FUSED), ('rebound', REBOUND)):
+        if not cohort.get(key):
+            break
+        fields.append(probability)
     return fields
 
 
@@ -203,7 +259,7 @@ def select(observations, day, *, by_cutoff=None, fields=(BASE, COHORT, ACTIVITY)
     correct = {}
     for key in fields:
         # Never infer missing scores on plans frozen before a model was introduced.
-        if key in (TYPICAL, BALANCED, CONFIRMED, FUSED) and any(key not in p for batch in rows for _, p in batch):
+        if key in (TYPICAL, BALANCED, CONFIRMED, FUSED, REBOUND) and any(key not in p for batch in rows for _, p in batch):
             continue
         correct[key] = [sum((p[key] > .5) == actual for actual, p in batch) for batch in rows]
         gains = [v - b for v, b in zip(correct[key], correct[BASE])]
@@ -235,12 +291,15 @@ def select(observations, day, *, by_cutoff=None, fields=(BASE, COHORT, ACTIVITY)
     confirmed = improves(CONFIRMED, BALANCED, 'withoutBestVsBalanced')
     fused = (improves(FUSED, CONFIRMED, 'withoutBestVsConfirmed')
              and improves(FUSED, BALANCED, 'withoutBestVsBalanced'))
+    rebound = (improves(REBOUND, FUSED, 'withoutBestVsFused')
+               and improves(REBOUND, CONFIRMED, 'withoutBestVsConfirmed')
+               and improves(REBOUND, BALANCED, 'withoutBestVsBalanced'))
     # One quote and one forecast per stock. A win on one list cannot cover a loss on the other.
     eligible = [key for key, score in scores.items()
                 if score['withoutBest'] > 0 and score['correct'] > result['constantCorrect']
                 and score['dailyAccuracy'] > base['dailyAccuracy'] and score['brier'] < base['brier']
                 and all(s['correct'].get(key, -1) >= s['correct'][BASE] for s in per_cutoff.values())
-                and (key != CONFIRMED or confirmed) and (key != FUSED or fused)]
+                and (key != CONFIRMED or confirmed) and (key != FUSED or fused) and (key != REBOUND or rebound)]
     if eligible:
         result['field'] = max(eligible, key=lambda k: (scores[k]['correct'], -scores[k]['brier']))
     return result

@@ -30,6 +30,7 @@ def run(database, output, *, accuracy=False):
         temporary.replace(output / 'summary.json')
     print(path)
     print('fusedByStock', summary['fusedByStock'])
+    print('reboundByStock', summary['reboundByStock'])
     for group in summary['groups']:
         print({k: v for k, v in group.items() if k != 'windows'})
 

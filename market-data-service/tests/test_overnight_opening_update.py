@@ -464,6 +464,11 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
     with auto.service.store.connect() as db:
         db.execute("UPDATE overnight_outcome SET payload=json_set(payload,'$.targets[0].actualNetReturn',0.2)"
                    " WHERE prediction_id LIKE ?", ('%' + CODES[0],))
+        if with_close:
+            # Positive training examples for the first stock have both prices in the lower half.
+            db.execute("""UPDATE overnight_minute SET payload=json_set(payload, '$.high', 11.3,
+                          '$.volume', 1.e7 / CASE WHEN code=? THEN 11.0 ELSE 11.1 END)
+                          WHERE substr(ended_at,12,5)='09:35'""", (CODES[0],))
         for report_id, raw in db.execute('SELECT id,payload FROM overnight_prediction').fetchall():
             report = json.loads(raw)
             if report['instrumentCode'] == CODES[-1]:
@@ -497,6 +502,17 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
         fusion = baseline['fusion']
         assert fusion['spread']['references'][code] == pytest.approx(-.0175)
         assert fusion['curve']['references'][code] == pytest.approx([-.005, .01])
+        rebound = baseline['rebound']
+        assert rebound['coef'] < 0 and rebound['days'] == model.CALIBRATION_DAYS
+        assert rebound['samples'] == len(CODES) * model.CALIBRATION_DAYS
+        assert quote['reboundProbability'] == quote['fusedProbability']
+        measured = price(DAY, '09:35', 10.85).model_copy(update={'volume': 1.e7 / 10.84})
+        revised = window.snapshot(plan, code, measured, quote['source'], START, START)
+        assert revised['reboundProbability'] > revised['fusedProbability']
+        assert window.verified_quote(plan, code, revised, END)
+        altered = {k: v for k, v in revised.items() if k != 'fingerprint'}
+        altered['bar'] = {**altered['bar'], 'volume': None}
+        assert not window.verified_quote(plan, code, window.seal(altered), END)
         assert code in fusion['paired'] and CODES[1] not in fusion['paired']
         assert quote['fusedProbability'] <= quote['confirmedProbability']
         fallback = auto.store.get(window.quote_key(DAY, CODES[1]))
@@ -540,6 +556,10 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
             # Only the two settled symbols have archived bars. All six were quoted live.
             assert fused['quotes'] == len(CODES) and replayed['quotes'] == 2
             assert fused == {**replayed, 'quotes': len(CODES)}
+            rebound = review.report(db, end, count=1)['reboundByStock'][0]['comparison']
+            assert rebound['fallbacks'] == rebound['samples'] == 2
+            assert rebound['previous'] == rebound['rebound']
+            assert rebound == replay['reboundByStock'][0]['comparison']
             assert archive[0]['quotes'][code]['fusedProbability'] == quote['fusedProbability']
             db.execute("UPDATE overnight_prediction SET payload=json_set(payload,'$.targets[2].factorForecast.expectedNetReturn',0.3)"
                        " WHERE id=?", (report_id,))
@@ -642,6 +662,73 @@ def test_dual_confirmation_needs_paired_forward_gains_over_three_horizon_model()
     assert 'fusedProbability' not in select()['scores']
 
 
+def test_opening_position_requires_real_volume_and_same_side_of_midpoint():
+    def position(close, mean):
+        bar = MinuteBar(ended_at=f'{DAY}T09:35', open=10., high=12., low=8., close=close,
+                        amount=mean * 1000., volume=1000.)
+        return opening_direction.opening_position(bar)
+
+    assert position(8., 9.) == position(9., 8.) == -.25
+    assert position(11., 12.) == .25
+    assert position(9., 11.) == position(10., 8.) == 0.
+    assert position(9., 12.01) is None
+    assert opening_direction.opening_position(price(DAY, '09:35')) is None
+
+
+def test_rebound_fits_only_mature_days_and_rejects_contrary_slope():
+    sample = [(f'2026-12-{d:02d}', c, [], .01 if i < 3 else 0.)
+              for d in range(1, 9) for i, c in enumerate(CODES)]
+    positions = {(d, c): .25 if y > 0 else -.25 for d, c, _, y in sample}
+    fitted = opening_direction.fit_rebound(sample, DAY, positions, 'original')
+    assert fitted['coef'] == 0. and fitted['references'] == {}
+    positions[DAY, CODES[0]] = -.5
+    assert opening_direction.fit_rebound(sample + [(DAY, CODES[0], [], .02)], DAY, positions, 'original') == fitted
+    del positions['2026-12-01', CODES[0]]
+    fallback = opening_direction.fit_rebound(sample, DAY, positions, 'original')
+    assert fallback['status'] == 'INSUFFICIENT' and fallback['days'] == 7
+    assert opening_direction.valid_rebound(fallback, 'original')
+    measured = price(DAY, '09:35', 10.85).model_copy(update={'volume': 1.e7 / 10.84})
+    assert opening_direction.rebound_input(fallback, measured) is None
+    assert opening_direction.rebound_input(fitted, measured) < 0
+    assert not opening_direction.valid_rebound({**fallback, 'coef': -.1}, 'original')
+    assert not opening_direction.valid_rebound(fitted, 'other')
+    assert not opening_direction.valid_rebound({**fitted, 'coef': .1}, 'original')
+
+
+def test_rebound_requires_incremental_forward_gain_on_multiple_days():
+    rows = []
+    for day in range(1, 9):
+        for i, code in enumerate(CODES):
+            p = .6 if i < 3 else .4
+            rows.append((f'2026-12-{day:02d}', code, .01 if i < 3 else 0.,
+                         {'baseProbability': .49, 'cohortProbability': .49, 'activityProbability': .49,
+                          'balancedProbability': .49, 'confirmedProbability': .49,
+                          'fusedProbability': p, 'reboundProbability': p}))
+
+    def select():
+        return opening_direction.select(rows, DAY, fields=opening_direction.FIELDS, by_cutoff={'14:45': rows})
+
+    rows[0][3]['fusedProbability'] = .49
+    assert select()['field'] == 'fusedProbability'
+    rows[6][3]['fusedProbability'] = .49
+    assert select()['field'] == 'reboundProbability'
+    assert select()['scores']['reboundProbability']['withoutBestVsFused'] == 1
+    del rows[0][3]['reboundProbability']
+    assert 'reboundProbability' not in select()['scores']
+
+
+def test_paired_rebound_audit_counts_recovered_rises_and_new_large_losses_once():
+    rows = [{'code': code, 'close': 11., 'status': 'SETTLED', 'actualMove': move, 'verified': True,
+             'reboundFallback': False, 'activityProbability': .51, 'fusedProbability': .5, 'reboundProbability': .51}
+            for code, move in zip(CODES, (.01, -.01, .002, 0.))]
+    window_rows = {'day': DAY, 'costBps': 20, 'rows': rows}
+    group = review.by_stock([window_rows, window_rows], opening_direction.REBOUND)[0]
+    assert group['duplicates'] == 4
+    score = group['comparison']
+    assert score['recoveredHits'] == score['addedFalseAlarms'] == 2
+    assert score['recoveredStrong'] == score['addedDrops'] == 1
+
+
 def test_dual_confirmation_combines_identical_exits_once_and_keeps_fees_separate():
     row = {'code': CODES[0], 'close': 11., 'status': 'SETTLED', 'actualMove': 0., 'verified': True,
            'fusedFallback': False, 'activityProbability': .51, 'confirmedProbability': .6, 'fusedProbability': .49}
@@ -650,7 +737,7 @@ def test_dual_confirmation_combines_identical_exits_once_and_keeps_fees_separate
     windows = [{'day': DAY, 'costBps': 20, 'rows': [row, {**second, 'status': 'MISSING_EXIT'}, third]},
                {'day': DAY, 'costBps': 20, 'rows': [row, second, {**third, 'actualMove': .03}]},
                {'day': DAY, 'costBps': 30, 'rows': [row]}]
-    first, other = review.fused_by_stock(windows)
+    first, other = review.by_stock(windows, opening_direction.FUSED)
     assert first['duplicates'] == 1 and first['conflicts'] == 1
     assert first['comparison']['samples'] == 2 and first['comparison']['fallbacks'] == 1
     assert first['comparison']['blockedFalseAlarms'] == 1

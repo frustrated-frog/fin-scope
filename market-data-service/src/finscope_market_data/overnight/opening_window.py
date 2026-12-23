@@ -100,6 +100,7 @@ def valid_plan(plan, day, through):
     balance = cohort.get('balance') if cohort else None
     confirmation = cohort.get('confirmation') if cohort else None
     fusion = cohort.get('fusion') if cohort else None
+    rebound = cohort.get('rebound') if cohort else None
     extremes = plan.get('extremeModel')
     activity = plan.get('activityModel')
     typical = activity.get('typical') if activity else None
@@ -116,6 +117,8 @@ def valid_plan(plan, day, through):
                          and fusion[key].get('cohortId') == cohort['trainingId']
                          and all(code in fusion[key].get('references', {}) for code in fusion['paired'])
                          for key in ('spread', 'curve'))))
+            and (rebound is None or (fusion is not None
+                 and opening_direction.valid_rebound(rebound, cohort['trainingId'])))
             and (typical is None or (cohort is not None and typical.get('version') == opening_activity.TYPICAL_VERSION
                  and typical.get('cohortId') == cohort['trainingId']))
             and (selection is None or (activity is not None and cohort is not None
@@ -223,6 +226,9 @@ def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, by_cutoff=None,
                     if code not in seen:
                         seen.add(code)
                         rows.append((trade, code, model.features(first), move))
+                        position = opening_direction.opening_position(first)
+                        if position is not None:
+                            priors.opening_positions[trade, code] = position
                     if (by_cutoff is not None and quote and opening_direction.BASE in quote
                             and exit_action(db, code, trade, through)[0] == 'VERIFIED'):
                         probabilities = {k: quote[k] for k in opening_direction.FIELDS if k in quote}

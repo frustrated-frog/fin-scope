@@ -25,6 +25,7 @@ const directionNames = {
   balancedProbability: '开盘与十点预期差',
   confirmedProbability: '尾盘三时点确认',
   fusedProbability: '双模型三时点确认',
+  reboundProbability: '开盘低位反弹',
 };
 
 function DirectionCheck({ stats }: { stats: OpeningDirection }) {

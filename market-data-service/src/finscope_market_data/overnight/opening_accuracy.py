@@ -37,6 +37,9 @@ def evaluate(db, through, archive, count=30):
                     quotes[code]['confirmedFallback'] = code not in baseline['confirmation']['references']
                 if baseline.get('fusion'):
                     quotes[code]['fusedFallback'] = code not in baseline['fusion']['paired']
+                if baseline.get('rebound'):
+                    position = opening_direction.rebound_input(baseline['rebound'], bar)
+                    quotes[code]['reboundFallback'] = position is None
             typical = model.get('typical')
             if typical:
                 quotes[code].update(typicalProbability=opening_activity.predict_typical(typical, code, bar, previous),
@@ -61,5 +64,8 @@ def evaluate(db, through, archive, count=30):
                        'fullHistory': opening_review.accuracy(full), 'recent': opening_review.accuracy(same[:5])})
     full = [w for w in windows if w['trainingDays'] == opening_update.CALIBRATION_DAYS]
     return {'origin': 'RESEARCH_REPLAY', 'through': through.isoformat(), 'minimumDays': RESEARCH_MINIMUM_DAYS,
-            'groups': groups, 'skipped': skipped, 'fusedByStock': opening_review.fused_by_stock(full),
-            'includingShortHistory': opening_review.fused_by_stock(windows)}
+            'groups': groups, 'skipped': skipped,
+            'fusedByStock': opening_review.by_stock(full, opening_direction.FUSED),
+            'includingShortHistory': opening_review.by_stock(windows, opening_direction.FUSED),
+            'reboundByStock': opening_review.by_stock(full, opening_direction.REBOUND),
+            'reboundIncludingShortHistory': opening_review.by_stock(windows, opening_direction.REBOUND)}

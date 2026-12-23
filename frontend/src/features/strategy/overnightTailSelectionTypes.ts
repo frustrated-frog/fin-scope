@@ -111,7 +111,7 @@ export interface OpeningGroup extends OpeningMetrics {
     day: string; signalDate: string; trainingThrough: string; family: EstimateFamily; rows: OpeningRow[];
     directionSelection?: {
       field: 'baseProbability' | 'cohortProbability' | 'activityProbability' | 'typicalProbability'
-        | 'balancedProbability' | 'confirmedProbability' | 'fusedProbability';
+        | 'balancedProbability' | 'confirmedProbability' | 'fusedProbability' | 'reboundProbability';
       days: number; samples: number; through: string | null;
     } | null;
   }>;
