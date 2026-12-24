@@ -63,6 +63,22 @@ class AutomationStore:
                     ORDER BY json_extract(payload,'$.startedAt') DESC,key DESC LIMIT ?''', (limit,)).fetchall()
         return [json.loads(row[0]) for row in rows]
 
+    def history_exclusions(self, now, policy):
+        """Skip known cooldowns and finished jobs in bulk. claim() still owns every lease."""
+        prefix = 'overnightHistoryRetry:'
+        with self.store.connect() as db:
+            blocked = {key[len(prefix):] for (key,) in db.execute('''
+                SELECT key FROM overnight_automation_meta
+                WHERE key GLOB ? AND json_extract(payload,'$.retryAfter') > ?''',
+                (prefix + '*', now.isoformat()))}
+            rows = db.execute('''SELECT key FROM overnight_automation_job
+                WHERE key GLOB ? AND (json_extract(payload,'$.status')='COMPLETED'
+                    OR (json_extract(payload,'$.policyVersion')=? AND
+                        (json_extract(payload,'$.status')='PARTIAL' OR json_extract(payload,'$.attempts')>=3)))''',
+                (f'{now.date()}|HISTORY|*', policy))
+            blocked.update(key.rsplit('|', 1)[1] for (key,) in rows)
+        return blocked
+
     def last_backfill_failure(self, error_type, now):
         """Read a recent source-wide refusal, including jobs that finished after midnight."""
         with self.store.connect() as db:

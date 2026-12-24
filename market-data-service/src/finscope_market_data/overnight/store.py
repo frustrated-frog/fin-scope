@@ -214,6 +214,12 @@ class OvernightStore:
             row = db.execute('SELECT payload FROM overnight_history_import WHERE code=?', (code,)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def history_watermarks(self):
+        with self.connect() as db:
+            return {code: (last, imported) for code, last, imported in db.execute('''
+                SELECT code, json_extract(payload,'$.lastDate'), json_extract(payload,'$.importedAt')
+                FROM overnight_history_import''')}
+
     def freeze(self, request, report, inputs):
         identity = {'request': request.model_dump(mode='json', by_alias=True),
                     'modelVersion': report['modelVersion']}

@@ -146,6 +146,62 @@ def test_automatic_history_uses_ledger_candidates_and_cache_without_manual_actio
     assert len(calls) == 3
 
 
+def test_history_rotates_past_200_current_stocks_and_updates_stale_imports_outside_pool(flow, monkeypatch):
+    task, auto, now, calls = flow
+    auto.sync_context(AutomationContext())
+    current = [f'600{i:03}.SH' for i in range(201)]
+    live_only, newer, older = '600300.SH', '600301.SH', '600302.SH'
+    records = [{'instrumentCode': code, 'completeDays': 140, 'lastDate': '2026-09-23'}
+               for code in [*current, live_only, newer, older]]
+    monkeypatch.setattr(task.minutes, 'coverage', lambda _: records)
+    with task.minutes.connect() as db:
+        db.executemany('INSERT INTO overnight_history_import VALUES(?,?)', [
+            (code, json.dumps({'lastDate': '2026-09-22', 'importedAt': '2026-09-22T16:00:00'}))
+            for code in current])
+    task.minutes.import_history(newer, [bar('2026-09-17T09:35:00')], 'TEST', now[0] - timedelta(hours=1))
+    task.minutes.import_history(older, [bar('2026-09-16T09:35:00')], 'TEST', now[0] - timedelta(hours=2))
+
+    def fetch(code, through, *, start):
+        calls.append((code, str(start), through))
+        return [bar('2026-09-22T09:35:00')]
+
+    task.provider.fetch = fetch
+    task.tick()
+    assert calls == [(older, '2026-09-11', datetime(2026, 9, 22, 15))]
+    task.tick()
+    task.tick()
+    assert calls[1:] == [(newer, '2026-09-12', datetime(2026, 9, 22, 15))]
+    assert auto.store.get('jointUniverse') is None
+
+
+def test_queue_skips_completed_pages_and_active_cooldowns_but_retries_old_policy(flow, monkeypatch):
+    task, auto, now, calls = flow
+    auto.sync_context(AutomationContext())
+    done = [f'600{i:03}.SH' for i in range(205)]
+    cooling, changed = '600300.SH', '600301.SH'
+    records = [{'instrumentCode': code, 'completeDays': 1} for code in [*done, cooling, changed]]
+    monkeypatch.setattr(task.minutes, 'coverage', lambda _: records)
+    for code in [*done, changed]:
+        job = auto.store.claim(f'2026-09-23|HISTORY|{code}', now[0] - timedelta(minutes=2),
+                               {'phase': 'HISTORY', 'instrumentCode': code, 'policyVersion': 'OLD'})
+        auto.store.finish(job, now[0], status='PARTIAL' if code == changed else 'COMPLETED')
+    auto.store.put(f'overnightHistoryRetry:{cooling}', {'retryAfter': '2026-09-23T13:05:00'})
+    claim = auto.store.claim
+    attempts = []
+
+    def track(key, stamp, metadata):
+        attempts.append(metadata['instrumentCode'])
+        return claim(key, stamp, metadata)
+
+    monkeypatch.setattr(auto.store, 'claim', track)
+    task.tick()
+    task.tick()
+    assert attempts == [changed]
+    now[0] += timedelta(minutes=5)
+    task.tick()
+    assert attempts == [changed, cooling] == [call[0] for call in calls]
+
+
 def test_history_respects_pause_windows_disable_and_bounded_retries(flow):
     task, auto, now, calls = flow
     now[0] = now[0].replace(hour=14, minute=24)

@@ -50,16 +50,17 @@ class OvernightHistoryBackfill:
             codes.extend(row['instrumentCode'] for row in (job.get('sourceCohorts') or {}).get('extra', []))
         codes.extend(sorted(gaps))
         codes.extend(pool)
-        codes.extend(coverage)
-        for code in list(dict.fromkeys(codes))[:200]:
-            retry_key = f'overnightHistoryRetry:{code}'
-            retry = self.store.get(retry_key)
-            if retry and retry.get('retryAfter', '') > now.isoformat():
+        watermarks = self.minutes.history_watermarks()
+        blocked = self.store.history_exclusions(now, IMPORT_POLICY)
+        # Rotate the remaining archive by last import, independent of display order and page size.
+        codes.extend(sorted(coverage, key=lambda code: (watermarks.get(code, (None, None))[1] or '', code)))
+        for code in dict.fromkeys(codes):
+            if code in blocked:
                 continue
             enough = coverage.get(code, {}).get('completeDays', 0) >= DESIRED_DAYS
-            imported = self.minutes.history_import(code)
-            current = latest_session and ((imported or {}).get('lastDate') or '') >= str(latest_session)
-            if code not in gaps and enough and (code not in pool or current):
+            last, _ = watermarks.get(code, (None, None))
+            managed = code in pool or code in watermarks
+            if code not in gaps and enough and (not managed or not latest_session or (last or '') >= str(latest_session)):
                 continue
             try:
                 OvernightRequest(instrument_code=code, signal_date=now.date(), mode='TAIL_ENTRY', cutoff='14:30')
@@ -70,11 +71,12 @@ class OvernightHistoryBackfill:
                 'instrumentCode': code, 'sourceCode': self.provider.source, 'policyVersion': IMPORT_POLICY})
             if not job:
                 continue
+            retry_key = f'overnightHistoryRetry:{code}'
             try:
                 # Today remains the live provider's responsibility, even after close.
                 through = datetime.combine(now.date() - timedelta(days=1), datetime.min.time()).replace(hour=15)
-                if enough and imported and code in pool and code not in gaps:
-                    start = datetime.fromisoformat(imported['lastDate']) - timedelta(days=5)
+                if enough and last and code not in gaps:
+                    start = datetime.fromisoformat(last) - timedelta(days=5)
                     bars = self.provider.fetch(code, through, start=start.date())
                 else:
                     bars = self.provider.fetch(code, through)
