@@ -11,9 +11,11 @@ from finscope_market_data.overnight import opening_flat, opening_gap, opening_pe
 from finscope_market_data.overnight import opening_review as review, opening_window as window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.automation import OvernightAutomation
+from finscope_market_data.overnight.capture import OvernightCapture
 from finscope_market_data.overnight.direction_dataset import TARGET
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.provider import MinuteBatch
+from finscope_market_data.overnight.service import OvernightService
 from test_overnight_automation import flow
 
 DAY = '2026-12-21'
@@ -39,6 +41,7 @@ def save_cohort(db, day, cutoff, with_labels):
                   'evidenceKind': 'FORWARD', 'jointResearch': {'cohort': 'AUTOMATIC'},
                   'closeDirection': {'target': TARGET, 'upProbability': .6},
                   'targets': [{'target': '10:00', 'joint': {'status': 'AVAILABLE', 'expectedNetReturn': i / 100}}]}
+        report['request'] = {k: report[k] for k in ('instrumentCode', 'signalDate', 'mode', 'cutoff', 'costBps')}
         db.execute('INSERT INTO overnight_prediction VALUES(?,?,?,?,?)',
                    (report_id, report_id, at.isoformat(), json.dumps(report), '[]'))
         job['results'].append({'instrumentCode': code, 'reportId': report_id, 'evidenceKind': 'FORWARD'})
@@ -119,6 +122,65 @@ def test_real_cohort_once_per_stock_restart_and_first_exit_net_bridge(opening):
         db.execute("UPDATE overnight_prediction SET payload=json_set(payload,'$.costBps',50) WHERE id=?",
                    (r['reportId'],))
         assert review.report(db, end, count=1)['skipped'][0]['reason'] == 'UNVERIFIED'
+
+
+def test_ten_oclock_refresh_prioritizes_sealed_quotes_once_across_lists_and_restarts(opening):
+    auto, now, calls = opening
+    auto.tick()
+    calls.clear()
+    previous = previous_session(START.date())
+
+    def fetch(code, at):
+        calls[code] += 1
+        return [price(previous, '14:40'), price(previous, '14:55'), price(DAY, '10:00', 11.22)]
+
+    service = OvernightService(auto.service.store, SimpleNamespace(fetch=fetch), lambda: now[0])
+    capture = OvernightCapture(service, auto.opening)
+    now[0] = START.replace(hour=10, minute=0, second=2)
+    capture.last_settlement = now[0]
+    capture.tick()
+    assert not calls
+    now[0] += timedelta(seconds=1)
+    capture.tick()
+    assert len(calls) == sum(calls.values()) == 3
+    now[0] += timedelta(seconds=20)
+    restarted = OvernightCapture(service, OvernightAutomation(service, auto.scanner).opening)
+    restarted.tick()
+    assert calls == Counter(CODES)
+    now[0] += timedelta(seconds=20)
+    assert not restarted.opening.pending_exits(now[0])
+    with service.store.connect() as db:
+        scores = review.report(db, now[0], count=1)
+        for group in scores['groups']:
+            assert group['samples'] == 6
+            assert all(r['actualMove'] == pytest.approx(.02) for r in group['windows'][0]['rows'])
+
+
+def test_ten_oclock_refresh_excludes_invalid_quotes_and_bounds_failure_retries(opening):
+    auto, now, calls = opening
+    auto.tick()
+    calls.clear()
+    for code in CODES[1:]:
+        auto.store.put(window.quote_key(DAY, code), None)
+    auto.store.put(window.quote_key(DAY, CODES[-1]), {'source': 'INVALID'})
+
+    def unavailable(code, at):
+        calls[code] += 1
+        raise TimeoutError()
+
+    service = OvernightService(auto.service.store, SimpleNamespace(fetch=unavailable), lambda: now[0])
+    now[0] = START.replace(hour=10, minute=0)
+    for _ in range(3):
+        restarted = OvernightAutomation(service, auto.scanner).opening
+        due = restarted.pending_exits(now[0])
+        assert len(due) == 2
+        service.refresh_reports(due, now[0])
+        now[0] += timedelta(seconds=119)
+        assert not restarted.pending_exits(now[0])
+        now[0] += timedelta(seconds=1)
+    assert calls == Counter({CODES[0]: 3})
+    assert not OvernightAutomation(service, auto.scanner).opening.pending_exits(now[0])
+    assert not restarted.pending_exits(now[0].replace(hour=11, minute=30))
 
 
 def test_stale_unusable_duplicate_and_failed_quotes_retry_without_lookahead(opening):

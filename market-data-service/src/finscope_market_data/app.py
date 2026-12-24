@@ -171,10 +171,10 @@ def create_app(
     overnight = OvernightService(OvernightStore(config.data_dir / "overnight-research.db"), OvernightMinuteProvider(),
         daily_inputs=OvernightDailyInputs(daily_store, [config.data_dir / "tdx-daily-packages", config.data_dir / "paper-cross-daily-packages"]))
 
-    capture = OvernightCapture(overnight)
     automation = OvernightAutomation(overnight, OvernightCandidateScanner(fallback=tencent_market,
         factor_directory=config.data_dir / 'discovery-research', package_directories=overnight.daily_inputs.directories),
                                      config.data_dir / 'discovery-research')
+    capture = OvernightCapture(overnight, automation.opening)
     overnight.joint = OvernightJointResearch(overnight.store, automation.store, overnight.daily_inputs.directories)
     joint_worker = OvernightJointWorker(automation, overnight.joint)
     history_backfill = OvernightHistoryBackfill(automation, BaostockMinuteHistoryProvider(),

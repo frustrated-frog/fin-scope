@@ -1,6 +1,6 @@
 """Freeze the previous tail cohorts before requesting any of today's opening quotes."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import json
 import logging
 
@@ -298,6 +298,55 @@ class OpeningWindow:
         self.attempts = {}
         self.day = None
         self.complete = False
+
+    @staticmethod
+    def _pending_exit(db, row, cutoff, due, now):
+        result = db.execute('SELECT payload FROM overnight_prediction WHERE id=?', (row['reportId'],)).fetchone()
+        if not result:
+            return None
+        report = json.loads(result[0])
+        if (report.get('targetDate') != str(now.date()) or report.get('instrumentCode') != row['code']
+                or report.get('id') != row['reportId'] or report.get('cutoff') != cutoff
+                or report.get('evidenceKind') != 'FORWARD' or not report.get('request')
+                or model.TARGET in first_labels(db, report, now)):
+            return None
+        # Count actual post-maturity fetches, not cached recomputations or pre-open retries.
+        attempts, last = db.execute('''SELECT COUNT(*), MAX(observed_at) FROM overnight_outcome
+            WHERE prediction_id=? AND observed_at BETWEEN ? AND ?
+            AND json_extract(payload,'$.quoteRefreshAt')>=?''',
+            (row['reportId'], due.isoformat(), now.isoformat(), due.isoformat())).fetchone()
+        if attempts >= 3 or (last and now - datetime.fromisoformat(last) < timedelta(minutes=2)):
+            return None
+        return attempts, report
+
+    def pending_exits(self, now):
+        """Prioritize today's sealed quotes until their first 10:00 result is published."""
+        day = str(now.date())
+        due = datetime.fromisoformat(f'{day}T{model.TARGET}:03')
+        if not due <= now < now.replace(hour=11, minute=30, second=0, microsecond=0):
+            return []
+        with self.service.store.connect() as db:
+            db.execute('BEGIN')
+            plan = read(db, plan_key(day))
+            if not plan or not plan.get('model') or not valid_plan(plan, day, now):
+                return []
+            verified = set()
+            for code in codes(plan['groups']):
+                record = read(db, quote_key(day, code))
+                try:
+                    if record and verified_quote(plan, code, record, now):
+                        verified.add(code)
+                except (KeyError, ValueError, TypeError):
+                    logger.warning('Invalid frozen opening quote for %s on %s', code, day, exc_info=True)
+            pending = []
+            for cutoff, group in plan['groups'].items():
+                for row in group['rows']:
+                    if row['code'] not in verified:
+                        continue
+                    result = self._pending_exit(db, row, cutoff, due, now)
+                    if result:
+                        pending.append(result)
+            return [report for _, report in sorted(pending, key=lambda item: item[0])]
 
     def _fetch(self, plan, code, start, end):
         clock = self.service.clock

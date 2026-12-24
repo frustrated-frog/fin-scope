@@ -124,9 +124,15 @@ class OvernightService:
         now = self.clock()
         pending = [r for r in self.store.iter_history() if needs_settlement(r)]
         pending.sort(key=lambda r: (r.get('outcome') or {}).get('quoteRefreshAt', ''))
+        self.refresh_reports(pending, now)
+        return self.store.history()
+
+    def refresh_reports(self, pending, now):
         codes = list(dict.fromkeys(r['instrumentCode'] for r in pending))[:3]
+        if not codes:
+            return
         failures = {}
-        # Bound each click to three parallel provider requests, rotating older checks first.
+        # The scheduler and manual refresh share the same three-stock request limit.
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = {code: pool.submit(self.provider.fetch, code, now) for code in codes}
             for code, future in futures.items():
@@ -134,12 +140,13 @@ class OvernightService:
                     self.store.save_bars(code, future.result())
                 except Exception as error:
                     failures[code] = f'到期行情更新失败：{type(error).__name__}；结算仅使用已有缓存'
+        observed = self.clock()
+        prices = {code: self.store.bars(code, now) for code in codes}
         for report in pending:
             code = report['instrumentCode']
             if code not in codes:
                 continue
-            result = settle(report, self.store.bars(code, now), now)
+            result = settle(report, prices[code], now)
             result['quoteRefreshAt'] = now.isoformat()
             result['warnings'] = [failures[code]] if code in failures else []
-            self.store.outcome(report['id'], now, result)
-        return self.store.history()
+            self.store.outcome(report['id'], observed, result)

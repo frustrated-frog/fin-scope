@@ -12,9 +12,10 @@ logger = logging.getLogger(__name__)
 
 
 class OvernightCapture:
-    def __init__(self, service):
+    def __init__(self, service, opening=None):
         self.service = service
         self.store = service.store
+        self.opening = opening
         self.last_settlement = None
 
     def configure(self, plan):
@@ -96,6 +97,10 @@ class OvernightCapture:
                         self.store.finish_run(run)
                 day += timedelta(days=1)
         # Settlement is independent of whether capture is enabled, and covers all archives.
+        due = self.opening.pending_exits(now) if self.opening else []
+        if due:
+            self.service.refresh_reports(due, now)
+            return
         if self.last_settlement is None or now - self.last_settlement >= timedelta(minutes=5):
             self.service.refresh_outcomes()
             self.last_settlement = now

@@ -136,10 +136,14 @@ def test_refresh_failure_is_visible_and_batch_is_bounded(tmp_path):
         req = request('2026-09-15').model_copy(update={'instrument_code': code})
         store.freeze(req, predict(req, [], datetime(2026, 9, 15, 14, 31)), [])
     provider = Broken()
-    ticks = iter([datetime(2026, 9, 16, 16), datetime(2026, 9, 16, 16, 1)])
+    ticks = iter([datetime(2026, 9, 16, 16), datetime(2026, 9, 16, 16, 0, 2),
+                  datetime(2026, 9, 16, 16, 1), datetime(2026, 9, 16, 16, 1, 2)])
     service = OvernightService(store, provider, lambda: next(ticks))
     results = service.refresh_outcomes()
     assert len(provider.calls) == 3
+    with store.connect() as db:
+        assert db.execute('SELECT DISTINCT observed_at FROM overnight_outcome').fetchall() == [
+            ('2026-09-16T16:00:02',)]
     assert sum(bool((r.get('outcome') or {}).get('warnings')) for r in results) == 3
     service.refresh_outcomes()
     assert len(set(provider.calls)) == 4
