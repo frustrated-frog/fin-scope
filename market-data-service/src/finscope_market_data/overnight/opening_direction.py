@@ -7,7 +7,7 @@ import numpy as np
 from sklearn.linear_model import LogisticRegression
 
 from finscope_market_data.discovery.daily_matrix import number
-from finscope_market_data.overnight import continuation, opening_gap, opening_persistence, opening_update
+from finscope_market_data.overnight import continuation, opening_flat, opening_gap, opening_persistence, opening_update
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.tail_selection import MIN_DAYS, MIN_PEERS
 
@@ -26,8 +26,9 @@ FUSED = 'fusedProbability'
 REBOUND = 'reboundProbability'
 PERSISTENCE = 'persistenceProbability'
 GAP = 'gapProbability'
+FLAT = 'flatAdjustedProbability'
 REFINEMENTS = (('balance', BALANCED), ('confirmation', CONFIRMED), ('fusion', FUSED),
-               ('rebound', REBOUND), ('persistence', PERSISTENCE), ('gap', GAP))
+               ('rebound', REBOUND), ('persistence', PERSISTENCE), ('gap', GAP), ('flat', FLAT))
 VERSIONS = tuple(key for _, key in REFINEMENTS)
 FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL, *VERSIONS)
 
@@ -182,6 +183,7 @@ def fit(holdout, day, *, minimum_days=opening_update.CALIBRATION_DAYS, priors=No
         model['rebound'] = fit_rebound(sample, day, priors.opening_positions, model['trainingId'])
         if history is not None:
             model['persistence'] = opening_persistence.fit(history, day, model['trainingId'])
+            model['flat'] = opening_flat.fit(sample, model['trainingId'])
     return model
 
 
@@ -238,6 +240,8 @@ def horizon_probabilities(model, code, bar):
     if model.get('gap'):
         score += opening_gap.adjustment(model['gap'], code, bar)
         result[GAP] = float(.5 + .5 * np.tanh(score / 2))
+        if model.get('flat'):
+            result[FLAT] = opening_flat.predict(model['flat'], bar, result[GAP])
     return result
 
 
@@ -305,6 +309,12 @@ def select(observations, day, *, by_cutoff=None, fields=(BASE, COHORT, ACTIVITY)
     # Each refinement must beat every predecessor, even when a predecessor never became primary.
     improved = {key: all(improves(key, earlier, 'withoutBestVs' + earlier.removesuffix('Probability').capitalize())
                          for earlier in reversed(VERSIONS[:i])) for i, key in enumerate(VERSIONS)}
+    if FLAT in scores and GAP in scores:
+        same = [opening_flat.same_count_correct((code, p[GAP], p[FLAT], up)
+                                                  for code, (up, p) in batches[d].items()) for d in dates]
+        gains = [a - b for a, b in zip(correct[FLAT], same)]
+        scores[FLAT].update(sameCountCorrect=sum(same), withoutBestVsSameCount=sum(gains) - max(gains))
+        improved[FLAT] = improved[FLAT] and scores[FLAT]['withoutBestVsSameCount'] > 0
     # One quote and one forecast per stock. A win on one list cannot cover a loss on the other.
     eligible = [key for key, score in scores.items()
                 if score['withoutBest'] > 0 and score['correct'] > result['constantCorrect']

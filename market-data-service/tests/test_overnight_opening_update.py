@@ -7,7 +7,7 @@ import pytest
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_accuracy, opening_activity, opening_direction, opening_extremes
-from finscope_market_data.overnight import opening_gap, opening_persistence, opening_update as model
+from finscope_market_data.overnight import opening_flat, opening_gap, opening_persistence, opening_update as model
 from finscope_market_data.overnight import opening_review as review, opening_window as window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.automation import OvernightAutomation
@@ -514,6 +514,10 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
         assert missing['persistenceProbability'] > missing['reboundProbability']
         assert quote['gapProbability'] > quote['persistenceProbability']
         assert missing['gapProbability'] == missing['persistenceProbability']
+        assert quote['flatAdjustedProbability'] < quote['gapProbability']
+        earlier = {k: v for k, v in quote.items() if k not in ('flatAdjustedProbability', 'fingerprint')}
+        assert not window.verified_quote(plan, code, window.seal(earlier), END)
+        assert not window.verified_quote(plan, code, window.seal({**earlier, 'flatAdjustedProbability': .99}), END)
         edited = {k: v for k, v in quote.items() if k not in ('gapProbability', 'fingerprint')}
         assert not window.verified_quote(plan, code, window.seal(edited), END)
         assert not window.verified_quote(plan, code, window.seal({**edited, 'gapProbability': .99}), END)
@@ -521,12 +525,19 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
         changed = {k: v for k, v in missing.items() if k not in ('persistenceProbability', 'fingerprint')}
         assert not window.verified_quote(plan, CODES[-1], window.seal(changed), END)
         old = {k: v for k, v in plan.items() if k != 'fingerprint'}
-        old['cohortModel'] = {k: v for k, v in baseline.items() if k != 'gap'}
+        old['cohortModel'] = {k: v for k, v in baseline.items() if k != 'flat'}
+        gap_plan = window.seal(old)
+        assert window.valid_plan(gap_plan, DAY, END)
+        prior_quote = window.seal({**earlier, 'planId': gap_plan['fingerprint']})
+        assert window.verified_quote(gap_plan, code, prior_quote, END)
+        old['cohortModel'] = {k: v for k, v in baseline.items() if k not in ('gap', 'flat')}
+        del edited['flatAdjustedProbability']
         prior = window.seal(old)
         assert window.valid_plan(prior, DAY, END)
         assert window.verified_quote(prior, code, window.seal({**edited, 'planId': prior['fingerprint']}), END)
-        old['cohortModel'] = {k: v for k, v in baseline.items() if k not in ('persistence', 'gap')}
+        old['cohortModel'] = {k: v for k, v in baseline.items() if k not in ('persistence', 'gap', 'flat')}
         del changed['gapProbability']
+        del changed['flatAdjustedProbability']
         old = window.seal(old)
         assert window.valid_plan(old, DAY, END)
         old_quote = window.seal({**changed, 'planId': old['fingerprint']})
@@ -593,6 +604,9 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
             assert gap['previous'] == persistence['persistence']
             assert gap['fallbacks'] == gap['raisedProbabilities'] == 1
             assert gap == replay['gapByStock'][0]['comparison']
+            flat = review.report(db, end, count=1)['flatByStock'][0]['comparison']
+            assert flat['previous'] == gap['gap']
+            assert flat == replay['flatByStock'][0]['comparison']
             assert archive[0]['quotes'][code]['fusedProbability'] == quote['fusedProbability']
             db.execute("UPDATE overnight_prediction SET payload=json_set(payload,'$.targets[2].factorForecast.expectedNetReturn',0.3)"
                        " WHERE id=?", (report_id,))
@@ -854,6 +868,62 @@ def test_gap_cannot_be_promoted_by_one_day_or_filled_in_for_an_older_plan():
     assert select()['scores']['gapProbability']['withoutBestVsPersistence'] == 1
     del rows[-1][3]['gapProbability']
     assert 'gapProbability' not in select()['scores']
+
+
+def test_flat_risk_uses_daily_rates_and_reverts_on_strong_or_short_history():
+    sample = [(day, str(i), [], value) for day in range(20)
+              for i, value in enumerate([0., -.01] if day % 2 else [.01, .01, -.01, -.02])]
+    fitted = opening_flat.fit(sample, 'sample')
+    assert fitted['upRate'] == fitted['flatRate'] == .25
+    cohort = {'trainingId': 'sample', 'days': 20}
+    assert opening_flat.valid(fitted, cohort)
+    for bad in ({'flatRate': -.1}, {'flatRate': .8}, {'upRate': True}, {'cohortId': 'other'}, {'days': 19}):
+        assert not opening_flat.valid({**fitted, **bad}, cohort)
+    first = price(DAY, '09:35').model_copy(update={'open': 11., 'high': 11.01, 'low': 11.})
+    assert opening_flat.predict(fitted, first, .54) == pytest.approx(.48)
+    assert opening_flat.predict(fitted, price(DAY, '09:35'), .54) == .54
+    for changed in ({'days': 19}, {'upRate': .51}):
+        assert opening_flat.predict({**fitted, **changed}, first, .54) == .54
+    for high in (11., 11.001):
+        assert opening_flat.flat_risk(fitted, first.model_copy(update={'high': high})) is None
+
+
+def test_flat_promotion_must_beat_reducing_the_same_number_of_weakest_calls_across_days():
+    rows = []
+    for d in range(8):
+        for i, code in enumerate(CODES):
+            up = i < 3
+            p = dict.fromkeys(opening_direction.FIELDS, .49)
+            p['gapProbability'] = .6 if up else .53
+            p['flatAdjustedProbability'] = .6 if up else .48
+            rows.append((f'2026-12-{d + 1:02d}', code, .01 if up else -.01, p))
+
+    def select():
+        return opening_direction.select(rows, DAY, fields=opening_direction.FIELDS, by_cutoff={'14:45': rows})
+
+    assert select()['field'] != 'flatAdjustedProbability'
+    rows[3][3]['gapProbability'] = .62
+    assert select()['field'] != 'flatAdjustedProbability'
+    rows[9][3]['gapProbability'] = .62
+    result = select()
+    assert result['field'] == 'flatAdjustedProbability'
+    assert result['scores']['flatAdjustedProbability']['sameCountCorrect'] == 44
+    assert result['scores']['flatAdjustedProbability']['withoutBestVsSameCount'] == 2
+    del rows[0][3]['flatAdjustedProbability']
+    assert 'flatAdjustedProbability' not in select()['scores']
+
+
+def test_flat_report_counts_missed_rises_and_breaks_same_count_ties_by_code():
+    rows = [{'code': code, 'close': 11., 'actualMove': move, 'status': 'SETTLED', 'verified': True,
+             'flatFallback': False, 'activityProbability': .49, 'gapProbability': .55,
+             'flatAdjustedProbability': .55 if i == 3 else .5}
+            for i, (code, move) in enumerate(zip(CODES, (0., -.02, .02, .01)))]
+    batch = {'day': DAY, 'costBps': 20, 'rows': list(reversed(rows))}
+    stats = review.by_stock([batch, batch], opening_direction.FLAT)[0]['comparison']
+    assert stats['samples'] == 4 and stats['sameCountCorrect'] == 1
+    assert stats['flat']['correct'] == 3 and stats['blockedFalseAlarms'] == 2
+    assert stats['lostHits'] == stats['lostStrong'] == stats['blockedFlat'] == stats['blockedDrops'] == 1
+    assert stats['withoutBestVsSameCount'] is None
 
 
 def test_paired_rebound_audit_counts_recovered_rises_and_new_large_losses_once():

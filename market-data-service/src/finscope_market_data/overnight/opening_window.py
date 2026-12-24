@@ -6,7 +6,7 @@ import logging
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_direction, opening_extremes, opening_update as model
-from finscope_market_data.overnight import opening_gap, opening_persistence, tail_selection_review as review
+from finscope_market_data.overnight import opening_flat, opening_gap, opening_persistence, tail_selection_review as review
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.source_comparison import on_time
@@ -103,6 +103,7 @@ def valid_plan(plan, day, through):
     rebound = cohort.get('rebound') if cohort else None
     persistence = cohort.get('persistence') if cohort else None
     gap = cohort.get('gap') if cohort else None
+    flat = cohort.get('flat') if cohort else None
     extremes = plan.get('extremeModel')
     activity = plan.get('activityModel')
     typical = activity.get('typical') if activity else None
@@ -125,6 +126,7 @@ def valid_plan(plan, day, through):
                  persistence, day, cohort['trainingId'], codes(plan['groups']))))
             and (gap is None or (persistence is not None and opening_gap.valid(
                  gap, day, codes(plan['groups']), cohort['trainingId'])))
+            and (flat is None or (gap is not None and opening_flat.valid(flat, cohort)))
             and (typical is None or (cohort is not None and typical.get('version') == opening_activity.TYPICAL_VERSION
                  and typical.get('cohortId') == cohort['trainingId']))
             and (selection is None or (activity is not None and cohort is not None

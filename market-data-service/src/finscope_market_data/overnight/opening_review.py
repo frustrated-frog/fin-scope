@@ -6,7 +6,8 @@ from statistics import fmean
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_direction, opening_extremes, opening_update as model
-from finscope_market_data.overnight import opening_gap, opening_persistence, opening_window as window, v2_evidence
+from finscope_market_data.overnight import opening_flat, opening_gap, opening_persistence, opening_window as window
+from finscope_market_data.overnight import v2_evidence
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.tail_selection import TARGET
 
@@ -20,6 +21,7 @@ COMPARISONS = {
     opening_direction.REBOUND: ('rebound', opening_direction.REBOUND_VERSION, opening_direction.FUSED),
     opening_direction.PERSISTENCE: ('persistence', opening_persistence.VERSION, opening_direction.REBOUND),
     opening_direction.GAP: ('gap', opening_gap.VERSION, opening_direction.PERSISTENCE),
+    opening_direction.FLAT: ('flat', opening_flat.VERSION, opening_direction.GAP),
 }
 
 
@@ -148,10 +150,19 @@ def paired_accuracy(windows, field):
               'previous': score(previous), 'activity': score(opening_direction.ACTIVITY)}
     if field != opening_direction.ACTIVITY:
         result[name] = score(field)
-    if field in (opening_direction.CONFIRMED, opening_direction.FUSED):
+    if field in (opening_direction.CONFIRMED, opening_direction.FUSED, opening_direction.FLAT):
         result['previousField'] = previous
         result['blockedFalseAlarms'] = result['previous']['falseAlarms'] - result[name]['falseAlarms']
         result['lostHits'] = result['previous']['hits'] - result[name]['hits']
+    if field == opening_direction.FLAT:
+        removed = [r for r in scored if r[field] <= .5 < r[previous]]
+        same = [opening_flat.same_count_correct((r['code'], r[previous], r[field], r['actualMove'] > 0)
+                                                  for r in batch) for batch in days]
+        extra = [sum(correct(r, field) for r in batch) - n for batch, n in zip(days, same)]
+        result.update(sameCountCorrect=sum(same), withoutBestVsSameCount=sum(extra) - max(extra) if len(extra) > 1 else None,
+                      blockedFlat=sum(r['actualMove'] == 0 for r in removed),
+                      blockedDrops=sum(r['actualMove'] <= -opening_extremes.MOVE for r in removed),
+                      lostStrong=sum(r['actualMove'] >= opening_extremes.MOVE for r in removed))
     if field in (opening_direction.REBOUND, opening_direction.PERSISTENCE, opening_direction.GAP):
         raised = [r for r in scored if r[previous] <= .5 < r[field]]
         result['raisedProbabilities'] = sum(r[previous] < r[field] for r in scored)
@@ -285,6 +296,9 @@ def report(db, through, *, replay=False, count=5, archive=None):
                     row['persistenceFallback'] = row['code'] not in plan['cohortModel']['persistence']['references']
                 if opening_direction.GAP in row:
                     row['gapFallback'] = row['code'] not in plan['cohortModel']['gap']['references']
+                if opening_direction.FLAT in row:
+                    bar = MinuteBar.model_validate(quotes[row['code']]['bar'])
+                    row['flatFallback'] = opening_flat.flat_risk(plan['cohortModel']['flat'], bar) is None
             if through >= window.bounds(day)[1]:
                 opening_direction.rank(rows)
                 opening_extremes.mark(rows)
@@ -311,4 +325,5 @@ def report(db, through, *, replay=False, count=5, archive=None):
             'fusedByStock': by_stock(windows, opening_direction.FUSED),
             'reboundByStock': by_stock(windows, opening_direction.REBOUND),
             'persistenceByStock': by_stock(windows, opening_direction.PERSISTENCE),
-            'gapByStock': by_stock(windows, opening_direction.GAP)}
+            'gapByStock': by_stock(windows, opening_direction.GAP),
+            'flatByStock': by_stock(windows, opening_direction.FLAT)}

@@ -33,6 +33,7 @@ def run(database, output, *, accuracy=False):
     print('reboundByStock', summary['reboundByStock'])
     print('persistenceByStock', summary['persistenceByStock'])
     print('gapByStock', summary['gapByStock'])
+    print('flatByStock', summary['flatByStock'])
     for group in summary['groups']:
         print({k: v for k, v in group.items() if k != 'windows'})
 

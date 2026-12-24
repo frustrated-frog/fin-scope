@@ -1,6 +1,6 @@
 """Walk forward on the original lists. Short warm-ups are isolated from live and regular replays."""
 from finscope_market_data.overnight import opening_activity, opening_direction, opening_review, opening_update
-from finscope_market_data.overnight import opening_window
+from finscope_market_data.overnight import opening_flat, opening_window
 from finscope_market_data.overnight.tail_selection import MIN_PEERS
 
 RESEARCH_MINIMUM_DAYS = 10
@@ -45,6 +45,8 @@ def evaluate(db, through, archive, count=30):
                     quotes[code]['persistenceFallback'] = code not in baseline['persistence']['references']
                 if baseline.get('gap'):
                     quotes[code]['gapFallback'] = code not in baseline['gap']['references']
+                if opening_direction.FLAT in quotes[code]:
+                    quotes[code]['flatFallback'] = opening_flat.flat_risk(baseline['flat'], bar) is None
             typical = model.get('typical')
             if typical:
                 quotes[code].update(typicalProbability=opening_activity.predict_typical(typical, code, bar, previous),
@@ -77,4 +79,6 @@ def evaluate(db, through, archive, count=30):
             'persistenceByStock': opening_review.by_stock(full, opening_direction.PERSISTENCE),
             'persistenceIncludingShortHistory': opening_review.by_stock(windows, opening_direction.PERSISTENCE),
             'gapByStock': opening_review.by_stock(full, opening_direction.GAP),
-            'gapIncludingShortHistory': opening_review.by_stock(windows, opening_direction.GAP)}
+            'gapIncludingShortHistory': opening_review.by_stock(windows, opening_direction.GAP),
+            'flatByStock': opening_review.by_stock(full, opening_direction.FLAT),
+            'flatIncludingShortHistory': opening_review.by_stock(windows, opening_direction.FLAT)}

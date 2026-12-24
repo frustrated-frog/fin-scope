@@ -132,6 +132,7 @@ test.each([
   ['reboundProbability', '开盘低位反弹'],
   ['persistenceProbability', '个股早盘双周期确认'],
   ['gapProbability', '低开缺口反弹'],
+  ['flatAdjustedProbability', '窄幅平盘校正'],
 ] as const)('reports the chosen %s model and preserves the archived probability', async (field, name) => {
   const directionSelection = { field, days: 9, samples: 152, through: '2026-12-18' };
   const window = { ...latest, directionSelection, rows: [{ ...latest.rows[0], probability: .53, cohortProbability: .47 }] };

@@ -28,6 +28,7 @@ const directionNames = {
   reboundProbability: '开盘低位反弹',
   persistenceProbability: '个股早盘双周期确认',
   gapProbability: '低开缺口反弹',
+  flatAdjustedProbability: '窄幅平盘校正',
 };
 
 function DirectionCheck({ stats }: { stats: OpeningDirection }) {
