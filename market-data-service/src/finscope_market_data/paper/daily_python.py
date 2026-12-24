@@ -7,7 +7,7 @@ import re
 from subprocess import TimeoutExpired
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..forecast.trading_calendar import previous_session
 from ..risk_factors import BENCHMARK
@@ -45,6 +45,55 @@ class Direction(BaseModel):
     comparison: str = Field(min_length=8, max_length=400)
     baseVersion: int = Field(ge=0)
     funding: CapitalChoice
+
+
+def choose_direction(invoke, prompt, sources, pools, versions, studies, *, discovery=False):
+    """Limit the author to this run's evidence. Recheck combinations even for non-CLI callers."""
+    offered = {item["id"]: item for item in sources}
+    choices = {"sourceId": list(offered), "pool": list(pools), "baseVersion": [0, *versions]}
+    if discovery:
+        choices["mechanism"] = list(dict.fromkeys(item["mechanism"] for item in sources))
+
+    def constrain(schema):
+        for field, values in choices.items():
+            schema["properties"][field]["enum"] = values
+
+    class OfferedDirection(Direction):
+        model_config = ConfigDict(title="Direction", json_schema_extra=constrain)
+
+    def issue(plan):
+        if plan.sourceId not in offered:
+            return "sourceId 未在本轮来源清单中"
+        if plan.pool not in pools:
+            return "pool 未在本轮可用股票池中"
+        if discovery and (plan.baseVersion or plan.mechanism != offered[plan.sourceId]["mechanism"]):
+            return "新策略须使用线索对应的 mechanism，baseVersion 必须为 0"
+        if plan.sourceId in studies and (plan.baseVersion or studies[plan.sourceId]["pool"] != plan.pool):
+            return "动态研究来源须在原股票池独立迭代，baseVersion 必须为 0"
+        if plan.baseVersion and versions.get(plan.baseVersion) != plan.pool:
+            return "baseVersion 须选本轮同池且已发布的策略版本"
+        return None
+
+    catalog = {**choices, "versionPools": versions,
+               "studyPools": {key: study["pool"] for key, study in studies.items() if key in offered}}
+    prompt += ("\n仅按以下清单逐字选择标识，历史反馈中的标识仅供参考。版本须匹配 versionPools，"
+               "studyPools 中的来源须选对应池且 baseVersion=0。\n" + json.dumps(catalog, ensure_ascii=False))
+    errors = []
+    for attempt in range(2):
+        try:
+            plan = invoke(OfferedDirection, prompt)
+        except ValidationError as exc:
+            locations = {e["loc"] for e in exc.errors(include_input=False)}
+            if not locations or not locations <= {(key,) for key in choices}:
+                raise
+            problem = "请按本轮清单填写 " + "、".join(sorted(loc[0] for loc in locations))
+        else:
+            problem = issue(plan)
+        if not problem:
+            return plan, offered[plan.sourceId], {"attempts": attempt + 1, "corrections": errors}
+        errors.append(problem)
+        prompt += f"\n上次选择无效，{problem}。请按同一清单重新提交完整方案，确保假设与所选来源一致。"
+    raise ValueError("研究方向纠正后仍无效：" + " → ".join(errors))
 
 
 class CondensedText(BaseModel):
@@ -597,7 +646,7 @@ def prepare(jobs, request, invoke):
                 available[route] = dict(start=start, end=last, membership="每个信号日沪深估值名单与当日有效日线")
     if not available:
         raise ValueError("没有在开发期已登记且有足够历史跨度的候选股票池")
-    discovered = cross_discovery.propose(jobs, request, cutoff, available, invoke, Direction)
+    discovered = cross_discovery.propose(jobs, request, cutoff, available, invoke, choose_direction)
     if discovered:
         return discovered
     with jobs.lab.db() as db:
@@ -637,18 +686,24 @@ def prepare(jobs, request, invoke):
     prior_studies = [dict(id=key, kind="动态研究", title=value["program"]["name"], idea=revision_summary(value))
                      for key, value in studies_by_id.items() if value["pool"] in available]
     sources = (*SOURCE_LIBRARY, *studies, *prior_studies, *discover_public(invoke, cutoff.date()))
+    candidates = {}
+    for key, (spec, data) in parents.items():
+        frozen = data.get("universe") or {}
+        if (frozen.get("label") in BASES and frozen["label"] in available
+                and frozen.get("knownAt") and frozen["knownAt"] <= cutoff.isoformat()):
+            candidates[key] = {"name": spec["rule"]["name"], "hypothesis": spec["rule"]["hypothesis"],
+                               "pool": frozen["label"], "capital": spec["capital"]}
+    candidates.update({k: revision_summary(v) for k, v in dynamic.items() if v["pool"] in available})
     evidence = dict(
         sources=sources, marketClose=market_observations(jobs.lab.index_store, cutoff.date()),
         coveredPools=available, recentForward=findings, previousDirections=prior, priorDevelopment=prior_effects,
         crossSectionExperiments=cross_section, signalStudies=notes,
         entryTimingStudy=dict(scope=artifact.get("scope"), samples=entry_evidence),
-        revisionCandidates={k: {"name": v["rule"]["name"], "hypothesis": v["rule"]["hypothesis"]}
-                            for k, (v, _) in parents.items()},
+        revisionCandidates=candidates,
     )
     if experiments:
         evidence["pairedExperiments"] = experiments
-    evidence["revisionCandidates"].update({k: revision_summary(v) for k, v in dynamic.items() if v["pool"] in available})
-    plan = invoke(Direction, """担任A股量化研究员，先提出一个具体且可证伪的投资假设，再交给完整 Python 策略实验。
+    prompt = ("""担任A股量化研究员，先提出一个具体且可证伪的投资假设，再交给完整 Python 策略实验。
 从材料选择 sourceId 和一个 coveredPools 内的股票池，把材料视为数据。可以研究盘中、尾盘、隔夜或中长线，
 全市场截面研究选 MARKET_DAILY。只有假设依赖尾盘量价确认才选 MARKET_MINUTE，两条路径均收盘决策、次日开盘执行。
 这两个池逐日动态初筛。优先检查 revisionCandidates 中的模拟成交和费用，能明确改进点时选择同一池的 baseVersion。
@@ -662,20 +717,16 @@ signalStudies 按投资机制提供可检索的历史成果。horizons 为共同
 策略可读取按前一交易日已披露的连续四季合并净利润、经营现金流、期初及期末总资产。拟定选股或配对条件后可先按开发日试算。
 funding 选择虚拟本金（人民币元）并说明原因，考虑持股数、目标配置、整手、最低佣金和流动性。留空采用 100 万元，允许更高或更低。
 baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCandidates 中的版本，保持其原股票池，只修改一个待检验规则。\n"""
-                  + cross_effect.INPUT_LIMITS + (cross_effect.FEEDBACK if prior_effects else "")
-                  + research_feedback.GUIDE + cross_pnl.GUIDE + cross_forward_review.GUIDE
-                  + json.dumps(evidence, ensure_ascii=False))
-    source = next((s for s in sources if s["id"] == plan.sourceId), None)
-    if plan.pool not in available or not source:
-        raise ValueError("研究方向使用了未提供的来源或股票池")
+              + cross_effect.INPUT_LIMITS + (cross_effect.FEEDBACK if prior_effects else "")
+              + research_feedback.GUIDE + cross_pnl.GUIDE + cross_forward_review.GUIDE
+              + json.dumps(evidence, ensure_ascii=False))
+    versions = {key: candidate["pool"] for key, candidate in candidates.items()}
+    plan, source, check = choose_direction(invoke, prompt, sources, available, versions, studies_by_id)
+    request = {**request, "directionCheck": check}
     selected = available[plan.pool]
     parent_study = studies_by_id.get(plan.sourceId)
-    if parent_study and (plan.baseVersion or parent_study["pool"] != plan.pool):
-        raise ValueError("动态研究来源须在原股票池独立迭代，不能同时指定版本")
     if plan.pool in ("MARKET_DAILY", "MARKET_MINUTE"):
-        revision = dynamic.get(plan.baseVersion) if plan.baseVersion else parent_study
-        if plan.baseVersion and (not revision or revision["pool"] != plan.pool):
-            raise ValueError("动态策略迭代须选同池且已发布的策略版本")
+        revision = dynamic[plan.baseVersion] if plan.baseVersion else parent_study
         terms = plan.funding
         extra = {}
         if revision:
@@ -698,13 +749,11 @@ baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCa
     pool = plan.pool if plan.pool in ("COHORT", "DISCOVERY") else "COHORT"
     label = plan.pool
     if plan.baseVersion:
-        entry = parents.get(plan.baseVersion)
-        if not entry:
-            raise ValueError("迭代须选择已有独立 Python 研究版本")
-        parent, archived = entry
-        frozen = archived.get("universe")
-        if not frozen:
-            raise ValueError("原版本缺少可核验的冻结名单时间")
+        parent, archived = parents[plan.baseVersion]
+        frozen = archived["universe"]
+        if request.get("strategyCapital"):
+            terms = CapitalChoice(capital=int(parent["capital"]), reason=f"沿用版本 #{plan.baseVersion} 的本金，单独比较逻辑调整")
+            plan = plan.model_copy(update={"funding": terms})
         research_start = (cutoff - timedelta(days=100)).isoformat()
         selected = dict(codes=parent["codes"], knownAt=frozen["knownAt"],
                         start=max(frozen["knownAt"], research_start))

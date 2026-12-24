@@ -93,7 +93,7 @@ def check_window(request, days):
         raise ValueError("研究交易日与选题时冻结的开发及留出区间不一致")
 
 
-def propose(jobs, request, cutoff, available, invoke, direction_type):
+def propose(jobs, request, cutoff, available, invoke, choose_direction):
     pool = available.get("MARKET_DAILY")
     if (
         not pool
@@ -128,16 +128,9 @@ def propose(jobs, request, cutoff, available, invoke, direction_type):
     prompt = GUIDE + json.dumps(
         {"criterion": CRITERION, "window": periods, "sources": choices}, ensure_ascii=False
     )
-    for attempt in range(2):
-        direction = invoke(direction_type, prompt)
-        source = next(
-            (c for c in choices if c["id"] == direction.sourceId and c["mechanism"] == direction.mechanism), None
-        )
-        if source and not direction.baseVersion and direction.pool == "MARKET_DAILY":
-            break
-        if attempt:
-            raise ValueError("新策略须引用已提供的线索及对应机制，使用全市场且不挂靠旧版本")
-        prompt += "\n请纠正来源和机制，严格选择提供的一对 id 和 mechanism，不得指定已有策略。"
+    direction, source, check = choose_direction(
+        invoke, prompt, choices, ("MARKET_DAILY",), {}, {}, discovery=True
+    )
     plan = {
         "version": VERSION,
         "source": source["id"],
@@ -161,6 +154,7 @@ def propose(jobs, request, cutoff, available, invoke, direction_type):
         "funding": direction.funding.terms(),
         "capital": direction.funding.selected(),
         "direction": direction.model_dump(),
+        "directionCheck": check,
         "discoveryPlan": plan,
         "fillRaw": source["id"] == observations.FLOWS,
     }

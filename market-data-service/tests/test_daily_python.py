@@ -214,3 +214,128 @@ def test_full_market_direction_works_without_static_pool(tmp_path, monkeypatch):
     result = daily_python.prepare(lab.jobs, request, invoke)
     assert result["dynamicUniverse"] and result["crossSection"] and result["fillRaw"]
     assert result["capital"] == 200000 and "codes" not in result
+
+
+def test_offered_direction_uses_current_catalog_and_repairs_only_once(tmp_path, monkeypatch):
+    from finscope_market_data.paper import cross_job, research
+
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    with lab.db() as db:
+        lab.jobs.schema(db)
+        prior = dict(dailyPython=True, researchDate="2026-12-02", direction=dict(sourceId="observed-missed"))
+        db.execute("INSERT INTO paper_job(state,request,created) VALUES('DONE',?,'2026-12-02')", (json.dumps(prior),))
+    monkeypatch.setattr(daily_python, "pools", lambda *_: {
+        "GEM": dict(codes=["300001"], start="2026-09-01", knownAt="2026-09-01"),
+    })
+    monkeypatch.setattr(cross_job, "observed_window", lambda *_: ("2026-11-29", "2026-12-03"))
+    monkeypatch.setattr(daily_python, "discover_public", lambda *_: [])
+    calls = []
+
+    def run(args, *, cwd, input, **kwargs):
+        schema = json.loads((cwd / "schema.json").read_text())
+        calls.append(schema["title"])
+        if schema["title"] == "Direction":
+            props = schema["properties"]
+            assert "observed-missed" in input and "observed-missed" not in props["sourceId"]["enum"]
+            assert "qlib" in props["sourceId"]["enum"] and props["pool"]["enum"] == ["GEM"]
+            assert props["baseVersion"]["enum"] == [0]
+            if len(calls) == 2:
+                assert "sourceId 未在本轮" in input
+            reply = dict(mechanism="行为偏差", sourceId="observed-missed" if len(calls) == 1 else "qlib",
+                         pool="GEM", baseVersion=0, hypothesis="同一股票池检验反转延续性",
+                         falsifier="费用后不优于等权组合则否定", comparison="同" * (401 if len(calls) == 2 else 8),
+                         funding=dict(capital=132000, reason="按整手权重预算"))
+        else:
+            assert schema["title"] == "CondensedText" and "observed-missed" not in input
+            reply = dict(text="同池同本金比较扣费收益")
+        (cwd / "answer").write_text(json.dumps(reply))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(research.shutil, "which", lambda _: "/test/codex")
+    monkeypatch.setattr(research.subprocess, "run", run)
+    request = dict(dailyPython=True, strategyCapital=True, researchDate="2026-12-03",
+                   researchCutoff="2026-12-03T15:00:00+08:00")
+    result = daily_python.prepare(lab.jobs, request, research.invoke)
+    assert calls == ["Direction", "Direction", "CondensedText"]
+    assert result["directionCheck"] == dict(attempts=2, corrections=["sourceId 未在本轮来源清单中"])
+    assert result["researchSource"]["id"] == "qlib" and result["direction"]["pool"] == "GEM"
+    assert result["capital"] == 132000 and result["codes"] == ["300001"]
+    assert "direction" not in request and "directionCheck" not in request
+
+
+@pytest.mark.parametrize("change,reason", [
+    (dict(sourceId="untrusted-text"), "sourceId"),
+    (dict(pool="UNKNOWN"), "pool"),
+    (dict(pool="DISCOVERY"), "pool"),
+    (dict(baseVersion=21), "同池"),
+    (dict(pool="GEM", baseVersion=20), "同池"),
+    (dict(sourceId="dynamic-study-9", baseVersion=20), "独立迭代"),
+    (dict(sourceId="dynamic-study-9", pool="GEM"), "独立迭代"),
+])
+def test_incompatible_choices_are_never_silently_replaced(change, reason):
+    calls = []
+
+    def invoke(schema, prompt):
+        properties = schema.model_json_schema()["properties"]
+        assert properties["baseVersion"]["enum"] == [0, 20]
+        calls.append(prompt)
+        fields = dict(mechanism="资金行为", sourceId="qlib", pool="MARKET_DAILY", baseVersion=0,
+                      hypothesis="全市场观察价格修复的差异", falsifier="同池扣费后不优于对照",
+                      comparison="对照相同持有期的等权组合", funding=dict(capital=None, reason="默认本金"))
+        return schema(**{**fields, **change})
+
+    with pytest.raises(ValueError, match=reason) as exc:
+        daily_python.choose_direction(invoke, "研究", [dict(id="qlib"), dict(id="dynamic-study-9")],
+                                      ["MARKET_DAILY", "GEM"], {20: "MARKET_DAILY"},
+                                      {"dynamic-study-9": dict(pool="MARKET_DAILY")})
+    assert len(calls) == 2 and reason in calls[1]
+    assert "untrusted-text" not in str(exc.value) + calls[1]
+
+
+@pytest.mark.parametrize("failure", ["transport", "funding"])
+def test_direction_does_not_retry_transport_or_unrelated_field_failures(failure):
+    from pydantic import ValidationError
+
+    calls = []
+
+    def invoke(schema, prompt):
+        calls.append(prompt)
+        if failure == "transport":
+            raise RuntimeError("连接失败")
+        return schema(mechanism="资金行为", sourceId="qlib", pool="INVALID", baseVersion=0,
+                      hypothesis="全市场观察价格修复的差异", falsifier="同池扣费后不优于对照",
+                      comparison="对照相同持有期的等权组合", funding=dict(capital=-1, reason="本金"))
+
+    with pytest.raises(RuntimeError if failure == "transport" else ValidationError):
+        daily_python.choose_direction(invoke, "研究", [dict(id="qlib")], ["GEM"], {}, {})
+    assert len(calls) == 1
+
+
+def test_static_revision_keeps_frozen_pool_and_budget_after_correction(tmp_path, monkeypatch):
+    lab = PaperLab(tmp_path / "paper.db", lambda: None)
+    with lab.db() as db:
+        lab.jobs.schema(db)
+        spec = dict(pool="COHORT", codes=["300001"], capital=250000,
+                    rule=dict(name="原版", hypothesis="原组合"))
+        for version, known in enumerate(["2026-09-01", None, "2026-12-04"], 1):
+            old = dict(universe=dict(label="GEM", knownAt=known), funding=dict(amount=250000))
+            db.execute("INSERT INTO paper_version VALUES(?,?,?,?,'2026-12-01')",
+                       (version, str(version), json.dumps(spec), json.dumps(dict(dailyResearch=old))))
+    monkeypatch.setattr(daily_python, "pools", lambda *_: {
+        pool: dict(codes=["600001"], start="2026-11-01", knownAt="2026-11-01") for pool in ("GEM", "COHORT")
+    })
+    monkeypatch.setattr(daily_python, "discover_public", lambda *_: [])
+    calls = []
+
+    def invoke(schema, prompt):
+        assert schema.model_json_schema()["properties"]["baseVersion"]["enum"] == [0, 1]
+        calls.append(prompt)
+        return schema(mechanism="资金行为", sourceId="qlib", pool="COHORT" if len(calls) == 1 else "GEM",
+                      hypothesis="仅调整持有期以检验反转", falsifier="同池扣费后不优于对照",
+                      comparison="对照原组合的持有期", baseVersion=1, funding=dict(capital=800000, reason="新本金"))
+
+    plan = daily_python.prepare(lab.jobs, dict(strategyCapital=True, researchDate="2026-12-03",
+                                               researchCutoff="2026-12-03T15:00:00+08:00"), invoke)
+    assert len(calls) == 2 and plan["direction"]["pool"] == plan["universe"]["label"] == "GEM"
+    assert plan["capital"] == plan["funding"]["amount"] == plan["direction"]["funding"]["capital"] == 250000
+    assert plan["codes"] == ["300001"] and plan["universe"]["knownAt"] == "2026-09-01"

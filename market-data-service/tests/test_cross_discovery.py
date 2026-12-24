@@ -107,14 +107,19 @@ def test_cadence_requires_two_regular_revisions_and_rotates_sources(jobs):
         assert discovery.due(db, CUTOFF)
     calls = []
 
-    def invoke(_, prompt):
+    def invoke(schema, prompt):
         calls.append(prompt)
+        fields = schema.model_json_schema()["properties"]
+        assert fields["sourceId"]["enum"] == [obs.FLOWS]
+        assert fields["mechanism"]["enum"] == [card(True)["mechanism"]]
+        assert fields["pool"]["enum"] == ["MARKET_DAILY"] and fields["baseVersion"]["enum"] == [0]
         assert DAYS[-12] in prompt and "holdoutDays" in prompt
         assert obs.MISSED not in prompt and obs.FLOWS in prompt and OLD not in prompt
         return choose(True, baseVersion=int(len(calls) == 1))
 
     plan = daily_python.prepare(jobs, DAILY, invoke)
     assert len(calls) == 2
+    assert plan["directionCheck"]["attempts"] == 2
     assert plan["discoveryPlan"]["offered"] == [card(True)]
     assert plan["researchStart"] == "2026-09-12" and plan["capital"] == 100000
     assert "dynamicParent" not in plan

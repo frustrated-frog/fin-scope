@@ -244,7 +244,7 @@ def invoke(output_type, message, context=None, *, model=RESEARCH_MODEL, public_s
         try:
             return output_type.model_validate_json(answer)
         except ValidationError as exc:
-            if output_type is not daily_python.Direction:
+            if not issubclass(output_type, daily_python.Direction):
                 raise
             return daily_python.shorten_direction(answer, exc, invoke)
 
