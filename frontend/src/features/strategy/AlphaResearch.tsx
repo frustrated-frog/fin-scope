@@ -76,6 +76,7 @@ export type PythonResearch = {
   state: string;
   message: string;
   direction?: { mechanism: string; hypothesis: string; falsifier: string; comparison: string; baseVersion?: number };
+  directionCheck?: { attempts: number; corrections: string[] } | null;
   source?: { title: string; url?: string };
   enrollment?: string;
   funding?: { amount: number; reason: string };
@@ -640,7 +641,8 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
                   ? `${data.momentumForward.day} · ${data.momentumForward.commonCloses} 个共同收盘 · 开户以来最短持有 ${percent(data.momentumForward.net)}／原规则 ${percent(data.momentumForward.control)}`
                   : '等待首个共同收盘'}
               </p>}
-              {study.key === '1' && <RecentPairReview result={data.momentumForward?.recent} />}
+              {(study.key === '1' || study.key === String(data.momentumForward?.id)) &&
+                <RecentPairReview result={data.momentumForward?.recent} />}
               {study.key === '1' && data.capitalForward && <CapitalForward result={data.capitalForward} open={onPaperAccount} />}
               {study.key === '1' && data.minuteAudit && <MinuteAudit result={data.minuteAudit} />}
               {study.revisions && <QuoteRevisionComparison study={study.revisions} />}

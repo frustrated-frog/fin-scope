@@ -66,6 +66,7 @@ test('filters Astra research, reads the selected method and keeps the correct da
   const user = userEvent.setup();
   const second: PythonResearch = {
     ...job, id: 41, direction: { ...job.direction!, hypothesis: '降仓是否有效？', mechanism: '风险溢价' },
+    directionCheck: { attempts: 2, corrections: ['sourceId 未在本轮来源清单中'] },
     forward: [{ id: 48, day: '2026-12-12', days: 1, net: 0, excess: null }],
   };
   render(<AstraDesk jobs={[job, second]} campaigns={[]}>{item => <span>结果 {item.id}</span>}</AstraDesk>);
@@ -74,12 +75,14 @@ test('filters Astra research, reads the selected method and keeps the correct da
   await user.click(screen.getByRole('button', { name: '风险溢价' }));
   expect(screen.getByRole('link')).toHaveAttribute('href', '#cross-research-41');
   expect(screen.getByText('结果 41')).toBeInTheDocument();
+  expect(screen.getByText('选题纠正后通过 · 来源编号 未在本轮来源清单中')).toBeVisible();
   expect(screen.getByRole('region', { name: '研究假设' })).toHaveTextContent('降仓是否有效？');
   await user.type(screen.getByRole('searchbox'), '#40');
   expect(screen.queryByRole('link')).toBeNull();
   await user.click(screen.getByRole('button', { name: '清除筛选' }));
   expect(screen.getByRole('link')).toHaveAttribute('href', '#cross-research-40');
   expect(screen.queryByText('结果 41')).toBeNull();
+  expect(screen.queryByText(/选题纠正后通过/)).toBeNull();
 });
 
 test('retains the actual task message even when no Astra hypothesis exists', () => {

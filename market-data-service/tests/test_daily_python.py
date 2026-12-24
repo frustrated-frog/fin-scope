@@ -119,7 +119,8 @@ def test_new_strategy_uses_its_capital_for_research_and_single_forward_book(tmp_
     request = dict(dailyPython=True, strategyCapital=True, researchDate="2026-12-03",
                    capital=2_300_000, funding={"amount": 2_300_000, "reason": "按组合权重"},
                    origin="独立实验", pool="COHORT", source="登记研究池", codes=["600000"],
-                   autoStart=False, direction={}, researchSource={}, researchFeedback=[])
+                   autoStart=False, direction={}, researchSource={}, researchFeedback=[],
+                   directionCheck=dict(attempts=2, corrections=["sourceId 未在本轮来源清单中"]))
     job = lab.jobs.submit(request)["jobId"]
     program = Program(name="研究策略", hypothesis="可复核的测试假设", factor="测试因子", code="def decide(ctx): pass")
     days = ["2026-12-01", "2026-12-02", "2026-12-03"]
@@ -133,6 +134,7 @@ def test_new_strategy_uses_its_capital_for_research_and_single_forward_book(tmp_
                          {}, days[0], unexpected)
     [report] = daily_python.reports(lab.jobs)
     [version] = report["versions"]
+    assert report["directionCheck"] == request["directionCheck"]
     assert version["capital"] == 2_300_000 and version["lifecycle"] == "RUNNING"
     with lab.db() as db:
         assert json.loads(db.execute("SELECT book FROM paper_account").fetchone()[0])["cash"] == 2_300_000

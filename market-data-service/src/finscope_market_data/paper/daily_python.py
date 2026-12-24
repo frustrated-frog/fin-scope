@@ -867,6 +867,7 @@ def reports(jobs):
                 id=job["id"], day=request["researchDate"], state=job["state"], dynamicUniverse=bool(request.get("dynamicUniverse")),
                 message=(json.loads(job["log"]) or ["等待实验任务"])[-1],
                 direction=request.get("direction"), source=request.get("researchSource"),
+                directionCheck=request.get("directionCheck"),
                 versions=[{k: v[k] for k in ("id", "capital", "name", "started", "lifecycle")} for v in versions],
                 pair=report.get("pair", []), enrollment=report.get("enrollment"),
                 funding=report.get("funding") or request.get("funding"),

@@ -248,6 +248,11 @@ export function AstraDesk({ jobs, campaigns, children }: {
           <div className="rp-heading"><strong><em>#{job.id}</em> {current.name}</strong><time>{job.day}</time></div>
           <div className="rp-byline">
             {direction?.mechanism && <b>{direction.mechanism}</b>}
+            {job.directionCheck && <span>{job.directionCheck.attempts === 1
+              ? '选题首次校验通过'
+              : '选题纠正后通过 · ' + job.directionCheck.corrections.join('、')
+                .replace('sourceId', '来源编号').replace('pool', '股票池').replace('baseVersion', '父版本')
+                .replace('mechanism', '机制')}</span>}
             {job.funding && <span>虚拟本金 <b>¥{amount(job.funding.amount)}</b></span>}
             {!!direction?.baseVersion && <span>从 #{direction.baseVersion} 独立迭代</span>}
             {job.source?.title && <span>来源 {job.source.url
