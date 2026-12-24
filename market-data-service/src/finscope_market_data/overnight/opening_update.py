@@ -1,7 +1,7 @@
 """Forecast the remaining 25 minutes from a completed raw opening bar."""
 from collections import Counter
 from datetime import date, datetime, timedelta
-from math import log1p
+from math import copysign, expm1, log1p
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression, Ridge
@@ -13,6 +13,8 @@ from finscope_market_data.overnight.return_distribution import describe, digest
 from finscope_market_data.overnight.tail_selection import MIN_PEERS, TARGET
 
 VERSION = 'overnight-opening-update-v1'
+BLEND_VERSION = 'opening-move-blend-v1'
+BLEND = 'moveBlendProbability'
 START = '09:35'
 DEADLINE = '09:40'
 TRAIN_DAYS = 60
@@ -115,13 +117,22 @@ def fit(samples, day):
     volatility = Ridge(alpha=12.).fit(z[train], np.minimum(abs(y[train]), .05), sample_weight=weights)
     relative = y[~train] / np.maximum(volatility.predict(z[~train]), .001)
     tails = describe(relative, w / w.sum())
-    model.update(direction=direction.coef_[0].tolist(), bias=float(direction.intercept_[0]),
+    model.update(moveBlendVersion=BLEND_VERSION, direction=direction.coef_[0].tolist(), bias=float(direction.intercept_[0]),
                  size=size.coef_.tolist(), intercept=float(size.intercept_),
                  volatility=volatility.coef_.tolist(), level=float(volatility.intercept_),
                  tails=[tails['p10'], tails['p90']],
                  probabilityFit=adjust(direction.predict_proba(z[~train])[:, 1] - .5, up[~train] - .5, .05),
                  returnFit=adjust(size.predict(z[~train]), np.clip(y[~train], -.05, .05), .003))
     return model
+
+
+def blend_probability(base, expected, absolute_move):
+    """Equal weights for direction and a Laplace approximation to the calibrated move."""
+    # In a centered Laplace distribution the scale equals the mean absolute deviation.
+    # Use the existing absolute-move forecast as its proxy, with the same floor as the interval.
+    ratio = expected / max(.001, absolute_move)
+    implied = .5 - .5 * copysign(1., ratio) * expm1(-abs(ratio))
+    return (base + implied) / 2
 
 
 def predict(model, bar):
@@ -133,5 +144,8 @@ def predict(model, bar):
     expected = float(z @ model['size'] + model['intercept']) * scale + offset
     size = max(.001, float(z @ model['volatility'] + model['level']))
     low, high = model['tails']
-    return {'probability': float(np.clip(p, 0., 1.)), 'expected': expected,
-            'p10': low * size, 'p90': high * size}
+    result = {'probability': float(np.clip(p, 0., 1.)), 'expected': expected,
+              'p10': low * size, 'p90': high * size}
+    if model.get('moveBlendVersion') == BLEND_VERSION:
+        result[BLEND] = blend_probability(result['probability'], expected, size)
+    return result

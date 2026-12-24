@@ -29,6 +29,7 @@ const directionNames = {
   persistenceProbability: '个股早盘双周期确认',
   gapProbability: '低开缺口反弹',
   flatAdjustedProbability: '窄幅平盘校正',
+  moveBlendProbability: '方向与涨跌幅融合',
 };
 
 function DirectionCheck({ stats }: { stats: OpeningDirection }) {
@@ -223,6 +224,7 @@ export function OvernightOpeningCheck({ data, cutoff, onCutoffChange }: {
             主预测 · {directionNames[selection?.field ?? 'baseProbability']} · {day.samples ? `命中 ${day.correct} / ${day.samples}` : `已取价 ${day.quotes} / ${day.candidates}`}
           </b>}
       </div>
+      {!extremes && day.levelOnly && <p className="on-check-empty">当天主预测校准后，所有股票的上涨概率相同，主预测不排前 25%。</p>}
       <StockRows rows={day.rows} replay={replay} extremes={extremes} />
       {extremes ? <p className="on-check-empty">蓝色序号为各列前 25% 名次。上涨概率来自原榜方向试验，历史强涨率取此前 20 个有效原榜日。训练与校准截至 {day.trainingThrough}。＊除权待核。</p>
         : <p className="on-check-empty">蓝带为剩余涨跌幅区间，中央线为零，圆点为实际值，越界标橙。更新后净收益仅在结算后用同一入场价折算。

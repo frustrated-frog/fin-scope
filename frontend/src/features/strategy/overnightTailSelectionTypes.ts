@@ -109,10 +109,11 @@ export interface OpeningGroup extends OpeningMetrics {
   extremes?: OpeningExtremes;
   windows: Array<OpeningMetrics & {
     day: string; signalDate: string; trainingThrough: string; family: EstimateFamily; rows: OpeningRow[];
+    levelOnly?: boolean;
     directionSelection?: {
       field: 'baseProbability' | 'cohortProbability' | 'activityProbability' | 'typicalProbability'
         | 'balancedProbability' | 'confirmedProbability' | 'fusedProbability' | 'reboundProbability'
-        | 'persistenceProbability' | 'gapProbability' | 'flatAdjustedProbability';
+        | 'persistenceProbability' | 'gapProbability' | 'flatAdjustedProbability' | 'moveBlendProbability';
       days: number; samples: number; through: string | null;
     } | null;
   }>;

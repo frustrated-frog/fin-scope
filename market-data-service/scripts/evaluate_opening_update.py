@@ -29,6 +29,8 @@ def run(database, output, *, accuracy=False):
         temporary.write_text(json.dumps(summary, ensure_ascii=False, allow_nan=False))
         temporary.replace(output / 'summary.json')
     print(path)
+    if 'moveBlendByStock' in summary:
+        print('moveBlendByStock', summary['moveBlendByStock'])
     print('fusedByStock', summary['fusedByStock'])
     print('reboundByStock', summary['reboundByStock'])
     print('persistenceByStock', summary['persistenceByStock'])

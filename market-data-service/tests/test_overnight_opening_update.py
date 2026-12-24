@@ -124,8 +124,17 @@ def test_real_cohort_once_per_stock_restart_and_first_exit_net_bridge(opening):
         assert review.report(db, end, count=1)['skipped'][0]['reason'] == 'UNVERIFIED'
 
 
-def test_ten_oclock_refresh_prioritizes_sealed_quotes_once_across_lists_and_restarts(opening):
-    auto, now, calls = opening
+@pytest.fixture
+def mixed_opening(opening):
+    auto, _, _ = opening
+    with auto.service.store.connect() as db:
+        db.execute("UPDATE overnight_outcome SET payload=json_set(payload,'$.targets[0].actualNetReturn',0.2)"
+                   " WHERE prediction_id LIKE ?", ('%' + CODES[0],))
+    return opening
+
+
+def test_ten_oclock_refresh_prioritizes_sealed_quotes_once_across_lists_and_restarts(mixed_opening):
+    auto, now, calls = mixed_opening
     auto.tick()
     calls.clear()
     previous = previous_session(START.date())
@@ -151,7 +160,11 @@ def test_ten_oclock_refresh_prioritizes_sealed_quotes_once_across_lists_and_rest
     assert not restarted.opening.pending_exits(now[0])
     with service.store.connect() as db:
         scores = review.report(db, now[0], count=1)
+        paired = scores['moveBlendByStock'][0]
+        assert paired['duplicates'] == paired['comparison']['samples'] == 6
+        assert paired['comparison']['previousField'] == 'baseProbability'
         for group in scores['groups']:
+            assert group['accuracy']['moveBlendComparison']['samples'] == 6
             assert group['samples'] == 6
             assert all(r['actualMove'] == pytest.approx(.02) for r in group['windows'][0]['rows'])
 
@@ -290,11 +303,8 @@ def test_calibration_uses_second_exit_when_first_is_missing_and_deduplicates(ope
         assert any(r[:2] == (str(trade), CODES[0]) for r in rows)
 
 
-def test_direction_is_frozen_reverified_and_legacy_quotes_stay_unpaired(opening):
-    auto, now, _ = opening
-    with auto.service.store.connect() as db:
-        db.execute("UPDATE overnight_outcome SET payload=json_set(payload,'$.targets[0].actualNetReturn',0.2)"
-                   " WHERE prediction_id LIKE ?", ('%' + CODES[0],))
+def test_direction_is_frozen_reverified_and_legacy_quotes_stay_unpaired(mixed_opening):
+    auto, now, _ = mixed_opening
     auto.tick()
     plan = auto.store.get(window.plan_key(DAY))
     quote = auto.store.get(window.quote_key(DAY, CODES[0]))
@@ -1013,6 +1023,69 @@ def test_dual_confirmation_combines_identical_exits_once_and_keeps_fees_separate
     assert first['comparison']['samples'] == 2 and first['comparison']['fallbacks'] == 1
     assert first['comparison']['blockedFalseAlarms'] == 1
     assert other['costBps'] == 30 and other['comparison']['samples'] == 1
+
+
+def test_move_blend_is_sealed_and_never_added_to_legacy_quotes(mixed_opening):
+    auto, _, _ = mixed_opening
+    auto.tick()
+    plan = auto.store.get(window.plan_key(DAY))
+    original = auto.store.get(window.quote_key(DAY, CODES[0]))
+    assert model.BLEND in original and original['probability'] == original['baseProbability']
+    assert window.verified_quote(plan, CODES[0], original, END)
+    changed = {k: v for k, v in original.items() if k != 'fingerprint'}
+    assert not window.verified_quote(plan, CODES[0], window.seal({**changed, model.BLEND: 0.}), END)
+    old = {k: v for k, v in plan.items() if k != 'fingerprint'}
+    fit = {k: v for k, v in plan['model'].items() if k != 'moveBlendVersion'}
+    legacy = window.seal({**old, 'model': fit})
+    assert window.valid_plan(legacy, DAY, END)
+    del changed[model.BLEND]
+    changed['planId'] = legacy['fingerprint']
+    assert window.verified_quote(legacy, CODES[0], window.seal(changed), END)
+    wrong = window.seal({**old, 'model': {**fit, 'moveBlendVersion': 'wrong'}})
+    assert not window.valid_plan(wrong, DAY, END)
+
+
+def test_move_blend_keeps_stock_differences_when_base_slope_is_zero(opening):
+    auto, _, _ = opening
+    auto.tick()
+    fit = auto.store.get(window.plan_key(DAY))['model']
+    bar = price(DAY, '09:35')
+    constant = {**fit, 'probabilityFit': [0., -.01]}
+    up = model.predict({**constant, 'returnFit': [0., .02]}, bar)
+    down = model.predict({**constant, 'returnFit': [0., -.02]}, bar)
+    assert up['probability'] == down['probability'] == .49
+    assert down[model.BLEND] < .49 < .5 < up[model.BLEND]
+    assert model.blend_probability(.5, 0., .001) == .5
+    assert model.blend_probability(.5, .001, 0.) == model.blend_probability(.5, .01, .01)
+    assert model.blend_probability(.5, 1., .001) == .75
+    rows = [{'probability': .49, 'cohortProbability': .4 + i / 20} for i in range(6)]
+    opening_direction.rank(rows, level_only=True)
+    assert not any('baseRank' in r for r in rows)
+    assert rows[-1]['cohortRank'] == 1
+
+
+def test_move_blend_needs_both_lists_and_beats_same_count_without_backfilling_old_days():
+    rows = []
+    for d in range(8):
+        for i, code in enumerate(CODES):
+            probabilities = dict.fromkeys(opening_direction.FIELDS, .49)
+            probabilities[model.BLEND] = .6 if i >= 3 else .4
+            rows.append((f'2026-12-{d+1:02d}', code, .01 if i >= 3 else 0., probabilities))
+
+    def select(cutoffs):
+        return opening_direction.select(rows, DAY, fields=opening_direction.FIELDS,
+                                        by_cutoff={cutoff: rows for cutoff in cutoffs})
+
+    assert select(['14:30'])['field'] == opening_direction.BASE
+    chosen = select(['14:30', '14:45'])
+    assert chosen['field'] == model.BLEND
+    assert chosen['scores'][model.BLEND]['extraHits'] == 24
+    assert chosen['scores'][model.BLEND]['withoutBestVsSameCount'] == 42
+    for _, _, move, p in rows:
+        p[opening_direction.BASE] = .499 if move > 0 else .49
+    assert select(['14:30', '14:45'])['field'] == opening_direction.BASE
+    del rows[0][3][model.BLEND]
+    assert model.BLEND not in select(['14:30', '14:45'])['scores']
 
 
 def test_paired_accuracy_keeps_fallbacks_and_separates_missing_and_unverified():

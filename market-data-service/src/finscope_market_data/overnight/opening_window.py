@@ -130,7 +130,7 @@ def valid_plan(plan, day, through):
             and (typical is None or (cohort is not None and typical.get('version') == opening_activity.TYPICAL_VERSION
                  and typical.get('cohortId') == cohort['trainingId']))
             and (selection is None or (activity is not None and cohort is not None
-                 and selection['field'] in opening_direction.available_fields(cohort, activity)
+                 and selection['field'] in opening_direction.available_fields(cohort, activity, fit)
                  and (selection['through'] is None or selection['through'] < day)))
             and (activity is None or (cohort is not None and activity.get('version') == opening_activity.VERSION
                  and activity.get('cohortId') == cohort['trainingId']))
@@ -140,7 +140,8 @@ def valid_plan(plan, day, through):
             and (cohort is None or (fit is not None and cohort['version'] == opening_direction.VERSION
                  and cohort['days'] == model.CALIBRATION_DAYS and cohort['start'] == fit['calibrationStart']
                  and cohort['through'] == fit['through']))
-            and (fit is None or (fit['start'] <= fit['trainingThrough'] < fit['calibrationStart']
+            and (fit is None or (fit.get('moveBlendVersion', model.BLEND_VERSION) == model.BLEND_VERSION
+                 and fit['start'] <= fit['trainingThrough'] < fit['calibrationStart']
                  <= fit['through'] < day and fit['days'] >= model.TRAIN_DAYS + model.CALIBRATION_DAYS)))
 
 
@@ -280,7 +281,7 @@ def prepare(db, day):
                         forward.setdefault(row[:2], row)
                 plan['directionSelection'] = opening_direction.select(
                     forward.values(), day, by_cutoff=by_cutoff,
-                    fields=opening_direction.available_fields(plan['cohortModel'], plan['activityModel']))
+                    fields=opening_direction.available_fields(plan['cohortModel'], plan['activityModel'], fit))
             plan['extremeModel'] = opening_extremes.fit(training + holdout, day)
     return plan
 

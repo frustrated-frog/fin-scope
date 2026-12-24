@@ -123,8 +123,19 @@ test('does not assign a rank or a hit before the collection window closes', asyn
   expect(screen.queryByText(/强涨 Brier/)).not.toBeInTheDocument();
 });
 
+test('explains a constant primary forecast only for the corresponding day', async () => {
+  const group = openingReplay.groups[0];
+  const windows = [{ ...latest, levelOnly: true }, group.windows[1]];
+  render(<OvernightOpeningCheck data={{ forward, openingReplay: { ...openingReplay, groups: [{ ...group, windows }] } }}
+    cutoff="14:45" onCutoffChange={vi.fn()} />);
+  expect(screen.getByText(/主预测不排前 25%/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '12-21' }));
+  expect(screen.queryByText(/主预测不排前 25%/)).not.toBeInTheDocument();
+});
+
 test.each([
   ['activityProbability', '开盘量价'],
+  ['moveBlendProbability', '方向与涨跌幅融合'],
   ['typicalProbability', '十日走势与量能'],
   ['balancedProbability', '开盘与十点预期差'],
   ['confirmedProbability', '尾盘三时点确认'],

@@ -22,6 +22,7 @@ COMPARISONS = {
     opening_direction.PERSISTENCE: ('persistence', opening_persistence.VERSION, opening_direction.REBOUND),
     opening_direction.GAP: ('gap', opening_gap.VERSION, opening_direction.PERSISTENCE),
     opening_direction.FLAT: ('flat', opening_flat.VERSION, opening_direction.GAP),
+    model.BLEND: ('moveBlend', model.BLEND_VERSION, opening_direction.BASE),
 }
 
 
@@ -154,13 +155,21 @@ def paired_accuracy(windows, field):
         result['previousField'] = previous
         result['blockedFalseAlarms'] = result['previous']['falseAlarms'] - result[name]['falseAlarms']
         result['lostHits'] = result['previous']['hits'] - result[name]['hits']
-    if field == opening_direction.FLAT:
-        removed = [r for r in scored if r[field] <= .5 < r[previous]]
+    if field in (opening_direction.FLAT, model.BLEND):
         same = [opening_flat.same_count_correct((r['code'], r[previous], r[field], r['actualMove'] > 0)
                                                   for r in batch) for batch in days]
         extra = [sum(correct(r, field) for r in batch) - n for batch, n in zip(days, same)]
-        result.update(sameCountCorrect=sum(same), withoutBestVsSameCount=sum(extra) - max(extra) if len(extra) > 1 else None,
-                      blockedFlat=sum(r['actualMove'] == 0 for r in removed),
+        result.update(sameCountCorrect=sum(same),
+                      withoutBestVsSameCount=sum(extra) - max(extra) if len(extra) > 1 else None)
+    if field == model.BLEND:
+        result.update(previousField=previous,
+                      recoveredHits=sum(r[previous] <= .5 < r[field] and r['actualMove'] > 0 for r in scored),
+                      lostHits=sum(r[field] <= .5 < r[previous] and r['actualMove'] > 0 for r in scored),
+                      addedFalseAlarms=sum(r[previous] <= .5 < r[field] and r['actualMove'] <= 0 for r in scored),
+                      blockedFalseAlarms=sum(r[field] <= .5 < r[previous] and r['actualMove'] <= 0 for r in scored))
+    if field == opening_direction.FLAT:
+        removed = [r for r in scored if r[field] <= .5 < r[previous]]
+        result.update(blockedFlat=sum(r['actualMove'] == 0 for r in removed),
                       blockedDrops=sum(r['actualMove'] <= -opening_extremes.MOVE for r in removed),
                       lostStrong=sum(r['actualMove'] >= opening_extremes.MOVE for r in removed))
     if field in (opening_direction.REBOUND, opening_direction.PERSISTENCE, opening_direction.GAP):
@@ -278,6 +287,8 @@ def report(db, through, *, replay=False, count=5, archive=None):
         for cutoff, group in plan['groups'].items():
             rows = [evaluate_row(db, day, group['costBps'], r, quotes.get(r['code']), through) for r in group['rows']]
             for row in rows:
+                if model.BLEND in row:
+                    row['moveBlendFallback'] = False
                 if 'activityProbability' in row:
                     row['activityFallback'] = row['code'] not in plan['activityModel']['references']
                 if opening_direction.TYPICAL in row:
@@ -299,12 +310,15 @@ def report(db, through, *, replay=False, count=5, archive=None):
                 if opening_direction.FLAT in row:
                     bar = MinuteBar.model_validate(quotes[row['code']]['bar'])
                     row['flatFallback'] = opening_flat.flat_risk(plan['cohortModel']['flat'], bar) is None
+            selection = plan.get('directionSelection')
+            level_only = (plan['model']['probabilityFit'][0] == 0
+                          and (not selection or selection['field'] == opening_direction.BASE))
             if through >= window.bounds(day)[1]:
-                opening_direction.rank(rows)
+                opening_direction.rank(rows, level_only=level_only)
                 opening_extremes.mark(rows)
             windows.append({'day': day, 'cutoff': cutoff, 'signalDate': group['signalDate'], 'family': group['family'],
                             'costBps': group['costBps'], 'trainingThrough': plan['model']['through'],
-                            'directionSelection': plan.get('directionSelection'),
+                            'directionSelection': selection, 'levelOnly': level_only,
                             'rows': rows, **metrics(rows)})
     groups = []
     for cutoff, cost in sorted({(w['cutoff'], w['costBps']) for w in windows}):
@@ -322,6 +336,7 @@ def report(db, through, *, replay=False, count=5, archive=None):
         groups.append(group)
     return {'version': model.VERSION, 'origin': 'REPLAY' if replay else 'FORWARD',
             'through': through.isoformat(), 'groups': groups, 'skipped': skipped,
+            'moveBlendByStock': by_stock(windows, model.BLEND),
             'fusedByStock': by_stock(windows, opening_direction.FUSED),
             'reboundByStock': by_stock(windows, opening_direction.REBOUND),
             'persistenceByStock': by_stock(windows, opening_direction.PERSISTENCE),
