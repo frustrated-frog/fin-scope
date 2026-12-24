@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import * as client from '../../shared/api/client';
 import { AstraDesk } from './ResearchPanels';
+import { RecentPairReview, type RecentPair } from './ForwardReview';
 import type { VariantStudy } from './VariantComparison';
 import { CrossSectionResearch, ManagedComparisons, type CrossCampaign } from './CrossSectionResearch';
 
@@ -41,8 +42,32 @@ function pairedCampaign() {
   return batch;
 }
 
+const recent: RecentPair = {
+  start: '2026-11-24', end: '2026-11-27', benchmark: -0.01, grossGap: -15, feeSaving: 5, pnlGap: -10,
+  strategy: { opening: 1000, pnl: -20, fees: 5, beforeFees: -15, net: -.02, fills: 1, repurchases: 0 },
+  control: { opening: 1100, pnl: -10, fees: 10, beforeFees: 0, net: -10 / 1100, fills: 2, repurchases: 1 },
+  reason: null,
+};
+
+it('动量同步对照展示实际时点、缺失收盘和费用，不借用日频的单股贡献', () => {
+  const { rerender } = render(<RecentPairReview result={{ ...recent, benchmark: null,
+    coverage: { observed: 120, expected: 144, missingCloses: ['2026-11-25'], stale: 1 } }} />);
+  const panel = screen.getByRole('region', { name: '近三日模拟对照' });
+  expect(panel).toHaveTextContent('五分钟记录 120 / 144');
+  expect(panel).toHaveTextContent('缺少收盘 2026-11-25');
+  expect(panel).toHaveTextContent('费用影响 +5.00 元');
+  expect(panel).toHaveTextContent('缺基准');
+  expect(panel).toHaveTextContent('最短持有 0 次，原规则 1 次');
+  expect(screen.queryByLabelText('近三日单股差额')).toBeNull();
+  rerender(<RecentPairReview result={{ unavailable: '缺少同步成交记录' }} />);
+  expect(screen.getByText(/缺少同步成交记录/)).toBeVisible();
+  expect(screen.queryByLabelText('近三日扣费前后对照')).toBeNull();
+});
+
 it('前向列表与详情切换同一对模拟账户，缺少资料不沿用前一组或历史收益', () => {
   const batch = pairedCampaign();
+  batch.studies[0].forwardReview!.recent = { ...recent,
+    stocks: [{ code: '600001', strategy: -20, control: -10, gap: -10 }] };
   const pending = campaign();
   pending.id = 82;
   pending.studies[0].forwardReview = {
@@ -63,12 +88,15 @@ it('前向列表与详情切换同一对模拟账户，缺少资料不沿用前�
   expect(blocks).toHaveTextContent('11-02 至 11-13');
   expect(blocks).toHaveTextContent('11-16 至 11-27');
   expect(details.getByRole('table', { name: '前向交易质量' })).toHaveTextContent('34.50');
+  expect(details.getByRole('table', { name: '近三日单股差额' })).toHaveTextContent('600001');
+  expect(details.getByLabelText('近三日模拟对照')).toHaveTextContent('扣费后差额 -10.00 元');
   expect(screen.getByLabelText('交易阶段归因')).toHaveTextContent('缺少完整逐笔明细');
   fireEvent.click(list.getByRole('button', { name: /研究 #82/ }));
   expect(preview.getByText('双方收盘日期不一致')).toBeVisible();
   expect(preview.queryByRole('table')).toBeNull();
   expect(preview.queryByText('+3.10%')).toBeNull();
   expect(screen.queryByLabelText('前向持续验证')).toBeNull();
+  expect(screen.queryByLabelText('近三日单股差额')).toBeNull();
   fireEvent.click(within(screen.getByLabelText('日频回测阶段')).getByText('留出段'));
   expect(preview.getByText('+3.10%')).toBeVisible();
   expect(preview.queryByText('双方收盘日期不一致')).toBeNull();

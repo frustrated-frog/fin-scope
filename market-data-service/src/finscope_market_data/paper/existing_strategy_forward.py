@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import fmean
 
 from ..forecast.trading_calendar import next_session
-from . import cross_job, decision_inputs, ridge_pair, signal_studies
+from . import cross_job, decision_inputs, recent_pair, ridge_pair, signal_studies
 from .alpha_daily import get
 from .cross_protocol import ClockedProgram
 from .engine import ENGINE, INTERVAL, SHANGHAI, Rule, money
@@ -118,19 +118,24 @@ def register_capital(lab, opened_at):
         return versions
 
 
-def capital_status(db):
+def capital_status(db, day=None):
+    until = (day or "9999-12-30") + "Z"
     versions = db.execute("""SELECT v.id,v.spec,a.started,a.status,a.lifecycle FROM paper_version v
-        JOIN paper_account a ON a.id=v.id WHERE v.fingerprint IN (?,?) ORDER BY v.id""", tuple(CAPITAL_KEYS.values())).fetchall()
+        JOIN paper_account a ON a.id=v.id WHERE v.fingerprint IN (?,?) AND a.started<? ORDER BY v.id""",
+                          (*CAPITAL_KEYS.values(), until)).fetchall()
     if len(versions) != len(CAPITAL_KEYS):
         return None
     ids = [r["id"] for r in versions]
     closes = db.execute("""SELECT at FROM paper_point WHERE id IN (?,?) AND substr(at,12,5)='15:00'
-        AND json_array_length(point,'$.stale')=0 GROUP BY at HAVING count(*)=2 ORDER BY at""", ids).fetchall()
+        AND at<? AND json_array_length(point,'$.stale')=0 GROUP BY at HAVING count(*)=2 ORDER BY at""",
+                        (*ids, until)).fetchall()
     latest = closes[-1][0] if closes else None
     arms = []
     for item in versions:
         capital = json.loads(item["spec"])["capital"]
-        arm = dict(id=item["id"], capital=capital, started=item["started"], status=item["status"], lifecycle=item["lifecycle"])
+        arm = dict(id=item["id"], capital=capital, started=item["started"])
+        if not day:
+            arm.update(status=item["status"], lifecycle=item["lifecycle"])
         if latest:
             point = json.loads(db.execute("SELECT point FROM paper_point WHERE id=? AND at=?", (item["id"], latest)).fetchone()[0])
             totals = db.execute("""SELECT sum(json_extract(e.value,'$.action')='成交'),
@@ -139,13 +144,13 @@ def capital_status(db):
             arm.update(net=point["equity"]/capital-1, benchmark=point["benchmark"]/capital-1,
                        exposure=1-point["cash"]/point["equity"], fills=totals[0] or 0, belowLot=totals[1] or 0)
         arms.append(arm)
-    session = capital_session(db, ids, json.loads(versions[0]["spec"])["codes"])
+    session = capital_session(db, ids, json.loads(versions[0]["spec"])["codes"], until)
     return dict(day=latest[:10] if latest else None, closes=len(closes), arms=arms, session=session)
 
 
-def capital_session(db, ids, pool):
+def capital_session(db, ids, pool, until="9999"):
     day = db.execute("""SELECT substr(max(a.at),1,10) FROM paper_point a
-        JOIN paper_point b ON b.id=? AND b.at=a.at WHERE a.id=?""", (ids[1], ids[0])).fetchone()[0]
+        JOIN paper_point b ON b.id=? AND b.at=a.at WHERE a.id=? AND a.at<?""", (ids[1], ids[0], until)).fetchone()[0]
     if day is None:
         return None
     paired = db.execute("""SELECT a.at,a.point,b.point,x.payload,y.payload FROM paper_point a
@@ -261,22 +266,27 @@ def enroll_quality(lab, db, study, stamp):
     return evidence["versions"]
 
 
-def momentum_status(db):
-    account = db.execute("""SELECT a.id,a.started,a.book FROM paper_account a JOIN paper_version v ON a.id=v.id
-        WHERE v.fingerprint=?""", (MOMENTUM_KEY,)).fetchone()
+def momentum_status(db, day=None, store=None):
+    until = (day or "9999-12-30") + "Z"
+    account = db.execute("""SELECT a.id,a.started,v.spec FROM paper_account a JOIN paper_version v ON a.id=v.id
+        WHERE v.fingerprint=? AND a.started<?""", (MOMENTUM_KEY, until)).fetchone()
     if not account:
         return None
     values = db.execute("""SELECT at,point FROM paper_point
-        WHERE id=? AND substr(at,12,5)='15:00' AND json_type(point,'$.control') IS NOT NULL ORDER BY at""",
-                        (account["id"],)).fetchall()
+        WHERE id=? AND at<? AND substr(at,12,5)='15:00' AND json_type(point,'$.control') IN ('real','integer')
+        AND json_array_length(point,'$.stale')=0 AND coalesce(json_array_length(point,'$.unverifiedActions'),0)=0
+        ORDER BY at""", (account["id"], until)).fetchall()
     result = dict(id=account["id"], started=account["started"], commonCloses=len(values))
     if values:
-        book = json.loads(account["book"])
         point = json.loads(values[-1]["point"])
-        capital = db.execute("SELECT json_extract(spec,'$.capital') FROM paper_version WHERE id=?",
-                             (account["id"],)).fetchone()[0]
+        capital = json.loads(account["spec"])["capital"]
+        totals = db.execute("""SELECT
+            sum((SELECT count(*) FROM json_each(p.point,'$.events') WHERE value->>'action'='成交')),
+            sum((SELECT count(*) FROM json_each(p.point,'$.controlEvents') WHERE value->>'action'='成交'))
+            FROM paper_point p WHERE id=? AND at<=?""", (account["id"], values[-1]["at"])).fetchone()
         result.update(day=values[-1]["at"][:10], net=point["equity"]/capital-1, control=point["control"]/capital-1,
-                      benchmark=point["benchmark"]/capital-1, fills=book["fills"], controlFills=book["control"]["fills"])
+                      benchmark=point["benchmark"]/capital-1, fills=totals[0], controlFills=totals[1],
+                      recent=recent_pair.momentum(db, account["id"], values[-1]["at"], store))
     return result
 
 

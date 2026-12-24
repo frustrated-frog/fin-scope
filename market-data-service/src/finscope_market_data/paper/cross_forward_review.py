@@ -6,7 +6,7 @@ from enum import StrEnum
 from itertools import pairwise
 
 from ..forecast.trading_calendar import consecutive_observed_sessions, previous_session
-from . import cross_rights, forward_attribution, performance_ledger
+from . import cross_rights, forward_attribution, performance_ledger, recent_pair
 from .cross_enrollment import finite
 from .engine import SHANGHAI, money
 
@@ -73,7 +73,7 @@ def load_leg(db, job, family, version, cutoff, window=WINDOW, *, from_start=Fals
     return started, closes
 
 
-def executions(db, key, after, closes, holdings):
+def executions(db, key, after, closes, holdings, *, include_time=False):
     daily = {p["at"][:10]: [] for p in closes}
     rows = db.execute(
         """SELECT at,json_extract(point,'$.events') FROM paper_point
@@ -95,7 +95,8 @@ def executions(db, key, after, closes, holdings):
                 or event["fee"] < 0
             ):
                 raise ValueError("缺少成交价格、数量或税费")
-            daily[at[:10]].append(event)
+            # Audits compare each event with its frozen payload. Only the review needs the enclosing clock.
+            daily[at[:10]].append({**event, "at": at} if include_time else event)
     quantities = dict(holdings)
     for day, close in zip(daily.values(), closes, strict=True):
         for event in day:
@@ -180,7 +181,7 @@ def decide(total, blocks):
     return Verdict.WATCH, "两段表现尚未形成一致结论"
 
 
-def settled_window(db, store, job, study, cutoff, *, window=WINDOW):
+def settled_window(db, store, job, study, cutoff, *, window=WINDOW, include_time=False):
     pair = sorted(study["versions"], key=lambda v: v["control"])
     if (
         len(pair) != 2
@@ -223,6 +224,7 @@ def settled_window(db, store, job, study, cutoff, *, window=WINDOW):
                 before["at"] if before else started,
                 legs[-1],
                 before["holdings"] if before else {},
+                include_time=include_time,
             )
         )
     span = [str(prior), *days]
@@ -232,7 +234,7 @@ def settled_window(db, store, job, study, cutoff, *, window=WINDOW):
 
 
 def evaluate(db, store, job, study, cutoff):
-    window = settled_window(db, store, job, study, cutoff)
+    window = settled_window(db, store, job, study, cutoff, include_time=True)
     if not window:
         return {"verdict": Verdict.WATCH, "reason": "等待配对账户首次收盘", "days": 0}
     span, legs, events, opening, levels = window
@@ -249,7 +251,8 @@ def evaluate(db, store, job, study, cutoff):
     )
     if not expected or str(expected) != days[-1]:
         verdict, reason = Verdict.INCOMPLETE, "尚无最近交易日的共同收盘记录"
-    return {"verdict": verdict, "reason": reason, "blocks": blocks, "days": len(days), "total": total}
+    return {"verdict": verdict, "reason": reason, "blocks": blocks, "days": len(days), "total": total,
+            "recent": recent_pair.daily(legs, events, levels)}
 
 
 def review(db, store, job, study, cutoff=None):
@@ -262,4 +265,4 @@ def review(db, store, job, study, cutoff=None):
 
 
 def brief(report):
-    return {k: v for k, v in report.items() if k != "blocks"}
+    return {k: v for k, v in report.items() if k not in ("blocks", "recent")}

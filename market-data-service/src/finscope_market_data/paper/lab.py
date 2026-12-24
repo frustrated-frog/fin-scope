@@ -1036,8 +1036,8 @@ class PaperLab:
                     from .existing_strategy_study import summaries
                     from .minute_review import review as minute_review
                     with self.db() as db:
-                        validation = momentum_status(db)
-                        capital_forward = capital_status(db)
+                        validation = momentum_status(db, query.date, self.index_store)
+                        capital_forward = capital_status(db, query.date)
                         ridge_forward = ridge_pair_status(db, query.date)
                         live_audit = minute_review(db, query.date) if query.date else minute_review(db)
                     return {**snapshot(self.path.parent, query.date), "pythonResearch": daily_python.reports(self.jobs),

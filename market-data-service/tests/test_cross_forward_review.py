@@ -89,6 +89,35 @@ def report(db, study, i=20, missing=None, hour="15:00"):
     return forward.review(db, Index(missing), 9, study, datetime.fromisoformat(at(i, hour)))
 
 
+def test_recent_pnl_uses_prior_marks_and_excludes_prior_trades(db):
+    study = books(db)
+    writes = db.total_changes
+    assert report(db, study, 3)["recent"] is None
+    result = report(db, study, 11)
+    recent = result["recent"]
+    assert (recent["start"], recent["end"]) == (DAYS[8], DAYS[11])
+    assert recent["strategy"]["opening"] == 10080
+    assert recent["strategy"]["fills"] == 1 and recent["strategy"]["fees"] == 5
+    assert recent["control"]["pnl"] == 15
+    assert recent["grossGap"] == recent["pnlGap"] == 15 and recent["feeSaving"] == 0
+    assert recent["stocks"] == [
+        {"code": "600001", "strategy": 30, "control": 0, "gap": 30},
+        {"code": "600002", "strategy": 0, "control": 15, "gap": -15},
+    ]
+    assert recent["reason"] is None and "recent" not in forward.brief(result)
+    assert report(db, study, 11, missing=DAYS[9])["recent"]["benchmark"] is None
+    assert "没有成交" in report(db, study, 14)["recent"]["reason"]
+    assert db.total_changes == writes
+
+
+def test_recent_report_flags_identical_orders_and_unexplained_pnl(db):
+    study = books(db, same=True)
+    assert "成交相同" in report(db, study, 11)["recent"]["reason"]
+    change(db, 11, equity=10130, cash=8010)
+    recent = report(db, study, 11)["recent"]
+    assert "未分摊" in recent["attributionIssue"] and "stocks" not in recent
+
+
 def change(db, i, *, key=1, hour="15:00", **updates):
     (raw,) = db.execute("SELECT point FROM paper_point WHERE id=? AND at=?", (key, at(i, hour))).fetchone()
     db.execute(

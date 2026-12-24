@@ -25,9 +25,20 @@ type MissedOpening = {
   day: string;
   accounts: { account: number; codes: string[]; phase: keyof typeof openingLabels | null; rounds: number | null }[];
 };
+type RecentLeg = {
+  opening: number; net: number; pnl: number; beforeFees: number; fees: number; fills: number; repurchases: number;
+};
+export type RecentPair = { unavailable: string } | {
+  start: string; end: string; strategy: RecentLeg; control: RecentLeg; benchmark: number | null;
+  grossGap: number; feeSaving: number; pnlGap: number; reason: string | null;
+  stocks?: { code: string; strategy: number; control: number; gap: number }[];
+  attributionIssue?: string;
+  coverage?: { observed: number; expected: number; missingCloses: string[]; stale: number };
+};
 export type ForwardReview = {
   verdict: keyof typeof reviewLabels; reason: string; days: number; window: number; blockDays: number;
   total?: Period; blocks?: Period[]; opening?: OpeningAudit[]; lastMissedOpening?: MissedOpening;
+  recent?: RecentPair | null;
 };
 type Account = { id: number; control?: boolean; capital: number };
 type Props = { review: ForwardReview; versions: Account[] };
@@ -45,6 +56,54 @@ export function reviewRate(value: number | null, points = false) {
   return <span className={value > 0 ? 'positive' : value < 0 ? 'negative' : undefined}>
     {text}{!points && '%'}
   </span>;
+}
+
+function amount(value: number) {
+  return <span className={value > 0 ? 'positive' : value < 0 ? 'negative' : undefined}>{signed.format(value)}</span>;
+}
+
+export function RecentPairReview({ result }: { result?: RecentPair | null }) {
+  if (result === undefined) {
+    return null;
+  }
+  if (!result || 'unavailable' in result) {
+    return <p>近三日对照待补齐 · {result?.unavailable ?? '需要连续四个共同收盘点'}</p>;
+  }
+  const { coverage, stocks, strategy, control } = result;
+  const labels = coverage ? ['最短持有', '同步原规则'] : ['主策略', '对照'];
+  return <section className="fr-recent" aria-label="近三日模拟对照">
+    <div className="fr-observed">
+      <strong>近三日模拟 · {result.start} 至 {result.end} 收盘</strong>
+      <span>沪深 300 {reviewRate(result.benchmark)}</span>
+    </div>
+    {coverage && <p>五分钟记录 {coverage.observed} / {coverage.expected} 个时点
+      {coverage.missingCloses.length > 0 && ' · 缺少收盘 ' + coverage.missingCloses.join('、')}
+      {coverage.stale > 0 && ' · 旧价或权益待核 ' + coverage.stale + ' 次'}
+      {coverage.observed < coverage.expected && ' · 按两端估值计算，缺口未补成交'}</p>}
+    <table aria-label="近三日扣费前后对照">
+      <thead><tr><th>规则</th><th>期初 / 元</th><th>成交 / 笔</th><th>扣费前 / 元</th>
+        <th>税费 / 元</th><th>扣费后 / 元</th><th>收益率</th></tr></thead>
+      <tbody>{[strategy, control].map((leg, index) =>
+        <tr key={labels[index]}><th scope="row">{labels[index]}</th><td>{leg.opening.toFixed(2)}</td>
+          <td>{leg.fills}</td><td>{amount(leg.beforeFees)}</td><td>{leg.fees.toFixed(2)}</td>
+          <td>{amount(leg.pnl)}</td><td>{reviewRate(leg.net)}</td></tr>)}</tbody>
+    </table>
+    <div className="fr-bridge">
+      <span>扣费前差额 {amount(result.grossGap)} 元</span>
+      <span>费用影响 {amount(result.feeSaving)} 元</span>
+      <strong>扣费后差额 {amount(result.pnlGap)} 元</strong>
+    </div>
+    {result.reason && <p className="fr-caution">{result.reason}</p>}
+    {coverage && <p>当日卖出后又买回同一只股票，最短持有 {strategy.repurchases} 次，原规则 {control.repurchases} 次。
+      每股每日计一次。同步对照缺少逐股估值，仅比较账户总额。</p>}
+    {result.attributionIssue && <p>{result.attributionIssue}</p>}
+    {!!stocks?.length && <table aria-label="近三日单股差额">
+      <thead><tr><th>证券 · 按绝对差额取前三</th><th>主策略 / 元</th><th>对照 / 元</th><th>扣费后差额 / 元</th></tr></thead>
+      <tbody>{stocks.map(stock => <tr key={stock.code}><th scope="row">{stock.code}</th>
+        <td>{amount(stock.strategy)}</td><td>{amount(stock.control)}</td><td>{amount(stock.gap)}</td></tr>)}</tbody>
+    </table>}
+    <p>差额按{labels[0]}减{labels[1]}计算，费用节省计正。收益率各用期初权益，三日结果仅供复盘。</p>
+  </section>;
 }
 
 function Context({ review, versions }: Props) {
@@ -186,6 +245,7 @@ export function ForwardReviewDetail({ review, versions }: Props) {
       </table>
       <Differentiation total={total} />
     </>}
+    <RecentPairReview result={review.recent} />
     <OpeningHistory review={review} versions={versions} />
     <details><summary>查看 {blockDays} + {blockDays} 日判断条件和交易口径</summary>
       <p>开户后最近 {window} 个连续共同收盘日分成两段，后段接续前段权益。两组都要有实际成交，

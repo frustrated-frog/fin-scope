@@ -6,6 +6,7 @@ import { ReplayDesk, AstraDesk, ProposalDesk } from './ResearchPanels';
 import { AlphaMechanisms, type MechanismStudy, type AccountFeedback } from './AlphaMechanisms';
 import { CrossSectionResearch, ManagedComparisons, type CrossCampaign } from './CrossSectionResearch';
 import { studyLink } from './DailyResearchDesk';
+import { RecentPairReview, type RecentPair } from './ForwardReview';
 
 
 type Order = {
@@ -179,8 +180,8 @@ type Report = {
     }[] } | null;
   existingStudies?: ExistingStudy[];
   momentumForward?: { id: number; started: string; commonCloses: number; day?: string; net?: number;
-    control?: number; benchmark?: number };
-  capitalForward?: { day: string | null; closes: number; arms: { id: number; capital: number; status: string;
+    control?: number; benchmark?: number; recent?: RecentPair };
+  capitalForward?: { day: string | null; closes: number; arms: { id: number; capital: number; status?: string;
     net?: number; exposure?: number; fills?: number; belowLot?: number }[];
     session?: { day: string; at: string; common: number; sameInput: number; pricedIntervals: number;
       arms: { id: number; averageExposure: number; attempts: number; fillRate: number | null; fees: number;
@@ -636,9 +637,10 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
               {study.key === '1' && data.momentumForward && <p>
                 <button onClick={() => onPaperAccount?.(data.momentumForward!.id)}>独立模拟 #{data.momentumForward.id}</button>
                 {' · '}{data.momentumForward.commonCloses && data.momentumForward.net != null && data.momentumForward.control != null
-                  ? `${data.momentumForward.day} · ${data.momentumForward.commonCloses} 个共同收盘 · 最短持有 ${percent(data.momentumForward.net)}／原规则 ${percent(data.momentumForward.control)}`
+                  ? `${data.momentumForward.day} · ${data.momentumForward.commonCloses} 个共同收盘 · 开户以来最短持有 ${percent(data.momentumForward.net)}／原规则 ${percent(data.momentumForward.control)}`
                   : '等待首个共同收盘'}
               </p>}
+              {study.key === '1' && <RecentPairReview result={data.momentumForward?.recent} />}
               {study.key === '1' && data.capitalForward && <CapitalForward result={data.capitalForward} open={onPaperAccount} />}
               {study.key === '1' && data.minuteAudit && <MinuteAudit result={data.minuteAudit} />}
               {study.revisions && <QuoteRevisionComparison study={study.revisions} />}
