@@ -13,6 +13,11 @@ spec = importlib.util.spec_from_file_location(
 study = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(study)
 
+blend_spec = importlib.util.spec_from_file_location(
+    'opening_blend', Path(__file__).parents[1] / 'scripts/evaluate_opening_blend.py')
+blend = importlib.util.module_from_spec(blend_spec)
+blend_spec.loader.exec_module(blend)
+
 CODES = [f'60000{i}.SH' for i in range(6)]
 
 
@@ -82,3 +87,65 @@ def test_baselines_reset_each_day_and_missing_labels_have_no_rank():
     assert result['gapCorrect'] == result['sameCountCorrect'] == 1
     assert result['flatCorrect'] == 3 and result['blockedFalseAlarms'] == 2
     assert result['withoutBestVsGap'] == 1 and result['withoutBestVsSameCount'] == 0
+
+
+def archive(days):
+    windows = []
+    for day in days:
+        rows = []
+        for i, code in enumerate(CODES):
+            bar = MinuteBar(ended_at=f'{day}T09:35:00', open=10., high=10.1, low=9.99,
+                            close=10. + .01 * i, amount=1.e7)
+            rows.append({'code': code, 'bar': bar.model_dump(mode='json'), 'move': .01 if i % 2 else 0.})
+        windows.append({'day': day, 'rows': rows})
+    return {'origin': 'FIRST_BAR_GAP_CONTROL', 'version': study.opening_flat.VERSION, 'codes': CODES,
+            'first': days[0], 'last': days[-1], 'windows': windows, 'skipped': []}
+
+
+def test_blend_replay_predicts_before_matching_labels_and_keeps_prior_periods(monkeypatch):
+    days = study.sessions(date(2026, 1, 1), date(2026, 7, 1))[-82:]
+    warmup = archive(days[:-2])
+    first, last = archive(days[-2:-1]), archive(days[-1:])
+    seen = []
+    predict = blend.model.predict
+
+    def record(fitted, bar):
+        result = predict(fitted, bar)
+        seen.append((fitted['through'], bar.ended_at, result))
+        return result
+
+    monkeypatch.setattr(blend.model, 'predict', record)
+    report = blend.evaluate(warmup, [first, last])
+    assert not report['eligible'] and not report['corporateActionScreened']
+    earlier, later = report['periods']
+    assert earlier['summary']['samples'] == later['summary']['samples'] == 6
+    assert earlier['days'][0]['through'] == days[-3] and later['days'][0]['through'] == days[-2]
+    assert earlier['summary']['gainWithoutBest'] is None
+    before = seen[:6]
+    seen.clear()
+    first['windows'][0]['rows'][0]['move'] = None
+    revised = blend.evaluate(warmup, [first, last])['periods']
+    assert seen[:6] == before
+    assert revised[0]['summary']['samples'] == 5 and revised[0]['days'][0]['missingExit'] == 1
+    assert revised[1]['days'][0]['through'] == days[-3]
+    assert blend.evaluate(archive(days[-3:-2]), [first])['periods'][0]['summary']['unscored'] == 1
+
+
+def test_blend_replay_rejects_overlaps_changed_universe_duplicates_and_invalid_inputs():
+    warmup = archive(['2026-06-01'])
+    test = archive(['2026-06-02'])
+    with pytest.raises(ValueError, match='non-overlapping'):
+        blend.evaluate(warmup, [test, test])
+    with pytest.raises(ValueError, match='same version and universe'):
+        blend.evaluate(warmup, [{**test, 'codes': CODES[:-1]}])
+    rows = test['windows'][0]['rows']
+    rows.append(rows[0])
+    with pytest.raises(ValueError, match='duplicate'):
+        blend.evaluate(warmup, [test])
+    rows.pop()
+    rows[0]['move'] = float('nan')
+    with pytest.raises(ValueError, match='return'):
+        blend.evaluate(warmup, [test])
+    rows[0]['bar']['ended_at'] = '2026-06-02T10:00:00'
+    with pytest.raises(ValueError, match='first bar'):
+        blend.evaluate(warmup, [test])
