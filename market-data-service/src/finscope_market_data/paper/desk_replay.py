@@ -38,7 +38,7 @@ class StudyQuery(BaseModel):
     mode: Literal["capacity", "execution", "master", "market", "allocation", "style", "portfolio", "capitalPreview",
                   "personalResearch", "personalTrial", "alphaResearch", "alphaTrial", "alphaRegimes", "alphaMix", "alphaDecay",
                   "alphaMixCheck", "alphaMixCohort", "alphaSelection", "alphaRegistry", "alphaPair", "opportunityDesk",
-                  "eventPopulation", "accountRanking", "accountControl", "accountMonitor"]
+                  "eventPopulation", "accountRanking", "accountControl", "accountMonitor", "momentumTrial"]
     accountIds: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=200)
     personal: PersonalCommand | None = None
     researchJob: int | None = Field(default=None, gt=0)

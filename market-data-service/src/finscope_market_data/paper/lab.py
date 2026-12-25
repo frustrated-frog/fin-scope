@@ -987,6 +987,9 @@ class PaperLab:
         @router.post("/versions/desk-studies")
         def desk_study(query: desk_replay.StudyQuery):
             try:
+                if query.mode == "momentumTrial":
+                    from . import momentum_experiment
+                    return momentum_experiment.report(self.path, query.version, query.date, stamp())
                 if query.mode in ("personalResearch", "personalTrial"):
                     from . import personal_desk, personal_jobs
                     return personal_desk.handle(personal_jobs.isolated(self), query, stamp())

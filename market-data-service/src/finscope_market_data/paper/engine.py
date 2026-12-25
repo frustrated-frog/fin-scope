@@ -52,6 +52,7 @@ class EntryAllocation:
     candidate_limit: int
     budget_weight: float
     priority: Callable[[datetime, str], str] | None = None
+    blocked_buys: frozenset[str] = frozenset()
 
 
 def score(rule, history):
@@ -331,6 +332,8 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
             if reason is None:
                 continue
         elif code not in values and free > 0 and value >= rule.entry and rank <= rank_limit:
+            if entry_allocation is not None and code in entry_allocation.blocked_buys:
+                continue
             side, reason = "BUY", "排名进入目标范围并达到买入阈值"
         else:
             continue
