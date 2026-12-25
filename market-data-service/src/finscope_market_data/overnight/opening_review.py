@@ -8,7 +8,7 @@ from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
 from finscope_market_data.overnight import opening_resolution, opening_shape, opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_flat_history, opening_gap, opening_marks
-from finscope_market_data.overnight import opening_persistence
+from finscope_market_data.overnight import opening_persistence, opening_quota
 from finscope_market_data.overnight import opening_window as window
 from finscope_market_data.overnight import v2_evidence
 from finscope_market_data.overnight.models import MinuteBar
@@ -361,13 +361,16 @@ def report(db, through, *, replay=False, count=5, archive=None):
             level_only = (plan['model']['probabilityFit'][0] == 0
                           and (not selection or selection['field'] == opening_direction.BASE))
             closed = through >= window.bounds(day)[1]
+            quota = None
             if closed:
                 opening_direction.rank(rows, level_only=level_only)
                 opening_shape.rank(rows)
                 opening_extremes.mark(rows)
+                quota = opening_quota.review(rows, base=opening_resolution.FIELD, trial=opening_flat_history.FIELD)
             today.append({'day': day, 'cutoff': cutoff, 'signalDate': group['signalDate'], 'family': group['family'],
                           'costBps': group['costBps'], 'trainingThrough': plan['model']['through'],
                           'directionSelection': selection, 'levelOnly': level_only, 'rankingClosed': closed,
+                          **({'flatHistoryQuota': quota} if quota else {}),
                           'rows': rows, **metrics(rows)})
         if not replay and plan.get('priceMarkVersion') and through > opening_marks.bounds(day)[0]:
             daily = {r['code']: r for r in price_direction(db, day, quotes, through, settled, marks)}

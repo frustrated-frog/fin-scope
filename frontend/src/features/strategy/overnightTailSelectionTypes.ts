@@ -157,6 +157,19 @@ export interface OpeningPriceCheck {
   )>;
 }
 
+export type OpeningFlatHistoryQuota = { status: 'TIED' | 'INCOMPLETE' } | {
+  status: 'READY';
+  slots: number;
+  added: string[];
+  removed: string[];
+  baseUp: number;
+  trialUp: number;
+  baseMissing: number;
+  trialMissing: number;
+  minGain: number;
+  maxGain: number;
+};
+
 export interface OpeningGroup extends OpeningMetrics {
   cutoff: string;
   costBps: number;
@@ -169,6 +182,7 @@ export interface OpeningGroup extends OpeningMetrics {
     day: string; signalDate: string; trainingThrough: string; family: EstimateFamily; rows: OpeningRow[];
     levelOnly?: boolean;
     priceCheck?: OpeningPriceCheck;
+    flatHistoryQuota?: OpeningFlatHistoryQuota;
     directionSelection?: {
       field: 'baseProbability' | 'cohortProbability' | 'activityProbability' | 'typicalProbability'
         | 'balancedProbability' | 'confirmedProbability' | 'fusedProbability' | 'reboundProbability'

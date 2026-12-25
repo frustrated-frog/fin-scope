@@ -1280,6 +1280,7 @@ def test_shape_score_is_sealed_as_a_ranking_only_and_uses_no_future_prices(mixed
         now[0] += timedelta(seconds=1)
         early = review.report(db, now[0], count=1)
         assert not early['shapeByStock'] and all('shapeRanking' not in g for g in early['groups'])
+        assert all('flatHistoryQuota' not in w for g in early['groups'] for w in g['windows'])
         assert all(field in r for g in early['groups'] for w in g['windows'] for r in w['rows']
                    if r['status'] != 'NO_QUOTE')
         assert all(g['accuracy']['resolutionComparison']['samples'] == 0 for g in early['groups'])
@@ -1343,6 +1344,9 @@ def test_flat_history_is_frozen_before_quotes_and_cannot_enter_primary_selection
     assert score['samples'] == score['correct'] == 1 and score['up'] == 0
     for group in report['groups']:
         assert group['windows'][0]['priceCheck']['scores'][field] == score
+        quota = group['windows'][0]['flatHistoryQuota']
+        assert quota['status'] == 'READY' and quota['quotes'] == group['windows'][0]['quotes']
+        assert quota['slots'] == sum(r.get(opening_resolution.FIELD, 0) > .5 for r in group['windows'][0]['rows'])
         row = next(r for r in group['windows'][0]['rows'] if r['code'] == code)
         assert row[field] == quote[field] and row['flatHistorySamples'] == row['flatHistoryFlats'] == 20
         assert not row['flatHistoryFallback']

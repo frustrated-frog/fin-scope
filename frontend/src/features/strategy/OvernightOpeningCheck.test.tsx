@@ -136,6 +136,52 @@ test('flat-history pairs with no changes or settlement stay inspectable without 
   expect(table.getByText('样本甲').closest('tr')).toHaveTextContent('方向不变—等待十点');
 });
 
+test('keeps swaps at the original quota distinct from direction changes and missing exits', async () => {
+  const base = { ...latest.rows[0], resolutionProbability: .55, flatHistoryProbability: .41, verified: true };
+  const day = { ...latest, flatHistoryQuota: { status: 'READY' as const, slots: 2, added: ['B'], removed: ['A'],
+    baseUp: 1, trialUp: 2, baseMissing: 1, trialMissing: 0, minGain: 0, maxGain: 1 }, rows: [
+    { ...base, status: 'MISSING_EXIT' as const, actualMove: undefined },
+    { ...base, code: 'B', reportId: 'b', name: '替换股', resolutionProbability: .48, flatHistoryProbability: .47 },
+    { ...base, code: 'C', reportId: 'c', name: '保留股', flatHistoryProbability: .54 },
+  ] };
+  const group = openingReplay.groups[0];
+  const data = { forward, openingReplay: { ...openingReplay, groups: [{ ...group, windows: [day, group.windows[1]] }] } };
+  render(<OvernightOpeningCheck data={data} cutoff="14:45" onCutoffChange={vi.fn()} />);
+  await userEvent.click(screen.getByText('个股平盘修正 · 试验'));
+  expect(screen.getByText(/锁定 2 个名额，换股 1 只/)).toHaveTextContent('确认上涨 1 → 2 只 · 未计分 1 → 0 只 · 上涨只数差 0 至 +1');
+  const table = within(screen.getByRole('table', { name: '个股平盘修正明细' }));
+  expect(table.queryByText('替换股')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '只看换股' }));
+  expect(screen.getByText(/换入表示进入固定名额/)).toBeVisible();
+  expect(table.getByText('样本甲').closest('tr')).toHaveTextContent('涨 → 未涨换出—缺结算');
+  expect(table.getByText('替换股').closest('tr')).toHaveTextContent('方向不变换入+2.00%漏涨');
+  expect(table.queryByText('保留股')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '全部配对' }));
+  expect(table.getByText('保留股').closest('tr')).toHaveTextContent('方向不变保留+2.00%判涨命中');
+  await userEvent.click(screen.getByRole('button', { name: '12-21' }));
+  expect(screen.queryByText('同名额核对')).not.toBeInTheDocument();
+});
+
+test('skips tied lists and avoids scoring an entirely unsettled quota', async () => {
+  const base = { ...latest, samples: 0, rows: [{ ...latest.rows[0], resolutionProbability: .55,
+    flatHistoryProbability: .51, status: 'PENDING' as const, actualMove: undefined }] };
+  const pending = { ...base, flatHistoryQuota: { status: 'READY' as const, slots: 1, added: [], removed: [],
+    baseUp: 0, trialUp: 0, baseMissing: 1, trialMissing: 1, minGain: 0, maxGain: 0 } };
+  const tied = { ...base, day: '2026-12-21', flatHistoryQuota: { status: 'TIED' as const } };
+  const group = { ...openingReplay.groups[0], windows: [pending, tied] };
+  const opening: OpeningReport = { ...openingReplay, origin: 'FORWARD', groups: [group] };
+  render(<OvernightOpeningCheck data={{ forward, opening }} cutoff="14:45" onCutoffChange={vi.fn()} />);
+  await userEvent.click(screen.getByText('个股平盘修正 · 试验'));
+  expect(screen.getByText(/锁定 1 个名额，换股 0 只/)).toHaveTextContent('暂无有效结算');
+  expect(screen.queryByText(/确认上涨 0 → 0/)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '只看换股' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: '12-21' }));
+  await userEvent.click(screen.getByText('个股平盘修正 · 试验'));
+  expect(screen.getByText(/名额边界有并列/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: '只看换股' })).not.toBeInTheDocument();
+  expect(screen.queryByText('同名额重排')).not.toBeInTheDocument();
+});
+
 test('shows frozen time while withholding realized metrics before settlement', () => {
   const base = { samples: 0, candidates: 2, quotes: 1, unchecked: 0 };
   const pending = { ...latest, ...base, rows: [

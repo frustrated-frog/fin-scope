@@ -65,3 +65,21 @@ def test_rejects_overlapping_quotes_and_invalid_inputs():
     for key, value in [('trial', float('nan')), ('base', 1.1), ('move', float('inf')), ('move', -1)]:
         with pytest.raises(ValueError, match='Invalid'):
             compare([('1', [{**valid, key: value}])])
+
+
+def test_closed_review_marks_swaps_and_never_scores_an_excluded_or_pending_quote():
+    rows = [dict(row('A', .6, .4), status='EX_DATE', actualMove=.12),
+            dict(row('B', .5, .48), status='SETTLED', actualMove=.01),
+            dict(row('C', .7, .7), status='PENDING', actualMove=.03),
+            {'code': 'D', 'status': 'NO_QUOTE'}]
+    result = opening_quota.review(rows, base='base', trial='trial')
+    assert result['status'] == 'READY' and result['quotes'] == 3 and result['slots'] == 2
+    assert result['added'] == ['B'] and result['removed'] == ['A']
+    assert result['baseMissing'] == 2 and result['trialMissing'] == 1
+    assert (result['baseUp'], result['trialUp'], result['minGain'], result['maxGain']) == (0, 1, 0, 1)
+    assert opening_quota.review(rows, base='base', trial='unknown') is None
+    assert opening_quota.review(rows * 2, base='base', trial='trial') == {'status': 'INCOMPLETE'}
+    rows[1]['trial'] = .4
+    assert opening_quota.review(rows, base='base', trial='trial') == {'status': 'TIED'}
+    del rows[0]['trial']
+    assert opening_quota.review(rows, base='base', trial='trial') == {'status': 'INCOMPLETE'}

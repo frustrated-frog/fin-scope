@@ -13,6 +13,13 @@
   display: flex; align-items: center; justify-content: space-between;
   gap: 8px; color: var(--muted); margin-bottom: 6px;
 }
+.on-opening-quota {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  padding: 7px 10px; margin-bottom: 6px; background: var(--on-inset); color: var(--ink);
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.on-opening-quota b { font-weight: 500; color: var(--on-focus); }
+.on-opening-quota span[title] { color: var(--muted); margin-left: auto; cursor: help; }
 .on-opening .on-opening-direction tr > * { padding-inline: 5px; }
 .on-opening .on-opening-direction tbody tr:nth-child(2) th { color: var(--on-focus); }
 .on-opening .on-extreme-scores tr > * { padding: 6px 5px; }
