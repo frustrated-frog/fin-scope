@@ -44,13 +44,13 @@ def selection_effect(pairs):
     return result
 
 
-def monthly_selection(groups):
+def monthly_selection(groups, *, base='probability', trial='resolution'):
     """Use the original exit definition and compare only forecasts on identical observations."""
     months = defaultdict(list)
     for group in groups:
         for period in group['periods']:
             for day in period['days']:
-                rows = [{'up': r['move'] > 0, 'base': r['probability'], 'trial': r['resolution']}
+                rows = [{'up': r['move'] > 0, 'base': r[base], 'trial': r[trial]}
                         for r in day['rows'] if r['move'] is not None]
                 if rows:
                     scores = opening_marks.direction_scores(rows, ('base', 'trial'))
@@ -94,6 +94,12 @@ def _directions(batches, target):
         result['calibrationMissing'] = sum(r.get('calibrationMissing', False) for r in all_rows)
         result['resolutionSameCount'] = sum(opening_flat.same_count_correct(
             (r['code'], r['probability'], r['resolution'], r[target] > 0) for r in rows if r[target] is not None)
+            for _, rows in batches)
+    if 'flatHistory' in all_rows[0]:
+        fields.append('flatHistory')
+        result['flatHistoryFallbacks'] = sum(r['flatHistoryFallback'] for r in all_rows)
+        result['flatHistorySameCount'] = sum(opening_flat.same_count_correct(
+            (r['code'], r['resolution'], r['flatHistory'], r[target] > 0) for r in rows if r[target] is not None)
             for _, rows in batches)
     for field in fields:
         correct[field] = [sum((r[field] > .5) == (r[target] > 0) for r in rows) for rows in daily.values()]

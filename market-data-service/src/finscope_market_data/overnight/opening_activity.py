@@ -19,10 +19,10 @@ TYPICAL_SLOPE = .06
 
 
 @lru_cache(maxsize=256)
-def previous_dates(day):
+def previous_dates(day, lookback=LOOKBACK):
     cursor = date.fromisoformat(day)
     dates = []
-    for _ in range(LOOKBACK):
+    for _ in range(lookback):
         cursor = previous_session(cursor)
         if cursor is None:
             break

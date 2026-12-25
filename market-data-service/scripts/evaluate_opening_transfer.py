@@ -14,11 +14,11 @@ import sqlite3
 from zoneinfo import ZoneInfo
 
 from finscope_market_data.overnight import opening_ceiling, opening_resolution, opening_shape, opening_update
-from finscope_market_data.overnight import opening_transfer, opening_transfer_metrics
+from finscope_market_data.overnight import opening_flat_history, opening_transfer, opening_transfer_metrics
 from finscope_market_data.overnight.return_distribution import digest
 
 
-def evaluate(series, *, db=None, evidence=None, resolution=False, no_before=False):
+def evaluate(series, *, db=None, evidence=None, resolution=False, no_before=False, flat_history=False):
     if evidence is not None and (db is not None or evidence.get('version') != opening_transfer.VERSION
                                  or bool(evidence.get('noBefore')) != no_before
                                  or len(evidence['groups']) != len(series)):
@@ -37,14 +37,15 @@ def evaluate(series, *, db=None, evidence=None, resolution=False, no_before=Fals
             marks = group['prices']
         if no_before:
             archives.insert(2, None)
-        result = opening_transfer.replay(*archives, db=db, marks=marks, resolution=resolution)
+        result = opening_transfer.replay(*archives, db=db, marks=marks, resolution=resolution, flat_history=flat_history)
         groups.append({**result, 'inputs': sources, 'priceId': digest(result['prices'])})
     periods = opening_transfer_metrics.summarize(groups)
     return {'version': opening_transfer.VERSION, 'origin': 'FIXED_LIST_REPLAY', 'eligible': False,
             'corporateActionScreened': False, 'securityNamesScreened': False,
             'onePriceChecked': db is not None or bool(evidence and evidence['onePriceChecked']),
             **({'resolutionVersion': opening_resolution.VERSION,
-                'combined': opening_transfer_metrics.combined(groups)} if resolution else {}),
+                'combined': opening_transfer_metrics.combined(groups)} if resolution or flat_history else {}),
+            **({'flatHistoryVersion': opening_flat_history.VERSION} if flat_history else {}),
             **({'noBefore': True} if no_before else {}),
             'blendVersion': opening_update.BLEND_VERSION, 'ceilingVersion': opening_ceiling.VERSION,
             'shapeVersion': opening_shape.VERSION, 'groups': groups,
@@ -52,21 +53,26 @@ def evaluate(series, *, db=None, evidence=None, resolution=False, no_before=Fals
 
 
 def selection_markdown(report):
-    months, total = opening_transfer_metrics.monthly_selection(report['groups'])
+    history = 'flatHistoryVersion' in report
+    base, trial = ('resolution', 'flatHistory') if history else ('probability', 'resolution')
+    before, after = ('平盘量价', '个股平盘修正') if history else ('基础版', '试验')
+    comparison = '平盘量价与个股平盘修正' if history else '基础版与平盘量价试验'
+    previous_column = '原方法命中' if history else '基础命中'
+    months, total = opening_transfer_metrics.monthly_selection(report['groups'], base=base, trial=trial)
     names = sum(len(g['codes']) for g in report['groups'])
     lines = ['# 开盘方向试验逐月复盘', '',
-             f'固定名单 {names} 只，比较 09:35 至 10:00 的基础版与平盘量价试验。'
+             f'固定名单 {names} 只，比较 09:35 至 10:00 的{comparison}。'
              '只计原始十点标签，平盘算未涨。按日滚动训练，未逐日核验证券名称及除权，结果仅作历史回放。', '']
     if not total:
         return '\n'.join([*lines, '没有可配对的样本。', ''])
     scored = report['combined']['move']
     if (total['samples'], total['base'], total['trial']) != (
-            scored['samples'], scored['probability']['correct'], scored['resolution']['correct']):
+            scored['samples'], scored[base]['correct'], scored[trial]['correct']):
         raise ValueError('Monthly comparisons do not reconcile to the paired scores')
     lines.extend([f"共 {total['days']} 日，{total['samples']:,} 条。"
-                  f"基础版 {total['base'] / total['samples']:.2%}，试验 {total['trial'] / total['samples']:.2%}。"
+                  f"{before} {total['base'] / total['samples']:.2%}，{after} {total['trial'] / total['samples']:.2%}。"
                   f"全猜上涨命中 {scored['allUp']:,} 条，全猜未涨命中 {scored['allNonUp']:,} 条。", '',
-                  '| 月份 | 天数 | 样本 | 基础命中 | 试验命中 | 净增 | 判涨数量贡献 | 选股贡献 |',
+                  f'| 月份 | 天数 | 样本 | {previous_column} | 试验命中 | 净增 | 判涨数量贡献 | 选股贡献 |',
                   '|---|---:|---:|---:|---:|---:|---:|---:|'])
     for month, row in [*months.items(), ('合计', total)]:
         lines.append(f"| {month} | {row['days']} | {row['samples']:,} | {row['base']:,} | {row['trial']:,} | "
@@ -74,6 +80,13 @@ def selection_markdown(report):
     lines.extend(['', '贡献单位为命中条数。每天在每份独立训练的名单内，分别保留两种方法的判涨数量，'
                   '计算随机选出相同数量股票时的预期命中数。两者的预期差计入判涨数量贡献，'
                   '其余差额计入选股贡献。预期值可以是小数。', ''])
+    if history:
+        old, new = scored[base], scored[trial]
+        lines.extend([f"减少 {old['falseAlarms'] - new['falseAlarms']:,} 次误报，同时少抓到 "
+                      f"{old['hits'] - new['hits']:,} 次上涨，{scored['flatHistoryFallbacks']:,} 条沿用原方法。"
+                      f"按日等权 Brier 从 {old['dailyBrier']:.6f} 变为 {new['dailyBrier']:.6f}。", '',
+                      f"各组在已结算样本内保留修正后的判涨数量，用原方法重排命中 "
+                      f"{scored['flatHistorySameCount']:,} 条。该对照只用于事后分析。", ''])
     if 'gainBlockInterval95' in total:
         for title, key in [('命中率净增', 'gain'), ('其中选股贡献', 'stock')]:
             low, high = total[key + 'BlockInterval95']
@@ -88,6 +101,7 @@ def main():
     parser.add_argument('--series', action='append', nargs='+', required=True, type=Path)
     parser.add_argument('--no-before', action='store_true', help='Omit the earlier coverage archive')
     parser.add_argument('--resolution', action='store_true', help='Include the shadow price-grid and shape probability')
+    parser.add_argument('--flat-history', action='store_true', help='Compare stock-specific flat risk to --resolution')
     source = parser.add_mutually_exclusive_group()
     source.add_argument('--database', type=Path)
     source.add_argument('--evidence', type=Path)
@@ -98,19 +112,23 @@ def main():
     with closing(connection) if connection else nullcontext() as db:
         if db is not None:
             db.execute('BEGIN')
-        report = evaluate(args.series, db=db, evidence=evidence, resolution=args.resolution, no_before=args.no_before)
+        report = evaluate(args.series, db=db, evidence=evidence, resolution=args.resolution, no_before=args.no_before,
+                          flat_history=args.flat_history)
     args.output.mkdir(parents=True, exist_ok=True)
     path = args.output / datetime.now(ZoneInfo('Asia/Shanghai')).strftime('%Y%m%d-%H%M%S-%f.json')
     with path.open('x') as file:
         json.dump(report, file, allow_nan=False)
     print(path)
-    if args.resolution:
+    if args.resolution or args.flat_history:
         with path.with_suffix('.md').open('x', encoding='utf-8') as file:
             file.write(selection_markdown(report))
         full = report['combined']['move']
         if full['samples']:
             print('All periods', full['days'], 'days', full['samples'], 'samples',
                   full['probability']['correct'], 'base', full['resolution']['correct'], 'resolution')
+            if args.flat_history:
+                print('All periods', full['flatHistory']['correct'], 'flat history',
+                      full['flatHistoryVs']['resolution']['gain'], 'vs resolution')
     for period in report['periods']:
         print(period['first'], period['last'], period['forecasts'], 'forecasts')
         for target in ('move', 'priceMove'):
@@ -118,7 +136,10 @@ def main():
             if result['samples']:
                 print(target, result['samples'], 'samples', result['bounded']['correct'], 'correct',
                       result['boundedVs']['blend']['gain'], 'vs blend', result['allUp'], 'actual rises')
-                if args.resolution:
+                if args.flat_history:
+                    print('flat history', result['flatHistory']['correct'], 'correct',
+                          result['flatHistoryVs']['resolution']['gain'], 'vs resolution')
+                elif args.resolution:
                     print('resolution', result['resolution']['correct'], 'correct',
                           result['resolutionVs']['probability']['gain'], 'vs base')
 

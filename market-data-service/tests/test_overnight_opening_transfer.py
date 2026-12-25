@@ -175,6 +175,36 @@ def test_resolution_is_optional_reproducible_and_does_not_use_later_or_current_l
     assert [r['resolution'] for r in before] == [r['resolution'] for r in after]
 
 
+def test_flat_history_preserves_prior_protocol_and_never_sees_the_exit_being_scored(tmp_path):
+    data = panel()
+    paths = []
+    for i, item in enumerate(data):
+        paths.append(tmp_path / f'{i}.json')
+        paths[-1].write_text(json.dumps(item))
+    prior = cli.evaluate([paths], resolution=True)
+    assert 'flatHistory' not in prior['combined']['move']
+    report = cli.evaluate([paths], flat_history=True, evidence=prior)
+    assert not report['eligible'] and report['flatHistoryVersion'] == transfer.opening_flat_history.VERSION
+    assert report['combined']['move']['resolution'] == prior['combined']['move']['resolution']
+    assert report == cli.evaluate([paths], flat_history=True, evidence=json.loads(json.dumps(report)))
+    summary = cli.selection_markdown(report)
+    assert '个股平盘修正' in summary and '误报' in summary and '少抓到' in summary
+    scored = report['combined']['move']
+    assert scored['samples'] == 23 and scored['flatHistoryFallbacks'] == 0
+    assert scored['flatHistoryVs']['resolution']['gain'] == (
+        scored['flatHistory']['correct'] - scored['resolution']['correct'])
+    before = report['groups'][0]['periods'][1]['days'][0]['rows']
+    assert before[4]['flatHistoryFlats'] == before[4]['flatHistorySamples'] == 20
+    assert before[4]['flatHistory'] < before[4]['resolution']
+    assert before[0]['flatHistory'] == before[0]['resolution']
+    data[3]['windows'][0]['rows'][4]['move'] = .05
+    revised = transfer.replay(*data, flat_history=True)
+    today = revised['periods'][1]['days'][0]['rows']
+    assert [r['flatHistory'] for r in today] == [r['flatHistory'] for r in before]
+    assert revised['periods'][2]['days'][0]['rows'][4]['flatHistoryFlats'] == 19
+    assert revised['periods'][2]['days'][0]['rows'][1]['flatHistorySamples'] == 19
+
+
 def test_paired_comparison_uses_whole_days_and_preserves_unsettled_slots():
     def group(code, correct):
         days = []
