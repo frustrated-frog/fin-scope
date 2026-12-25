@@ -7,7 +7,7 @@ from enum import StrEnum
 from ..forecast.trading_calendar import next_session
 from ..models import QualityStatus
 from ..overnight.engine import expected_times
-from . import decision_inputs, minute_poll, minute_sources
+from . import decision_inputs, minute_ledger, minute_poll, minute_sources
 from .engine import INTERVAL, SHANGHAI
 from .minute_sources import timestamp
 
@@ -106,19 +106,27 @@ def _reason(bars, source, end, seen):
     return None
 
 
-def _inputs(snapshot, codes, end, seen, ready):
+def _inputs(snapshot, codes, end, seen, ready, point):
     windows, sources = snapshot["windows"], snapshot["sources"]
     reasons = Counter()
+    stocks = []
     for code, bars in windows.items():
-        reason = _reason(bars, sources.get(code, {}), end, seen)
+        source = sources.get(code, {})
+        reason = _reason(bars, source, end, seen)
         if reason:
             reasons[reason] += 1
+            label = _bar_time(bars[-1]) if isinstance(bars, list) and bars else None
+            stocks.append(minute_ledger.stock(point, code, source, reason, used=True, label=label))
     unverified = reasons["UNVERIFIED_SOURCE"] + reasons["MISSING_TIME"]
     missing = codes.difference(windows)
+    for code in missing:
+        source = sources.get(code, {})
+        stocks.append(minute_ledger.stock(point, code, source, minute_ledger.missing_reason(source), used=False))
     degraded = any(sources.get(c, {}).get("quality_status") in (QualityStatus.STALE_FALLBACK, QualityStatus.UNAVAILABLE)
                    for c in missing)
     wait = decision_inputs.RECOVERY_WAIT if degraded else decision_inputs.PARTIAL_WAIT
     return {
+        "stocks": sorted(stocks, key=lambda s: (not s["events"], not s["shares"], not s["used"], s["code"])),
         "verified": len(windows) - sum(reasons.values()), "unverified": unverified,
         "invalid": sum(reasons.values()) - unverified, "reasons": dict(reasons),
         "partial": bool(missing), "early": bool(missing and seen and seen - end < wait),
@@ -194,7 +202,7 @@ def _check(account, end, now, batches, passed):
     codes = account["codes"] or set(snapshot["universe"])
     seen, ready = timestamp(snapshot.get("seen")), timestamp(snapshot.get("ready"))
     check.update(state=State.RECORDED, seenAt=seen.isoformat() if seen else None, readyAt=ready.isoformat() if ready else None)
-    check.update(_inputs(snapshot, codes, end, seen, ready))
+    check.update(_inputs(snapshot, codes, end, seen, ready, account["ledger"].get(at, {})))
     fresh = passed.get(started)
     if fresh is not None:
         used = {c: snapshot["sources"].get(c, {}).get("quality_status") for c in snapshot["windows"]}
@@ -210,7 +218,7 @@ def _check(account, end, now, batches, passed):
     return check
 
 
-def _account(db, day, now, version, snapshots, polls):
+def _account(db, day, now, version, snapshots, points, polls):
     row = db.execute("""
         SELECT a.started,a.lifecycle,a.book,json_extract(v.spec,'$.codes') AS codes
         FROM paper_account a JOIN paper_version v USING(id) WHERE a.id=?
@@ -218,6 +226,7 @@ def _account(db, day, now, version, snapshots, polls):
     attempts = ({b["started"]: b["account"] for batches in polls.values() for b in batches if b["account"]}
                 if version == 1 else minute_poll.attempts(db, day, version))
     return {"id": version, "snapshots": snapshots, "attempts": attempts,
+            "ledger": minute_ledger.ledger(points, now),
             "codes": set(json.loads(row["codes"])) if row and row["codes"] else set(),
             "intervals": minute_poll.running_intervals(db, version, row, day, now)}
 
@@ -254,9 +263,9 @@ def _result(summaries, closed, reconciled, runs):
     return Result.VERIFIED
 
 
-def review(db, day, now, audit, polls, receipts, snapshots):
+def review(db, day, now, audit, polls, receipts, books):
     """Attach per-close evidence only to the dedicated read-only source report."""
-    accounts = [_account(db, day, now, key, values, polls) for key, values in snapshots.items()]
+    accounts = [_account(db, day, now, key, inputs, points, polls) for key, (inputs, points) in books.items()]
     passed = {b["started"]: _passed(b, receipts.get(b["started"])) for rows in polls.values() for b in rows}
     checks = []
     for slot in audit["slots"]:

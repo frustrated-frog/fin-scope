@@ -208,10 +208,10 @@ def review(db, day=None, as_of=None, *, comparison_id=None, sources_only=False):
              "comparison": comparison, "slots": slots}
     if sources_only:
         poll_summary["outsideWindow"] = poll_summary["runs"] - sum(slot["polls"] for slot in slots)
-        snapshots = {1: payloads}
+        books = {1: (payloads, rows)}
         if comparison:
-            snapshots[comparison_id] = companion
-        audit["acceptance"] = minute_acceptance.review(db, day, local, audit, polls, receipts, snapshots)
+            books[comparison_id] = (companion, points(db, comparison_id, day))
+        audit["acceptance"] = minute_acceptance.review(db, day, local, audit, polls, receipts, books)
         for slot in slots:
             slot["rounds"] = [_round(p, receipts) for p in polls.get(slot["at"], ())]
         return audit
