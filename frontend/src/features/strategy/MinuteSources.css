@@ -1,0 +1,207 @@
+.alpha-lab .mn-sources {
+  container-type: inline-size;
+  color: var(--st-ink);
+  scroll-margin-top: 10px;
+}
+.alpha-lab .mn-sources > header {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.mn-sources > header button {
+  margin-left: auto;
+}
+.alpha-lab .mn-sources > header span {
+  opacity: 1;
+  font-size: 12px;
+  color: var(--st-ink-soft);
+}
+.alpha-lab .mn-sources .mn-alert {
+  color: var(--st-warn);
+  font-weight: 600;
+}
+.mn-body {
+  padding: 10px 12px;
+  font-size: 12px;
+}
+.mn-sessions,
+.mn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.mn-session {
+  color: var(--st-ink-soft);
+  font-size: 11px;
+}
+.mn-strip {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 3px;
+  margin-top: 6px;
+}
+.mn-rest { --mark: var(--st-line-strong); }
+.mn-standby { --mark: var(--st-cyan); }
+.mn-cached { --mark: var(--st-warn); }
+.mn-missing { --mark: repeating-linear-gradient(-45deg, var(--st-muted) 0 2px, var(--st-bg) 2px 5px); }
+.mn-partial { --mark: linear-gradient(to top, var(--st-warn) 50%, var(--st-warn-bg) 50%); }
+.mn-blocked { --mark: repeating-linear-gradient(-45deg, var(--st-warn) 0 2px, var(--st-bg) 2px 5px); }
+.mn-unknown { --mark: var(--st-indigo); }
+.alpha-lab .mn-strip .mn-cell,
+.mn-key i {
+  border: 0;
+  background: var(--mark);
+  border-radius: 2px;
+}
+.alpha-lab .mn-strip .mn-cell {
+  padding: 0;
+  height: 22px;
+  min-width: 0;
+}
+.alpha-lab .mn-cell:hover {
+  outline: 1px solid var(--st-accent);
+}
+.alpha-lab .mn-cell:is([aria-pressed='true'], :focus-visible) {
+  outline: 2px solid var(--st-ink);
+  outline-offset: 1px;
+}
+.mn-key,
+.mn-key span,
+.mn-switch,
+.mn-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mn-key {
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 10px 0;
+  color: var(--st-ink-soft);
+  font-size: 11px;
+}
+.mn-key i {
+  width: 10px;
+  height: 10px;
+}
+.mn-grid {
+  grid-template-columns: minmax(328px, 40%) minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+  border-block: 1px solid var(--st-line);
+}
+.mn-detail {
+  padding-left: 12px;
+  border-left: 1px solid var(--st-line);
+}
+.mn-heading,
+.mn-switch {
+  min-height: 30px;
+  margin-bottom: 4px;
+}
+.mn-heading span {
+  color: var(--st-ink-soft);
+  font-size: 11px;
+}
+.mn-switch strong,
+.mn-heading strong {
+  margin-right: auto;
+  font-size: 13px;
+}
+.alpha-lab .mn-switch button {
+  padding: 3px 7px;
+}
+.alpha-lab .mn-switch button[aria-pressed='true'] {
+  background: var(--st-accent-soft);
+  border-color: var(--st-accent);
+}
+.mn-switch button:disabled {
+  color: var(--st-muted);
+  cursor: default;
+}
+.mn-table {
+  max-height: 248px;
+  overflow: auto;
+  position: relative;
+}
+.mn-table thead {
+  position: sticky;
+  top: 0;
+  background: var(--st-panel-2);
+}
+.alpha-lab .mn-sources :is(td, th) {
+  padding: 6px;
+  height: 28px;
+}
+.mn-sources thead th {
+  color: var(--st-ink-soft);
+  font-size: 11px;
+  font-weight: 500;
+}
+.mn-grid .mn-table tbody tr {
+  cursor: pointer;
+}
+.mn-table tbody tr:hover {
+  background: var(--st-panel-2);
+}
+.mn-table tbody tr[aria-current='true'] {
+  background: var(--st-accent-soft);
+  box-shadow: inset 3px 0 var(--st-accent);
+}
+.alpha-lab .mn-table th button {
+  padding: 0 3px;
+  background: none;
+  border: 0;
+  font: 12px var(--st-mono);
+}
+.mn-detail .mn-switch {
+  margin-top: 10px;
+}
+.alpha-lab .mn-sources .mn-finding {
+  padding: 7px 0 0;
+  color: var(--st-ink);
+}
+.alpha-lab .mn-sources .mn-note,
+.mn-traces {
+  color: var(--st-ink-soft);
+  padding: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.mn-traces b {
+  color: var(--st-ink);
+  margin-right: 10px;
+}
+.alpha-lab .mn-sources .mn-rounds {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--st-line);
+}
+.mn-rounds summary {
+  color: var(--st-cyan);
+  font-weight: 600;
+}
+.mn-rounds .mn-table {
+  margin-top: 6px;
+}
+.alpha-lab .mn-rounds tr > :last-child {
+  text-align: left;
+  white-space: normal;
+  min-width: 160px;
+  padding-left: 12px;
+  border-left: 1px solid var(--st-line);
+}
+.alpha-lab .mn-rounds tr > :nth-child(6) {
+  padding-right: 12px;
+}
+.mn-rounds .mn-committed {
+  background: var(--st-accent-soft);
+}
+@container (width < 860px) {
+  .mn-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mn-detail {
+    padding-left: 0;
+    border-left: 0;
+  }
+}

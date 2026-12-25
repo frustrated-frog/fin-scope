@@ -8,7 +8,8 @@ import { CrossSectionResearch, ManagedComparisons, type CrossCampaign } from './
 import { studyLink } from './DailyResearchDesk';
 import { RecentPairReview, type RecentPair } from './ForwardReview';
 import { MomentumTrial } from './MomentumTrial';
-import { PollColumns, PollEvidence, PollNote, type PollWindow } from './PollEvidence';
+import { MinuteSources, type SourceAudit, type SourceSlot } from './MinuteSources';
+import { accountOutcomes, pollPhases, PollColumns, PollEvidence, PollNote, type PollWindow } from './PollEvidence';
 
 
 type Order = {
@@ -169,7 +170,7 @@ export type ExistingStudy = {
   roeVariants?: { coverage: { day: string; original: number; matched: number; matchedWeight: number }[];
     results: Record<string, Record<string, ReplayMetrics & { unresolvedActionDays: number; holdingsAudit?: HoldingAudit }>> };
 };
-type MinuteSlot = { at: string; polls: number; lateBatches: number;
+type MinuteSlot = SourceSlot & { lateBatches: number;
   batch: { phase: string; latest: string | null; current: number | null; requested: number | null;
     fetchAt: string | null; evaluateAt: string | null; completeAt: string | null;
     account: { outcome: string; quotesReady?: string | null; evaluating?: string | null; finished: string } | null } | null;
@@ -189,7 +190,7 @@ type Report = {
     session?: { day: string; at: string; common: number; sameInput: number; pricedIntervals: number;
       arms: { id: number; averageExposure: number; attempts: number; fillRate: number | null; fees: number;
         selectionPnl: number | null }[] } | null } | null;
-  minuteAudit?: { day: string; snapshots: number; nextDay: string | null;
+  minuteAudit?: Omit<SourceAudit, 'slots' | 'polls'> & { snapshots: number; nextDay: string | null;
     quoteVersions: { bars: number; priceRevisions: number; volumeRevisions: number };
     missing: { at: string; laterAt: string | null; symbols: number; window?: PollWindow }[];
     polls: { runs: number; complete: number; timedOut: number };
@@ -236,11 +237,6 @@ function CapitalForward({ result, open }: { result: NonNullable<Report['capitalF
     </>}
   </details>;
 }
-
-const pollPhases: Record<string, string> = { SELECTING: '选择订阅', FETCHING: '请求行情', EVALUATING: '行情已汇总', COMPLETE: '轮询完成', FAILED: '轮询异常' };
-const accountOutcomes: Record<string, string> = { NO_FRESH_BAR: '没有可用当期行情', WAITING_FOR_QUOTES: '等待更多报价',
-  IN_PROGRESS: '上一轮账户计算中', ALREADY_PROCESSED: '该时点已处理', WAITING_FOR_ACTIONS: '等待核验公司行为',
-  STRATEGY_ERROR: '策略运行失败', REVISION_CONFLICT: '账户状态已变更', COMMITTED: '决策已入账' };
 
 function MinuteTimeline({ slots }: { slots: MinuteSlot[] }) {
   return <details><summary>逐五分钟对账 · {slots.filter(row => row.decision).length}/{slots.length} 个账本点位</summary>
@@ -544,7 +540,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
   const [cap, capital] = useState(10000);
   const [selected, pick] = useState(studyId==='A04' ? 'quality' : 'ai');
   const [cursor, setCursor] = useState(-1);
-  const [data, set] = useState<Report>();
+  const [data, set] = useState<Report & { requestedDay: string }>();
   const [error, fail] = useState('');
   const [tick, refresh] = useState(0);
   const [studyHash, setStudyHash] = useState(() => window.location.hash);
@@ -564,7 +560,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
     })
       .then((v) => {
         if (!ctrl.signal.aborted) {
-          set(v);
+          set({ ...v, requestedDay: day });
         }
       })
       .catch((e) => {
@@ -575,6 +571,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
     return () => ctrl.abort();
   }, [day, tick, studyHash]);
   const { daily } = data ?? {};
+  const minuteAudit = data?.requestedDay === day ? data.minuteAudit : undefined;
   const baseline = (updated ? data?.revised : null) ?? data?.baseline;
   const forward = sample === '前向模拟';
   const rows = [
@@ -641,6 +638,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
       {error && <p role="alert">{error}</p>}
       {view === 'daily' && (
         <>
+          <MinuteSources initial={day ? undefined : minuteAudit} linked={studyHash === '#minute-sources'} tick={tick} />
           <ManagedComparisons campaigns={data?.crossResearch ?? []} onAccount={onPaperAccount} />
           {data?.momentumForward && <MomentumTrial
             version={data.momentumForward.id} day={day}
@@ -657,7 +655,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
               {(study.key === '1' || study.key === String(data.momentumForward?.id)) &&
                 <RecentPairReview result={data.momentumForward?.recent} />}
               {study.key === '1' && data.capitalForward && <CapitalForward result={data.capitalForward} open={onPaperAccount} />}
-              {study.key === '1' && data.minuteAudit && <MinuteAudit result={data.minuteAudit} />}
+              {study.key === '1' && minuteAudit && <MinuteAudit result={minuteAudit} />}
               {study.revisions && <QuoteRevisionComparison study={study.revisions} />}
               {study.observed && <MomentumObserved result={study.observed} />}
               {study.observed && <p>完整归档行情回放 · {study.start} 至 {study.end}</p>}
