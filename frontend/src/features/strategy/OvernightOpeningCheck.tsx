@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { percent } from './OvernightHorizons';
 import { OvernightOpeningExtremes } from './OvernightOpeningExtremes';
-import type { OpeningDirection, OpeningGroup, OpeningRow } from './overnightTailSelectionTypes';
+import type { OpeningDirection, OpeningGroup, OpeningRow, OpeningShapeRanking } from './overnightTailSelectionTypes';
 import type { OvernightQuantEvaluation } from './overnightTypes';
 import './OvernightSelection.css';
 import './OvernightOpeningCheck.css';
@@ -33,18 +33,37 @@ const directionNames = {
   ceilingBlendProbability: '融合预测与价格上限校正',
 };
 
-function DirectionCheck({ stats }: { stats: OpeningDirection }) {
-  const [ranked, setRanked] = useState(false);
+function ShapeRanking({ stats }: { stats: OpeningShapeRanking }) {
+  const entries = [['原榜方向', stats.cohort], ['量价试排', stats.shape], ['十日走势与量能', stats.typical]] as const;
+  return <>
+    <table aria-label="同股同量试排"><thead><tr>
+      <th>方法</th><th>入选</th><th>已结算</th><th>上涨</th><th>上涨占比</th><th>已核上涨</th>
+    </tr></thead><tbody>{entries.map(([name, r]) => <tr key={name}>
+      <th scope="row">{name}</th><td>{r.selected}</td><td>{r.settled}</td><td>{r.settled ? r.up : '—'}</td>
+      <td>{r.settled ? ratio(r.up / r.settled) : '—'}</td>
+      <td>{r.verified ? `${r.verifiedUp} / ${r.verified}` : '—'}</td>
+    </tr>)}</tbody></table>
+    <p>09:40 后从三组都有数据的股票中各取前 25%，至少 6 只，名额向下取整。边界并列则当日不比较。
+      上涨占比按已结算数计算，缺结算不补位。已核仅含除权已核验样本。</p>
+  </>;
+}
+
+function DirectionCheck({ stats, shape }: { stats: OpeningDirection; shape?: OpeningShapeRanking }) {
+  const [view, setView] = useState<'direction' | 'rank' | 'shape'>('direction');
+  const trial = view === 'shape' ? shape : undefined;
+  const ranked = view === 'rank';
   const scores = [['主预测', stats.base], ['原榜方向', stats.cohort]] as const;
   return <section className="on-check-block on-opening-direction">
     <div className="on-direction-header">
       <div className="on-order" role="group" aria-label="方向对照口径">
-        <button type="button" aria-pressed={!ranked} onClick={() => setRanked(false)}>上涨识别</button>
-        <button type="button" aria-pressed={ranked} onClick={() => setRanked(true)}>概率前 25%</button>
+        <button type="button" aria-pressed={!ranked && !trial} onClick={() => setView('direction')}>上涨识别</button>
+        <button type="button" aria-pressed={ranked} onClick={() => setView('rank')}>概率前 25%</button>
+        {shape && <button type="button" aria-pressed={!!trial} onClick={() => setView('shape')}>量价试排</button>}
       </div>
-      <span>{stats.days} 日配对 {stats.samples} 只次 · 实涨 {stats.up}</span>
+      {trial ? <span>{trial.days} 日配对 {trial.paired} / {trial.quotes} 只次</span>
+        : <span>{stats.days} 日配对 {stats.samples} 只次 · 实涨 {stats.up}</span>}
     </div>
-    {ranked ? <>
+    {trial ? <ShapeRanking stats={trial} /> : ranked ? <>
       <table aria-label="上涨概率前四分之一"><thead><tr>
         <th>模型</th><th>入选</th><th>已结算</th><th>上涨</th><th>涨 ≥1%</th><th>跌 ≥1%</th>
       </tr></thead><tbody>{scores.map(([label, s]) => <tr key={label}>
@@ -84,7 +103,7 @@ function Measures({ group }: { group: OpeningGroup }) {
         {group.gainWithoutBest != null && `去掉改善最大的一天后，剩余时段误差比价格不变${group.gainWithoutBest < 0 ? '高' : '低'} ${points(Math.abs(group.gainWithoutBest))} 个百分点。`}
         {direction && `已取价 ${group.quotes} / ${group.candidates}，结算 ${group.samples}，80% 区间覆盖 ${ratio(group.coverage)}。`}</p>
     </section>
-    {direction ? <DirectionCheck stats={direction} /> : <section className="on-check-block">
+    {direction ? <DirectionCheck stats={direction} shape={group.shapeRanking} /> : <section className="on-check-block">
       <h5>剩余 25 分钟方向<span>超过 50% 计为看涨 · 平盘计未涨</span></h5>
       <table aria-label="剩余时段方向与区间"><thead><tr>
         <th>方向命中</th><th>看涨 / 实涨</th><th>全猜未涨命中</th><th>Brier</th><th>区间覆盖</th>
@@ -120,6 +139,7 @@ function Probability({ value, rank }: { value?: number; rank?: number }) {
 
 function StockRows({ rows, replay, extremes }: { rows: OpeningRow[]; replay: boolean; extremes: boolean }) {
   const paired = rows.some(r => r.cohortProbability != null);
+  const ranked = rows.some(r => r.shapeRank != null);
   const span = Math.max(.01, ...rows.flatMap(r => [Math.abs(r.p10 ?? 0), Math.abs(r.p90 ?? 0), Math.abs(r.actualMove ?? 0)]));
   if (extremes && !rows.some(r => r.strongProbability != null)) {
     return <p className="on-check-empty">所选日没有可核验的强涨预测，保留原修正记录。</p>;
@@ -132,6 +152,7 @@ function StockRows({ rows, replay, extremes }: { rows: OpeningRow[]; replay: boo
         <th>历史强涨率</th><th>严格条件</th><th>实际后 25 分钟</th>
       </> : <>
         <th>{paired ? '上涨概率 · 主' : '上涨概率'}</th>{paired && <th>上涨概率 · 原榜</th>}
+        {ranked && <th>量价试排</th>}
         <th>预计后 25 分钟</th><th className="on-interval-label">80% 区间与实际</th><th>实际后 25 分钟</th>
         <th>原榜预计净收益</th><th>更新后估算</th><th>实际净收益</th>
       </>}
@@ -151,6 +172,9 @@ function StockRows({ rows, replay, extremes }: { rows: OpeningRow[]; replay: boo
       </> : <>
         <Probability value={r.probability} rank={r.baseRank} />
         {paired && <Probability value={r.cohortProbability} rank={r.cohortRank} />}
+        {ranked && <td>{r.shapeRank != null
+          ? <span className="on-opening-rank" aria-label={`量价试排第 ${r.shapeRank} 名`}>#{r.shapeRank}</span>
+          : r.shapeScore == null ? '未配对' : '—'}</td>}
         <td data-change={Math.sign(r.expectedMove ?? 0)}>{move(r.expectedMove)}</td>
         <td className="on-interval-label"><Interval row={r} span={span} /></td>
       </>}
@@ -230,6 +254,7 @@ export function OvernightOpeningCheck({ data, cutoff, onCutoffChange }: {
       {extremes ? <p className="on-check-empty">蓝色序号为各列前 25% 名次。上涨概率来自原榜方向试验，历史强涨率取此前 20 个有效原榜日。训练与校准截至 {day.trainingThrough}。＊除权待核。</p>
         : <p className="on-check-empty">蓝带为剩余涨跌幅区间，中央线为零，圆点为实际值，越界标橙。更新后净收益仅在结算后用同一入场价折算。
         ＊除权待核。训练与校准截至 {day.trainingThrough}，原榜顺序保持不变。
+        {day.rows.some(r => r.shapeRank != null) && '量价试排按首根上下影线、相对昨日成交额和近十日同段走势排序，仅供验证，不改变主预测。'}
         {group.direction && '蓝色序号标出各自概率前 25%。主预测在取价前选定，选中原榜方向时两列相同。'}</p>}
     </> : !error && <p className="on-check-empty">{cutoff} 暂无{replay ? '回放' : '按时冻结的修正'}记录。缺行情不补位，未到期不评分。</p>}
     {!!report?.skipped.length && <p className="on-check-empty">

@@ -6,7 +6,7 @@ from statistics import fmean
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
-from finscope_market_data.overnight import opening_update as model
+from finscope_market_data.overnight import opening_shape, opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_gap, opening_marks, opening_persistence
 from finscope_market_data.overnight import opening_window as window
 from finscope_market_data.overnight import v2_evidence
@@ -46,7 +46,7 @@ def evaluate_row(db, day, cost, candidate, quote, through):
     if not quote:
         return row
     bar = quote['bar']
-    row.update({k: quote[k] for k in opening_direction.FIELDS if k in quote})
+    row.update({k: quote[k] for k in (*opening_direction.FIELDS, opening_shape.SCORE) if k in quote})
     if 'strongProbability' in quote:
         row.update({k: quote[k] for k in opening_extremes.FIELDS})
     row.update(source=quote['source'], frozenAt=quote.get('frozenAt'), open=bar['open'], close=bar['close'],
@@ -346,12 +346,14 @@ def report(db, through, *, replay=False, count=5, archive=None):
             selection = plan.get('directionSelection')
             level_only = (plan['model']['probabilityFit'][0] == 0
                           and (not selection or selection['field'] == opening_direction.BASE))
-            if through >= window.bounds(day)[1]:
+            closed = through >= window.bounds(day)[1]
+            if closed:
                 opening_direction.rank(rows, level_only=level_only)
+                opening_shape.rank(rows)
                 opening_extremes.mark(rows)
             windows.append({'day': day, 'cutoff': cutoff, 'signalDate': group['signalDate'], 'family': group['family'],
                             'costBps': group['costBps'], 'trainingThrough': plan['model']['through'],
-                            'directionSelection': selection, 'levelOnly': level_only,
+                            'directionSelection': selection, 'levelOnly': level_only, 'rankingClosed': closed,
                             'rows': rows, **metrics(rows)})
         if not replay and plan.get('priceMarkVersion') and through > opening_marks.bounds(day)[0]:
             prices.extend(price_direction(db, day, quotes, through, settled, marks))
@@ -364,6 +366,9 @@ def report(db, through, *, replay=False, count=5, archive=None):
         comparison = compare_direction(same)
         if comparison:
             group['direction'] = comparison
+        shape = opening_shape.compare(same)
+        if shape:
+            group['shapeRanking'] = shape
         paired = accuracy(same)
         if paired:
             group['accuracy'] = paired
@@ -377,6 +382,7 @@ def report(db, through, *, replay=False, count=5, archive=None):
             if prices else None,
             'moveBlendByStock': by_stock(windows, model.BLEND),
             'ceilingBlendByStock': by_stock(windows, opening_ceiling.FIELD),
+            'shapeByStock': opening_shape.by_stock(windows),
             'fusedByStock': by_stock(windows, opening_direction.FUSED),
             'reboundByStock': by_stock(windows, opening_direction.REBOUND),
             'persistenceByStock': by_stock(windows, opening_direction.PERSISTENCE),

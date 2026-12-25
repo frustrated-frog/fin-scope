@@ -13,6 +13,8 @@ export interface OpeningRow {
   cohortProbability?: number;
   baseRank?: number;
   cohortRank?: number;
+  shapeScore?: number;
+  shapeRank?: number;
   strongProbability?: number;
   dropProbability?: number;
   strongPrior?: number;
@@ -75,6 +77,23 @@ export interface OpeningDirection {
   cohort: OpeningDirectionScore;
 }
 
+interface OpeningRankCounts {
+  selected: number;
+  settled: number;
+  up: number;
+  verified: number;
+  verifiedUp: number;
+}
+
+export interface OpeningShapeRanking {
+  days: number;
+  paired: number;
+  quotes: number;
+  shape: OpeningRankCounts;
+  typical: OpeningRankCounts;
+  cohort: OpeningRankCounts;
+}
+
 export interface OpeningExtremeScore {
   alerts: number;
   settled: number;
@@ -106,6 +125,7 @@ export interface OpeningGroup extends OpeningMetrics {
   days: number;
   gainWithoutBest?: number;
   direction?: OpeningDirection;
+  shapeRanking?: OpeningShapeRanking;
   extremes?: OpeningExtremes;
   windows: Array<OpeningMetrics & {
     day: string; signalDate: string; trainingThrough: string; family: EstimateFamily; rows: OpeningRow[];

@@ -9,7 +9,7 @@ import numpy as np
 from sklearn.linear_model import LogisticRegression
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import continuation, opening_update
+from finscope_market_data.overnight import continuation, opening_shape, opening_update
 from finscope_market_data.overnight.return_distribution import digest
 
 VERSION = 'opening-activity-v1'
@@ -114,6 +114,10 @@ def fit(db, holdout, names, day, cohort):
     # Test only the reversal hypothesis. Disable contrary slopes rather than extrapolating them.
     model.update(coef=np.minimum(classifier.coef_[0], 0.).tolist(), bias=float(classifier.intercept_[0]) / 3)
     model['typical'] = fit_typical(sample, typical, names, day, cohort)
+    if model['typical']:
+        shape = opening_shape.fit(sample, refs, typical, names, day, cohort)
+        if shape:
+            model['shape'] = shape
     return model
 
 

@@ -6,7 +6,7 @@ import logging
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
-from finscope_market_data.overnight import opening_update as model
+from finscope_market_data.overnight import opening_shape, opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_gap, opening_marks, opening_persistence
 from finscope_market_data.overnight import tail_selection_review as review
 from finscope_market_data.overnight.models import MinuteBar
@@ -145,6 +145,8 @@ def valid_plan(plan, day, through):
                  and (selection['through'] is None or selection['through'] < day)))
             and (activity is None or (cohort is not None and activity.get('version') == opening_activity.VERSION
                  and activity.get('cohortId') == cohort['trainingId']))
+            and (not activity or 'shape' not in activity
+                 or opening_shape.valid(activity['shape'], activity, codes(plan['groups'])))
             and (not activity or 'ceiling' not in activity or (fit and fit.get('moveBlendVersion') == model.BLEND_VERSION
                  and activity['ceiling'] and activity['ceiling'] == opening_ceiling.freeze(plan['groups'], activity, gap)))
             and (extremes is None or (fit is not None and cohort is not None
@@ -171,6 +173,12 @@ def forecast(plan, code, bar):
             if ceiling:
                 values[opening_ceiling.FIELD] = opening_ceiling.predict(
                     ceiling['references'].get(code), bar, values[model.BLEND])
+            shape = plan['activityModel'].get('shape')
+            if shape:
+                limits = ceiling['references'].get(code) if ceiling else None
+                score = opening_shape.score(shape, code, bar, limits)
+                if score is not None:
+                    values[opening_shape.SCORE] = score
             typical = plan['activityModel'].get('typical')
             if typical:
                 values[opening_direction.TYPICAL] = opening_activity.predict_typical(
@@ -202,7 +210,7 @@ def verified_quote(plan, code, record, through):
             or record['code'] != code or not intact(record)):
         return False
     values = forecast(plan, code, bar)
-    optional = (*opening_direction.FIELDS, *opening_extremes.FIELDS)
+    optional = (*opening_direction.FIELDS, *opening_extremes.FIELDS, opening_shape.SCORE)
     if any((k in record) != (k in values) for k in optional):
         return False
     return all(type(record.get(k)) in (int, float) and abs(record[k] - v) <= 1.e-12 for k, v in values.items())

@@ -9,6 +9,7 @@ from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_accuracy, opening_activity, opening_direction, opening_extremes
 from finscope_market_data.overnight import opening_flat, opening_gap, opening_persistence, opening_update as model
 from finscope_market_data.overnight import opening_ceiling, opening_marks
+from finscope_market_data.overnight import opening_shape
 from finscope_market_data.overnight import opening_review as review, opening_window as window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.automation import OvernightAutomation
@@ -1154,6 +1155,41 @@ def test_dual_confirmation_combines_identical_exits_once_and_keeps_fees_separate
     assert first['comparison']['samples'] == 2 and first['comparison']['fallbacks'] == 1
     assert first['comparison']['blockedFalseAlarms'] == 1
     assert other['costBps'] == 30 and other['comparison']['samples'] == 1
+
+
+def test_shape_score_is_sealed_as_a_ranking_only_and_uses_no_future_prices(mixed_opening):
+    auto, now, _ = mixed_opening
+    with auto.service.store.connect() as db:
+        db.execute("""UPDATE overnight_minute SET payload=json_set(payload,'$.amount',
+                   1000000. * CAST(substr(ended_at,9,2) AS INTEGER) + 1.e7)
+                   WHERE substr(ended_at,12,5)='09:35'""")
+    auto.tick()
+    plan = auto.store.get(window.plan_key(DAY))
+    activity = plan['activityModel']
+    score = opening_shape.SCORE
+    quote = auto.store.get(window.quote_key(DAY, CODES[0]))
+    assert score in quote and score not in opening_direction.FIELDS
+    assert quote['probability'] == quote[opening_direction.BASE]
+    assert window.verified_quote(plan, CODES[0], quote, END)
+    stripped = {k: v for k, v in quote.items() if k not in ('fingerprint', score)}
+    assert not window.verified_quote(plan, CODES[0], window.seal(stripped), END)
+    assert not window.verified_quote(plan, CODES[0], window.seal({**stripped, score: quote[score] + .1}), END)
+    unsigned = {k: v for k, v in plan.items() if k != 'fingerprint'}
+    edited = {**activity, 'shape': {**activity['shape'], 'referenceId': 'changed'}}
+    assert not window.valid_plan(window.seal({**unsigned, 'activityModel': edited}), DAY, END)
+    broken = {**activity, 'typical': {**activity['typical'], 'references': None}}
+    assert not window.valid_plan(window.seal({**unsigned, 'activityModel': broken}), DAY, END)
+    old = window.seal({**unsigned, 'activityModel': {k: v for k, v in activity.items() if k != 'shape'}})
+    assert window.valid_plan(old, DAY, END)
+    assert window.verified_quote(old, CODES[0], window.seal({**stripped, 'planId': old['fingerprint']}), END)
+    with auto.service.store.connect() as db:
+        now[0] += timedelta(seconds=1)
+        early = review.report(db, now[0], count=1)
+        assert not early['shapeByStock'] and all('shapeRanking' not in g for g in early['groups'])
+        before = window.prepare(db, DAY)['activityModel']['shape']
+        db.execute('INSERT INTO overnight_minute VALUES(?,?,?)',
+                   (CODES[0], DAY + 'T10:00:00', price(DAY, '10:00', 13.).model_dump_json()))
+        assert window.prepare(db, DAY)['activityModel']['shape'] == before
 
 
 def test_move_blend_is_sealed_and_never_added_to_legacy_quotes(mixed_opening):

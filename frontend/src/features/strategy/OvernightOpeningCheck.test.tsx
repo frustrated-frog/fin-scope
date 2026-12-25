@@ -82,6 +82,29 @@ test('compares paired calls and fixed-size ranks without changing original rows 
   expect(within(rows).getByText(/样本甲/)).toBeVisible();
 });
 
+test('keeps trial ranks separate from probabilities and counts only settled picks in the rise rate', async () => {
+  const base = { hits: 0, falseAlarms: 0, missed: 1, correct: 0, verifiedCorrect: 0, strongHits: 0,
+    brier: .27, selected: 1, settled: 0, winners: 0, strong: 0, drops: 0 };
+  const direction = { version: 'trial', quotes: 13, days: 1, samples: 1, up: 1, verified: 0,
+    strong: 1, recovered: 0, lost: 0, base, cohort: base };
+  const counts = { selected: 3, settled: 2, up: 1, verified: 1, verifiedUp: 1 };
+  const shapeRanking = { days: 1, quotes: 13, paired: 12, shape: counts, typical: { ...counts, settled: 3 },
+    cohort: { ...counts, settled: 0, up: 0, verified: 0, verifiedUp: 0 } };
+  const trial = { ...latest, rows: [{ ...latest.rows[0], cohortProbability: .48, shapeScore: 1.35, shapeRank: 1 }] };
+  const report = { ...openingReplay, groups: [{ ...openingReplay.groups[0], direction, shapeRanking, windows: [trial] }] };
+  render(<OvernightOpeningCheck data={{ forward, openingReplay: report }} cutoff="14:45" onCutoffChange={vi.fn()} />);
+  expect(screen.getByLabelText('量价试排第 1 名')).toBeVisible();
+  expect(screen.queryByText('135.0%')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '量价试排' }));
+  const table = within(screen.getByRole('table', { name: '同股同量试排' }));
+  expect(table.getByText('量价试排').closest('tr')).toHaveTextContent('32150.0%1 / 1');
+  expect(table.getByText('十日走势与量能').closest('tr')).toHaveTextContent('33133.3%1 / 1');
+  expect(table.getByText('原榜方向').closest('tr')).toHaveTextContent('30———');
+  expect(screen.getByText('1 日配对 12 / 13 只次')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '上涨识别' }));
+  expect(screen.getByRole('table', { name: '同股上涨识别' })).toBeVisible();
+});
+
 test('compares one-percent events with both volume of alerts and two-sided volatility held visible', async () => {
   const miss = { alerts: 1, settled: 1, hits: 0, missed: 1, falseAlarms: 1, nonUp: 0, drops: 0,
     verified: 1, verifiedHits: 0 };
