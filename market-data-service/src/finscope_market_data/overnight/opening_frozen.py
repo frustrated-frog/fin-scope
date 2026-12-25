@@ -4,7 +4,7 @@ from datetime import datetime
 from math import isfinite
 
 from finscope_market_data.overnight import opening_flat_history, opening_marks, opening_resolution, opening_review
-from finscope_market_data.overnight import opening_update, opening_window
+from finscope_market_data.overnight import opening_quota, opening_update, opening_window
 from finscope_market_data.overnight.models import MinuteBar
 
 VERSION = 'opening-frozen-comparison-v1'
@@ -30,7 +30,8 @@ def capture(db, through, count, *, flat_history=False):
             moves = ((d, c, y) for d, c, _, y in history)
             item['historyOnly'] = opening_flat_history.freeze(day, names, moves, plan['cohortModel']['trainingId'])
     return {'report': report, 'evidence': evidence,
-            **({'flatHistoryVersion': opening_flat_history.VERSION} if flat_history else {})}
+            **({'flatHistoryVersion': opening_flat_history.VERSION, 'quotaVersion': opening_quota.VERSION}
+               if flat_history else {})}
 
 
 def _predictions(item, through, flat_history):
@@ -100,6 +101,8 @@ def compare(inputs):
     flat_history = 'flatHistoryVersion' in inputs
     if flat_history and inputs['flatHistoryVersion'] != opening_flat_history.VERSION:
         raise ValueError('Unknown flat history version')
+    if 'quotaVersion' in inputs and (not flat_history or inputs['quotaVersion'] != opening_quota.VERSION):
+        raise ValueError('Unknown opening quota version')
     fields = (*FIELDS, 'flatHistory') if flat_history else FIELDS
     report = inputs['report']
     if report.get('origin') != 'FORWARD':
@@ -150,7 +153,17 @@ def compare(inputs):
             elif results:
                 forecast['conflict'] = True
             groups[mode, cost].append(forecast)
-    return [{'mode': mode, 'costBps': fee, **_stats(rows, fields), 'rows': rows,
-             'days': [{'day': d, **sessions[d], **_stats([r for r in rows if r['day'] == d], fields)}
-                      for d in sorted({r['day'] for r in rows}, reverse=True)]}
-            for (mode, fee), rows in sorted(groups.items())]
+    results = []
+    for (mode, fee), rows in sorted(groups.items()):
+        daily = defaultdict(list)
+        for row in rows:
+            daily[row['day']].append(row)
+        group = {'mode': mode, 'costBps': fee, **_stats(rows, fields), 'rows': rows,
+                 'days': [{'day': d, **sessions[d], **_stats(daily[d], fields)} for d in sorted(daily, reverse=True)]}
+        if 'quotaVersion' in inputs:
+            closed = [(d, batch) for d, batch in daily.items() if through >= opening_window.bounds(d)[1]]
+            if closed:
+                group['flatHistoryQuota'] = opening_quota.compare(
+                    closed, base='trial', trial='flatHistory', target='actualMove')
+        results.append(group)
+    return results

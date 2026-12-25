@@ -87,6 +87,16 @@ def selection_markdown(report):
                       f"按日等权 Brier 从 {old['dailyBrier']:.6f} 变为 {new['dailyBrier']:.6f}。", '',
                       f"各组在已结算样本内保留修正后的判涨数量，用原方法重排命中 "
                       f"{scored['flatHistorySameCount']:,} 条。该对照只用于事后分析。", ''])
+        if quota := scored.get('flatHistoryQuota'):
+            lines.extend(['## 固定原判涨名额', '',
+                          '每天每份名单先用量价概率超过 50% 的只数确定名额，再按修正概率取相同数量。'
+                          '两边均先排再结算，缺结算不递补。'
+                          f"跳过边界并列 {quota['tied']} 组、概率不齐 {quota['incomplete']} 组。", '',
+                          f"共 {quota['slots']:,} 个名额，换股 {quota['replaced']:,} 次。"
+                          f"量价确认上涨 {quota['baseUp']:,} 次，缺结算 {quota['baseMissing']:,} 次。"
+                          f"修正确认上涨 {quota['trialUp']:,} 次，缺结算 {quota['trialMissing']:,} 次。"
+                          f"仅对换入换出且缺结算的股票分别取最差和最好结果，"
+                          f"上涨次数差介于 {quota['minGain']:+,} 与 {quota['maxGain']:+,} 之间。", ''])
     if 'gainBlockInterval95' in total:
         for title, key in [('命中率净增', 'gain'), ('其中选股贡献', 'stock')]:
             low, high = total[key + 'BlockInterval95']

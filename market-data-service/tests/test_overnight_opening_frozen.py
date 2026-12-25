@@ -131,6 +131,16 @@ def test_flat_history_capture_uses_frozen_probabilities_and_reproduces_without_a
     group, = result['groups']
     assert group['mode'] == 'FROZEN_PAIR'
     assert all(r['flatHistory'] == item['quotes'][r['code']][opening_flat_history.FIELD] for r in group['rows'])
+    assert group['flatHistoryQuota']['quotes'] == 6
+    assert group['flatHistoryQuota']['slots'] == sum(r['trial'] > .5 for r in group['rows'])
+    assert '缺结算不补位' in cli.markdown(result)
+    without_quota = {k: v for k, v in inputs.items() if k != 'quotaVersion'}
+    assert 'flatHistoryQuota' not in opening_frozen.compare(without_quota)[0]
+    with pytest.raises(ValueError, match='quota version'):
+        opening_frozen.compare({**inputs, 'quotaVersion': 'future'})
+    with auto.service.store.connect() as db:
+        early = opening_frozen.capture(db, START.replace(minute=39), 1, flat_history=True)
+    assert 'flatHistoryQuota' not in opening_frozen.compare(early)[0]
     assert {s['samples'] for s in group['paired'].values()} == {2}
     assert '三种概率均取当天冻结值' in cli.markdown(result)
     archive = tmp_path / 'paired.json'

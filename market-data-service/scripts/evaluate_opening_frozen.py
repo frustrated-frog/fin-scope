@@ -105,6 +105,13 @@ def markdown(result):
                           '以每天随机选出同样数量股票的预期命中数为对照，预期值可以是小数。'])
             if history:
                 lines.append(_history_summary(group))
+        if quota := group.get('flatHistoryQuota'):
+            lines.extend(['', '仅比较 09:40 已结束取价的交易日。按每日量价判涨数固定名额，再按修正概率重排，缺结算不补位。'
+                          f"共 {quota['slots']} 个名额，换股 {quota['replaced']} 次。"
+                          f"确认上涨 {quota['baseUp']} → {quota['trialUp']} 次，"
+                          f"未结算 {quota['baseMissing']} → {quota['trialMissing']} 次。"
+                          f"计入换股中所有未知结果后，上涨次数差最少 {quota['minGain']:+}，最多 {quota['maxGain']:+}。"
+                          f"跳过边界并列 {quota['tied']} 组、概率不齐 {quota['incomplete']} 组。"])
         for day in group['days']:
             lines.extend(['', f"### {day['day']} 逐股核对", ''])
             if 'trainingThrough' in day:

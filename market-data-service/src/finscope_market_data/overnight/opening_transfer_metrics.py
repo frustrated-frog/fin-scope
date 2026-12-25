@@ -4,7 +4,7 @@ from statistics import fmean
 
 import numpy as np
 
-from finscope_market_data.overnight import opening_flat, opening_marks, opening_shape
+from finscope_market_data.overnight import opening_flat, opening_marks, opening_quota, opening_shape
 
 
 def selection_effect(pairs):
@@ -144,7 +144,12 @@ def _ranks(batches, target):
 def combined(groups):
     """Aggregate scored sessions without merging the quotas of independently fitted lists."""
     batches = [(day['day'], day['rows']) for g in groups for p in g['periods'] for day in p['days']]
-    return {target: _directions(batches, target) for target in ('move', 'priceMove')}
+    result = {target: _directions(batches, target) for target in ('move', 'priceMove')}
+    if any('flatHistory' in row for _, rows in batches for row in rows):
+        for target, summary in result.items():
+            summary['flatHistoryQuota'] = opening_quota.compare(
+                batches, base='resolution', trial='flatHistory', target=target)
+    return result
 
 
 def summarize(groups):

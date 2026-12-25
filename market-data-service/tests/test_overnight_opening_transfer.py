@@ -183,13 +183,17 @@ def test_flat_history_preserves_prior_protocol_and_never_sees_the_exit_being_sco
         paths[-1].write_text(json.dumps(item))
     prior = cli.evaluate([paths], resolution=True)
     assert 'flatHistory' not in prior['combined']['move']
+    assert 'flatHistoryQuota' not in prior['combined']['move']
     report = cli.evaluate([paths], flat_history=True, evidence=prior)
     assert not report['eligible'] and report['flatHistoryVersion'] == transfer.opening_flat_history.VERSION
     assert report['combined']['move']['resolution'] == prior['combined']['move']['resolution']
     assert report == cli.evaluate([paths], flat_history=True, evidence=json.loads(json.dumps(report)))
     summary = cli.selection_markdown(report)
     assert '个股平盘修正' in summary and '误报' in summary and '少抓到' in summary
+    assert '固定原判涨名额' in summary and '缺结算不递补' in summary
     scored = report['combined']['move']
+    assert scored['flatHistoryQuota']['quotes'] == 24
+    assert scored['flatHistoryQuota']['slots'] == report['combined']['priceMove']['flatHistoryQuota']['slots']
     assert scored['samples'] == 23 and scored['flatHistoryFallbacks'] == 0
     assert scored['flatHistoryVs']['resolution']['gain'] == (
         scored['flatHistory']['correct'] - scored['resolution']['correct'])
