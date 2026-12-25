@@ -23,7 +23,10 @@ PROBE = """
 必须有可执行的布尔分支。不能把条件固定写成 None、True 或 False。缺少整个字段与个别样本缺值不同。
 """
 INPUT_LIMITS = """
-日频持仓策略可用当日初筛截面、实际持仓、成本、持有天数及当前估值。初筛之外的持仓可能没有截面特征。
+日频持仓策略可用当日初筛截面、实际持仓、成本及当前估值。初筛之外的持仓可能没有截面特征。
+positionDetails 的 oldestLotDate 和 holdingCalendarDays 只表示最早剩余批次的买入日期和自然日龄。
+没有逐批交易日龄、父版留席原因或父版实时目标。minimumHold 由组合构建执行，不能用自然日替代交易日。
+新增条件必须在 decide(ctx) 的决策路径上。缺少所需观测时沿用原决策，不能提交等待补数的占位函数。
 不提供从买入开盘起的个股和指数收益路径、昨日超额收益或跨日自定义状态。研究材料不能在决策时读取。
 只提出能用已提供输入计算的条件。不得以价格对成本的收益替代相对指数收益。
 """
@@ -120,16 +123,64 @@ def unavailable(code, request):
     return sorted(keys - available)
 
 
+def _body_nodes(function):
+    """Keep nested functions separate and skip statements after an unconditional exit."""
+    for statement in function.body:
+        pending = [statement]
+        while pending:
+            node = pending.pop()
+            if not isinstance(node, ast.FunctionDef):
+                yield node
+                pending.extend(ast.iter_child_nodes(node))
+        if isinstance(statement, (ast.Return, ast.Raise)):
+            break
+
+
+def _decision_nodes(tree):
+    """Conservatively include referenced helpers, including callbacks passed by name."""
+    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    if not functions:
+        return list(ast.walk(tree))  # Standalone condition snippets.
+    entry = functions.get("decide")
+    if entry is None:
+        return []
+    nodes = list(_body_nodes(entry))
+    if not any(
+        isinstance(node, ast.Return)
+        and node.value is not None
+        and not (isinstance(node.value, ast.Constant) and node.value.value is None)
+        for node in nodes
+    ):
+        return []
+    helpers = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node is not entry:
+            helpers.setdefault(node.name, []).append(node)
+    # Expand each helper at most once, including mutually recursive functions.
+    pending = nodes.copy()
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            for helper in helpers.pop(node.id, ()):
+                body = list(_body_nodes(helper))
+                nodes.extend(body)
+                pending.extend(body)
+    return nodes
+
+
 def probe_problem(code, request):
     """Reject demonstrably inert checks before any development or holdout observations are used."""
     missing = unavailable(code, request)
     if missing:
         return "引用了不可用的 ctx 字段 " + "、".join(missing)
     tree = ast.parse(code)
-    probes = [node for node in ast.walk(tree) if is_probe(node)]
+    nodes = _decision_nodes(tree)
+    if not nodes:
+        return "缺少可返回组合的 decide(ctx) 决策路径，不能只返回 None 或抛出异常"
+    probes = [node for node in nodes if is_probe(node)]
     if not probes:
-        return "未记录新增条件的触发情况"
-    ignored = {node.value for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+        return "未记录新增条件的触发情况，须在 decide(ctx) 实际引用的分支中使用 revision_check"
+    ignored = {node.value for node in nodes if isinstance(node, ast.Expr)}
     for node in probes:
         if node in ignored:
             continue

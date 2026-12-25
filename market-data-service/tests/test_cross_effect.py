@@ -120,7 +120,29 @@ def test_guest_reports_only_main_signal_without_changing_legacy_result():
     assert runtime.revision_checks[DAYS[1]] is None
 
 
-def test_missing_contract_fields_trigger_one_pre_freeze_correction(tmp_path):
+@pytest.mark.parametrize(
+    "initial, reason",
+    [
+        ("def decide(ctx): return ctx.get('rawHighs', {})", "不可用的 ctx 字段 rawHighs"),
+        (
+            (
+                "def shorten(weak): return revision_check('*', weak)\n"
+                "def decide(ctx):\n"
+                "    if not ctx.get('rows'): return None\n"
+                "    raise RuntimeError('no lot history')"
+            ),
+            "缺少可返回组合的 decide(ctx)",
+        ),
+        (
+            (
+                "def shorten(weak): return revision_check('*', weak)\n"
+                "def decide(ctx): return ctx['previousTargets']"
+            ),
+            "实际引用的分支",
+        ),
+    ],
+)
+def test_missing_contract_fields_trigger_one_pre_freeze_correction(tmp_path, initial, reason):
     lab = PaperLab(tmp_path / "paper.db", lambda: None)
     fixture(lab)
     with lab.db() as db:
@@ -131,20 +153,37 @@ def test_missing_contract_fields_trigger_one_pre_freeze_correction(tmp_path):
 
     def invoke(schema, prompt):
         attempts.append(prompt)
-        code = (
-            "def decide(ctx): return ctx.get('rawHighs', {})"
-            if len(attempts) == 1
-            else "def decide(ctx): return None if revision_check('*', ctx['cash'] > 0) else {}"
-        )
+        valid = "def decide(ctx): return None if revision_check('*', ctx['cash'] > 0) else {}"
+        code = initial if len(attempts) == 1 else valid
         return schema(
             **{**original, "code": code, "screen": dict(original["screen"], factors=[], industryRelative=False)}
         )
 
     child = cross_protocol.author_dynamic(invoke, request, "2026-08-03", 12)
-    assert "revision_check" in child.code and len(attempts) == 2 and "不可用的 ctx 字段 rawHighs" in attempts[1]
+    assert "revision_check" in child.code and len(attempts) == 2 and reason in attempts[1]
+    assert "没有逐批交易日龄、父版留席原因" in attempts[0]
+    assert request["programs"][0] == original
     code = "ctx['upperLimits'], ctx.get('holdingTiming'), ctx['rows'].get('cap')"
     assert cross_effect.unavailable(code, {"dailyTiming": True}) == ["upperLimits"]
     assert cross_effect.unavailable(code, {}) == ["holdingTiming", "upperLimits"]
+
+
+def test_decision_probe_follows_used_helpers_and_ignores_unreachable_or_unused_checks():
+    helpers = (
+        "def check(value): return revision_check('*', value > 0)\n"
+        "def active(ctx): return check(ctx['cash'])\n"
+    )
+    live = "def decide(ctx): return {} if active(ctx) else None"
+    assert cross_effect.probe_problem(helpers + live, {}) is None
+    callback = live.replace("active(ctx)", "any(map(check, [ctx['cash']]))")
+    assert cross_effect.probe_problem(helpers + callback, {}) is None
+    for body in (
+        "    return {}\n    return active(ctx)",
+        "    def unused(): return check(ctx['cash'])\n    return {}",
+        "    if not ctx['rows']: return None\n    raise RuntimeError()\n    return active(ctx)",
+        "    return {}",
+    ):
+        assert cross_effect.probe_problem(helpers + "def decide(ctx):\n" + body, {})
 
 
 @pytest.mark.parametrize("replacement", [
@@ -154,6 +193,7 @@ def test_missing_contract_fields_trigger_one_pre_freeze_correction(tmp_path):
     "revision_check('*', ctx['cash'] > 0); return {}",
     "return {}",
     "return revision_check('*', ctx['unknown'] > 0)",
+    "raise RuntimeError('unavailable')",
 ])
 def test_inert_revision_is_corrected_once_and_rechecked_before_freezing(tmp_path, replacement):
     lab = PaperLab(tmp_path / "paper.db", lambda: None)
