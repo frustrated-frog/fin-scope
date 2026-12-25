@@ -7,6 +7,7 @@ import { AlphaMechanisms, type MechanismStudy, type AccountFeedback } from './Al
 import { CrossSectionResearch, ManagedComparisons, type CrossCampaign } from './CrossSectionResearch';
 import { studyLink } from './DailyResearchDesk';
 import { RecentPairReview, type RecentPair } from './ForwardReview';
+import { MomentumTrial } from './MomentumTrial';
 
 
 type Order = {
@@ -633,6 +634,9 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
       {view === 'daily' && (
         <>
           <ManagedComparisons campaigns={data?.crossResearch ?? []} onAccount={onPaperAccount} />
+          {data?.momentumForward && <MomentumTrial
+            version={data.momentumForward.id} day={day}
+            tick={tick} linked={studyHash === '#momentum-trial'} />}
           {data?.existingStudies && <ReplayDesk studies={data.existingStudies}>
             {study => <>
               {study.key === '1' && data.momentumForward && <p>

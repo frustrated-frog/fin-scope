@@ -1,0 +1,144 @@
+.alpha-lab .mt-trial {
+  container-type: inline-size;
+  scroll-margin-top: 80px;
+  font-size: 12px;
+  color: var(--st-ink);
+  background: var(--st-panel);
+}
+.alpha-lab .mt-trial > header {
+  justify-content: flex-start;
+  gap: 12px;
+  font-size: 13px;
+}
+.alpha-lab .mt-trial > header button {
+  margin-left: auto;
+  color: var(--st-cyan);
+  font-size: 12px;
+}
+.mt-trial .mt-body {
+  padding: 10px 12px;
+}
+.alpha-lab .mt-trial p {
+  margin: 5px 0;
+  padding: 0;
+  line-height: 1.6;
+  font-size: 12px;
+  color: var(--st-ink-soft);
+}
+.alpha-lab .mt-trial > p {
+  padding: 6px 12px;
+}
+.mt-filters, .mt-meta, .mt-bridge, .mt-marks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.mt-filters {
+  gap: 6px;
+}
+.mt-filters > span {
+  margin-left: auto;
+  color: var(--st-ink-soft);
+}
+.mt-trial .mt-filters [aria-pressed='true'] {
+  background: var(--st-cyan-soft);
+  border-color: var(--st-accent);
+}
+.mt-trial .mt-filters select {
+  margin-left: 6px;
+  background: var(--st-panel);
+}
+.mt-meta {
+  padding: 10px 0 8px;
+  color: var(--st-ink-soft);
+}
+.mt-trial .mt-warn, .alpha-lab .mt-trial [role="alert"] {
+  color: var(--st-warn);
+}
+.mt-table, .mt-scroll {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--st-line-strong) transparent;
+}
+.mt-scroll {
+  max-height: 207px;
+}
+.alpha-lab .mt-trial :is(td, th) {
+  padding: 6px;
+  font-variant-numeric: tabular-nums;
+  border-color: var(--st-line);
+}
+.mt-trial thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  font-weight: 500;
+  color: var(--st-ink-soft);
+  background: var(--st-panel-2);
+}
+.alpha-lab .mt-trial tbody th {
+  padding: 0;
+  font-weight: 500;
+}
+.alpha-lab .mt-trial tbody th :is(button, span) {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  text-align: left;
+  border-radius: 0;
+}
+.alpha-lab .mt-trial tbody button {
+  color: var(--st-cyan);
+}
+.mt-trial tr[data-active='true'], .mt-trial tbody tr:has(button:hover) {
+  background: var(--st-cyan-soft);
+}
+.mt-trial tr[data-active='true'] th {
+  box-shadow: inset 3px 0 var(--st-accent);
+}
+.mt-trial .mt-bridge {
+  margin: 10px 0;
+  padding: 10px;
+  gap: 8px 22px;
+  background: var(--st-bg);
+  border-left: 3px solid var(--st-accent);
+}
+.mt-bridge > span > span {
+  font-size: 14px;
+  font-weight: 600;
+  padding-left: 4px;
+}
+.mt-detail, .mt-trades {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(290px, 30%) minmax(0, 1fr);
+}
+.mt-trades {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mt-trades .mt-scroll {
+  max-height: 178px;
+}
+.mt-marks {
+  justify-content: space-between;
+  padding: 5px 0;
+  line-height: 18px;
+}
+.mt-marks > span, .alpha-lab .mt-notes p {
+  color: var(--st-ink-soft);
+  font-size: 11px;
+}
+.mt-notes {
+  margin-top: 10px;
+  border-top: 1px solid var(--st-line);
+}
+@container (width < 1020px) {
+  .mt-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mt-detail > div:first-child .mt-scroll {
+    max-height: 145px;
+  }
+}
