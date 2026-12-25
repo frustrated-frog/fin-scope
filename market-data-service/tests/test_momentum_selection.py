@@ -66,6 +66,22 @@ def test_entry_reorders_only_original_eligible_names_and_breaks_ties_by_code():
     assert score(RULE, window(at(DAYS[0], "10:00"), 10, 11)) == 0.1
 
 
+def test_target_portfolio_does_not_need_a_momentum_rule():
+    end = at(DAYS[0], "10:00")
+    histories = {CODES[0]: window(end, 10, 10)}
+    point = advance(
+        new_book(10000),
+        None,
+        histories,
+        end,
+        end,
+        10000,
+        decide=lambda *_: ({CODES[0]: 0.5}, {CODES[0]: 0.0}),
+    )
+    assert point["events"][0]["side"] == "BUY"
+    assert point["events"][0]["budget"] == 5000
+
+
 def test_full_replay_reconciles_ledger_preserves_exit_and_separates_marks_from_returns():
     rows = tape()
     result = selection.study(SPEC, rows, START, DAYS[0], audit=True)

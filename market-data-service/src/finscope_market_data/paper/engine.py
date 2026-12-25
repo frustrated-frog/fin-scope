@@ -301,8 +301,10 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
     else:
         targets, scores = decide(histories, book, end, equity)
     explanations = book.pop("signalReasons", {})
-    entry_scores = entry_allocation.entry_scores if targets is None and entry_allocation is not None else None
-    ranking = ranked_codes(scores, entry=rule.entry, entry_scores=entry_scores)
+    if targets is None and entry_allocation is not None and entry_allocation.entry_scores is not None:
+        ranking = ranked_codes(scores, entry=rule.entry, entry_scores=entry_allocation.entry_scores)
+    else:
+        ranking = ranked_codes(scores)
     if decision_clock:
         available = decision_clock()
     pending_codes = {o["code"] for o in waiting}
