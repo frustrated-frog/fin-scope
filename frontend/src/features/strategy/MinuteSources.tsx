@@ -5,6 +5,7 @@ import {
   type CheckFilter, type DayCheck, type PointCheck, type SharedFull,
 } from './MinuteAcceptance';
 import { accountOutcomes, pollPhases } from './PollEvidence';
+import { MinuteLedger } from './MinuteLedger';
 import './MinuteSources.css';
 
 type Counts = Record<string, number>;
@@ -69,12 +70,15 @@ const counts = (items: Counts, outcomes = false) => Object.entries(items).filter
 const labelTime = (stamp: string, day: string) => stamp.startsWith(day)
   ? stamp.slice(11, 19) : stamp.slice(0, 16).replace('T', ' ');
 
+const inputLabels: Record<string, string> = {
+  ...labels, STALE_FALLBACK: '缓存', REJECTED: '标记已拒绝', MISSING_TIME: '时间证据不全',
+  AFTER_SEEN: '取回晚于决策取样', LATE_BAR: '收线时刻不符', MISSING_WINDOW: '缺输入窗口',
+};
+const inputLabel = (code: string) => inputLabels[code] ?? '未核实';
+
 function inputReasons(items: Counts) {
-  const reasons: Record<string, string> = {
-    ...labels, STALE_FALLBACK: '已用缓存', REJECTED: '标记已拒绝', MISSING_TIME: '时间证据不全',
-    AFTER_SEEN: '取回晚于决策取样', LATE_BAR: '收线时刻不符',
-  };
-  return Object.entries(items).map(([reason, n]) => (reasons[reason] ?? '未核实') + ' ' + n + ' 只').join(' · ');
+  return Object.entries(items).map(([reason, n]) =>
+    (reason === 'STALE_FALLBACK' ? '已用缓存' : inputLabel(reason)) + ' ' + n + ' 只').join(' · ');
 }
 
 function classify(slot: SourceSlot, other?: Inputs | null): Mark {
@@ -330,7 +334,9 @@ function SourceBody({ rows, audit }: { rows: Row[]; audit: SourceAudit }) {
     <div className="mn-key">{(Object.keys(marks) as Mark[]).map(key => {
       const size = rows.filter(r => r.mark === key).length;
       return size > 0 && <span key={key}><i className={'mn-' + key} />{marks[key]} {size}</span>;
-    })}</div>
+    })}
+      {audit.acceptance && <span className="mn-key-note">每格仅显示一项，同一时点可计入多项核验。</span>}
+    </div>
     <div className="mn-grid">
       <div>
         <div className="mn-switch">
@@ -358,6 +364,8 @@ function SourceBody({ rows, audit }: { rows: Row[]; audit: SourceAudit }) {
     {split && <div className="mn-feed" key={active.at}>
       <FeedPanel row={active} audit={audit} />
     </div>}
+    <MinuteLedger key={active.at + '-' + filter?.id} day={audit.day} at={active.at}
+      checks={active.checks} preferred={filter?.id} reason={inputLabel} />
     <RoundHistory row={active} day={audit.day} />
     <p className="mn-note">全天 {audit.polls.runs} 轮{audit.polls.outsideWindow ? '，其中 ' + audit.polls.outsideWindow + ' 轮在收线后 3 至 300 秒窗口外' : ''}。
       轮询按股票和轮次累计，一只股票在一轮内可尝试两个入口。账户按实际决策输入统计，单位为只。未用缓存不计入已用数量。

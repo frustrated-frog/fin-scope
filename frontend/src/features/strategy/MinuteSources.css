@@ -127,6 +127,9 @@
   width: 10px;
   height: 10px;
 }
+.mn-key-note {
+  margin-left: auto;
+}
 .mn-grid {
   grid-template-columns: minmax(328px, 40%) minmax(0, 1fr);
   gap: 12px;
@@ -316,18 +319,28 @@
   margin: 4px 0;
   opacity: 1;
 }
-.alpha-lab .mn-sources .mn-rounds {
+.alpha-lab .mn-sources :is(.mn-rounds, .mn-stocks) {
   padding: 6px 0;
   border-bottom: 1px solid var(--st-line);
 }
-.mn-rounds summary {
+.mn-sources :is(.mn-rounds, .mn-stocks) summary {
   color: var(--st-cyan);
   font-weight: 600;
 }
 .mn-rounds .mn-table {
   margin-top: 6px;
 }
-.alpha-lab .mn-rounds tr > :last-child {
+.mn-stocks .mn-switch {
+  margin-top: 6px;
+}
+.mn-stocks .mn-switch span {
+  margin-right: 10px;
+  color: var(--st-ink-soft);
+}
+.mn-stocks tbody th {
+  font-family: var(--st-mono);
+}
+.alpha-lab .mn-sources :is(.mn-rounds, .mn-stocks) tr > :last-child {
   text-align: left;
   white-space: normal;
   min-width: 160px;

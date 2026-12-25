@@ -1,4 +1,5 @@
 import { accountOutcomes } from './PollEvidence';
+import type { StockIssue } from './MinuteLedger';
 
 type BookDay = {
   id: number; due: number; pending: number; missing: number; points: number; archived: number; timed: number;
@@ -10,6 +11,7 @@ export type DayCheck = {
   closed: boolean; reconciled: number; accounts: BookDay[];
 };
 export type PointCheck = {
+  stocks?: StockIssue[];
   id: number; state: 'RECORDED' | 'NO_ARCHIVE' | 'MISSING' | 'PENDING' | 'INACTIVE';
   gap?: string | null; started?: string | null; readyAt?: string | null; finishedAt?: string | null;
   firstFullAt?: string | null; reasons?: Record<string, number>; verified?: number; invalid?: number;
