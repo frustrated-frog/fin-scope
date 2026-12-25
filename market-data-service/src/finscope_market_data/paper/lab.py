@@ -918,6 +918,13 @@ class PaperLab:
                     db.execute("INSERT INTO paper_decision_input VALUES(?,?,?)", (row["id"], point["at"], inputs))
                 db.executemany("INSERT INTO paper_investment_event VALUES(?,?,?,?,?)",
                                [(row["id"], point["at"], i, r["code"], dumps(r)) for i, r in enumerate(journal)])
+                # A suspension or a wait for the SQLite writer can outlast the quote window.
+                # Check while the book, fills, inputs and journal are still one transaction.
+                if not hasattr(self, "source_path") and max(ready, stamp()) > end + INTERVAL:
+                    db.rollback()
+                    db.execute("UPDATE paper_account SET status=? WHERE id=? AND revision=? AND lifecycle='RUNNING'",
+                               ("已超过五分钟决策窗口，本轮未入账", row["id"], row["revision"]))
+                    return minute_poll.AccountOutcome.WINDOW_EXPIRED, end
         if changed.rowcount == 1 and allocation_observation.supports(row["id"], recipe):
             try:
                 with self.db() as db:

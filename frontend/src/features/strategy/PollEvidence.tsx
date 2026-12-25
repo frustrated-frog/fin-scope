@@ -1,5 +1,6 @@
 export const pollPhases: Record<string, string> = { SELECTING: '选择订阅', FETCHING: '请求行情', EVALUATING: '行情已汇总', COMPLETE: '轮询完成', FAILED: '轮询异常' };
 export const accountOutcomes: Record<string, string> = { NO_FRESH_BAR: '没有可用当期行情', WAITING_FOR_QUOTES: '等待更多报价',
+  WINDOW_EXPIRED: '超出五分钟决策窗口，未入账',
   IN_PROGRESS: '上一轮账户计算中', ALREADY_PROCESSED: '该时点已处理', WAITING_FOR_ACTIONS: '等待核验公司行为',
   STRATEGY_ERROR: '策略运行失败', REVISION_CONFLICT: '账户状态已变更', COMMITTED: '决策已入账' };
 

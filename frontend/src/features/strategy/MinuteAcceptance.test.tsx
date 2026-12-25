@@ -81,6 +81,20 @@ it('盘中等待和未运行窗口不报缺决策，链接可定位正常收线�
   await screen.findByRole('alert');
 });
 
+it('取价成功但策略计算或写账超时，按窗口过期解释缺口', async () => {
+  show({ result: 'REVIEW', closed: true, reconciled: 1, accounts: [
+    { ...daily, due: 1, missing: 1, points: 0, archived: 0, used: 0, timed: 0, verified: 0 },
+  ] }, {
+    slots: [{ at: '14:05', polls: 1, batch: null, decision: null,
+      checks: [{ id: 1, state: 'MISSING', gap: 'WINDOW_EXPIRED' }],
+      rounds: [{ started: stamp('14:05:15'), phase: 'COMPLETE', received: 2, current: 2, timedOut: 0,
+        requested: 2, account: 'WINDOW_EXPIRED', latest: stamp('14:05:00') }] }],
+  });
+  fireEvent.click(await screen.findByRole('button', { name: '筛选 #1 缺决策 1' }));
+  expect(screen.getByText('无决策点 · 末次记录为超出五分钟决策窗口，未入账')).toBeVisible();
+  expect(screen.queryByText(/各轮当期覆盖均为零/)).toBeNull();
+});
+
 it('旧档缺记录时不显示零缓存，未通过与缓存两个入口都可定位到问题时点', async () => {
   show({ result: 'REVIEW', closed: true, reconciled: 0, accounts: [
     { ...daily, verified: 2, invalid: 2, cached: 2 }, { ...daily, id: 91, timed: 0, archived: 0, used: 0, verified: 0 },

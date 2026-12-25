@@ -178,7 +178,11 @@ def _gap(batches, attempts):
         return "NO_POLL"
     if all(b["current"] == 0 and b["requested"] for b in batches):
         return "NO_CURRENT"
-    return next((attempts[b["started"]]["outcome"] for b in reversed(batches) if b["started"] in attempts), None)
+    # A later poll may report IN_PROGRESS while an earlier decision is still running.
+    # Its final outcome arrives last and must remain visible in the account's gap.
+    completed = [(timestamp(attempt["finished"]) or timestamp(b["started"]), b["started"], attempt["outcome"])
+                 for b in batches if (attempt := attempts.get(b["started"]))]
+    return max(completed)[2] if completed else None
 
 
 def _check(account, end, now, batches, passed):

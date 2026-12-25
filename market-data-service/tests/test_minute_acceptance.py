@@ -38,6 +38,26 @@ def companion(db, lab, started):
     lab.open_account(db, 91, lab.spec(db, 91), started=started.isoformat())
 
 
+def test_overlapping_poll_does_not_hide_an_expired_decision_on_another_clock(tmp_path):
+    lab = module.PaperLab(tmp_path / "paper.db", lambda: None)
+    account(lab, [A])
+    first = END + timedelta(seconds=10)
+    busy = first + timedelta(seconds=25)
+    with lab.db() as db:
+        companion(db, lab, END - INTERVAL)
+        for start in (first, busy):
+            minute_poll.start(db, start)
+            minute_poll.stage(db, start, start, "EVALUATING", requested=1, received=1, current_quotes=1)
+        outcome = minute_poll.AccountOutcome
+        minute_poll.account_attempt(db, first, 1, (outcome.WINDOW_EXPIRED, END), END + INTERVAL + timedelta(seconds=1))
+        minute_poll.account_attempt(db, busy, 1, (outcome.IN_PROGRESS, None), busy)
+        minute_poll.account_attempt(db, first, 91, (outcome.WAITING_FOR_QUOTES, END), first)
+        minute_poll.account_attempt(db, busy, 91, (outcome.STRATEGY_ERROR, END), busy)
+        _, slot = report(db)
+        assert [(c["id"], c["gap"]) for c in slot["checks"]] == [(1, "WINDOW_EXPIRED"), (91, "STRATEGY_ERROR")]
+        assert [r["account"] for r in slot["rounds"]] == ["WINDOW_EXPIRED", "IN_PROGRESS"]
+
+
 async def test_independent_registration_and_precise_deadlines_through_http(tmp_path, monkeypatch):
     now = END + timedelta(seconds=3)
     router, _ = routing(tmp_path, [PREVIOUS], [PREVIOUS], [PREVIOUS], [TARGET])

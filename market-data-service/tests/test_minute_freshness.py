@@ -1,6 +1,7 @@
 """A label alone does not prove the live strategy received a closed five-minute bar."""
 import asyncio
 import json
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -16,7 +17,7 @@ from finscope_market_data.models import (
     QualityStatus,
     StockSymbol,
 )
-from finscope_market_data.paper import decision_inputs, minute_poll
+from finscope_market_data.paper import decision_inputs, minute_poll, minute_review
 from finscope_market_data.paper import lab as module
 from finscope_market_data.paper.engine import INTERVAL
 from finscope_market_data.paper.lab import PaperLab, Research
@@ -219,6 +220,68 @@ async def test_no_request_during_opening_close_delay(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "stamp", lambda: END.replace(hour=9, minute=35, second=2))
     await lab.tick()
     fetch.assert_not_awaited()
+
+
+@pytest.mark.parametrize("stage,delay", [("decide", 917), ("write", 917), ("write", 300.001), ("write", 300)])
+async def test_deadline_covers_strategy_and_atomic_book_write(tmp_path, monkeypatch, stage, delay):
+    now = END + timedelta(seconds=15)
+
+    async def fetch(capability, symbol, **options):
+        return response(symbol, now, FRESH, [bar(symbol, options["required_close"])])
+
+    def resume():
+        nonlocal now
+        now = END + timedelta(seconds=delay)
+
+    lab = PaperLab(tmp_path / "paper.db", lambda: SimpleNamespace(fetch=fetch))
+    account(lab, [A])
+    with lab.db() as db:
+        original = db.execute("SELECT book FROM paper_account").fetchone()[0]
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    with monkeypatch.context() as interrupted:
+        if stage == "decide":
+            advance = module.advance
+
+            def slow_strategy(*args, **kwargs):
+                resume()
+                return advance(*args, **kwargs)
+
+            interrupted.setattr(module, "advance", slow_strategy)
+        else:
+            connect = lab.db
+
+            @contextmanager
+            def delayed_write():
+                with connect() as db:
+                    db.create_function("resume_clock", 0, resume)
+                    db.execute("""CREATE TEMP TRIGGER delayed_input AFTER INSERT ON paper_decision_input
+                                  BEGIN SELECT resume_clock(); END""")
+                    yield db
+
+            interrupted.setattr(lab, "db", delayed_write)
+        await lab.tick()
+    with lab.db() as db:
+        result = db.execute("SELECT outcome,observed,finished FROM paper_minute_account_attempt").fetchone()
+        if delay == 300:
+            assert tuple(result) == ("COMMITTED", END.isoformat(), now.isoformat())
+            assert db.execute("SELECT json_extract(book,'$.fills') FROM paper_account").fetchone()[0] == 1
+            return
+        assert tuple(result) == ("WINDOW_EXPIRED", END.isoformat(), now.isoformat())
+        assert tuple(db.execute("SELECT book,revision FROM paper_account").fetchone()) == (original, 0)
+        assert not db.execute("SELECT 1 FROM paper_point").fetchone()
+        assert not db.execute("SELECT 1 FROM paper_decision_input").fetchone()
+        audit = minute_review.review(db, str(END.date()), as_of=now, sources_only=True)
+        slot = next(row for row in audit["slots"] if row["at"] == "14:05")
+        assert slot["checks"][0]["gap"] == "WINDOW_EXPIRED"
+    # Returning to a current bar must never fill the order using the abandoned decision.
+    now = END + 3 * INTERVAL + timedelta(seconds=30)
+    await lab.tick()
+    with lab.db() as db:
+        assert tuple(db.execute("SELECT revision,json_extract(book,'$.fills') FROM paper_account").fetchone()) == (1, 0)
+        point, = db.execute("SELECT point FROM paper_point")
+        assert json.loads(point[0])["missedBars"] == 3
+        assert json.loads(point[0])["events"][0]["action"] == "未成交"
+        assert db.execute("SELECT at FROM paper_decision_input").fetchone()[0] == (END + 3 * INTERVAL).isoformat()
 
 
 async def test_whole_stalled_feed_never_relabels_the_previous_close_for_accounts_or_portfolios(tmp_path, monkeypatch):
