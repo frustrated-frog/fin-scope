@@ -347,10 +347,7 @@ class PaperLab:
         if not account:
             return None
         since = now.date() - timedelta(days=6)
-        intervals = [(r[0], r[1]) for r in db.execute(
-            "SELECT started,ended FROM paper_run_interval WHERE id=? AND ended>=?", (version, str(since)))]
-        if account["lifecycle"] == "RUNNING":
-            intervals.append((json.loads(account["book"]).get("resumedAt", account["started"]), now.isoformat()))
+        intervals = minute_poll.running_intervals(db, version, account, since, now)
         observed = {row[0] for row in db.execute(
             "SELECT at FROM paper_point WHERE id=? AND at>=? AND at<=?", (version, str(since), now.isoformat()))}
         gaps = minute_poll.action_gaps(db, version, since, now)
@@ -749,7 +746,7 @@ class PaperLab:
                 or book.get("controlRule", {}).get("sdkVersion", 1) >= 2)
         history = {c: bars[-(320 if multi else 49):] for c, bars in closed.items() if bars and bars[-1].observed_at == end}
         if len(history) < len(closed) and (
-            seen - end < timedelta(seconds=45)
+            seen - end < decision_inputs.PARTIAL_WAIT
             or decision_inputs.waiting_for_recovery((panel[c] for c in closed), end, seen)
         ):
             return minute_poll.AccountOutcome.WAITING_FOR_QUOTES, end

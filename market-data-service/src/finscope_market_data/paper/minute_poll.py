@@ -155,6 +155,15 @@ def record_action_gap(db, row, end, captured, prices):
     return AccountOutcome.WAITING_FOR_ACTIONS
 
 
+def running_intervals(db, version, account, since, now):
+    """Closed runs and the ongoing run. A pause must never create a missed decision."""
+    intervals = [(start, end) for start, end in db.execute(
+        "SELECT started,ended FROM paper_run_interval WHERE id=? AND ended>=?", (version, str(since)))]
+    if account and account["lifecycle"] == "RUNNING":
+        intervals.append((json.loads(account["book"]).get("resumedAt", account["started"]), now.isoformat()))
+    return intervals
+
+
 def action_gaps(db, version, since, now):
     # Older polls recorded only the account-level outcome. Never infer historical prices.
     args = (version, str(since), now.isoformat())
@@ -307,16 +316,23 @@ def summary(db, day):
                 timedOut=sum(r[3] or 0 for r in rows))
 
 
+def attempts(db, day, version):
+    rows = db.execute("""
+        SELECT a.started,a.outcome,a.observed,a.finished,t.quotes_ready,t.evaluating
+        FROM paper_minute_account_attempt a LEFT JOIN paper_minute_account_timing t USING(started,id)
+        WHERE a.started>=? AND a.started<? AND a.id=?
+        """, (day, day+"Z", version))
+    return {start: {"outcome": outcome, "observed": observed, "finished": finished,
+                    "quotesReady": quotes, "evaluating": evaluating}
+            for start, outcome, observed, finished, quotes, evaluating in rows}
+
+
 def by_slot(db, day, version):
     bounds = (day, day+"Z")
     stages = {}
     for started, phase, at, current in db.execute("SELECT * FROM paper_minute_poll_stage WHERE started>=? AND started<?", bounds):
         stages.setdefault(started, {})[phase] = (at, current)
-    attempts = {row[0]: dict(outcome=row[1], observed=row[2], finished=row[3], quotesReady=row[4], evaluating=row[5]) for row in db.execute("""
-        SELECT a.started,a.outcome,a.observed,a.finished,t.quotes_ready,t.evaluating
-        FROM paper_minute_account_attempt a LEFT JOIN paper_minute_account_timing t USING(started,id)
-        WHERE a.started>=? AND a.started<? AND a.id=?
-        """, (*bounds, version))}
+    account = attempts(db, day, version)
     slots = {}
     for row in db.execute("SELECT * FROM paper_minute_poll WHERE started>=? AND started<? ORDER BY started", bounds):
         started = row["started"]
@@ -333,5 +349,5 @@ def by_slot(db, day, version):
         slot.append(dict(started=started, phase=row["phase"], latest=latest, requested=row["requested"], current=current,
                          received=row["received"], timedOut=row["timed_out"],
                          batchLate=(datetime.fromisoformat(latest) < expected) if latest else None,
-                         fetchAt=fetch_at, evaluateAt=evaluate_at, completeAt=complete_at, account=attempts.get(started)))
+                         fetchAt=fetch_at, evaluateAt=evaluate_at, completeAt=complete_at, account=account.get(started)))
     return slots

@@ -1,8 +1,10 @@
 """Source receipts for shared minute polls, separate from committed account inputs."""
 import json
+import logging
+import zlib
 from collections import Counter, defaultdict
+from datetime import datetime
 from math import ceil
-from zlib import decompress
 
 from ..models import QualityStatus
 from .engine import SHANGHAI
@@ -159,14 +161,51 @@ def decision(captured):
     }
 
 
-def comparison(db, day, version):
-    """Resolve the companion account independently, even when the baseline lacks a point."""
-    if not version or version == 1:
+def timestamp(value):
+    """An absent or timezone-free timestamp is not evidence for comparing two clocks."""
+    if not isinstance(value, str):
         return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else None
+
+
+def _snapshot(payload):
+    body = json.loads(zlib.decompress(payload))
+    if (not isinstance(body, dict) or body.get("version") != 1
+            or not isinstance(body.get("windows"), dict) or not isinstance(body.get("universe"), list)
+            or not all(isinstance(code, str) for code in body["universe"])):
+        raise ValueError("无法核对策略输入快照")
+    sources = body.get("sources")
+    if not isinstance(sources, dict):
+        sources = {}
+    body["sources"] = {code: src for code, src in sources.items()
+                       if isinstance(src, dict) and isinstance(src.get("quality_status"), str)}
+    return body
+
+
+def archives(db, day, version):
+    """Keep a point even if its input was not archived or can no longer be read."""
     inputs = {}
     for at, payload in db.execute("""
         SELECT p.at,d.payload FROM paper_point p LEFT JOIN paper_decision_input d USING(id,at)
         WHERE p.id=? AND p.at>=? AND p.at<? ORDER BY p.at
         """, (version, day, day + "Z")):
-        inputs[at[11:16]] = decision(json.loads(decompress(payload))) if payload else None
-    return {"id": version, "inputs": inputs}
+        inputs[at] = None
+        if payload is not None:
+            try:
+                inputs[at] = _snapshot(payload)
+            except (ValueError, zlib.error, TypeError):
+                logging.getLogger(__name__).warning("Unreadable decision input for account %s at %s", version, at)
+    return inputs
+
+
+def comparison(db, day, version, *, snapshots=None):
+    """Resolve the companion account independently, even when the baseline lacks a point."""
+    if not version or version == 1:
+        return None
+    if snapshots is None:
+        snapshots = archives(db, day, version)
+    return {"id": version, "inputs": {at[11:16]: decision(snapshot) for at, snapshot in snapshots.items()}}

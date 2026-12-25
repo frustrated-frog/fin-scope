@@ -1,15 +1,29 @@
 """Reconcile missing decisions, later quote versions, and unaffordable buy orders."""
+import json
 from collections import Counter, defaultdict
 from datetime import date, datetime
-import json
 from statistics import fmean
-from zlib import decompress
 
 from ..forecast.trading_calendar import next_session
 from ..overnight.engine import expected_times
-from . import decision_inputs, minute_continuity, minute_poll, minute_sources, tail_model
+from . import (
+    decision_inputs,
+    minute_acceptance,
+    minute_continuity,
+    minute_poll,
+    minute_sources,
+    tail_model,
+)
 from .cross_targets import lot
-from .engine import COMMISSION_RATE, INTERVAL, MIN_COMMISSION, SELL_TAX, SHANGHAI, SLIPPAGE, money
+from .engine import (
+    COMMISSION_RATE,
+    INTERVAL,
+    MIN_COMMISSION,
+    SELL_TAX,
+    SHANGHAI,
+    SLIPPAGE,
+    money,
+)
 from .return_targets import has_capacity
 
 
@@ -121,9 +135,10 @@ def timeline(rows, payloads, polls, clocks, prior, receipts):
                    feed=minute_sources.summarize(receipts[p["started"]] for p in batches if p["started"] in receipts))
         if point is not None:
             captured = payloads.get(point["at"])
-            age = (datetime.fromisoformat(captured["ready"]) - datetime.fromisoformat(point["at"])) if captured else None
+            ready = minute_sources.timestamp(captured.get("ready")) if captured else None
+            age = ready - datetime.fromisoformat(point["at"]) if ready else None
             row["decision"] = dict(**order_counts(point["events"]), reason=point.get("reason"),
-                                   readyAt=captured["ready"] if captured else None,
+                                   readyAt=ready.isoformat() if ready else None,
                                    symbols=len(captured["windows"]) if captured else None,
                                    inputs=minute_sources.decision(captured),
                                    late=age > INTERVAL if age is not None else None,
@@ -135,7 +150,7 @@ def timeline(rows, payloads, polls, clocks, prior, receipts):
 
 
 def source_history(db, day, as_of, companion_key):
-    """Trading dates follow the polls and the books, independent of AI proposal dates."""
+    """Trading dates follow polls, ledger points and fully missed sessions, independent of AI proposals."""
     last = as_of.astimezone(SHANGHAI).date().isoformat()
     if day:
         date.fromisoformat(day)
@@ -147,6 +162,8 @@ def source_history(db, day, as_of, companion_key):
         UNION SELECT substr(at,1,10) AS day FROM paper_point WHERE id IN (1,?) AND at<?
         ORDER BY day DESC
         """, (last + "Z", companion[0] if companion else None, last + "Z"))]
+    versions = [1, companion[0]] if companion else [1]
+    days = minute_acceptance.due_days(db, versions, as_of.astimezone(SHANGHAI), days)
     selected = day or (days[0] if days else None)
     if selected not in days:
         return {"days": days, "audit": None}
@@ -175,11 +192,11 @@ def review(db, day=None, as_of=None, *, comparison_id=None, sources_only=False):
         return None
     rows = points(db, 1, day)
     poll_summary = minute_poll.summary(db, day)
-    comparison = minute_sources.comparison(db, day, comparison_id)
-    if not rows and not poll_summary["runs"] and not (comparison and comparison["inputs"]):
+    companion = minute_sources.archives(db, day, comparison_id) if comparison_id and comparison_id != 1 else {}
+    comparison = minute_sources.comparison(db, day, comparison_id, snapshots=companion)
+    if not sources_only and not rows and not poll_summary["runs"] and not (comparison and comparison["inputs"]):
         return None
-    payloads = {at: json.loads(decompress(payload)) for at, payload in db.execute("""SELECT at,payload FROM paper_decision_input
-        WHERE id=1 AND at>=? AND at<?""", (day, day+"Z"))}
+    payloads = minute_sources.archives(db, day, 1)
     local = (as_of or datetime.now(SHANGHAI)).astimezone(SHANGHAI)
     cutoff = (local-minute_poll.CLOSE_DELAY).strftime("%H:%M") if day == local.date().isoformat() else "15:00"
     clocks = expected_times(cutoff)
@@ -191,6 +208,10 @@ def review(db, day=None, as_of=None, *, comparison_id=None, sources_only=False):
              "comparison": comparison, "slots": slots}
     if sources_only:
         poll_summary["outsideWindow"] = poll_summary["runs"] - sum(slot["polls"] for slot in slots)
+        snapshots = {1: payloads}
+        if comparison:
+            snapshots[comparison_id] = companion
+        audit["acceptance"] = minute_acceptance.review(db, day, local, audit, polls, receipts, snapshots)
         for slot in slots:
             slot["rounds"] = [_round(p, receipts) for p in polls.get(slot["at"], ())]
         return audit

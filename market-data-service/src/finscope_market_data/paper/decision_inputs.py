@@ -9,6 +9,9 @@ from . import minute_sources
 from .engine import INTERVAL
 from .minute_poll import CLOSE_DELAY, POLL_INTERVAL_SECONDS
 
+PARTIAL_WAIT = timedelta(seconds=45)
+RECOVERY_WAIT = INTERVAL - timedelta(seconds=2 * POLL_INTERVAL_SECONDS)
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS paper_decision_input (
     id INTEGER NOT NULL, at TEXT NOT NULL, payload BLOB NOT NULL,
@@ -40,28 +43,34 @@ class QuoteWindow(list):
 
 
 def _rejection(rows, envelope, expected):
+    return window_rejection(
+        getattr(envelope, "quality_status", None), getattr(envelope, "retrieved_at", None), expected,
+        rows[-1].observed_at if rows else None, rows[-2].observed_at if len(rows) > 1 else None,
+    )
+
+
+def window_rejection(quality, received, expected, latest, previous):
+    """Use the same source, receipt and close rules for live windows and archived inputs."""
     # A cached snapshot can already contain the label of a still-forming candle.
     # Its retrieval time may also have been replaced with the time of the fallback.
-    quality = getattr(envelope, "quality_status", None)
     if quality in (QualityStatus.STALE_FALLBACK, QualityStatus.UNAVAILABLE):
         return QualityStatus(quality).value
     if quality not in (QualityStatus.FRESH_PRIMARY, QualityStatus.FRESH_FALLBACK):
         return "UNVERIFIED_SOURCE"
-    received = getattr(envelope, "retrieved_at", None)
     if not received or received.tzinfo is None or not CLOSE_DELAY <= received - expected <= INTERVAL:
         return "OUTSIDE_WINDOW"
-    if not rows:
+    if latest is None:
         return "NO_CLOSED_BAR"
-    if rows[-1].observed_at != expected:
+    if latest != expected:
         return "LATE_BAR"
-    if len(rows) > 1 and rows[-2].observed_at == expected:
+    if previous == expected:
         return "DUPLICATE_BAR"
     return None
 
 
 def waiting_for_recovery(windows, end, seen):
     """Give a degraded feed time to recover, leaving two poll intervals for a partial mark."""
-    if seen - end >= INTERVAL - timedelta(seconds=2 * POLL_INTERVAL_SECONDS):
+    if seen - end >= RECOVERY_WAIT:
         return False
     return any(
         isinstance(window, QuoteWindow) and window.blocked in ("STALE_FALLBACK", "UNAVAILABLE")
