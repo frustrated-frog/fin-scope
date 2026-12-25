@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../shared/api/client';
+import { MomentumSelection, type SelectionPeriod } from './MomentumSelection';
 import './MomentumTrial.css';
 
 const labels = {
@@ -16,10 +17,12 @@ type Period = {
   first: string; after: string | null; end: string; benchmark: number; observed: number; expected: number;
   partial: number; missingCloses: string[]; missingDays: string[]; arms: Record<Arm, Book>;
 };
-export type MomentumReport = {
+export type MomentumReport<P = Period> = {
   version: number; symbols: number; capital: number; createdAt: string; fingerprint: string;
-  history: Period[]; schedule: string[]; observation: { elapsed?: number; reason?: string; periods: Period[] };
+  history: P[]; schedule: string[]; observation: { elapsed?: number; reason?: string; periods: P[] };
 };
+type Report = MomentumReport<Period | SelectionPeriod>;
+type Mode = 'momentumTrial' | 'momentumSelection';
 type Source = { version: number; day: string };
 const cash = (n: number) => n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const tone = (n: number) => n > 0 ? 'positive' : n < 0 ? 'negative' : '';
@@ -122,7 +125,7 @@ function Comparison({ period, arm, choose }: { period: Period; arm: Arm; choose:
   </>;
 }
 
-function Results({ report }: { report: MomentumReport }) {
+function Results({ report, mode }: { report: Report; mode: Mode }) {
   const { observation, schedule } = report;
   const [forward, observe] = useState(false);
   const [index, pick] = useState(0);
@@ -135,33 +138,35 @@ function Results({ report }: { report: MomentumReport }) {
       <button aria-pressed={forward} onClick={() => { observe(true); pick(0); }}>
         登记后观察 {observation.elapsed ?? '—'}/{schedule.length} 日
       </button>
-      {period && <select aria-label="动量复验区间" value={index} onChange={event => pick(Number(event.target.value))}>
-        {periods.map((p, i) => <option key={i} value={i}>{p.after
+      {period && mode === 'momentumSelection' && <strong>{period.first} 至 {period.end} 15:00</strong>}
+      {period && mode === 'momentumTrial' && <select aria-label="动量复验区间" value={index} onChange={event => pick(Number(event.target.value))}>
+        {periods.map((p, i) => <option key={i} value={i}>{'after' in p && p.after
           ? '三日 · ' + p.after + ' 收盘 → ' + p.end + ' 收盘'
           : '全段 · ' + p.first + ' 至 ' + p.end}</option>)}
       </select>}
       <span>股票池 {report.symbols} 只 · 每组初始 {cash(report.capital)} 元</span>
     </div>
     {forward && <p>{schedule[0]} 至 {schedule[schedule.length - 1]} · 各组从现金重新开始，按登记日程复验，不继承历史持仓。</p>}
-    {period ? <Comparison key={String(forward)} period={period} arm={arm} choose={choose} />
-      : <p role="status">{observation.reason ?? '暂无可核对的复验区间'}</p>}
+    {!period ? <p role="status">{observation.reason ?? '暂无可核对的复验区间'}</p>
+      : 'horizons' in period ? <MomentumSelection key={String(forward)} period={period} />
+      : <Comparison key={String(forward)} period={period} arm={arm} choose={choose} />}
     <div className="mt-notes">
-      <p>后三组均以最短持有两日为基础。提前退出须同时触发原卖出信号且市值低于含买费成本，仍遵守 T+1。禁止买回从卖出成交起持续到当日收盘。</p>
+      {mode === 'momentumTrial' && <p>后三组均以最短持有两日为基础。提前退出须同时触发原卖出信号且市值低于含买费成本，仍遵守 T+1。禁止买回从卖出成交起持续到当日收盘。</p>}
       <p>使用 #{report.version} 决策快照，缺失时点不补成交。{report.createdAt.slice(0, 16).replace('T', ' ')} 登记
         <span title={report.fingerprint}> {report.fingerprint.slice(0, 12)}</span>，仅做模拟对照，不会自动切换策略。</p>
     </div>
   </div>;
 }
 
-function LoadReport({ version, day }: Source) {
-  const [report, set] = useState<MomentumReport | { reason: string }>();
+function LoadReport({ version, day, mode }: Source & { mode: Mode }) {
+  const [report, set] = useState<Report | { reason: string }>();
   const [error, fail] = useState('');
   const [attempt, retry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    api<MomentumReport | { reason: string }>('/api/quant/paper/versions/desk-studies', {
-      method: 'POST', signal, body: JSON.stringify({ mode: 'momentumTrial', version, date: day || undefined }),
+    api<Report | { reason: string }>('/api/quant/paper/versions/desk-studies', {
+      method: 'POST', signal, body: JSON.stringify({ mode, version, date: day || undefined }),
     }).then(data => {
       if (!signal.aborted) {
         set(data);
@@ -172,7 +177,7 @@ function LoadReport({ version, day }: Source) {
       }
     });
     return () => controller.abort();
-  }, [version, day, attempt]);
+  }, [version, day, mode, attempt]);
   if (error) {
     return <p role="alert">{error} <button onClick={() => { fail(''); retry(attempt + 1); }}>重试</button></p>;
   }
@@ -182,24 +187,32 @@ function LoadReport({ version, day }: Source) {
   if ('reason' in report) {
     return <p role="status">{report.reason}</p>;
   }
-  return <Results report={report} />;
+  return <Results report={report} mode={mode} />;
 }
 
-export function MomentumTrial({ version, day, linked, tick }: Source & { linked: boolean; tick: number }) {
-  const [open, expand] = useState(linked);
+export function MomentumTrial({ version, day, linked, tick, selectionLinked = false }: Source & {
+  linked: boolean; selectionLinked?: boolean; tick: number;
+}) {
+  const [open, expand] = useState(linked || selectionLinked);
+  const [mode, change] = useState<Mode>(selectionLinked ? 'momentumSelection' : 'momentumTrial');
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (linked) {
+    if (linked || selectionLinked) {
+      change(selectionLinked ? 'momentumSelection' : 'momentumTrial');
       expand(true);
       panel.current?.scrollIntoView?.({ block: 'start' });
     }
-  }, [linked]);
+  }, [linked, selectionLinked]);
   return <article id="momentum-trial" ref={panel} className="rw-panel mt-trial" aria-label="五分钟动量复验">
     <header>
-      <strong>五分钟动量 · 退出与买回</strong>
+      <strong>五分钟动量</strong>
       <span>#{version} 同步回放 · 五组规则 · 独立模拟</span>
+      <div className="mt-filters">
+        <button aria-pressed={open && mode === 'momentumSelection'} onClick={() => { change('momentumSelection'); expand(true); }}>选股质量</button>
+        <button aria-pressed={open && mode === 'momentumTrial'} onClick={() => { change('momentumTrial'); expand(true); }}>退出与买回</button>
+      </div>
       <button aria-expanded={open} onClick={() => expand(!open)}>{open ? '收起实验 ↑' : '查看动量实验 ↓'}</button>
     </header>
-    {open && <LoadReport key={[version, day, tick].join('/')} version={version} day={day} />}
+    {open && <LoadReport key={[mode, version, day, tick].join('/')} version={version} day={day} mode={mode} />}
   </article>;
 }

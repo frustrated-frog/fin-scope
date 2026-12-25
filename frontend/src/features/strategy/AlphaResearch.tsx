@@ -636,7 +636,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
           <ManagedComparisons campaigns={data?.crossResearch ?? []} onAccount={onPaperAccount} />
           {data?.momentumForward && <MomentumTrial
             version={data.momentumForward.id} day={day}
-            tick={tick} linked={studyHash === '#momentum-trial'} />}
+            tick={tick} linked={studyHash === '#momentum-trial'} selectionLinked={studyHash === '#momentum-selection'} />}
           {data?.existingStudies && <ReplayDesk studies={data.existingStudies}>
             {study => <>
               {study.key === '1' && data.momentumForward && <p>
