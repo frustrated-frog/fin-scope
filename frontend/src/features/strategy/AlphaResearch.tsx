@@ -264,7 +264,9 @@ function MinuteTimeline({ slots }: { slots: MinuteSlot[] }) {
 function MinuteAudit({ result }: { result: NonNullable<Report['minuteAudit']> }) {
   const q = result.quoteVersions;
   return <details><summary>分钟执行核验 · {result.day}</summary>
-    <p>{result.snapshots} 个可复核决策快照，{q.bars} 条不同证券和时点组合。其中价格后来变动 {q.priceRevisions} 条，成交量变动 {q.volumeRevisions} 条。</p>
+    {q.bars > 0
+      ? <p>{result.snapshots} 个可复核决策快照，{q.bars} 条不同证券和时点组合。其中价格后来变动 {q.priceRevisions} 条，成交量变动 {q.volumeRevisions} 条。</p>
+      : <p>缺少可复核的当日行情，无法判断价格和成交量是否发生修订。</p>}
     {!!result.incomplete && <p>当日有 {result.incomplete} 个账本点位缺少完整输入，已排除在行情重算之外。</p>}
     {!!result.incompleteNext && <p>次日有 {result.incompleteNext} 个点位缺少完整输入，退出估测仅覆盖可复核行情。</p>}
     {result.polls.runs > 0 && <p>共同轮询完成 {result.polls.complete}/{result.polls.runs} 次，报价批次截止时仍等待 {result.polls.timedOut} 次证券请求。</p>}

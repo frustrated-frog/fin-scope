@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as client from '../../shared/api/client';
 import { useAlphaCatalog } from './alphaCatalog';
@@ -29,6 +29,31 @@ it('严格模式丢弃的首轮不发请求，登记、研究和指定交易日�
   ]));
   view.unmount();
   expect(api.mock.calls.every(([, request]) => request?.signal?.aborted)).toBe(true);
+});
+
+it.each([0, 12])('行情样本有 %d 条时区分缺少快照和未发生修订', async bars => {
+  vi.spyOn(client, 'api').mockResolvedValue({
+    dates: [], accounts: [], status: {}, existingStudies: [{
+      key: '1', title: '动量', start: '2026-11-25', end: '2026-12-03',
+      arms: [{ label: '原规则', net: 0, fees: 0, fills: 0, benchmark: 0 }],
+    }],
+    minuteAudit: {
+      day: '2026-12-04', polls: { runs: 0 }, missing: [], missed: [],
+      snapshots: bars ? 2 : 0, incomplete: bars ? 0 : 34,
+      quoteVersions: { bars, priceRevisions: 0, volumeRevisions: 0 },
+    },
+  });
+  render(<AlphaResearch onAccounts={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: /查看复验明细/ }));
+  fireEvent.click(screen.getByText('分钟执行核验 · 2026-12-04'));
+  if (bars) {
+    expect(screen.getByText(/价格后来变动 0 条，成交量变动 0 条/)).toBeVisible();
+    expect(screen.queryByText(/无法判断价格/)).toBeNull();
+  } else {
+    expect(screen.getByText(/无法判断价格和成交量是否发生修订/)).toBeVisible();
+    expect(screen.getByText(/34 个账本点位缺少完整输入/)).toBeVisible();
+    expect(screen.queryByText(/价格后来变动 0 条/)).toBeNull();
+  }
 });
 
 it.each([0, 502, 503, 504])('短暂错误 %d 后只重读同一个只读查询', async status => {
