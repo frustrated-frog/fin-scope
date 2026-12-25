@@ -7,6 +7,8 @@ from finscope_market_data.overnight import opening_flat, opening_update as model
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.tail_selection import MIN_PEERS
 
+WARMUP = 'FIRST_BAR_WARMUP'
+
 
 def _date(value):
     parsed = date.fromisoformat(value)
@@ -15,8 +17,10 @@ def _date(value):
     return parsed
 
 
-def check_archive(data, codes, previous):
-    if (data['origin'] != 'FIRST_BAR_GAP_CONTROL' or data['version'] != opening_flat.VERSION
+def check_archive(data, codes, previous, *, warmup=False):
+    control = data['origin'] == 'FIRST_BAR_GAP_CONTROL' and data['version'] == opening_flat.VERSION
+    training = warmup and previous is None and data['origin'] == WARMUP and data['version'] == model.VERSION
+    if (not (control or training)
             or len(codes) < MIN_PEERS or len(set(codes)) != len(codes) or sorted(data['codes']) != codes):
         raise ValueError('Expected fixed-list archives of the same version and universe')
     first, last = _date(data['first']), _date(data['last'])

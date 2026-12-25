@@ -122,6 +122,26 @@ def test_archives_must_match_dates_and_authenticate_prior_prices():
         transfer.replay(*data)
 
 
+def test_training_only_bars_are_accepted_only_before_evaluation_and_never_replace_outcomes():
+    data = list(panel())
+    expected = transfer.replay(*data, resolution=True)
+
+    def training(archive):
+        return {**archive, 'origin': transfer.opening_archive.WARMUP, 'version': transfer.opening_update.VERSION,
+                'windows': [{'day': w['day'], 'rows': w['rows']} for w in archive['windows']]}
+
+    data[0] = training(data[0])
+    assert transfer.replay(*data, resolution=True) == expected
+    for index in range(1, len(data)):
+        changed = data.copy()
+        changed[index] = training(data[index])
+        with pytest.raises(ValueError, match='same version'):
+            transfer.replay(*changed, resolution=True)
+    data[0]['version'] = 'other'
+    with pytest.raises(ValueError, match='same version'):
+        transfer.replay(*data, resolution=True)
+
+
 def test_resolution_is_optional_reproducible_and_does_not_use_later_or_current_labels(tmp_path):
     data = panel()
     paths = []

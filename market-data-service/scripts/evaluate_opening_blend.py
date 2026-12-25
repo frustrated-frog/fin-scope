@@ -45,7 +45,7 @@ def evaluate(warmup, periods):
     universe = set(codes)
     previous, history, results = None, deque(), []
     for index, data in enumerate([warmup, *periods]):
-        previous = opening_archive.check_archive(data, codes, previous)
+        previous = opening_archive.check_archive(data, codes, previous, warmup=index == 0)
         days = []
         for window in data['windows']:
             day = window['day']

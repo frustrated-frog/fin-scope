@@ -93,7 +93,7 @@ def replay(warmup, development, earlier, current, *later, db=None, marks=None, r
     previous, periods, prices = None, [], []
     revisions = {'earlier': len(prior), 'changedOpening': 0, 'changedReturn': 0, 'changedSign': 0}
     for index, archive in enumerate([warmup, development, current, *later]):
-        previous = opening_archive.check_archive(archive, codes, previous)
+        previous = opening_archive.check_archive(archive, codes, previous, warmup=index == 0)
         days = []
         for window in archive['windows']:
             day = window['day']

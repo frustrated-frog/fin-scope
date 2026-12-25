@@ -77,6 +77,30 @@ def test_duplicate_or_invalid_windows_cannot_be_scored():
     assert study.score([]) == {'days': 0, 'samples': 0}
 
 
+def test_warmup_includes_first_unscored_dates_and_preserves_missing_prices(monkeypatch):
+    first, last = date(2026, 1, 5), date(2026, 1, 7)
+    monkeypatch.setattr(study, 'forecast', lambda *_: pytest.fail('Warmup must not fit the control'))
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.execute('CREATE TABLE overnight_effective_minute(code,ended_at,payload)')
+        for day in ('2026-01-05', '2026-01-06', '2026-01-08'):
+            for i, code in enumerate(CODES):
+                add(db, day, code, '09:35', 10.)
+                if i or day != '2026-01-06':
+                    add(db, day, code, '10:00', 10.2 if i < 3 else 9.9)
+        data = study.evaluate(db, CODES[::-1], first, last, warmup_only=True)
+    assert not data['eligible'] and data['origin'] == study.opening_archive.WARMUP
+    assert data['summary'] == {'trainingDays': 1, 'trainingSamples': 6}
+    assert data['missingOpening'] == 6 and data['missingExit'] == 1
+    assert data['skipped'] == [{'day': '2026-01-07', 'reason': 'NO_OPENING'}]
+    one, two = data['windows']
+    assert 'model' not in one and set(one['rows'][0]) == {'code', 'bar', 'move'}
+    assert one['rows'][0]['move'] == pytest.approx(.02) and two['rows'][0]['move'] is None
+    testing = archive(['2026-01-08'])
+    assert blend.evaluate(data, [testing])['periods'][0]['summary']['unscored'] == 1
+    with pytest.raises(ValueError, match='same version'):
+        blend.evaluate(data, [data])
+
+
 def test_baselines_reset_each_day_and_missing_labels_have_no_rank():
     def row(code, prob, revised, move):
         return {'code': code, 'gap': prob, 'flat': revised, 'move': move}

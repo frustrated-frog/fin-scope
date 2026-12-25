@@ -16,7 +16,7 @@ from statistics import fmean
 from zoneinfo import ZoneInfo
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import opening_direction, opening_flat, opening_gap, opening_update
+from finscope_market_data.overnight import opening_archive, opening_direction, opening_flat, opening_gap, opening_update
 from finscope_market_data.overnight.tail_selection import MIN_PEERS
 
 
@@ -76,10 +76,10 @@ def forecast(db, day, bars, history):
     return {'day': day, 'model': model, 'flat': flat, 'gap': gap, 'rows': rows}
 
 
-def evaluate(db, codes, first, last):
+def evaluate(db, codes, first, last, *, warmup_only=False):
     if first > last or len(codes) < MIN_PEERS or len(set(codes)) != len(codes):
         raise ValueError('Invalid date range or fixed universe')
-    start = opening_update.history_start(str(first))
+    start = str(first) if warmup_only else opening_update.history_start(str(first))
     end = str(last + timedelta(days=1))
     panel = defaultdict(lambda: defaultdict(dict))
     for code in sorted(codes):
@@ -91,7 +91,14 @@ def evaluate(db, codes, first, last):
     for day in sessions(date.fromisoformat(start), last):
         bars = panel.get(day, {})
         quotes = {c: s[opening_update.START] for c, s in bars.items() if opening_update.START in s}
-        result = forecast(db, day, quotes, history) if day >= str(first) and quotes else None
+        result = None
+        if day >= str(first) and quotes:
+            if warmup_only:
+                # Keep the initial sessions even before a gap-control model can be fitted.
+                result = {'day': day, 'rows': [{'code': c, 'bar': bar.model_dump(mode='json')}
+                                               for c, bar in quotes.items()]}
+            else:
+                result = forecast(db, day, quotes, history)
         # Only now may today's target enter the score and the next day's training window.
         outcomes, batch = {}, []
         for code, stamps in bars.items():
@@ -110,8 +117,15 @@ def evaluate(db, codes, first, last):
             else:
                 skipped.append({'day': day, 'reason': 'NO_OPENING' if not quotes else 'NO_MODEL'})
                 unscored += len(outcomes)
-        if len(batch) >= MIN_PEERS:
+        if not warmup_only and len(batch) >= MIN_PEERS:
             history.append(batch)
+    if warmup_only:
+        counts = [sum(row['move'] is not None for row in w['rows']) for w in results]
+        return {'origin': opening_archive.WARMUP, 'version': opening_update.VERSION, 'eligible': False,
+                'corporateActionScreened': False, 'codes': sorted(codes), 'first': str(first), 'last': str(last),
+                'skipped': skipped, 'windows': results, 'missingOpening': missing_open, 'missingExit': missing_exit,
+                'summary': {'trainingDays': sum(n >= MIN_PEERS for n in counts),
+                            'trainingSamples': sum(n for n in counts if n >= MIN_PEERS)}}
     months = sorted({d['day'][:7] for d in results})
     return {'origin': 'FIRST_BAR_GAP_CONTROL', 'version': opening_flat.VERSION, 'eligible': False,
             'corporateActionScreened': False, 'codes': sorted(codes), 'first': str(first), 'last': str(last),
@@ -126,6 +140,8 @@ def main():
     parser.add_argument('--codes', type=Path, required=True)
     parser.add_argument('--first', type=date.fromisoformat, required=True)
     parser.add_argument('--last', type=date.fromisoformat, required=True)
+    parser.add_argument('--warmup-only', action='store_true',
+                        help='Export training observations without forecasts for the first archive of a replay')
     parser.add_argument('--output', type=Path, default=Path('data/overnight-opening-stability'))
     args = parser.parse_args()
     codes = [s.strip() for s in args.codes.read_text().splitlines() if s.strip()]
@@ -134,7 +150,7 @@ def main():
         parser.error('Choose completed historical sessions only')
     with closing(sqlite3.connect(args.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         db.execute('BEGIN')
-        report = evaluate(db, codes, args.first, args.last)
+        report = evaluate(db, codes, args.first, args.last, warmup_only=args.warmup_only)
     args.output.mkdir(parents=True, exist_ok=True)
     path = args.output / (now.strftime('%Y%m%d-%H%M%S-%f') + '.json')
     with path.open('x') as file:
