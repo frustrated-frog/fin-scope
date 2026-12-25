@@ -15,10 +15,17 @@ from finscope_market_data.overnight.v2_evidence import exit_action, first_labels
 
 logger = logging.getLogger(__name__)
 BATCH = 6
+# The provider can publish a 09:35 timestamp while still revising that bar.
+# Prepare the plan as before, but let the opening print settle before requesting it.
+QUOTE_DELAY_SECONDS = 20
 
 
 def bounds(day):
     return datetime.fromisoformat(f'{day}T{model.START}:03'), datetime.fromisoformat(f'{day}T{model.DEADLINE}')
+
+
+def quote_start(day):
+    return datetime.fromisoformat(f'{day}T{model.START}').replace(second=QUOTE_DELAY_SECONDS)
 
 
 def plan_key(day):
@@ -110,6 +117,7 @@ def valid_plan(plan, day, through):
     selection = plan.get('directionSelection')
     return (plan['version'] == model.VERSION and plan['origin'] == 'FORWARD' and plan['day'] == day
             and intact(plan) and start <= datetime.fromisoformat(plan['frozenAt']) < min(end, through)
+            and ('quoteNotBefore' not in plan or plan['quoteNotBefore'] == quote_start(day).isoformat())
             and (balance is None or (balance.get('version') == opening_direction.BALANCED_VERSION
                  and balance.get('cohortId') == cohort['trainingId']))
             and (confirmation is None or (balance is not None
@@ -171,6 +179,14 @@ def verified_quote(plan, code, record, through):
     frozen = datetime.fromisoformat(record['frozenAt'])
     bar = MinuteBar.model_validate(record['bar'])
     _, end = bounds(plan['day'])
+    # Old forward plans only recorded receipt time. Keep those seals verifiable.
+    if 'quoteNotBefore' in plan or 'requestedAt' in record:
+        try:
+            requested = datetime.fromisoformat(record.get('requestedAt', ''))
+            if not max(quote_start(plan['day']), datetime.fromisoformat(plan['frozenAt'])) <= requested <= received:
+                return False
+        except (TypeError, ValueError):
+            return False
     if (record['source'] not in ('EASTMONEY_5M_RAW', 'SINA_5M_RAW')
             or not datetime.fromisoformat(plan['frozenAt']) <= received <= frozen < min(through, end)
             or not model.usable(bar, plan['day'], model.START) or record['planId'] != plan['fingerprint']
@@ -286,9 +302,9 @@ def prepare(db, day):
     return plan
 
 
-def snapshot(plan, code, bar, source, received, frozen):
+def snapshot(plan, code, bar, source, requested, received, frozen):
     return seal({'planId': plan['fingerprint'], 'code': code, 'source': source,
-                 'receivedAt': received.isoformat(), 'frozenAt': frozen.isoformat(),
+                 'requestedAt': requested.isoformat(), 'receivedAt': received.isoformat(), 'frozenAt': frozen.isoformat(),
                  'bar': bar.model_dump(mode='json'), **forecast(plan, code, bar)})
 
 
@@ -352,7 +368,7 @@ class OpeningWindow:
     def _fetch(self, plan, code, start, end):
         clock = self.service.clock
         requested = clock()
-        if not start <= requested < end:
+        if not max(start, datetime.fromisoformat(plan['frozenAt'])) <= requested < end:
             return
         try:
             bars = self.service.provider.fetch(code, requested)
@@ -365,7 +381,7 @@ class OpeningWindow:
             if bars.source not in ('EASTMONEY_5M_RAW', 'SINA_5M_RAW'):
                 return
             self.store.freeze_window(quote_key(plan['day'], code), clock, received, end,
-                lambda at: snapshot(plan, code, matching[0], bars.source, received, at))
+                lambda at: snapshot(plan, code, matching[0], bars.source, requested, received, at))
         except Exception:
             logger.exception('Could not freeze opening update for %s on %s', code, plan['day'])
 
@@ -378,19 +394,24 @@ class OpeningWindow:
             self.day = day
             self.attempts.clear()
             self.complete = False
+        earliest = quote_start(day)
         plan = self.store.get(plan_key(day))
         if plan is None:
             with self.service.store.connect() as db:
                 db.execute('BEGIN')
                 value = prepare(db, day)
             plan = self.store.freeze_window(plan_key(day), self.service.clock, start, end,
-                lambda at: seal({**value, 'origin': 'FORWARD', 'frozenAt': at.isoformat()}))
+                lambda at: seal({**value, 'origin': 'FORWARD', 'frozenAt': at.isoformat(),
+                                 'quoteNotBefore': earliest.isoformat()}))
         if not plan or not plan.get('model'):
             self.complete = bool(plan)
             return
         if (not intact(plan) or plan['day'] != day or plan['version'] != model.VERSION
-                or plan['origin'] != 'FORWARD' or not start <= datetime.fromisoformat(plan['frozenAt']) < end):
+                or plan['origin'] != 'FORWARD' or not start <= datetime.fromisoformat(plan['frozenAt']) < end
+                or ('quoteNotBefore' in plan and plan['quoteNotBefore'] != earliest.isoformat())):
             raise ValueError('Opening plan mismatch')
+        if not earliest <= self.service.clock() < end:
+            return
         with self.service.store.connect() as db:
             existing = {k for k, in db.execute('SELECT key FROM overnight_automation_meta WHERE key GLOB ?',
                                                (quote_key(day, '*'),))}
@@ -404,4 +425,4 @@ class OpeningWindow:
         with ThreadPoolExecutor(max_workers=3, thread_name_prefix='overnight-opening') as pool:
             for code in pending[:BATCH]:
                 self.attempts[code] = self.attempts.get(code, 0) + 1
-                pool.submit(self._fetch, plan, code, start, end)
+                pool.submit(self._fetch, plan, code, earliest, end)

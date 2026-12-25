@@ -19,7 +19,8 @@ from finscope_market_data.overnight.service import OvernightService
 from test_overnight_automation import flow
 
 DAY = '2026-12-21'
-START, END = window.bounds(DAY)
+PLAN_START, END = window.bounds(DAY)
+START = window.quote_start(DAY)
 CODES = [f'60000{i}.SH' for i in range(6)]
 
 
@@ -82,6 +83,38 @@ def opening(flow):
 
     auto.service.provider = SimpleNamespace(fetch=fetch)
     return auto, now, calls
+
+
+def test_freeze_plan_early_but_delay_request_even_after_restart(opening):
+    auto, now, calls = opening
+    now[0] = PLAN_START
+    auto.tick()
+    plan = auto.store.get(window.plan_key(DAY))
+    assert plan['frozenAt'] == DAY + 'T09:35:03'
+    assert plan['quoteNotBefore'] == DAY + 'T09:35:20'
+    assert not calls and not auto.opening.attempts
+    restarted = OvernightAutomation(auto.service, auto.scanner)
+    now[0] = START - timedelta(microseconds=1)
+    restarted.tick()
+    assert not calls and not restarted.opening.attempts
+    now[0] = START
+    restarted.tick()
+    assert calls == Counter(CODES)
+    quote = auto.store.get(window.quote_key(DAY, CODES[0]))
+    assert quote['requestedAt'] == START.isoformat()
+    assert window.valid_plan(plan, DAY, END) and window.verified_quote(plan, CODES[0], quote, END)
+    edited = {k: v for k, v in quote.items() if k != 'fingerprint'}
+    for value in (PLAN_START.isoformat(), (START + timedelta(seconds=1)).isoformat(), None, 'invalid'):
+        changed = window.seal({**edited, 'requestedAt': value})
+        assert not window.verified_quote(plan, CODES[0], changed, END)
+    del edited['requestedAt']
+    assert not window.verified_quote(plan, CODES[0], window.seal(edited), END)
+    earlier = {k: v for k, v in plan.items() if k not in ('fingerprint', 'quoteNotBefore')}
+    assert not window.valid_plan(window.seal({**earlier, 'quoteNotBefore': PLAN_START.isoformat()}), DAY, END)
+    legacy = window.seal(earlier)
+    original = window.seal({**edited, 'planId': legacy['fingerprint'],
+                            'receivedAt': PLAN_START.isoformat(), 'frozenAt': PLAN_START.isoformat()})
+    assert window.valid_plan(legacy, DAY, END) and window.verified_quote(legacy, CODES[0], original, END)
 
 
 def test_real_cohort_once_per_stock_restart_and_first_exit_net_bridge(opening):
@@ -615,7 +648,7 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
         old_quote = window.seal({**changed, 'planId': old['fingerprint']})
         assert window.verified_quote(old, CODES[-1], old_quote, END)
         measured = price(DAY, '09:35', 10.85).model_copy(update={'volume': 1.e7 / 10.84})
-        revised = window.snapshot(plan, code, measured, quote['source'], START, START)
+        revised = window.snapshot(plan, code, measured, quote['source'], START, START, START)
         assert revised['reboundProbability'] > revised['fusedProbability']
         assert window.verified_quote(plan, code, revised, END)
         altered = {k: v for k, v in revised.items() if k != 'fingerprint'}
