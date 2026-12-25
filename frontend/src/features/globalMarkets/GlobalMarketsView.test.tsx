@@ -65,12 +65,16 @@ test('renders complete daily candles and reads OHLC with the keyboard',async()=>
   expect(activityBar).toHaveAttribute('x', chart.querySelector('g.gm-up rect')!.getAttribute('x'));
   expect(chart.querySelectorAll('rect.gm-activity-bar')).toHaveLength(1);
   expect(screen.getByText('成交额（港元）')).toBeVisible();
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  fireEvent.focus(chart);
   expect(screen.getByText('108.00')).toBeVisible();
   expect(screen.getByText('无数据')).toBeVisible();
   fireEvent.keyDown(chart,{key:'ArrowLeft'});
   expect(screen.getByText('2026-11-23')).toBeVisible();
   expect(screen.getByText('96.00')).toBeVisible();
   expect(screen.getByText('7,800,000,000 港元')).toBeVisible();
+  fireEvent.blur(chart);
+  expect(screen.queryByText('7,800,000,000 港元')).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button',{name:'跨市场对比'}));
   expect(screen.getByRole('img',{name:/历史日线/}).querySelectorAll('rect')).toHaveLength(0);
 });
