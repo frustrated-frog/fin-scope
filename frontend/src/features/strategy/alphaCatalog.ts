@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../../shared/api/client';
+import { readAlphaReport } from './alphaReportRead';
 
 export interface AlphaHistory {
   phase: string;
@@ -95,11 +95,7 @@ export function useAlphaCatalog() {
     let timer: number;
     async function load() {
       try {
-        const result = await api<Registry>('/api/quant/paper/versions/desk-studies', {
-          method: 'POST',
-          body: JSON.stringify({ mode: 'alphaRegistry', version: 1 }),
-          signal: ctrl.signal,
-        });
+        const result = await readAlphaReport<Registry>({ mode: 'alphaRegistry' }, ctrl.signal);
         if (!Array.isArray(result?.accounts) || !Array.isArray(result.versions)) {
           throw new Error('策略登记信息不可用');
         }

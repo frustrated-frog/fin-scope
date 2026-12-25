@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { api } from '../../shared/api/client';
+import { readAlphaReport } from './alphaReportRead';
 import { TerminalSeries } from './TerminalSeries';
 import './AlphaResearch.css';
 import { ReplayDesk, AstraDesk, ProposalDesk } from './ResearchPanels';
@@ -553,11 +553,9 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
     const ctrl = new AbortController();
     fail('');
     const linkedJob = studyLink.exec(studyHash);
-    api<Report>('/api/quant/paper/versions/desk-studies', {
-      method: 'POST',
-      body: JSON.stringify({ mode: 'alphaResearch', version: 1, date: day || undefined, researchJob: linkedJob ? Number(linkedJob[1]) : undefined }),
-      signal: ctrl.signal,
-    })
+    readAlphaReport<Report>({
+      mode: 'alphaResearch', date: day || undefined, researchJob: linkedJob ? Number(linkedJob[1]) : undefined,
+    }, ctrl.signal)
       .then((v) => {
         if (!ctrl.signal.aborted) {
           set({ ...v, requestedDay: day });
@@ -565,7 +563,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
       })
       .catch((e) => {
         if (!ctrl.signal.aborted) {
-          fail(String(e));
+          fail(e instanceof Error ? e.message : '每日策略报告读取失败，请刷新重试');
         }
       });
     return () => ctrl.abort();

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as client from '../../shared/api/client';
 import { MinuteSources, type SourceAudit, type SourceSlot } from './MinuteSources';
@@ -117,6 +117,7 @@ it('核验日期和提案互相独立，切换时撤销在途请求并清空过�
   expect(screen.getByRole('status')).toHaveTextContent('正在读取');
   expect(window.location.search).toContain('proposalDay=2026-12-02');
   expect(window.location.search).toContain('minuteDay=' + prior);
+  await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
   fireEvent.change(select, { target: { value: '2026-12-03' } });
   expect(api.mock.calls[1][1]?.signal?.aborted).toBe(true);
   expect(await screen.findByText('所选日期没有五分钟行情核验记录。')).toBeVisible();

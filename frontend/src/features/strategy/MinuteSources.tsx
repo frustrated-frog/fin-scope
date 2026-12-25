@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../../shared/api/client';
+import { readAlphaReport } from './alphaReportRead';
 import {
   AccountDay, CheckHeader, DecisionTimes, PollTimeline, emptyPoint, filterText, matches,
   type CheckFilter, type DayCheck, type PointCheck, type SharedFull,
@@ -414,10 +414,7 @@ export function MinuteSources({ initial, linked, tick }: { initial?: SourceAudit
     }
     const controller = new AbortController();
     fail(false);
-    api<History>('/api/quant/paper/versions/desk-studies', {
-      method: 'POST', body: JSON.stringify({ mode: 'minuteSources', version: 1, date: day || undefined }),
-      signal: controller.signal,
-    }).then(report => {
+    readAlphaReport<History>({ mode: 'minuteSources', date: day || undefined }, controller.signal).then(report => {
       if (!controller.signal.aborted) {
         if (day && report.audit && report.audit.day !== day) {
           fail(true);
