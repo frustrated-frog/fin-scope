@@ -16,6 +16,10 @@ export interface OpeningRow {
   shapeScore?: number;
   shapeRank?: number;
   resolutionProbability?: number;
+  flatHistoryProbability?: number;
+  flatHistorySamples?: number;
+  flatHistoryFlats?: number;
+  flatHistoryReason?: 'SHORT_HISTORY' | 'CEILING' | 'OFF_GRID' | 'NO_CALIBRATION';
   strongProbability?: number;
   dropProbability?: number;
   strongPrior?: number;
@@ -130,7 +134,8 @@ interface OpeningPriceScore {
 }
 
 type OpeningPriceScores = Partial<Record<
-  'probability' | 'moveBlendProbability' | 'ceilingBlendProbability' | 'resolutionProbability', OpeningPriceScore
+  'probability' | 'moveBlendProbability' | 'ceilingBlendProbability' | 'resolutionProbability' | 'flatHistoryProbability',
+  OpeningPriceScore
 >>;
 
 export interface OpeningPriceCheck {

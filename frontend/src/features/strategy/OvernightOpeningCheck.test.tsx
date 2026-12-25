@@ -43,7 +43,8 @@ test('isolates first-observed prices by day and from replay and trade settlement
   const score = { samples: 2, correct: 1, up: 1, hits: 0, falseAlarms: 0, brier: .25 };
   const check: OpeningPriceCheck = {
     samples: 2, quotes: 3, missing: 1, verified: 1, invalid: 0, exDates: 0, onePrice: 1, withoutTradeLabel: 1,
-    directionChanges: 1, scores: { probability: score, ceilingBlendProbability: score, resolutionProbability: score },
+    directionChanges: 1, scores: { probability: score, ceilingBlendProbability: score, resolutionProbability: score,
+      flatHistoryProbability: score },
     verifiedScores: { probability: { ...score, samples: 1, up: 0 } },
     rows: [
       { code: 'B', status: 'PRICED', end: 10.1, up: true, verified: false, source: 'SINA_5M_RAW',
@@ -78,6 +79,7 @@ test('isolates first-observed prices by day and from replay and trade settlement
   expect(within(summary).getByText('主预测').closest('tr')).toHaveTextContent('0.25001 / 1');
   expect(within(summary).getByText('上限校正')).toBeVisible();
   expect(within(summary).getByText('量价校准 · 试验')).toBeVisible();
+  expect(within(summary).getByText('个股平盘修正 · 试验')).toBeVisible();
   expect(within(summary).queryByText('原融合')).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '12-21' }));
   expect(screen.queryByText(/十点实价核对/)).not.toBeInTheDocument();
@@ -85,6 +87,53 @@ test('isolates first-observed prices by day and from replay and trade settlement
   await userEvent.click(screen.getByRole('button', { name: '12-22' }));
   await userEvent.click(screen.getByRole('button', { name: '历史回放' }));
   expect(screen.queryByText(/十点实价核对/)).not.toBeInTheDocument();
+});
+
+test('shows the cost of flat-history changes on the selected list and keeps missing exits out of the score', async () => {
+  const base = { ...latest.rows[0], resolutionProbability: .500001, flatHistoryProbability: .5,
+    flatHistorySamples: 18, flatHistoryFlats: 2, verified: true };
+  const day = { ...latest, rows: [
+    base,
+    { ...base, reportId: 'b', code: 'B', name: '未涨股', actualMove: 0 },
+    { ...base, reportId: 'c', code: 'C', name: '待核股', status: 'MISSING_EXIT' as const, actualMove: undefined },
+    { ...base, reportId: 'd', code: 'D', name: '短记录', flatHistorySamples: 8,
+      flatHistoryProbability: base.resolutionProbability, flatHistoryReason: 'SHORT_HISTORY' as const },
+    { ...base, reportId: 'e', code: 'E', name: '剔除股', status: 'EX_DATE' as const, flatHistoryProbability: .51 },
+    { ...latest.rows[0], code: 'F', name: '旧记录', reportId: 'f', resolutionProbability: .51 },
+  ] };
+  const group = openingReplay.groups[0];
+  const opening: OpeningReport = { ...openingReplay, origin: 'FORWARD',
+    groups: [{ ...group, windows: [day, group.windows[1]] }] };
+  render(<OvernightOpeningCheck data={{ forward, opening }} cutoff="14:45" onCutoffChange={vi.fn()} />);
+  const summary = screen.getByText('个股平盘修正 · 试验');
+  expect(summary).toHaveTextContent('改判 3 / 5 只（1 只未计分） · 量价命中 2 / 3 → 修正后 2 / 3 · 避免误报 1 · 新增漏涨 1');
+  await userEvent.click(summary);
+  const table = within(screen.getByRole('table', { name: '个股平盘修正明细' }));
+  expect(table.getByText('样本甲').closest('tr')).toHaveTextContent('2 / 18>50.00%50.00%涨 → 未涨+2.00%新增漏涨');
+  expect(table.getByText('未涨股').closest('tr')).toHaveTextContent('避免误报');
+  expect(table.getByText('待核股').closest('tr')).toHaveTextContent('缺结算');
+  expect(table.queryByText('短记录')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '全部配对' }));
+  expect(table.getByText('短记录').closest('tr')).toHaveTextContent('有效记录不足 10 日');
+  expect(table.getByText('剔除股').closest('tr')).toHaveTextContent('—除权剔除');
+  expect(table.queryByText('旧记录')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '12-21' }));
+  expect(screen.queryByRole('group', { name: '平盘修正范围' })).not.toBeInTheDocument();
+  expect(screen.queryByText('个股平盘修正 · 试验')).not.toBeInTheDocument();
+});
+
+test('flat-history pairs with no changes or settlement stay inspectable without an accuracy claim', async () => {
+  const day = { ...latest, samples: 0, rows: [{ ...latest.rows[0], resolutionProbability: .47,
+    flatHistoryProbability: .45, status: 'PENDING' as const, actualMove: undefined }] };
+  const group = { ...openingReplay.groups[0], windows: [day] };
+  const data = { forward, openingReplay: { ...openingReplay, groups: [group] } };
+  render(<OvernightOpeningCheck data={data} cutoff="14:45" onCutoffChange={vi.fn()} />);
+  const summary = screen.getByText('个股平盘修正 · 试验');
+  expect(summary).toHaveTextContent('改判 0 / 1 只 · 暂无有效结算');
+  await userEvent.click(summary);
+  expect(screen.getByRole('button', { name: '只看改判' })).toBeDisabled();
+  const table = within(screen.getByRole('table', { name: '个股平盘修正明细' }));
+  expect(table.getByText('样本甲').closest('tr')).toHaveTextContent('方向不变—等待十点');
 });
 
 test('shows frozen time while withholding realized metrics before settlement', () => {

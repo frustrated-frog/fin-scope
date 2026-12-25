@@ -4,6 +4,7 @@ import type { OpeningPriceCheck, OpeningRow } from './overnightTailSelectionType
 const models = [
   ['probability', '主预测'], ['moveBlendProbability', '原融合'],
   ['ceilingBlendProbability', '上限校正'], ['resolutionProbability', '量价校准 · 试验'],
+  ['flatHistoryProbability', '个股平盘修正 · 试验'],
 ] as const;
 const missing = { NO_MARK: '缺十点价', INVALID_MARK: '价格核验失败', EX_DATE: '除权日剔除' };
 const sources = { EASTMONEY_5M_RAW: '东方财富', SINA_5M_RAW: '新浪' };

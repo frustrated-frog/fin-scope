@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { percent } from './OvernightHorizons';
 import { OvernightOpeningExtremes } from './OvernightOpeningExtremes';
+import { OvernightOpeningFlatHistory } from './OvernightOpeningFlatHistory';
 import { OvernightOpeningPrices } from './OvernightOpeningPrices';
 import type { OpeningDirection, OpeningGroup, OpeningRow, OpeningShapeRanking } from './overnightTailSelectionTypes';
 import type { OvernightQuantEvaluation } from './overnightTypes';
@@ -257,6 +258,8 @@ export function OvernightOpeningCheck({ data, cutoff, onCutoffChange }: {
       </div>
       {!extremes && !replay && report?.origin === 'FORWARD' && day.priceCheck &&
         <OvernightOpeningPrices rows={day.rows} check={day.priceCheck} />}
+      {!extremes && <OvernightOpeningFlatHistory key={`${report?.origin}-${cutoff}-${group.costBps}-${day.day}`}
+        rows={day.rows} formatMove={move} />}
       {!extremes && day.levelOnly && <p className="on-check-empty">当天主预测校准后，所有股票的上涨概率相同，主预测不排前 25%。</p>}
       <StockRows rows={day.rows} replay={replay} extremes={extremes} />
       {extremes ? <p className="on-check-empty">蓝色序号为各列前 25% 名次。上涨概率来自原榜方向试验，历史强涨率取此前 20 个有效原榜日。训练与校准截至 {day.trainingThrough}。＊除权待核。</p>
