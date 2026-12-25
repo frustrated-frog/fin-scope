@@ -1,4 +1,5 @@
 """A label alone does not prove the live strategy received a closed five-minute bar."""
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -139,6 +140,76 @@ async def test_partial_restore_waits_for_retry_then_keeps_only_verified_prices(t
         assert set(data["windows"]) == {A.code}
         assert data["sources"][B.code]["rejected"] == "STALE_FALLBACK"
         assert json.loads(db.execute("SELECT point FROM paper_point").fetchone()[0])["stale"] == [B.code]
+
+
+@pytest.mark.parametrize("fault", ["TIMEOUT", "FETCH_ERROR"])
+async def test_failed_ticker_retries_without_holding_other_books_or_committing_twice(tmp_path, monkeypatch, fault):
+    now = END + timedelta(seconds=132)
+    failed = True
+
+    async def fetch(capability, symbol, **kwargs):
+        if failed and symbol == B:
+            if fault == "TIMEOUT":
+                await asyncio.Event().wait()
+            raise RuntimeError("private transport details")
+        return response(symbol, now, FRESH, [bar(symbol)])
+
+    lab = PaperLab(tmp_path / "paper.db", lambda: SimpleNamespace(fetch=fetch))
+    account(lab, [A, B])
+    with lab.db() as db:
+        original = lab.spec(db, 1)
+        other = original.model_copy(update={"codes": [A.code]})
+        at = (END - INTERVAL).isoformat()
+        db.execute("INSERT INTO paper_version VALUES(91,'other',?,'{}',?)", (other.model_dump_json(), at))
+        lab.open_account(db, 91, other, started=at)
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    if fault == "TIMEOUT":
+        monkeypatch.setattr(minute_poll, "quote_budget", lambda start, fetching: .1)
+    await lab.tick()
+    with lab.db() as db:
+        results = dict(db.execute("SELECT id,outcome FROM paper_minute_account_attempt"))
+        assert results == {1: "WAITING_FOR_QUOTES", 91: "COMMITTED"}
+        assert db.execute("SELECT outcome FROM paper_minute_poll_gap WHERE code=?", (B.code,)).fetchone()[0] == fault
+        assert db.execute("SELECT json_array_length(book,'$.pending') FROM paper_account WHERE id=1").fetchone()[0] == 1
+        assert not db.execute("SELECT 1 FROM paper_point WHERE id=1").fetchone()
+    failed = False
+    for _ in range(2):
+        now += timedelta(seconds=minute_poll.POLL_INTERVAL_SECONDS)
+        await lab.tick()
+    with lab.db() as db:
+        assert dict(db.execute("SELECT id,count(*) FROM paper_point GROUP BY id")) == {1: 1, 91: 1}
+        assert db.execute("SELECT json_extract(book,'$.fills') FROM paper_account WHERE id=1").fetchone()[0] == 1
+        data = json.loads(decompress(db.execute("SELECT payload FROM paper_decision_input WHERE id=1").fetchone()[0]))
+        assert set(data["windows"]) == {A.code, B.code}
+        assert data["seen"] == (END + timedelta(seconds=132 + minute_poll.POLL_INTERVAL_SECONDS)).isoformat()
+
+
+async def test_last_two_intervals_preserve_fetch_error_evidence_without_the_exception_or_price(tmp_path, monkeypatch):
+    now = END + decision_inputs.RECOVERY_WAIT - timedelta(microseconds=1)
+
+    async def fetch(capability, symbol, **kwargs):
+        if symbol == B:
+            raise RuntimeError("private transport details")
+        return response(symbol, now, FRESH, [bar(symbol)])
+
+    lab = PaperLab(tmp_path / "paper.db", lambda: SimpleNamespace(fetch=fetch))
+    account(lab, [A, B])
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    await lab.tick()
+    with lab.db() as db:
+        assert not db.execute("SELECT 1 FROM paper_point").fetchone()
+    now += timedelta(microseconds=1)
+    await lab.tick()
+    with lab.db() as db:
+        raw = decompress(db.execute("SELECT payload FROM paper_decision_input").fetchone()[0])
+        assert b"private transport details" not in raw
+        data = json.loads(raw)
+        assert set(data["windows"]) == {A.code}
+        source = data["sources"][B.code]
+        assert source["quality_status"] == "UNAVAILABLE" and source["failure"] == "FETCH_ERROR"
+        assert "retrieved_at" not in source
+        assert dict(db.execute("SELECT json_extract(payload, '$.outcomes.FETCH_ERROR'),count(*) "
+                               "FROM paper_minute_source_poll GROUP BY 1")) == {1: 2}
 
 
 async def test_no_request_during_opening_close_delay(tmp_path, monkeypatch):

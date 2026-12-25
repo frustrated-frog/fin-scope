@@ -569,7 +569,9 @@ class PaperLab:
 
         budget = minute_poll.quote_budget(now, stamp())
         data, timed_out = await minute_poll.quote_batch(sorted(codes), fetch, timeout=budget, on_progress=received)
-        dispatch(data, final=True)
+        ordinary = not hasattr(self, "source_path")
+        panel = decision_inputs.account_results(data, timed_out, expected) if ordinary and waiting else data
+        dispatch(panel, final=True)
         latest = max(observed.values(), default=None)
         with self.db() as db:
             minute_poll.stage(db, now, stamp(), "EVALUATING", received=len(observed), timed_out=len(timed_out),
@@ -577,7 +579,7 @@ class PaperLab:
                               current_quotes=len(current))
             minute_poll.quote_gaps(db, now, codes, observed, timed_out,
                                    {code for code, result in data.items() if isinstance(result, BaseException)}, blocked)
-            if not hasattr(self, "source_path"):
+            if ordinary:
                 minute_sources.record(db, now, codes, data, timed_out, current)
         if portfolios and stamp() - expected <= INTERVAL:
             self.updating_portfolios.update(row[0] for row in portfolios)

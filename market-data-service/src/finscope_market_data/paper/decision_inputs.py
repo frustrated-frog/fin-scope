@@ -42,6 +42,21 @@ class QuoteWindow(list):
             self.source["rejected"] = self.blocked
 
 
+def account_results(data, pending, expected):
+    """Preserve the reason for an absent price until the book applies its recovery wait."""
+    failures = {code: "FETCH_ERROR" for code, result in data.items() if isinstance(result, BaseException)}
+    failures.update(dict.fromkeys(pending, "TIMEOUT"))
+    if not failures:
+        return data
+    # Keep the original poll results intact for route receipts, gap logging and other consumers.
+    panel = data.copy()
+    for code, reason in failures.items():
+        missing = QuoteWindow([], SimpleNamespace(quality_status=QualityStatus.UNAVAILABLE), expected=expected)
+        missing.source["failure"] = reason
+        panel[code] = missing
+    return panel
+
+
 def _rejection(rows, envelope, expected):
     return window_rejection(
         getattr(envelope, "quality_status", None), getattr(envelope, "retrieved_at", None), expected,
