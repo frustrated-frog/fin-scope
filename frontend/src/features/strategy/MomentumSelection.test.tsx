@@ -94,3 +94,116 @@ it('深链打开选股实验，排序拆解区分价格变化和连续账户，�
   expect(await screen.findByText('暂无退出档案')).toBeVisible();
   expect(JSON.parse(api.mock.calls[1][1]?.body as string).mode).toBe('momentumTrial');
 });
+
+function execution() {
+  const study = sample();
+  const { first, end, slots, horizons } = study.history[0];
+  const [a, b] = horizons.secondClose.matches.map(m => m.at);
+  const c = '2026-12-22T09:35:00+08:00';
+  const ready = {
+    rank: 2, code: '600002', score: 1.8, free: 1, lot: 100, minimum: 1005.50, availableCash: 2500,
+    gate: '预计可买', overCap: false, budget: 2500,
+  };
+  const filled = { ...ready, quantity: 200, price: 10, fee: 5, available: horizons.secondClose.matches[0].ready, resolved: b };
+  const denied = {
+    ...ready, rank: 1, code: '600001', minimum: 2606.3, overCap: true, gate: '单席预算不足一手',
+    available: filled.available, rejected: '资金不足', resolved: b,
+  };
+  const base = { cash: 10000, cap: 2500, held: 0, pending: 0, engine: 'cn-paper-5m-v2' };
+  const counts = {
+    candidates: 3, buyable: 2, submitted: 3, filled: 2, outside: 0, pending: 0,
+    gates: { 预计可买: 2, 单席预算不足一手: 1 }, overCap: { 单席预算不足一手: 1 },
+    rejections: { 资金不足: 1 }, buyableRejections: {},
+  };
+  const comparison = { times: [a, b], omitted: [] as string[], days: 1, counts,
+    high: .007, ready: -.001, filled: -.001, parts: { 单席预算不足一手: -.008 } };
+  const empty = { times: [], omitted: [], days: 0, counts: {} };
+  return {
+    first, end, slots, fingerprint: study.fingerprint,
+    totals: { ...counts, candidates: 5, buyable: 4, submitted: 5, pending: 1, gates: { ...counts.gates, 预计可买: 4 },
+      buyableRejections: { 委托超时: 1 }, rejections: { 资金不足: 1, 委托超时: 1 } },
+    decisions: {
+      [a]: { ...base, at: a, members: [denied, filled] },
+      [b]: { ...base, at: b, members: [{ ...filled, available: b, resolved: '2026-12-21T09:55:00+08:00' }] },
+      [c]: { ...base, at: c, members: [
+        { ...ready, code: '600003', rank: 1, available: c, rejected: '委托超时', resolved: '2026-12-22T10:00:00+08:00' },
+        { ...ready, code: '600004', available: c },
+      ] },
+    },
+    horizons: {
+      secondClose: comparison, bars12: empty, nextClose: empty,
+      bars6: { ...comparison, times: [a], high: .003, ready: 0, filled: 0, parts: { 单席预算不足一手: -.003 },
+        counts: { ...counts, candidates: 2, buyable: 1, submitted: 2, filled: 1, gates: { ...counts.gates, 预计可买: 1 } } },
+    },
+  };
+}
+
+it('成交归因按需加载，区分事前判断与旧版委托，切换终点复用同一份账本', async () => {
+  const api = vi.spyOn(client, 'api').mockResolvedValueOnce(sample()).mockResolvedValueOnce(execution());
+  render(<MomentumTrial {...props} selectionLinked />);
+  await screen.findByText('委托预算不足一手');
+  expect(api).toHaveBeenCalledTimes(1);
+  click('成交归因');
+  expect(await screen.findByText('筛选差')).toHaveTextContent('-80.00');
+  expect(screen.getByText(/^撮合差/)).toHaveTextContent('0.00');
+  expect(JSON.parse(api.mock.calls[1][1]?.body as string)).toEqual({
+    mode: 'momentumExecution', version: 37, cohortWindow: 'prior',
+  });
+  click('单席预算不足一手');
+  const table = screen.getByRole('table', { name: '逐股可买条件与模拟委托' });
+  expect(within(table).getByText('资金不足').closest('tr')).toHaveAttribute('data-active', 'true');
+  expect(screen.getByText('100 股 · 超限')).toBeVisible();
+  click('第 6 根');
+  expect(screen.getByText('筛选差')).toHaveTextContent('-30.00');
+  expect(screen.getByRole('button', { name: '全部' })).toHaveAttribute('aria-pressed', 'true');
+  click('第 12 根');
+  expect(screen.getByRole('status')).toHaveTextContent('仅展示全段候选');
+  expect(screen.queryByText(/^撮合差/)).toBeNull();
+  click('第二日收盘');
+  expect(screen.getByText(/同批买入 ·/)).toHaveAttribute('aria-pressed', 'true');
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
+it('直达归因后可以追溯全段可买未成交，不将期末待定计为拒绝，前向未到期清空历史', async () => {
+  vi.spyOn(client, 'api').mockResolvedValueOnce(sample()).mockResolvedValueOnce(execution());
+  render(<MomentumTrial {...props} executionLinked />);
+  fireEvent.click(await screen.findByRole('button', { name: /全段候选 · 3/ }));
+  click('预计可买未成交 1');
+  const times = screen.getByLabelText('归因信号时点');
+  expect(within(times).getAllByRole('option')).toHaveLength(1);
+  expect(times).toHaveValue('2026-12-22T09:35:00+08:00');
+  expect(screen.getByText('09:35:00 可用 → 12-22 10:00')).toBeVisible();
+  expect(screen.getByText('期末待定').closest('tr')).toHaveAttribute('data-active', 'false');
+  click('第 6 根');
+  expect(screen.getByText('委托超时')).toBeVisible();
+  click('登记后观察 0/1 日');
+  expect(screen.getByRole('status')).toHaveTextContent('等待登记后的首个收盘');
+  expect(screen.queryByLabelText('归因信号时点')).toBeNull();
+});
+
+it('前向只请求所选收盘，登记、日期或逐股成交不符时拒绝混用，允许重试', async () => {
+  const study = sample();
+  const history = execution();
+  const forward = { ...execution(), first: '2026-12-28', end: '2026-12-28' };
+  study.observation = { elapsed: 1, periods: [{ ...study.history[0], first: forward.first, end: forward.end }] };
+  const wrong = execution();
+  wrong.decisions[wrong.horizons.secondClose.times[0]].members[1].code = '600999';
+  const api = vi.spyOn(client, 'api').mockResolvedValueOnce(study).mockResolvedValueOnce({ ...history, fingerprint: 'other' })
+    .mockResolvedValueOnce(wrong).mockResolvedValueOnce(history).mockResolvedValueOnce(history)
+    .mockResolvedValueOnce(forward);
+  render(<MomentumTrial {...props} executionLinked />);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect(await screen.findByRole('alert')).toHaveTextContent('不一致');
+    expect(screen.queryByLabelText('归因信号时点')).toBeNull();
+    click('重试');
+  }
+  await screen.findByLabelText('归因信号时点');
+  click('登记后观察 1/1 日');
+  expect(await screen.findByRole('alert')).toHaveTextContent('不一致');
+  expect(screen.queryByLabelText('归因信号时点')).toBeNull();
+  expect(JSON.parse(api.mock.calls[4][1]?.body as string)).toEqual({
+    mode: 'momentumExecution', version: 37, date: '2026-12-28', cohortWindow: 'registered',
+  });
+  click('重试');
+  expect(await screen.findByLabelText('归因信号时点')).toBeVisible();
+});

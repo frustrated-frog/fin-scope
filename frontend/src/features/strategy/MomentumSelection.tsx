@@ -1,8 +1,10 @@
 import { useState } from 'react';
+import { MomentumExecution, type ExecutionSource } from './MomentumExecution';
+import { Value } from './MomentumValue';
 
 const horizons = { bars6: '第 6 根', bars12: '第 12 根', nextClose: '次日收盘', secondClose: '第二日收盘' };
 const factors = { momentum: '价格动量', volumeSurprise: '量能突增', closeLocation: '收盘位置', volatility: '波动率' };
-type Horizon = keyof typeof horizons;
+export type Horizon = keyof typeof horizons;
 type Factor = keyof typeof factors;
 type Stats = Record<Factor, number> & {
   top: number; bottom: number; pool: number; gap: number; spread: number; signalGap: number;
@@ -27,18 +29,6 @@ export type SelectionPeriod = {
   coverage: Partial<Record<'partial' | 'noPick' | 'noOpen' | 'closed' | 'eligible', number>>;
   horizons: Record<Horizon, Sample>; accounts: Record<Factor | 'original', Account>;
 };
-
-function Value({ n, unit = 'bp' }: { n?: number | null; unit?: 'bp' | 'rate' | 'cash' | 'ic' }) {
-  if (n == null) {
-    return <span className="mt-null" title="缺少有效截面、分数或收益无差异，或没有匹配买入">—</span>;
-  }
-  const digits = unit === 'ic' ? 3 : 2;
-  const scale = unit === 'bp' ? 10000 : unit === 'rate' ? 100 : 1;
-  const value = Number((n * scale).toFixed(digits)) || 0;
-  return <span className={value > 0 ? 'positive' : value < 0 ? 'negative' : ''}>
-    {value > 0 ? '+' : ''}{value.toFixed(digits)}{unit === 'rate' ? '%' : ''}
-  </span>;
-}
 
 function SignalTable({ period, selected, pick }: {
   period: SelectionPeriod; selected: Horizon; pick: (value: Horizon) => void;
@@ -145,9 +135,11 @@ function FactorAccounts({ period, sample }: { period: SelectionPeriod; sample: S
   </>;
 }
 
-export function MomentumSelection({ period }: { period: SelectionPeriod }) {
+export function MomentumSelection({ period, executionLinked, ...source }: ExecutionSource & {
+  period: SelectionPeriod; executionLinked: boolean;
+}) {
   const [key, pick] = useState<Horizon>('secondClose');
-  const [tab, change] = useState('买入对照');
+  const [tab, change] = useState(executionLinked ? '成交归因' : '买入对照');
   const sample = period.horizons[key];
   const c = period.coverage;
   return <>
@@ -166,13 +158,14 @@ export function MomentumSelection({ period }: { period: SelectionPeriod }) {
         <span>从信号收盘算，高分相对原池 <Value n={sample.average.signalGap} /> 基点</span></>}
     </div>
     <div className="mt-filters" role="group" aria-label="选股复验明细">
-      {['买入对照', '分日结果', '排序拆解'].map(name =>
+      {['买入对照', '成交归因', '分日结果', '排序拆解'].map(name =>
         <button key={name} aria-pressed={tab === name} onClick={() => change(name)}>{name}</button>)}
       <span>原版买入 {period.accounts.original.bought.length} 只 · 最短持有两日</span>
     </div>
-    {tab === '排序拆解' ? <FactorAccounts period={period} sample={sample} /> :
+    {tab === '成交归因' ? <MomentumExecution key={String(source.forward)} {...source} period={period} horizon={key} /> :
+      tab === '排序拆解' ? <FactorAccounts period={period} sample={sample} /> :
       !sample.average ? <p role="status">尚无可核对的完整区间，缺失时点不顺延。</p> :
-      tab === '买入对照' ? <BuyComparison key={key} sample={sample} /> : <DailySignals sample={sample} />}
+      tab === '买入对照' ? <BuyComparison key={key + source.forward} sample={sample} /> : <DailySignals sample={sample} />}
     <div className="mt-notes">
       <p>高分组取前 {period.slots} 名中得分 ≥ {period.entry} 的股票，低分组取相同数量的末位股票。领先日按高分组跑赢原池计算，Rank IC 衡量得分与后续收益的排名相关性。</p>
       <p>发布后首个符合撮合时间的完整五分钟区间开盘起算。第 6、12 根从信号时点数，午休跳过、当日截止。按日内时点平均后等权汇总各日。区间有重叠，日内价格变化不代表可卖收益。</p>

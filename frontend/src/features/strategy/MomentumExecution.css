@@ -1,0 +1,28 @@
+.mt-trial .mt-scope {
+  margin-top: 8px;
+}
+.mt-trial .mt-scope button:disabled {
+  color: var(--st-muted);
+  cursor: default;
+}
+.mt-trial .mt-ledger {
+  grid-template-columns: minmax(320px, 32%) minmax(0, 1fr);
+  align-items: start;
+}
+.mt-ledger td small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--st-ink-soft);
+}
+.mt-ledger .mt-meta {
+  padding: 6px 0 0;
+}
+.mt-ledger .mt-table {
+  min-width: 0;
+}
+@container (width < 1020px) {
+  .mt-trial .mt-ledger {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

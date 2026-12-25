@@ -125,7 +125,7 @@ function Comparison({ period, arm, choose }: { period: Period; arm: Arm; choose:
   </>;
 }
 
-function Results({ report, mode }: { report: Report; mode: Mode }) {
+function Results({ report, mode, executionLinked }: { report: Report; mode: Mode; executionLinked: boolean }) {
   const { observation, schedule } = report;
   const [forward, observe] = useState(false);
   const [index, pick] = useState(0);
@@ -148,7 +148,8 @@ function Results({ report, mode }: { report: Report; mode: Mode }) {
     </div>
     {forward && <p>{schedule[0]} 至 {schedule[schedule.length - 1]} · 各组从现金重新开始，按登记日程复验，不继承历史持仓。</p>}
     {!period ? <p role="status">{observation.reason ?? '暂无可核对的复验区间'}</p>
-      : 'horizons' in period ? <MomentumSelection key={String(forward)} period={period} />
+      : 'horizons' in period ? <MomentumSelection key={String(executionLinked)} period={period}
+        version={report.version} fingerprint={report.fingerprint} forward={forward} executionLinked={executionLinked} />
       : <Comparison key={String(forward)} period={period} arm={arm} choose={choose} />}
     <div className="mt-notes">
       {mode === 'momentumTrial' && <p>后三组均以最短持有两日为基础。提前退出须同时触发原卖出信号且市值低于含买费成本，仍遵守 T+1。禁止买回从卖出成交起持续到当日收盘。</p>}
@@ -158,7 +159,7 @@ function Results({ report, mode }: { report: Report; mode: Mode }) {
   </div>;
 }
 
-function LoadReport({ version, day, mode }: Source & { mode: Mode }) {
+function LoadReport({ version, day, mode, executionLinked }: Source & { mode: Mode; executionLinked: boolean }) {
   const [report, set] = useState<Report | { reason: string }>();
   const [error, fail] = useState('');
   const [attempt, retry] = useState(0);
@@ -187,22 +188,23 @@ function LoadReport({ version, day, mode }: Source & { mode: Mode }) {
   if ('reason' in report) {
     return <p role="status">{report.reason}</p>;
   }
-  return <Results report={report} mode={mode} />;
+  return <Results report={report} mode={mode} executionLinked={executionLinked} />;
 }
 
-export function MomentumTrial({ version, day, linked, tick, selectionLinked = false }: Source & {
-  linked: boolean; selectionLinked?: boolean; tick: number;
+export function MomentumTrial({ version, day, linked, tick, selectionLinked = false, executionLinked = false }: Source & {
+  linked: boolean; selectionLinked?: boolean; executionLinked?: boolean; tick: number;
 }) {
-  const [open, expand] = useState(linked || selectionLinked);
-  const [mode, change] = useState<Mode>(selectionLinked ? 'momentumSelection' : 'momentumTrial');
+  const selection = selectionLinked || executionLinked;
+  const [open, expand] = useState(linked || selection);
+  const [mode, change] = useState<Mode>(selection ? 'momentumSelection' : 'momentumTrial');
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (linked || selectionLinked) {
-      change(selectionLinked ? 'momentumSelection' : 'momentumTrial');
+    if (linked || selection) {
+      change(selection ? 'momentumSelection' : 'momentumTrial');
       expand(true);
       panel.current?.scrollIntoView?.({ block: 'start' });
     }
-  }, [linked, selectionLinked]);
+  }, [linked, selection, executionLinked]);
   return <article id="momentum-trial" ref={panel} className="rw-panel mt-trial" aria-label="五分钟动量复验">
     <header>
       <strong>五分钟动量</strong>
@@ -213,6 +215,7 @@ export function MomentumTrial({ version, day, linked, tick, selectionLinked = fa
       </div>
       <button aria-expanded={open} onClick={() => expand(!open)}>{open ? '收起实验 ↑' : '查看动量实验 ↓'}</button>
     </header>
-    {open && <LoadReport key={[mode, version, day, tick].join('/')} version={version} day={day} mode={mode} />}
+    {open && <LoadReport key={[mode, version, day, tick].join('/')} version={version} day={day} mode={mode}
+      executionLinked={executionLinked} />}
   </article>;
 }
