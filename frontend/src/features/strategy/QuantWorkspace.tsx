@@ -379,7 +379,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       url.searchParams.delete('alphaAccount');
     }
     if (pane !== 'alphaResearch') {
-      for (const id of ['alphaMechanisms','alphaStudy','proposalDay','minuteDay']) {
+      for (const id of ['alphaMechanisms','alphaStudy','proposalDay','minuteDay','minuteAt']) {
         url.searchParams.delete(id);
       }
       if (url.hash === '#minute-sources') {

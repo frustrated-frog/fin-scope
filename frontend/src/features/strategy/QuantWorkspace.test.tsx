@@ -90,7 +90,7 @@ test('opens a persisted capital draft on the factor manual without auto-running 
 
 test('carries the selected backtest version into execution without substituting an unrelated account', async () => {
   const originalUrl = location.href;
-  window.history.replaceState(null, '', '?quantTab=catalog&record=paper-9');
+  window.history.replaceState(null, '', '?quantTab=catalog&record=paper-9&minuteDay=2026-12-25&minuteAt=14%3A05#minute-sources');
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const path = String(input);
     if (path === '/api/quant/paper/versions') {
@@ -105,6 +105,9 @@ test('carries the selected backtest version into execution without substituting 
   const view = render(<QuantWorkspace addToast={vi.fn()} setMessage={vi.fn()} />);
   try {
     await screen.findByRole('heading', { name: '周频动量' });
+    expect(new URL(location.href).searchParams.has('minuteDay')).toBe(false);
+    expect(new URL(location.href).searchParams.has('minuteAt')).toBe(false);
+    expect(location.hash).toBe('');
     await userEvent.click(screen.getByRole('button', { name: '模拟执行' }));
     expect(await screen.findByText('版本 #9 没有关联的模拟账户。')).toBeVisible();
     expect(new URL(location.href).searchParams.get('account')).toBe('9');

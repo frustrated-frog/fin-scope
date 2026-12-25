@@ -24,6 +24,46 @@
   padding: 10px 12px;
   font-size: 12px;
 }
+.mn-ledger {
+  margin-bottom: 10px;
+  overflow-x: auto;
+}
+.mn-ledger tbody,
+.mn-times td:not(:last-child),
+.mn-durations td {
+  font-family: var(--st-mono);
+}
+.mn-ledger tr > :is(:nth-child(3), :nth-child(6), :nth-child(7)) {
+  border-left: 1px solid var(--st-line);
+}
+.mn-ledger tr > :is(:nth-child(2), :nth-child(5), :nth-child(6)) {
+  padding-right: 12px;
+}
+.alpha-lab .mn-sources .mn-count {
+  background: transparent;
+  border: 0;
+  border-radius: 2px;
+  color: var(--st-warn);
+  font: 600 12px var(--st-mono);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  padding: 2px 5px;
+  margin: -2px -5px;
+}
+.alpha-lab .mn-sources .mn-count:is(:hover, :focus-visible, [aria-pressed='true']) {
+  color: var(--st-ink);
+  background: var(--st-accent-soft);
+  outline: 1px solid var(--st-accent);
+  text-decoration: none;
+}
+.mn-method {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  color: var(--st-ink-soft);
+  font-size: 11px;
+  padding-top: 6px;
+}
 .mn-sessions,
 .mn-grid {
   display: grid;
@@ -47,6 +87,9 @@
 .mn-partial { --mark: linear-gradient(to top, var(--st-warn) 50%, var(--st-warn-bg) 50%); }
 .mn-blocked { --mark: repeating-linear-gradient(-45deg, var(--st-warn) 0 2px, var(--st-bg) 2px 5px); }
 .mn-unknown { --mark: var(--st-indigo); }
+.mn-invalid { --mark: repeating-linear-gradient(45deg, var(--st-indigo) 0 3px, var(--st-warn) 3px 6px); }
+.mn-pending { --mark: linear-gradient(to top, var(--st-accent) 50%, var(--st-accent-soft) 50%); }
+.mn-inactive { --mark: var(--st-line-soft); }
 .alpha-lab .mn-strip .mn-cell,
 .mn-key i {
   border: 0;
@@ -96,6 +139,7 @@
 }
 .mn-heading,
 .mn-switch {
+  flex-wrap: wrap;
   min-height: 30px;
   margin-bottom: 4px;
 }
@@ -157,6 +201,94 @@
 .mn-detail .mn-switch {
   margin-top: 10px;
 }
+.mn-grid > div:has(.mn-timeline) .mn-table {
+  max-height: 212px;
+}
+.mn-timeline {
+  margin: 10px 0 0;
+  font-size: 11px;
+  color: var(--st-ink-soft);
+}
+.mn-timeline figcaption {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 54px 3px 45px;
+}
+.mn-timeline > div:not(.mn-full-label) {
+  display: grid;
+  grid-template-columns: 53px 1fr 62px;
+  gap: 2px 5px;
+  align-items: center;
+  min-height: 19px;
+}
+.mn-timeline .mn-track + span {
+  text-align: right;
+}
+.mn-timeline small {
+  grid-column: 2 / 4;
+  margin-bottom: 2px;
+}
+.mn-track {
+  position: relative;
+  height: 12px;
+  border-inline: 1px solid var(--st-line-strong);
+  background: linear-gradient(90deg, transparent calc(50% - .5px), var(--st-line-strong) 50%, transparent 51%), var(--st-bg);
+}
+.mn-track i,
+.mn-track b {
+  position: absolute;
+  inset-block: 0;
+  background: var(--st-ink-soft);
+}
+.mn-track i {
+  width: 2px;
+  transform: translateX(-1px);
+}
+.mn-track b {
+  inset-block: 3px;
+  background: var(--st-accent);
+}
+.mn-track .mn-finish {
+  width: 4px;
+  background: var(--st-ink);
+  transform: translateX(-2px);
+}
+.mn-track .mn-full {
+  width: 4px;
+  background: var(--st-cyan);
+  transform: translateX(-2px);
+}
+.mn-full-label {
+  color: var(--st-cyan);
+  margin-top: 3px;
+}
+.mn-feed {
+  padding: 6px 0 8px;
+  border-bottom: 1px solid var(--st-line);
+}
+.mn-feed .mn-traces {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 16px;
+  padding-top: 0;
+}
+.mn-times {
+  margin-top: 6px;
+  color: var(--st-ink-soft);
+}
+.alpha-lab .mn-times tr > :last-child {
+  white-space: normal;
+}
+.mn-times span {
+  display: inline-block;
+  margin: 6px 12px 0 0;
+}
+.alpha-lab .mn-times p {
+  padding: 5px 0 0;
+  font-size: 12px;
+  color: var(--st-ink-soft);
+  line-height: 1.6;
+}
 .alpha-lab .mn-sources .mn-finding {
   padding: 7px 0 0;
   color: var(--st-ink);
@@ -171,6 +303,14 @@
 .mn-traces b {
   color: var(--st-ink);
   margin-right: 10px;
+}
+.mn-durations {
+  margin-top: 4px;
+}
+.alpha-lab .mn-traces small {
+  display: block;
+  margin: 4px 0;
+  opacity: 1;
 }
 .alpha-lab .mn-sources .mn-rounds {
   padding: 6px 0;
@@ -197,7 +337,8 @@
   background: var(--st-accent-soft);
 }
 @container (width < 860px) {
-  .mn-grid {
+  .mn-grid,
+  .mn-feed .mn-traces {
     grid-template-columns: minmax(0, 1fr);
   }
   .mn-detail {
