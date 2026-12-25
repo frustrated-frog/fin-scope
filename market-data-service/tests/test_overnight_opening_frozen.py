@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from finscope_market_data.overnight import opening_frozen, opening_resolution, opening_window
+from finscope_market_data.overnight import opening_flat_history, opening_frozen, opening_resolution, opening_window
 from test_overnight_opening_update import CODES, DAY, START, flow, mixed_opening, opening, outcome, price
 
 spec = importlib.util.spec_from_file_location(
@@ -70,7 +70,7 @@ def test_missing_frozen_trial_keeps_replay_separate_with_same_day_and_no_new_bar
     plan['activityModel']['shape'].pop('resolution')
     item['plan'] = opening_window.seal({k: v for k, v in plan.items() if k != 'fingerprint'})
     for c, q in item['quotes'].items():
-        payload = {k: v for k, v in q.items() if k not in ('fingerprint', field)}
+        payload = {k: v for k, v in q.items() if k not in ('fingerprint', field, opening_flat_history.FIELD)}
         item['quotes'][c] = opening_window.seal({**payload, 'planId': item['plan']['fingerprint']})
     result, = opening_frozen.compare(evidence)
     assert result['mode'] == 'REFIT_ON_FROZEN_BAR'

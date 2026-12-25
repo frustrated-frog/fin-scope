@@ -7,14 +7,15 @@ from statistics import fmean
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
 from finscope_market_data.overnight import opening_resolution, opening_shape, opening_update as model
-from finscope_market_data.overnight import opening_flat, opening_gap, opening_marks, opening_persistence
+from finscope_market_data.overnight import opening_flat, opening_flat_history, opening_gap, opening_marks
+from finscope_market_data.overnight import opening_persistence
 from finscope_market_data.overnight import opening_window as window
 from finscope_market_data.overnight import v2_evidence
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.tail_selection import TARGET
 
-# The trial can be measured but cannot be selected as the live model.
-DIRECTION_FIELDS = (*opening_direction.FIELDS, opening_resolution.FIELD)
+# Neither shadow forecast participates in live model selection.
+DIRECTION_FIELDS = (*opening_direction.FIELDS, opening_resolution.FIELD, opening_flat_history.FIELD)
 
 # One definition per paired comparison, shared by per-list and deduplicated reports.
 COMPARISONS = {
@@ -30,6 +31,7 @@ COMPARISONS = {
     model.BLEND: ('moveBlend', model.BLEND_VERSION, opening_direction.BASE),
     opening_ceiling.FIELD: ('ceilingBlend', opening_ceiling.VERSION, model.BLEND),
     opening_resolution.FIELD: ('resolution', opening_resolution.VERSION, opening_direction.BASE),
+    opening_flat_history.FIELD: ('flatHistory', opening_flat_history.VERSION, opening_resolution.FIELD),
 }
 
 
@@ -162,19 +164,20 @@ def paired_accuracy(windows, field):
         result['previousField'] = previous
         result['blockedFalseAlarms'] = result['previous']['falseAlarms'] - result[name]['falseAlarms']
         result['lostHits'] = result['previous']['hits'] - result[name]['hits']
-    if field in (opening_direction.FLAT, model.BLEND, opening_ceiling.FIELD, opening_resolution.FIELD):
+    if field in (opening_direction.FLAT, model.BLEND, opening_ceiling.FIELD, opening_resolution.FIELD,
+                 opening_flat_history.FIELD):
         same = [opening_flat.same_count_correct((r['code'], r[previous], r[field], r['actualMove'] > 0)
                                                   for r in batch) for batch in days]
         extra = [sum(correct(r, field) for r in batch) - n for batch, n in zip(days, same)]
         result.update(sameCountCorrect=sum(same),
                       withoutBestVsSameCount=sum(extra) - max(extra) if len(extra) > 1 else None)
-    if field in (model.BLEND, opening_ceiling.FIELD, opening_resolution.FIELD):
+    if field in (model.BLEND, opening_ceiling.FIELD, opening_resolution.FIELD, opening_flat_history.FIELD):
         result.update(previousField=previous,
                       recoveredHits=sum(r[previous] <= .5 < r[field] and r['actualMove'] > 0 for r in scored),
                       lostHits=sum(r[field] <= .5 < r[previous] and r['actualMove'] > 0 for r in scored),
                       addedFalseAlarms=sum(r[previous] <= .5 < r[field] and r['actualMove'] <= 0 for r in scored),
                       blockedFalseAlarms=sum(r[field] <= .5 < r[previous] and r['actualMove'] <= 0 for r in scored))
-    if field == opening_direction.FLAT:
+    if field in (opening_direction.FLAT, opening_flat_history.FIELD):
         removed = [r for r in scored if r[field] <= .5 < r[previous]]
         result.update(blockedFlat=sum(r['actualMove'] == 0 for r in removed),
                       blockedDrops=sum(r['actualMove'] <= -opening_extremes.MOVE for r in removed),
@@ -329,6 +332,10 @@ def report(db, through, *, replay=False, count=5, archive=None):
                 if opening_resolution.FIELD in row:
                     opening = MinuteBar.model_validate(quotes[row['code']]['bar'])
                     row['resolutionFallback'] = opening_shape.SCORE not in row or opening_flat.price_mass(opening) is None
+                    if opening_flat_history.FIELD in row:
+                        check = window.history_check(plan['activityModel'], row['code'], opening,
+                                                     row[opening_resolution.FIELD])
+                        row.update({k: v for k, v in check.items() if k != opening_flat_history.FIELD})
                 if 'activityProbability' in row:
                     row['activityFallback'] = row['code'] not in plan['activityModel']['references']
                 if opening_direction.TYPICAL in row:
@@ -367,7 +374,8 @@ def report(db, through, *, replay=False, count=5, archive=None):
             prices.extend(daily.values())
             for item in today:
                 check = opening_marks.list_check(item['rows'], daily, (
-                    'probability', model.BLEND, opening_ceiling.FIELD, opening_resolution.FIELD))
+                    'probability', model.BLEND, opening_ceiling.FIELD, opening_resolution.FIELD,
+                    opening_flat_history.FIELD))
                 if check:
                     item['priceCheck'] = check
         windows.extend(today)
@@ -397,6 +405,7 @@ def report(db, through, *, replay=False, count=5, archive=None):
             'moveBlendByStock': by_stock(windows, model.BLEND),
             'ceilingBlendByStock': by_stock(windows, opening_ceiling.FIELD),
             'resolutionByStock': by_stock(windows, opening_resolution.FIELD),
+            'flatHistoryByStock': by_stock(windows, opening_flat_history.FIELD),
             'shapeByStock': opening_shape.by_stock(windows),
             'fusedByStock': by_stock(windows, opening_direction.FUSED),
             'reboundByStock': by_stock(windows, opening_direction.REBOUND),

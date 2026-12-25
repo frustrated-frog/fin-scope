@@ -7,7 +7,8 @@ import logging
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
 from finscope_market_data.overnight import opening_resolution, opening_shape, opening_update as model
-from finscope_market_data.overnight import opening_flat, opening_gap, opening_marks, opening_persistence
+from finscope_market_data.overnight import opening_flat, opening_flat_history, opening_gap, opening_marks
+from finscope_market_data.overnight import opening_persistence
 from finscope_market_data.overnight import tail_selection_review as review
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.return_distribution import digest
@@ -117,6 +118,7 @@ def valid_plan(plan, day, through):
     activity = plan.get('activityModel')
     typical = activity.get('typical') if activity else None
     shape = activity.get('shape') if activity else None
+    resolution = shape.get('resolution') if isinstance(shape, dict) else None
     selection = plan.get('directionSelection')
     return (plan['version'] == model.VERSION and plan['origin'] == 'FORWARD' and plan['day'] == day
             and intact(plan) and start <= datetime.fromisoformat(plan['frozenAt']) < min(end, through)
@@ -149,7 +151,9 @@ def valid_plan(plan, day, through):
             and (not activity or 'shape' not in activity
                  or opening_shape.valid(shape, activity, codes(plan['groups'])))
             and (not shape or 'resolution' not in shape
-                 or opening_resolution.valid(shape['resolution'], cohort, shape))
+                 or opening_resolution.valid(resolution, cohort, shape))
+            and (not resolution or 'flatHistory' not in resolution or opening_flat_history.valid(
+                 resolution['flatHistory'], day, codes(plan['groups']), cohort['trainingId']))
             and (not activity or 'ceiling' not in activity or (fit and fit.get('moveBlendVersion') == model.BLEND_VERSION
                  and activity['ceiling'] and activity['ceiling'] == opening_ceiling.freeze(plan['groups'], activity, gap)))
             and (extremes is None or (fit is not None and cohort is not None
@@ -161,6 +165,14 @@ def valid_plan(plan, day, through):
             and (fit is None or (fit.get('moveBlendVersion', model.BLEND_VERSION) == model.BLEND_VERSION
                  and fit['start'] <= fit['trainingThrough'] < fit['calibrationStart']
                  <= fit['through'] < day and fit['days'] >= model.TRAIN_DAYS + model.CALIBRATION_DAYS)))
+
+
+def history_check(activity, code, bar, previous):
+    """Reconstruct the explanation from the sealed plan, never from revised historical bars."""
+    resolution = activity['shape']['resolution']
+    flags = resolution['flatHistory']['references'][code]
+    limits = activity.get('ceiling', {}).get('references', {}).get(code)
+    return opening_flat_history.evaluate(flags, bar, limits, resolution['prior']['flatRate'], previous)
 
 
 def forecast(plan, code, bar):
@@ -185,6 +197,9 @@ def forecast(plan, code, bar):
                 if shape.get('resolution'):
                     values[opening_resolution.FIELD] = opening_resolution.predict(
                         shape['resolution'], values['probability'], bar, score, limits)
+                    if 'flatHistory' in shape['resolution']:
+                        check = history_check(plan['activityModel'], code, bar, values[opening_resolution.FIELD])
+                        values[opening_flat_history.FIELD] = check[opening_flat_history.FIELD]
             typical = plan['activityModel'].get('typical')
             if typical:
                 values[opening_direction.TYPICAL] = opening_activity.predict_typical(
@@ -216,7 +231,8 @@ def verified_quote(plan, code, record, through):
             or record['code'] != code or not intact(record)):
         return False
     values = forecast(plan, code, bar)
-    optional = (*opening_direction.FIELDS, *opening_extremes.FIELDS, opening_shape.SCORE, opening_resolution.FIELD)
+    optional = (*opening_direction.FIELDS, *opening_extremes.FIELDS, opening_shape.SCORE, opening_resolution.FIELD,
+                opening_flat_history.FIELD)
     if any((k in record) != (k in values) for k in optional):
         return False
     return all(type(record.get(k)) in (int, float) and abs(record[k] - v) <= 1.e-12 for k, v in values.items())
@@ -332,6 +348,11 @@ def prepare(db, day):
         if plan['cohortModel']:
             plan['activityModel'] = opening_activity.fit(db, holdout, names, day, plan['cohortModel'])
             if plan['activityModel']:
+                resolution = plan['activityModel'].get('shape', {}).get('resolution')
+                if resolution:
+                    moves = ((d, c, y) for d, c, _, y in history)
+                    resolution['flatHistory'] = opening_flat_history.freeze(
+                        day, names, moves, plan['cohortModel']['trainingId'])
                 ceiling = opening_ceiling.freeze(groups, plan['activityModel'], plan['cohortModel'].get('gap'))
                 if ceiling:
                     plan['activityModel']['ceiling'] = ceiling

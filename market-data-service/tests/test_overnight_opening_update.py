@@ -8,7 +8,7 @@ import pytest
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_accuracy, opening_activity, opening_direction, opening_extremes
 from finscope_market_data.overnight import opening_flat, opening_gap, opening_persistence, opening_update as model
-from finscope_market_data.overnight import opening_ceiling, opening_marks
+from finscope_market_data.overnight import opening_ceiling, opening_flat_history, opening_marks
 from finscope_market_data.overnight import opening_resolution, opening_shape
 from finscope_market_data.overnight import opening_review as review, opening_window as window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
@@ -1267,13 +1267,14 @@ def test_shape_score_is_sealed_as_a_ranking_only_and_uses_no_future_prices(mixed
     previous = {**activity, 'shape': {k: v for k, v in activity['shape'].items() if k != 'resolution'}}
     ranking = window.seal({**unsigned, 'activityModel': previous})
     assert window.valid_plan(ranking, DAY, END)
-    only_score = {k: v for k, v in quote.items() if k not in ('fingerprint', field)}
+    only_score = {k: v for k, v in quote.items() if k not in ('fingerprint', field, opening_flat_history.FIELD)}
     assert not window.verified_quote(plan, CODES[0], window.seal(only_score), END)
     assert window.verified_quote(ranking, CODES[0], window.seal({**only_score, 'planId': ranking['fingerprint']}), END)
     old = window.seal({**unsigned, 'activityModel': {k: v for k, v in activity.items() if k != 'shape'}})
     assert window.valid_plan(old, DAY, END)
     assert not window.verified_quote(old, CODES[0], window.seal({**stripped, 'planId': old['fingerprint']}), END)
     stripped.pop(field)
+    stripped.pop(opening_flat_history.FIELD)
     assert window.verified_quote(old, CODES[0], window.seal({**stripped, 'planId': old['fingerprint']}), END)
     with auto.service.store.connect() as db:
         now[0] += timedelta(seconds=1)
@@ -1286,6 +1287,66 @@ def test_shape_score_is_sealed_as_a_ranking_only_and_uses_no_future_prices(mixed
         db.execute('INSERT INTO overnight_minute VALUES(?,?,?)',
                    (CODES[0], DAY + 'T10:00:00', price(DAY, '10:00', 13.).model_dump_json()))
         assert window.prepare(db, DAY)['activityModel']['shape'] == before
+
+
+def test_flat_history_is_frozen_before_quotes_and_cannot_enter_primary_selection(mixed_opening):
+    auto, now, _ = mixed_opening
+    code = CODES[0]
+    with auto.service.store.connect() as db:
+        db.execute("""UPDATE overnight_minute SET payload=json_set(payload,'$.amount',
+                   1000000. * CAST(substr(ended_at,9,2) AS INTEGER) + 1.e7)
+                   WHERE substr(ended_at,12,5)='09:35'""")
+        db.execute("""UPDATE overnight_minute SET payload=json_set(payload,'$.close',10.975)
+                   WHERE code=? AND substr(ended_at,12,5)='10:00'""", (code,))
+    auto.tick()
+    plan = auto.store.get(window.plan_key(DAY))
+    quote = auto.store.get(window.quote_key(DAY, code))
+    activity = plan['activityModel']
+    resolution = activity['shape']['resolution']
+    field = opening_flat_history.FIELD
+    assert field not in opening_direction.FIELDS
+    assert field not in opening_direction.available_fields(plan['cohortModel'], activity, plan['model'])
+    assert resolution['flatHistory']['references'][code] == 'F' * 20
+    assert quote[field] < quote[opening_resolution.FIELD]
+    assert quote['probability'] == quote[opening_direction.BASE]
+    assert window.verified_quote(plan, code, quote, END)
+    payload = {k: v for k, v in quote.items() if k not in ('fingerprint', field)}
+    assert not window.verified_quote(plan, code, window.seal(payload), END)
+    assert not window.verified_quote(plan, code, window.seal({**payload, field: .99}), END)
+    unsigned = {k: v for k, v in plan.items() if k != 'fingerprint'}
+    calibration = {k: v for k, v in resolution.items() if k != 'flatHistory'}
+    old_activity = {**activity, 'shape': {**activity['shape'], 'resolution': calibration}}
+    old = window.seal({**unsigned, 'activityModel': old_activity})
+    assert window.valid_plan(old, DAY, END)
+    legacy = {**payload, 'planId': old['fingerprint']}
+    assert window.verified_quote(old, code, window.seal(legacy), END)
+    assert not window.verified_quote(old, code, window.seal({**legacy, field: quote[field]}), END)
+    invalid = {**resolution, 'flatHistory': {**resolution['flatHistory'], 'sessions': [DAY]}}
+    altered = {**activity, 'shape': {**activity['shape'], 'resolution': invalid}}
+    assert not window.valid_plan(window.seal({**unsigned, 'activityModel': altered}), DAY, END)
+    selection = {**plan['directionSelection'], 'field': field}
+    assert not window.valid_plan(window.seal({**unsigned, 'directionSelection': selection}), DAY, END)
+
+    now[0] = opening_marks.bounds(DAY)[0]
+    auto.opening.freeze_marks(now[0], {code: MinuteBatch([price(DAY, '10:00', 11.)], 'SINA_5M_RAW', [])})
+    with auto.service.store.connect() as db:
+        db.execute("""UPDATE overnight_minute SET payload=json_set(payload,'$.close',11.03)
+                   WHERE code=? AND substr(ended_at,12,5)='10:00'""", (code,))
+        for group in plan['groups'].values():
+            candidate = next(r for r in group['rows'] if r['code'] == code)
+            outcome(db, candidate['reportId'], DAY + 'T10:01:00', .01)
+        report = review.report(db, START.replace(hour=11), count=1)
+    paired, = report['flatHistoryByStock']
+    assert paired['duplicates'] == 1 and paired['comparison']['samples'] == 1
+    assert paired['comparison']['previousField'] == opening_resolution.FIELD
+    score = report['priceDirection']['scores'][field]
+    assert score['samples'] == score['correct'] == 1 and score['up'] == 0
+    for group in report['groups']:
+        assert group['windows'][0]['priceCheck']['scores'][field] == score
+        row = next(r for r in group['windows'][0]['rows'] if r['code'] == code)
+        assert row[field] == quote[field] and row['flatHistorySamples'] == row['flatHistoryFlats'] == 20
+        assert not row['flatHistoryFallback']
+        assert group['accuracy']['flatHistoryComparison']['samples'] == 1
 
 
 def test_move_blend_is_sealed_and_never_added_to_legacy_quotes(mixed_opening):
