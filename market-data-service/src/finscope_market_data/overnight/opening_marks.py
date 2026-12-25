@@ -79,3 +79,25 @@ def summarize(rows, fields):
             'onePrice': sum(r['onePrice'] for r in priced),
             'withoutTradeLabel': sum(not r['tradeLabel'] for r in priced),
             'scores': scores(priced), 'verifiedScores': scores(checked), 'rows': rows}
+
+
+def list_check(rows, records, fields):
+    """Share each price across lists, but only count trade labels from this exact list."""
+    paired = []
+    for row in rows:
+        mark = records.get(row['code'])
+        if mark is None or 'probability' not in row:
+            continue
+        settled = row['status'] == 'SETTLED'
+        check = {**mark, 'tradeLabel': settled}
+        if settled and mark['status'] == 'PRICED':
+            check['directionChanged'] = (row['actualMove'] > 0) != mark['up']
+        paired.append(check)
+    if not paired:
+        return None
+    result = summarize(paired, fields)
+    result['directionChanges'] = sum(r.get('directionChanged', False) for r in paired)
+    # Stock names and model probabilities already travel with the original list.
+    keys = ('code', 'status', 'verified', 'end', 'up', 'onePrice', 'source', 'frozenAt', 'directionChanged')
+    result['rows'] = [{k: r[k] for k in keys if k in r} for r in paired]
+    return result

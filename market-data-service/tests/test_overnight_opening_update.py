@@ -241,8 +241,17 @@ def test_first_positive_amount_price_is_separate_from_trade_labels_and_frozen_on
         assert prices['quotes'] == 6 and prices['samples'] == prices['withoutTradeLabel'] == 2
         assert prices['onePrice'] == 1 and prices['missing'] == 4
         assert prices['scores']['probability']['up'] == 1
+        for group in result['groups']:
+            check = group['windows'][0]['priceCheck']
+            assert check['samples'] == check['withoutTradeLabel'] == 2
+            assert check['missing'] == 4 and check['directionChanges'] == 0
+            assert check['scores']['probability'] == prices['scores']['probability']
+            first_mark = next(r for r in check['rows'] if r['code'] == CODES[0])
+            assert first_mark['end'] == 11. and 'probability' not in first_mark
         assert archive[0]['priceMarks'] == {code: auto.store.get(opening_marks.key(DAY, code)) for code in CODES[:2]}
-        assert review.report(db, now[0], count=1, replay=True)['priceDirection'] is None
+        replay = review.report(db, now[0], count=1, replay=True)
+        assert replay['priceDirection'] is None
+        assert all('priceCheck' not in g['windows'][0] for g in replay['groups'])
     now[0] = end
     restarted.freeze_marks(start, {CODES[2]: batch(revised)})
     assert not auto.store.get(opening_marks.key(DAY, CODES[2]))
@@ -259,6 +268,19 @@ def test_first_positive_amount_price_is_separate_from_trade_labels_and_frozen_on
     with auto.service.store.connect() as db:
         prices = review.report(db, now[0], count=1)['priceDirection']
         assert prices['invalid'] == prices['samples'] == 1
+
+
+def test_shared_prices_never_borrow_the_other_lists_settlement_or_coverage():
+    row = {'code': 'A', 'probability': .53, 'status': 'SETTLED', 'actualMove': -.01}
+    records = {c: {'day': DAY, 'code': c, 'status': 'PRICED', 'verified': True, 'up': True,
+                   'onePrice': False, 'probability': .53, 'tradeLabel': True} for c in ('A', 'B')}
+    check = opening_marks.list_check([row], records, ('probability',))
+    assert check['samples'] == check['directionChanges'] == 1 and check['withoutTradeLabel'] == 0
+    assert check['verifiedScores']['probability']['correct'] == 1 and check['rows'][0]['directionChanged']
+    missing = opening_marks.list_check([{**row, 'status': 'MISSING_EXIT'}], records, ('probability',))
+    assert missing['withoutTradeLabel'] == 1 and missing['directionChanges'] == 0
+    assert records['A']['tradeLabel'] and 'directionChanged' not in records['A']
+    assert opening_marks.list_check([{'code': 'B', 'status': 'NO_QUOTE'}], records, ('probability',)) is None
 
 
 def test_cached_settlement_does_not_satisfy_a_missing_fresh_price(opening):

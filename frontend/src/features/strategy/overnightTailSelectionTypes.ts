@@ -119,6 +119,36 @@ export interface OpeningExtremes {
   quarter: { direction: OpeningExtremeScore; swing: OpeningExtremeScore; trial: OpeningExtremeScore };
 }
 
+interface OpeningPriceScore {
+  correct: number;
+  samples: number;
+  up: number;
+  hits: number;
+  falseAlarms: number;
+  brier: number;
+}
+
+type OpeningPriceScores = Partial<Record<'probability' | 'moveBlendProbability' | 'ceilingBlendProbability', OpeningPriceScore>>;
+
+export interface OpeningPriceCheck {
+  quotes: number;
+  samples: number;
+  verified: number;
+  missing: number;
+  invalid: number;
+  exDates: number;
+  onePrice: number;
+  withoutTradeLabel: number;
+  directionChanges: number;
+  scores: OpeningPriceScores;
+  verifiedScores: OpeningPriceScores;
+  rows: Array<{ code: string } & (
+    | { status: 'NO_MARK' | 'INVALID_MARK' | 'EX_DATE' }
+    | { status: 'PRICED'; end: number; up: boolean; onePrice: boolean; directionChanged?: boolean;
+        verified: boolean; source: 'EASTMONEY_5M_RAW' | 'SINA_5M_RAW'; frozenAt: string }
+  )>;
+}
+
 export interface OpeningGroup extends OpeningMetrics {
   cutoff: string;
   costBps: number;
@@ -130,6 +160,7 @@ export interface OpeningGroup extends OpeningMetrics {
   windows: Array<OpeningMetrics & {
     day: string; signalDate: string; trainingThrough: string; family: EstimateFamily; rows: OpeningRow[];
     levelOnly?: boolean;
+    priceCheck?: OpeningPriceCheck;
     directionSelection?: {
       field: 'baseProbability' | 'cohortProbability' | 'activityProbability' | 'typicalProbability'
         | 'balancedProbability' | 'confirmedProbability' | 'fusedProbability' | 'reboundProbability'

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { percent } from './OvernightHorizons';
 import { OvernightOpeningExtremes } from './OvernightOpeningExtremes';
+import { OvernightOpeningPrices } from './OvernightOpeningPrices';
 import type { OpeningDirection, OpeningGroup, OpeningRow, OpeningShapeRanking } from './overnightTailSelectionTypes';
 import type { OvernightQuantEvaluation } from './overnightTypes';
 import './OvernightSelection.css';
@@ -246,9 +247,13 @@ export function OvernightOpeningCheck({ data, cutoff, onCutoffChange }: {
         <span>{day.signalDate} {cutoff} · {families[day.family]} → {day.day} 十点</span>
         {extremes ? <b>当日双向概率覆盖 {day.rows.filter(r => r.strongProbability != null).length} / {day.candidates}</b>
           : <b title={selection ? `择模依据为此前 ${selection.days} 个有效前向日，共 ${selection.samples} 只次` : undefined}>
-            主预测 · {directionNames[selection?.field ?? 'baseProbability']} · {day.samples ? `命中 ${day.correct} / ${day.samples}` : `已取价 ${day.quotes} / ${day.candidates}`}
+            主预测 · {directionNames[selection?.field ?? 'baseProbability']} · {day.samples
+              ? `按交易结算命中 ${day.correct} / ${day.samples}`
+              : `首根取价 ${day.quotes} / ${day.candidates}`}
           </b>}
       </div>
+      {!extremes && !replay && report?.origin === 'FORWARD' && day.priceCheck &&
+        <OvernightOpeningPrices rows={day.rows} check={day.priceCheck} />}
       {!extremes && day.levelOnly && <p className="on-check-empty">当天主预测校准后，所有股票的上涨概率相同，主预测不排前 25%。</p>}
       <StockRows rows={day.rows} replay={replay} extremes={extremes} />
       {extremes ? <p className="on-check-empty">蓝色序号为各列前 25% 名次。上涨概率来自原榜方向试验，历史强涨率取此前 20 个有效原榜日。训练与校准截至 {day.trainingThrough}。＊除权待核。</p>

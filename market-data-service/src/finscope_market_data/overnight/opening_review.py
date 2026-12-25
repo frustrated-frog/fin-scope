@@ -313,7 +313,7 @@ def report(db, through, *, replay=False, count=5, archive=None):
                 record = window.read(db, window.quote_key(day, code))
                 if record and window.verified_quote(plan, code, record, through):
                     quotes[code] = record
-        settled, marks = set(), {}
+        settled, marks, today = set(), {}, []
         for cutoff, group in plan['groups'].items():
             rows = [evaluate_row(db, day, group['costBps'], r, quotes.get(r['code']), through) for r in group['rows']]
             settled.update(r['code'] for r in rows if r['status'] == 'SETTLED')
@@ -351,12 +351,18 @@ def report(db, through, *, replay=False, count=5, archive=None):
                 opening_direction.rank(rows, level_only=level_only)
                 opening_shape.rank(rows)
                 opening_extremes.mark(rows)
-            windows.append({'day': day, 'cutoff': cutoff, 'signalDate': group['signalDate'], 'family': group['family'],
-                            'costBps': group['costBps'], 'trainingThrough': plan['model']['through'],
-                            'directionSelection': selection, 'levelOnly': level_only, 'rankingClosed': closed,
-                            'rows': rows, **metrics(rows)})
+            today.append({'day': day, 'cutoff': cutoff, 'signalDate': group['signalDate'], 'family': group['family'],
+                          'costBps': group['costBps'], 'trainingThrough': plan['model']['through'],
+                          'directionSelection': selection, 'levelOnly': level_only, 'rankingClosed': closed,
+                          'rows': rows, **metrics(rows)})
         if not replay and plan.get('priceMarkVersion') and through > opening_marks.bounds(day)[0]:
-            prices.extend(price_direction(db, day, quotes, through, settled, marks))
+            daily = {r['code']: r for r in price_direction(db, day, quotes, through, settled, marks)}
+            prices.extend(daily.values())
+            for item in today:
+                check = opening_marks.list_check(item['rows'], daily, ('probability', model.BLEND, opening_ceiling.FIELD))
+                if check:
+                    item['priceCheck'] = check
+        windows.extend(today)
         if archive is not None:
             archive.append({'plan': plan, 'quotes': quotes, 'priceMarks': marks})
     groups = []

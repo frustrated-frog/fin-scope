@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import type { ShadowSummary } from './overnightShadowTypes';
-import type { OpeningReport } from './overnightTailSelectionTypes';
+import type { OpeningPriceCheck, OpeningReport } from './overnightTailSelectionTypes';
 import { OvernightOpeningCheck } from './OvernightOpeningCheck';
 
 const through = '2026-12-22T18:56:00';
@@ -37,6 +37,47 @@ test('keeps the flat benchmark, the prior net estimate and the selected day dist
   await userEvent.click(screen.getByRole('button', { name: '前向冻结' }));
   expect(screen.queryByText(/样本乙/)).not.toBeInTheDocument();
   expect(screen.getByText(/前一交易日无准时原榜/)).toBeVisible();
+});
+
+test('isolates first-observed prices by day and from replay and trade settlement', async () => {
+  const score = { samples: 2, correct: 1, up: 1, hits: 0, falseAlarms: 0, brier: .25 };
+  const check: OpeningPriceCheck = {
+    samples: 2, quotes: 3, missing: 1, verified: 1, invalid: 0, exDates: 0, onePrice: 1, withoutTradeLabel: 1,
+    directionChanges: 1, scores: { probability: score, ceilingBlendProbability: score },
+    verifiedScores: { probability: { ...score, samples: 1, up: 0 } },
+    rows: [
+      { code: 'B', status: 'PRICED', end: 10.1, up: true, verified: false, source: 'SINA_5M_RAW',
+        frozenAt: '2026-12-22T10:01:37', onePrice: true },
+      { code: 'A', status: 'PRICED', end: 11, up: false, verified: true, source: 'EASTMONEY_5M_RAW',
+        frozenAt: '2026-12-22T10:01:42', onePrice: false, directionChanged: true },
+      { code: 'C', status: 'NO_MARK' },
+    ],
+  };
+  const day = { ...latest, priceCheck: check, rows: [
+    latest.rows[0], { code: 'B', name: '补充', reportId: 'b', probability: .5, close: 10, expected: 0, status: 'MISSING_EXIT' as const },
+    { code: 'C', reportId: 'c', probability: .4, close: 9, expected: 0, status: 'MISSING_EXIT' as const },
+  ] };
+  const group = openingReplay.groups[0];
+  const opening: OpeningReport = { ...openingReplay, origin: 'FORWARD',
+    groups: [{ ...group, windows: [day, group.windows[1]] }] };
+  render(<OvernightOpeningCheck data={{ forward, opening, openingReplay: { ...opening, origin: 'REPLAY' } }}
+    cutoff="14:45" onCutoffChange={vi.fn()} />);
+  expect(screen.getByText(/十点实价核对/)).toHaveTextContent('主预测命中 1 / 2 · 漏涨 1 · 误报 0');
+  expect(screen.getByText(/按交易结算命中 0 \/ 1/)).toBeVisible();
+  await userEvent.click(screen.getByText(/十点实价核对/));
+  const prices = screen.getByRole('table', { name: '逐股十点实价' });
+  expect(within(prices).getByText(/补充/).closest('tr')).toHaveTextContent(/10.0010.10 单一价\+1.00%漏涨新浪 · 10:01:37待核缺交易结算/);
+  expect(within(prices).getByText(/样本甲/).closest('tr')).toHaveTextContent('方向不同');
+  expect(within(prices).getByText('缺十点价')).toBeVisible();
+  const summary = screen.getByRole('table', { name: '当日十点实价方向' });
+  expect(within(summary).getByText('主预测').closest('tr')).toHaveTextContent('0.25001 / 1');
+  expect(within(summary).getByText('上限校正')).toBeVisible();
+  expect(within(summary).queryByText('原融合')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '12-21' }));
+  expect(screen.queryByText(/十点实价核对/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '12-22' }));
+  await userEvent.click(screen.getByRole('button', { name: '历史回放' }));
+  expect(screen.queryByText(/十点实价核对/)).not.toBeInTheDocument();
 });
 
 test('shows frozen time while withholding realized metrics before settlement', () => {
