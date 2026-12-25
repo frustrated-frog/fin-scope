@@ -36,7 +36,7 @@
 .mn-ledger tr > :is(:nth-child(3), :nth-child(6), :nth-child(7)) {
   border-left: 1px solid var(--st-line);
 }
-.mn-ledger tr > :is(:nth-child(2), :nth-child(5), :nth-child(6)) {
+.alpha-lab .mn-sources .mn-ledger tr > :is(:nth-child(2), :nth-child(5), :nth-child(6)) {
   padding-right: 12px;
 }
 .alpha-lab .mn-sources .mn-count {
@@ -173,11 +173,18 @@
   top: 0;
   background: var(--st-panel-2);
 }
+.alpha-lab .mn-sources table {
+  margin: 0;
+}
 .alpha-lab .mn-sources :is(td, th) {
   padding: 6px;
   height: 28px;
 }
-.mn-sources thead th {
+.alpha-lab .mn-sources tbody :is(td, th) {
+  font-size: 12px;
+  line-height: 17px;
+}
+.alpha-lab .mn-sources thead th {
   color: var(--st-ink-soft);
   font-size: 11px;
   font-weight: 500;
@@ -200,9 +207,6 @@
 }
 .mn-detail .mn-switch {
   margin-top: 10px;
-}
-.mn-grid > div:has(.mn-timeline) .mn-table {
-  max-height: 212px;
 }
 .mn-timeline {
   margin: 10px 0 0;
@@ -304,7 +308,7 @@
   color: var(--st-ink);
   margin-right: 10px;
 }
-.mn-durations {
+.alpha-lab .mn-sources .mn-durations {
   margin-top: 4px;
 }
 .alpha-lab .mn-traces small {
