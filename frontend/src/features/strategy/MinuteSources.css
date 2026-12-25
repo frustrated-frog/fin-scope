@@ -319,15 +319,27 @@
   margin: 4px 0;
   opacity: 1;
 }
-.alpha-lab .mn-sources :is(.mn-rounds, .mn-stocks) {
+.alpha-lab .mn-sources :is(.mn-rounds, .mn-stocks, .mn-deadlines) {
   padding: 6px 0;
   border-bottom: 1px solid var(--st-line);
 }
-.mn-sources :is(.mn-rounds, .mn-stocks) summary {
+.mn-sources :is(.mn-rounds, .mn-stocks, .mn-deadlines) summary {
   color: var(--st-cyan);
   font-weight: 600;
 }
-.mn-rounds .mn-table {
+.mn-deadlines {
+  margin-bottom: 8px;
+}
+.mn-deadlines td:not(:last-child) {
+  font-family: var(--st-mono);
+  white-space: nowrap;
+}
+.alpha-lab .mn-deadlines th button {
+  color: var(--st-cyan);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.mn-sources :is(.mn-rounds, .mn-deadlines) .mn-table {
   margin-top: 6px;
 }
 .mn-stocks .mn-switch {
@@ -340,7 +352,7 @@
 .mn-stocks tbody th {
   font-family: var(--st-mono);
 }
-.alpha-lab .mn-sources :is(.mn-rounds, .mn-stocks) tr > :last-child {
+.alpha-lab .mn-sources :is(.mn-rounds, .mn-stocks, .mn-deadlines) tr > :last-child {
   text-align: left;
   white-space: normal;
   min-width: 160px;

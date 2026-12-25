@@ -6,6 +6,7 @@ import {
 } from './MinuteAcceptance';
 import { accountOutcomes, pollPhases } from './PollEvidence';
 import { MinuteLedger } from './MinuteLedger';
+import { MinuteDeadlines, type DeadlineAudit } from './MinuteDeadlines';
 import './MinuteSources.css';
 
 type Counts = Record<string, number>;
@@ -44,6 +45,7 @@ export type SourceAudit = {
   comparison?: { id: number; inputs: Record<string, Inputs | null> } | null;
   slots?: SourceSlot[];
   acceptance?: DayCheck;
+  deadlines?: DeadlineAudit;
 };
 type History = { days: string[]; audit: SourceAudit | null };
 
@@ -327,6 +329,10 @@ function SourceBody({ rows, audit }: { rows: Row[]; audit: SourceAudit }) {
   };
   return <div className="mn-body">
     {audit.acceptance && <AccountDay day={audit.acceptance} filter={filter} choose={choose} />}
+    {audit.deadlines && <MinuteDeadlines audit={audit.deadlines} day={audit.day} active={active.at} locate={at => {
+      setView('all');
+      select(at);
+    }} />}
     <div className="mn-sessions">
       <SessionStrip period="早盘" rows={rows.filter(r => r.at < '12:00')} active={active} pick={pick} />
       <SessionStrip period="午盘" rows={rows.filter(r => r.at >= '12:00')} active={active} pick={pick} />

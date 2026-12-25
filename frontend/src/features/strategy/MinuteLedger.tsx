@@ -9,6 +9,7 @@ type Settlement = {
 type Event = { side: 'BUY' | 'SELL'; availableAt?: string } & (
   Settlement | { action: '信号'; resolution?: Settlement & { at: string } }
 );
+export type Signal = Extract<Event, { action: '信号' }>;
 export type StockIssue = {
   code: string; reason: string; used: boolean; labelAt: string | null; receivedAt: string | null;
   shares: number | null; value: number | null; events: Event[];
@@ -30,7 +31,7 @@ function settlement(result: Settlement) {
   return '成交 · ' + quantity + ' × ' + price;
 }
 
-function orderText(event: Event) {
+export function orderText(event: Event) {
   const side = event.side === 'BUY' ? '买入' : '卖出';
   if (event.action !== '信号') {
     return side + settlement(event);
