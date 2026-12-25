@@ -83,6 +83,19 @@ def dumps(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
+def _ensure_account_lifecycle(db):
+    def present():
+        return any(row["name"] == "lifecycle" for row in db.execute("PRAGMA table_info(paper_account)"))
+
+    if present():
+        return
+    # An API reader and a background worker can discover the same legacy schema.
+    db.execute("BEGIN IMMEDIATE")
+    if not present():
+        db.execute("ALTER TABLE paper_account ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'RUNNING'")
+    db.commit()
+
+
 class PaperLab:
     def __init__(self, path, router, archive=None, history_provider=None, fallback_provider=None, *, name_lookup=None, index_store=None, decision_url=None):
         self.decision_url = decision_url
@@ -117,7 +130,8 @@ class PaperLab:
                 history TEXT NOT NULL, created TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS paper_account (
                 id INTEGER PRIMARY KEY REFERENCES paper_version(id), started TEXT NOT NULL,
-                book TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL);
+                book TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL,
+                lifecycle TEXT NOT NULL DEFAULT 'RUNNING');
               CREATE TABLE IF NOT EXISTS paper_simulation_tier (
                 version INTEGER PRIMARY KEY REFERENCES paper_account(id), job INTEGER NOT NULL REFERENCES paper_job(id),
                 family TEXT NOT NULL, tier TEXT NOT NULL CHECK(tier IN ('CORE','EXPLORATORY')),
@@ -137,8 +151,7 @@ class PaperLab:
             """ + decision_inputs.SCHEMA + minute_poll.SCHEMA
                 + ("" if hasattr(self, "source_path") else
                    cross_opening_log.SCHEMA + minute_continuity.SCHEMA + minute_sources.SCHEMA))
-            if "lifecycle" not in {r["name"] for r in db.execute("PRAGMA table_info(paper_account)")}:
-                db.execute("ALTER TABLE paper_account ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'RUNNING'")
+            _ensure_account_lifecycle(db)
             yield db
 
     async def bars(self, code, *, expected=None):
