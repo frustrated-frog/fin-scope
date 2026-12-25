@@ -52,23 +52,24 @@ def verified(mark, quote, day, through):
         return False
 
 
+def direction_scores(sample, fields):
+    result = {}
+    for field in fields:
+        paired = [r for r in sample if field in r]
+        if not paired:
+            continue
+        result[field] = {
+            'samples': len(paired), 'up': sum(r['up'] for r in paired),
+            'correct': sum((r[field] > .5) == r['up'] for r in paired),
+            'hits': sum(r[field] > .5 and r['up'] for r in paired),
+            'falseAlarms': sum(r[field] > .5 and not r['up'] for r in paired),
+            'brier': fmean((r[field] - r['up']) ** 2 for r in paired)}
+    return result
+
+
 def summarize(rows, fields):
     """One record per day and stock. Keep the price denominator independent of trade eligibility."""
     priced = [r for r in rows if 'up' in r]
-
-    def scores(sample):
-        result = {}
-        for field in fields:
-            paired = [r for r in sample if field in r]
-            if not paired:
-                continue
-            result[field] = {
-                'samples': len(paired), 'up': sum(r['up'] for r in paired),
-                'correct': sum((r[field] > .5) == r['up'] for r in paired),
-                'hits': sum(r[field] > .5 and r['up'] for r in paired),
-                'falseAlarms': sum(r[field] > .5 and not r['up'] for r in paired),
-                'brier': fmean((r[field] - r['up']) ** 2 for r in paired)}
-        return result
 
     checked = [r for r in priced if r['verified']]
     return {'version': VERSION, 'days': len({r['day'] for r in rows}),
@@ -78,7 +79,8 @@ def summarize(rows, fields):
             'exDates': sum(r['status'] == 'EX_DATE' for r in rows),
             'onePrice': sum(r['onePrice'] for r in priced),
             'withoutTradeLabel': sum(not r['tradeLabel'] for r in priced),
-            'scores': scores(priced), 'verifiedScores': scores(checked), 'rows': rows}
+            'scores': direction_scores(priced, fields), 'verifiedScores': direction_scores(checked, fields),
+            'rows': rows}
 
 
 def list_check(rows, records, fields):
