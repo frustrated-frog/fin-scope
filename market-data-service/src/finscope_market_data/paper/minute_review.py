@@ -10,6 +10,7 @@ from . import (
     decision_inputs,
     minute_acceptance,
     minute_continuity,
+    minute_deadlines,
     minute_poll,
     minute_sources,
     tail_model,
@@ -212,6 +213,7 @@ def review(db, day=None, as_of=None, *, comparison_id=None, sources_only=False):
         if comparison:
             books[comparison_id] = (companion, points(db, comparison_id, day))
         audit["acceptance"] = minute_acceptance.review(db, day, local, audit, polls, receipts, books)
+        audit["deadlines"] = minute_deadlines.review(db, day, local)
         for slot in slots:
             slot["rounds"] = [_round(p, receipts) for p in polls.get(slot["at"], ())]
         return audit
