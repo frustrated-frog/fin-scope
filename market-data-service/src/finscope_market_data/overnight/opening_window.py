@@ -226,6 +226,62 @@ def exit_price(entry, net, cost):
     return entry * (1 + net + cost / 10000)
 
 
+def _calibration_day(db, trade, through, groups, plan, priors, by_cutoff):
+    # Each list can have a different entry price and fee. Reconcile raw exits first.
+    exits = {}
+    for cutoff, group in groups.items():
+        for candidate in group['rows']:
+            labels = {'id': candidate['reportId'], 'targetDate': trade}
+            prices = {}
+            outcomes = first_labels(db, labels, through, entry_prices=prices)
+            entry = prices.get(model.TARGET)
+            if model.TARGET not in outcomes or not entry or entry <= 0:
+                continue
+            close = exit_price(entry, outcomes[model.TARGET][1], group['costBps'])
+            if close > 0:
+                exits.setdefault(candidate['code'], {})[cutoff] = close
+
+    # Some read-only research snapshots predate corporate-action verification.
+    has_actions = exits and db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='overnight_action_verification'").fetchone()
+    rows, votes = [], {}
+    for code, closes in exits.items():
+        quote = None
+        if plan and plan['model']:
+            quote = read(db, quote_key(trade, code))
+            if not quote or not verified_quote(plan, code, quote, through):
+                continue
+            first = MinuteBar.model_validate(quote['bar'])
+        else:
+            first = model.archived_open(db, code, trade)
+        if not first:
+            continue
+        moves = {round(close / first.close - 1, 12) for close in closes.values()}
+        if len(moves) != 1:
+            # Neither list should influence calibration or model choice on a disputed label.
+            continue
+        action = exit_action(db, code, trade, through)[0] if has_actions else 'UNKNOWN'
+        if action == 'EX_DATE':
+            continue
+        move = moves.pop()
+        rows.append((trade, code, model.features(first), move))
+        position = opening_direction.opening_position(first)
+        if position is not None:
+            priors.opening_positions[trade, code] = position
+        if by_cutoff is not None and action == 'VERIFIED' and quote and opening_direction.BASE in quote:
+            probabilities = {k: quote[k] for k in opening_direction.FIELDS if k in quote}
+            votes[code] = (trade, code, move, probabilities)
+
+    # Keep each list's own order and eligibility. A sole valid exit must not vote on both lists.
+    if votes:
+        for cutoff, group in groups.items():
+            for candidate in group['rows']:
+                code = candidate['code']
+                if code in votes and cutoff in exits[code]:
+                    by_cutoff.setdefault(cutoff, []).append(votes[code])
+    return rows
+
+
 def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, by_cutoff=None, priors=None):
     """Use actual past candidate lists, not the pre-selection returns of today's winners."""
     if priors is None:
@@ -238,49 +294,11 @@ def calibration(db, day, *, minimum_days=model.CALIBRATION_DAYS, by_cutoff=None,
         if not cursor:
             break
         trade = str(cursor)
-        seen, rows = set(), []
         groups = cohorts(db, trade, priors=priors)
         plan = read(db, plan_key(trade))
         if plan and (not valid_plan(plan, trade, through) or not sources_match(plan, groups, priors)):
             continue
-        quotes = {}
-        for cutoff, group in groups.items():
-            for candidate in group['rows']:
-                code = candidate['code']
-                # A missing 14:30 exit must not suppress a valid 14:45 observation.
-                if code in seen and (by_cutoff is None or not quotes.get(code)):
-                    continue
-                quote = None
-                if plan and plan['model']:
-                    if code not in quotes:
-                        record = read(db, quote_key(trade, code))
-                        quotes[code] = record if record and verified_quote(plan, code, record, through) else None
-                    quote = quotes[code]
-                    if not quote:
-                        continue
-                    first = MinuteBar.model_validate(quote['bar'])
-                else:
-                    first = model.archived_open(db, code, trade)
-                if not first:
-                    continue
-                labels = {'id': candidate['reportId'], 'targetDate': trade}
-                prices = {}
-                outcomes = first_labels(db, labels, through, entry_prices=prices)
-                if model.TARGET not in outcomes or not prices.get(model.TARGET) or prices[model.TARGET] <= 0:
-                    continue
-                close = exit_price(prices[model.TARGET], outcomes[model.TARGET][1], group['costBps'])
-                if close > 0:
-                    move = round(close / first.close - 1, 12)
-                    if code not in seen:
-                        seen.add(code)
-                        rows.append((trade, code, model.features(first), move))
-                        position = opening_direction.opening_position(first)
-                        if position is not None:
-                            priors.opening_positions[trade, code] = position
-                    if (by_cutoff is not None and quote and opening_direction.BASE in quote
-                            and exit_action(db, code, trade, through)[0] == 'VERIFIED'):
-                        probabilities = {k: quote[k] for k in opening_direction.FIELDS if k in quote}
-                        by_cutoff.setdefault(cutoff, []).append((trade, code, move, probabilities))
+        rows = _calibration_day(db, trade, through, groups, plan, priors, by_cutoff)
         if len(rows) >= MIN_PEERS:
             sessions.append(rows)
             if len(sessions) == model.CALIBRATION_DAYS:

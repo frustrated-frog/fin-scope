@@ -441,6 +441,62 @@ def test_calibration_uses_second_exit_when_first_is_missing_and_deduplicates(ope
         assert any(r[:2] == (str(trade), CODES[0]) for r in rows)
 
 
+def test_calibration_drops_disputed_raw_exit_before_counting_daily_peers(opening):
+    auto, _, _ = opening
+    trade = previous_session(START.date())
+    with auto.service.store.connect() as db:
+        save_cohort(db, trade, '14:45', True)
+        db.execute("UPDATE overnight_outcome SET payload=json_set(payload,'$.targets[0].actualNetReturn',0.2)"
+                   " WHERE prediction_id=?", (f'{previous_session(trade)}-14:45-{CODES[0]}',))
+        assert not window.calibration(db, DAY)
+        remaining = window.calibration(db, DAY, minimum_days=model.CALIBRATION_DAYS - 1)
+        assert len(remaining) == (model.CALIBRATION_DAYS - 1) * len(CODES)
+        assert not any(r[0] == str(trade) for r in remaining)
+
+
+def test_calibration_reconciles_prices_before_both_votes_and_uses_only_known_actions(mixed_opening):
+    auto, _, _ = mixed_opening
+    auto.tick()
+    plan = auto.store.get(window.plan_key(DAY))
+    verification = ActionVerificationStore(auto.service.store)
+    check = END + timedelta(days=1)
+    through = check + timedelta(hours=1)
+    for i, code in enumerate(CODES):
+        if i == 4:
+            continue
+        verification.save({'status': 'COVERED', 'instrumentCode': code, 'source': BaostockActionProvider.source,
+                           'fromDate': DAY, 'throughDate': DAY, 'exDates': [DAY] if i == 3 else []}, check)
+    verification.save({'status': 'COVERED', 'instrumentCode': CODES[5], 'source': BaostockActionProvider.source,
+                       'fromDate': DAY, 'throughDate': DAY, 'exDates': [DAY]}, through)
+    with auto.service.store.connect() as db:
+        for cutoff, group in plan['groups'].items():
+            for row in group['rows']:
+                if cutoff == '14:30' and row['code'] == CODES[1]:
+                    continue
+                net = -.12 if cutoff == '14:45' and row['code'] == CODES[0] else .12
+                outcome(db, row['reportId'], DAY + 'T10:03:00', net)
+                if cutoff == '14:45' and row['code'] == CODES[2]:
+                    # Same raw 11.22 exit reconstructed from another entry.
+                    db.execute("UPDATE overnight_outcome SET payload=json_set(payload,"
+                               "'$.targets[0].proxyEntryPrice', 11., '$.targets[0].actualNetReturn', .018)"
+                               " WHERE prediction_id=?", (row['reportId'],))
+        priors, votes = opening_direction.HorizonInputs(), {}
+        sample = window._calibration_day(db, DAY, through, plan['groups'], plan, priors, votes)
+        assert {r[1] for r in sample} == {CODES[1], CODES[2], CODES[4], CODES[5]}
+        assert all(r[3] == .02 for r in sample)
+        assert {r[1] for r in votes['14:30']} == {CODES[2], CODES[5]}
+        assert {r[1] for r in votes['14:45']} == {CODES[1], CODES[2], CODES[5]}
+        assert (DAY, CODES[0]) not in priors.opening_positions
+        later = window._calibration_day(db, DAY, through + timedelta(seconds=1), plan['groups'], plan,
+                                        opening_direction.HorizonInputs(), None)
+        assert {r[1] for r in later} == {CODES[1], CODES[2], CODES[4]}
+        db.execute('ALTER TABLE overnight_action_verification RENAME TO previous_actions')
+        legacy_votes = {}
+        legacy = window._calibration_day(db, DAY, through, plan['groups'], plan,
+                                         opening_direction.HorizonInputs(), legacy_votes)
+        assert {r[1] for r in legacy} == set(CODES[1:]) and not legacy_votes
+
+
 def test_direction_is_frozen_reverified_and_legacy_quotes_stay_unpaired(mixed_opening):
     auto, now, _ = mixed_opening
     auto.tick()
