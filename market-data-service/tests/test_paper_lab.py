@@ -357,11 +357,11 @@ async def test_exchange_hours_hold_idle_assertion_only_while_needed(monkeypatch)
     assert minute_poll.awake_seconds(opening.replace(hour=15, minute=30)) == 0
     assert minute_poll.awake_seconds(opening + timedelta(days=5)) == 0
     assert minute_poll.awake_seconds(opening.replace(month=10, day=1)) == 0
-    tail = opening.replace(hour=13, minute=30)
+    tail = opening.replace(hour=13, minute=0)
     assert minute_poll.system_guard_seconds(tail - timedelta(seconds=1)) == 0
-    assert minute_poll.system_guard_seconds(tail) == 80 * 60
-    assert minute_poll.system_guard_seconds(tail.replace(hour=14, minute=45)) == 300
-    assert minute_poll.system_guard_seconds(tail.replace(hour=14, minute=50)) == 0
+    assert minute_poll.system_guard_seconds(tail) == 127 * 60
+    assert minute_poll.system_guard_seconds(tail.replace(hour=14, minute=45)) == 22 * 60
+    assert minute_poll.system_guard_seconds(tail.replace(hour=15, minute=7)) == 0
     assert minute_poll.system_guard_seconds(tail + timedelta(days=5)) == 0
     assert minute_poll.system_guard_seconds(tail.replace(month=10, day=1)) == 0
     stop = asyncio.Event()

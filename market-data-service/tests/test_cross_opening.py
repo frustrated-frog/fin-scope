@@ -361,9 +361,9 @@ async def test_stale_revision_and_account_error_are_isolated(lab, clock, monkeyp
 
 async def test_opening_wake_and_retry_schedule_are_bounded(monkeypatch):
     start = END.replace(minute=0)
-    assert minute_poll.opening_seconds(start) == 2400
-    assert minute_poll.opening_seconds(start.replace(hour=8)) == minute_poll.opening_seconds(CLOSE) == 0
-    assert minute_poll.opening_seconds(start.replace(day=19)) == 0
+    assert minute_poll.system_guard_seconds(start) == 157 * 60
+    assert minute_poll.system_guard_seconds(start.replace(hour=8)) == 0
+    assert minute_poll.system_guard_seconds(start.replace(day=19)) == 0
     assert cross_opening.delay(END) == 3 and cross_opening.delay(OPEN) == 4
     assert cross_opening.delay(OPEN.replace(minute=39, second=29)) == 1
     assert cross_opening.delay(OPEN.replace(minute=39, second=30)) == 2
@@ -379,6 +379,6 @@ async def test_opening_wake_and_retry_schedule_are_bounded(monkeypatch):
     monkeypatch.setattr(minute_poll.sys, "platform", "darwin")
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     await minute_poll.guard_trading_hours(stop, lambda: start, system_sleep=True)
-    assert spawn.await_args.args[:4] == ("/usr/bin/caffeinate", "-s", "-t", "2400")
+    assert spawn.await_args.args[:4] == ("/usr/bin/caffeinate", "-s", "-t", str(157 * 60))
     process.terminate.assert_called_once()
     process.wait.assert_awaited_once()

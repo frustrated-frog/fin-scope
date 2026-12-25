@@ -559,7 +559,7 @@ class PaperLab:
                               current_quotes=len(current) if expected is not None else None)
             minute_poll.quote_gaps(db, now, codes, observed, timed_out,
                                    {code for code, result in data.items() if isinstance(result, BaseException)})
-        if portfolios:
+        if portfolios and (expected is None or stamp() - expected <= INTERVAL):
             self.updating_portfolios.update(row[0] for row in portfolios)
             updates.append(workers.create_task(self._minute_portfolios(portfolios, data, now, timelines, rules)))
         workers.create_task(self._complete_minute_poll(now, updates))
@@ -922,6 +922,8 @@ class PaperLab:
                 delay = minute_poll.POLL_INTERVAL_SECONDS
                 if minute_poll.polling_hours(started):
                     delay = min(delay, max(0., (minute_poll.next_close(started) - stamp()).total_seconds()))
+                    await minute_poll.wait_for_poll(stop, delay)
+                    continue
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=delay)
                 except TimeoutError:

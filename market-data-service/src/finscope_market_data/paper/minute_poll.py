@@ -4,16 +4,18 @@ import json
 import logging
 import os
 import sys
+import time
 from contextlib import suppress
 from datetime import datetime, timedelta
 from enum import StrEnum
+from math import ceil
 
 from ..forecast.trading_calendar import next_session, previous_session
 from ..overnight.engine import expected_times
 from .engine import INTERVAL, SHANGHAI
 
-
 POLL_INTERVAL_SECONDS = 25
+RESUME_CHECK_SECONDS = 2
 QUOTE_BUDGET_SECONDS = INTERVAL.total_seconds() - POLL_INTERVAL_SECONDS
 CLOSE_DELAY = timedelta(seconds=3)
 ACTION_TIMEOUT_SECONDS = 10
@@ -68,45 +70,62 @@ def awake_seconds(now):
     return max(0, int((end - now).total_seconds()))
 
 
-def opening_seconds(now):
-    if now.hour != 9 or not trading_date(now.date()):
-        return 0
-    deadline = now.replace(minute=40, second=0, microsecond=0)
-    return max(0, int((deadline - now).total_seconds()))
-
-
 def system_guard_seconds(now):
-    if now.hour == 9:
-        return opening_seconds(now)
-    end = now.replace(hour=14, minute=50, second=0, microsecond=0)
-    if end.replace(hour=13, minute=30) <= now < end and trading_date(now.date()):
-        return int((end - now).total_seconds())
+    # Keep the pre-open window and cover the last poll of each session, excluding lunch.
+    for start_hour, end_hour, end_minute in ((9, 11, 37), (13, 15, 7)):
+        start = now.replace(hour=start_hour, minute=0, second=0, microsecond=0)
+        end = start.replace(hour=end_hour, minute=end_minute)
+        if start <= now < end and trading_date(now.date()):
+            return ceil((end - now).total_seconds())
     return 0
 
 
+async def wait_for_poll(stop, delay):
+    """Keep the normal poll cadence, but recheck elapsed time promptly after a wake."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + delay
+    expires = time.time() + delay
+    while not stop.is_set():
+        remaining = min(deadline - loop.time(), expires - time.time())
+        if remaining <= 0:
+            return
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=min(remaining, RESUME_CHECK_SECONDS))
+            return
+        except TimeoutError:
+            continue
+
+
 async def guard_trading_hours(stop, clock, *, system_sleep=False):
-    """Bound AC-only system assertions to opening and tail windows. Never schedule a wake."""
+    """Hold temporary assertions only while the service is running. Never schedule a wake."""
     if sys.platform != "darwin":
         return
     process = None
+    until = None
     try:
         while not stop.is_set():
             current = clock()
             duration = system_guard_seconds(current) if system_sleep else awake_seconds(current)
+            # A sleeping machine may resume in a different session with the old timer still alive.
+            if process is not None and process.returncode is None and (not duration or current >= until):
+                with suppress(ProcessLookupError):
+                    process.terminate()
+                await process.wait()
+                process = None
             if duration and (process is None or process.returncode is not None):
                 try:
                     process = await asyncio.create_subprocess_exec(
                         "/usr/bin/caffeinate", "-s" if system_sleep else "-i", "-t", str(duration), "-w", str(os.getpid()))
+                    until = current + timedelta(seconds=duration)
                 except OSError:
                     logging.getLogger(__name__).exception("Could not hold trading-hours sleep assertion")
-            if not duration and process is not None and process.returncode is None:
-                with suppress(ProcessLookupError):
-                    process.terminate()
-                await process.wait()
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=POLL_INTERVAL_SECONDS)
-            except TimeoutError:
-                pass
+            if system_sleep and duration:
+                await wait_for_poll(stop, min(duration, POLL_INTERVAL_SECONDS))
+            else:
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=POLL_INTERVAL_SECONDS)
+                except TimeoutError:
+                    pass
     finally:
         if process is not None and process.returncode is None:
             with suppress(ProcessLookupError):
@@ -227,12 +246,21 @@ async def quote_batch(codes, fetch, *, timeout=QUOTE_BUDGET_SECONDS, on_progress
     values = {}
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
+    # On macOS the event-loop clock can pause during sleep. Never spend the remaining
+    # pre-sleep budget after the exchange has moved on to another five-minute bar.
+    expires = time.time() + timeout
     try:
         while pending:
-            done, pending = await asyncio.wait(pending, timeout=max(0., deadline - loop.time()),
-                                               return_when=asyncio.FIRST_COMPLETED)
-            if not done:
+            remaining = min(deadline - loop.time(), expires - time.time())
+            if remaining <= 0:
                 break
+            done, waiting = await asyncio.wait(pending, timeout=min(remaining, RESUME_CHECK_SECONDS),
+                                               return_when=asyncio.FIRST_COMPLETED)
+            if time.time() >= expires or loop.time() >= deadline:
+                break
+            pending = waiting
+            if not done:
+                continue
             for task in done:
                 try:
                     values[tasks[task]] = task.result()
