@@ -128,6 +128,50 @@ def point(db, version, payload=None):
         db.execute("INSERT INTO paper_decision_input VALUES(?,?,?)", (version, END.isoformat(), payload))
 
 
+@pytest.mark.parametrize("damage", ["compressed", "ready", "seen", "shape", "empty", "price", "boolean", "time"])
+def test_daily_review_isolates_bad_inputs_but_keeps_the_point_and_neighbors(tmp_path, damage):
+    lab = module.PaperLab(tmp_path / "paper.db", lambda: None)
+    account(lab, [A])
+    seen = END + timedelta(seconds=8)
+    raw = decision_inputs.encode({A.code: [bar()]}, [A.code], seen, seen,
+                                 sources={A.code: {"quality_status": FRESH, "retrieved_at": seen.isoformat()}})
+    body = json.loads(zlib.decompress(raw))
+    values = body["windows"][A.code]
+    if damage in ("ready", "seen"):
+        del body[damage]
+    elif damage == "shape":
+        values[0].pop()
+    elif damage == "empty":
+        values.clear()
+    elif damage == "price":
+        values[0][2] = 0
+    elif damage == "boolean":
+        values[0][5] = True
+    elif damage == "time":
+        values[0][0] = END.replace(tzinfo=None).isoformat()
+    payload = b"broken" if damage == "compressed" else zlib.compress(json.dumps(body).encode())
+    with lab.db() as db:
+        point(db, 1, payload)
+        later = END + INTERVAL
+        valid = decision_inputs.encode({A.code: [bar(end=later)]}, [A.code], later, later)
+        for at, data in [(later, valid), (END + timedelta(days=3), b"broken")]:
+            db.execute("INSERT INTO paper_point VALUES(1,?,?)",
+                       (at.isoformat(), json.dumps({"at": at.isoformat(), "equity": 10000, "events": []})))
+            db.execute("INSERT INTO paper_decision_input VALUES(1,?,?)", (at.isoformat(), data))
+        before = db.total_changes
+        audit = minute_review.review(db, DAY, as_of=AFTER)
+        assert audit["snapshots"] == audit["incomplete"] == audit["incompleteNext"] == 1
+        assert audit["quoteVersions"]["bars"] == 1
+        assert next(s for s in audit["slots"] if s["at"] == "14:05")["decision"] is not None
+        assert "14:05" not in {s["at"] for s in audit["missing"]}
+        check, slot = report(db)
+        assert check["result"] != "VERIFIED"
+        if damage in ("shape", "price", "boolean"):
+            assert slot["checks"][0]["reasons"] == {"INVALID_WINDOW": 1}
+            assert slot["checks"][0]["verified"] == 0
+        assert db.total_changes == before
+
+
 @pytest.mark.parametrize("payload", [None, b"broken", zlib.compress(b"{}")])
 def test_unreadable_archive_is_distinct_from_missing_point_and_other_account(tmp_path, payload):
     lab = module.PaperLab(tmp_path / "paper.db", lambda: None)

@@ -33,6 +33,21 @@ def points(db, version, day):
         WHERE id=? AND at>=? AND at<? ORDER BY at""", (version, day, day+"Z"))]
 
 
+def _frames(payloads):
+    """Reuse decoded archives. A missing input does not erase the committed ledger point."""
+    snapshots = {}
+    for at, body in payloads.items():
+        if not body or not minute_sources.timestamp(body.get("seen")):
+            continue
+        ready = minute_sources.timestamp(body.get("ready"))
+        if not ready:
+            continue
+        histories = {code: decision_inputs.review_window(window) for code, window in body["windows"].items()}
+        if histories and all(histories.values()):
+            snapshots[at] = histories, ready, body["universe"]
+    return snapshots
+
+
 def changes(snapshots, payloads, day):
     first = {}
     prices, volumes = set(), set()
@@ -51,7 +66,7 @@ def changes(snapshots, payloads, day):
                     prices.add(key)
                 if terms[4] != previous[4]:
                     volumes.add(key)
-                if source:
+                if isinstance(source, str) and source:
                     sources[source].add(key)
     return dict(bars=len(first), priceRevisions=len(prices), volumeRevisions=len(volumes),
                 sources={source: len(keys) for source, keys in sources.items()})
@@ -217,7 +232,7 @@ def review(db, day=None, as_of=None, *, comparison_id=None, sources_only=False):
         for slot in slots:
             slot["rounds"] = [_round(p, receipts) for p in polls.get(slot["at"], ())]
         return audit
-    snapshots = decision_inputs.read(db, 1, day, day+"Z")
+    snapshots = _frames(payloads)
     times = {row["at"][11:16] for row in rows}
     batches = minute_continuity.read(db, day, day)
     gaps = []
@@ -236,14 +251,16 @@ def review(db, day=None, as_of=None, *, comparison_id=None, sources_only=False):
                 break
         gaps.append(item)
     next_day = next_session(date.fromisoformat(day))
-    tomorrow = decision_inputs.read(db, 1, str(next_day), str(next_day)+"Z") if next_day else {}
+    following = minute_sources.archives(db, str(next_day), 1) if next_day else {}
+    tomorrow = _frames(following)
     attempts = Counter(e["code"] for row in rows for e in row["events"]
                        if e["action"] == "未成交" and e["side"] == "BUY" and e.get("reason") == "可用资金不足一个交易单位")
     missed = missed_buys(rows, snapshots, tomorrow)
     for row in missed:
         row["attempts"] = attempts[row["code"]]
     exits = [row["nextExit"] for row in missed if row["nextExit"] is not None]
-    return dict(**audit, snapshots=len(snapshots), quoteVersions=changes(snapshots, payloads, day), missing=gaps,
+    return dict(**audit, snapshots=len(snapshots), incomplete=len(payloads) - len(snapshots),
+                incompleteNext=len(following) - len(tomorrow), quoteVersions=changes(snapshots, payloads, day), missing=gaps,
                 missed=missed,
                 nextDay=str(next_day) if next_day else None,
                 missedNet=fmean(exits) if exits else None, ridge=ridge_buys(points(db, 3, day)))

@@ -103,6 +103,8 @@ def _reason(bars, source, end, seen):
         return "MISSING_TIME"
     if received > seen:
         return "AFTER_SEEN"
+    if decision_inputs.review_window(bars) is None:
+        return "INVALID_WINDOW"
     return None
 
 

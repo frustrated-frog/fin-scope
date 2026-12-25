@@ -75,6 +75,7 @@ const labelTime = (stamp: string, day: string) => stamp.startsWith(day)
 const inputLabels: Record<string, string> = {
   ...labels, STALE_FALLBACK: '缓存', REJECTED: '标记已拒绝', MISSING_TIME: '时间证据不全',
   AFTER_SEEN: '取回晚于决策取样', LATE_BAR: '收线时刻不符', MISSING_WINDOW: '缺输入窗口',
+  INVALID_WINDOW: '行情窗口数据异常',
 };
 const inputLabel = (code: string) => inputLabels[code] ?? '未核实';
 

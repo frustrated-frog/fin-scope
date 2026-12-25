@@ -191,6 +191,7 @@ type Report = {
       arms: { id: number; averageExposure: number; attempts: number; fillRate: number | null; fees: number;
         selectionPnl: number | null }[] } | null } | null;
   minuteAudit?: Omit<SourceAudit, 'slots' | 'polls'> & { snapshots: number; nextDay: string | null;
+    incomplete?: number; incompleteNext?: number;
     quoteVersions: { bars: number; priceRevisions: number; volumeRevisions: number };
     missing: { at: string; laterAt: string | null; symbols: number; window?: PollWindow }[];
     polls: { runs: number; complete: number; timedOut: number };
@@ -263,7 +264,9 @@ function MinuteTimeline({ slots }: { slots: MinuteSlot[] }) {
 function MinuteAudit({ result }: { result: NonNullable<Report['minuteAudit']> }) {
   const q = result.quoteVersions;
   return <details><summary>分钟执行核验 · {result.day}</summary>
-    <p>{result.snapshots} 个决策快照，{q.bars} 条不同证券和时点组合。其中价格后来变动 {q.priceRevisions} 条，成交量变动 {q.volumeRevisions} 条。</p>
+    <p>{result.snapshots} 个可复核决策快照，{q.bars} 条不同证券和时点组合。其中价格后来变动 {q.priceRevisions} 条，成交量变动 {q.volumeRevisions} 条。</p>
+    {!!result.incomplete && <p>当日有 {result.incomplete} 个账本点位缺少完整输入，已排除在行情重算之外。</p>}
+    {!!result.incompleteNext && <p>次日有 {result.incompleteNext} 个点位缺少完整输入，退出估测仅覆盖可复核行情。</p>}
     {result.polls.runs > 0 && <p>共同轮询完成 {result.polls.complete}/{result.polls.runs} 次，报价批次截止时仍等待 {result.polls.timedOut} 次证券请求。</p>}
     {result.slots && result.slots.length > 0 && <MinuteTimeline slots={result.slots} />}
     {result.missing.length > 0 && <>

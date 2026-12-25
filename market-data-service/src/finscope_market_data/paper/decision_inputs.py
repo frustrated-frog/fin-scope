@@ -6,7 +6,7 @@ from zlib import compress, decompress
 
 from ..models import QualityStatus
 from . import minute_sources
-from .engine import INTERVAL
+from .engine import INTERVAL, valid_bar
 from .minute_poll import CLOSE_DELAY, POLL_INTERVAL_SECONDS
 
 PARTIAL_WAIT = timedelta(seconds=45)
@@ -104,14 +104,34 @@ def encode(histories, universe, seen, ready, *, sources=None):
     return compress(json.dumps(body, allow_nan=False, separators=(",", ":")).encode(), level=1)
 
 
+def _bars(window):
+    return [SimpleNamespace(observed_at=datetime.fromisoformat(at), open=o, high=h, low=l,
+                            close=c, volume=v, estimated_volume=estimated)
+            for at, o, h, l, c, v, estimated in window]
+
+
+def review_window(window):
+    """A damaged archived price must not become a mark or a hypothetical trade in a report."""
+    if not isinstance(window, list) or not window:
+        return None
+    try:
+        bars = _bars(window)
+        for bar in bars:
+            bar.frequency_minutes = 5  # fixed by the decision input format
+            terms = (bar.open, bar.high, bar.low, bar.close, bar.volume)
+            if (any(isinstance(value, bool) for value in terms)
+                    or not valid_bar(bar) or not isinstance(bar.estimated_volume, bool)):
+                return None
+        return bars
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def decode(payload):
     body = json.loads(decompress(payload))
     if body["version"] != 1:
         raise ValueError("未知策略输入快照版本")
-    histories = {code: [SimpleNamespace(observed_at=datetime.fromisoformat(at), open=o, high=h, low=l,
-                                       close=c, volume=v, estimated_volume=estimated)
-                        for at, o, h, l, c, v, estimated in window]
-                 for code, window in body["windows"].items()}
+    histories = {code: _bars(window) for code, window in body["windows"].items()}
     return histories, datetime.fromisoformat(body["ready"]), body["universe"]
 
 

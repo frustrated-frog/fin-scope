@@ -95,6 +95,18 @@ it('取价成功但策略计算或写账超时，按窗口过期解释缺口', a
   expect(screen.queryByText(/各轮当期覆盖均为零/)).toBeNull();
 });
 
+it('来源时间通过但窗口价量损坏时保留决策并显示输入异常', async () => {
+  show({ result: 'REVIEW', closed: true, reconciled: 1, accounts: [
+    { ...daily, due: 1, points: 1, archived: 1, used: 2, timed: 1, verified: 1, invalid: 1 },
+  ] }, {
+    slots: [{ at: '14:05', polls: 1, batch: null, decision,
+      checks: [{ ...point, verified: 1, invalid: 1, reasons: { INVALID_WINDOW: 1 } }] }],
+  });
+  fireEvent.click(await screen.findByRole('button', { name: '筛选 #1 输入未通过 1' }));
+  expect(screen.getByText('#1 行情窗口数据异常 1 只')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '筛选 #1 缺决策 1' })).toBeNull();
+});
+
 it('旧档缺记录时不显示零缓存，未通过与缓存两个入口都可定位到问题时点', async () => {
   show({ result: 'REVIEW', closed: true, reconciled: 0, accounts: [
     { ...daily, verified: 2, invalid: 2, cached: 2 }, { ...daily, id: 91, timed: 0, archived: 0, used: 0, verified: 0 },
