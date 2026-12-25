@@ -21,6 +21,9 @@
 .mt-ledger .mt-table {
   min-width: 0;
 }
+.mt-trial .mt-expiries {
+  max-height: 256px;
+}
 @container (width < 1020px) {
   .mt-trial .mt-ledger {
     grid-template-columns: minmax(0, 1fr);

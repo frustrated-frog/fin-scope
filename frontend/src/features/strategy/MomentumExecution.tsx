@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import type { Horizon, SelectionPeriod } from './MomentumSelection';
 import { Value } from './MomentumValue';
+import { PollColumns, PollEvidence, PollNote, type PollWindow } from './PollEvidence';
 import './MomentumExecution.css';
 
 type Counts = {
@@ -13,6 +14,7 @@ type Member = {
   code: string; score: number; rank: number; lot: number; minimum: number; availableCash: number;
   gate: string; overCap: boolean; free: number; budget?: number; available?: string;
   resolved?: string; quantity?: number; price?: number; fee?: number; rejected?: string;
+  windows?: PollWindow[];
 };
 type Decision = {
   at: string; engine: string; cash: number; cap: number; held: number; pending: number; members: Member[];
@@ -73,6 +75,33 @@ function Candidates({ decision: d, filter }: { decision: Decision; filter: strin
   </>;
 }
 
+function ExpiryAudit({ frames, filter, selected, pick }: {
+  frames: Decision[]; filter: string; selected: Decision; pick: (at: string) => void;
+}) {
+  const orders = frames.flatMap(d => d.members
+    .filter(m => m.windows && matches(m, filter))
+    .map(row => ({ at: d.at, row })));
+  if (!orders.length) {
+    return null;
+  }
+  return <>
+    <div className="mt-marks"><strong>过期买单 · {orders.length} 笔</strong>
+      <span>信号可用后 5 至 10 分钟内收线 · 选择信号核对上方候选</span>
+    </div>
+    <div className="mt-scroll mt-expiries"><table aria-label="过期买单与共同轮询">
+      <thead><tr><th>信号</th><th>证券</th><th>可用</th><th>合规收线</th><PollColumns /></tr></thead>
+      <tbody>{orders.flatMap(({ at, row }) => (row.windows?.length ? row.windows : [null]).map(w =>
+        <tr key={[at, row.code, w?.at].join('/')} data-active={at === selected.at}>
+          <th scope="row"><button aria-pressed={at === selected.at} onClick={() => pick(at)}>{stamp(at)}</button></th>
+          <td>{row.code}</td><td>{row.available?.slice(11, 19)}</td>
+          {w ? <><td>{w.at.slice(11, 16)}</td><PollEvidence evidence={w} /></> :
+            <td colSpan={4}>当日没有符合时限的完整五分钟区间</td>}
+        </tr>))}</tbody>
+    </table></div>
+    <PollNote />
+  </>;
+}
+
 function Ledger({ frames, counts: c, parts }: { frames: Decision[]; counts: Counts; parts?: Record<string, number> }) {
   const [filter, choose] = useState('all');
   const [at, pick] = useState('');
@@ -120,6 +149,7 @@ function Ledger({ frames, counts: c, parts }: { frames: Decision[]; counts: Coun
       </div>
     </div>
     <p>按原顺序记录首个限制。超限指按信号收盘价估算的一手成本（含滑点、佣金）超过单席上限，与首个限制重叠。余席和可用金额已扣除在途及前排委托预留。旧版可能先下单再验资。</p>
+    {decision && <ExpiryAudit frames={options} filter={filter} selected={decision} pick={pick} />}
   </>;
 }
 

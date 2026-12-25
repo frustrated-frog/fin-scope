@@ -8,6 +8,7 @@ import { CrossSectionResearch, ManagedComparisons, type CrossCampaign } from './
 import { studyLink } from './DailyResearchDesk';
 import { RecentPairReview, type RecentPair } from './ForwardReview';
 import { MomentumTrial } from './MomentumTrial';
+import { PollColumns, PollEvidence, PollNote, type PollWindow } from './PollEvidence';
 
 
 type Order = {
@@ -190,7 +191,7 @@ type Report = {
         selectionPnl: number | null }[] } | null } | null;
   minuteAudit?: { day: string; snapshots: number; nextDay: string | null;
     quoteVersions: { bars: number; priceRevisions: number; volumeRevisions: number };
-    missing: { at: string; laterAt: string | null; symbols: number }[];
+    missing: { at: string; laterAt: string | null; symbols: number; window?: PollWindow }[];
     polls: { runs: number; complete: number; timedOut: number };
     slots?: MinuteSlot[];
     missed: { code: string; attempts: number; budget: number; oneLot: number | null; shortfall: number | null;
@@ -269,8 +270,15 @@ function MinuteAudit({ result }: { result: NonNullable<Report['minuteAudit']> })
     <p>{result.snapshots} 个决策快照，{q.bars} 条不同证券和时点组合。其中价格后来变动 {q.priceRevisions} 条，成交量变动 {q.volumeRevisions} 条。</p>
     {result.polls.runs > 0 && <p>共同轮询完成 {result.polls.complete}/{result.polls.runs} 次，报价批次截止时仍等待 {result.polls.timedOut} 次证券请求。</p>}
     {result.slots && result.slots.length > 0 && <MinuteTimeline slots={result.slots} />}
-    {result.missing.length > 0 && <table><thead><tr><th>漏点</th><th>首次后续观测</th><th>覆盖股票</th></tr></thead>
-      <tbody>{result.missing.map(row => <tr key={row.at}><th>{row.at}</th><td>{row.laterAt?.slice(11, 19) ?? '—'}</td><td>{row.symbols}</td></tr>)}</tbody></table>}
+    {result.missing.length > 0 && <>
+      <table aria-label="分钟漏点与共同轮询"><thead><tr>
+        <th>漏点</th><PollColumns /><th>首次后续观测</th><th>覆盖股票</th>
+      </tr></thead><tbody>{result.missing.map(row => <tr key={row.at}>
+        <th>{row.at}</th><PollEvidence evidence={row.window} />
+        <td>{row.laterAt?.slice(11, 19) ?? '尚无记录'}</td><td>{row.symbols}</td>
+      </tr>)}</tbody></table>
+      <PollNote />
+    </>}
     {result.missed.length > 0 && <table><thead><tr>{['不足一手股票', '委托次数', '首次预算／元', '含费一手／元', '预算差额／元', '至收盘毛收益', '次日扣费估测'].map(t =>
       <th key={t}>{t}</th>)}</tr></thead><tbody>{result.missed.map(row => <tr key={row.code}>
         <th>{row.code}</th><td>{row.attempts}</td><td>{cash(row.budget)}</td><td>{row.oneLot == null ? '—' : cash(row.oneLot)}</td>

@@ -126,7 +126,12 @@ function execution() {
       [a]: { ...base, at: a, members: [denied, filled] },
       [b]: { ...base, at: b, members: [{ ...filled, available: b, resolved: '2026-12-21T09:55:00+08:00' }] },
       [c]: { ...base, at: c, members: [
-        { ...ready, code: '600003', rank: 1, available: c, rejected: '委托超时', resolved: '2026-12-22T10:00:00+08:00' },
+        { ...ready, code: '600003', rank: 1, available: c, rejected: '委托超时', resolved: '2026-12-22T10:00:00+08:00',
+          windows: [
+            { at: '2026-12-22T09:40:00+08:00', polls: 1, firstPoll: '2026-12-22T09:40:14+08:00' },
+            { at: '2026-12-22T09:45:00+08:00', polls: 0, previous: '2026-12-22T09:40:14+08:00',
+              next: '2026-12-22T10:00:01+08:00', suspendedMs: 900000 },
+          ] },
         { ...ready, code: '600004', available: c },
       ] },
     },
@@ -168,6 +173,12 @@ it('直达归因后可以追溯全段可买未成交，不将期末待定计为�
   vi.spyOn(client, 'api').mockResolvedValueOnce(sample()).mockResolvedValueOnce(execution());
   render(<MomentumTrial {...props} executionLinked />);
   fireEvent.click(await screen.findByRole('button', { name: /全段候选 · 3/ }));
+  const evidence = within(screen.getByRole('table', { name: '过期买单与共同轮询' }));
+  expect(evidence.getByText(/首轮 09:40:14/)).toBeVisible();
+  expect(evidence.getByText('09:40:14 → 10:00:01')).toBeVisible();
+  expect(evidence.getByText('900.0 秒')).toBeVisible();
+  fireEvent.click(evidence.getAllByRole('button', { name: '2026-12-22 09:35' })[0]);
+  expect(screen.getByLabelText('归因信号时点')).toHaveValue('2026-12-22T09:35:00+08:00');
   click('预计可买未成交 1');
   const times = screen.getByLabelText('归因信号时点');
   expect(within(times).getAllByRole('option')).toHaveLength(1);
@@ -179,6 +190,26 @@ it('直达归因后可以追溯全段可买未成交，不将期末待定计为�
   click('登记后观察 0/1 日');
   expect(screen.getByRole('status')).toHaveTextContent('等待登记后的首个收盘');
   expect(screen.queryByLabelText('归因信号时点')).toBeNull();
+});
+
+it('前后两次启动的间隔不能代替休眠时长，切回同批买入清空全段证据', async () => {
+  const data = execution();
+  for (const d of Object.values(data.decisions)) {
+    for (const row of d.members) {
+      if ('windows' in row) {
+        for (const w of row.windows) {
+          delete w.suspendedMs;
+        }
+      }
+    }
+  }
+  vi.spyOn(client, 'api').mockResolvedValueOnce(sample()).mockResolvedValueOnce(data);
+  render(<MomentumTrial {...props} executionLinked />);
+  fireEvent.click(await screen.findByRole('button', { name: /全段候选 · 3/ }));
+  expect(screen.getByText('未测量')).toBeVisible();
+  expect(screen.getByText('09:40:14 → 10:00:01')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /同批买入 · 2/ }));
+  expect(screen.queryByRole('table', { name: '过期买单与共同轮询' })).toBeNull();
 });
 
 it('前向只请求所选收盘，登记、日期或逐股成交不符时拒绝混用，允许重试', async () => {
