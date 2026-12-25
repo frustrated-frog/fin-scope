@@ -283,6 +283,79 @@ def test_shared_prices_never_borrow_the_other_lists_settlement_or_coverage():
     assert opening_marks.list_check([{'code': 'B', 'status': 'NO_QUOTE'}], records, ('probability',)) is None
 
 
+@pytest.mark.parametrize('manual', [False, True])
+def test_first_fresh_exit_during_priority_cooldown_is_not_lost_to_a_later_revision(opening, manual, monkeypatch):
+    auto, now, _ = opening
+    auto.tick()
+    now[0] = opening_marks.bounds(DAY)[0]
+    previous = previous_session(START.date())
+    calls = Counter()
+
+    def fetch(code, at):
+        calls[code] += 1
+        bars = [price(previous, '14:40'), price(previous, '14:55')]
+        if calls[code] > 1:
+            bars.append(price(DAY, '10:00', 11.2 if calls[code] == 2 else 10.8))
+        return MinuteBatch(bars, 'SINA_5M_RAW', [])
+
+    service = OvernightService(auto.service.store, SimpleNamespace(fetch=fetch), lambda: now[0])
+    capture = OvernightCapture(service, auto.opening)
+    for _ in range(2):
+        capture.tick()
+        now[0] += timedelta(seconds=20)
+    assert calls == Counter(CODES) and not auto.opening.pending_exits(now[0])
+    if manual:
+        from fastapi.testclient import TestClient
+        from finscope_market_data.app import create_app
+
+        monkeypatch.setattr('finscope_market_data.app.OvernightCapture', lambda *args: capture)
+        client = TestClient(create_app())
+        response = client.post('/v1/quant/overnight/settle')
+        assert response.status_code == 200 and response.json() == service.store.history()
+    else:
+        capture.tick()
+    refreshed = {c for c in CODES if calls[c] == 2}
+    assert len(refreshed) == 3 and sum(calls.values()) == 9
+    assert all(auto.store.get(opening_marks.key(DAY, c)) for c in refreshed)
+    restarted = OvernightCapture(service, OvernightAutomation(service, auto.scanner).opening)
+    now[0] += timedelta(minutes=2)
+    restarted.tick()
+    assert all(calls[c] == 2 for c in CODES)
+    now[0] += timedelta(seconds=20)
+    assert not restarted.opening.pending_exits(now[0])
+    restarted.refresh_outcomes()
+    now[0] += timedelta(seconds=1)
+    assert sum(calls.values()) == 15
+    with service.store.connect() as db:
+        result = review.report(db, now[0], count=1)
+        check = result['priceDirection']
+        assert check['samples'] == 6 and all(r['end'] == 11.2 for r in check['rows'])
+        assert all(g['windows'][0]['priceCheck']['directionChanges'] == 0 for g in result['groups'])
+
+
+def test_price_recording_failure_does_not_prevent_trade_settlement(opening, monkeypatch, caplog):
+    auto, now, _ = opening
+    auto.tick()
+    now[0] = opening_marks.bounds(DAY)[0]
+    previous = previous_session(START.date())
+
+    def fetch(code, at):
+        bars = [price(previous, '14:40'), price(previous, '14:55'), price(DAY, '10:00', 11.2)]
+        return MinuteBatch(bars, 'SINA_5M_RAW', [])
+
+    def fail(requested, fresh):
+        raise OSError('simulated mark write error')
+
+    monkeypatch.setattr(auto.opening, 'freeze_marks', fail)
+    service = OvernightService(auto.service.store, SimpleNamespace(fetch=fetch), lambda: now[0])
+    OvernightCapture(service, auto.opening).tick()
+    assert 'Failed to record fresh opening prices' in caplog.text
+    with service.store.connect() as db:
+        result = review.report(db, now[0] + timedelta(seconds=1), count=1)
+        assert result['priceDirection']['missing'] == 6
+        assert all(g['samples'] == 3 for g in result['groups'])
+
+
 def test_cached_settlement_does_not_satisfy_a_missing_fresh_price(opening):
     auto, now, _ = opening
     auto.tick()

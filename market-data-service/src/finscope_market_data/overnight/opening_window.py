@@ -433,7 +433,7 @@ class OpeningWindow:
             return [report for _, report in sorted(pending, key=lambda item: item[0])]
 
     def freeze_marks(self, requested, fresh):
-        """Reuse only the provider responses from the scheduled ten o'clock refresh."""
+        """Only fresh settlement responses can supply a mark, including during a priority retry delay."""
         day = str(requested.date())
         start, end = opening_marks.bounds(day)
         if not start <= requested < end:

@@ -582,7 +582,7 @@ def create_app(
 
     @application.post("/v1/quant/overnight/settle")
     async def settle_overnight():
-        return await asyncio.to_thread(overnight.refresh_outcomes)
+        return await asyncio.to_thread(capture.refresh_outcomes)
 
     @application.post("/v1/quant/holding-strategies/evaluate")
     async def holding_strategy(

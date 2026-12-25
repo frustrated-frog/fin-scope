@@ -120,14 +120,14 @@ class OvernightService:
             result = settle(report, bars, now)
             self.store.outcome(report['id'], now, result)
 
-    def refresh_outcomes(self):
+    def refresh_outcomes(self, *, on_fresh=None):
         now = self.clock()
         pending = [r for r in self.store.iter_history() if needs_settlement(r)]
         pending.sort(key=lambda r: (r.get('outcome') or {}).get('quoteRefreshAt', ''))
-        self.refresh_reports(pending, now)
+        self.refresh_reports(pending, now, on_fresh=on_fresh)
         return self.store.history()
 
-    def refresh_reports(self, pending, now):
+    def refresh_reports(self, pending, now, *, on_fresh=None):
         codes = list(dict.fromkeys(r['instrumentCode'] for r in pending))[:3]
         if not codes:
             return {}
@@ -143,6 +143,13 @@ class OvernightService:
                 except Exception as error:
                     failures[code] = f'到期行情更新失败：{type(error).__name__}；结算仅使用已有缓存'
         observed = self.clock()
+        # A regular refresh can get the first valid bar during the priority queue's retry delay.
+        # Keep the original response separate from prices subsequently read from the settlement cache.
+        if fresh and on_fresh is not None:
+            try:
+                on_fresh(now, fresh)
+            except Exception:
+                logger.exception('Failed to record fresh opening prices, continuing trade settlement')
         prices = {code: self.store.bars(code, now) for code in codes}
         for report in pending:
             code = report['instrumentCode']
@@ -152,5 +159,4 @@ class OvernightService:
             result['quoteRefreshAt'] = now.isoformat()
             result['warnings'] = [failures[code]] if code in failures else []
             self.store.outcome(report['id'], observed, result)
-        # Callers collecting first-observed prices must never use the settlement cache as fresh evidence.
         return fresh

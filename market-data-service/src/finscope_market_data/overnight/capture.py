@@ -68,6 +68,11 @@ class OvernightCapture:
             logger.exception('Overnight capture failed for %s', code)
             return {'instrumentCode': code, 'status': 'FAILED', 'reason': type(error).__name__}
 
+    def refresh_outcomes(self):
+        if self.opening is None:
+            return self.service.refresh_outcomes()
+        return self.service.refresh_outcomes(on_fresh=self.opening.freeze_marks)
+
     def tick(self):
         now = self.service.clock()
         plan = self.store.plan()
@@ -99,12 +104,10 @@ class OvernightCapture:
         # Settlement is independent of whether capture is enabled, and covers all archives.
         due = self.opening.pending_exits(now) if self.opening else []
         if due:
-            fresh = self.service.refresh_reports(due, now)
-            if fresh:
-                self.opening.freeze_marks(now, fresh)
+            self.service.refresh_reports(due, now, on_fresh=self.opening.freeze_marks)
             return
         if self.last_settlement is None or now - self.last_settlement >= timedelta(minutes=5):
-            self.service.refresh_outcomes()
+            self.refresh_outcomes()
             self.last_settlement = now
 
     async def run(self, stop):
