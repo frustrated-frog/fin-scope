@@ -7,7 +7,7 @@ from zlib import decompress
 
 from ..forecast.trading_calendar import next_session
 from ..overnight.engine import expected_times
-from . import decision_inputs, minute_poll, tail_model
+from . import decision_inputs, minute_continuity, minute_poll, tail_model
 from .cross_targets import lot
 from .engine import COMMISSION_RATE, INTERVAL, MIN_COMMISSION, SELL_TAX, SHANGHAI, SLIPPAGE, money
 from .return_targets import has_capacity
@@ -144,11 +144,13 @@ def review(db, day=None, as_of=None):
     previous = db.execute("SELECT point FROM paper_point WHERE id=1 AND at<? ORDER BY at DESC LIMIT 1", (day,)).fetchone()
     slots = timeline(rows, payloads, minute_poll.by_slot(db, day, 1), clocks, json.loads(previous[0]) if previous else None)
     times = {row["at"][11:16] for row in rows}
+    batches = minute_continuity.read(db, day, day)
     gaps = []
     for clock in clocks:
         if clock in times:
             continue
-        item = dict(at=clock, laterAt=None, symbols=0)
+        end = datetime.fromisoformat(day + "T" + clock).replace(tzinfo=SHANGHAI)
+        item = dict(at=clock, laterAt=None, symbols=0, window=minute_continuity.trace(batches, end))
         for at, (histories, _, _) in snapshots.items():
             if at[11:16] <= clock:
                 continue

@@ -2,17 +2,19 @@
 
 import zlib
 from collections import Counter, defaultdict
-from datetime import time
+from datetime import datetime, time
 from enum import StrEnum
 from math import isclose
 from statistics import fmean
 
+from . import minute_continuity
 from . import momentum_experiment as experiment
 from . import momentum_selection as selection
 from . import momentum_trial as trial
 from .cross_execution import ArchivedTape
 from .engine import (
     ENGINE,
+    INTERVAL,
     RANKED_CASH_ENGINE,
     RANKED_ENGINE,
     Rule,
@@ -235,6 +237,16 @@ def study(spec, rows, previous, first, *, frozen=None):
     }
 
 
+def _attach_windows(decisions, batches):
+    for decision in decisions.values():
+        for row in decision["members"]:
+            if not row.get("rejected"):
+                continue
+            available = datetime.fromisoformat(row["available"])
+            if datetime.fromisoformat(row["resolved"]) - available > 2 * INTERVAL:
+                row["windows"] = minute_continuity.expired_windows(batches, row["available"])
+
+
 def report(database, version, day, now, *, forward):
     """Rebuild from the same frozen registration. No writes, new account or independent clock."""
     with ArchivedTape.read(database) as db:
@@ -256,10 +268,12 @@ def report(database, version, day, now, *, forward):
             previous = saved["identity"]["started"]
             first = result["history"][0]["first"]
             rows = experiment.historical_rows(db, version, saved)
+        batches = minute_continuity.read(db, first, rows[-1][0][:10]) if rows else {}
     if not forward and experiment.input_digest(rows) != result["inputDigest"]:
         raise ValueError("成交归因的原始输入已变更，保留登记结果")
     try:
         period = study(spec, rows, previous, first, frozen=None if forward else result["history"][0])
     except (TypeError, IndexError, KeyError, zlib.error) as exc:
         raise ValueError("成交归因的决策快照或账本不完整") from exc
+    _attach_windows(period["decisions"], batches)
     return {**period, "fingerprint": saved["digest"]}

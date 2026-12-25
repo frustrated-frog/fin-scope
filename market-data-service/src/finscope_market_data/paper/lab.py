@@ -30,7 +30,8 @@ from .classic_recipe import ClassicRequest
 from .tail_experiment import RidgeRequest
 from .timeframes import ForwardFeatures
 from .datasets import ResearchDatasets
-from . import attribution, cross_targets, decision_inputs, forward_attribution, ledger_factor_risk, minute_poll, performance_ledger
+from . import attribution, cross_targets, decision_inputs, forward_attribution, ledger_factor_risk
+from . import minute_continuity, minute_poll, performance_ledger
 from .actions import read_actions, verified_dates
 from .action_history import ActionHistoryCache
 from .engine import RANKED_ENGINE, INTERVAL, SHANGHAI, Rule, advance, money, new_book, synchronize_signals, valid_bar
@@ -98,6 +99,7 @@ class PaperLab:
         self.rule_slots = asyncio.Semaphore(1)
         self.updating_accounts = set()
         self.updating_portfolios = set()
+        self.poll_clock = minute_continuity.PollClock()
         self.action_queries = {}
         self.action_history = ActionHistoryCache()
         self.action_day = None
@@ -133,7 +135,7 @@ class PaperLab:
               CREATE TABLE IF NOT EXISTS paper_point (
                 id INTEGER NOT NULL, at TEXT NOT NULL, point TEXT NOT NULL, PRIMARY KEY(id,at));
             """ + decision_inputs.SCHEMA + minute_poll.SCHEMA
-                + ("" if hasattr(self, "source_path") else cross_opening_log.SCHEMA))
+                + ("" if hasattr(self, "source_path") else cross_opening_log.SCHEMA + minute_continuity.SCHEMA))
             if "lifecycle" not in {r["name"] for r in db.execute("PRAGMA table_info(paper_account)")}:
                 db.execute("ALTER TABLE paper_account ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'RUNNING'")
             yield db
@@ -486,10 +488,13 @@ class PaperLab:
         now = stamp()
         if not minute_poll.trading_date(now.date()) or not minute_poll.polling_hours(now):
             return
+        elapsed = None if hasattr(self, "source_path") else self.poll_clock.measure(now)
         with self.db() as db:
             rows = db.execute("""SELECT a.*,v.spec FROM paper_account a JOIN paper_version v ON a.id=v.id
                 WHERE lifecycle='RUNNING' AND json_extract(v.spec,'$.rule.crossCadence') IS NULL""").fetchall()
             minute_poll.start(db, now)
+            if elapsed:
+                db.execute("INSERT OR IGNORE INTO paper_minute_elapsed VALUES(?,?,?)", elapsed)
         timelines = {}
         required = {}
         native_accounts = set()
