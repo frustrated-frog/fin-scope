@@ -30,27 +30,37 @@ def previous_dates(day):
     return tuple(dates)
 
 
+def reference(day, history):
+    """Only the prior ten exchange sessions. Never reach further back to fill a gap."""
+    dates = previous_dates(day)
+    first = [history[d][0] for d in dates if d in history]
+    if len(first) < LOOKBACK // 2:
+        return None, None
+    opening, move = history.get(dates[0], (None, None))
+    moves = [history[d][1] for d in dates if d in history and history[d][1] is not None]
+    typical = (opening.amount, median(moves)) if opening and len(moves) >= LOOKBACK // 2 else None
+    activity = (move, median((b.high - b.low) / b.open for b in first), median(b.amount for b in first))
+    return activity, typical
+
+
 def references(db, requests, *, typical=None):
     """Read each symbol once. The reference for each observation ends before its own session."""
     for code, sessions in sorted(requests.items()):
         prior = previous_dates(min(sessions))
         start = prior[-1] if prior else min(sessions)
-        history = {(d, stamp): bar for d, stamp, bar in opening_update.bars(db, code, start, max(sessions))}
+        history = {}
+        for d, stamp, bar in opening_update.bars(db, code, start, max(sessions)):
+            if stamp == opening_update.START:
+                history[d] = (bar, None)
+            elif d in history:
+                opening = history[d][0]
+                history[d] = (opening, bar.close / opening.close - 1)
         for session in sorted(sessions):
-            dates = previous_dates(session)
-            first = [history[d, opening_update.START] for d in dates if (d, opening_update.START) in history]
-            if len(first) < LOOKBACK // 2:
-                continue
-            opening = history.get((dates[0], opening_update.START))
-            close = history.get((dates[0], opening_update.TARGET))
-            if typical is not None:
-                moves = [history[d, opening_update.TARGET].close / history[d, opening_update.START].close - 1
-                         for d in dates if (d, opening_update.START) in history and (d, opening_update.TARGET) in history]
-                if opening and len(moves) >= LOOKBACK // 2:
-                    typical[session, code] = (opening.amount, median(moves))
-            move = close.close / opening.close - 1 if opening and close else None
-            yield (session, code), (move, median((b.high - b.low) / b.open for b in first),
-                                    median(b.amount for b in first))
+            activity, prior = reference(session, history)
+            if typical is not None and prior:
+                typical[session, code] = prior
+            if activity:
+                yield (session, code), activity
 
 
 def features(measurements, reference):

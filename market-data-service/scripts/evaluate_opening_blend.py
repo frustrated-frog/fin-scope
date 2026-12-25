@@ -1,41 +1,14 @@
 """Check the direction/return blend on consecutive frozen fixed-list replay archives."""
 import argparse
 from collections import deque
-from datetime import date, datetime
-from itertools import chain
+from datetime import datetime
 import json
-from math import isfinite
 from pathlib import Path
 from statistics import fmean
 from zoneinfo import ZoneInfo
 
-from finscope_market_data.overnight import opening_flat, opening_update as model
-from finscope_market_data.overnight.models import MinuteBar
+from finscope_market_data.overnight import opening_archive, opening_flat, opening_update as model
 from finscope_market_data.overnight.tail_selection import MIN_PEERS
-
-
-def check_archive(data, codes, previous):
-    if (data['origin'] != 'FIRST_BAR_GAP_CONTROL' or data['version'] != opening_flat.VERSION
-            or len(codes) < MIN_PEERS or len(set(codes)) != len(codes) or sorted(data['codes']) != codes):
-        raise ValueError('Expected fixed-list archives of the same version and universe')
-    first, last = date.fromisoformat(data['first']), date.fromisoformat(data['last'])
-    days = [w['day'] for w in data['windows']]
-    if (first > last or (previous and previous >= first) or days != sorted(set(days))
-            or any(not first <= date.fromisoformat(d) <= last for d in days)):
-        raise ValueError('Archives must be chronological and non-overlapping')
-    return last
-
-
-def quotes(window, universe):
-    day = window['day']
-    result = {}
-    for row in window['rows']:
-        code = row['code']
-        bar = MinuteBar.model_validate(row['bar'])
-        if code in result or code not in universe or not model.usable(bar, day, model.START):
-            raise ValueError('Invalid or duplicate first bar')
-        result[code] = bar
-    return result
 
 
 def score(pairs):
@@ -72,30 +45,17 @@ def evaluate(warmup, periods):
     universe = set(codes)
     previous, history, results = None, deque(), []
     for index, data in enumerate([warmup, *periods]):
-        previous = check_archive(data, codes, previous)
+        previous = opening_archive.check_archive(data, codes, previous)
         days = []
         for window in data['windows']:
             day = window['day']
-            bars = quotes(window, universe)
-            fitted = None
-            if index and len(history) >= model.CALIBRATION_DAYS:
-                first = model.history_start(history[-model.CALIBRATION_DAYS][0])
-                while history[0][0] < first:
-                    history.popleft()
-                fitted = model.fit(chain.from_iterable(batch for _, batch in history), day)
+            bars = opening_archive.quotes(window, universe)
+            fitted = opening_archive.fit(history, day) if index else None
             forecasts = {c: model.predict(fitted, bar) for c, bar in bars.items()} if fitted else {}
             # Today's label cannot affect the forecast, including which codes receive one.
-            pairs, batch = [], []
-            for row in window['rows']:
-                code, move = row['code'], row['move']
-                if move is None:
-                    continue
-                if type(move) not in (int, float) or not isfinite(move) or move <= -1:
-                    raise ValueError('Invalid raw return')
-                batch.append((day, code, model.features(bars[code]), move))
-                if forecasts:
-                    prediction = forecasts[code]
-                    pairs.append((code, prediction['probability'], prediction[model.BLEND], move > 0))
+            batch = opening_archive.settle(window, bars)
+            pairs = [(c, forecasts[c]['probability'], forecasts[c][model.BLEND], y > 0)
+                     for _, c, _, y in batch if forecasts]
             if index:
                 days.append({'day': day, 'quotes': len(bars), 'missingExit': len(bars) - len(batch),
                              'through': fitted['through'] if fitted else None, **score(pairs)})
