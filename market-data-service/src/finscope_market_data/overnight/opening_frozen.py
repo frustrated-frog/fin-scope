@@ -3,65 +3,104 @@ from collections import defaultdict
 from datetime import datetime
 from math import isfinite
 
-from finscope_market_data.overnight import opening_marks, opening_resolution, opening_review, opening_window
+from finscope_market_data.overnight import opening_flat_history, opening_marks, opening_resolution, opening_review
+from finscope_market_data.overnight import opening_update, opening_window
 from finscope_market_data.overnight.models import MinuteBar
 
 VERSION = 'opening-frozen-comparison-v1'
 FIELDS = ('primary', 'trial')
 
 
-def capture(db, through, count):
+def capture(db, through, count, *, flat_history=False):
     evidence = []
     report = opening_review.report(db, through, count=count, archive=evidence)
     for item in evidence:
-        if item['quotes'] and not any(opening_resolution.FIELD in q for q in item['quotes'].values()):
-            item['refit'] = opening_window.prepare(db, item['plan']['day'])
-    return {'report': report, 'evidence': evidence}
+        quotes = item['quotes']
+        if not quotes:
+            continue
+        plan = item['plan']
+        day = plan['day']
+        if not any(opening_resolution.FIELD in q for q in quotes.values()):
+            item['refit'] = opening_window.prepare(db, day)
+        elif flat_history and not any(opening_flat_history.FIELD in q for q in quotes.values()):
+            # The preceding trial already exists. Do not refit its calibration or replace its quotes.
+            names = opening_window.codes(plan['groups'])
+            dates = opening_flat_history.sessions(day)
+            history = opening_update.history(db, names, day, start=dates[-1]) if dates else ()
+            moves = ((d, c, y) for d, c, _, y in history)
+            item['historyOnly'] = opening_flat_history.freeze(day, names, moves, plan['cohortModel']['trainingId'])
+    return {'report': report, 'evidence': evidence,
+            **({'flatHistoryVersion': opening_flat_history.VERSION} if flat_history else {})}
 
 
-def _predictions(item, through):
+def _predictions(item, through, flat_history):
     plan, quotes = item['plan'], item['quotes']
     day = plan['day']
     if not opening_window.valid_plan(plan, day, through):
         raise ValueError('Invalid frozen plan')
-    if not quotes.keys() <= set(opening_window.codes(plan['groups'])):
+    codes = opening_window.codes(plan['groups'])
+    if not quotes.keys() <= set(codes):
         raise ValueError('Unlisted frozen quote')
     # If a trial was frozen, always keep that exact value. A later refit cannot replace it.
     frozen = all(opening_resolution.FIELD in q for q in quotes.values())
     refit = item.get('refit')
+    mode = 'FROZEN_PAIR' if frozen else 'REFIT_ON_FROZEN_BAR'
     if not frozen:
         if (not refit or refit['day'] != day or refit['groups'] != plan['groups']
                 or (refit['model'] and refit['model']['through'] >= day)
                 or (refit.get('cohortModel') and refit['cohortModel']['through'] >= day)):
             raise ValueError('Invalid replay date, training cutoff or list')
+    source = plan if frozen else refit
+    history = None
+    if flat_history:
+        shape = (source.get('activityModel') or {}).get('shape') or {}
+        resolution = shape.get('resolution')
+        if resolution:
+            if not frozen and not opening_resolution.valid(resolution, source.get('cohortModel') or {}, shape):
+                raise ValueError('Invalid replay calibration')
+            history = resolution.get('flatHistory')
+            if frozen and history is None:
+                history = item.get('historyOnly')
+                mode = 'HISTORY_ON_FROZEN_RESOLUTION'
+            if not opening_flat_history.valid(history, day, codes, source['cohortModel']['trainingId']):
+                raise ValueError('Invalid stock flat history or trading sessions')
     rows = {}
     for code, quote in quotes.items():
         if not opening_window.verified_quote(plan, code, quote, through):
             raise ValueError('Invalid opening quote')
-        if frozen:
-            trial = quote[opening_resolution.FIELD]
-        elif opening_resolution.FIELD in quote:
+        if not frozen and opening_resolution.FIELD in quote:
             raise ValueError('Mixed frozen and refitted predictions')
-        elif refit['model']:
+        values = quote
+        if not frozen:
             bar = MinuteBar.model_validate(quote['bar'])
-            trial = opening_window.forecast(refit, code, bar).get(opening_resolution.FIELD)
-        else:
-            trial = None
+            values = opening_window.forecast(refit, code, bar) if refit['model'] else {}
+        trial = values.get(opening_resolution.FIELD)
         rows[code] = {'day': day, 'code': code, 'primary': quote['probability'], 'trial': trial,
                       'frozenAt': quote['frozenAt'], 'close': quote['bar']['close']}
-    return ('FROZEN_PAIR' if frozen else 'REFIT_ON_FROZEN_BAR'), rows
+        if flat_history:
+            rows[code]['flatHistory'] = None
+            if trial is not None:
+                bar = MinuteBar.model_validate(quote['bar'])
+                check = opening_window.history_check(source['activityModel'], code, bar, trial, replay_history=history)
+                computed = check.pop(opening_flat_history.FIELD)
+                rows[code].update(check, flatHistory=values.get(opening_flat_history.FIELD, computed))
+    return mode, rows
 
 
-def _stats(rows):
+def _stats(rows, fields):
     settled = [r for r in rows if 'up' in r]
-    paired = [r for r in settled if r['trial'] is not None]
+    paired = [r for r in settled if all(r[k] is not None for k in fields)]
     return {'quotes': len(rows), 'conflicts': sum(r.get('conflict', False) for r in rows),
             'actual': opening_marks.direction_scores(settled, ('primary',)).get('primary'),
-            'paired': opening_marks.direction_scores(paired, FIELDS),
-            'verified': opening_marks.direction_scores([r for r in paired if r['verified']], FIELDS)}
+            'paired': opening_marks.direction_scores(paired, fields),
+            'verified': opening_marks.direction_scores([r for r in paired if r['verified']], fields)}
 
 
 def compare(inputs):
+    flat_history = 'flatHistoryVersion' in inputs
+    if flat_history and inputs['flatHistoryVersion'] != opening_flat_history.VERSION:
+        raise ValueError('Unknown flat history version')
+    fields = (*FIELDS, 'flatHistory') if flat_history else FIELDS
     report = inputs['report']
     if report.get('origin') != 'FORWARD':
         raise ValueError('Expected a forward settlement report')
@@ -85,7 +124,7 @@ def compare(inputs):
         sessions[day] = {}
         if not item['quotes']:
             continue
-        mode, forecasts = _predictions(item, through)
+        mode, forecasts = _predictions(item, through, flat_history)
         if mode == 'REFIT_ON_FROZEN_BAR' and item['refit']['model']:
             refit = item['refit']
             sessions[day] = {'trainingThrough': refit['model']['through'],
@@ -111,7 +150,7 @@ def compare(inputs):
             elif results:
                 forecast['conflict'] = True
             groups[mode, cost].append(forecast)
-    return [{'mode': mode, 'costBps': fee, **_stats(rows), 'rows': rows,
-             'days': [{'day': d, **sessions[d], **_stats([r for r in rows if r['day'] == d])}
+    return [{'mode': mode, 'costBps': fee, **_stats(rows, fields), 'rows': rows,
+             'days': [{'day': d, **sessions[d], **_stats([r for r in rows if r['day'] == d], fields)}
                       for d in sorted({r['day'] for r in rows}, reverse=True)]}
             for (mode, fee), rows in sorted(groups.items())]

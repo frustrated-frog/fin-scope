@@ -74,6 +74,15 @@ def test_missing_frozen_trial_keeps_replay_separate_with_same_day_and_no_new_bar
         item['quotes'][c] = opening_window.seal({**payload, 'planId': item['plan']['fingerprint']})
     result, = opening_frozen.compare(evidence)
     assert result['mode'] == 'REFIT_ON_FROZEN_BAR'
+    extended = {**evidence, 'flatHistoryVersion': opening_flat_history.VERSION}
+    replay, = opening_frozen.compare(extended)
+    assert replay['mode'] == 'REFIT_ON_FROZEN_BAR'
+    assert replay['paired']['flatHistory']['samples'] == 2
+    assert all(r['flatHistory'] <= original[r['code']] for r in replay['rows'])
+    malformed = deepcopy(extended)
+    malformed['evidence'][0]['refit']['activityModel']['shape']['resolution']['statsId'] = 'modified'
+    with pytest.raises(ValueError, match='Invalid replay calibration'):
+        opening_frozen.compare(malformed)
     assert '试算不能计入前向成绩' in cli.markdown(cli.evaluate(evidence))
     assert not result['days'][0]['trainingChanged']
     item['refit']['model']['trainingId'] = 'changed'
@@ -105,6 +114,67 @@ def test_rejects_modified_seals_and_excludes_disagreeing_settlements(evidence):
     item['plan']['day'] = '2026-12-22'
     with pytest.raises(ValueError, match='Invalid frozen plan'):
         opening_frozen.compare(evidence)
+
+
+def test_flat_history_capture_uses_frozen_probabilities_and_reproduces_without_a_database(
+        mixed_opening, evidence, tmp_path):
+    auto, _, _ = mixed_opening
+    with auto.service.store.connect() as db:
+        inputs = opening_frozen.capture(db, START.replace(hour=11), 1, flat_history=True)
+    item, = inputs['evidence']
+    assert 'refit' not in item and 'historyOnly' not in item
+    assert inputs['flatHistoryVersion'] == opening_flat_history.VERSION
+    assert 'flatHistoryVersion' not in evidence
+    item['historyOnly'] = {'references': {}}
+    item['refit'] = {'model': None}
+    result = cli.evaluate(inputs)
+    group, = result['groups']
+    assert group['mode'] == 'FROZEN_PAIR'
+    assert all(r['flatHistory'] == item['quotes'][r['code']][opening_flat_history.FIELD] for r in group['rows'])
+    assert {s['samples'] for s in group['paired'].values()} == {2}
+    assert '三种概率均取当天冻结值' in cli.markdown(result)
+    archive = tmp_path / 'paired.json'
+    archive.write_text(json.dumps(result))
+    rerun = cli.run(None, tmp_path, archive=archive)
+    assert json.loads(rerun.read_text()) == result
+    assert '个股平盘修正相对量价校准' in rerun.with_suffix('.md').read_text()
+    archive.write_text(json.dumps(cli.evaluate(evidence)))
+    with pytest.raises(ValueError, match='Wrong version'):
+        cli.run(None, tmp_path, archive=archive, flat_history=True)
+
+
+def test_only_missing_history_is_rebuilt_when_resolution_was_already_sealed(mixed_opening, evidence, monkeypatch):
+    auto, _, _ = mixed_opening
+    item, = evidence['evidence']
+    plan = item['plan']
+    flags = plan['activityModel']['shape']['resolution'].pop('flatHistory')
+    plan = opening_window.seal({k: v for k, v in plan.items() if k != 'fingerprint'})
+    auto.store.put(opening_window.plan_key(DAY), plan)
+    for code, quote in item['quotes'].items():
+        prior = {k: v for k, v in quote.items() if k not in ('fingerprint', opening_flat_history.FIELD)}
+        auto.store.put(opening_window.quote_key(DAY, code),
+                       opening_window.seal({**prior, 'planId': plan['fingerprint']}))
+
+    def forbid_refit(*args):
+        pytest.fail('Refitted a previously sealed probability')
+
+    monkeypatch.setattr(opening_window, 'prepare', forbid_refit)
+    with auto.service.store.connect() as db:
+        inputs = opening_frozen.capture(db, START.replace(hour=11), 1, flat_history=True)
+    captured, = inputs['evidence']
+    assert 'refit' not in captured and captured['historyOnly'] == flags
+    summary, = opening_frozen.compare(inputs)
+    assert summary['mode'] == 'HISTORY_ON_FROZEN_RESOLUTION'
+    assert '修正结果不计前向成绩' in cli.markdown(cli.evaluate(inputs))
+    for row in summary['rows']:
+        sealed = item['quotes'][row['code']]
+        assert row['trial'] == sealed[opening_resolution.FIELD]
+        assert row['flatHistory'] == sealed[opening_flat_history.FIELD]
+    captured['historyOnly']['sessions'][0] = DAY
+    with pytest.raises(ValueError, match='Invalid stock flat history'):
+        opening_frozen.compare(inputs)
+    with pytest.raises(ValueError, match='version'):
+        opening_frozen.compare({**inputs, 'flatHistoryVersion': 'future'})
 
 
 def test_flat_counts_as_non_rise_and_rounded_probabilities_still_show_the_call():

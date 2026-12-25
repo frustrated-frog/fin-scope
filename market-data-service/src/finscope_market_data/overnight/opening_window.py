@@ -167,10 +167,10 @@ def valid_plan(plan, day, through):
                  <= fit['through'] < day and fit['days'] >= model.TRAIN_DAYS + model.CALIBRATION_DAYS)))
 
 
-def history_check(activity, code, bar, previous):
-    """Reconstruct the explanation from the sealed plan, never from revised historical bars."""
+def history_check(activity, code, bar, previous, *, replay_history=None):
+    """Use the sealed plan. Only a separately labelled replay can supply missing flags."""
     resolution = activity['shape']['resolution']
-    flags = resolution['flatHistory']['references'][code]
+    flags = resolution.get('flatHistory', replay_history)['references'][code]
     limits = activity.get('ceiling', {}).get('references', {}).get(code)
     return opening_flat_history.evaluate(flags, bar, limits, resolution['prior']['flatRate'], previous)
 
