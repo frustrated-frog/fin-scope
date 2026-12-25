@@ -31,7 +31,7 @@ from .tail_experiment import RidgeRequest
 from .timeframes import ForwardFeatures
 from .datasets import ResearchDatasets
 from . import attribution, cross_targets, decision_inputs, forward_attribution, ledger_factor_risk
-from . import minute_continuity, minute_poll, performance_ledger
+from . import minute_continuity, minute_poll, minute_sources, performance_ledger
 from .actions import read_actions, verified_dates
 from .action_history import ActionHistoryCache
 from .engine import RANKED_ENGINE, INTERVAL, SHANGHAI, Rule, advance, money, new_book, synchronize_signals, valid_bar
@@ -135,7 +135,8 @@ class PaperLab:
               CREATE TABLE IF NOT EXISTS paper_point (
                 id INTEGER NOT NULL, at TEXT NOT NULL, point TEXT NOT NULL, PRIMARY KEY(id,at));
             """ + decision_inputs.SCHEMA + minute_poll.SCHEMA
-                + ("" if hasattr(self, "source_path") else cross_opening_log.SCHEMA + minute_continuity.SCHEMA))
+                + ("" if hasattr(self, "source_path") else
+                   cross_opening_log.SCHEMA + minute_continuity.SCHEMA + minute_sources.SCHEMA))
             if "lifecycle" not in {r["name"] for r in db.execute("PRAGMA table_info(paper_account)")}:
                 db.execute("ALTER TABLE paper_account ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'RUNNING'")
             yield db
@@ -576,6 +577,8 @@ class PaperLab:
                               current_quotes=len(current))
             minute_poll.quote_gaps(db, now, codes, observed, timed_out,
                                    {code for code, result in data.items() if isinstance(result, BaseException)}, blocked)
+            if not hasattr(self, "source_path"):
+                minute_sources.record(db, now, codes, data, timed_out, current)
         if portfolios and stamp() - expected <= INTERVAL:
             self.updating_portfolios.update(row[0] for row in portfolios)
             updates.append(workers.create_task(self._minute_portfolios(portfolios, data, now, timelines, rules)))
@@ -1069,7 +1072,7 @@ class PaperLab:
                         validation = momentum_status(db, query.date, self.index_store)
                         capital_forward = capital_status(db, query.date)
                         ridge_forward = ridge_pair_status(db, query.date)
-                        live_audit = minute_review(db, query.date) if query.date else minute_review(db)
+                        live_audit = minute_review(db, query.date, comparison_id=validation["id"] if validation else None)
                     return {**snapshot(self.path.parent, query.date), "pythonResearch": daily_python.reports(self.jobs),
                             "crossResearch": cross_reports(self.jobs, query.researchJob), "existingStudies": summaries(self.path.parent, query.date),
                             "ridgeForward": ridge_forward, "momentumForward": validation, "capitalForward": capital_forward, "minuteAudit": live_audit}

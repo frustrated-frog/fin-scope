@@ -1,0 +1,173 @@
+"""Reconcile all shared quote attempts with the inputs that entered each book."""
+import json
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from test_closed_minute_routes import PREVIOUS, TARGET, routing
+from test_minute_freshness import BACKUP, END, STALE, A, B, account, bar, response
+
+from finscope_market_data.models import ProviderAttempt, QualityStatus
+from finscope_market_data.paper import (
+    decision_inputs,
+    minute_poll,
+    minute_review,
+    minute_sources,
+)
+from finscope_market_data.paper import lab as module
+from finscope_market_data.providers.base import ProviderError
+
+DAY = END.date().isoformat()
+
+
+def review(db, now):
+    result = minute_review.review(db, DAY, as_of=now)
+    return result, {slot["at"]: slot for slot in result["slots"]}
+
+
+@pytest.mark.parametrize(("volume_lots", "fills"), [(10, 0), (1000, 1)])
+async def test_backup_recovery_keeps_both_polls_and_respects_capacity(tmp_path, monkeypatch, volume_lots, fills):
+    now = END + timedelta(seconds=35)
+    recovered = [*TARGET[:-1], volume_lots]
+    router, http = routing(tmp_path, [PREVIOUS], [PREVIOUS], [PREVIOUS], [recovered])
+    router._now_provider = lambda: now
+    lab = module.PaperLab(tmp_path / "paper.db", lambda: router)
+    account(lab, [A])
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    await lab.tick()
+    with lab.db() as db:
+        result, slots = review(db, now)
+        assert slots["14:05"]["decision"] is None
+        assert result["feed"]["outcomes"] == {"UNAVAILABLE": 1}
+        assert result["feed"]["routes"] == {"primary": {"LATE_BAR": 1}, "standby": {"LATE_BAR": 1}}
+        assert not slots["14:00"]["feed"] and result["snapshots"] == 0
+    now += timedelta(seconds=25)
+    await lab.tick()
+    assert http.routes == [0, 1, 0, 1]
+    with lab.db() as db:
+        result, slots = review(db, now)
+        slot = slots["14:05"]
+        assert result["feed"] == slot["feed"]
+        assert result["feed"]["tracked"] == result["polls"]["runs"] == 2
+        assert result["feed"]["requested"] == 2
+        assert result["feed"]["routes"] == {"primary": {"LATE_BAR": 2}, "standby": {"LATE_BAR": 1, "OK": 1}}
+        assert result["feed"]["outcomes"] == {"UNAVAILABLE": 1, "FRESH_FALLBACK": 1}
+        assert slot["coverage"] == {"runs": 2, "requested": 2, "received": 1, "current": 1}
+        assert slot["batch"]["account"]["outcome"] == "COMMITTED"
+        assert slot["decision"]["inputs"] == {
+            "expected": 1, "used": 1, "primary": 0, "standby": 1, "cached": 0, "unusedCached": 0, "unknown": 0,
+        }
+        assert slot["decision"]["fills"] == fills
+        if not fills:
+            assert slot["decision"]["rejected"] == {"本根成交量的 5% 不足一个交易单位": 1}
+        assert not minute_sources.read(db, "2026-12-24")
+    await router.aclose()
+
+
+async def test_both_routes_down_and_identical_cached_label_distinguish_origin_from_current_attempt(tmp_path, monkeypatch):
+    now = END + timedelta(seconds=10)
+    router, http = routing(tmp_path, [TARGET], ProviderError("TIMEOUT", "hidden"),
+                           ProviderError("CONNECTION_ERROR", "hidden"), threshold=1)
+    router._now_provider = lambda: now
+    lab = module.PaperLab(tmp_path / "paper.db", lambda: router)
+    account(lab, [A])
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    assert await lab.bars(A.code, expected=END)
+    for _ in range(2):
+        now += timedelta(seconds=25)
+        await lab.tick()
+    assert http.routes == [0, 0, 1]
+    with lab.db() as db:
+        result, slots = review(db, now)
+        feed = result["feed"]
+        assert feed["outcomes"] == {"STALE_FALLBACK": 2}
+        assert feed["routes"] == {"primary": {"TIMEOUT": 1, "CIRCUIT_OPEN": 1},
+                                  "standby": {"CONNECTION_ERROR": 1, "CIRCUIT_OPEN": 1}}
+        assert feed["maxStaleSeconds"] == 50
+        assert slots["14:05"]["coverage"] == {"runs": 2, "requested": 2, "received": 2, "current": 0}
+        assert slots["14:05"]["decision"] is None
+        evidence = minute_sources.read(db, DAY)
+        assert "hidden" not in json.dumps(evidence)
+        assert evidence[now.isoformat()]["failures"] == {
+            "primary/CIRCUIT_OPEN": [A.code], "standby/CIRCUIT_OPEN": [A.code],
+        }
+        assert evidence[now.isoformat()]["maxDurationMs"] is None
+    await router.aclose()
+
+
+def test_outcomes_are_exclusive_and_source_evidence_has_a_bounded_vocabulary(tmp_path):
+    now = END + timedelta(seconds=2)
+    envelope = response(A, now, BACKUP, [bar()])
+    envelope.attempts = [
+        ProviderAttempt(provider_code="private", provider_family="secret", success=False, duration_ms=4,
+                        error_type="untrusted-text", error_message="hidden"),
+        ProviderAttempt(provider_code="TENCENT_MINUTE_PRIMARY", provider_family="TENCENT", success=False,
+                        duration_ms=131, error_type="HTTP_503"),
+        ProviderAttempt(provider_code="TENCENT_MINUTE_STANDBY", provider_family="TENCENT", success=True, duration_ms=32),
+    ]
+    window = decision_inputs.QuoteWindow([bar()], envelope, expected=END)
+    lab = module.PaperLab(tmp_path / "paper.db", lambda: None)
+    with lab.db() as db:
+        minute_poll.start(db, now)
+        for _ in range(2):
+            minute_sources.record(db, now, {A.code, B.code, "600010"}, {
+                A.code: window, B.code: RuntimeError("secret"),
+            }, {"600010"}, set())
+        rows = minute_sources.read(db, DAY)
+        assert all(x not in json.dumps(rows) for x in ["private", "secret", "untrusted-text", "hidden"])
+        feed = minute_sources.summarize(rows.values())
+        assert feed == {
+            "requested": 3, "tracked": 1, "maxStaleSeconds": None, "maxDurationMs": 131,
+            "routes": {"primary": {"HTTP_5XX": 1}, "standby": {"OK": 1}, "other": {"OTHER": 1}},
+            "outcomes": {"OUTSIDE_WINDOW": 1, "FETCH_ERROR": 1, "TIMEOUT": 1},
+        }
+
+
+async def test_old_poll_without_route_table_never_infers_success_from_label_or_companion(tmp_path, monkeypatch):
+    now = END + timedelta(seconds=270)
+
+    async def fetch(capability, symbol, **kwargs):
+        return response(symbol, now, QualityStatus.FRESH_PRIMARY if symbol == A else STALE, [bar(symbol)])
+
+    lab = module.PaperLab(tmp_path / "paper.db", lambda: SimpleNamespace(fetch=fetch))
+    account(lab, [A, B])
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    await lab.tick()
+    with lab.db() as db:
+        db.execute("DROP TABLE paper_minute_source_poll")
+        db.execute("INSERT INTO paper_version SELECT 77,'other',spec,history,created FROM paper_version WHERE id=1")
+        db.execute("INSERT INTO paper_point SELECT 77,at,point FROM paper_point WHERE id=1")
+        old = decision_inputs.encode({A.code: [bar()], B.code: [bar(B)]}, [A.code, B.code], now, now,
+                                     sources={A.code: {"quality_status": "STALE_FALLBACK"}})
+        db.execute("INSERT INTO paper_decision_input VALUES(77,?,?)", (END.isoformat(), old))
+        before = db.total_changes
+        result = minute_review.review(db, DAY, as_of=now, comparison_id=77)
+        assert db.total_changes == before
+        slot = result["slots"][-1]
+        assert result["feed"] is None and slot["feed"] is None
+        assert result["polls"]["runs"] == 1 and slot["coverage"]["current"] == 1
+        assert slot["decision"]["inputs"] == {
+            "expected": 2, "used": 1, "primary": 1, "standby": 0, "cached": 0, "unusedCached": 1, "unknown": 0,
+        }
+        assert result["comparison"] == {"id": 77, "inputs": {"14:05": {
+            "expected": 2, "used": 2, "primary": 0, "standby": 0, "cached": 1, "unusedCached": 0, "unknown": 1,
+        }}}
+        db.execute("DELETE FROM paper_decision_input WHERE id=77")
+        assert minute_sources.comparison(db, DAY, 77)["inputs"] == {"14:05": None}
+        assert minute_sources.comparison(db, DAY, 1) is None
+
+
+async def test_old_and_new_rounds_in_same_slot_count_tracked_subset_only(tmp_path, monkeypatch):
+    now = END + timedelta(seconds=10)
+    lab = module.PaperLab(tmp_path / "paper.db", lambda: None)
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    with lab.db() as db:
+        minute_poll.start(db, now)
+    now += timedelta(seconds=25)
+    await lab.tick()
+    with lab.db() as db:
+        result, slots = review(db, now)
+        assert slots["14:05"]["polls"] == 2
+        assert slots["14:05"]["coverage"]["runs"] == result["feed"]["tracked"] == 1
+        assert result["feed"]["requested"] == 0
+        assert result["polls"]["runs"] == 2

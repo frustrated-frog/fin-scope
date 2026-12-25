@@ -327,7 +327,7 @@ def by_slot(db, day, version):
         complete_at, _ = stages_at.get("COMPLETE", (None, None))
         latest = row["latest_bar"]
         slot.append(dict(started=started, phase=row["phase"], latest=latest, requested=row["requested"], current=current,
-                         timedOut=row["timed_out"],
+                         received=row["received"], timedOut=row["timed_out"],
                          batchLate=(datetime.fromisoformat(latest) < expected) if latest else None,
                          fetchAt=fetch_at, evaluateAt=evaluate_at, completeAt=complete_at, account=attempts.get(started)))
     return slots

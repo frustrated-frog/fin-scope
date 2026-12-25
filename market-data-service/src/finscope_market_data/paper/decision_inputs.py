@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from zlib import compress, decompress
 
 from ..models import QualityStatus
+from . import minute_sources
 from .engine import INTERVAL
 from .minute_poll import CLOSE_DELAY, POLL_INTERVAL_SECONDS
 
@@ -24,6 +25,8 @@ class QuoteWindow(list):
             rows = [bar for bar in rows if bar.observed_at <= expected]
             self.blocked = _rejection(rows, envelope, expected)
         self.observed = rows[-1].observed_at if rows else None
+        self.route_trace = minute_sources.route_trace(envelope)
+        self.stale_age_seconds = getattr(envelope, "stale_age_seconds", None)
         super().__init__(rows if self.blocked is None else [])
         self.source = {name: getattr(envelope, name, None) for name in ("source_code", "source_family", "quality_status")}
         self.source.update({name: value.isoformat()

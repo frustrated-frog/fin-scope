@@ -7,7 +7,7 @@ from zlib import decompress
 
 from ..forecast.trading_calendar import next_session
 from ..overnight.engine import expected_times
-from . import decision_inputs, minute_continuity, minute_poll, tail_model
+from . import decision_inputs, minute_continuity, minute_poll, minute_sources, tail_model
 from .cross_targets import lot
 from .engine import COMMISSION_RATE, INTERVAL, MIN_COMMISSION, SELL_TAX, SHANGHAI, SLIPPAGE, money
 from .return_targets import has_capacity
@@ -98,7 +98,15 @@ def order_counts(events):
                 rejected=dict(rejected), fees=money(sum(event["fee"] for event in fills)))
 
 
-def timeline(rows, payloads, polls, clocks, prior):
+def _coverage(batches):
+    measured = [p for p in batches if None not in (p["requested"], p["received"], p["current"])]
+    if not measured:
+        return None
+    counts = {field: sum(p[field] for p in measured) for field in ("requested", "received", "current")}
+    return {"runs": len(measured), **counts}
+
+
+def timeline(rows, payloads, polls, clocks, prior, receipts):
     by_clock = {row["at"][11:16]: row for row in rows}
     slots = []
     for clock in clocks:
@@ -109,13 +117,15 @@ def timeline(rows, payloads, polls, clocks, prior):
                  and row["account"]["outcome"] == minute_poll.AccountOutcome.COMMITTED),
             row["current"] or 0, row["evaluateAt"] is not None, row["started"]), default=None)
         row = dict(at=clock, polls=len(batches), lateBatches=sum(p["batchLate"] is True for p in batches),
-                   batch=batch, decision=None)
+                   batch=batch, decision=None, coverage=_coverage(batches),
+                   feed=minute_sources.summarize(receipts[p["started"]] for p in batches if p["started"] in receipts))
         if point is not None:
             captured = payloads.get(point["at"])
             age = (datetime.fromisoformat(captured["ready"]) - datetime.fromisoformat(point["at"])) if captured else None
             row["decision"] = dict(**order_counts(point["events"]), reason=point.get("reason"),
                                    readyAt=captured["ready"] if captured else None,
                                    symbols=len(captured["windows"]) if captured else None,
+                                   inputs=minute_sources.decision(captured),
                                    late=age > INTERVAL if age is not None else None,
                                    equity=point["equity"], netChange=money(point["equity"]-prior["equity"]) if prior else None,
                                    previousAt=prior["at"] if prior else None)
@@ -124,7 +134,7 @@ def timeline(rows, payloads, polls, clocks, prior):
     return slots
 
 
-def review(db, day=None, as_of=None):
+def review(db, day=None, as_of=None, *, comparison_id=None):
     if day is None:
         day = db.execute("""SELECT substr(max(at),1,10) FROM (
             SELECT max(at) AS at FROM paper_decision_input WHERE id=1 UNION ALL SELECT max(started) FROM paper_minute_poll)
@@ -133,7 +143,8 @@ def review(db, day=None, as_of=None):
         return None
     rows = points(db, 1, day)
     poll_summary = minute_poll.summary(db, day)
-    if not rows and not poll_summary["runs"]:
+    comparison = minute_sources.comparison(db, day, comparison_id)
+    if not rows and not poll_summary["runs"] and not (comparison and comparison["inputs"]):
         return None
     snapshots = decision_inputs.read(db, 1, day, day+"Z")
     payloads = {at: json.loads(decompress(payload)) for at, payload in db.execute("""SELECT at,payload FROM paper_decision_input
@@ -142,7 +153,9 @@ def review(db, day=None, as_of=None):
     cutoff = (local-minute_poll.CLOSE_DELAY).strftime("%H:%M") if day == local.date().isoformat() else "15:00"
     clocks = expected_times(cutoff)
     previous = db.execute("SELECT point FROM paper_point WHERE id=1 AND at<? ORDER BY at DESC LIMIT 1", (day,)).fetchone()
-    slots = timeline(rows, payloads, minute_poll.by_slot(db, day, 1), clocks, json.loads(previous[0]) if previous else None)
+    receipts = minute_sources.read(db, day)
+    slots = timeline(rows, payloads, minute_poll.by_slot(db, day, 1), clocks,
+                     json.loads(previous[0]) if previous else None, receipts)
     times = {row["at"][11:16] for row in rows}
     batches = minute_continuity.read(db, day, day)
     gaps = []
@@ -169,5 +182,7 @@ def review(db, day=None, as_of=None):
         row["attempts"] = attempts[row["code"]]
     exits = [row["nextExit"] for row in missed if row["nextExit"] is not None]
     return dict(day=day, snapshots=len(snapshots), quoteVersions=changes(snapshots, payloads, day), missing=gaps,
-                polls=poll_summary, slots=slots, missed=missed, nextDay=str(next_day) if next_day else None,
+                polls=poll_summary, feed=minute_sources.summarize(receipts.values()), comparison=comparison,
+                slots=slots, missed=missed,
+                nextDay=str(next_day) if next_day else None,
                 missedNet=fmean(exits) if exits else None, ridge=ridge_buys(points(db, 3, day)))
