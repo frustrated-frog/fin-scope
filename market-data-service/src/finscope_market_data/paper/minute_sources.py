@@ -1,6 +1,7 @@
 """Source receipts for shared minute polls, separate from committed account inputs."""
 import json
 from collections import Counter, defaultdict
+from math import ceil
 from zlib import decompress
 
 from ..models import QualityStatus
@@ -13,6 +14,8 @@ CREATE TABLE IF NOT EXISTS paper_minute_source_poll (
 """
 
 _ROUTES = {"TENCENT_MINUTE_PRIMARY": "primary", "TENCENT_MINUTE_STANDBY": "standby"}
+_SKIPPED = {"CIRCUIT_OPEN", "LOCAL_QUEUE_TIMEOUT", "REQUEST_BUDGET_EXCEEDED"}
+_FRESH = (QualityStatus.FRESH_PRIMARY, QualityStatus.FRESH_FALLBACK)
 _ERRORS = {
     "LATE_BAR", "MISSING_TARGET", "EMPTY_DATA", "CIRCUIT_OPEN", "DNS_ERROR", "TIMEOUT",
     "CONNECTION_ERROR", "LOCAL_QUEUE_TIMEOUT", "REQUEST_BUDGET_EXCEEDED", "SCHEMA_DRIFT",
@@ -47,7 +50,7 @@ def _outcome(window, pending, current):
     if not current:
         return "LATE_BAR" if window else "NO_CLOSED_BAR"
     quality = getattr(window, "source", {}).get("quality_status")
-    if quality in (QualityStatus.FRESH_PRIMARY, QualityStatus.FRESH_FALLBACK):
+    if quality in _FRESH:
         return QualityStatus(quality).value
     return "UNVERIFIED_SOURCE"
 
@@ -56,6 +59,8 @@ def record(db, started, codes, data, pending, current):
     """One outcome per subscription. An instrument can have more than one route event."""
     outcomes = Counter()
     routes = defaultdict(Counter)
+    timings = defaultdict(list)
+    passed = defaultdict(list)
     failures = defaultdict(list)
     delayed = {}
     max_age = None
@@ -64,6 +69,8 @@ def record(db, started, codes, data, pending, current):
         window = data.get(code)
         outcome = _outcome(window, code in pending, code in current)
         outcomes[outcome] += 1
+        if outcome in _FRESH:
+            passed[outcome].append(code)
         age = getattr(window, "stale_age_seconds", None)
         if outcome == "STALE_FALLBACK" and age is not None:
             max_age = max(age, max_age or 0)
@@ -71,12 +78,14 @@ def record(db, started, codes, data, pending, current):
             routes[route][result] += 1
             if latest is not None:
                 delayed[route] = max(delayed.get(route, ""), latest.astimezone(SHANGHAI).isoformat())
-            if result != "CIRCUIT_OPEN":
+            if result not in _SKIPPED:
+                timings[route].append(ms)
                 max_ms = max(ms, max_ms or 0)
             if result != "OK":
                 failures[route + "/" + result].append(code)
     receipt = {
-        "outcomes": outcomes, "routes": routes, "maxStaleSeconds": max_age,
+        "version": 2, "outcomes": outcomes, "routes": routes, "maxStaleSeconds": max_age,
+        "timings": timings, "passed": passed,
         "maxDurationMs": max_ms, "failures": failures,
     }
     if delayed:
@@ -94,22 +103,37 @@ def read(db, day):
         """, (day, day + "Z"))}
 
 
+def _route_stats(events, durations):
+    """Nearest ranks over individual route attempts, including wait time before provider entry."""
+    skipped = sum(events[k] for k in _SKIPPED)
+    samples = sorted(durations)
+    n = len(samples)
+    return {
+        "attempts": sum(events.values()) - skipped, "ok": events["OK"], "skipped": skipped,
+        "samples": n, "p50Ms": samples[ceil(n * .5) - 1] if n else None,
+        "p95Ms": samples[ceil(n * .95) - 1] if n else None, "maxMs": samples[-1] if n else None,
+    }
+
+
 def summarize(receipts):
     rows = list(receipts)
     if not rows:
         return None
     outcomes = Counter()
     routes = defaultdict(Counter)
+    durations = defaultdict(list)
     delayed = {}
     for row in rows:
         outcomes.update(row["outcomes"])
         for route, events in row["routes"].items():
             routes[route].update(events)
+            durations[route].extend(row.get("timings", {}).get(route, ()))
         for route, stamp in row.get("delayedThrough", {}).items():
             delayed[route] = max(delayed.get(route, ""), stamp)
     return {
         "tracked": len(rows), "requested": sum(outcomes.values()), "outcomes": dict(outcomes),
         "routes": dict(routes),
+        "routeStats": {route: _route_stats(events, durations[route]) for route, events in routes.items()},
         **({"delayedThrough": delayed} if delayed else {}),
         "maxStaleSeconds": max((r["maxStaleSeconds"] for r in rows if r["maxStaleSeconds"] is not None), default=None),
         "maxDurationMs": max((r["maxDurationMs"] for r in rows if r["maxDurationMs"] is not None), default=None),

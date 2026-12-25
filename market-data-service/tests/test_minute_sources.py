@@ -57,6 +57,11 @@ async def test_backup_recovery_keeps_both_polls_and_respects_capacity(tmp_path, 
         assert result["feed"]["tracked"] == result["polls"]["runs"] == 2
         assert result["feed"]["requested"] == 2
         assert result["feed"]["routes"] == {"primary": {"LATE_BAR": 2}, "standby": {"LATE_BAR": 1, "OK": 1}}
+        assert result["feed"]["routeStats"]["primary"]["samples"] == 2
+        assert result["feed"]["routeStats"]["standby"]["ok"] == 1
+        receipts = list(minute_sources.read(db, DAY).values())
+        assert [r["passed"] for r in receipts] == [{}, {"FRESH_FALLBACK": [A.code]}]
+        assert "passed" not in result["feed"] and "timings" not in result["feed"]
         assert result["feed"]["outcomes"] == {"UNAVAILABLE": 1, "FRESH_FALLBACK": 1}
         assert slot["coverage"] == {"runs": 2, "requested": 2, "received": 2, "current": 1}
         assert slot["batch"]["account"]["outcome"] == "COMMITTED"
@@ -98,6 +103,9 @@ async def test_both_routes_down_and_identical_cached_label_distinguish_origin_fr
             "primary/CIRCUIT_OPEN": [A.code], "standby/CIRCUIT_OPEN": [A.code],
         }
         assert evidence[now.isoformat()]["maxDurationMs"] is None
+        assert evidence[now.isoformat()]["timings"] == evidence[now.isoformat()]["passed"] == {}
+        for entry in feed["routeStats"].values():
+            assert (entry["attempts"], entry["skipped"], entry["samples"]) == (1, 1, 1)
     await router.aclose()
 
 
@@ -121,12 +129,44 @@ def test_outcomes_are_exclusive_and_source_evidence_has_a_bounded_vocabulary(tmp
             }, {"600010"}, set())
         rows = minute_sources.read(db, DAY)
         assert all(x not in json.dumps(rows) for x in ["private", "secret", "untrusted-text", "hidden"])
+        assert rows[now.isoformat()]["passed"] == {}
         feed = minute_sources.summarize(rows.values())
+        stats = feed.pop("routeStats")
+        assert stats["primary"] == {
+            "attempts": 1, "ok": 0, "skipped": 0, "samples": 1, "p50Ms": 131, "p95Ms": 131, "maxMs": 131,
+        }
+        assert stats["standby"]["p95Ms"] == 32 and stats["other"]["p95Ms"] == 4
         assert feed == {
             "requested": 3, "tracked": 1, "maxStaleSeconds": None, "maxDurationMs": 131,
             "routes": {"primary": {"HTTP_5XX": 1}, "standby": {"OK": 1}, "other": {"OTHER": 1}},
             "outcomes": {"OUTSIDE_WINDOW": 1, "FETCH_ERROR": 1, "TIMEOUT": 1},
         }
+
+
+def test_route_latency_uses_attempt_weights_and_does_not_impute_unmeasured_or_skipped_events(tmp_path):
+    lab = module.PaperLab(tmp_path / "paper.db", lambda: None)
+    with lab.db() as db:
+        for offset, ms in [(5, [999]), (30, list(range(19)))]:
+            at = END + timedelta(seconds=offset)
+            minute_poll.start(db, at)
+            data = {}
+            for i, duration in enumerate(ms):
+                code = str(600000 + i)
+                traces = [("primary", "TIMEOUT" if duration == 999 else "OK", duration, None)]
+                if duration == 999:
+                    traces.append(("standby", "LOCAL_QUEUE_TIMEOUT", 5000, None))
+                data[code] = SimpleNamespace(route_trace=traces, blocked="UNAVAILABLE")
+            minute_sources.record(db, at, set(data), data, set(), set())
+        receipts = list(minute_sources.read(db, DAY).values())
+    legacy = {"outcomes": {"UNAVAILABLE": 3}, "maxStaleSeconds": None, "maxDurationMs": 200,
+              "routes": {"primary": {"TIMEOUT": 1}, "standby": {"REQUEST_BUDGET_EXCEEDED": 2}}}
+    feed = minute_sources.summarize([*receipts, legacy])
+    assert feed["maxDurationMs"] == 999
+    assert feed["routeStats"] == {
+        "primary": {"attempts": 21, "ok": 19, "skipped": 0, "samples": 20, "p50Ms": 9, "p95Ms": 18, "maxMs": 999},
+        "standby": {"attempts": 0, "ok": 0, "skipped": 3, "samples": 0, "p50Ms": None, "p95Ms": None, "maxMs": None},
+    }
+    assert minute_sources.summarize([legacy])["routeStats"]["primary"]["p50Ms"] is None
 
 
 async def test_old_poll_without_route_table_never_infers_success_from_label_or_companion(tmp_path, monkeypatch):
