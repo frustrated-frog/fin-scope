@@ -205,7 +205,8 @@ def expected_bar(started):
     if not times or (local.hour >= 13 and times[-1] < "13:05"):
         return None
     hour, minute = map(int, times[-1].split(":"))
-    return local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    end = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return end if local - end <= INTERVAL else None
 
 
 def start(db, stamp):
@@ -234,7 +235,10 @@ def next_close(at):
 
 
 def quote_budget(started, fetching):
-    remaining = (next_close(started) - fetching).total_seconds()
+    end = expected_bar(started)
+    if end is None:
+        return 0.
+    remaining = (end + INTERVAL - fetching).total_seconds()
     return min(QUOTE_BUDGET_SECONDS, max(0., remaining))
 
 

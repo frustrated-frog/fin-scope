@@ -134,7 +134,37 @@ def timeline(rows, payloads, polls, clocks, prior, receipts):
     return slots
 
 
-def review(db, day=None, as_of=None, *, comparison_id=None):
+def source_history(db, day, as_of, companion_key):
+    """Trading dates follow the polls and the books, independent of AI proposal dates."""
+    last = as_of.astimezone(SHANGHAI).date().isoformat()
+    if day:
+        date.fromisoformat(day)
+    companion = db.execute("""
+        SELECT a.id,a.started FROM paper_account a JOIN paper_version v USING(id) WHERE v.fingerprint=?
+        """, (companion_key,)).fetchone()
+    days = [d for d, in db.execute("""
+        SELECT substr(started,1,10) AS day FROM paper_minute_poll WHERE started<?
+        UNION SELECT substr(at,1,10) AS day FROM paper_point WHERE id IN (1,?) AND at<?
+        ORDER BY day DESC
+        """, (last + "Z", companion[0] if companion else None, last + "Z"))]
+    selected = day or (days[0] if days else None)
+    if selected not in days:
+        return {"days": days, "audit": None}
+    other = companion[0] if companion and companion[1] < selected + "Z" else None
+    return {"days": days, "audit": review(db, selected, as_of, comparison_id=other, sources_only=True)}
+
+
+def _round(row, receipts):
+    result = {k: row[k] for k in ("started", "phase", "latest", "requested", "received", "current", "timedOut")}
+    result["account"] = row["account"]["outcome"] if row["account"] else None
+    receipt = receipts.get(row["started"])
+    if receipt is not None:
+        result["routes"] = receipt["routes"]
+        result["outcomes"] = receipt["outcomes"]
+    return result
+
+
+def review(db, day=None, as_of=None, *, comparison_id=None, sources_only=False):
     if day is None:
         day = db.execute("""SELECT substr(max(at),1,10) FROM (
             SELECT max(at) AS at FROM paper_decision_input WHERE id=1 UNION ALL SELECT max(started) FROM paper_minute_poll)
@@ -146,7 +176,6 @@ def review(db, day=None, as_of=None, *, comparison_id=None):
     comparison = minute_sources.comparison(db, day, comparison_id)
     if not rows and not poll_summary["runs"] and not (comparison and comparison["inputs"]):
         return None
-    snapshots = decision_inputs.read(db, 1, day, day+"Z")
     payloads = {at: json.loads(decompress(payload)) for at, payload in db.execute("""SELECT at,payload FROM paper_decision_input
         WHERE id=1 AND at>=? AND at<?""", (day, day+"Z"))}
     local = (as_of or datetime.now(SHANGHAI)).astimezone(SHANGHAI)
@@ -154,8 +183,16 @@ def review(db, day=None, as_of=None, *, comparison_id=None):
     clocks = expected_times(cutoff)
     previous = db.execute("SELECT point FROM paper_point WHERE id=1 AND at<? ORDER BY at DESC LIMIT 1", (day,)).fetchone()
     receipts = minute_sources.read(db, day)
-    slots = timeline(rows, payloads, minute_poll.by_slot(db, day, 1), clocks,
-                     json.loads(previous[0]) if previous else None, receipts)
+    polls = minute_poll.by_slot(db, day, 1)
+    slots = timeline(rows, payloads, polls, clocks, json.loads(previous[0]) if previous else None, receipts)
+    audit = {"day": day, "polls": poll_summary, "feed": minute_sources.summarize(receipts.values()),
+             "comparison": comparison, "slots": slots}
+    if sources_only:
+        poll_summary["outsideWindow"] = poll_summary["runs"] - sum(slot["polls"] for slot in slots)
+        for slot in slots:
+            slot["rounds"] = [_round(p, receipts) for p in polls.get(slot["at"], ())]
+        return audit
+    snapshots = decision_inputs.read(db, 1, day, day+"Z")
     times = {row["at"][11:16] for row in rows}
     batches = minute_continuity.read(db, day, day)
     gaps = []
@@ -181,8 +218,7 @@ def review(db, day=None, as_of=None, *, comparison_id=None):
     for row in missed:
         row["attempts"] = attempts[row["code"]]
     exits = [row["nextExit"] for row in missed if row["nextExit"] is not None]
-    return dict(day=day, snapshots=len(snapshots), quoteVersions=changes(snapshots, payloads, day), missing=gaps,
-                polls=poll_summary, feed=minute_sources.summarize(receipts.values()), comparison=comparison,
-                slots=slots, missed=missed,
+    return dict(**audit, snapshots=len(snapshots), quoteVersions=changes(snapshots, payloads, day), missing=gaps,
+                missed=missed,
                 nextDay=str(next_day) if next_day else None,
                 missedNet=fmean(exits) if exits else None, ridge=ridge_buys(points(db, 3, day)))

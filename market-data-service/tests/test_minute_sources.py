@@ -4,6 +4,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from test_closed_minute_routes import PREVIOUS, TARGET, routing
 from test_minute_freshness import BACKUP, END, STALE, A, B, account, bar, response
 
@@ -171,3 +173,61 @@ async def test_old_and_new_rounds_in_same_slot_count_tracked_subset_only(tmp_pat
         assert slots["14:05"]["coverage"]["runs"] == result["feed"]["tracked"] == 1
         assert result["feed"]["requested"] == 0
         assert result["polls"]["runs"] == 2
+
+
+def test_history_lists_poll_only_days_and_rounds_without_requiring_an_ai_proposal(tmp_path, monkeypatch):
+    now = END + timedelta(minutes=6)
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    lab = module.PaperLab(tmp_path / "paper.db", lambda: None)
+    app = FastAPI()
+    app.include_router(lab.routes())
+    path = "/v1/paper/versions/desk-studies"
+    query = {"mode": "minuteSources", "version": 1}
+    with TestClient(app) as client:
+        assert client.post(path, json=query).json() == {"days": [], "audit": None}
+        with lab.db() as db:
+            for stamp in (now - timedelta(days=1), END + timedelta(seconds=1), END + timedelta(seconds=4),
+                          END + timedelta(seconds=30), now + timedelta(days=1)):
+                minute_poll.start(db, stamp)
+                minute_poll.stage(db, stamp, stamp, "EVALUATING", requested=1, received=1,
+                                  current_quotes=0, latest=(END - timedelta(minutes=5)).isoformat())
+                minute_poll.account_attempt(db, stamp, 1, (minute_poll.AccountOutcome.NO_FRESH_BAR, None), stamp)
+            tracked = END + timedelta(seconds=30)
+            minute_sources.record(db, tracked, {A.code}, {}, {A.code}, set())
+        report = client.post(path, json=query).json()
+        assert report["days"] == [DAY, "2026-12-24"]
+        audit = report["audit"]
+        assert audit["day"] == DAY and "missed" not in audit
+        assert audit["polls"]["runs"] == 3 and audit["polls"]["outsideWindow"] == 1
+        rounds = audit["slots"][-2]["rounds"]
+        assert len(rounds) == 2 and rounds[0]["account"] == "NO_FRESH_BAR"
+        assert rounds[0]["current"] == 0 and "outcomes" not in rounds[0]
+        assert rounds[1]["started"] == tracked.isoformat() and rounds[1]["outcomes"] == {"TIMEOUT": 1}
+        prior = client.post(path, json={**query, "date": "2026-12-24"}).json()["audit"]
+        assert prior["day"] == "2026-12-24" and prior["feed"] is None
+        assert client.post(path, json={**query, "date": "2026-12-23"}).json()["audit"] is None
+        assert client.post(path, json={**query, "date": "2026-12-32"}).status_code == 422
+        assert client.post(path, json={**query, "version": 2}).status_code == 422
+
+
+async def test_skip_out_of_window_fetches_and_reconcile_the_book_after_market_close(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    lab = module.PaperLab(tmp_path / "paper.db", lambda: None)
+    account(lab, [A])
+    fetch, reconcile = AsyncMock(), Mock()
+    monkeypatch.setattr(lab, "bars", fetch)
+    monkeypatch.setattr(minute_poll, "reconcile_closed", reconcile)
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    for hour, minute, second in [(9, 35, 2), (10, 5, 1), (11, 35, 50), (13, 5, 0), (14, 10, 2), (15, 5, 3)]:
+        now = END.replace(hour=hour, minute=minute, second=second)
+        assert minute_poll.expected_bar(now) is None
+        assert minute_poll.quote_budget(now, now) == 0
+        await lab.tick()
+    fetch.assert_not_awaited()
+    reconcile.assert_called_once()
+    assert reconcile.call_args.args[1] == now
+    with lab.db() as db:
+        assert db.execute("SELECT count(*) FROM paper_minute_poll").fetchone()[0] == 0
+    assert minute_poll.expected_bar(END + timedelta(minutes=5)) == END
+    assert minute_poll.expected_bar(END + timedelta(minutes=5, seconds=3)) == END + timedelta(minutes=5)

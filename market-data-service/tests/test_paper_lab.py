@@ -111,12 +111,12 @@ def test_poll_audit_distinguishes_timeout_error_and_late_bar(tmp_path):
     assert outcomes == {"B": "LATE_BAR", "C": "TIMEOUT", "D": "FETCH_ERROR"}
 
 
-def test_quote_budget_ends_at_next_decision_even_after_slow_selection():
+def test_quote_budget_ends_at_next_close_without_using_the_publication_delay():
     from finscope_market_data.paper.minute_poll import quote_budget
 
-    assert quote_budget(START, START + timedelta(seconds=1)) == 2
+    assert quote_budget(START, START + timedelta(seconds=1)) == 0
     assert quote_budget(START + timedelta(seconds=3), START + timedelta(seconds=4)) == 275
-    assert quote_budget(START + timedelta(minutes=4), START + timedelta(minutes=4, seconds=55)) == 8
+    assert quote_budget(START + timedelta(minutes=4), START + timedelta(minutes=4, seconds=55)) == 5
     assert quote_budget(START, START + timedelta(seconds=5)) == 0
 
 

@@ -491,7 +491,10 @@ class PaperLab:
         if not minute_poll.trading_date(now.date()) or not minute_poll.polling_hours(now):
             return
         expected = minute_poll.expected_bar(now)
-        if expected is None:
+        if expected is None or now >= expected + INTERVAL:
+            if now.hour == 15 and now.minute >= 5:
+                with self.db() as db:
+                    minute_poll.reconcile_closed(db, now)
             return
         elapsed = None if hasattr(self, "source_path") else self.poll_clock.measure(now)
         with self.db() as db:
@@ -1012,6 +1015,14 @@ class PaperLab:
         @router.post("/versions/desk-studies")
         def desk_study(query: desk_replay.StudyQuery):
             try:
+                if query.mode == "minuteSources":
+                    from .existing_strategy_forward import MOMENTUM_KEY
+                    from .minute_review import source_history
+                    if query.version != 1:
+                        raise ValueError("行情来源核验以原规则账户 #1 为基准")
+                    with self.db() as db:
+                        db.execute("BEGIN")
+                        return source_history(db, query.date, stamp(), MOMENTUM_KEY)
                 if query.mode == "momentumExecution":
                     from . import momentum_execution
                     return momentum_execution.report(self.path, query.version, query.date, stamp(),
