@@ -7,7 +7,7 @@ from pathlib import Path
 import sqlite3
 from zoneinfo import ZoneInfo
 
-from finscope_market_data.overnight import opening_frozen, opening_resolution
+from finscope_market_data.overnight import opening_frozen, opening_resolution, opening_transfer_metrics
 from finscope_market_data.overnight.return_distribution import digest
 
 
@@ -71,6 +71,12 @@ def markdown(result):
                          f"全猜未涨命中 {primary['samples'] - primary['up']} 条。")
             lines.append(f"同样本 Brier 误差为主预测 {paired['primary']['brier']:.5f}，"
                          f"{trial} {paired['trial']['brier']:.5f}。数值越低越好。")
+            effect = opening_transfer_metrics.selection_effect(
+                (d['day'], d['paired']['primary'], d['paired']['trial']) for d in group['days'] if d['paired'])
+            lines.extend(['', f"与主预测相比，{trial}净增 {effect['gain']:+} 条命中。"
+                          f"其中判涨数量变化贡献 {effect['callCountEffect']:+.2f} 条，"
+                          f"选股贡献 {effect['stockEffect']:+.2f} 条。"
+                          '以每天随机选出同样数量股票的预期命中数为对照，预期值可以是小数。'])
         for day in group['days']:
             lines.extend(['', f"### {day['day']} 逐股核对", ''])
             if 'trainingThrough' in day:

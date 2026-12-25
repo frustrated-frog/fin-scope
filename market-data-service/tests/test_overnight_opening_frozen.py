@@ -51,6 +51,7 @@ def test_real_trial_cannot_be_overwritten_and_replays_offline_without_database(e
     assert json.loads(saved.read_text()) == result and not (tmp_path / 'summary.json').exists()
     text = saved.with_suffix('.md').read_text()
     assert '主预测与冻结试验' in text and '事后试算' not in text
+    assert '判涨数量变化贡献' in text and '选股贡献' in text
     assert text.count('14:30、14:45') == 6 and '未计分 4 条' in text
     result['inputs']['report']['origin'] = 'REPLAY'
     archived.write_text(json.dumps(result))
@@ -85,6 +86,7 @@ def test_missing_frozen_trial_keeps_replay_separate_with_same_day_and_no_new_bar
     item['refit']['model'] = None
     outcome_group, = opening_frozen.compare(evidence)
     assert not outcome_group['paired'] and outcome_group['actual']['samples'] == 2
+    assert '选股贡献' not in cli.markdown(cli.evaluate(evidence))
 
 
 def test_rejects_modified_seals_and_excludes_disagreeing_settlements(evidence):

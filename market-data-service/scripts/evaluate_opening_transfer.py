@@ -51,6 +51,38 @@ def evaluate(series, *, db=None, evidence=None, resolution=False, no_before=Fals
             'periods': periods}
 
 
+def selection_markdown(report):
+    months, total = opening_transfer_metrics.monthly_selection(report['groups'])
+    names = sum(len(g['codes']) for g in report['groups'])
+    lines = ['# 开盘方向试验逐月复盘', '',
+             f'固定名单 {names} 只，比较 09:35 至 10:00 的基础版与平盘量价试验。'
+             '只计原始十点标签，平盘算未涨。按日滚动训练，未逐日核验证券名称及除权，结果仅作历史回放。', '']
+    if not total:
+        return '\n'.join([*lines, '没有可配对的样本。', ''])
+    scored = report['combined']['move']
+    if (total['samples'], total['base'], total['trial']) != (
+            scored['samples'], scored['probability']['correct'], scored['resolution']['correct']):
+        raise ValueError('Monthly comparisons do not reconcile to the paired scores')
+    lines.extend([f"共 {total['days']} 日，{total['samples']:,} 条。"
+                  f"基础版 {total['base'] / total['samples']:.2%}，试验 {total['trial'] / total['samples']:.2%}。"
+                  f"全猜上涨命中 {scored['allUp']:,} 条，全猜未涨命中 {scored['allNonUp']:,} 条。", '',
+                  '| 月份 | 天数 | 样本 | 基础命中 | 试验命中 | 净增 | 判涨数量贡献 | 选股贡献 |',
+                  '|---|---:|---:|---:|---:|---:|---:|---:|'])
+    for month, row in [*months.items(), ('合计', total)]:
+        lines.append(f"| {month} | {row['days']} | {row['samples']:,} | {row['base']:,} | {row['trial']:,} | "
+                     f"{row['gain']:+,} | {row['callCountEffect']:+,.2f} | {row['stockEffect']:+,.2f} |")
+    lines.extend(['', '贡献单位为命中条数。每天在每份独立训练的名单内，分别保留两种方法的判涨数量，'
+                  '计算随机选出相同数量股票时的预期命中数。两者的预期差计入判涨数量贡献，'
+                  '其余差额计入选股贡献。预期值可以是小数。', ''])
+    if 'gainBlockInterval95' in total:
+        for title, key in [('命中率净增', 'gain'), ('其中选股贡献', 'stock')]:
+            low, high = total[key + 'BlockInterval95']
+            lines.append(f'- {title}的 95% 区间为 {low * 100:+.2f} 至 {high * 100:+.2f} 个百分点。')
+        lines.extend(['', '将同日各组放在一起，按连续 5 个有样本的交易日循环分块，重采样 5,000 次。'
+                      '区间描述这段历史中的波动，未校正多次试验，也不能证明未来有效。'])
+    return '\n'.join(lines) + '\n'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--series', action='append', nargs='+', required=True, type=Path)
@@ -73,6 +105,8 @@ def main():
         json.dump(report, file, allow_nan=False)
     print(path)
     if args.resolution:
+        with path.with_suffix('.md').open('x', encoding='utf-8') as file:
+            file.write(selection_markdown(report))
         full = report['combined']['move']
         if full['samples']:
             print('All periods', full['days'], 'days', full['samples'], 'samples',

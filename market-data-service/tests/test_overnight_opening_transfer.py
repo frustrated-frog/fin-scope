@@ -157,6 +157,13 @@ def test_resolution_is_optional_reproducible_and_does_not_use_later_or_current_l
     assert report['combined']['move']['days'] == 3
     assert report['combined']['move']['resolution']['correct'] == sum(
         period['move']['resolution']['correct'] for period in report['periods'])
+    summary = cli.selection_markdown(report)
+    assert '2026-12' in summary and '判涨数量贡献' in summary and '3 日' in summary
+    assert '95% 区间' not in summary
+    inconsistent = deepcopy(report)
+    inconsistent['combined']['move']['samples'] -= 1
+    with pytest.raises(ValueError, match='reconcile'):
+        cli.selection_markdown(inconsistent)
     scores = report['periods'][1]['move']
     assert 'additional' not in scores and scores['calibrationMissing'] == 0
     assert scores['resolutionVs']['probability']['gain'] == (
@@ -187,3 +194,36 @@ def test_paired_comparison_uses_whole_days_and_preserves_unsettled_slots():
     groups[1]['periods'][0]['last'] = '3'
     with pytest.raises(ValueError, match='Mismatched'):
         metrics.summarize(groups)
+
+
+def test_stock_selection_effect_preserves_each_lists_breadth_and_daily_call_budget():
+    def score(up, hits, alarms):
+        return {'samples': 4, 'up': up, 'hits': hits, 'falseAlarms': alarms, 'correct': 4 - up + hits - alarms}
+
+    # One broad rise, one broad fall. Perfect day calls do not distinguish stocks within either group.
+    choices = [('01', score(4, 0, 0), score(4, 4, 0)), ('01', score(0, 0, 0), score(0, 0, 0))]
+    assert metrics.selection_effect(choices) == {
+        'days': 1, 'samples': 8, 'base': 4, 'trial': 8, 'gain': 4, 'callCountEffect': 4., 'stockEffect': 0.}
+    # Replacing an incorrect pick with a true rise recovers both a hit and a false alarm.
+    switch = ('02', score(1, 0, 1), score(1, 1, 0))
+    effect = metrics.selection_effect([switch])
+    assert effect['gain'] == effect['stockEffect'] == 2 and effect['callCountEffect'] == 0
+    mixed = metrics.selection_effect([('03', score(1, 0, 0), score(1, 1, 0))])
+    assert mixed['gain'] == 1 and mixed['stockEffect'] == 1.5 and mixed['callCountEffect'] == -.5
+    assert metrics.selection_effect([]) is None
+    with pytest.raises(ValueError, match='paired'):
+        metrics.selection_effect([('04', score(1, 0, 0), score(2, 1, 1))])
+
+
+def test_selection_intervals_keep_days_paired_and_reproducible_across_dates_and_lists():
+    base = {'samples': 10, 'up': 5, 'hits': 0, 'falseAlarms': 0, 'correct': 5}
+    trial = {**base, 'hits': 1, 'correct': 6}
+    days = [(str(d), base, trial) for d in range(20)]
+    assert 'gainBlockInterval95' not in metrics.selection_effect(days[:-1] * 2)
+    positive = metrics.selection_effect(days)
+    assert positive['gainBlockInterval95'] == positive['stockBlockInterval95'] == [.1, .1]
+    opposite = days + [(d, b, a) for d, a, b in days]
+    neutral = metrics.selection_effect(opposite)
+    assert neutral == metrics.selection_effect(reversed(opposite))
+    assert neutral['gainBlockInterval95'] == neutral['stockBlockInterval95'] == [0., 0.]
+    assert cli.selection_markdown({'groups': []}).endswith('没有可配对的样本。\n')

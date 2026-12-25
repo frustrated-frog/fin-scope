@@ -4,7 +4,59 @@ from statistics import fmean
 
 import numpy as np
 
-from finscope_market_data.overnight import opening_flat, opening_shape
+from finscope_market_data.overnight import opening_flat, opening_marks, opening_shape
+
+
+def selection_effect(pairs):
+    """Split a change in correct calls into changes in call counts and stock choice.
+
+    Each pair is one session of one independently fitted list. With k calls among n
+    stocks and u rises, assigning the same k calls uniformly gives k*u/n expected
+    hits. Each extra hit also prevents one false alarm at fixed k.
+    """
+    daily = defaultdict(lambda: [0, 0, 0, 0.])
+    for day, base, trial in pairs:
+        n, up = base['samples'], base['up']
+        if n <= 0 or (n, up) != (trial['samples'], trial['up']):
+            raise ValueError('Expected paired daily scores')
+        more_calls = trial['hits'] + trial['falseAlarms'] - base['hits'] - base['falseAlarms']
+        row = daily[day]
+        row[0] += n
+        row[1] += base['correct']
+        row[2] += trial['correct']
+        row[3] += more_calls * (2 * up - n) / n
+    if not daily:
+        return None
+    counts, base, trial, volume = np.asarray([daily[d] for d in sorted(daily)]).T
+    gain = trial - base
+    selection = gain - volume
+    result = {'days': len(daily), 'samples': int(sum(counts)), 'base': int(sum(base)), 'trial': int(sum(trial)),
+              'gain': int(sum(gain)), 'callCountEffect': float(sum(volume)), 'stockEffect': float(sum(selection))}
+    if len(daily) >= 20:
+        # Sample contiguous runs of five observed days on a circle, keeping all lists together.
+        n = len(daily)
+        starts = np.random.default_rng(2026).integers(n, size=(5000, (n + 4) // 5))
+        draws = ((starts[:, :, None] + np.arange(5)) % n).reshape(len(starts), -1)[:, :n]
+        sizes = counts[draws].sum(axis=1)
+        for name, delta in (('gain', gain), ('stock', selection)):
+            rates = delta[draws].sum(axis=1) / sizes
+            result[name + 'BlockInterval95'] = np.quantile(rates, [.025, .975]).tolist()
+    return result
+
+
+def monthly_selection(groups):
+    """Use the original exit definition and compare only forecasts on identical observations."""
+    months = defaultdict(list)
+    for group in groups:
+        for period in group['periods']:
+            for day in period['days']:
+                rows = [{'up': r['move'] > 0, 'base': r['probability'], 'trial': r['resolution']}
+                        for r in day['rows'] if r['move'] is not None]
+                if rows:
+                    scores = opening_marks.direction_scores(rows, ('base', 'trial'))
+                    months[day['day'][:7]].append((day['day'], scores['base'], scores['trial']))
+    return ({month: selection_effect(months[month]) for month in sorted(months)},
+            selection_effect(pair for batch in months.values() for pair in batch))
 
 
 def difference(delta, counts):
