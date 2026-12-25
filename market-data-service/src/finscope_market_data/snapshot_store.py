@@ -157,13 +157,17 @@ class SnapshotStore:
         envelope_type = DataEnvelope[PAYLOAD_MODELS[capability]]
         return envelope_type.model_validate_json(row[0])
 
-    def save_scoped(self, envelope: DataEnvelope[Any], scope: str) -> None:
+    def save_scoped(self, envelope: DataEnvelope[Any], scope: str, *, keep_newest: bool = False) -> None:
+        # Two overlapping polls can finish out of order. Compare fact times atomically
+        # in SQLite, allowing revisions to the same bar and ignoring receipt order.
         with self._connect() as connection:
             connection.execute(
                 "INSERT INTO market_data_scoped_snapshot VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) "
                 "ON CONFLICT(capability,symbol_key,request_scope) DO UPDATE SET "
-                "payload_json=excluded.payload_json, updated_at=CURRENT_TIMESTAMP",
-                (envelope.capability.value,envelope.symbol.cache_key,scope,envelope.model_dump_json()))
+                "payload_json=excluded.payload_json, updated_at=CURRENT_TIMESTAMP "
+                "WHERE NOT ? OR julianday(json_extract(excluded.payload_json,'$.as_of')) >= "
+                "coalesce(julianday(json_extract(market_data_scoped_snapshot.payload_json,'$.as_of')),0)",
+                (envelope.capability.value, envelope.symbol.cache_key, scope, envelope.model_dump_json(), keep_newest))
             connection.execute(
                 "DELETE FROM market_data_scoped_snapshot WHERE capability=? AND symbol_key=? "
                 "AND request_scope NOT IN (SELECT request_scope FROM market_data_scoped_snapshot "

@@ -63,6 +63,7 @@ class ProviderRouter:
         self._family_locks: dict[tuple[str, DataCapability], asyncio.Semaphore] = {}
         self._daily_bar_locks: dict[str, asyncio.Lock] = {}
         self._inflight: dict[str, asyncio.Task] = {}
+        self._minute_waiters: dict[asyncio.Task, int] = {}
 
     async def aclose(self) -> None:
         tasks = list(self._inflight.values())
@@ -107,11 +108,29 @@ class ProviderRouter:
                         json.dumps(kwargs, sort_keys=True, default=str)))
         task = self._inflight.get(key)
         if task is None:
+            def forget(done):
+                # A replacement can start before the cancelled request unwinds.
+                if self._inflight.get(key) is done:
+                    del self._inflight[key]
+
             task = asyncio.create_task(self._fetch_online(capability, symbol,
                                                          provider_family=provider_family, **kwargs))
             self._inflight[key] = task
-            task.add_done_callback(lambda done: self._inflight.pop(key, None))
-        return (await asyncio.shield(task)).model_copy(deep=True)
+            task.add_done_callback(forget)
+        if capability is not DataCapability.MINUTE_BARS or kwargs.get("required_close") is None:
+            return (await asyncio.shield(task)).model_copy(deep=True)
+        self._minute_waiters[task] = self._minute_waiters.get(task, 0) + 1
+        try:
+            return (await asyncio.shield(task)).model_copy(deep=True)
+        finally:
+            self._minute_waiters[task] -= 1
+            if self._minute_waiters[task] == 0:
+                del self._minute_waiters[task]
+                if not task.done():
+                    if self._inflight.get(key) is task:
+                        del self._inflight[key]
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
 
     async def _fetch_daily_bars(
         self,
@@ -268,7 +287,7 @@ class ProviderRouter:
                     if not provider_mode:
                         try:
                             if scope:
-                                self.snapshots.save_scoped(envelope, scope)
+                                self.snapshots.save_scoped(envelope, scope, keep_newest=closed)
                             else:
                                 self.snapshots.save(envelope)
                         except (sqlite3.Error, OSError):
@@ -303,6 +322,8 @@ class ProviderRouter:
         stored = None if provider_mode else (self.snapshots.load_scoped(capability, symbol, scope)
             if scope else self.snapshots.load(capability, symbol))
         if stored is not None and provider_family is not None and stored.source_family != provider_family.upper():
+            stored = None
+        if closed and stored is not None and stored.as_of is not None and stored.as_of > target:
             stored = None
         now = self._now()
         if stored is not None and stored.data is not None:

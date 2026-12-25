@@ -183,3 +183,86 @@ async def test_live_delay_wins_over_matching_cache_label_and_future_bar_is_never
     later = await live(router)
     assert all(a.latest_bar is None for a in later.attempts)
     assert not QuoteWindow(later.data, later, expected=END)
+
+
+async def test_only_last_cancelled_waiter_stops_live_network_request(tmp_path):
+    router, _ = routing(tmp_path, [TARGET])
+    started, cancelled = asyncio.Event(), asyncio.Event()
+    primary = router.providers[1]
+    calls = 0
+
+    async def wait_for_close(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    fetch = primary.fetch
+    primary.fetch = wait_for_close
+    first, second = asyncio.create_task(live(router)), asyncio.create_task(live(router))
+    await asyncio.wait_for(started.wait(), 2)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert not cancelled.is_set()
+    second.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await second
+    assert cancelled.is_set() and calls == 1
+    assert not router._minute_waiters and not router._inflight
+    assert all(p.consecutive_failures == 0 for p in router.health.list(router.providers))
+    assert router.snapshots.load_scoped(BARS, SYMBOL, "frequency=5|closed") is None
+    primary.fetch = fetch
+    assert (await live(router)).quality_status == QualityStatus.FRESH_PRIMARY
+
+
+async def test_cancelling_one_account_does_not_abort_another_waiting_for_the_same_close(tmp_path):
+    router, http = routing(tmp_path, [TARGET])
+    started, release = asyncio.Event(), asyncio.Event()
+    primary = router.providers[1]
+    fetch = primary.fetch
+
+    async def wait_for_close(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return await fetch(*args, **kwargs)
+
+    primary.fetch = wait_for_close
+    first, second = asyncio.create_task(live(router)), asyncio.create_task(live(router))
+    await asyncio.wait_for(started.wait(), 2)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    release.set()
+    assert (await asyncio.wait_for(second, 2)).as_of == END
+    assert not router._minute_waiters and http.routes == [0]
+
+
+async def test_overlap_cannot_rewind_last_good_close_or_supply_a_future_snapshot(tmp_path):
+    router, http = routing(tmp_path, [NEXT], [TARGET], [], [], [NEXT[:2] + [10.8, 11, 9, 16]])
+    arrived, release = asyncio.Event(), asyncio.Event()
+    primary = router.providers[1]
+    fetch = primary.fetch
+
+    async def overlap(*args, **kwargs):
+        if kwargs["required_close"] == END:
+            arrived.set()
+            await release.wait()
+        return await fetch(*args, **kwargs)
+
+    primary.fetch = overlap
+    earlier = asyncio.create_task(live(router))
+    await asyncio.wait_for(arrived.wait(), 2)
+    later = END + timedelta(minutes=5)
+    assert (await live(router, later)).as_of == later
+    release.set()
+    assert (await asyncio.wait_for(earlier, 2)).as_of == END
+    assert router.snapshots.load_scoped(BARS, SYMBOL, "frequency=5|closed").as_of == later
+    assert (await live(router)).quality_status == QualityStatus.UNAVAILABLE
+    assert (await live(router, later)).data[-1].close == 10.8
+    saved = router.snapshots.load_scoped(BARS, SYMBOL, "frequency=5|closed")
+    assert saved.as_of == later and saved.data[-1].close == 10.8
+    assert http.routes == [0, 0, 0, 1, 0]
