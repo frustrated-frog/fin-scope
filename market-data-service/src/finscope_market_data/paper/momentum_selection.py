@@ -54,7 +54,7 @@ def _priorities(rule, histories, universe):
     return scores, alternatives
 
 
-def _replay(spec, rows, previous, rule, audit):
+def replay_entries(spec, rows, previous, rule, audit):
     names = [BASE, *(t.feature for t in rule.terms)]
     if len(names) != len(set(names)) or len(spec["codes"]) < max(5, 2 * rule.slots):
         raise ValueError("选股复验需要独立的因子与互不重叠的高低分组")
@@ -182,7 +182,7 @@ def _mean(rows):
     return result
 
 
-def _diagnose(frames, days):
+def diagnose(frames, days):
     times = [frame.at for frame in frames]
     quotes = {(t.date().isoformat(), t.strftime("%H:%M")): f.closes for t, f in zip(times, frames)}
     coverage = Counter()
@@ -287,11 +287,11 @@ def study(spec, rows, previous, first, *, audit):
     rule = Rule.model_validate(spec["rule"])
     if rule.minimumHoldSessions != 2 or spec["capital"] <= 0 or len(set(spec["codes"])) != len(spec["codes"]):
         raise ValueError("需要有效的两交易日最短持有版本")
-    frames, curves = _replay(spec, rows, previous, rule, audit)
+    frames, curves = replay_entries(spec, rows, previous, rule, audit)
     if not frames or frames[-1].at.strftime("%H:%M") != "15:00" or frames[0].at.date().isoformat() < first:
         raise ValueError("等待选股复验区间的收盘快照")
     days = trial.sessions(first, frames[-1].at.date().isoformat())
-    coverage, horizons = _diagnose(frames, days)
+    coverage, horizons = diagnose(frames, days)
     return {
         "first": first,
         "end": days[-1],

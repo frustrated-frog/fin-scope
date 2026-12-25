@@ -81,7 +81,7 @@ def _rows(db, version, after, end, limit):
     return rows
 
 
-def _cutoff(now):
+def last_close(now):
     day = previous_session(now.date() + timedelta(days=int(now.time() >= time(15))))
     if not day:
         raise ValueError("无法确认最近收盘日")
@@ -102,6 +102,12 @@ def _validate(saved):
         raise ValueError("动量复验登记时刻或观察日程不符")
 
 
+def input_digest(rows):
+    if any(not payload for _, _, payload in rows):
+        raise ValueError("缺少动量复验的决策快照")
+    return archive.digest([(at, raw, sha256(payload).hexdigest()) for at, raw, payload in rows])
+
+
 def _periods(spec, rows, previous, first, *, audit, selection):
     if selection:
         return [momentum_selection.study(spec, rows, previous, first, audit=audit)]
@@ -119,7 +125,7 @@ def register(database, *, selection=False):
         if existing:
             _validate(existing)
             return existing
-        base = _cutoff(now)
+        base = last_close(now)
         last = datetime.combine(date.fromisoformat(base), time(15), SHANGHAI).isoformat()
         rows = _rows(db, identity["version"], identity["started"], last, MAX_HISTORY)
         if not rows or rows[-1][0] != last:
@@ -129,7 +135,7 @@ def register(database, *, selection=False):
         "base": base,
         "lastAt": last,
         "schedule": _schedule(base),
-        "inputDigest": archive.digest([(at, raw, sha256(payload).hexdigest()) for at, raw, payload in rows]),
+        "inputDigest": input_digest(rows),
         "history": history,
     }
     created = datetime.now(SHANGHAI)
@@ -137,35 +143,55 @@ def register(database, *, selection=False):
     return archive.publish(destination, identity, created, result)
 
 
-def _observe(db, spec, version, result, end, *, selection=False):
+def historical_rows(db, version, saved):
+    return _rows(db, version, saved["identity"]["started"], saved["result"]["lastAt"], MAX_HISTORY)
+
+
+def observation_rows(db, version, result, end):
     days = result["schedule"]
     due = [day for day in days if day <= end]
     if not due:
-        return {"elapsed": 0, "periods": [], "reason": "等待登记后的首个收盘"}
+        return due, []
     last = datetime.combine(date.fromisoformat(due[-1]), time(15), SHANGHAI).isoformat()
     rows = _rows(db, version, result["lastAt"], last, len(due) * len(trial.CLOCKS))
     if not rows or rows[-1][0] != last:
+        return due, []
+    return due, rows
+
+
+def _observe(db, spec, version, result, end, *, selection=False):
+    due, rows = observation_rows(db, version, result, end)
+    if not due:
+        return {"elapsed": 0, "periods": [], "reason": "等待登记后的首个收盘"}
+    if not rows:
         return {"elapsed": len(due), "periods": [], "reason": f"缺少 {due[-1]} 收盘，不能用其他日期替代"}
-    periods = _periods(spec, rows, result["lastAt"], days[0], audit=False, selection=selection)
+    periods = _periods(spec, rows, result["lastAt"], due[0], audit=False, selection=selection)
     return {"elapsed": len(due), "periods": periods}
+
+
+def registration(db, database, version, day, now, *, selection):
+    spec, identity = _account(db, selection=selection)
+    if version != identity["version"]:
+        raise ValueError("请核对最短持有账户编号")
+    saved = archive.read(path(database, selection=selection), identity)
+    if not saved:
+        return spec, {"reason": "尚未登记动量选股复验" if selection else "尚未登记动量复验"}
+    _validate(saved)
+    created = datetime.fromisoformat(saved["createdAt"])
+    if created > now or (day and date.fromisoformat(day) < created.date()):
+        return spec, {"reason": "所选日期尚未登记动量复验"}
+    return spec, saved
 
 
 def report(database, version, day, now, *, selection=False):
     """All GET-like calls are read only, including when no registration exists."""
     with ArchivedTape.read(database) as db:
         db.execute("BEGIN")
-        spec, identity = _account(db, selection=selection)
-        if version != identity["version"]:
-            raise ValueError("请核对最短持有账户编号")
-        saved = archive.read(path(database, selection=selection), identity)
-        if not saved:
-            return {"reason": "尚未登记动量选股复验" if selection else "尚未登记动量复验"}
-        _validate(saved)
-        created = datetime.fromisoformat(saved["createdAt"])
-        if created > now or (day and date.fromisoformat(day) < created.date()):
-            return {"reason": "所选日期尚未登记动量复验"}
+        spec, saved = registration(db, database, version, day, now, selection=selection)
+        if "reason" in saved:
+            return saved
         result = saved["result"]
-        cutoff = _cutoff(now)
+        cutoff = last_close(now)
         try:
             observation = _observe(db, spec, version, result, min(day or cutoff, cutoff), selection=selection)
         except (ValueError, TypeError, KeyError, IndexError, zlib.error):

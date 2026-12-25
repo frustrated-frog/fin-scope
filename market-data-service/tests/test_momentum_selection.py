@@ -116,9 +116,9 @@ def test_endpoint_uses_trading_clock_skips_lunch_and_never_substitutes_later_dat
     assert selection._end(at(DAYS[0], "11:15"), "bars6", DAYS) == (DAYS[0], "13:15")
     assert selection._end(at(DAYS[0], "14:35"), "bars6", DAYS) is None
     assert selection._end(at(DAYS[-1], "09:35"), "nextClose", DAYS) is None
-    frames, _ = selection._replay(SPEC, tape(), START, RULE, True)
+    frames, _ = selection.replay_entries(SPEC, tape(), START, RULE, True)
     frames = [f for f in frames if f.at not in (at(DAYS[0], "09:45"), at(DAYS[1], "10:05"), at(DAYS[3], "15:00"))]
-    coverage, horizons = selection._diagnose(frames, DAYS)
+    coverage, horizons = selection.diagnose(frames, DAYS)
     assert coverage["noOpen"] == 1
     assert horizons["bars6"]["missing"] == 1
     assert horizons["nextClose"]["missing"] == horizons["secondClose"]["missing"] == 1
@@ -127,13 +127,13 @@ def test_endpoint_uses_trading_clock_skips_lunch_and_never_substitutes_later_dat
 
 
 def test_incomplete_frames_delayed_publication_and_flat_samples_are_explicit():
-    frames, _ = selection._replay(SPEC, tape(), START, RULE, True)
+    frames, _ = selection.replay_entries(SPEC, tape(), START, RULE, True)
     frames[0].scores[CODES[-1]] = None
     frames[6].ready = at(DAYS[1], "14:56")
     frames[12].ready = at(DAYS[2], "10:28")
     frames[19 + 1].opens.pop(CODES[-1])
     frames[27].closes.pop(CODES[-1])
-    coverage, horizons = selection._diagnose(frames, DAYS)
+    coverage, horizons = selection.diagnose(frames, DAYS)
     assert coverage["partial"] == coverage["closed"] == coverage["noOpen"] == 1
     assert horizons["bars6"]["average"] is None
     assert horizons["bars6"]["matches"] == []
@@ -161,7 +161,7 @@ def test_corrupt_source_is_never_used(field):
         selection.study(SPEC, rows, START, DAYS[0], audit=True)
 
 
-def test_separate_registration_forward_cutoff_and_no_account_writes(tmp_path, monkeypatch):
+def setup_selection_database(tmp_path, monkeypatch):
     class Clock(datetime):
         @classmethod
         def now(cls, tz=None):
@@ -179,6 +179,11 @@ def test_separate_registration_forward_cutoff_and_no_account_writes(tmp_path, mo
             db.execute("INSERT INTO paper_version VALUES(?,?,?,'{}',?)", (key, identity, json.dumps(spec), START))
         db.execute("INSERT INTO paper_account(id,started,book,status) VALUES(37,?,'{}','RUNNING')", (START,))
         insert(db, tape())
+    return path
+
+
+def test_separate_registration_forward_cutoff_and_no_account_writes(tmp_path, monkeypatch):
+    path = setup_selection_database(tmp_path, monkeypatch)
     now = at(DAYS[-1], "18:00")
     assert "尚未登记" in experiment.report(path, 37, None, now, selection=True)["reason"]
     assert not experiment.path(path, selection=True).exists()
