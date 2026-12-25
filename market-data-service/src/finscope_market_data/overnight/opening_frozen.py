@@ -3,8 +3,8 @@ from collections import defaultdict
 from datetime import datetime
 from math import isfinite
 
-from finscope_market_data.overnight import opening_flat_history, opening_marks, opening_resolution, opening_review
-from finscope_market_data.overnight import opening_quota, opening_update, opening_window
+from finscope_market_data.overnight import opening_flat_history, opening_frozen_prices, opening_marks, opening_quota
+from finscope_market_data.overnight import opening_resolution, opening_review, opening_update, opening_window
 from finscope_market_data.overnight.models import MinuteBar
 
 VERSION = 'opening-frozen-comparison-v1'
@@ -29,9 +29,12 @@ def capture(db, through, count, *, flat_history=False):
             history = opening_update.history(db, names, day, start=dates[-1]) if dates else ()
             moves = ((d, c, y) for d, c, _, y in history)
             item['historyOnly'] = opening_flat_history.freeze(day, names, moves, plan['cohortModel']['trainingId'])
-    return {'report': report, 'evidence': evidence,
-            **({'flatHistoryVersion': opening_flat_history.VERSION, 'quotaVersion': opening_quota.VERSION}
-               if flat_history else {})}
+    inputs = {'report': report, 'evidence': evidence}
+    if flat_history:
+        inputs.update(flatHistoryVersion=opening_flat_history.VERSION, quotaVersion=opening_quota.VERSION)
+        if report.get('priceDirection'):
+            inputs['priceComparisonVersion'] = opening_marks.VERSION
+    return inputs
 
 
 def _predictions(item, through, flat_history):
@@ -153,6 +156,7 @@ def compare(inputs):
             elif results:
                 forecast['conflict'] = True
             groups[mode, cost].append(forecast)
+    prices = opening_frozen_prices.index(inputs, through)
     results = []
     for (mode, fee), rows in sorted(groups.items()):
         daily = defaultdict(list)
@@ -165,5 +169,9 @@ def compare(inputs):
             if closed:
                 group['flatHistoryQuota'] = opening_quota.compare(
                     closed, base='trial', trial='flatHistory', target='actualMove')
+        if prices:
+            check = opening_frozen_prices.compare(rows, prices, fields, quota='quotaVersion' in inputs)
+            if check:
+                group['priceCheck'] = check
         results.append(group)
     return results

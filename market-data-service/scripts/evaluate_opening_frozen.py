@@ -51,6 +51,49 @@ def _history_summary(group):
             f"其中判涨数量变化贡献 {effect['callCountEffect']:+.2f} 条，选股贡献 {effect['stockEffect']:+.2f} 条。")
 
 
+def _price_lines(check, trial, corrected):
+    lines = ['', '### 当天冻结的十点价格', '',
+             '按冻结首根到十点收价独立判涨。单一价格可核对方向，不能据此认定成交。缺价不补取，不改写交易结算。',
+             f"共 {check['days']} 天 {check['quotes']} 条报价，取得有效价格 {check['samples']} 条，"
+             f"其中单一价格 {check['onePrice']} 条、无有效交易结算 {check['withoutTradeLabel']} 条、"
+             f"与交易结算方向不同 {check['directionChanges']} 条。"
+             f"缺价 {check['missing']} 条，记录无效 {check['invalid']} 条，排除除权 {check['exDates']} 条。"
+             f"有效价格中有 {check['verified']} 条已完成除权核验。"]
+    if check['scores']:
+        lines.extend(['', '| 配对范围 | 方法 | 命中 / 样本 | 命中率 | 抓涨 | 漏涨 | 误报 |',
+                      '|---|---|---:|---:|---:|---:|---:|'])
+        for key, label in [('scores', '全部配对'), ('verifiedScores', '已核除权')]:
+            if not check[key]:
+                continue
+            for field, name in [('primary', '主预测'), ('trial', trial), ('flatHistory', corrected)]:
+                lines.append(f"| {label} | {name} | {_score(check[key].get(field))} |")
+        paired = check['scores']
+        primary = paired['primary']
+        lines.extend(['', f"同一批配对样本全猜上涨命中 {primary['up']} 条，"
+                      f"全猜未涨命中 {primary['samples'] - primary['up']} 条。"
+                      f"主预测、量价校准和平盘修正的 Brier 误差依次为 {primary['brier']:.5f}、"
+                      f"{paired['trial']['brier']:.5f}、{paired['flatHistory']['brier']:.5f}。"])
+    else:
+        lines.extend(['', '暂无三种概率齐全且十点价格有效的配对样本。'])
+    if quota := check.get('flatHistoryQuota'):
+        summary = '没有可比较的判涨名额。'
+        if quota['slots']:
+            summary = (f"固定 {quota['slots']} 个判涨名额，换股 {quota['replaced']} 次。"
+                       f"按冻结价格确认上涨 {quota['baseUp']} → {quota['trialUp']} 次，"
+                       f"缺有效价格 {quota['baseMissing']} → {quota['trialMissing']} 次。"
+                       f"计入未知结果后，上涨次数差为 {quota['minGain']:+} 至 {quota['maxGain']:+}。")
+        lines.extend(['', summary + f"跳过边界并列 {quota['tied']} 组、概率不齐 {quota['incomplete']} 组。"])
+    differences = [r for r in check['rows'] if 'up' in r and (not r['tradeLabel'] or r.get('directionChanged'))]
+    if differences:
+        lines.extend(['', '| 兑现日 | 股票 | 09:35 价 / 元 | 10:00 价 / 元 | 价格方向 | 交易结算 |',
+                      '|---|---|---:|---:|---|---|'])
+        for r in differences:
+            reason = '方向相反' if r['tradeLabel'] else '无有效结算'
+            lines.append(f"| {r['day']} | {r['code']} | {r['start']:.2f} | {r['end']:.2f} | "
+                         f"{'上涨' if r['up'] else '未涨'} | {reason} |")
+    return lines
+
+
 def markdown(result):
     history = 'flatHistoryVersion' in result
     lines = ['# 开盘方向复盘', '', f"截至 {result['through'][:19].replace('T', ' ')}，上海时间。",
@@ -112,6 +155,8 @@ def markdown(result):
                           f"未结算 {quota['baseMissing']} → {quota['trialMissing']} 次。"
                           f"计入换股中所有未知结果后，上涨次数差最少 {quota['minGain']:+}，最多 {quota['maxGain']:+}。"
                           f"跳过边界并列 {quota['tied']} 组、概率不齐 {quota['incomplete']} 组。"])
+        if check := group.get('priceCheck'):
+            lines.extend(_price_lines(check, trial, corrected))
         for day in group['days']:
             lines.extend(['', f"### {day['day']} 逐股核对", ''])
             if 'trainingThrough' in day:
@@ -178,7 +223,8 @@ if __name__ == '__main__':
     source.add_argument('--database', type=Path, default=Path('data/overnight-research.db'))
     source.add_argument('--archive', type=Path, help='Reproduce a previous run without accessing SQLite')
     parser.add_argument('--count', type=int, default=5, help='Number of recent exchange sessions to read')
-    parser.add_argument('--flat-history', action='store_true', help='Also compare the per-stock flat-rate correction')
+    parser.add_argument('--flat-history', action='store_true',
+                        help='Compare per-stock flat-rate correction and separately score sealed 10:00 prices')
     parser.add_argument('--output', type=Path, default=Path('data/overnight-opening-frozen'))
     args = parser.parse_args()
     run(args.database, args.output, count=args.count, archive=args.archive, flat_history=args.flat_history)

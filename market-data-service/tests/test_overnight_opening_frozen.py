@@ -1,11 +1,16 @@
 import importlib.util
 from copy import deepcopy
+from datetime import timedelta
 import json
 from pathlib import Path
 
 import pytest
 
-from finscope_market_data.overnight import opening_flat_history, opening_frozen, opening_resolution, opening_window
+from finscope_market_data.overnight import opening_flat_history, opening_frozen, opening_frozen_prices, opening_marks
+from finscope_market_data.overnight import opening_resolution, opening_window
+from finscope_market_data.overnight.action_verification import ActionVerificationStore
+from finscope_market_data.overnight.provider import MinuteBatch
+from finscope_market_data.providers.baostock_actions import BaostockActionProvider
 from test_overnight_opening_update import CODES, DAY, START, flow, mixed_opening, opening, outcome, price
 
 spec = importlib.util.spec_from_file_location(
@@ -40,6 +45,7 @@ def test_real_trial_cannot_be_overwritten_and_replays_offline_without_database(e
     result = cli.evaluate(evidence)
     assert original == evidence and not result['eligible']
     group, = result['groups']
+    assert 'priceCheck' not in group
     assert group['mode'] == 'FROZEN_PAIR' and group['quotes'] == 6
     assert group['actual']['samples'] == group['paired']['trial']['samples'] == 2
     assert not group['verified']
@@ -132,6 +138,10 @@ def test_flat_history_capture_uses_frozen_probabilities_and_reproduces_without_a
     assert group['mode'] == 'FROZEN_PAIR'
     assert all(r['flatHistory'] == item['quotes'][r['code']][opening_flat_history.FIELD] for r in group['rows'])
     assert group['flatHistoryQuota']['quotes'] == 6
+    assert group['priceCheck']['missing'] == 6 and not group['priceCheck']['scores']
+    assert '暂无三种概率齐全' in cli.markdown(result)
+    legacy = {k: v for k, v in inputs.items() if k != 'priceComparisonVersion'}
+    assert 'priceCheck' not in opening_frozen.compare(legacy)[0]
     assert group['flatHistoryQuota']['slots'] == sum(r['trial'] > .5 for r in group['rows'])
     assert '缺结算不补位' in cli.markdown(result)
     without_quota = {k: v for k, v in inputs.items() if k != 'quotaVersion'}
@@ -141,6 +151,7 @@ def test_flat_history_capture_uses_frozen_probabilities_and_reproduces_without_a
     with auto.service.store.connect() as db:
         early = opening_frozen.capture(db, START.replace(minute=39), 1, flat_history=True)
     assert 'flatHistoryQuota' not in opening_frozen.compare(early)[0]
+    assert 'priceComparisonVersion' not in early
     assert {s['samples'] for s in group['paired'].values()} == {2}
     assert '三种概率均取当天冻结值' in cli.markdown(result)
     archive = tmp_path / 'paired.json'
@@ -185,6 +196,107 @@ def test_only_missing_history_is_rebuilt_when_resolution_was_already_sealed(mixe
         opening_frozen.compare(inputs)
     with pytest.raises(ValueError, match='version'):
         opening_frozen.compare({**inputs, 'flatHistoryVersion': 'future'})
+
+
+@pytest.fixture
+def marked(mixed_opening, evidence):
+    auto, now, _ = mixed_opening
+    start, _ = opening_marks.bounds(DAY)
+    now[0] = start
+    flat = price(DAY, '10:00').model_copy(update={'open': 11., 'high': 11., 'low': 11.})
+    auto.opening.freeze_marks(start, {
+        CODES[-1]: MinuteBatch([flat], 'SINA_5M_RAW', []),
+        CODES[2]: MinuteBatch([price(DAY, '10:00', 11.5)], 'EASTMONEY_5M_RAW', []),
+        CODES[3]: MinuteBatch([price(DAY, '10:00', 11.1)], 'SINA_5M_RAW', [])})
+    auto.store.put(opening_marks.key(DAY, CODES[4]), {'frozenAt': start.isoformat()})
+    with auto.service.store.connect() as db:
+        return opening_frozen.capture(db, START.replace(hour=11), 1, flat_history=True)
+
+
+def test_prices_keep_trade_disagreements_and_missing_slots_and_reproduce_offline(marked, tmp_path):
+    original = deepcopy(marked)
+    result = cli.evaluate(marked)
+    assert marked == original
+    group, = result['groups']
+    check = group['priceCheck']
+    assert group['actual']['samples'] == group['actual']['up'] == 2
+    assert check['quotes'] == 6 and check['samples'] == 3
+    assert check['directionChanges'] == check['onePrice'] == check['invalid'] == 1
+    assert check['withoutTradeLabel'] == check['missing'] == 2
+    assert not check['verifiedScores']
+    assert set(check['scores']) == {'primary', 'trial', 'flatHistory'}
+    assert all(s['samples'] == 3 and s['up'] == 2 for s in check['scores'].values())
+    assert check['scores']['flatHistory'] == marked['report']['priceDirection']['scores'][opening_flat_history.FIELD]
+    for field in ('quotes', 'slots', 'replaced', 'tied', 'incomplete'):
+        assert check['flatHistoryQuota'][field] == group['flatHistoryQuota'][field]
+    assert {r['code'] for r in check['rows'] if r.get('directionChanged')} == {CODES[-1]}
+    assert all('actualMove' not in r for r in check['rows'])
+    text = cli.markdown(result)
+    assert '当天冻结的十点价格' in text
+    assert f'{CODES[-1]} | 11.00 | 11.00 | 未涨 | 方向相反' in text
+    assert f'{CODES[2]} | 11.00 | 11.50 | 上涨 | 无有效结算' in text
+    archive = tmp_path / 'prices.json'
+    archive.write_text(json.dumps(result))
+    rerun = cli.run(None, tmp_path, archive=archive)
+    assert json.loads(rerun.read_text()) == result and rerun.with_suffix('.md').read_text() == text
+
+
+def test_price_direction_requires_a_matching_seal_and_one_row_per_frozen_quote(marked):
+    with pytest.raises(ValueError, match='price comparison version'):
+        opening_frozen.compare({**marked, 'priceComparisonVersion': 'other'})
+    records = marked['report']['priceDirection']['rows']
+    records.append(records[0])
+    with pytest.raises(ValueError, match='Duplicate frozen price'):
+        opening_frozen.compare(marked)
+    records.pop()
+    last = records.pop()
+    with pytest.raises(ValueError, match='Missing frozen price'):
+        opening_frozen.compare(marked)
+    records.append(last)
+    flat = next(r for r in records if r['code'] == CODES[-1])
+    flat['up'] = True
+    with pytest.raises(ValueError, match='does not match the frozen bars'):
+        opening_frozen.compare(marked)
+    flat['up'] = False
+    marks = marked['evidence'][0]['priceMarks']
+    marks[CODES[-1]]['bar']['amount'] += 1
+    with pytest.raises(ValueError, match='Invalid frozen price mark'):
+        opening_frozen.compare(marked)
+
+
+def test_price_audit_separates_ex_dates_and_shows_only_verified_pairs_in_subgroup(mixed_opening, marked):
+    auto, _, _ = mixed_opening
+    at = START + timedelta(days=1)
+    for code in (CODES[-1], CODES[2]):
+        ActionVerificationStore(auto.service.store).save({
+            'status': 'COVERED', 'instrumentCode': code, 'source': BaostockActionProvider.source,
+            'fromDate': DAY, 'throughDate': DAY, 'exDates': [DAY] if code == CODES[2] else []}, at)
+    with auto.service.store.connect() as db:
+        inputs = opening_frozen.capture(db, at + timedelta(seconds=1), 2, flat_history=True)
+    group, = opening_frozen.compare(inputs)
+    check = group['priceCheck']
+    assert check['exDates'] == check['verified'] == 1 and check['samples'] == 2
+    assert check['flatHistoryQuota']['quotes'] == 6
+    assert check['verifiedScores']['flatHistory']['samples'] == 1
+    assert check['verifiedScores']['flatHistory']['up'] == 0
+
+
+def test_price_quota_compares_swaps_before_excluding_unpriced_or_unpaired_stocks(marked):
+    through = START.replace(hour=11)
+    prices = opening_frozen_prices.index(marked, through)
+    rows = [{'day': DAY, 'code': CODES[0], 'primary': .6, 'trial': .55, 'flatHistory': .4, 'up': True},
+            {'day': DAY, 'code': CODES[2], 'primary': .6, 'trial': .49, 'flatHistory': .49},
+            {'day': DAY, 'code': CODES[-1], 'primary': .6, 'trial': .3, 'flatHistory': .3}]
+    fields = ('primary', 'trial', 'flatHistory')
+    check = opening_frozen_prices.compare(rows, prices, fields, quota=True)
+    quota = check['flatHistoryQuota']
+    assert quota['slots'] == quota['replaced'] == quota['baseMissing'] == quota['trialUp'] == 1
+    assert quota['minGain'] == 0 and quota['maxGain'] == 1
+    assert check['scores']['primary']['samples'] == 2
+    rows[-1]['flatHistory'] = None
+    partial = opening_frozen_prices.compare(rows, prices, fields, quota=True)
+    assert partial['flatHistoryQuota']['incomplete'] == 1
+    assert partial['samples'] == 2 and {s['samples'] for s in partial['scores'].values()} == {1}
 
 
 def test_flat_counts_as_non_rise_and_rounded_probabilities_still_show_the_call():
