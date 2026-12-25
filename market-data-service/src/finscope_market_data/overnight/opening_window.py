@@ -6,7 +6,8 @@ import logging
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_direction, opening_extremes, opening_update as model
-from finscope_market_data.overnight import opening_flat, opening_gap, opening_persistence, tail_selection_review as review
+from finscope_market_data.overnight import opening_flat, opening_gap, opening_marks, opening_persistence
+from finscope_market_data.overnight import tail_selection_review as review
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.source_comparison import on_time
@@ -118,6 +119,7 @@ def valid_plan(plan, day, through):
     return (plan['version'] == model.VERSION and plan['origin'] == 'FORWARD' and plan['day'] == day
             and intact(plan) and start <= datetime.fromisoformat(plan['frozenAt']) < min(end, through)
             and ('quoteNotBefore' not in plan or plan['quoteNotBefore'] == quote_start(day).isoformat())
+            and ('priceMarkVersion' not in plan or plan['priceMarkVersion'] == opening_marks.VERSION)
             and (balance is None or (balance.get('version') == opening_direction.BALANCED_VERSION
                  and balance.get('cohortId') == cohort['trainingId']))
             and (confirmation is None or (balance is not None
@@ -317,7 +319,7 @@ class OpeningWindow:
         self.complete = False
 
     @staticmethod
-    def _pending_exit(db, row, cutoff, due, now):
+    def _pending_exit(db, row, cutoff, due, now, *, needs_mark):
         result = db.execute('SELECT payload FROM overnight_prediction WHERE id=?', (row['reportId'],)).fetchone()
         if not result:
             return None
@@ -325,7 +327,7 @@ class OpeningWindow:
         if (report.get('targetDate') != str(now.date()) or report.get('instrumentCode') != row['code']
                 or report.get('id') != row['reportId'] or report.get('cutoff') != cutoff
                 or report.get('evidenceKind') != 'FORWARD' or not report.get('request')
-                or model.TARGET in first_labels(db, report, now)):
+                or (not needs_mark and model.TARGET in first_labels(db, report, now))):
             return None
         # Count actual post-maturity fetches, not cached recomputations or pre-open retries.
         attempts, last = db.execute('''SELECT COUNT(*), MAX(observed_at) FROM overnight_outcome
@@ -339,31 +341,55 @@ class OpeningWindow:
     def pending_exits(self, now):
         """Prioritize today's sealed quotes until their first 10:00 result is published."""
         day = str(now.date())
-        due = datetime.fromisoformat(f'{day}T{model.TARGET}:03')
-        if not due <= now < now.replace(hour=11, minute=30, second=0, microsecond=0):
+        due, end = opening_marks.bounds(day)
+        if not due <= now < end:
             return []
         with self.service.store.connect() as db:
             db.execute('BEGIN')
             plan = read(db, plan_key(day))
             if not plan or not plan.get('model') or not valid_plan(plan, day, now):
                 return []
-            verified = set()
+            needs_mark = {}
             for code in codes(plan['groups']):
                 record = read(db, quote_key(day, code))
                 try:
                     if record and verified_quote(plan, code, record, now):
-                        verified.add(code)
+                        needs_mark[code] = 'priceMarkVersion' in plan and not db.execute(
+                            'SELECT 1 FROM overnight_automation_meta WHERE key=?',
+                            (opening_marks.key(day, code),)).fetchone()
                 except (KeyError, ValueError, TypeError):
                     logger.warning('Invalid frozen opening quote for %s on %s', code, day, exc_info=True)
             pending = []
             for cutoff, group in plan['groups'].items():
                 for row in group['rows']:
-                    if row['code'] not in verified:
+                    if row['code'] not in needs_mark:
                         continue
-                    result = self._pending_exit(db, row, cutoff, due, now)
+                    result = self._pending_exit(db, row, cutoff, due, now, needs_mark=needs_mark[row['code']])
                     if result:
                         pending.append(result)
             return [report for _, report in sorted(pending, key=lambda item: item[0])]
+
+    def freeze_marks(self, requested, fresh):
+        """Reuse only the provider responses from the scheduled ten o'clock refresh."""
+        day = str(requested.date())
+        start, end = opening_marks.bounds(day)
+        if not start <= requested < end:
+            return
+        plan = self.store.get(plan_key(day))
+        if not plan or not plan.get('priceMarkVersion') or not valid_plan(plan, day, requested):
+            return
+        names = set(codes(plan['groups']))
+        for code, batch in fresh.items():
+            if code not in names:
+                continue
+            try:
+                bar = opening_marks.target(batch, day)
+                quote = self.store.get(quote_key(day, code))
+                if bar and quote and verified_quote(plan, code, quote, requested):
+                    self.store.freeze_window(opening_marks.key(day, code), self.service.clock, requested, end,
+                        lambda at: opening_marks.snapshot(quote, bar, batch.source, requested, at))
+            except (KeyError, TypeError, ValueError):
+                logger.warning('Invalid opening mark for %s on %s', code, day, exc_info=True)
 
     def _fetch(self, plan, code, start, end):
         clock = self.service.clock
@@ -402,7 +428,7 @@ class OpeningWindow:
                 value = prepare(db, day)
             plan = self.store.freeze_window(plan_key(day), self.service.clock, start, end,
                 lambda at: seal({**value, 'origin': 'FORWARD', 'frozenAt': at.isoformat(),
-                                 'quoteNotBefore': earliest.isoformat()}))
+                                 'quoteNotBefore': earliest.isoformat(), 'priceMarkVersion': opening_marks.VERSION}))
         if not plan or not plan.get('model'):
             self.complete = bool(plan)
             return

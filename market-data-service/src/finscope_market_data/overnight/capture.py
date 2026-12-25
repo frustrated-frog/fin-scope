@@ -99,7 +99,9 @@ class OvernightCapture:
         # Settlement is independent of whether capture is enabled, and covers all archives.
         due = self.opening.pending_exits(now) if self.opening else []
         if due:
-            self.service.refresh_reports(due, now)
+            fresh = self.service.refresh_reports(due, now)
+            if fresh:
+                self.opening.freeze_marks(now, fresh)
             return
         if self.last_settlement is None or now - self.last_settlement >= timedelta(minutes=5):
             self.service.refresh_outcomes()

@@ -8,6 +8,7 @@ import pytest
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_accuracy, opening_activity, opening_direction, opening_extremes
 from finscope_market_data.overnight import opening_flat, opening_gap, opening_persistence, opening_update as model
+from finscope_market_data.overnight import opening_marks
 from finscope_market_data.overnight import opening_review as review, opening_window as window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.automation import OvernightAutomation
@@ -16,6 +17,7 @@ from finscope_market_data.overnight.direction_dataset import TARGET
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.provider import MinuteBatch
 from finscope_market_data.overnight.service import OvernightService
+from finscope_market_data.providers.baostock_actions import BaostockActionProvider
 from test_overnight_automation import flow
 
 DAY = '2026-12-21'
@@ -109,7 +111,7 @@ def test_freeze_plan_early_but_delay_request_even_after_restart(opening):
         assert not window.verified_quote(plan, CODES[0], changed, END)
     del edited['requestedAt']
     assert not window.verified_quote(plan, CODES[0], window.seal(edited), END)
-    earlier = {k: v for k, v in plan.items() if k not in ('fingerprint', 'quoteNotBefore')}
+    earlier = {k: v for k, v in plan.items() if k not in ('fingerprint', 'quoteNotBefore', 'priceMarkVersion')}
     assert not window.valid_plan(window.seal({**earlier, 'quoteNotBefore': PLAN_START.isoformat()}), DAY, END)
     legacy = window.seal(earlier)
     original = window.seal({**edited, 'planId': legacy['fingerprint'],
@@ -174,11 +176,12 @@ def test_ten_oclock_refresh_prioritizes_sealed_quotes_once_across_lists_and_rest
 
     def fetch(code, at):
         calls[code] += 1
-        return [price(previous, '14:40'), price(previous, '14:55'), price(DAY, '10:00', 11.22)]
+        bars = [price(previous, '14:40'), price(previous, '14:55'), price(DAY, '10:00', 11.22)]
+        return MinuteBatch(bars, 'SINA_5M_RAW', [])
 
     service = OvernightService(auto.service.store, SimpleNamespace(fetch=fetch), lambda: now[0])
     capture = OvernightCapture(service, auto.opening)
-    now[0] = START.replace(hour=10, minute=0, second=2)
+    now[0] = START.replace(hour=10, minute=0, second=19)
     capture.last_settlement = now[0]
     capture.tick()
     assert not calls
@@ -193,6 +196,10 @@ def test_ten_oclock_refresh_prioritizes_sealed_quotes_once_across_lists_and_rest
     assert not restarted.opening.pending_exits(now[0])
     with service.store.connect() as db:
         scores = review.report(db, now[0], count=1)
+        prices = scores['priceDirection']
+        assert prices['quotes'] == prices['samples'] == 6
+        assert prices['withoutTradeLabel'] == prices['onePrice'] == 0
+        assert prices['scores']['probability']['up'] == 6 and not prices['verifiedScores']
         paired = scores['moveBlendByStock'][0]
         assert paired['duplicates'] == paired['comparison']['samples'] == 6
         assert paired['comparison']['previousField'] == 'baseProbability'
@@ -200,6 +207,81 @@ def test_ten_oclock_refresh_prioritizes_sealed_quotes_once_across_lists_and_rest
             assert group['accuracy']['moveBlendComparison']['samples'] == 6
             assert group['samples'] == 6
             assert all(r['actualMove'] == pytest.approx(.02) for r in group['windows'][0]['rows'])
+
+
+def test_first_positive_amount_price_is_separate_from_trade_labels_and_frozen_once(opening):
+    auto, now, _ = opening
+    auto.tick()
+    start, end = opening_marks.bounds(DAY)
+    now[0] = start
+    bar = MinuteBar(ended_at=DAY + 'T10:00', open=11., high=11., low=11., close=11., amount=1.e6)
+
+    def batch(*bars):
+        return MinuteBatch(bars, 'SINA_5M_RAW', [])
+
+    revised = price(DAY, '10:00', 11.5)
+    auto.opening.freeze_marks(start, {
+        CODES[0]: batch(bar), CODES[1]: batch(revised), CODES[2]: batch(bar, revised),
+        CODES[3]: batch(bar.model_copy(update={'amount': 0})), CODES[4]: batch(price(DAY, '10:05')),
+        CODES[5]: MinuteBatch([bar], 'CACHE', [])})
+    first = auto.store.get(opening_marks.key(DAY, CODES[0]))
+    assert first and first['bar']['close'] == 11.
+    with auto.service.store.connect() as db:
+        assert review.report(db, start, count=1)['priceDirection'] is None
+    now[0] += timedelta(seconds=2)
+    restarted = OvernightAutomation(auto.service, auto.scanner).opening
+    restarted.freeze_marks(now[0], {CODES[0]: batch(revised)})
+    assert auto.store.get(opening_marks.key(DAY, CODES[0])) == first
+    archive = []
+    with auto.service.store.connect() as db:
+        result = review.report(db, now[0], count=1, archive=archive)
+        assert all(g['samples'] == 0 for g in result['groups'])
+        prices = result['priceDirection']
+        assert prices['quotes'] == 6 and prices['samples'] == prices['withoutTradeLabel'] == 2
+        assert prices['onePrice'] == 1 and prices['missing'] == 4
+        assert prices['scores']['probability']['up'] == 1
+        assert archive[0]['priceMarks'] == {code: auto.store.get(opening_marks.key(DAY, code)) for code in CODES[:2]}
+        assert review.report(db, now[0], count=1, replay=True)['priceDirection'] is None
+    now[0] = end
+    restarted.freeze_marks(start, {CODES[2]: batch(revised)})
+    assert not auto.store.get(opening_marks.key(DAY, CODES[2]))
+    check = end + timedelta(days=1)
+    for code in CODES[:2]:
+        ActionVerificationStore(auto.service.store).save({
+            'status': 'COVERED', 'instrumentCode': code, 'source': BaostockActionProvider.source,
+            'fromDate': DAY, 'throughDate': DAY, 'exDates': [DAY] if code == CODES[1] else []}, check)
+    with auto.service.store.connect() as db:
+        prices = review.report(db, check + timedelta(seconds=1), count=2)['priceDirection']
+        assert prices['exDates'] == prices['samples'] == prices['verified'] == 1
+        assert prices['verifiedScores']['probability']['up'] == 0
+    auto.store.put(opening_marks.key(DAY, CODES[0]), {**first, 'source': 'EASTMONEY_5M_RAW'})
+    with auto.service.store.connect() as db:
+        prices = review.report(db, now[0], count=1)['priceDirection']
+        assert prices['invalid'] == prices['samples'] == 1
+
+
+def test_cached_settlement_does_not_satisfy_a_missing_fresh_price(opening):
+    auto, now, _ = opening
+    auto.tick()
+    now[0] = opening_marks.bounds(DAY)[0]
+    previous = previous_session(START.date())
+    for code in CODES:
+        auto.service.store.save_bars(code, [price(previous, '14:40'), price(previous, '14:55'), price(DAY, '10:00')])
+
+    def timeout(code, at):
+        raise TimeoutError
+
+    service = OvernightService(auto.service.store, SimpleNamespace(fetch=timeout), lambda: now[0])
+    capture = OvernightCapture(service, auto.opening)
+    capture.tick()
+    now[0] += timedelta(seconds=1)
+    with service.store.connect() as db:
+        result = review.report(db, now[0], count=1)
+        assert all(g['samples'] == 3 for g in result['groups'])
+        assert result['priceDirection']['missing'] == 6
+    assert len(auto.opening.pending_exits(now[0])) == 6
+    now[0] += timedelta(minutes=2)
+    assert len(auto.opening.pending_exits(now[0])) == 12
 
 
 def test_ten_oclock_refresh_excludes_invalid_quotes_and_bounds_failure_retries(opening):

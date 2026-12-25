@@ -130,14 +130,16 @@ class OvernightService:
     def refresh_reports(self, pending, now):
         codes = list(dict.fromkeys(r['instrumentCode'] for r in pending))[:3]
         if not codes:
-            return
-        failures = {}
+            return {}
+        failures, fresh = {}, {}
         # The scheduler and manual refresh share the same three-stock request limit.
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = {code: pool.submit(self.provider.fetch, code, now) for code in codes}
             for code, future in futures.items():
                 try:
-                    self.store.save_bars(code, future.result())
+                    batch = future.result()
+                    self.store.save_bars(code, batch)
+                    fresh[code] = batch
                 except Exception as error:
                     failures[code] = f'到期行情更新失败：{type(error).__name__}；结算仅使用已有缓存'
         observed = self.clock()
@@ -150,3 +152,5 @@ class OvernightService:
             result['quoteRefreshAt'] = now.isoformat()
             result['warnings'] = [failures[code]] if code in failures else []
             self.store.outcome(report['id'], observed, result)
+        # Callers collecting first-observed prices must never use the settlement cache as fresh evidence.
+        return fresh

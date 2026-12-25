@@ -6,7 +6,8 @@ from statistics import fmean
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_direction, opening_extremes, opening_update as model
-from finscope_market_data.overnight import opening_flat, opening_gap, opening_persistence, opening_window as window
+from finscope_market_data.overnight import opening_flat, opening_gap, opening_marks, opening_persistence
+from finscope_market_data.overnight import opening_window as window
 from finscope_market_data.overnight import v2_evidence
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.tail_selection import TARGET
@@ -258,8 +259,36 @@ def sessions(through, count, replay):
         yield str(cursor)
 
 
+def price_direction(db, day, quotes, through, settled, marks):
+    for code, quote in quotes.items():
+        row = {'day': day, 'code': code, 'tradeLabel': code in settled, 'status': 'NO_MARK'}
+        try:
+            mark = window.read(db, opening_marks.key(day, code))
+            if mark is not None and datetime.fromisoformat(mark['frozenAt']) >= through:
+                mark = None
+        except (KeyError, TypeError, ValueError):
+            yield {**row, 'status': 'INVALID_MARK'}
+            continue
+        if mark is None:
+            yield row
+            continue
+        if not opening_marks.verified(mark, quote, day, through):
+            yield {**row, 'status': 'INVALID_MARK'}
+            continue
+        marks[code] = mark
+        action, _ = v2_evidence.exit_action(db, code, day, through)
+        if action == 'EX_DATE':
+            yield {**row, 'status': 'EX_DATE'}
+            continue
+        bar, start = mark['bar'], quote['bar']['close']
+        yield {**row, 'status': 'PRICED', 'verified': action == 'VERIFIED', 'start': start,
+               'end': bar['close'], 'up': bar['close'] > start, 'onePrice': bar['high'] == bar['low'],
+               'source': mark['source'], 'frozenAt': mark['frozenAt'],
+               **{k: quote[k] for k in ('probability', *opening_direction.FIELDS) if k in quote}}
+
+
 def report(db, through, *, replay=False, count=5, archive=None):
-    windows, skipped = [], []
+    windows, skipped, prices = [], [], []
     for day in sessions(through, count, replay):
         plan = window.prepare(db, day) if replay else window.read(db, window.plan_key(day))
         if not plan:
@@ -282,10 +311,10 @@ def report(db, through, *, replay=False, count=5, archive=None):
                 record = window.read(db, window.quote_key(day, code))
                 if record and window.verified_quote(plan, code, record, through):
                     quotes[code] = record
-        if archive is not None:
-            archive.append({'plan': plan, 'quotes': quotes})
+        settled, marks = set(), {}
         for cutoff, group in plan['groups'].items():
             rows = [evaluate_row(db, day, group['costBps'], r, quotes.get(r['code']), through) for r in group['rows']]
+            settled.update(r['code'] for r in rows if r['status'] == 'SETTLED')
             for row in rows:
                 if model.BLEND in row:
                     row['moveBlendFallback'] = False
@@ -320,6 +349,10 @@ def report(db, through, *, replay=False, count=5, archive=None):
                             'costBps': group['costBps'], 'trainingThrough': plan['model']['through'],
                             'directionSelection': selection, 'levelOnly': level_only,
                             'rows': rows, **metrics(rows)})
+        if not replay and plan.get('priceMarkVersion') and through > opening_marks.bounds(day)[0]:
+            prices.extend(price_direction(db, day, quotes, through, settled, marks))
+        if archive is not None:
+            archive.append({'plan': plan, 'quotes': quotes, 'priceMarks': marks})
     groups = []
     for cutoff, cost in sorted({(w['cutoff'], w['costBps']) for w in windows}):
         same = [w for w in windows if w['cutoff'] == cutoff and w['costBps'] == cost]
@@ -336,6 +369,8 @@ def report(db, through, *, replay=False, count=5, archive=None):
         groups.append(group)
     return {'version': model.VERSION, 'origin': 'REPLAY' if replay else 'FORWARD',
             'through': through.isoformat(), 'groups': groups, 'skipped': skipped,
+            'priceDirection': opening_marks.summarize(prices, ('probability', *opening_direction.FIELDS))
+            if prices else None,
             'moveBlendByStock': by_stock(windows, model.BLEND),
             'fusedByStock': by_stock(windows, opening_direction.FUSED),
             'reboundByStock': by_stock(windows, opening_direction.REBOUND),
