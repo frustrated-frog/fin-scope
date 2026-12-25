@@ -208,6 +208,8 @@ class ProviderAttempt(BaseModel):
     error_type: str | None = None
     error_message: str | None = None
     retry_count: int = Field(default=0, ge=0)
+    # Poll-only evidence. Do not replay it as a new observation from a saved envelope.
+    latest_bar: datetime | None = Field(default=None, exclude=True)
 
 
 class StockQuote(BaseModel):

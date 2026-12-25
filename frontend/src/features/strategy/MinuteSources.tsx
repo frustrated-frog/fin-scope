@@ -6,6 +6,7 @@ import './MinuteSources.css';
 type Counts = Record<string, number>;
 type Feed = {
   tracked: number; requested: number; outcomes: Counts; routes: Record<string, Counts>;
+  delayedThrough?: Record<string, string>;
   maxStaleSeconds: number | null; maxDurationMs: number | null;
 };
 type Inputs = {
@@ -16,6 +17,7 @@ type Round = {
   started: string; phase: string; account: string | null; latest: string | null;
   requested: number | null; received: number | null; current: number | null;
   timedOut: number | null; routes?: Record<string, Counts>; outcomes?: Counts;
+  delayedThrough?: Record<string, string>;
 };
 export type SourceSlot = {
   at: string; polls: number;
@@ -78,7 +80,11 @@ function classify(slot: SourceSlot, other?: Inputs | null): Mark {
   return 'rest';
 }
 
-function FeedSummary({ feed, polls }: { feed?: Feed | null; polls: number }) {
+function routeResult(events: Counts, day: string, delayed?: string) {
+  return counts(events) + (delayed ? ' · 旧线最晚至 ' + labelTime(delayed, day) : '');
+}
+
+function FeedSummary({ feed, polls, day }: { feed?: Feed | null; polls: number; day: string }) {
   if (!feed) {
     return <p className="mn-note">{polls
       ? '未留存入口记录。当期数沿用轮询日志，旧记录只按时间标签统计，无法判断请求失败原因。'
@@ -91,7 +97,7 @@ function FeedSummary({ feed, polls }: { feed?: Feed | null; polls: number }) {
     </div>
     {feed.requested > 0 && <div><b>取价结果</b>{counts(feed.outcomes, true)}</div>}
     {Object.entries(feed.routes).map(([route, events]) =>
-      <div key={route}><b>{routes[route] ?? '其他入口'}</b>{counts(events)}</div>)}
+      <div key={route}><b>{routes[route] ?? '其他入口'}</b>{routeResult(events, day, feed.delayedThrough?.[route])}</div>)}
   </div>;
 }
 
@@ -147,7 +153,7 @@ function SourceDetail({ row, audit }: { row: Row; audit: SourceAudit }) {
       <button type="button" aria-pressed={!wholeDay} onClick={() => setWholeDay(false)}>{row.at} 时段</button>
       <button type="button" aria-pressed={wholeDay} onClick={() => setWholeDay(true)}>全天</button>
     </div>
-    <FeedSummary feed={wholeDay ? audit.feed : row.feed} polls={wholeDay ? audit.polls.runs : row.polls} />
+    <FeedSummary feed={wholeDay ? audit.feed : row.feed} polls={wholeDay ? audit.polls.runs : row.polls} day={audit.day} />
   </div>;
 }
 
@@ -169,7 +175,7 @@ function RoundHistory({ row, day }: { row: Row; day: string }) {
           <td>{p.outcomes ? <>
             {counts(p.outcomes, true) || '无订阅'}
             {Object.entries(p.routes ?? {}).map(([route, events]) =>
-              <small key={route}>{routes[route] ?? '其他入口'} · {counts(events)}</small>)}
+              <small key={route}>{routes[route] ?? '其他入口'} · {routeResult(events, day, p.delayedThrough?.[route])}</small>)}
           </> : '未留存入口记录'}</td>
         </tr>)}</tbody>
       </table>

@@ -169,3 +169,17 @@ async def test_naive_required_close_is_rejected_before_network_and_health_update
     with pytest.raises(ValueError, match="时区"):
         await live(router, END.replace(tzinfo=None))
     assert not http.routes
+
+
+async def test_live_delay_wins_over_matching_cache_label_and_future_bar_is_never_a_receipt(tmp_path):
+    router, _ = routing(tmp_path, [TARGET], [PREVIOUS, NEXT], [NEXT], [NEXT], [NEXT])
+    await live(router)
+    stale = await live(router)
+    assert stale.quality_status == QualityStatus.STALE_FALLBACK and stale.as_of == END
+    assert [a.latest_bar for a in stale.attempts] == [END - timedelta(minutes=5), None]
+    assert "latest_bar" not in stale.model_dump_json()
+    rejected = QuoteWindow(stale.data, stale, expected=END)
+    assert not rejected and rejected.observed == END - timedelta(minutes=5)
+    later = await live(router)
+    assert all(a.latest_bar is None for a in later.attempts)
+    assert not QuoteWindow(later.data, later, expected=END)

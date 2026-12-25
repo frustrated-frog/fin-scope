@@ -26,6 +26,10 @@ class QuoteWindow(list):
             self.blocked = _rejection(rows, envelope, expected)
         self.observed = rows[-1].observed_at if rows else None
         self.route_trace = minute_sources.route_trace(envelope)
+        if self.blocked in ("UNAVAILABLE", "STALE_FALLBACK"):
+            # A real delayed response is better timing evidence than a cached label.
+            self.observed = max((at for _, _, _, at in self.route_trace if at and at <= expected),
+                                default=self.observed)
         self.stale_age_seconds = getattr(envelope, "stale_age_seconds", None)
         super().__init__(rows if self.blocked is None else [])
         self.source = {name: getattr(envelope, name, None) for name in ("source_code", "source_family", "quality_status")}

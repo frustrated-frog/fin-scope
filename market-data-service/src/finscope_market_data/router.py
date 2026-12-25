@@ -32,6 +32,12 @@ from finscope_market_data.providers.base import (
 from finscope_market_data.snapshot_store import SnapshotStore
 
 
+class _MissingClose(NoInstrumentData):
+    def __init__(self, reason: str, latest_bar: datetime | None):
+        super().__init__(reason, "该证券暂无目标收线")
+        self.latest_bar = latest_bar
+
+
 class ProviderRouter:
     def __init__(
         self,
@@ -288,6 +294,7 @@ class ProviderRouter:
                             duration_ms=int((perf_counter() - started) * 1000),
                             error_type=(error.error_type if isinstance(error, ProviderError) else "UNEXPECTED_ERROR"),
                             error_message=str(error),
+                            latest_bar=error.latest_bar if isinstance(error, _MissingClose) else None,
                             retry_count=retry_count,
                         )
                     )
@@ -373,7 +380,7 @@ class ProviderRouter:
             bars[bar.observed_at] = bar
         if target not in bars:
             reason = "LATE_BAR" if all(bar.observed_at < target for bar in data) else "MISSING_TARGET"
-            raise NoInstrumentData(reason, "该证券暂无目标收线")
+            raise _MissingClose(reason, max(bars, default=None))
         return [bars[at] for at in sorted(bars)]
 
     @staticmethod

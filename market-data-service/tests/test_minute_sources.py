@@ -42,6 +42,10 @@ async def test_backup_recovery_keeps_both_polls_and_respects_capacity(tmp_path, 
         assert slots["14:05"]["decision"] is None
         assert result["feed"]["outcomes"] == {"UNAVAILABLE": 1}
         assert result["feed"]["routes"] == {"primary": {"LATE_BAR": 1}, "standby": {"LATE_BAR": 1}}
+        previous = (END - timedelta(minutes=5)).isoformat()
+        assert slots["14:05"]["batch"]["latest"] == previous
+        assert slots["14:05"]["coverage"] == {"runs": 1, "requested": 1, "received": 1, "current": 0}
+        assert result["feed"]["delayedThrough"] == {"primary": previous, "standby": previous}
         assert not slots["14:00"]["feed"] and result["snapshots"] == 0
     now += timedelta(seconds=25)
     await lab.tick()
@@ -54,7 +58,7 @@ async def test_backup_recovery_keeps_both_polls_and_respects_capacity(tmp_path, 
         assert result["feed"]["requested"] == 2
         assert result["feed"]["routes"] == {"primary": {"LATE_BAR": 2}, "standby": {"LATE_BAR": 1, "OK": 1}}
         assert result["feed"]["outcomes"] == {"UNAVAILABLE": 1, "FRESH_FALLBACK": 1}
-        assert slot["coverage"] == {"runs": 2, "requested": 2, "received": 1, "current": 1}
+        assert slot["coverage"] == {"runs": 2, "requested": 2, "received": 2, "current": 1}
         assert slot["batch"]["account"]["outcome"] == "COMMITTED"
         assert slot["decision"]["inputs"] == {
             "expected": 1, "used": 1, "primary": 0, "standby": 1, "cached": 0, "unusedCached": 0, "unknown": 0,

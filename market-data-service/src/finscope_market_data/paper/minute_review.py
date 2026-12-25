@@ -161,6 +161,8 @@ def _round(row, receipts):
     if receipt is not None:
         result["routes"] = receipt["routes"]
         result["outcomes"] = receipt["outcomes"]
+        if "delayedThrough" in receipt:
+            result["delayedThrough"] = receipt["delayedThrough"]
     return result
 
 

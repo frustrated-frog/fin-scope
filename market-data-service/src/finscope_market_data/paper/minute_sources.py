@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from zlib import decompress
 
 from ..models import QualityStatus
+from .engine import SHANGHAI
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS paper_minute_source_poll (
@@ -32,7 +33,7 @@ def _result(attempt):
 
 def route_trace(envelope):
     # No hostnames, exception messages, URLs, or arbitrary provider identifiers.
-    return [(_ROUTES.get(a.provider_code, "other"), _result(a), a.duration_ms)
+    return [(_ROUTES.get(a.provider_code, "other"), _result(a), a.duration_ms, a.latest_bar)
             for a in getattr(envelope, "attempts", ())]
 
 
@@ -56,6 +57,7 @@ def record(db, started, codes, data, pending, current):
     outcomes = Counter()
     routes = defaultdict(Counter)
     failures = defaultdict(list)
+    delayed = {}
     max_age = None
     max_ms = None
     for code in sorted(codes):
@@ -65,8 +67,10 @@ def record(db, started, codes, data, pending, current):
         age = getattr(window, "stale_age_seconds", None)
         if outcome == "STALE_FALLBACK" and age is not None:
             max_age = max(age, max_age or 0)
-        for route, result, ms in getattr(window, "route_trace", ()):
+        for route, result, ms, latest in getattr(window, "route_trace", ()):
             routes[route][result] += 1
+            if latest is not None:
+                delayed[route] = max(delayed.get(route, ""), latest.astimezone(SHANGHAI).isoformat())
             if result != "CIRCUIT_OPEN":
                 max_ms = max(ms, max_ms or 0)
             if result != "OK":
@@ -75,6 +79,8 @@ def record(db, started, codes, data, pending, current):
         "outcomes": outcomes, "routes": routes, "maxStaleSeconds": max_age,
         "maxDurationMs": max_ms, "failures": failures,
     }
+    if delayed:
+        receipt["delayedThrough"] = delayed
     db.execute("INSERT OR IGNORE INTO paper_minute_source_poll VALUES(?,?)",
                (started.isoformat(), json.dumps(receipt, separators=(",", ":"))))
 
@@ -94,13 +100,17 @@ def summarize(receipts):
         return None
     outcomes = Counter()
     routes = defaultdict(Counter)
+    delayed = {}
     for row in rows:
         outcomes.update(row["outcomes"])
         for route, events in row["routes"].items():
             routes[route].update(events)
+        for route, stamp in row.get("delayedThrough", {}).items():
+            delayed[route] = max(delayed.get(route, ""), stamp)
     return {
         "tracked": len(rows), "requested": sum(outcomes.values()), "outcomes": dict(outcomes),
         "routes": dict(routes),
+        **({"delayedThrough": delayed} if delayed else {}),
         "maxStaleSeconds": max((r["maxStaleSeconds"] for r in rows if r["maxStaleSeconds"] is not None), default=None),
         "maxDurationMs": max((r["maxDurationMs"] for r in rows if r["maxDurationMs"] is not None), default=None),
     }

@@ -79,6 +79,7 @@ it('分开显示股票取价结果和双入口记录，部分轮次缺记录时�
   const feed = {
     tracked: 1, requested: 3, outcomes: { FRESH_FALLBACK: 1, STALE_FALLBACK: 1, TIMEOUT: 1 },
     routes: { primary: { DNS_ERROR: 1, CIRCUIT_OPEN: 1 }, standby: { OK: 1, LATE_BAR: 1 } },
+    delayedThrough: { standby: at('14:05:00') },
     maxDurationMs: 890, maxStaleSeconds: 300,
   };
   const slot: SourceSlot = {
@@ -95,7 +96,7 @@ it('分开显示股票取价结果和双入口记录，部分轮次缺记录时�
   expect(details().getByText(/留存 1\/2 轮 · 3 只次.*300 秒.*890 ms/)).toBeVisible();
   expect(details().getByText(/备用通过 1 · 缓存拦截 1 · 批次截止未返回 1/)).toBeVisible();
   expect(details().getByText(/域名解析失败 1 · 熔断跳过 1/)).toBeVisible();
-  expect(details().getByText(/返回目标线 1 · 行情滞后 1/)).toBeVisible();
+  expect(details().getByText(/返回目标线 1 · 行情滞后 1 · 旧线最晚至 14:05:00/)).toBeVisible();
   expect(screen.getByText(/仅 1\/2 轮留有完整计数/)).toBeVisible();
   fireEvent.click(details().getByRole('button', { name: '全天' }));
   expect(details().getByText(/留存 3\/4 轮 · 5 只次/)).toBeVisible();
