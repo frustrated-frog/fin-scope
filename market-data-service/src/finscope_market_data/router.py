@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, date, datetime, time, timedelta
-from time import perf_counter
-import sqlite3
 import json
-from typing import Any, Callable
+import socket
+import sqlite3
+from collections.abc import Callable
+from datetime import UTC, date, datetime, time, timedelta
+from math import isfinite
+from time import perf_counter
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from finscope_market_data.health import ProviderHealthRegistry
@@ -21,7 +24,11 @@ from finscope_market_data.models import (
     StockQuote,
     StockSymbol,
 )
-from finscope_market_data.providers.base import MarketDataProvider, NoInstrumentData, ProviderError
+from finscope_market_data.providers.base import (
+    MarketDataProvider,
+    NoInstrumentData,
+    ProviderError,
+)
 from finscope_market_data.snapshot_store import SnapshotStore
 
 
@@ -146,11 +153,16 @@ class ProviderRouter:
         }.get(capability, self.request_budget_seconds))
         deadline = asyncio.get_running_loop().time() + budget
         scope = self._request_scope(capability, kwargs)
+        target = kwargs.get("required_close") if capability is DataCapability.MINUTE_BARS else None
+        closed = target is not None
+        if closed and (not isinstance(target, datetime) or target.tzinfo is None):
+            raise ValueError("目标收线须提供含时区的时间")
         supported = sorted(
             (
                 provider
                 for provider in self.providers
                 if provider.supports(capability, symbol)
+                and getattr(provider, "requires_minute_close", closed) == closed
                 and (
                     provider_family is None
                     or provider.provider_family.upper() == provider_family.strip().upper()
@@ -158,22 +170,28 @@ class ProviderRouter:
             ),
             key=lambda provider: self._priority(provider, capability),
         )
-        candidates = (
-            supported[:1]
-            if provider_mode
-            else [provider for provider in supported if self.health.is_available(provider, capability)]
-        )
+        candidates = supported[:1] if provider_mode else supported
+        if not provider_mode and not closed:
+            candidates = [provider for provider in candidates if self.health.is_available(provider, capability)]
         primary_code = supported[0].provider_code if supported else None
         attempts: list[ProviderAttempt] = []
         for index, provider in enumerate(candidates):
             if asyncio.get_running_loop().time() >= deadline:
                 break
+            if closed and not provider_mode and not self.health.is_available(provider, capability):
+                attempts.append(ProviderAttempt(
+                    provider_code=provider.provider_code, provider_family=provider.provider_family,
+                    success=False, duration_ms=0, error_type="CIRCUIT_OPEN", error_message="此入口正在冷却",
+                ))
+                continue
             started = perf_counter()
             retry_count = 0
             while True:
                 try:
                     data = await self._call_provider(provider, capability, symbol, deadline, kwargs,
                                                      len(candidates) - index)
+                    if closed:
+                        data = self._closed_minutes(data, symbol, target, int(kwargs.get("frequency", 5)))
                     if data is None or data == []:
                         raise ProviderError("EMPTY_DATA", "provider returned no data", True)
                     if capability is DataCapability.DAILY_BARS and require_adjusted and any(b.adjustment != "QFQ" for b in data):
@@ -251,13 +269,16 @@ class ProviderRouter:
                             envelope.warnings.append("数据已获取，但本地快照保存失败")
                     return envelope
                 except Exception as error:
+                    if closed:
+                        error = self._minute_error(error)
                     retryable = not isinstance(error, ProviderError) or error.retryable
                     if not provider_mode and retryable and retry_count < min(self.max_retries, getattr(provider, "max_retries", self.max_retries)) and asyncio.get_running_loop().time() < deadline:
                         retry_count += 1
                         if self.retry_delay_seconds:
                             await asyncio.sleep(self.retry_delay_seconds * retry_count)
                         continue
-                    if not provider_mode and not isinstance(error, NoInstrumentData):
+                    local_timeout = closed and error.error_type in ("LOCAL_QUEUE_TIMEOUT", "REQUEST_BUDGET_EXCEEDED")
+                    if not provider_mode and not local_timeout and not isinstance(error, NoInstrumentData):
                         self.health.record_failure(provider, capability, error)
                     attempts.append(
                         ProviderAttempt(
@@ -316,16 +337,60 @@ class ProviderRouter:
         remaining = deadline - asyncio.get_running_loop().time()
         if remaining <= 0:
             raise ProviderError("REQUEST_BUDGET_EXCEEDED", "数据请求总时间预算已耗尽", False)
+        entered = False
+
         async def call():
+            nonlocal entered
             gate = self._family_locks.setdefault((provider.provider_family, capability), asyncio.Semaphore(2))
             async with gate:
+                entered = True
                 return await provider.fetch(capability, symbol, **kwargs)
         timeout = min(remaining / max(remaining_candidates, 1),
                       getattr(provider, "timeout_seconds", self.provider_timeout_seconds))
         try:
             return await asyncio.wait_for(call(), timeout)
         except TimeoutError as error:
+            if not entered and kwargs.get("required_close") is not None:
+                raise ProviderError("LOCAL_QUEUE_TIMEOUT", "本地行情请求排队超时", False) from error
             raise ProviderError("TIMEOUT", "数据源超过本次调用时间预算", True) from error
+
+    @staticmethod
+    def _closed_minutes(data, symbol, target, frequency):
+        """Verify before recording success or writing a snapshot. Never splice routes."""
+        if not data:
+            raise NoInstrumentData("EMPTY_DATA", "该证券暂无分钟线")
+        bars = {}
+        for bar in data:
+            if (not isinstance(bar, MinutePriceBar) or bar.symbol != symbol or bar.frequency_minutes != frequency
+                    or bar.observed_at.tzinfo is None):
+                raise ProviderError("BAR_IDENTITY_MISMATCH", "分钟线证券、周期或时间错配", False)
+            if bar.observed_at > target:
+                continue
+            if (not all(isfinite(x) for x in (bar.open, bar.high, bar.low, bar.close, bar.volume))
+                    or not 0 < bar.low <= min(bar.open, bar.close) <= max(bar.open, bar.close) <= bar.high
+                    or bar.volume < 0 or bar.observed_at in bars):
+                raise ProviderError("SCHEMA_DRIFT", "分钟线价格、成交量或时间重复异常", False)
+            bars[bar.observed_at] = bar
+        if target not in bars:
+            reason = "LATE_BAR" if all(bar.observed_at < target for bar in data) else "MISSING_TARGET"
+            raise NoInstrumentData(reason, "该证券暂无目标收线")
+        return [bars[at] for at in sorted(bars)]
+
+    @staticmethod
+    def _minute_error(error):
+        """Only store bounded causes, never request URLs or exception bodies."""
+        if isinstance(error, NoInstrumentData):
+            return error
+        cause = error
+        for _ in range(10):
+            if isinstance(cause, socket.gaierror):
+                return ProviderError("DNS_ERROR", "行情域名解析失败")
+            cause = cause.__cause__ or cause.__context__
+            if cause is None:
+                break
+        if isinstance(error, ProviderError):
+            return ProviderError(error.error_type, "分钟行情入口请求失败", error.retryable)
+        return ProviderError("UNEXPECTED_ERROR", "分钟行情入口响应异常", False)
 
     @staticmethod
     def _request_scope(capability, kwargs):
@@ -333,7 +398,8 @@ class ProviderRouter:
             return "|".join(str(kwargs.get(key, default)) for key,default in
                             (("period_end", ""),("report_type", ""),("scope", "CONSOLIDATED")))
         if capability is DataCapability.MINUTE_BARS:
-            return "frequency=" + str(kwargs.get("frequency", 5))
+            scope = "frequency=" + str(kwargs.get("frequency", 5))
+            return scope + "|closed" if kwargs.get("required_close") is not None else scope
         if capability is DataCapability.CORPORATE_ACTIONS:
             return "|".join(str(kwargs.get(key, "")) for key in ("from_date", "to_date"))
         return ""

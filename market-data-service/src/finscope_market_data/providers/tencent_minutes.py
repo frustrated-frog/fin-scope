@@ -1,13 +1,12 @@
 """Recent minute prices; missing amount is explicit and never estimated."""
-from datetime import datetime
-import math
 import asyncio
+import math
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from finscope_market_data.models import DataCapability, MinutePriceBar
-from finscope_market_data.providers.base import ProviderError
+from finscope_market_data.providers.base import NoInstrumentData, ProviderError
 from finscope_market_data.providers.http import ProviderHttpClient
-
 
 MINUTE_HOSTS = ("https://ifzq.gtimg.cn", "https://proxy.finance.qq.com/ifzqgtimg")
 
@@ -19,8 +18,18 @@ class TencentMinuteBarProvider:
     capabilities = {DataCapability.MINUTE_BARS}
     max_retries = 0
 
-    def __init__(self,http=None):
+    def __init__(self, http=None, *, closed_host=None):
         self.http = http or ProviderHttpClient(minimum_interval_seconds=0.15)
+        self.requires_minute_close = closed_host is not None
+        self.hosts = MINUTE_HOSTS
+        if self.requires_minute_close:
+            self.hosts = (MINUTE_HOSTS[closed_host],)
+            self.priority += closed_host
+            self.provider_code = ("TENCENT_MINUTE_PRIMARY", "TENCENT_MINUTE_STANDBY")[closed_host]
+
+    def closed_endpoints(self):
+        """Share the HTTP rate limit, but keep a separate circuit for each live route."""
+        return [TencentMinuteBarProvider(self.http, closed_host=i) for i in range(len(MINUTE_HOSTS))]
 
     def supports(self,capability,symbol):
         return capability is DataCapability.MINUTE_BARS and symbol.market.value in {'SH','SZ'} and not symbol.is_market_pulse_index
@@ -31,12 +40,14 @@ class TencentMinuteBarProvider:
         if frequency not in {1,5,15,30,60} or not 1 <= count <= 320:
             raise ProviderError('INVALID_REQUEST','腾讯分钟周期或数量不支持',False)
         error = None
-        for host in MINUTE_HOSTS:
+        for host in self.hosts:
             try:
                 return await self.read_host(host, symbol, frequency, count)
-            except (ValueError,KeyError,TypeError) as failure:
+            except (ValueError,KeyError,TypeError):
                 error = ProviderError('SCHEMA_DRIFT','腾讯分钟线协议无效',False)
             except ProviderError as failure:
+                if self.requires_minute_close and failure.error_type == "EMPTY_DATA":
+                    raise NoInstrumentData("EMPTY_DATA", "该证券暂无分钟线") from failure
                 error = failure
         raise error
 

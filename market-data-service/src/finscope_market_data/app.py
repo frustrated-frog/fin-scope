@@ -104,9 +104,11 @@ from finscope_market_data.breadth import MarketBreadthService
 def build_router(settings: Settings | None = None) -> ProviderRouter:
     configure_direct_market_access()
     config = settings or Settings()
+    minutes = TencentMinuteBarProvider()
     providers: list[Any] = [
         TencentDailyBarProvider(),
-        TencentMinuteBarProvider(),
+        minutes,
+        *minutes.closed_endpoints(),
         BaostockDailyBarProvider(),
         SinaFinancialStatementsProvider(),
         EastmoneyIndexDailyProvider(),
