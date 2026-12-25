@@ -113,7 +113,8 @@ export interface OpeningGroup extends OpeningMetrics {
     directionSelection?: {
       field: 'baseProbability' | 'cohortProbability' | 'activityProbability' | 'typicalProbability'
         | 'balancedProbability' | 'confirmedProbability' | 'fusedProbability' | 'reboundProbability'
-        | 'persistenceProbability' | 'gapProbability' | 'flatAdjustedProbability' | 'moveBlendProbability';
+        | 'persistenceProbability' | 'gapProbability' | 'flatAdjustedProbability' | 'moveBlendProbability'
+        | 'ceilingBlendProbability';
       days: number; samples: number; through: string | null;
     } | null;
   }>;

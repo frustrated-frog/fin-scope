@@ -7,7 +7,8 @@ import numpy as np
 from sklearn.linear_model import LogisticRegression
 
 from finscope_market_data.discovery.daily_matrix import number
-from finscope_market_data.overnight import continuation, opening_flat, opening_gap, opening_persistence, opening_update
+from finscope_market_data.overnight import continuation, opening_ceiling, opening_flat, opening_gap
+from finscope_market_data.overnight import opening_persistence, opening_update
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.tail_selection import CUTOFFS, MIN_DAYS, MIN_PEERS
 
@@ -30,7 +31,7 @@ FLAT = 'flatAdjustedProbability'
 REFINEMENTS = (('balance', BALANCED), ('confirmation', CONFIRMED), ('fusion', FUSED),
                ('rebound', REBOUND), ('persistence', PERSISTENCE), ('gap', GAP), ('flat', FLAT))
 VERSIONS = tuple(key for _, key in REFINEMENTS)
-FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL, *VERSIONS, opening_update.BLEND)
+FIELDS = (BASE, COHORT, ACTIVITY, TYPICAL, *VERSIONS, opening_update.BLEND, opening_ceiling.FIELD)
 
 
 @dataclass
@@ -249,6 +250,8 @@ def available_fields(cohort, activity, base=None):
     fields = [BASE, COHORT, ACTIVITY]
     if base and base.get('moveBlendVersion') == opening_update.BLEND_VERSION:
         fields.append(opening_update.BLEND)
+        if activity.get('ceiling'):
+            fields.append(opening_ceiling.FIELD)
     if activity.get('typical'):
         fields.append(TYPICAL)
     for key, probability in REFINEMENTS:
@@ -311,7 +314,9 @@ def select(observations, day, *, by_cutoff=None, fields=(BASE, COHORT, ACTIVITY)
     # Each refinement must beat every predecessor, even when a predecessor never became primary.
     improved = {key: all(improves(key, earlier, 'withoutBestVs' + earlier.removesuffix('Probability').capitalize())
                          for earlier in reversed(VERSIONS[:i])) for i, key in enumerate(VERSIONS)}
-    for candidate, previous in ((FLAT, GAP), (opening_update.BLEND, BASE)):
+    improved[opening_ceiling.FIELD] = improves(opening_ceiling.FIELD, opening_update.BLEND, 'withoutBestVsBlend')
+    for candidate, previous in ((FLAT, GAP), (opening_update.BLEND, BASE),
+                                (opening_ceiling.FIELD, opening_update.BLEND)):
         if candidate not in scores or previous not in scores:
             continue
         same = [opening_flat.same_count_correct((code, p[previous], p[candidate], up)
@@ -319,12 +324,17 @@ def select(observations, day, *, by_cutoff=None, fields=(BASE, COHORT, ACTIVITY)
         gains = [a - b for a, b in zip(correct[candidate], same)]
         scores[candidate].update(sameCountCorrect=sum(same), withoutBestVsSameCount=sum(gains) - max(gains))
         improved[candidate] = improved.get(candidate, True) and scores[candidate]['withoutBestVsSameCount'] > 0
-    if opening_update.BLEND in scores:
+    for key in (opening_update.BLEND, opening_ceiling.FIELD):
+        if key not in scores:
+            continue
         # A candidate intended to recover missed rises must gain actual hits on paired days.
-        key = opening_update.BLEND
         extra_hits = sum((p[key] > .5) - (p[BASE] > .5) for batch in rows for up, p in batch if up)
         scores[key]['extraHits'] = extra_hits
         improved[key] = improved[key] and extra_hits > 0 and all(c in per_cutoff for c in CUTOFFS)
+        if key == opening_ceiling.FIELD and improved[key]:
+            lost = sum(p[key] <= .5 < p[opening_update.BLEND] for batch in rows for up, p in batch if up)
+            scores[key]['lostHits'] = lost
+            improved[key] = lost == 0
     # One quote and one forecast per stock. A win on one list cannot cover a loss on the other.
     eligible = [key for key, score in scores.items()
                 if score['withoutBest'] > 0 and score['correct'] > result['constantCorrect']

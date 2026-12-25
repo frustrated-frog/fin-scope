@@ -5,7 +5,8 @@ import json
 import logging
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import opening_activity, opening_direction, opening_extremes, opening_update as model
+from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
+from finscope_market_data.overnight import opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_gap, opening_marks, opening_persistence
 from finscope_market_data.overnight import tail_selection_review as review
 from finscope_market_data.overnight.models import MinuteBar
@@ -144,6 +145,8 @@ def valid_plan(plan, day, through):
                  and (selection['through'] is None or selection['through'] < day)))
             and (activity is None or (cohort is not None and activity.get('version') == opening_activity.VERSION
                  and activity.get('cohortId') == cohort['trainingId']))
+            and (not activity or 'ceiling' not in activity or (fit and fit.get('moveBlendVersion') == model.BLEND_VERSION
+                 and activity['ceiling'] and activity['ceiling'] == opening_ceiling.freeze(plan['groups'], activity, gap)))
             and (extremes is None or (fit is not None and cohort is not None
                  and extremes.get('version') == opening_extremes.VERSION
                  and extremes.get('trainingId') == fit['trainingId']))
@@ -164,6 +167,10 @@ def forecast(plan, code, bar):
         if plan.get('activityModel'):
             values['activityProbability'] = opening_activity.predict(
                 plan['activityModel'], code, bar, values['cohortProbability'])
+            ceiling = plan['activityModel'].get('ceiling')
+            if ceiling:
+                values[opening_ceiling.FIELD] = opening_ceiling.predict(
+                    ceiling['references'].get(code), bar, values[model.BLEND])
             typical = plan['activityModel'].get('typical')
             if typical:
                 values[opening_direction.TYPICAL] = opening_activity.predict_typical(
@@ -293,6 +300,9 @@ def prepare(db, day):
         if plan['cohortModel']:
             plan['activityModel'] = opening_activity.fit(db, holdout, names, day, plan['cohortModel'])
             if plan['activityModel']:
+                ceiling = opening_ceiling.freeze(groups, plan['activityModel'], plan['cohortModel'].get('gap'))
+                if ceiling:
+                    plan['activityModel']['ceiling'] = ceiling
                 forward = {}
                 for cutoff in CUTOFFS:
                     for row in by_cutoff.get(cutoff, ()):

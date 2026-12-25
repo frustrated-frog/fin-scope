@@ -8,7 +8,7 @@ import pytest
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_accuracy, opening_activity, opening_direction, opening_extremes
 from finscope_market_data.overnight import opening_flat, opening_gap, opening_persistence, opening_update as model
-from finscope_market_data.overnight import opening_marks
+from finscope_market_data.overnight import opening_ceiling, opening_marks
 from finscope_market_data.overnight import opening_review as review, opening_window as window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.automation import OvernightAutomation
@@ -702,6 +702,19 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
         assert quote['gapProbability'] > quote['persistenceProbability']
         assert missing['gapProbability'] == missing['persistenceProbability']
         assert quote['flatAdjustedProbability'] < quote['gapProbability']
+        assert quote[opening_ceiling.FIELD] == quote[model.BLEND]
+        guarded = {k: v for k, v in quote.items() if k not in (opening_ceiling.FIELD, 'fingerprint')}
+        assert not window.verified_quote(plan, code, window.seal(guarded), END)
+        assert not window.verified_quote(plan, code, window.seal({**guarded, opening_ceiling.FIELD: .9}), END)
+        altered = {k: v for k, v in plan.items() if k != 'fingerprint'}
+        activity = altered['activityModel']
+        stale = {**activity['ceiling'], 'session': DAY}
+        altered['activityModel'] = {**activity, 'ceiling': stale}
+        assert not window.valid_plan(window.seal(altered), DAY, END)
+        altered['activityModel'] = {k: v for k, v in activity.items() if k != 'ceiling'}
+        no_guard = window.seal(altered)
+        assert window.valid_plan(no_guard, DAY, END)
+        assert window.verified_quote(no_guard, code, window.seal({**guarded, 'planId': no_guard['fingerprint']}), END)
         earlier = {k: v for k, v in quote.items() if k not in ('flatAdjustedProbability', 'fingerprint')}
         assert not window.verified_quote(plan, code, window.seal(earlier), END)
         assert not window.verified_quote(plan, code, window.seal({**earlier, 'flatAdjustedProbability': .99}), END)
@@ -717,6 +730,9 @@ def test_balanced_direction_freezes_both_forecasts_and_rechecks_source(opening, 
         assert window.valid_plan(gap_plan, DAY, END)
         prior_quote = window.seal({**earlier, 'planId': gap_plan['fingerprint']})
         assert window.verified_quote(gap_plan, code, prior_quote, END)
+        old['activityModel'] = altered['activityModel']
+        del edited[opening_ceiling.FIELD]
+        del changed[opening_ceiling.FIELD]
         old['cohortModel'] = {k: v for k, v in baseline.items() if k not in ('gap', 'flat')}
         del edited['flatAdjustedProbability']
         prior = window.seal(old)

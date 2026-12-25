@@ -5,7 +5,8 @@ import json
 from statistics import fmean
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import opening_activity, opening_direction, opening_extremes, opening_update as model
+from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
+from finscope_market_data.overnight import opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_gap, opening_marks, opening_persistence
 from finscope_market_data.overnight import opening_window as window
 from finscope_market_data.overnight import v2_evidence
@@ -24,6 +25,7 @@ COMPARISONS = {
     opening_direction.GAP: ('gap', opening_gap.VERSION, opening_direction.PERSISTENCE),
     opening_direction.FLAT: ('flat', opening_flat.VERSION, opening_direction.GAP),
     model.BLEND: ('moveBlend', model.BLEND_VERSION, opening_direction.BASE),
+    opening_ceiling.FIELD: ('ceilingBlend', opening_ceiling.VERSION, model.BLEND),
 }
 
 
@@ -156,13 +158,13 @@ def paired_accuracy(windows, field):
         result['previousField'] = previous
         result['blockedFalseAlarms'] = result['previous']['falseAlarms'] - result[name]['falseAlarms']
         result['lostHits'] = result['previous']['hits'] - result[name]['hits']
-    if field in (opening_direction.FLAT, model.BLEND):
+    if field in (opening_direction.FLAT, model.BLEND, opening_ceiling.FIELD):
         same = [opening_flat.same_count_correct((r['code'], r[previous], r[field], r['actualMove'] > 0)
                                                   for r in batch) for batch in days]
         extra = [sum(correct(r, field) for r in batch) - n for batch, n in zip(days, same)]
         result.update(sameCountCorrect=sum(same),
                       withoutBestVsSameCount=sum(extra) - max(extra) if len(extra) > 1 else None)
-    if field == model.BLEND:
+    if field in (model.BLEND, opening_ceiling.FIELD):
         result.update(previousField=previous,
                       recoveredHits=sum(r[previous] <= .5 < r[field] and r['actualMove'] > 0 for r in scored),
                       lostHits=sum(r[field] <= .5 < r[previous] and r['actualMove'] > 0 for r in scored),
@@ -318,6 +320,8 @@ def report(db, through, *, replay=False, count=5, archive=None):
             for row in rows:
                 if model.BLEND in row:
                     row['moveBlendFallback'] = False
+                if opening_ceiling.FIELD in row:
+                    row['ceilingBlendFallback'] = row['code'] not in plan['activityModel']['ceiling']['references']
                 if 'activityProbability' in row:
                     row['activityFallback'] = row['code'] not in plan['activityModel']['references']
                 if opening_direction.TYPICAL in row:
@@ -372,6 +376,7 @@ def report(db, through, *, replay=False, count=5, archive=None):
             'priceDirection': opening_marks.summarize(prices, ('probability', *opening_direction.FIELDS))
             if prices else None,
             'moveBlendByStock': by_stock(windows, model.BLEND),
+            'ceilingBlendByStock': by_stock(windows, opening_ceiling.FIELD),
             'fusedByStock': by_stock(windows, opening_direction.FUSED),
             'reboundByStock': by_stock(windows, opening_direction.REBOUND),
             'persistenceByStock': by_stock(windows, opening_direction.PERSISTENCE),

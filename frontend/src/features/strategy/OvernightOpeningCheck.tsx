@@ -30,6 +30,7 @@ const directionNames = {
   gapProbability: '低开缺口反弹',
   flatAdjustedProbability: '窄幅平盘校正',
   moveBlendProbability: '方向与涨跌幅融合',
+  ceilingBlendProbability: '融合预测与价格上限校正',
 };
 
 function DirectionCheck({ stats }: { stats: OpeningDirection }) {

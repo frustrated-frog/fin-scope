@@ -136,6 +136,7 @@ test('explains a constant primary forecast only for the corresponding day', asyn
 test.each([
   ['activityProbability', '开盘量价'],
   ['moveBlendProbability', '方向与涨跌幅融合'],
+  ['ceilingBlendProbability', '融合预测与价格上限校正'],
   ['typicalProbability', '十日走势与量能'],
   ['balancedProbability', '开盘与十点预期差'],
   ['confirmedProbability', '尾盘三时点确认'],
