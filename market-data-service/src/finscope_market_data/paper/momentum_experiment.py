@@ -10,6 +10,7 @@ from pathlib import Path
 from ..forecast import calendar_update
 from ..forecast.trading_calendar import next_session, previous_session
 from . import cross_experiment_archive as archive
+from . import momentum_selection
 from . import momentum_trial as trial
 from .cross_execution import ArchivedTape
 from .engine import SHANGHAI, Rule
@@ -19,11 +20,12 @@ HORIZON = 20
 MAX_HISTORY = 48 * 90
 
 
-def path(database):
-    return database.parent / "momentum-trials" / f"{trial.PROTOCOL}.json"
+def path(database, *, selection=False):
+    protocol = momentum_selection.PROTOCOL if selection else trial.PROTOCOL
+    return database.parent / "momentum-trials" / f"{protocol}.json"
 
 
-def _account(db):
+def _account(db, *, selection=False):
     row = db.execute(
         """SELECT v.id, a.started, v.spec, p.spec FROM paper_version v
            JOIN paper_account a ON a.id=v.id
@@ -48,7 +50,7 @@ def _account(db):
     ):
         raise ValueError("动量账户与原规则的名单、本金或评分不匹配")
     return spec, {
-        "protocol": trial.PROTOCOL,
+        "protocol": momentum_selection.PROTOCOL if selection else trial.PROTOCOL,
         "version": version,
         "started": started,
         "rules": archive.digest([spec, reference["rule"]]),
@@ -100,12 +102,19 @@ def _validate(saved):
         raise ValueError("动量复验登记时刻或观察日程不符")
 
 
-def register(database):
-    destination = path(database)
+def _periods(spec, rows, previous, first, *, audit, selection):
+    if selection:
+        return [momentum_selection.study(spec, rows, previous, first, audit=audit)]
+    curves = trial.replay(spec, rows, previous, audit=audit)
+    return trial.summarize(curves, spec["capital"], first)
+
+
+def register(database, *, selection=False):
+    destination = path(database, selection=selection)
     now = datetime.now(SHANGHAI)
     with ArchivedTape.read(database) as db:
         db.execute("BEGIN")
-        spec, identity = _account(db)
+        spec, identity = _account(db, selection=selection)
         existing = archive.read(destination, identity)
         if existing:
             _validate(existing)
@@ -115,8 +124,7 @@ def register(database):
         rows = _rows(db, identity["version"], identity["started"], last, MAX_HISTORY)
         if not rows or rows[-1][0] != last:
             raise ValueError("请在最近交易日完成收盘估值后登记")
-    curves = trial.replay(spec, rows, identity["started"], audit=True)
-    history = trial.summarize(curves, spec["capital"], rows[0][0][:10])
+    history = _periods(spec, rows, identity["started"], rows[0][0][:10], audit=True, selection=selection)
     result = {
         "base": base,
         "lastAt": last,
@@ -129,7 +137,7 @@ def register(database):
     return archive.publish(destination, identity, created, result)
 
 
-def _observe(db, spec, version, result, end):
+def _observe(db, spec, version, result, end, *, selection=False):
     days = result["schedule"]
     due = [day for day in days if day <= end]
     if not due:
@@ -138,21 +146,20 @@ def _observe(db, spec, version, result, end):
     rows = _rows(db, version, result["lastAt"], last, len(due) * len(trial.CLOCKS))
     if not rows or rows[-1][0] != last:
         return {"elapsed": len(due), "periods": [], "reason": f"缺少 {due[-1]} 收盘，不能用其他日期替代"}
-    curves = trial.replay(spec, rows, result["lastAt"], audit=False)
-    periods = trial.summarize(curves, spec["capital"], days[0])
+    periods = _periods(spec, rows, result["lastAt"], days[0], audit=False, selection=selection)
     return {"elapsed": len(due), "periods": periods}
 
 
-def report(database, version, day, now):
+def report(database, version, day, now, *, selection=False):
     """All GET-like calls are read only, including when no registration exists."""
     with ArchivedTape.read(database) as db:
         db.execute("BEGIN")
-        spec, identity = _account(db)
+        spec, identity = _account(db, selection=selection)
         if version != identity["version"]:
             raise ValueError("请核对最短持有账户编号")
-        saved = archive.read(path(database), identity)
+        saved = archive.read(path(database, selection=selection), identity)
         if not saved:
-            return {"reason": "尚未登记动量复验"}
+            return {"reason": "尚未登记动量选股复验" if selection else "尚未登记动量复验"}
         _validate(saved)
         created = datetime.fromisoformat(saved["createdAt"])
         if created > now or (day and date.fromisoformat(day) < created.date()):
@@ -160,7 +167,7 @@ def report(database, version, day, now):
         result = saved["result"]
         cutoff = _cutoff(now)
         try:
-            observation = _observe(db, spec, version, result, min(day or cutoff, cutoff))
+            observation = _observe(db, spec, version, result, min(day or cutoff, cutoff), selection=selection)
         except (ValueError, TypeError, KeyError, IndexError, zlib.error):
             observation = {"periods": [], "reason": "登记后快照或成交记录未通过核对，暂停计算"}
     return {
@@ -179,6 +186,7 @@ if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--register", action="store_true")
+    parser.add_argument("--selection", action="store_true", help="独立检验入场排序和选股质量")
     parser.add_argument("--date", type=date.fromisoformat)
     args = parser.parse_args()
     calendar_update.restore(args.data_dir)
@@ -186,12 +194,18 @@ if __name__ == "__main__":
     if args.register:
         if args.date:
             parser.error("不能回填登记时间")
-        register(database)
+        register(database, selection=args.selection)
     with ArchivedTape.read(database) as db:
         _, identity = _account(db)
     print(
         json.dumps(
-            report(database, identity["version"], str(args.date) if args.date else None, datetime.now(SHANGHAI)),
+            report(
+                database,
+                identity["version"],
+                str(args.date) if args.date else None,
+                datetime.now(SHANGHAI),
+                selection=args.selection,
+            ),
             ensure_ascii=False,
             allow_nan=False,
         )

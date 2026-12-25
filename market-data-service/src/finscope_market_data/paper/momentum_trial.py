@@ -90,14 +90,12 @@ def _check_frame(at, histories, ready, universe, codes):
             raise ValueError("五分钟快照含缺失、乱序或越过当前决策的行情")
 
 
-def _verify(record, hold, original):
+def verify_hold(record, hold):
     if any(
         hold[field] != record[field]
         for field in ("equity", "cash", "holdings", "events", "scores", "stale", "positionValues", "benchmark")
     ):
         raise ValueError(f"{record['at']} 最短持有回放与原账不一致")
-    if original["equity"] != record["control"] or original["events"] != record["controlEvents"]:
-        raise ValueError(f"{record['at']} 同步原规则回放与原账不一致")
 
 
 def _step(arm, book, sold, original, hold, clock, scores):
@@ -124,15 +122,8 @@ def _step(arm, book, sold, original, hold, clock, scores):
     return current
 
 
-def replay(spec, rows, previous, *, audit):
-    """Independent cash-funded books. Never manufacture a tick for a missing decision."""
-    rule = Rule.model_validate(spec["rule"])
-    if rule.minimumHoldSessions != 2 or spec["capital"] <= 0 or len(set(spec["codes"])) != len(spec["codes"]):
-        raise ValueError("需要有效的两交易日最短持有版本")
-    original = rule.model_copy(update={"minimumHoldSessions": None})
-    books = {arm: new_book(spec["capital"]) for arm in Arm}
-    curves = {arm: [] for arm in Arm}
-    sold = {}
+def decision_frames(spec, rows, previous):
+    """Validate the shared decision clock before passing any frame to a replay."""
     for stamp, raw, payload in rows:
         if not payload:
             raise ValueError(f"{stamp} 缺少决策输入，不能用修订行情替代")
@@ -150,16 +141,33 @@ def replay(spec, rows, previous, *, audit):
             or previous_session(at.date() + timedelta(days=1)) != at.date()
         ):
             raise ValueError(f"{stamp} 账本时点衔接错误")
+        yield (
+            record,
+            {
+                "histories": histories,
+                "end": at,
+                "available": ready,
+                "capital": spec["capital"],
+                "universe": universe,
+                "ranked_engine": engine,
+            },
+        )
+        previous = stamp
+
+
+def replay(spec, rows, previous, *, audit):
+    """Independent cash-funded books. Never manufacture a tick for a missing decision."""
+    rule = Rule.model_validate(spec["rule"])
+    if rule.minimumHoldSessions != 2 or spec["capital"] <= 0 or len(set(spec["codes"])) != len(spec["codes"]):
+        raise ValueError("需要有效的两交易日最短持有版本")
+    original = rule.model_copy(update={"minimumHoldSessions": None})
+    books = {arm: new_book(spec["capital"]) for arm in Arm}
+    curves = {arm: [] for arm in Arm}
+    sold = {}
+    for record, clock in decision_frames(spec, rows, previous):
+        stamp = record["at"]
         if previous[:10] != stamp[:10] or not sold:
             sold = {arm: set() for arm in Arm}
-        clock = {
-            "histories": histories,
-            "end": at,
-            "available": ready,
-            "capital": spec["capital"],
-            "universe": universe,
-            "ranked_engine": engine,
-        }
         scores = None
         for arm in Arm:
             current = _step(arm, books[arm], sold[arm], original, rule, clock, scores)
@@ -170,12 +178,15 @@ def replay(spec, rows, previous, *, audit):
                     raise ValueError(f"{stamp} 评分与原记录不一致")
             curves[arm].append(current)
         if audit:
-            _verify(record, curves[Arm.HOLD][-1], curves[Arm.ORIGINAL][-1])
+            verify_hold(record, curves[Arm.HOLD][-1])
+            control = curves[Arm.ORIGINAL][-1]
+            if control["equity"] != record["control"] or control["events"] != record["controlEvents"]:
+                raise ValueError(f"{stamp} 同步原规则回放与原账不一致")
         previous = stamp
     return curves
 
 
-def _metrics(points, prior, capital):
+def metrics(points, prior, capital):
     opening = prior["equity"] if prior else capital
     pnl = money(points[-1]["equity"] - opening)
     peak, drawdown = opening, 0.0
@@ -231,7 +242,7 @@ def _period(curves, capital, days, start, end):
     counts = Counter(p["at"][:10] for p in ticks)
     observed = {p["at"][:16] for p in ticks}
     arms = {
-        arm: _metrics(points[start + 1 : end + 1], points[start] if start >= 0 else None, capital)
+        arm: metrics(points[start + 1 : end + 1], points[start] if start >= 0 else None, capital)
         for arm, points in curves.items()
     }
     return {

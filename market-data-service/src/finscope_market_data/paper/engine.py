@@ -53,9 +53,10 @@ class EntryAllocation:
     budget_weight: float
     priority: Callable[[datetime, str], str] | None = None
     blocked_buys: frozenset[str] = frozenset()
+    entry_scores: dict[str, float] | None = None
 
 
-def score(rule, history):
+def score_parts(rule, history):
     parts = []
     for term in rule.terms:
         series = history[-(term.window + 1):]
@@ -76,7 +77,21 @@ def score(rule, history):
             low = min(b.low for b in series[1:])
             value = (last.close - low) / (high - low) - 0.5 if high > low else 0
         parts.append(term.weight * value)
-    return round(sum(parts), 8)
+    return parts
+
+
+def score(rule, history):
+    parts = score_parts(rule, history)
+    return round(sum(parts), 8) if parts is not None else None
+
+
+def ranked_codes(scores, *, entry=None, entry_scores=None):
+    """Change only the order of qualifying names. Original scores still govern entry and exit."""
+    ranking = sorted((c for c in scores if scores[c] is not None), key=lambda c: (-scores[c], c))
+    if entry_scores is not None:
+        eligible = [c for c in ranking if scores[c] >= entry]
+        ranking[:len(eligible)] = sorted(eligible, key=lambda c: (-entry_scores[c], c))
+    return ranking
 
 
 def money(x):
@@ -286,7 +301,8 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
     else:
         targets, scores = decide(histories, book, end, equity)
     explanations = book.pop("signalReasons", {})
-    ranking = sorted((c for c in scores if scores[c] is not None), key=lambda c: (-scores[c], c))
+    entry_scores = entry_allocation.entry_scores if targets is None and entry_allocation is not None else None
+    ranking = ranked_codes(scores, entry=rule.entry, entry_scores=entry_scores)
     if decision_clock:
         available = decision_clock()
     pending_codes = {o["code"] for o in waiting}
