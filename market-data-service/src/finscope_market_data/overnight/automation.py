@@ -26,6 +26,7 @@ from finscope_market_data.overnight.direction_blend import experts
 from finscope_market_data.overnight.v2_ranking import forward_study
 from finscope_market_data.overnight.v2_evaluation import dashboard, selection_board
 from finscope_market_data.overnight.history_backfill import DESIRED_DAYS
+from finscope_market_data.providers.base import ProviderError
 
 logger = logging.getLogger(__name__)
 SLOTS = (('14:20', '14:30'), ('14:40', '14:45'))
@@ -289,7 +290,16 @@ class OvernightAutomation:
                                           evaluationLimit=evaluation_limit, displayLimit=context['candidateLimit'], **result)
                 except Exception as error:
                     logger.exception('Candidate scan failed for %s', scan_key)
-                    self.store.finish(job, self.clock(), status='FAILED', reason=f'候选扫描失败：{type(error).__name__}')
+                    failed = self.clock()
+                    details = {}
+                    if isinstance(error, ProviderError):
+                        details.update(errorType=error.error_type, retryable=error.retryable)
+                        # Keep one attempt for a recovered feed, within the final quote freshness window.
+                        retry_at = cutoff_at - timedelta(seconds=MAX_QUOTE_AGE)
+                        if error.retryable and job['attempts'] == 2 and failed < retry_at:
+                            details['retryAfter'] = retry_at.isoformat()
+                    self.store.finish(job, failed, status='FAILED',
+                                      reason=f'候选扫描失败：{type(error).__name__}', **details)
             scan = self.store.job(scan_key)
             if scan and scan['status'] == 'COMPLETED':
                 self._prepare(scan, cutoff_at, metadata)

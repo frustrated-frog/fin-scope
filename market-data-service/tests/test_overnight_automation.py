@@ -9,6 +9,7 @@ from finscope_market_data.overnight.automation import OvernightAutomation
 from finscope_market_data.overnight.automation_models import AutomationContext
 from finscope_market_data.overnight.scanner import OvernightCandidateScanner
 from finscope_market_data.overnight.store import OvernightStore
+from finscope_market_data.providers.base import ProviderError
 
 
 @pytest.fixture
@@ -285,6 +286,57 @@ def test_failed_scan_retries_with_a_bounded_budget(flow):
         auto.tick()
     assert len(scans) == 3 and not calls
     assert auto.store.job('2026-09-21|SCAN|14:30')['status'] == 'FAILED'
+
+
+@pytest.mark.parametrize('start,cutoff', [(20, 30), (40, 45)])
+def test_transient_feed_failure_reserves_last_scan_until_quotes_can_reach_decision(flow, start, cutoff):
+    auto, now, calls, scans = flow
+    original = auto.scanner.scan
+    failed = []
+
+    def scan(at, limit):
+        if len(failed) < 2:
+            failed.append(at)
+            raise ProviderError('TIMEOUT', 'private upstream response')
+        return original(at, limit)
+
+    auto.scanner.scan = scan
+    key = f'2026-09-21|SCAN|14:{cutoff}'
+    for minute in (start, start + 1):
+        now[0] = now[0].replace(minute=minute)
+        auto.tick()
+    scheduled = now[0].replace(minute=cutoff - 3)
+    record = auto.store.job(key)
+    assert record['attempts'] == 2 and record['retryAfter'] == scheduled.isoformat()
+    assert record['errorType'] == 'TIMEOUT' and 'private' not in str(record)
+    restarted = OvernightAutomation(auto.service, auto.scanner)
+    now[0] = scheduled - timedelta(seconds=1)
+    restarted.tick()
+    assert not scans and not calls
+    now[0] = scheduled
+    restarted.tick()
+    restarted.tick()
+    recovered = restarted.store.job(key)
+    assert recovered['attempts'] == 3 and recovered['status'] == 'COMPLETED'
+    assert recovered['snapshotAt'] == scheduled.isoformat() and len(scans) == 1
+    now[0] = now[0].replace(minute=cutoff)
+    restarted.tick()
+    assert len(calls) == 1 and calls[0].cutoff == f'14:{cutoff}'
+
+
+def test_reserved_retry_cannot_start_after_a_clock_jump_to_decision(flow):
+    auto, now, calls, scans = flow
+
+    def unavailable(at, limit):
+        scans.append(at)
+        raise ProviderError('TIMEOUT', 'unavailable')
+
+    auto.scanner.scan = unavailable
+    for minute in (20, 21, 22, 26, 30):
+        now[0] = now[0].replace(minute=minute)
+        auto.tick()
+    assert len(scans) == 2 and not calls
+    assert auto.store.job('2026-09-21|TAIL|14:30')['status'] == 'MISSED'
 
 
 def test_one_failed_stock_does_not_block_the_remaining_candidates(flow):

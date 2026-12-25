@@ -127,6 +127,9 @@ class AutomationStore:
                 age = now - datetime.fromisoformat(old['startedAt'])
                 if not changed_policy and (old['status'] not in {'FAILED', 'RUNNING'} or old['attempts'] >= 3):
                     return None
+                if (old.get('phase') == 'DISCOVER' and old['status'] == 'FAILED'
+                        and old.get('retryAfter') and now < datetime.fromisoformat(old['retryAfter'])):
+                    return None
                 lease = timedelta(minutes=2 if old.get('phase') == 'DISCOVER' else 10)
                 if age < timedelta(seconds=60) or (old['status'] == 'RUNNING' and age < lease):
                     return None
