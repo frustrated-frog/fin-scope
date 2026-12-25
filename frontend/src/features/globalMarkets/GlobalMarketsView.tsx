@@ -99,7 +99,7 @@ export function GlobalMarketsView({
   const [mode, setMode] = useState<'day' | 'compare' | 'intraday'>('day');
   const compare = mode === 'compare';
   const [basket, setBasket] = useState(['SPX', 'XAU', 'BTC']);
-  const [days, setDays] = useState(30);
+  const [days, setDays] = useState(180);
   const [activeMas, setActiveMas] = useState<MaKey[]>(['ma5', 'ma20']);
   const [showLedger, setShowLedger] = useState(false);
   const [quotes, setQuotes] = useState<Record<string, Snapshot>>({});
