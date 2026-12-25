@@ -1,0 +1,177 @@
+"""A label alone does not prove the live strategy received a closed five-minute bar."""
+import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from zlib import decompress
+
+import pytest
+from test_paper_lab import RULE
+
+from finscope_market_data.models import (
+    DataCapability,
+    DataEnvelope,
+    MinutePriceBar,
+    QualityStatus,
+    StockSymbol,
+)
+from finscope_market_data.paper import decision_inputs, minute_poll
+from finscope_market_data.paper import lab as module
+from finscope_market_data.paper.engine import INTERVAL
+from finscope_market_data.paper.lab import PaperLab, Research
+
+END = datetime.fromisoformat("2026-12-25T14:05:00+08:00")
+FRESH = QualityStatus.FRESH_PRIMARY
+BACKUP = QualityStatus.FRESH_FALLBACK
+STALE = QualityStatus.STALE_FALLBACK
+A = StockSymbol(code="600000", market="SH")
+B = StockSymbol(code="000001", market="SZ")
+
+
+def bar(symbol=A, end=END, price=10):
+    return MinutePriceBar(
+        symbol=symbol, observed_at=end, frequency_minutes=5, volume=100000,
+        open=10, high=11, low=9, close=price,
+    )
+
+
+def response(symbol, now, quality, bars):
+    return DataEnvelope(
+        capability=DataCapability.MINUTE_BARS, symbol=symbol, source_code="TEST", source_family="TEST",
+        retrieved_at=now.astimezone(UTC), quality_status=quality, data=bars,
+    )
+
+
+def account(lab, symbols):
+    spec = Research(
+        rule=RULE, pool="WATCHLIST", source="snapshot", capital=10000,
+        codes=[symbol.code for symbol in symbols], origin="test",
+    )
+    at = (END - INTERVAL).isoformat()
+    with lab.db() as db:
+        db.execute("INSERT INTO paper_version VALUES(1,'v',?,'{}',?)", (spec.model_dump_json(), at))
+        lab.open_account(db, 1, spec, started=at)
+        pending = [{"code": A.code, "side": "BUY", "budget": 2500, "available": at}]
+        db.execute("UPDATE paper_account SET book=json_set(book,'$.pending',json(?))", (json.dumps(pending),))
+
+
+@pytest.mark.parametrize(("quality", "age", "rejected"), [
+    (FRESH, 2, "OUTSIDE_WINDOW"), (FRESH, 3, None), (BACKUP, 300, None), (FRESH, 301, "OUTSIDE_WINDOW"),
+    (STALE, 4, "STALE_FALLBACK"), (QualityStatus.UNAVAILABLE, 4, "UNAVAILABLE"),
+    (QualityStatus.PARTIAL_FRESH, 4, "UNVERIFIED_SOURCE"),
+])
+def test_require_online_receipt_and_check_the_close_boundary_in_exchange_time(quality, age, rejected):
+    prices = [bar(), bar(end=END + INTERVAL)]
+    envelope = response(A, END + timedelta(seconds=age), quality, prices)
+    live = decision_inputs.QuoteWindow(prices, envelope, expected=END)
+    assert live.blocked == rejected
+    assert live.observed == END
+    assert live == ([] if rejected else prices[:1])
+    assert decision_inputs.QuoteWindow(prices, envelope) == prices
+
+
+@pytest.mark.parametrize(("prices", "reason"), [
+    ([bar(end=END - INTERVAL), bar(end=END + INTERVAL)], "LATE_BAR"),
+    ([bar(B), bar(end=END + INTERVAL)], "NO_CLOSED_BAR"),
+    ([bar(), bar(price=10.1)], "DUPLICATE_BAR"),
+    ([bar().model_copy(update={"frequency_minutes": 1})], "NO_CLOSED_BAR"),
+])
+async def test_only_the_exact_valid_symbol_and_end_may_advance_the_book(tmp_path, prices, reason):
+    fetch = AsyncMock(return_value=response(A, END + timedelta(seconds=3), FRESH, prices))
+    lab = PaperLab(tmp_path / "paper.db", lambda: SimpleNamespace(fetch=fetch))
+    quote = await lab.bars(A.code, expected=END)
+    assert quote.blocked == reason and not quote
+    assert fetch.await_args.kwargs["required_close"] == END
+    await lab.bars(A.code)
+    assert "required_close" not in fetch.await_args.kwargs
+
+
+async def test_cached_forming_bar_cannot_trade_then_online_retry_fills_once(tmp_path, monkeypatch):
+    now = END + timedelta(seconds=3)
+    quality = STALE
+
+    async def fetch(capability, symbol, **options):
+        assert options["required_close"] == END
+        return response(symbol, now, quality, [bar(price=9.2 if quality == STALE else 10.2)])
+
+    lab = PaperLab(tmp_path / "paper.db", lambda: SimpleNamespace(fetch=fetch))
+    account(lab, [A])
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    await lab.tick()
+    with lab.db() as db:
+        assert not db.execute("SELECT 1 FROM paper_point").fetchone()
+        assert not db.execute("SELECT 1 FROM paper_decision_input").fetchone()
+        assert db.execute("SELECT json_array_length(book,'$.pending') FROM paper_account").fetchone()[0] == 1
+        assert tuple(db.execute("SELECT outcome,last_bar FROM paper_minute_poll_gap").fetchone()) == (
+            "STALE_FALLBACK", END.isoformat()
+        )
+        assert db.execute("SELECT current_quotes FROM paper_minute_poll_stage WHERE phase='EVALUATING'").fetchone()[0] == 0
+    quality = BACKUP
+    for _ in range(2):
+        now += timedelta(seconds=25)
+        await lab.tick()
+    with lab.db() as db:
+        payload, = db.execute("SELECT payload FROM paper_decision_input").fetchall()
+        data = json.loads(decompress(payload[0]))
+        assert data["sources"][A.code]["quality_status"] == "FRESH_FALLBACK"
+        assert data["windows"][A.code][-1][4] == 10.2
+        assert db.execute("SELECT json_extract(book,'$.fills') FROM paper_account").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM paper_point").fetchone()[0] == 1
+
+
+async def test_partial_restore_waits_for_retry_then_keeps_only_verified_prices(tmp_path, monkeypatch):
+    now = END + timedelta(seconds=132)
+
+    async def fetch(capability, symbol, **kwargs):
+        return response(symbol, now, FRESH if symbol == A else STALE, [bar(symbol)])
+
+    lab = PaperLab(tmp_path / "paper.db", lambda: SimpleNamespace(fetch=fetch))
+    account(lab, [A, B])
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    await lab.tick()
+    with lab.db() as db:
+        assert db.execute("SELECT outcome FROM paper_minute_account_attempt").fetchone()[0] == "WAITING_FOR_QUOTES"
+        assert not db.execute("SELECT 1 FROM paper_point").fetchone()
+    now = END + INTERVAL - timedelta(seconds=2 * minute_poll.POLL_INTERVAL_SECONDS)
+    await lab.tick()
+    with lab.db() as db:
+        data = json.loads(decompress(db.execute("SELECT payload FROM paper_decision_input").fetchone()[0]))
+        assert set(data["windows"]) == {A.code}
+        assert data["sources"][B.code]["rejected"] == "STALE_FALLBACK"
+        assert json.loads(db.execute("SELECT point FROM paper_point").fetchone()[0])["stale"] == [B.code]
+
+
+async def test_no_request_during_opening_close_delay(tmp_path, monkeypatch):
+    fetch = AsyncMock()
+    lab = PaperLab(tmp_path / "paper.db", lambda: SimpleNamespace(fetch=fetch))
+    account(lab, [A])
+    monkeypatch.setattr(module, "stamp", lambda: END.replace(hour=9, minute=35, second=2))
+    await lab.tick()
+    fetch.assert_not_awaited()
+
+
+async def test_whole_stalled_feed_never_relabels_the_previous_close_for_accounts_or_portfolios(tmp_path, monkeypatch):
+    now = END
+
+    async def fetch(capability, symbol, **kwargs):
+        return response(symbol, now, STALE, [bar(symbol)])
+
+    lab = PaperLab(tmp_path / "paper.db", lambda: SimpleNamespace(fetch=fetch))
+    account(lab, [A])
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    rows = [(1, 0, None, {}, {"book": {"positions": {A.code: {}}}, "orders": []})]
+    monkeypatch.setattr(module.managed_portfolio, "running", lambda _: rows)
+    monkeypatch.setattr(module.portfolio_signals, "subscriptions", AsyncMock(return_value=({}, set())))
+    update = AsyncMock()
+    monkeypatch.setattr(module.managed_portfolio, "update_accounts", update)
+    for offset in range(1, 4):
+        for delay in range(3, 300, 25):
+            now = END + offset * INTERVAL + timedelta(seconds=delay)
+            await lab.tick()
+    assert update.await_count == 36
+    assert all(not call.args[2][A.code] for call in update.await_args_list)
+    with lab.db() as db:
+        assert db.execute("SELECT count(*) FROM paper_minute_poll_gap WHERE outcome='STALE_FALLBACK'").fetchone()[0] == 36
+        assert db.execute("SELECT sum(current_quotes) FROM paper_minute_poll_stage").fetchone()[0] == 0
+        assert not db.execute("SELECT 1 FROM paper_point").fetchone()
+        assert db.execute("SELECT json_array_length(book,'$.pending') FROM paper_account").fetchone()[0] == 1

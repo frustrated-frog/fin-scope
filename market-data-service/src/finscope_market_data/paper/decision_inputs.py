@@ -1,9 +1,12 @@
 """Exact minute windows associated with committed deterministic paper decisions."""
-from datetime import datetime
 import json
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from zlib import compress, decompress
 
+from ..models import QualityStatus
+from .engine import INTERVAL
+from .minute_poll import CLOSE_DELAY, POLL_INTERVAL_SECONDS
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS paper_decision_input (
@@ -13,11 +16,50 @@ CREATE TABLE IF NOT EXISTS paper_decision_input (
 
 
 class QuoteWindow(list):
-    def __init__(self, rows, envelope):
-        super().__init__(rows)
+    """Keep source evidence even when no prices may enter the current decision."""
+
+    def __init__(self, rows, envelope, *, expected=None):
+        self.blocked = None
+        if expected is not None:
+            rows = [bar for bar in rows if bar.observed_at <= expected]
+            self.blocked = _rejection(rows, envelope, expected)
+        self.observed = rows[-1].observed_at if rows else None
+        super().__init__(rows if self.blocked is None else [])
         self.source = {name: getattr(envelope, name, None) for name in ("source_code", "source_family", "quality_status")}
         self.source.update({name: value.isoformat()
                             for name in ("as_of", "retrieved_at") if (value := getattr(envelope, name, None)) is not None})
+        if self.blocked:
+            self.source["rejected"] = self.blocked
+
+
+def _rejection(rows, envelope, expected):
+    # A cached snapshot can already contain the label of a still-forming candle.
+    # Its retrieval time may also have been replaced with the time of the fallback.
+    quality = getattr(envelope, "quality_status", None)
+    if quality in (QualityStatus.STALE_FALLBACK, QualityStatus.UNAVAILABLE):
+        return QualityStatus(quality).value
+    if quality not in (QualityStatus.FRESH_PRIMARY, QualityStatus.FRESH_FALLBACK):
+        return "UNVERIFIED_SOURCE"
+    received = getattr(envelope, "retrieved_at", None)
+    if not received or received.tzinfo is None or not CLOSE_DELAY <= received - expected <= INTERVAL:
+        return "OUTSIDE_WINDOW"
+    if not rows:
+        return "NO_CLOSED_BAR"
+    if rows[-1].observed_at != expected:
+        return "LATE_BAR"
+    if len(rows) > 1 and rows[-2].observed_at == expected:
+        return "DUPLICATE_BAR"
+    return None
+
+
+def waiting_for_recovery(windows, end, seen):
+    """Give a degraded feed time to recover, leaving two poll intervals for a partial mark."""
+    if seen - end >= INTERVAL - timedelta(seconds=2 * POLL_INTERVAL_SECONDS):
+        return False
+    return any(
+        isinstance(window, QuoteWindow) and window.blocked in ("STALE_FALLBACK", "UNAVAILABLE")
+        for window in windows
+    )
 
 
 def encode(histories, universe, seen, ready, *, sources=None):

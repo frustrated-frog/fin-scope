@@ -140,13 +140,14 @@ class PaperLab:
                 db.execute("ALTER TABLE paper_account ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'RUNNING'")
             yield db
 
-    async def bars(self, code):
+    async def bars(self, code, *, expected=None):
         symbol = StockSymbol(market="SH" if code.startswith("6") else "SZ", code=code)
+        options = {"required_close": expected} if expected is not None else {}
         async with self.limit:
-            envelope = await self.router().fetch(DataCapability.MINUTE_BARS, symbol, frequency=5, limit=320)
+            envelope = await self.router().fetch(DataCapability.MINUTE_BARS, symbol, frequency=5, limit=320, **options)
         bars = [MinutePriceBar.model_validate(b) for b in envelope.data or []]
         return decision_inputs.QuoteWindow(sorted((b for b in bars if b.symbol == symbol and valid_bar(b)),
-                                                  key=lambda b: b.observed_at), envelope)
+                                                  key=lambda b: b.observed_at), envelope, expected=expected)
 
     async def panel(self, codes):
         result = await asyncio.gather(*(self.bars(c) for c in codes))
@@ -488,6 +489,9 @@ class PaperLab:
         now = stamp()
         if not minute_poll.trading_date(now.date()) or not minute_poll.polling_hours(now):
             return
+        expected = minute_poll.expected_bar(now)
+        if expected is None:
+            return
         elapsed = None if hasattr(self, "source_path") else self.poll_clock.measure(now)
         with self.db() as db:
             rows = db.execute("""SELECT a.*,v.spec FROM paper_account a JOIN paper_version v ON a.id=v.id
@@ -521,8 +525,8 @@ class PaperLab:
         with self.db() as db:
             minute_poll.stage(db, now, stamp(), "FETCHING", requested=len(codes))
         cutoff = now - minute_poll.CLOSE_DELAY
-        expected = minute_poll.expected_bar(now)
         observed = {}
+        blocked = {}
         current = set()
         waiting = {row["id"]: row for row in rows}
         updates = []
@@ -547,6 +551,11 @@ class PaperLab:
                 bars = data[code]
                 if not isinstance(bars, list):
                     continue
+                if isinstance(bars, decision_inputs.QuoteWindow) and bars.blocked:
+                    blocked[code] = bars.blocked
+                    if bars.observed is not None:
+                        observed[code] = bars.observed
+                    continue
                 at = next((bar.observed_at for bar in reversed(bars) if bar.observed_at <= cutoff), None)
                 if at is not None:
                     observed[code] = at
@@ -554,17 +563,20 @@ class PaperLab:
                         current.add(code)
             dispatch(data)
 
+        async def fetch(code):
+            return await self.bars(code, expected=expected)
+
         budget = minute_poll.quote_budget(now, stamp())
-        data, timed_out = await minute_poll.quote_batch(sorted(codes), self.bars, timeout=budget, on_progress=received)
+        data, timed_out = await minute_poll.quote_batch(sorted(codes), fetch, timeout=budget, on_progress=received)
         dispatch(data, final=True)
         latest = max(observed.values(), default=None)
         with self.db() as db:
             minute_poll.stage(db, now, stamp(), "EVALUATING", received=len(observed), timed_out=len(timed_out),
                               latest=latest.astimezone(SHANGHAI).isoformat() if latest else None,
-                              current_quotes=len(current) if expected is not None else None)
+                              current_quotes=len(current))
             minute_poll.quote_gaps(db, now, codes, observed, timed_out,
-                                   {code for code, result in data.items() if isinstance(result, BaseException)})
-        if portfolios and (expected is None or stamp() - expected <= INTERVAL):
+                                   {code for code, result in data.items() if isinstance(result, BaseException)}, blocked)
+        if portfolios and stamp() - expected <= INTERVAL:
             self.updating_portfolios.update(row[0] for row in portfolios)
             updates.append(workers.create_task(self._minute_portfolios(portfolios, data, now, timelines, rules)))
         workers.create_task(self._complete_minute_poll(now, updates))
@@ -730,7 +742,10 @@ class PaperLab:
         multi = isinstance(spec.rule, PythonRule) and (spec.rule.sdkVersion >= 2
                 or book.get("controlRule", {}).get("sdkVersion", 1) >= 2)
         history = {c: bars[-(320 if multi else 49):] for c, bars in closed.items() if bars and bars[-1].observed_at == end}
-        if len(history) < len(closed) and seen - end < timedelta(seconds=45):
+        if len(history) < len(closed) and (
+            seen - end < timedelta(seconds=45)
+            or decision_inputs.waiting_for_recovery((panel[c] for c in closed), end, seen)
+        ):
             return minute_poll.AccountOutcome.WAITING_FOR_QUOTES, end
         last = max(book["last"] or row["started"], book.get("resumedAt", ""))
         if end.isoformat() <= last:

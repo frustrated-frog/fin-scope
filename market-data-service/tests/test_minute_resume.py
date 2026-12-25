@@ -107,11 +107,10 @@ async def test_resume_during_batch_does_not_forward_stale_portfolio_quotes_or_cr
     monkeypatch.setattr(module.portfolio_signals, "subscriptions", AsyncMock(return_value=({}, set())))
     monkeypatch.setattr(minute_poll, "time", SimpleNamespace(time=lambda: now.timestamp()))
 
-    async def fetch(code):
+    async def fetch(code, *, expected):
         nonlocal now
-        end = now.replace(minute=now.minute // 5 * 5, second=0)
         now = RESUME
-        return [SimpleNamespace(observed_at=end)]
+        return [SimpleNamespace(observed_at=expected)]
 
     monkeypatch.setattr(lab, "bars", fetch)
     await lab.tick()

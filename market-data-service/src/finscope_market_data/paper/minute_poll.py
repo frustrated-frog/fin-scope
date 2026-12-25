@@ -275,7 +275,7 @@ async def quote_batch(codes, fetch, *, timeout=QUOTE_BUDGET_SECONDS, on_progress
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def quote_gaps(db, started, codes, observed, pending, errors):
+def quote_gaps(db, started, codes, observed, pending, errors, blocked=None):
     expected = expected_bar(started)
     rows = []
     for code in sorted(codes):
@@ -284,6 +284,8 @@ def quote_gaps(db, started, codes, observed, pending, errors):
             reason = "TIMEOUT"
         elif code in errors:
             reason = "FETCH_ERROR"
+        elif blocked and code in blocked:
+            reason = blocked[code]
         elif at is None:
             reason = "NO_CLOSED_BAR"
         elif expected is not None and at < expected:

@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 
 from .analysis import frames
-from . import classic_universe, desk_replay, portfolio_evaluation as ev, portfolio_signals, portfolio_orders
+from . import classic_universe, decision_inputs, desk_replay, portfolio_evaluation as ev, portfolio_signals, portfolio_orders
 from .engine import INTERVAL, SHANGHAI, money
 from .managed_engine import PortfolioSpec, advance, initial, make_plan, queue_exits
 from .managed_decision import decide
@@ -658,6 +658,9 @@ async def live_tick(lab, row, data, now, timelines, rules):
     book = state["book"]
     pool = set().union(*member_pools.values())
     needed = pool | set(book["positions"]) | {o["code"] for o in state["orders"]}
+    if decision_inputs.waiting_for_recovery((data.get(c) for c in needed), end, now):
+        status("部分行情源不可用，等待本轮恢复")
+        return
     histories = {
         c: h
         for c, h in histories.items()

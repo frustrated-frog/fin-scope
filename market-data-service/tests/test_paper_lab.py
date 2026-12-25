@@ -142,7 +142,8 @@ async def test_slow_quotes_and_python_do_not_block_ready_accounts_or_repeat_an_u
     active = {i: asyncio.Event() for i in range(1, 6)}
     calls, requests = Counter(), Counter()
 
-    async def fetch(code):
+    async def fetch(code, *, expected):
+        assert expected == START
         requests[code] += 1
         if code == "B":
             await slow_quote.wait()
@@ -219,7 +220,7 @@ async def test_replay_manual_deployment_and_paired_forward_evidence(tmp_path, mo
         add(START-timedelta(minutes=25-i*5),10+i*.1)
 
     async def fetch(*args, **kwargs):
-        return SimpleNamespace(data=samples, source_code="TEST_QUOTES", retrieved_at=now)
+        return SimpleNamespace(data=samples, source_code="TEST_QUOTES", quality_status="FRESH_PRIMARY", retrieved_at=now)
     monkeypatch.setattr(module, "stamp", lambda:now)
     lab = PaperLab(tmp_path/"paper.db", lambda:SimpleNamespace(fetch=fetch))
     base = Research(rule=RULE, capital=10000,pool="DISCOVERY",codes=["600000"],source="run 1",origin="test")
