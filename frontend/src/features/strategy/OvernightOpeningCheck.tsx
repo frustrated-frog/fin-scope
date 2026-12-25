@@ -141,6 +141,7 @@ function Probability({ value, rank }: { value?: number; rank?: number }) {
 function StockRows({ rows, replay, extremes }: { rows: OpeningRow[]; replay: boolean; extremes: boolean }) {
   const paired = rows.some(r => r.cohortProbability != null);
   const ranked = rows.some(r => r.shapeRank != null);
+  const trial = rows.some(r => r.resolutionProbability != null);
   const span = Math.max(.01, ...rows.flatMap(r => [Math.abs(r.p10 ?? 0), Math.abs(r.p90 ?? 0), Math.abs(r.actualMove ?? 0)]));
   if (extremes && !rows.some(r => r.strongProbability != null)) {
     return <p className="on-check-empty">所选日没有可核验的强涨预测，保留原修正记录。</p>;
@@ -154,6 +155,7 @@ function StockRows({ rows, replay, extremes }: { rows: OpeningRow[]; replay: boo
       </> : <>
         <th>{paired ? '上涨概率 · 主' : '上涨概率'}</th>{paired && <th>上涨概率 · 原榜</th>}
         {ranked && <th>量价试排</th>}
+        {trial && <th title="按平盘风险和量价校准的上涨概率，不参与主预测">试验上涨概率</th>}
         <th>预计后 25 分钟</th><th className="on-interval-label">80% 区间与实际</th><th>实际后 25 分钟</th>
         <th>原榜预计净收益</th><th>更新后估算</th><th>实际净收益</th>
       </>}
@@ -176,6 +178,7 @@ function StockRows({ rows, replay, extremes }: { rows: OpeningRow[]; replay: boo
         {ranked && <td>{r.shapeRank != null
           ? <span className="on-opening-rank" aria-label={`量价试排第 ${r.shapeRank} 名`}>#{r.shapeRank}</span>
           : r.shapeScore == null ? '未配对' : '—'}</td>}
+        {trial && <Probability value={r.resolutionProbability} />}
         <td data-change={Math.sign(r.expectedMove ?? 0)}>{move(r.expectedMove)}</td>
         <td className="on-interval-label"><Interval row={r} span={span} /></td>
       </>}
@@ -260,6 +263,7 @@ export function OvernightOpeningCheck({ data, cutoff, onCutoffChange }: {
         : <p className="on-check-empty">蓝带为剩余涨跌幅区间，中央线为零，圆点为实际值，越界标橙。更新后净收益仅在结算后用同一入场价折算。
         ＊除权待核。训练与校准截至 {day.trainingThrough}，原榜顺序保持不变。
         {day.rows.some(r => r.shapeRank != null) && '量价试排按首根上下影线、相对昨日成交额和近十日同段走势排序，仅供验证，不改变主预测。'}
+        {day.rows.some(r => r.resolutionProbability != null) && '试验上涨概率结合基础版、平盘风险与此前量价表现，单独核验。'}
         {group.direction && '蓝色序号标出各自概率前 25%。主预测在取价前选定，选中原榜方向时两列相同。'}</p>}
     </> : !error && <p className="on-check-empty">{cutoff} 暂无{replay ? '回放' : '按时冻结的修正'}记录。缺行情不补位，未到期不评分。</p>}
     {!!report?.skipped.length && <p className="on-check-empty">

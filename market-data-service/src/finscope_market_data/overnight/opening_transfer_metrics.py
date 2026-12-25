@@ -36,7 +36,14 @@ def _directions(batches, target):
     counts = [len(rows) for rows in daily.values()]
     correct = {'allUp': [sum(r[target] > 0 for r in rows) for rows in daily.values()]}
     correct['allNonUp'] = [n - k for n, k in zip(counts, correct['allUp'])]
-    for field in ('probability', 'blend', 'bounded'):
+    fields = ['probability', 'blend', 'bounded']
+    if 'resolution' in all_rows[0]:
+        fields.append('resolution')
+        result['calibrationMissing'] = sum(r.get('calibrationMissing', False) for r in all_rows)
+        result['resolutionSameCount'] = sum(opening_flat.same_count_correct(
+            (r['code'], r['probability'], r['resolution'], r[target] > 0) for r in rows if r[target] is not None)
+            for _, rows in batches)
+    for field in fields:
         correct[field] = [sum((r[field] > .5) == (r[target] > 0) for r in rows) for rows in daily.values()]
         result[field] = {
             'correct': sum(correct[field]), 'hits': sum(r[field] > .5 and r[target] > 0 for r in all_rows),
@@ -46,8 +53,9 @@ def _directions(batches, target):
     result['allNonUp'] = sum(correct['allNonUp'])
     result['atCeiling'] = sum(r['ceiling'] for r in all_rows)
     result['aboveCeiling'] = sum(r['ceiling'] and r[target] > 0 for r in all_rows)
-    result['boundedVs'] = {key: difference([a - b for a, b in zip(correct['bounded'], seq)], counts)
-                           for key, seq in correct.items() if key != 'bounded'}
+    for candidate in fields[2:]:
+        result[candidate + 'Vs'] = {key: difference([a - b for a, b in zip(correct[candidate], seq)], counts)
+                                    for key, seq in correct.items() if key != candidate}
     return result
 
 
@@ -75,6 +83,12 @@ def _ranks(batches, target):
     return result
 
 
+def combined(groups):
+    """Aggregate scored sessions without merging the quotas of independently fitted lists."""
+    batches = [(day['day'], day['rows']) for g in groups for p in g['periods'] for day in p['days']]
+    return {target: _directions(batches, target) for target in ('move', 'priceMove')}
+
+
 def summarize(groups):
     """Compare added observations without re-ranking on post-session coverage."""
     periods = defaultdict(list)
@@ -98,7 +112,9 @@ def summarize(groups):
         for target in ('move', 'priceMove'):
             scores = _directions(batches, target)
             scores['ranks'] = _ranks(batches, target)
-            if index == 1:
+            if index == 1 and any('known' in r for _, rows in batches for r in rows):
+                if any('known' not in r for _, rows in batches for r in rows):
+                    raise ValueError('Incomplete coverage comparison')
                 for name, known in (('existing', True), ('additional', False)):
                     subset = [(day, [r for r in rows if r['known'] == known]) for day, rows in batches]
                     scores[name] = _directions(subset, target)

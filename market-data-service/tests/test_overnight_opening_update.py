@@ -9,7 +9,7 @@ from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_accuracy, opening_activity, opening_direction, opening_extremes
 from finscope_market_data.overnight import opening_flat, opening_gap, opening_persistence, opening_update as model
 from finscope_market_data.overnight import opening_ceiling, opening_marks
-from finscope_market_data.overnight import opening_shape
+from finscope_market_data.overnight import opening_resolution, opening_shape
 from finscope_market_data.overnight import opening_review as review, opening_window as window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.automation import OvernightAutomation
@@ -1191,6 +1191,9 @@ def test_shape_score_is_sealed_as_a_ranking_only_and_uses_no_future_prices(mixed
     score = opening_shape.SCORE
     quote = auto.store.get(window.quote_key(DAY, CODES[0]))
     assert score in quote and score not in opening_direction.FIELDS
+    field = opening_resolution.FIELD
+    assert field in quote and field not in opening_direction.FIELDS
+    assert field not in opening_direction.available_fields(plan['cohortModel'], activity, plan['model'])
     assert quote['probability'] == quote[opening_direction.BASE]
     assert window.verified_quote(plan, CODES[0], quote, END)
     stripped = {k: v for k, v in quote.items() if k not in ('fingerprint', score)}
@@ -1201,13 +1204,28 @@ def test_shape_score_is_sealed_as_a_ranking_only_and_uses_no_future_prices(mixed
     assert not window.valid_plan(window.seal({**unsigned, 'activityModel': edited}), DAY, END)
     broken = {**activity, 'typical': {**activity['typical'], 'references': None}}
     assert not window.valid_plan(window.seal({**unsigned, 'activityModel': broken}), DAY, END)
+    calibration = activity['shape']['resolution']
+    damaged = {**calibration, 'strength': .07}
+    edited = {**activity, 'shape': {**activity['shape'], 'resolution': damaged}}
+    assert not window.valid_plan(window.seal({**unsigned, 'activityModel': edited}), DAY, END)
+    previous = {**activity, 'shape': {k: v for k, v in activity['shape'].items() if k != 'resolution'}}
+    ranking = window.seal({**unsigned, 'activityModel': previous})
+    assert window.valid_plan(ranking, DAY, END)
+    only_score = {k: v for k, v in quote.items() if k not in ('fingerprint', field)}
+    assert not window.verified_quote(plan, CODES[0], window.seal(only_score), END)
+    assert window.verified_quote(ranking, CODES[0], window.seal({**only_score, 'planId': ranking['fingerprint']}), END)
     old = window.seal({**unsigned, 'activityModel': {k: v for k, v in activity.items() if k != 'shape'}})
     assert window.valid_plan(old, DAY, END)
+    assert not window.verified_quote(old, CODES[0], window.seal({**stripped, 'planId': old['fingerprint']}), END)
+    stripped.pop(field)
     assert window.verified_quote(old, CODES[0], window.seal({**stripped, 'planId': old['fingerprint']}), END)
     with auto.service.store.connect() as db:
         now[0] += timedelta(seconds=1)
         early = review.report(db, now[0], count=1)
         assert not early['shapeByStock'] and all('shapeRanking' not in g for g in early['groups'])
+        assert all(field in r for g in early['groups'] for w in g['windows'] for r in w['rows']
+                   if r['status'] != 'NO_QUOTE')
+        assert all(g['accuracy']['resolutionComparison']['samples'] == 0 for g in early['groups'])
         before = window.prepare(db, DAY)['activityModel']['shape']
         db.execute('INSERT INTO overnight_minute VALUES(?,?,?)',
                    (CODES[0], DAY + 'T10:00:00', price(DAY, '10:00', 13.).model_dump_json()))

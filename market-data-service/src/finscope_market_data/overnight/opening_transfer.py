@@ -4,7 +4,7 @@ from datetime import datetime
 from itertools import chain
 
 from finscope_market_data.overnight import opening_activity, opening_archive, opening_ceiling
-from finscope_market_data.overnight import opening_direction, opening_gap, opening_shape, opening_update
+from finscope_market_data.overnight import opening_direction, opening_gap, opening_resolution, opening_shape, opening_update
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.tail_selection import MIN_PEERS
@@ -47,7 +47,7 @@ def price_return(evidence, day, code, first):
     return bar.close / first.close - 1
 
 
-def _predict(day, bars, history, refs, typical, gap, fitted):
+def _predict(day, bars, history, refs, typical, gap, fitted, resolution):
     sample = list(chain.from_iterable(batch for _, batch in list(history)[-opening_update.CALIBRATION_DAYS:]))
     cohort = opening_direction.fit(sample, day)
     typical_fit = opening_activity.fit_typical(sample, typical, bars, day, cohort) if cohort else None
@@ -66,18 +66,25 @@ def _predict(day, bars, history, refs, typical, gap, fitted):
                 p = opening_direction.predict(cohort, bar)
                 row.update(shapeScore=score, cohortProbability=p,
                            typicalProbability=opening_activity.predict_typical(typical_fit, code, bar, p))
+        if resolution:
+            calibration = shape.get('resolution') if shape else None
+            if calibration:
+                row['resolution'] = opening_resolution.predict(
+                    calibration, row['probability'], bar, row.get(opening_shape.SCORE), limits)
+            else:
+                row.update(resolution=row['probability'], calibrationMissing=True)
         rows.append(row)
     opening_shape.rank(rows)
     return rows
 
 
-def replay(warmup, development, earlier, current, *later, db=None, marks=None):
+def replay(warmup, development, earlier, current, *later, db=None, marks=None, resolution=False):
     """Fit on a pinned chronological panel. Earlier coverage is only a scoring stratum."""
     if db is not None and marks is not None:
         raise ValueError('Choose one source of one-price evidence')
     codes = sorted(warmup['codes'])
     universe = set(codes)
-    prior = _prior_outcomes(earlier, current, codes)
+    prior = _prior_outcomes(earlier, current, codes) if earlier is not None else {}
     saved = {(r['day'], r['code']): r for r in marks or []}
     if len(saved) != len(marks or []):
         raise ValueError('Duplicate price evidence')
@@ -104,7 +111,7 @@ def replay(warmup, development, earlier, current, *later, db=None, marks=None):
                 gap = window.get('gap')
                 if not opening_gap.valid(gap, day, universe, window['model']['trainingId']):
                     raise ValueError('Invalid previous session reference')
-                rows = _predict(day, bars, history, refs, typical, gap, fitted)
+                rows = _predict(day, bars, history, refs, typical, gap, fitted, resolution)
             # No target, revised membership or missing-price evidence enters the above ranking.
             batch = opening_archive.settle(window, bars)
             outcomes = {c: y for _, c, _, y in batch}
@@ -118,7 +125,7 @@ def replay(warmup, development, earlier, current, *later, db=None, marks=None):
                 c = row['code']
                 y = outcomes.get(c)
                 row.update(move=y, priceMove=y)
-                if index == 2:
+                if index == 2 and earlier is not None:
                     key = day, c
                     row['known'] = key in prior
                     if y is not None and key in prior:

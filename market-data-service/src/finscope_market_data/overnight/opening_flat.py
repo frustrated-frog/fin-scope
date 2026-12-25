@@ -28,6 +28,10 @@ def valid(model, cohort):
 def flat_risk(model, bar):
     if model['days'] < opening_update.CALIBRATION_DAYS or model['upRate'] > .5:
         return None
+    return price_mass(bar)
+
+
+def price_mass(bar):
     # Only raw share prices on the one-cent grid. Never round adjusted prices onto it.
     for price in (bar.open, bar.high, bar.low, bar.close):
         if not isclose(price * 100, round(price * 100), rel_tol=0., abs_tol=1.e-7):

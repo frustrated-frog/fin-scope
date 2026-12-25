@@ -6,7 +6,7 @@ import logging
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
-from finscope_market_data.overnight import opening_shape, opening_update as model
+from finscope_market_data.overnight import opening_resolution, opening_shape, opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_gap, opening_marks, opening_persistence
 from finscope_market_data.overnight import tail_selection_review as review
 from finscope_market_data.overnight.models import MinuteBar
@@ -116,6 +116,7 @@ def valid_plan(plan, day, through):
     extremes = plan.get('extremeModel')
     activity = plan.get('activityModel')
     typical = activity.get('typical') if activity else None
+    shape = activity.get('shape') if activity else None
     selection = plan.get('directionSelection')
     return (plan['version'] == model.VERSION and plan['origin'] == 'FORWARD' and plan['day'] == day
             and intact(plan) and start <= datetime.fromisoformat(plan['frozenAt']) < min(end, through)
@@ -146,7 +147,9 @@ def valid_plan(plan, day, through):
             and (activity is None or (cohort is not None and activity.get('version') == opening_activity.VERSION
                  and activity.get('cohortId') == cohort['trainingId']))
             and (not activity or 'shape' not in activity
-                 or opening_shape.valid(activity['shape'], activity, codes(plan['groups'])))
+                 or opening_shape.valid(shape, activity, codes(plan['groups'])))
+            and (not shape or 'resolution' not in shape
+                 or opening_resolution.valid(shape['resolution'], cohort, shape))
             and (not activity or 'ceiling' not in activity or (fit and fit.get('moveBlendVersion') == model.BLEND_VERSION
                  and activity['ceiling'] and activity['ceiling'] == opening_ceiling.freeze(plan['groups'], activity, gap)))
             and (extremes is None or (fit is not None and cohort is not None
@@ -179,6 +182,9 @@ def forecast(plan, code, bar):
                 score = opening_shape.score(shape, code, bar, limits)
                 if score is not None:
                     values[opening_shape.SCORE] = score
+                if shape.get('resolution'):
+                    values[opening_resolution.FIELD] = opening_resolution.predict(
+                        shape['resolution'], values['probability'], bar, score, limits)
             typical = plan['activityModel'].get('typical')
             if typical:
                 values[opening_direction.TYPICAL] = opening_activity.predict_typical(
@@ -210,7 +216,7 @@ def verified_quote(plan, code, record, through):
             or record['code'] != code or not intact(record)):
         return False
     values = forecast(plan, code, bar)
-    optional = (*opening_direction.FIELDS, *opening_extremes.FIELDS, opening_shape.SCORE)
+    optional = (*opening_direction.FIELDS, *opening_extremes.FIELDS, opening_shape.SCORE, opening_resolution.FIELD)
     if any((k in record) != (k in values) for k in optional):
         return False
     return all(type(record.get(k)) in (int, float) and abs(record[k] - v) <= 1.e-12 for k, v in values.items())

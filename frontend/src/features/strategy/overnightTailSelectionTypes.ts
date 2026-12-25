@@ -15,6 +15,7 @@ export interface OpeningRow {
   cohortRank?: number;
   shapeScore?: number;
   shapeRank?: number;
+  resolutionProbability?: number;
   strongProbability?: number;
   dropProbability?: number;
   strongPrior?: number;
@@ -128,7 +129,9 @@ interface OpeningPriceScore {
   brier: number;
 }
 
-type OpeningPriceScores = Partial<Record<'probability' | 'moveBlendProbability' | 'ceilingBlendProbability', OpeningPriceScore>>;
+type OpeningPriceScores = Partial<Record<
+  'probability' | 'moveBlendProbability' | 'ceilingBlendProbability' | 'resolutionProbability', OpeningPriceScore
+>>;
 
 export interface OpeningPriceCheck {
   quotes: number;

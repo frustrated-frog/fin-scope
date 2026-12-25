@@ -43,7 +43,7 @@ test('isolates first-observed prices by day and from replay and trade settlement
   const score = { samples: 2, correct: 1, up: 1, hits: 0, falseAlarms: 0, brier: .25 };
   const check: OpeningPriceCheck = {
     samples: 2, quotes: 3, missing: 1, verified: 1, invalid: 0, exDates: 0, onePrice: 1, withoutTradeLabel: 1,
-    directionChanges: 1, scores: { probability: score, ceilingBlendProbability: score },
+    directionChanges: 1, scores: { probability: score, ceilingBlendProbability: score, resolutionProbability: score },
     verifiedScores: { probability: { ...score, samples: 1, up: 0 } },
     rows: [
       { code: 'B', status: 'PRICED', end: 10.1, up: true, verified: false, source: 'SINA_5M_RAW',
@@ -54,7 +54,8 @@ test('isolates first-observed prices by day and from replay and trade settlement
     ],
   };
   const day = { ...latest, priceCheck: check, rows: [
-    latest.rows[0], { code: 'B', name: '补充', reportId: 'b', probability: .5, close: 10, expected: 0, status: 'MISSING_EXIT' as const },
+    { ...latest.rows[0], resolutionProbability: .50002 },
+    { code: 'B', name: '补充', reportId: 'b', probability: .5, close: 10, expected: 0, status: 'MISSING_EXIT' as const },
     { code: 'C', reportId: 'c', probability: .4, close: 9, expected: 0, status: 'MISSING_EXIT' as const },
   ] };
   const group = openingReplay.groups[0];
@@ -64,6 +65,10 @@ test('isolates first-observed prices by day and from replay and trade settlement
     cutoff="14:45" onCutoffChange={vi.fn()} />);
   expect(screen.getByText(/十点实价核对/)).toHaveTextContent('主预测命中 1 / 2 · 漏涨 1 · 误报 0');
   expect(screen.getByText(/按交易结算命中 0 \/ 1/)).toBeVisible();
+  const stocks = screen.getByRole('table', { name: '开盘后逐股修正' });
+  expect(within(stocks).getByText('试验上涨概率')).toBeVisible();
+  expect(within(stocks).getByText('>50.0%')).toBeVisible();
+  expect(within(stocks).getByText('48.0%')).toBeVisible();
   await userEvent.click(screen.getByText(/十点实价核对/));
   const prices = screen.getByRole('table', { name: '逐股十点实价' });
   expect(within(prices).getByText(/补充/).closest('tr')).toHaveTextContent(/10.0010.10 单一价\+1.00%漏涨新浪 · 10:01:37待核缺交易结算/);
@@ -72,9 +77,11 @@ test('isolates first-observed prices by day and from replay and trade settlement
   const summary = screen.getByRole('table', { name: '当日十点实价方向' });
   expect(within(summary).getByText('主预测').closest('tr')).toHaveTextContent('0.25001 / 1');
   expect(within(summary).getByText('上限校正')).toBeVisible();
+  expect(within(summary).getByText('量价校准 · 试验')).toBeVisible();
   expect(within(summary).queryByText('原融合')).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '12-21' }));
   expect(screen.queryByText(/十点实价核对/)).not.toBeInTheDocument();
+  expect(screen.queryByText('试验上涨概率')).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '12-22' }));
   await userEvent.click(screen.getByRole('button', { name: '历史回放' }));
   expect(screen.queryByText(/十点实价核对/)).not.toBeInTheDocument();

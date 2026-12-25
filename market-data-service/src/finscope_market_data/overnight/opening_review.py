@@ -6,12 +6,15 @@ from statistics import fmean
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
-from finscope_market_data.overnight import opening_shape, opening_update as model
+from finscope_market_data.overnight import opening_resolution, opening_shape, opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_gap, opening_marks, opening_persistence
 from finscope_market_data.overnight import opening_window as window
 from finscope_market_data.overnight import v2_evidence
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.tail_selection import TARGET
+
+# The trial can be measured but cannot be selected as the live model.
+DIRECTION_FIELDS = (*opening_direction.FIELDS, opening_resolution.FIELD)
 
 # One definition per paired comparison, shared by per-list and deduplicated reports.
 COMPARISONS = {
@@ -26,6 +29,7 @@ COMPARISONS = {
     opening_direction.FLAT: ('flat', opening_flat.VERSION, opening_direction.GAP),
     model.BLEND: ('moveBlend', model.BLEND_VERSION, opening_direction.BASE),
     opening_ceiling.FIELD: ('ceilingBlend', opening_ceiling.VERSION, model.BLEND),
+    opening_resolution.FIELD: ('resolution', opening_resolution.VERSION, opening_direction.BASE),
 }
 
 
@@ -46,7 +50,7 @@ def evaluate_row(db, day, cost, candidate, quote, through):
     if not quote:
         return row
     bar = quote['bar']
-    row.update({k: quote[k] for k in (*opening_direction.FIELDS, opening_shape.SCORE) if k in quote})
+    row.update({k: quote[k] for k in (*DIRECTION_FIELDS, opening_shape.SCORE) if k in quote})
     if 'strongProbability' in quote:
         row.update({k: quote[k] for k in opening_extremes.FIELDS})
     row.update(source=quote['source'], frozenAt=quote.get('frozenAt'), open=bar['open'], close=bar['close'],
@@ -158,13 +162,13 @@ def paired_accuracy(windows, field):
         result['previousField'] = previous
         result['blockedFalseAlarms'] = result['previous']['falseAlarms'] - result[name]['falseAlarms']
         result['lostHits'] = result['previous']['hits'] - result[name]['hits']
-    if field in (opening_direction.FLAT, model.BLEND, opening_ceiling.FIELD):
+    if field in (opening_direction.FLAT, model.BLEND, opening_ceiling.FIELD, opening_resolution.FIELD):
         same = [opening_flat.same_count_correct((r['code'], r[previous], r[field], r['actualMove'] > 0)
                                                   for r in batch) for batch in days]
         extra = [sum(correct(r, field) for r in batch) - n for batch, n in zip(days, same)]
         result.update(sameCountCorrect=sum(same),
                       withoutBestVsSameCount=sum(extra) - max(extra) if len(extra) > 1 else None)
-    if field in (model.BLEND, opening_ceiling.FIELD):
+    if field in (model.BLEND, opening_ceiling.FIELD, opening_resolution.FIELD):
         result.update(previousField=previous,
                       recoveredHits=sum(r[previous] <= .5 < r[field] and r['actualMove'] > 0 for r in scored),
                       lostHits=sum(r[field] <= .5 < r[previous] and r['actualMove'] > 0 for r in scored),
@@ -286,7 +290,7 @@ def price_direction(db, day, quotes, through, settled, marks):
         yield {**row, 'status': 'PRICED', 'verified': action == 'VERIFIED', 'start': start,
                'end': bar['close'], 'up': bar['close'] > start, 'onePrice': bar['high'] == bar['low'],
                'source': mark['source'], 'frozenAt': mark['frozenAt'],
-               **{k: quote[k] for k in ('probability', *opening_direction.FIELDS) if k in quote}}
+               **{k: quote[k] for k in ('probability', *DIRECTION_FIELDS) if k in quote}}
 
 
 def report(db, through, *, replay=False, count=5, archive=None):
@@ -322,6 +326,9 @@ def report(db, through, *, replay=False, count=5, archive=None):
                     row['moveBlendFallback'] = False
                 if opening_ceiling.FIELD in row:
                     row['ceilingBlendFallback'] = row['code'] not in plan['activityModel']['ceiling']['references']
+                if opening_resolution.FIELD in row:
+                    opening = MinuteBar.model_validate(quotes[row['code']]['bar'])
+                    row['resolutionFallback'] = opening_shape.SCORE not in row or opening_flat.price_mass(opening) is None
                 if 'activityProbability' in row:
                     row['activityFallback'] = row['code'] not in plan['activityModel']['references']
                 if opening_direction.TYPICAL in row:
@@ -359,7 +366,8 @@ def report(db, through, *, replay=False, count=5, archive=None):
             daily = {r['code']: r for r in price_direction(db, day, quotes, through, settled, marks)}
             prices.extend(daily.values())
             for item in today:
-                check = opening_marks.list_check(item['rows'], daily, ('probability', model.BLEND, opening_ceiling.FIELD))
+                check = opening_marks.list_check(item['rows'], daily, (
+                    'probability', model.BLEND, opening_ceiling.FIELD, opening_resolution.FIELD))
                 if check:
                     item['priceCheck'] = check
         windows.extend(today)
@@ -384,10 +392,11 @@ def report(db, through, *, replay=False, count=5, archive=None):
         groups.append(group)
     return {'version': model.VERSION, 'origin': 'REPLAY' if replay else 'FORWARD',
             'through': through.isoformat(), 'groups': groups, 'skipped': skipped,
-            'priceDirection': opening_marks.summarize(prices, ('probability', *opening_direction.FIELDS))
+            'priceDirection': opening_marks.summarize(prices, ('probability', *DIRECTION_FIELDS))
             if prices else None,
             'moveBlendByStock': by_stock(windows, model.BLEND),
             'ceilingBlendByStock': by_stock(windows, opening_ceiling.FIELD),
+            'resolutionByStock': by_stock(windows, opening_resolution.FIELD),
             'shapeByStock': opening_shape.by_stock(windows),
             'fusedByStock': by_stock(windows, opening_direction.FUSED),
             'reboundByStock': by_stock(windows, opening_direction.REBOUND),

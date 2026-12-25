@@ -122,6 +122,32 @@ def test_archives_must_match_dates_and_authenticate_prior_prices():
         transfer.replay(*data)
 
 
+def test_resolution_is_optional_reproducible_and_does_not_use_later_or_current_labels(tmp_path):
+    data = panel()
+    paths = []
+    for i in [0, 1, 3, 4]:
+        paths.append(tmp_path / f'{i}.json')
+        paths[-1].write_text(json.dumps(data[i]))
+    regular = cli.evaluate([paths], no_before=True)
+    assert 'resolution' not in regular['periods'][1]['move']
+    with pytest.raises(ValueError, match='matching archived'):
+        cli.evaluate([paths], evidence=regular)
+    report = cli.evaluate([paths], no_before=True, resolution=True, evidence=regular)
+    assert report['noBefore'] and not report['eligible']
+    assert report['combined']['move']['days'] == 3
+    assert report['combined']['move']['resolution']['correct'] == sum(
+        period['move']['resolution']['correct'] for period in report['periods'])
+    scores = report['periods'][1]['move']
+    assert 'additional' not in scores and scores['calibrationMissing'] == 0
+    assert scores['resolutionVs']['probability']['gain'] == (
+        scores['resolution']['correct'] - scores['probability']['correct'])
+    before = report['groups'][0]['periods'][1]['days'][0]['rows']
+    data[3]['windows'][0]['rows'][0]['move'] = .05
+    data[4]['windows'][0]['rows'] = []
+    after = transfer.replay(*data, resolution=True)['periods'][1]['days'][0]['rows']
+    assert [r['resolution'] for r in before] == [r['resolution'] for r in after]
+
+
 def test_paired_comparison_uses_whole_days_and_preserves_unsettled_slots():
     def group(code, correct):
         days = []

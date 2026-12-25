@@ -4,7 +4,7 @@ from math import expm1, isfinite, log
 
 import numpy as np
 
-from finscope_market_data.overnight import continuation, opening_ceiling, opening_update
+from finscope_market_data.overnight import continuation, opening_ceiling, opening_resolution, opening_update
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.tail_selection import MIN_PEERS
 
@@ -44,9 +44,14 @@ def fit(sample, activity, typical, names, day, cohort):
     spread = np.sqrt(np.average((x - center) ** 2, axis=0, weights=weights))
     if np.any(spread < 1.e-8):
         return None
-    return {'version': VERSION, 'cohortId': cohort['trainingId'], 'trainingId': digest(data),
-            'center': center.tolist(), 'spread': spread.tolist(),
-            'references': refs, 'referenceId': digest(refs)}
+    model = {'version': VERSION, 'cohortId': cohort['trainingId'], 'trainingId': digest(data),
+             'center': center.tolist(), 'spread': spread.tolist(),
+             'references': refs, 'referenceId': digest(refs)}
+    prior = [r for r in sample if cohort['start'] <= r[0] <= cohort['through']]
+    resolution = opening_resolution.fit(prior, cohort, model, data)
+    if resolution:
+        model['resolution'] = resolution
+    return model
 
 
 def valid(model, activity, names):
