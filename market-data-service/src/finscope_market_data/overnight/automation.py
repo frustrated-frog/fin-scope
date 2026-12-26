@@ -9,6 +9,7 @@ from time import monotonic
 from datetime import datetime, timedelta
 
 from finscope_market_data.forecast.trading_calendar import next_session
+from finscope_market_data.overnight import morning_rank_forward
 from finscope_market_data.overnight.automation_models import AutomationContext
 from finscope_market_data.overnight.automation_store import AutomationStore
 from finscope_market_data.overnight.quant_factors import factor_context, rank_window, visible_window
@@ -378,6 +379,16 @@ class OvernightAutomation:
         except Exception as error:
             logger.exception('Shadow ranking failed at %s', decision)
             summary['shadowError'] = type(error).__name__
+        # The optional ranking has its own deadline. Never alter the original forecast timestamp.
+        current = summary.get('shadowStudy')
+        if current and 'morningPool' in current:
+            try:
+                rank = morning_rank_forward.capture(self.service.store, decision, current, self.clock)
+                if rank:
+                    current['morningRank'] = rank
+            except Exception as error:
+                logger.exception('Morning ranking comparison unavailable at %s', decision)
+                current['morningRankError'] = type(error).__name__
 
     def _package_directories(self):
         return getattr(getattr(self.service, 'daily_inputs', None), 'directories', ())
