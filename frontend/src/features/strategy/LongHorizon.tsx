@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ExperimentReturnChart } from './ExperimentReturnChart';
 import { ExecutionReview, PriorReview, ResearchNotes } from './LongHorizonDetails';
+import { HorizonReview } from './HorizonReview';
 import {
   money, pct, phases, points, ratio, recipes, signed, states, tone, useHorizonReport,
   type Evaluation, type Period, type Ready, type Rule, type Study,
@@ -9,7 +10,8 @@ import './LongHorizon.css';
 
 type Selection = { rule: string; period: string; view: string };
 type SetSelection = (change: Partial<Selection>) => void;
-const pages = [['compare', '策略对照'], ['execution', '成交与压力测试'], ['archive', '原研究复盘'], ['notes', '资料与规则']];
+const pages = [['compare', '策略对照'], ['execution', '成交与压力测试'], ['review', '收益来源与复核'],
+  ['archive', '原研究复盘'], ['notes', '资料与规则']];
 
 function initial(): Selection {
   const url = new URLSearchParams(window.location.search);
@@ -133,7 +135,8 @@ function Review({ report, selection, choose }: { report: Ready; selection: Selec
   }
   return <>
     <PeriodSwitch study={study} selected={active} period={period} rule={rule} choose={choose} />
-    {selection.view === 'execution' ? <ExecutionReview row={row} rule={rule} period={period} capital={study.capital} /> : <>
+    {selection.view === 'review' ? <HorizonReview report={report} rule={rule} active={active} /> :
+      selection.view === 'execution' ? <ExecutionReview row={row} rule={rule} period={period} capital={study.capital} /> : <>
       <div className="lh-pair">
         <YearMatrix study={study} current={active} active={rule.key} choose={choose} />
         <Chart key={active + rule.key} study={study} rule={rule} period={period} row={row} />
@@ -168,6 +171,7 @@ export function LongHorizon({ snapshot }: { snapshot?: Ready }) {
         <button type="button" onClick={reload} disabled={!error && !report}>重新读取</button>}
     </header>
     {error && <p role="alert">{error}</p>}
+    {report?.status === 'READY' && report.supplementError && <p role="alert">{report.supplementError}</p>}
     {!error && !report && <p role="status">正在核验研究档案与每日账本…</p>}
     {report?.status === 'NOT_RUN' && <p role="status">截至 {report.through} 的完整回放尚未封存，先展示原研究记录。资料不齐时不计算跨年收益。</p>}
     {report && (selection.view === 'archive' || report.status === 'NOT_RUN'

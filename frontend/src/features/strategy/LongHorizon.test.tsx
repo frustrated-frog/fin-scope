@@ -86,3 +86,47 @@ test('does not show inconsistent net returns, and reloads a verified replacement
   await userEvent.click(screen.getByRole('button', { name: '重新读取' }));
   expect((await screen.findByRole('slider')).getAttribute('aria-valuetext')).toContain('缩量回落 -5.00%');
 });
+
+function reviewed() {
+  const report = sample();
+  const l4 = { ...report.study.strategies[0], key: 'L4', name: '盈价与盈利能力' };
+  report.study.strategies.push(l4);
+  const strategies = Object.fromEntries(report.study.strategies.map(rule => [rule.key, {
+    windows: Object.fromEntries(Object.entries(rule.windows).map(([id, row]) =>
+      [id, { ...row, net: row.net + .01, delta: .01, pending: 0, basisGaps: 0 }])),
+    dependence: { completeThrough: '2025-01-02', completeNet: rule.windows.holdout.net, completePassive: .07,
+      partialDays: 0, partialNet: 0, partialPassive: 0, leaderCount: 1, withoutLeaders: rule.windows.holdout.net - .05,
+      trackingError: .19, up: { days: 1, strategy: .12, passive: .03 }, down: { days: 1, strategy: 0, passive: -.02 } },
+  }]));
+  return { ...report, supplement: {
+    digest: 'abc', originalDigest: '123', strategies, notices: [{ code: '600007', name: '中国国贸', ex: '2024-06-24',
+      original: .80, cash: 1.30, url: 'https://static.cninfo.com.cn/finalpage/2024-06-18/1220377252.PDF' }],
+    challenge: { coverage: { '2024': { eligible: 100, missing: 7, missingSelected: 0 } },
+      variants: Object.fromEntries(['EP_ONLY', 'ROE_PROXY_ONLY', 'MISSING_LOW', 'MISSING_HIGH'].map(key =>
+        [key, { windows: strategies.L4.windows }])) },
+  } };
+}
+
+test('keeps the original holdout in sight while switching the notice and component audit to a different year', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse(reviewed())));
+  const user = userEvent.setup();
+  render(<LongHorizon />);
+  await screen.findByRole('slider');
+  await user.click(screen.getByRole('button', { name: '收益来源与复核' }));
+  const comparison = screen.getByRole('table', { name: '原值与公告校准值' });
+  expect(comparison).toHaveTextContent('+31.25%');
+  expect(comparison).toHaveTextContent('+32.25%');
+  await user.click(screen.getByRole('button', { name: '2024' }));
+  expect(comparison).toHaveTextContent('-19.00%');
+  expect(screen.getByRole('table', { name: '完整月份与尾段拆分' })).toHaveTextContent('+31.25%');
+  expect(screen.getByText(/100 个合格股月/)).toHaveTextContent('7 个缺整行估值');
+  expect(screen.getByRole('link', { name: /中国国贸/ })).toHaveAttribute('rel', 'noreferrer');
+});
+
+test('rejects a supplemental report bound to a different original', async () => {
+  const data = reviewed();
+  data.supplement.originalDigest = 'different';
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse(data)));
+  render(<LongHorizon />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('不一致');
+});

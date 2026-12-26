@@ -120,6 +120,8 @@
 .lh-prior .lh-picker input[type=search] { width: 206px; color: var(--st-ink); background: var(--st-bg); margin-left: auto; }
 .lh-prior tbody th { max-width: 245px; overflow: hidden; text-overflow: ellipsis; }
 .lh-notes p { line-height: 1.8; }
+.lh-notices a { color: var(--st-cyan); text-underline-offset: 3px; }
+.lh-notices tr[data-in-period=true] { background: var(--st-accent-soft); }
 @container (max-width: 985px) {
   .lh-pair { grid-template-columns: minmax(0, 1fr); }
   .lh-chart .return-plot svg { max-height: 260px; }

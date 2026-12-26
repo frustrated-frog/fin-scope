@@ -50,8 +50,29 @@ export type Study = {
     valuationCoverage: { day: string; listed: number; missing: number; absentAtEnd: number }[];
   };
 };
+type ReviewRow = Pick<Outcome, 'net' | 'drawdown' | 'fills' | 'pending'>;
+type MarketDays = { days: number; strategy?: number; passive?: number };
+export type Supplement = {
+  version: string; originalDigest: string; digest: string; proof: string; createdAt: string;
+  notices: { code: string; name: string; record: string; ex: string; notice: string;
+    cash: number; original: number | null; reference: number; url: string }[];
+  strategies: Record<string, {
+    windows: Record<string, ReviewRow & { delta: number; basisGaps: number }>;
+    dependence: {
+      completeThrough: string; completeNet: number; completePassive: number; partialDays: number; partialNet: number;
+      partialPassive: number; leaderCount: number; withoutLeaders: number; trackingError: number | null;
+      up: MarketDays; down: MarketDays;
+    };
+  }>;
+  challenge: {
+    coverage: Record<string, { missing: number; eligible: number; selected: number; missingSelected: number }>;
+    months: number;
+    variants: Record<string, { changedMonths: number; windows: Record<string, ReviewRow> }>;
+  };
+};
 export type Ready = {
   status: 'READY'; through: string; study: Study; archive: PriorStudies; createdAt: string; digest: string; proof: string;
+  supplement?: Supplement; supplementError?: string;
 };
 type Report = Ready | { status: 'NOT_RUN'; through: string; archive: PriorStudies };
 
@@ -86,6 +107,28 @@ export function points(study: Study, rule: Rule, period: Period): EquityObservat
   }));
 }
 
+function validSupplement(report: Ready, review: Supplement) {
+  const study = report.study;
+  const periods = Object.keys(study.periods);
+  const rows = review.strategies;
+  const variants = review.challenge?.variants;
+  return review.originalDigest === report.digest && !!review.digest && !!study.periods.holdout &&
+    Array.isArray(review.notices) && review.notices.every(n => /^https:\/\//.test(n.url) && n.cash > 0) &&
+    !!review.challenge?.coverage && ['MISSING_LOW', 'MISSING_HIGH', 'EP_ONLY', 'ROE_PROXY_ONLY'].every(key =>
+      periods.every(id => Number.isFinite(variants?.[key]?.windows?.[id]?.net))) &&
+    !!rows?.L1 && !!rows?.L4 && study.strategies.some(r => r.key === 'L4') &&
+    study.strategies.every(r => {
+      const check = rows[r.key];
+      const d = check?.dependence;
+      return d?.up && d.down && Number.isFinite(d.completeNet) && Number.isFinite(d.withoutLeaders) &&
+        Math.abs((1 + d.completeNet) * (1 + d.partialNet) - 1 - r.windows.holdout.net) < .000001 &&
+        periods.every(id => {
+          const row = check.windows?.[id];
+          return Number.isFinite(row?.net) && Math.abs(row.net - r.windows[id].net - row.delta) < .000001;
+        });
+    });
+}
+
 function valid(report: Report, offline = false) {
   if (!report?.archive?.summary?.holdout || !Array.isArray(report.archive.rows)) {
     return false;
@@ -109,7 +152,7 @@ function valid(report: Report, offline = false) {
         const row = r.windows?.[id];
         return row?.counts && Array.isArray(row.issues) && Number.isFinite(row.net) &&
           Math.abs(row.net - (r.equity[period.until] / r.equity[period.offset] - 1)) < .000001;
-      }));
+      })) && (!report.supplement || validSupplement(report, report.supplement));
 }
 
 export function useHorizonReport(snapshot?: Ready) {
