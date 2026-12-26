@@ -4,7 +4,7 @@ from statistics import fmean
 
 import numpy as np
 
-from finscope_market_data.overnight import opening_flat, opening_marks, opening_quota, opening_shape
+from finscope_market_data.overnight import opening_activity_shift, opening_flat, opening_marks, opening_quota, opening_shape
 
 
 def selection_effect(pairs):
@@ -101,6 +101,9 @@ def _directions(batches, target):
         result['flatHistorySameCount'] = sum(opening_flat.same_count_correct(
             (r['code'], r['resolution'], r['flatHistory'], r[target] > 0) for r in rows if r[target] is not None)
             for _, rows in batches)
+    if 'activityShift' in all_rows[0]:
+        fields.append('activityShift')
+        result['activityShiftChanges'] = opening_activity_shift.changes(all_rows, 'flatHistory', 'activityShift', target)
     for field in fields:
         correct[field] = [sum((r[field] > .5) == (r[target] > 0) for r in rows) for rows in daily.values()]
         result[field] = {
@@ -149,6 +152,10 @@ def combined(groups):
         for target, summary in result.items():
             summary['flatHistoryQuota'] = opening_quota.compare(
                 batches, base='resolution', trial='flatHistory', target=target)
+    if any('activityShift' in row for _, rows in batches for row in rows):
+        for target, summary in result.items():
+            summary['activityShiftQuota'] = opening_quota.compare(
+                batches, base='flatHistory', trial='activityShift', target=target)
     return result
 
 

@@ -209,6 +209,42 @@ def test_flat_history_preserves_prior_protocol_and_never_sees_the_exit_being_sco
     assert revised['periods'][2]['days'][0]['rows'][1]['flatHistorySamples'] == 19
 
 
+def test_activity_shift_pairs_every_prior_and_freezes_the_call_before_the_target(tmp_path):
+    data = panel()
+    batch = data[3]['windows'][0]['rows']
+    batch[-1]['bar'].update(open=10.4, close=10.4, amount=1.e6)
+    batch[3]['bar'].update(open=9.5, high=10.6, low=9., amount=3.e8)
+    paths = []
+    for i, item in enumerate(data):
+        paths.append(tmp_path / f'{i}.json')
+        paths[-1].write_text(json.dumps(item))
+    old = cli.evaluate([paths], flat_history=True)
+    assert 'activityShiftVersion' not in old
+    assert 'activityShift' not in old['combined']['move']
+    report = cli.evaluate([paths], activity_shift=True, evidence=old)
+    assert not report['eligible']
+    assert report['activityShiftVersion'] == transfer.opening_activity_shift.VERSION
+    assert report == cli.evaluate([paths], activity_shift=True, evidence=json.loads(json.dumps(report)))
+    text = cli.selection_markdown(report)
+    assert '个股平盘修正与量价条件修正' in text and '判涨变化' in text and '缺结算不递补' in text
+    for target in ('move', 'priceMove'):
+        summary = report['combined'][target]
+        assert summary['flatHistory'] == old['combined'][target]['flatHistory']
+        assert summary['activityShiftQuota']['quotes'] == 24
+        assert summary['samples'] == 23
+        change = summary['activityShiftChanges']
+        assert summary['activityShiftVs']['flatHistory']['gain'] == (
+            change['recovered'] + change['avoided'] - change['falseAlarms'] - change['missed'])
+    today = report['groups'][0]['periods'][1]['days'][0]['rows']
+    assert today[3]['activityShift'] < today[3]['flatHistory']
+    assert today[-1]['activityShift'] > today[-1]['flatHistory']
+    assert today[1]['move'] is None and today[1]['activityShift'] == today[1]['flatHistory']
+    data[3]['windows'][0]['rows'][1]['move'] = .12
+    data[4]['windows'][0]['rows'] = []
+    revised = transfer.replay(*data, activity_shift=True)['periods'][1]['days'][0]['rows']
+    assert [r['activityShift'] for r in today] == [r['activityShift'] for r in revised]
+
+
 def test_paired_comparison_uses_whole_days_and_preserves_unsettled_slots():
     def group(code, correct):
         days = []
