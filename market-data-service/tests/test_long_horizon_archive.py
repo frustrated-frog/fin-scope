@@ -13,7 +13,7 @@ from finscope_market_data.research_calendar import FIRST, sessions
 from finscope_market_data.research_archive import DB_NAME, save
 
 
-def test_history_includes_2021_warmup_and_complete_market_sessions_without_changing_scans():
+def test_history_includes_2021_warmup_and_shares_complete_market_sessions_with_scans():
     days = list(sessions(FIRST, protocol.END))
     assert (days[0], days[-1], len(days)) == ("2021-09-01", "2026-12-25", 1288)
     assert len(protocol.signals(days)) == 60
@@ -23,8 +23,8 @@ def test_history_includes_2021_warmup_and_complete_market_sessions_without_chang
     assert list(sessions(date(2021, 9, 17), date(2021, 9, 22))) == ["2021-09-17", "2021-09-22"]
     with pytest.raises(ValueError):
         list(sessions(date(2021, 8, 31), date(2021, 9, 3)))
-    with pytest.raises(ValueError):
-        list(opening_scan_replay.sessions(date(2022, 12, 30), date(2023, 1, 3)))
+    assert list(opening_scan_replay.sessions(date(2022, 12, 30), date(2023, 1, 3))) == [
+        "2022-12-30", "2023-01-03"]
     with pytest.raises(ValueError):
         protocol.dates(date(2022, 10, 5))
 
