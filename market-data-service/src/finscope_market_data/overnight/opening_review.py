@@ -7,6 +7,7 @@ from statistics import fmean
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
 from finscope_market_data.overnight import opening_activity_shift, opening_liquidity
+from finscope_market_data.overnight import opening_location_forward as location
 from finscope_market_data.overnight import opening_resolution, opening_shape, opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_flat_history, opening_gap, opening_marks
 from finscope_market_data.overnight import opening_persistence, opening_quota
@@ -343,6 +344,7 @@ def price_direction(db, day, quotes, through, settled, marks):
 
 def report(db, through, *, replay=False, count=5, archive=None):
     windows, skipped, prices = [], [], []
+    studies = []
     for day in sessions(through, count, replay):
         plan = window.prepare(db, day) if replay else window.read(db, window.plan_key(day))
         if not plan:
@@ -367,6 +369,15 @@ def report(db, through, *, replay=False, count=5, archive=None):
                     quotes[code] = record
         closed = through >= window.bounds(day)[1]
         orders = opening_liquidity.pooled(plan['groups'], quotes) if closed and not replay else {}
+        sealed_location = None
+        if orders:
+            try:
+                study = window.read(db, location.key(day))
+            except json.JSONDecodeError:
+                study = None
+            if study and location.verified(study, plan, quotes, through):
+                sealed_location = study
+                studies.append(study)
         settled, marks, today = set(), {}, []
         for cutoff, group in plan['groups'].items():
             rows = [evaluate_row(db, day, group['costBps'], r, quotes.get(r['code']), through) for r in group['rows']]
@@ -438,7 +449,8 @@ def report(db, through, *, replay=False, count=5, archive=None):
                     item['priceCheck'] = check
         windows.extend(today)
         if archive is not None:
-            archive.append({'plan': plan, 'quotes': quotes, 'priceMarks': marks})
+            archive.append({'plan': plan, 'quotes': quotes, 'priceMarks': marks,
+                            **({'locationStudy': sealed_location} if sealed_location else {})})
     groups = []
     for cutoff, cost in sorted({(w['cutoff'], w['costBps']) for w in windows}):
         same = [w for w in windows if w['cutoff'] == cutoff and w['costBps'] == cost]
@@ -458,6 +470,7 @@ def report(db, through, *, replay=False, count=5, archive=None):
         groups.append(group)
     shifted = by_stock(windows, opening_activity_shift.FIELD)
     ranked = activity_quota_by_stock(windows)
+    locations = location.by_stock(studies, ranked) if studies else []
     return {'version': model.VERSION, 'origin': 'REPLAY' if replay else 'FORWARD',
             'through': through.isoformat(), 'groups': groups, 'skipped': skipped,
             'priceDirection': opening_marks.summarize(prices, ('probability', *DIRECTION_FIELDS))
@@ -468,6 +481,7 @@ def report(db, through, *, replay=False, count=5, archive=None):
             'flatHistoryByStock': by_stock(windows, opening_flat_history.FIELD),
             **({'activityShiftByStock': shifted} if shifted else {}),
             **({'activityQuotaByStock': ranked} if ranked else {}),
+            **({'openingLocationByStock': locations} if locations else {}),
             'shapeByStock': opening_shape.by_stock(windows),
             'fusedByStock': by_stock(windows, opening_direction.FUSED),
             'reboundByStock': by_stock(windows, opening_direction.REBOUND),

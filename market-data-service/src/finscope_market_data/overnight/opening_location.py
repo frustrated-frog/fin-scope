@@ -87,7 +87,7 @@ def choose(day, rows, first, history):
                 training=training, position=position, floor=floor)
 
 
-def compare(forecasts, target):
+def compare(forecasts, target, *, include_primary=False):
     """One merged list per exchange session. Preserve decisions even for unpriced stocks."""
     dates = [f['day'] for f in forecasts]
     if not dates or dates != sorted(set(dates)):
@@ -116,6 +116,8 @@ def compare(forecasts, target):
                     activity=np.array([r['activityShift'] > .5 for r in rows]),
                     allNonUp=np.zeros(len(rows), dtype=bool), allUp=np.ones(len(rows), dtype=bool),
                     supported=votes(opening_supported.SELECTED), withoutLocation=votes(CONTROL))
+    if include_primary:
+        controls.update(primary=np.array([r['primary'] > .5 for r in rows]), rotation=votes(liquidity.ROTATED))
     report = {key: measure(calls) for key, calls in controls.items()}
     for key, field in (('location', SELECTED), ('position', POSITION)):
         calls = votes(field)

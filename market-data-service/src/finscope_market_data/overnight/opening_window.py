@@ -7,6 +7,7 @@ import logging
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
 from finscope_market_data.overnight import opening_activity_shift, opening_liquidity
+from finscope_market_data.overnight import opening_location_forward as location
 from finscope_market_data.overnight import opening_resolution, opening_shape, opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_flat_history, opening_gap, opening_marks
 from finscope_market_data.overnight import opening_persistence
@@ -409,6 +410,7 @@ class OpeningWindow:
         self.attempts = {}
         self.day = None
         self.complete = False
+        self.location_day = None
 
     @staticmethod
     def _pending_exit(db, row, cutoff, due, now, *, needs_mark):
@@ -503,8 +505,43 @@ class OpeningWindow:
         except Exception:
             logger.exception('Could not freeze opening update for %s on %s', code, plan['day'])
 
+    def _reserve_location(self, day, now, start, end):
+        if self.location_day == day:
+            return
+        with self.service.store.connect() as db:
+            db.execute('BEGIN')
+            plan = read(db, plan_key(day))
+            if (not plan or not plan.get('model') or not valid_plan(plan, day, now)
+                    or read(db, location.key(day)) is not None):
+                self.location_day = day
+                return
+            quotes = {}
+            for code in codes(plan['groups']):
+                quote = read(db, quote_key(day, code))
+                if quote is None:
+                    continue
+                if not verified_quote(plan, code, quote, now):
+                    return
+                quotes[code] = quote
+            if not quotes or any(opening_liquidity.SCORE not in q for q in quotes.values()):
+                self.location_day = day
+                return
+            prior = location.history(db, day, quotes)
+        value = location.reserve(plan, quotes, prior)
+        if value:
+            self.store.freeze_window(location.key(day), self.service.clock, start, end,
+                                     lambda at: seal({**value, 'frozenAt': at.isoformat()}))
+        self.location_day = day
+
     def tick(self, now):
         day = str(now.date())
+        ready, deadline = location.bounds(day)
+        if ready <= now < deadline:
+            try:
+                self._reserve_location(day, now, ready, deadline)
+            except Exception:
+                logger.exception('Could not freeze opening location study on %s', day)
+            return
         start, end = bounds(day)
         if not start <= now < end or (day == self.day and self.complete):
             return
