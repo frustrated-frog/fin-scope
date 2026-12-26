@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { MinuteExecutionDetails, WindowEvidence } from './MinuteExecutionDetails';
+import { MinuteExecutionDetails, WindowEvidence, type DetailView } from './MinuteExecutionDetails';
+import { isOrderScope, orderSelection } from './minuteOrderTrace';
 import {
   checkTimeline, count, origins, ratio, sessionText, stamp, timingText, verdict,
   type CheckTiming, type ExecutionReport, type ExecutionStatus, type ExecutionWindow,
@@ -80,9 +81,10 @@ function initialValue(key: string) {
   return new URLSearchParams(window.location.search).get(key) ?? '';
 }
 
-function sync(book: number, at: string) {
+function sync(book: number, at: string, view: DetailView) {
   const url = new URL(window.location.href);
-  for (const [key, value] of [['acceptBook', book ? String(book) : ''], ['acceptAt', at]]) {
+  for (const [key, value] of [['acceptBook', book ? String(book) : ''], ['acceptAt', at],
+    ['acceptOrders', isOrderScope(view) ? view : '']]) {
     if (value) {
       url.searchParams.set(key, value);
     } else {
@@ -92,30 +94,35 @@ function sync(book: number, at: string) {
   window.history.replaceState(window.history.state, '', url);
 }
 
-export function MinuteWindows({ report, state, onAccount, selectDay }: {
-  report: ExecutionReport; state: ExecutionStatus; onAccount: (id: number, day: string) => void; selectDay: (day: string) => void;
-}) {
+function useWindowSelection(report: ExecutionReport, state: ExecutionStatus) {
   const [chosen, setChosen] = useState(() => Number(initialValue('acceptBook')));
   const [pinned, pin] = useState(() => initialValue('acceptAt'));
+  const [view, setView] = useState<DetailView>(() => {
+    const requested = initialValue('acceptOrders');
+    return isOrderScope(requested) ? requested : '异常明细';
+  });
   const row = report.accounts.find(a => a.id === chosen);
   const id = row?.id ?? 0;
-  const totals = row ?? report.totals;
   const { timing, gaps } = checkTimeline(state, report);
   const findings = [...gaps, ...report.findings.filter(f => !id || !f.ids.length || f.ids.includes(id))];
   const issues = new Set(findings.filter(f => !f.incomplete).map(f => f.at));
   const problemTimes = report.windows.filter(slot => issues.has(slot.at));
   const selected = report.windows.find(slot => slot.at === pinned) ?? problemTimes[0] ?? report.windows[report.windows.length - 1];
-  const last = state.checks[state.checks.length - 1];
-  const times = state.checks.filter(c => c.origin === 'ON_TIME').length;
-  const scope = id ? '#' + id : report.accounts.length + ' 个账户';
-  const recorded = totals.due - totals.missing;
   function select(at: string) {
     pin(at);
-    sync(id, at);
+    sync(id, at, view);
   }
   function filter(book: number) {
+    const at = view === 'related' ? selected.at : pinned;
     setChosen(book);
-    sync(book, pinned);
+    pin(at);
+    sync(book, at, view);
+  }
+  function change(next: DetailView) {
+    const at = next === 'related' ? selected.at : pinned;
+    setView(next);
+    pin(at);
+    sync(id, at, next);
   }
   function jump(forward: boolean) {
     const list = forward ? problemTimes : [...problemTimes].reverse();
@@ -124,6 +131,20 @@ export function MinuteWindows({ report, state, onAccount, selectDay }: {
       select((match ?? list[0]).at);
     }
   }
+  return { id, row, timing, gaps, findings, issues, problemTimes, selected, view, select, filter, change, jump };
+}
+
+export function MinuteWindows({ report, state, onAccount, selectDay }: {
+  report: ExecutionReport; state: ExecutionStatus; onAccount: (id: number, day: string) => void; selectDay: (day: string) => void;
+}) {
+  const { id, row, timing, gaps, findings, issues, problemTimes, selected, view, select, filter, change, jump } =
+    useWindowSelection(report, state);
+  const orders = orderSelection(report.orders, id, selected.at);
+  const last = state.checks[state.checks.length - 1];
+  const times = state.checks.filter(c => c.origin === 'ON_TIME').length;
+  const scope = id ? '#' + id : report.accounts.length + ' 个账户';
+  const totals = row ?? report.totals;
+  const recorded = totals.due - totals.missing;
   return <>
     <section className="me-block" aria-label="分时执行核对">
       <header className="me-section-head">
@@ -162,9 +183,9 @@ export function MinuteWindows({ report, state, onAccount, selectDay }: {
       </div>
       <Tracks report={report} book={id} active={selected.at} select={select} issues={issues} timing={timing} />
       <WindowEvidence report={report} selected={selected} book={id} findings={findings.filter(f => f.at === selected.at)}
-        check={state.checks.find(c => c.through === selected.at)} />
+        orders={orders} showOrders={() => change('related')} check={state.checks.find(c => c.through === selected.at)} />
     </section>
     <MinuteExecutionDetails state={state} report={report} book={id} active={selected.at}
-      findings={findings} select={select} filter={filter} selectDay={selectDay} />
+      orders={orders} view={view} change={change} findings={findings} select={select} filter={filter} selectDay={selectDay} />
   </>;
 }

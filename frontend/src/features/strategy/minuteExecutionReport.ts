@@ -3,6 +3,7 @@ import { readAlphaReport } from './alphaReportRead';
 import type { DayCheck, SharedFull } from './MinuteAcceptance';
 import type { DeadlineAudit } from './MinuteDeadlines';
 import type { Signal } from './MinuteLedger';
+import type { OrderReport } from './minuteOrderTrace';
 import type { SourceAudit } from './MinuteSources';
 
 type Result = DayCheck['result'];
@@ -37,6 +38,7 @@ type Recovery = {
 };
 export type ExecutionReport = {
   day: string; through: string; closed: boolean; result: Result; session?: Session; totals: Summary;
+  orders?: OrderReport;
   accounts: (Summary & { python: boolean; id: number })[];
   polls: { runs: number; complete: number; failed: number; unfinished: number; tracked: number;
     reconciled: number; outsideWindow: number; orphaned: number };

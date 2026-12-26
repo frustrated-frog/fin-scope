@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { orderText } from './MinuteLedger';
+import { MinuteOrders } from './MinuteOrders';
+import { isOrderScope, orderIssues, type OrderScope, type OrderSelection } from './minuteOrderTrace';
 import { inputLabel, RouteTimings } from './MinuteSources';
 import { accountOutcomes } from './PollEvidence';
 import {
@@ -11,6 +13,7 @@ const reasons: Record<string, string> = {
   NO_POLL: '无轮询记录', NO_CURRENT: '未取得当期行情', ...accountOutcomes,
 };
 const labels: Record<string, string> = {
+  ...orderIssues,
   MISSED: timingText.MISSED, CATCH_UP: '未按时检查，已补验',
   NO_POLL: '无轮询记录', FAILED_POLL: '轮询失败', UNFINISHED_POLL: '轮询未结束',
   UNVERIFIED_POLL: '缺逐股回执', OUTSIDE_POLL: '窗口外或未匹配的轮询记录', UNVERIFIED_LATENCY: '入口耗时缺证',
@@ -47,7 +50,7 @@ function findingCount(row: Finding) {
     return '';
   }
   if (row.symbols) {
-    return (row.ids.length > 1 ? '各 ' : '') + count(row.count) + ' 只';
+    return (row.ids.length > 1 ? '各 ' : '') + count(row.count) + (row.code.startsWith('ORDER_') ? ' 笔' : ' 只');
   }
   return count(row.count) + (row.code === 'UNVERIFIED_POLL' ? ' 轮' : ' 条');
 }
@@ -74,9 +77,10 @@ function Deadlines({ report, at, book }: { report: ExecutionReport; at: string; 
   </div>)}</>;
 }
 
-export function WindowEvidence({ report, selected, book, findings, check }: {
+export function WindowEvidence({ report, selected, book, findings, check, orders, showOrders }: {
   report: ExecutionReport; selected: ExecutionWindow; book: number; findings: Finding[];
   check?: ExecutionStatus['checks'][number];
+  orders: OrderSelection; showOrders: () => void;
 }) {
   const { at, gap, best, sharedFull } = selected;
   const relevant = (ids: number[]) => book ? ids.filter(id => id === book).length : ids.length;
@@ -87,6 +91,7 @@ export function WindowEvidence({ report, selected, book, findings, check }: {
       <span>{selected.polls ? selected.polls + ' 轮 · 留存 ' + selected.tracked + ' 轮' : '无轮询记录'}</span>
       {best && <span>当期最高 {ratio(best.current, best.requested)} 只</span>}
       {selected.blocked != null && <span>拦截缓存 {selected.blocked} 只次</span>}
+      {orders && <button type="button" onClick={showOrders}>关联委托 {orders.related.length} 笔{orders.unreadable > 0 && ' · 部分缺证'}</button>}
       <a href={sourceLink(report.day, at)}>逐轮行情 ↗</a>
     </header>
     {gap && <p>前一轮 {gap.previous ? time(gap.previous) : '无记录'} · 后一轮 {gap.next ? time(gap.next) : '尚无记录'}
@@ -130,13 +135,16 @@ function Feed({ report }: { report: ExecutionReport }) {
   </>;
 }
 
-const tabs = ['异常明细', '逐户核对', '行情入口', '验收记录'] as const;
+const tabs = ['异常明细', '委托追踪', '逐户核对', '行情入口', '验收记录'] as const;
+export type DetailView = Exclude<typeof tabs[number], '委托追踪'> | OrderScope;
 
-export function MinuteExecutionDetails({ state, report, book, active, findings, select, filter, selectDay }: {
+export function MinuteExecutionDetails({ state, report, book, active, findings, select, filter, selectDay, orders, view, change }: {
   state: ExecutionStatus; report: ExecutionReport; book: number; active: string; findings: Finding[];
   select: (at: string) => void; filter: (book: number) => void; selectDay: (day: string) => void;
+  orders: OrderSelection; view: DetailView; change: (view: DetailView) => void;
 }) {
-  const [tab, change] = useState<typeof tabs[number]>('异常明细');
+  const tab = isOrderScope(view) ? '委托追踪' : view;
+  const orderTab = isOrderScope(view) ? view : orders?.review.length ? 'review' : 'all';
   const [all, include] = useState(false);
   const alerts = findings.filter(f => !f.incomplete);
   const visible = all || !alerts.length ? findings : alerts;
@@ -144,12 +152,17 @@ export function MinuteExecutionDetails({ state, report, book, active, findings, 
   const closed = state.recent.filter(d => d.through === '15:00' && d.origin !== 'HISTORY');
   return <section className="me-block me-lists" aria-label="验收证据">
     <header className="me-section-head">
-      <nav aria-label="验收明细">{tabs.map(t => <button type="button" key={t} aria-pressed={tab === t} onClick={() => change(t)}>{t}</button>)}</nav>
-      <span>全账户 · 过期回滚 {deadlines.expired} 次 · 结束偏晚 {deadlines.late} 次 · 确认晚发 {deadlines.lateSignals} 条
+      <nav aria-label="验收明细">{tabs.map(t => <button type="button" key={t} aria-pressed={tab === t}
+        onClick={() => change(t === '委托追踪' ? orderTab : t)}>{t}
+        {t === '委托追踪' && !!orders?.review.length && <span className="me-warn"> · {orders.review.length} 笔待核</span>}
+      </button>)}</nav>
+      <span>全账户 · 处理超时回滚 {deadlines.expired} 次 · 结束偏晚 {deadlines.late} 次 · 确认晚发 {deadlines.lateSignals} 条
         {deadlines.unverifiedSignalRows > 0 && ' · 另有 ' + deadlines.unverifiedSignalRows + ' 次缺信号凭证'}</span>
       {tab === '异常明细' && alerts.length > 0 && alerts.length < findings.length && <label>
         <input type="checkbox" checked={all} onChange={e => include(e.target.checked)} />显示缺证项</label>}
     </header>
+    {isOrderScope(view) && <MinuteOrders orders={orders} scope={view} change={change}
+      book={book} active={active} select={select} filter={filter} />}
     {tab === '异常明细' && <>
       {!visible.length ? <p>{report.accounts.length ? '已核对的窗口暂无异常。' : '本日没有到期的普通模拟账户。'}</p> :
         <div className="me-scroll"><table aria-label="需要核对的记录">

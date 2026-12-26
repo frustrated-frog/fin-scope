@@ -65,6 +65,7 @@ export function MinuteExecution({ compact, open, onAccount }: {
     }
     url.searchParams.delete('acceptAt');
     url.searchParams.delete('acceptBook');
+    url.searchParams.delete('acceptOrders');
     window.history.replaceState(window.history.state, '', url);
     setDay(next);
   }

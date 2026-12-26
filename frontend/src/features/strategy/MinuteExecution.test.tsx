@@ -94,6 +94,89 @@ it('单独查询全账户报告，按收线和账户联动账本、回滚、恢�
   expect(api.mock.calls[0][1]?.signal?.aborted).toBe(true);
 });
 
+function orders() {
+  const data = status();
+  data.report!.orders = {
+    source: 'CHECKPOINT', unreadablePoints: 0,
+    blocks: [{ id: 1, at: '09:40', codes: ['600001', '600002'] }],
+    rows: [
+      { at: '09:35', id: 1, code: '600123', side: 'BUY', availableAt: at('09:35:00'), planAt: at('09:30:00'),
+        windows: [{ at: '09:40', state: 'RECORDED' }, { at: '09:45', state: 'PENDING' }],
+        outcome: 'FILLED', issue: null, quantity: 100, price: 14.7974, resultAt: '09:40' },
+      { at: '09:40', id: 1, code: '600123', side: 'SELL', availableAt: at('09:40:11'),
+        windows: [{ at: '09:50', state: 'PENDING' }], outcome: 'WAITING', issue: null },
+      { at: '09:40', id: 91, code: '600123', side: 'BUY', availableAt: at('09:40:13'),
+        windows: [], outcome: 'UNVERIFIED', issue: 'ORDER_CONFLICT' },
+    ],
+  };
+  data.report!.findings.push({ at: '09:40', ids: [91], code: 'ORDER_CONFLICT', incomplete: true,
+    count: 1, symbols: ['600123'] });
+  return data;
+}
+
+it('逐笔委托按账户和收线联动，指定待截止时间不能跳到未来，拦截数量独立统计', async () => {
+  const api = vi.spyOn(client, 'api').mockResolvedValue(orders());
+  render(<MinuteExecution {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: '委托追踪 · 1 笔待核' }));
+  expect(screen.getByRole('button', { name: '需复核 1' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText('信号与结果不能唯一匹配')).toBeVisible();
+  expect(window.location.search).toContain('acceptOrders=review');
+  fireEvent.click(screen.getByRole('button', { name: '关联委托 1 笔' }));
+  const table = () => within(screen.getByRole('table', { name: '逐笔委托追踪' }));
+  expect(table().getByText(/100 股 × 14.7974 元/)).toBeVisible();
+  expect(table().getByText('计划 12-28 09:30')).toBeVisible();
+  expect(table().queryByRole('button', { name: '09:45' })).toBeNull();
+  expect(window.location.search).toContain('acceptAt=09%3A35');
+  fireEvent.click(table().getByRole('button', { name: '#1' }));
+  fireEvent.click(table().getAllByRole('button', { name: '09:40' })[0]);
+  expect(table().getByText('600123 · 卖出')).toBeVisible();
+  expect(screen.getByText('#1 · 新发 2 笔 · 有成交 1 · 待截止 1')).toBeVisible();
+  expect(screen.getByRole('button', { name: '09:40 关联 2' })).toHaveAttribute('aria-pressed', 'true');
+  expect(window.location.search).toContain('acceptBook=1');
+  expect(window.location.search).toContain('acceptOrders=related');
+  fireEvent.click(screen.getByRole('button', { name: '发单前拦截 2 只次' }));
+  expect(screen.getByRole('table', { name: '发单前拦截' })).toHaveTextContent('600001、600002');
+  fireEvent.change(screen.getByLabelText('验收账户'), { target: { value: '91' } });
+  expect(screen.getByText(/可读记录中没有因缺少完整撮合窗口/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '异常明细' }));
+  expect(window.location.search).not.toContain('acceptOrders');
+  expect(screen.getByLabelText('09:40 收线明细')).toHaveTextContent('信号与结果不能唯一匹配 1 笔');
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+it('直达缺账收线可核对信号与恢复时点，同时披露按账本补查及缺证范围', async () => {
+  const data = orders();
+  const evidence = data.report!.orders!;
+  evidence.source = 'LEDGER';
+  evidence.unreadablePoints = 1;
+  evidence.rows.push({ id: 91, at: '09:25', code: '600001', side: 'BUY', availableAt: at('09:25:02'),
+    windows: [{ at: '09:35', state: 'MISSING', reason: 'NO_POLL' }], issue: 'ORDER_GAP',
+    outcome: 'EXPIRED', resultAt: '09:40', nextAt: '09:40' });
+  window.history.replaceState({}, '', '/?acceptBook=91&acceptAt=09%3A35&acceptOrders=related');
+  vi.spyOn(client, 'api').mockResolvedValue(data);
+  render(<MinuteExecution {...props} />);
+  const table = await screen.findByRole('table', { name: '逐笔委托追踪' });
+  expect(table).toHaveTextContent('09:35 无轮询记录');
+  expect(table).toHaveTextContent('过期');
+  expect(table).toHaveTextContent('恢复入账 09:40');
+  expect(table).not.toHaveTextContent('600123');
+  expect(screen.getByRole('alert')).toHaveTextContent('1 个账本点位缺证');
+  expect(screen.getByText(/按原报告点位补查主账本/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '全部委托 2' }));
+  expect(screen.getByRole('table', { name: '逐笔委托追踪' })).toHaveTextContent('600123');
+  fireEvent.change(screen.getByLabelText('自动验收交易日'), { target: { value: previous } });
+  expect(window.location.search).toBe('?acceptDay=' + previous);
+  await screen.findByRole('alert');
+});
+
+it('旧报告没有委托证据时不把新发、过期和拦截显示为零', async () => {
+  vi.spyOn(client, 'api').mockResolvedValue(status());
+  render(<MinuteExecution {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: '委托追踪' }));
+  expect(screen.getByText(/缺少委托明细/)).toBeVisible();
+  expect(screen.queryByText(/新发 0 笔|关联委托 0 笔|拦截 0 只次/)).toBeNull();
+});
+
 it('历史收线链接可恢复，切换日期后取消旧请求，错误日期不能覆盖已选交易日', async () => {
   window.history.replaceState({}, '', '/?acceptBook=91&acceptAt=09%3A40');
   const api = vi.spyOn(client, 'api').mockResolvedValue(status());

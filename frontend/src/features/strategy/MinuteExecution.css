@@ -247,3 +247,33 @@
   background: none;
   border-color: transparent;
 }
+.me-order-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--st-line);
+}
+.me-order-filter > span { color: var(--st-ink-soft); }
+.me-watch .me-lists .me-orders :is(th, td) { padding: 4px 9px; }
+.me-watch .me-orders td button {
+  font-family: var(--st-mono);
+  min-height: 22px;
+  padding: 1px 4px;
+  margin-left: -5px;
+  color: var(--st-cyan);
+  background: none;
+  border-color: transparent;
+}
+.me-watch .me-orders td button[aria-pressed="true"] {
+  background: var(--st-accent-soft);
+  border-color: var(--st-accent);
+  color: var(--st-ink);
+}
+.me-orders td small {
+  color: var(--st-muted);
+  font-size: 11px;
+  margin-left: 8px;
+  white-space: nowrap;
+}
