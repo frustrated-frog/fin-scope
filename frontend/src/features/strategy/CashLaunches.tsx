@@ -12,6 +12,10 @@ const cases: Record<string, string> = {
 };
 const months = Array.from({ length: 12 }, (_, i) => i + 1);
 
+function reference(row: Launch, code: string, scenario: string) {
+  return code === 'EP_ONLY' ? row.accounts.EP_ONLY[scenario].net : row.references[code];
+}
+
 function Scenarios({ launch, rule, code, scenario, choose }: {
   launch: Launch; rule: string; code: string; scenario: string; choose: (next: string) => void;
 }) {
@@ -21,7 +25,7 @@ function Scenarios({ launch, rule, code, scenario, choose }: {
       <thead><tr><th>情景</th><th>收益</th><th>差 / 百分点</th><th>回撤</th><th>成本占比</th><th>成交 / 笔</th></tr></thead>
       <tbody>{Object.entries(cases).map(([id, name]) => {
         const row = launch.accounts[rule][id];
-        const vs = row.net - launch.references[code];
+        const vs = row.net - reference(launch, code, id);
         return <tr key={id}>
           <th scope="row"><button type="button" onClick={() => choose(id)} aria-pressed={id === scenario}>{name}</button></th>
           <td className={tone(row.net)}>{pct(row.net)}</td><td className={tone(vs)}>{signed(vs)}</td>
@@ -34,27 +38,35 @@ function Scenarios({ launch, rule, code, scenario, choose }: {
   </section>;
 }
 
-export function CashLaunches({ data, initial, initialKind = 'holdout' }: {
+export function CashLaunches({ data, initial, initialKind = 'holdout', quality }: {
   data: CashStarts; initial: string; initialKind?: 'full' | 'holdout';
+  quality?: { names: Record<string, string>; choose: (key: string) => void };
 }) {
-  const [rule, select] = useState(Object.keys(rules).includes(initial) ? initial : 'L4');
+  const options = quality?.names ?? rules;
+  const references = quality ? { EP_ONLY: '原组合 · 同一情景', ...refs } : refs;
+  const [rule, select] = useState(Object.keys(options).includes(initial) ? initial : quality ? 'REPORT' : 'L4');
   const [scenario, change] = useState('base');
-  const [code, compare] = useState('512890');
+  const [code, compare] = useState(quality ? 'EP_ONLY' : '512890');
   const [relative, toggle] = useState(false);
   const launches = data.launches.filter(row => row.kind === 'year');
   const years = Array.from(new Set(launches.map(row => row.start.slice(0, 4))));
   const calendar = launches.filter(row => row.start.slice(5, 7) === '01');
-  const [selected, pick] = useState(() => data.launches.find(row => row.kind === initialKind) ?? data.launches[1]);
+  const [choice, pick] = useState<Pick<Launch, 'kind' | 'start'>>(
+    () => data.launches.find(row => row.kind === initialKind) ?? data.launches[1]);
+  const selected = data.launches.find(r => r.kind === choice.kind && r.start === choice.start) ?? data.launches[0];
   const totals = data.summary[rule][scenario];
   const choices = [data.launches[0], data.launches[1], ...calendar];
   return <>
     <section className="lh-level">
       <div className="lh-picker">
-        <select aria-label="多起点规则" value={rule} onChange={e => select(e.target.value)}>
-          {Object.entries(rules).map(([id, name]) => <option value={id} key={id}>{name}</option>)}
+        <select aria-label="多起点规则" value={rule} onChange={e => {
+          select(e.target.value);
+          quality?.choose(e.target.value);
+        }}>
+          {Object.entries(options).map(([id, name]) => <option value={id} key={id}>{name}</option>)}
         </select>
         <select aria-label="多起点参照" value={code} onChange={e => compare(e.target.value)}>
-          {Object.entries(refs).map(([id, name]) => <option value={id} key={id}>{name}</option>)}
+          {Object.entries(references).map(([id, name]) => <option value={id} key={id}>{name}</option>)}
         </select>
         <nav aria-label="多起点情景">{Object.entries(cases).map(([id, name]) => <button type="button" key={id}
           aria-pressed={id === scenario} onClick={() => change(id)}>{name}</button>)}</nav>
@@ -63,7 +75,7 @@ export function CashLaunches({ data, initial, initialKind = 'holdout' }: {
         <span>信号 {selected.signal} 收盘 · 空仓启动 {selected.start} 至 {selected.end} 收盘</span>
         <span>现金 {money(data.cases[scenario].capital)} 元 · {selected.days} 个交易日</span>
         <span>组合 <b className={tone(selected.accounts[rule][scenario].net)}>{pct(selected.accounts[rule][scenario].net)}</b>
-          {' '}· 参照 <b className={tone(selected.references[code])}>{pct(selected.references[code])}</b></span>
+          {' '}· 参照 <b className={tone(reference(selected, code, scenario))}>{pct(reference(selected, code, scenario))}</b></span>
       </div>
     </section>
     <section className="lh-panel lh-matrix lh-launches">
@@ -90,7 +102,7 @@ export function CashLaunches({ data, initial, initialKind = 'holdout' }: {
               if (!row) {
                 return <td key={m}>未满期</td>;
               }
-              const n = row.accounts[rule][scenario].net - (relative ? row.references[code] : 0);
+              const n = row.accounts[rule][scenario].net - (relative ? reference(row, code, scenario) : 0);
               const value = relative ? signed(n, 1) : pct(n, 1);
               return <td key={m}><button type="button" aria-pressed={selected === row}
                 className={tone(n)} onClick={() => pick(row)} aria-label={prefix + ' 起步 ' + value}
@@ -104,13 +116,14 @@ export function CashLaunches({ data, initial, initialKind = 'holdout' }: {
     </section>
     <div className="lh-pair lh-launch-pair">
       <section className="lh-panel">
-        <header><h4>全期、留出与独立自然年</h4><span>公告校准 · 事后复验</span></header>
+        <header><h4>{quality ? '全期、近期与独立自然年' : '全期、留出与独立自然年'}</h4><span>公告校准 · 事后复验</span></header>
         <table aria-label="现金启动区间">
           <thead><tr><th>区间</th><th>账户收益</th><th>参照收益</th><th>差 / 百分点</th><th>最大回撤</th></tr></thead>
           <tbody>{choices.map(r => {
             const row = r.accounts[rule][scenario];
-            const ref = r.references[code];
-            const label = r.kind === 'year' ? r.start.slice(0, 4) : r.kind === 'full' ? '全期' : '留出起步';
+            const ref = reference(r, code, scenario);
+            const label = r.kind === 'year' ? r.start.slice(0, 4) : r.kind === 'full' ? '全期' :
+              quality ? '近期起步' : '留出起步';
             return <tr key={r.kind + r.start}>
               <th scope="row"><button type="button" aria-pressed={r === selected} onClick={() => pick(r)}>{label}</button></th>
               <td className={tone(row.net)}>{pct(row.net)}</td><td className={tone(ref)}>{pct(ref)}</td>
@@ -119,7 +132,8 @@ export function CashLaunches({ data, initial, initialKind = 'holdout' }: {
             </tr>;
           })}</tbody>
         </table>
-        <p>完整自然年互不重叠。全期和留出均算至 {data.launches[0].end}。L1 加盈价比为事后拆分，两部分各占一半。</p>
+        <p>完整自然年互不重叠。{quality ? '近期从 ' + data.launches[1].start + ' 重新投入现金。原组合与质量成长按同一成本、本金和延迟对照。' :
+          '全期和留出均算至 ' + data.launches[0].end + '。L1 加盈价比为事后拆分，两部分各占一半。'}</p>
       </section>
       <Scenarios launch={selected} rule={rule} code={code} scenario={scenario} choose={change} />
     </div>

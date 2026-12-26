@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { readAlphaReport } from './alphaReportRead';
 import type { EquityObservation } from './ExperimentReturnChart';
+import type { QualityGrowth } from './qualityGrowthReport';
 
 export type Phase = 'development' | 'holdout';
 type ArchivePoint = {
@@ -116,6 +117,7 @@ export type Ready = {
   cashStarts?: CashStarts; startsError?: string;
   forward?: ForwardStatus; forwardError?: string;
   earningsCheck?: EarningsCheck; earningsError?: string;
+  qualityGrowth?: QualityGrowth; qualityError?: string;
 };
 type Report = Ready | { status: 'NOT_RUN'; through: string; archive: PriorStudies };
 
