@@ -39,7 +39,7 @@ def _snapshot(bars, previous, start, normal):
 
 def _select(day, start, candidates, estimate_volume):
     if not candidates:
-        return []
+        return [], []
     when = datetime.fromisoformat(f'{day}T{start}')
     observed = when.replace(tzinfo=ZoneInfo('Asia/Shanghai')).timestamp()
     codes = set()
@@ -47,13 +47,14 @@ def _select(day, start, candidates, estimate_volume):
         ranking = sorted(candidates, key=lambda c: (-candidates[c][field], c))
         codes.update(ranking[:SCAN_DEPTH])
     if not any(SCANNABLE_CODE.fullmatch(c[:6]) for c in codes):
-        return []
+        return [], []
     # Only current codes are known. Never import a present-day stock name or ST flag.
     quotes = [dict(f12=c[:6], f14=c[:6], f124=observed, **candidates[c]) for c in sorted(codes)]
     result = OvernightCandidateScanner.select(
         quotes, when, MAX_EVALUATION_CANDIDATES, allow_missing_ratio=not estimate_volume)
-    return [{'code': r['instrumentCode'], 'lane': r['selectionLane'], 'score': r['priorityScore']}
-            for r in result['candidates']]
+    selected = [{'code': r['instrumentCode'], 'lane': r['selectionLane'], 'score': r['priorityScore']}
+                for r in result['candidates']]
+    return selected, result['observations']
 
 
 class HistoricalScan:
@@ -73,6 +74,10 @@ class HistoricalScan:
         return fmean(daily)
 
     def scan(self, day, market):
+        return self.scan_with_observations(day, market)[0]
+
+    def scan_with_observations(self, day, market):
+        """Return the preselection observations from the same scan, without advancing history twice."""
         snapshots = {cutoff: {} for _, cutoff in SLOTS}
         for code, bars in market.items():
             normal = self._normal(code) if self.estimate_volume else None
@@ -82,8 +87,10 @@ class HistoricalScan:
                 row = _snapshot(bars, self.previous.get(code), start, normal)
                 if row:
                     snapshots[cutoff][code] = row
-        cohorts = {cutoff: _select(day, start, snapshots[cutoff], self.estimate_volume) for start, cutoff in SLOTS}
+        cohorts, observed = {}, {}
+        for start, cutoff in SLOTS:
+            cohorts[cutoff], observed[cutoff] = _select(day, start, snapshots[cutoff], self.estimate_volume)
         self.previous = {c: bars['15:00'].close for c, bars in market.items() if '15:00' in bars}
         if self.estimate_volume:
             self.volumes.append({c: _volume(bars, SESSION) for c, bars in market.items()})
-        return cohorts
+        return cohorts, observed

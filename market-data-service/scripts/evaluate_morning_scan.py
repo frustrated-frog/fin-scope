@@ -1,5 +1,6 @@
 """Reconstruct original tail probabilities and test shrinkage across overlapping training schedules."""
 import argparse
+from collections import Counter
 from contextlib import closing
 from datetime import date
 import hashlib
@@ -7,13 +8,14 @@ import json
 from pathlib import Path
 import sqlite3
 
-from finscope_market_data.overnight import morning_intraday_replay, morning_rank_replay
+from finscope_market_data.overnight import morning_intraday_replay, morning_market_replay, morning_rank_replay
 from finscope_market_data.overnight import morning_scan_panel, morning_scan_replay
 from finscope_market_data.overnight import opening_scan_archive, opening_scan_replay
 from finscope_market_data.overnight.return_distribution import digest
 
 
-def evaluate(database, codes, first, last, *, all_offsets=False, pairwise=False, intraday_rank=False):
+def evaluate(database, codes, first, last, *, all_offsets=False, pairwise=False, intraday_rank=False,
+             market_packages=None):
     dates = list(opening_scan_replay.sessions(first, last))
     if len(dates) <= morning_scan_replay.WARMUP + 1:
         raise ValueError('Need at least 162 exchange dates for the morning scan')
@@ -23,13 +25,15 @@ def evaluate(database, codes, first, last, *, all_offsets=False, pairwise=False,
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')
         tape = opening_scan_archive.sessions(db, dates, counts, signature)
-        panel = morning_scan_panel.collect(tape, dates, codes)
+        panel = morning_scan_panel.collect(tape, dates, codes, include_turnover=market_packages is not None)
     # Do not retain the SQLite snapshot while fitting models.
     report = morning_scan_replay.compare(panel, all_offsets=all_offsets)
     if pairwise:
         report['pairwise'] = morning_rank_replay.compare(panel, report)
     if intraday_rank:
         report['intradayRank'] = morning_intraday_replay.compare(panel, report)
+    if market_packages is not None:
+        report['marketShift'] = morning_market_replay.compare(panel, report, market_packages)
     report['source'] = dict(first=dates[0], last=dates[-1], sessions=dates, table='overnight_historical_minute',
                             counts=counts, inputId=signature.hexdigest(), listsId=digest(panel.lists))
     return report
@@ -78,11 +82,11 @@ def pairwise_lines(summary):
     return lines
 
 
-def intraday_lines(summary):
-    lines = ['**开盘方向与名额**　原起点单列，其余起点只做敏感性检验。', '',
+def _paired_lines(summary, comparisons):
+    lines = ['原起点单列。起点均值包含原起点，仅用于敏感性检验。', '',
              '| 比较 | 起点 | 判对前后 | 抓涨前后 | 误报前后 | 缺价最坏净增 | 去最佳日 | 日均 Brier 变化 | 准确率差 95% 区间（百分点） |',
              '|---|---|---:|---:|---:|---:|---:|---:|---:|']
-    for key, title in [('pool', '原版 → 收缩'), ('rank', '原版 → 盘中排序'), ('rankVsPool', '收缩 → 盘中排序')]:
+    for key, title in comparisons:
         scores = summary[key]
         for field, label in [('primary', '原'), ('mean', '均值')]:
             if field == 'mean' and scores['offsets'] == 1:
@@ -96,10 +100,26 @@ def intraday_lines(summary):
                          f"| {row['baseHits']:.2f} → {row['trialHits']:.2f} "
                          f"| {row['baseFalse']:.2f} → {row['trialFalse']:.2f} "
                          f"| {row['worst']:+.2f} | {without} | {row['brierChange']:+.6f} | {limits} |")
+    return lines
+
+
+def intraday_lines(summary):
+    lines = _paired_lines(summary, [('pool', '原版 → 收缩'), ('rank', '原版 → 盘中排序'), ('rankVsPool', '收缩 → 盘中排序')])
     primary = summary['rank']['primary']
     lines.extend(['', f"盘中排序相对原版，未结算换入 {primary['missingAdded']} 条，"
                   f"换出 {primary['missingRemoved']} 条。抓涨净增范围 "
                   f"{primary['minHitGain']:+d} 至 {primary['maxHitGain']:+d} 次。", ''])
+    return lines
+
+
+def market_lines(group, target):
+    counts = Counter(day['statuses'][0] for day in group['days'])
+    drift = [day['differences'][0] for day in group['days']]
+    summary = group['summary'][target]
+    lines = _paired_lines(summary, [('market', '原版 → 市场调整'), ('marketVsPool', '收缩 → 市场调整')])
+    lines.extend(['', f"原起点共应用 {counts['APPLIED']} 日，因历史不足保留原值 {counts['MISSING_CONTEXT']} 日，"
+                  f"因判涨数量限制保留原值 {counts['COUNT_LIMIT']} 日。"
+                  f"累计判涨差最大绝对值为 {max(map(abs, drift))} 只，期末为 {drift[-1]:+d} 只。", ''])
     return lines
 
 
@@ -126,6 +146,10 @@ def markdown(report):
                       '按前五日盘中与隔夜收益之差、截至当日近 60 日的开盘到十点表现等权排名。'
                       '缺历史保持原值，缺结果不补位。排序分配的概率仅用于试验。'
                       '下方名额对照表按连续五日循环分块重采样一万次。', ''])
+    if 'marketShift' in report:
+        lines.extend(['市场调整使用前一交易日的沪深上涨占比，以及价格扫描成交额中位数在同档前五日中的位置。'
+                      '整日调整后累计判涨差若超过正负 18 只，当天保留原值。仅对照历史行情，'
+                      '无法证明盘后文件当时的可用时间。下方市场调整表按连续五日循环分块重采样一万次。', ''])
     for mode, label in [('price', '价格强度'), ('volume', '估算量比')]:
         lines.extend([f'## {label}扫描', ''])
         for target, title in [('trade', '交易口径'), ('price', '价格口径')]:
@@ -160,6 +184,8 @@ def markdown(report):
                 lines.extend(pairwise_lines(report['pairwise'][mode]['summary'][target]))
             if 'intradayRank' in report:
                 lines.extend(intraday_lines(report['intradayRank'][mode]['summary'][target]))
+            if 'marketShift' in report:
+                lines.extend(market_lines(report['marketShift'][mode], target))
     lines.extend(['判涨数量贡献按每天有效样本的上涨比例估算，判对增量减去它得到选股贡献。'
                   '固定名额时先选股再结算，缺价保留名额。Brier 越低越好。各起点不代表多次独立验证。', ''])
     return '\n'.join(lines)
@@ -174,13 +200,16 @@ def main():
     parser.add_argument('--all-offsets', action='store_true', help='同时核对全部 20 个滚动重训起点')
     parser.add_argument('--pairwise', action='store_true', help='在同档收缩的判涨名额内，核验盘中两档结束后的成对排序')
     parser.add_argument('--intraday-rank', action='store_true', help='保留原榜判涨名额，核验盘中与隔夜差异排序')
+    parser.add_argument('--market-packages', type=Path, help='读取本地通达信逐日压缩包，单独核验市场方向调整')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists():
         parser.error('请选择新的输出目录')
+    if args.market_packages is not None and not args.market_packages.is_dir():
+        parser.error('未找到本地盘后包目录')
     codes = [line.strip() for line in args.codes.read_text(encoding='utf-8').splitlines() if line.strip()]
     result = evaluate(args.database, codes, args.first, args.last, all_offsets=args.all_offsets,
-                      pairwise=args.pairwise, intraday_rank=args.intraday_rank)
+                      pairwise=args.pairwise, intraday_rank=args.intraday_rank, market_packages=args.market_packages)
     data = json.dumps(result, ensure_ascii=False, allow_nan=False)
     notes = markdown(result)
     args.output.mkdir(parents=True, exist_ok=False)

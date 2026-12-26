@@ -4,7 +4,8 @@ from datetime import date
 
 import numpy as np
 
-from finscope_market_data.overnight import continuation, direction_dataset, engine, opening_scan, opening_scan_replay
+from finscope_market_data.overnight import continuation, direction_dataset, engine, morning_market_shift
+from finscope_market_data.overnight import opening_scan, opening_scan_replay
 from finscope_market_data.overnight.tail_selection import CUTOFFS
 
 FEATURE_DIM = len(continuation.inputs([0.] * len(direction_dataset.FEATURES)))
@@ -46,6 +47,7 @@ class Panel:
         # Index t observes the morning of t, unlike prices[t] which settles on t+1.
         self.mornings = np.full(shape, np.nan)
         self.lists = {'price': [], 'volume': []}
+        self.price_turnover = []
 
     def observe(self, index, market, history):
         for code, bars in market.items():
@@ -89,7 +91,7 @@ class Panel:
         return (self.dates[rows], self.dates[rows + 1], self.x[cut][rows, names], self.moves[cut][rows, names])
 
 
-def collect(sessions, dates, codes):
+def collect(sessions, dates, codes, *, include_turnover=False):
     universe = opening_scan_replay.validate_universe(codes)
     if len(dates) < 2 or len(universe) < continuation.MIN_PEERS:
         raise ValueError('Insufficient sessions or securities to train a morning model')
@@ -106,7 +108,12 @@ def collect(sessions, dates, codes):
         if i == len(dates) - 1:
             continue
         for mode, scanner in scanners.items():
-            panel.lists[mode].append(scanner.scan(day, market))
+            if include_turnover and mode == 'price':
+                selected, observed = scanner.scan_with_observations(day, market)
+                panel.price_turnover.append({cut: morning_market_shift.turnover(observed[cut]) for cut in CUTOFFS})
+            else:
+                selected = scanner.scan(day, market)
+            panel.lists[mode].append(selected)
         panel.observe(i, market, history)
         complete = {c: bars for c, bars in market.items() if engine.features(bars, '15:00') is not None}
         history.append((date.fromisoformat(day), complete))
