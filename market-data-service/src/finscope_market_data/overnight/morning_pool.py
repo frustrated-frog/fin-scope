@@ -83,7 +83,7 @@ def _aggregate(days, field):
     return result
 
 
-def _comparison(selected):
+def comparison(selected):
     grouped = defaultdict(list)
     for (day, _), row in sorted(selected.items()):
         if row is not None:
@@ -103,6 +103,17 @@ def _comparison(selected):
     return result
 
 
+def records(entry, probabilities_by_report):
+    """Keep every issued name, including those outside the verified original-list intersection."""
+    window = entry['selectionReview']
+    paired = {(r['code'], r['reportId']): r for r in window['calibration'] if 'morning' in r}
+    for issued in entry['study']['morningMove']['rows']:
+        key = entry['day'], issued['code']
+        identity = issued['code'], issued['reportId']
+        p = probabilities_by_report.get(identity)
+        yield key, _record(issued, paired.get(identity), entry['cutoff'], window, p) if p is not None else None
+
+
 def _review(cost, entries):
     # First choose the last issued forecast for each code, even if its outcome or trial is missing.
     # An earlier successful observation must never fill a later gap.
@@ -117,15 +128,10 @@ def _review(cost, entries):
             trial = {(r['code'], r['reportId']): r['probability'] for r in study['morningPool']['rows']}
         elif 'morningPool' in study or study.get('morningPoolError'):
             errors += 1
-        paired = {(r['code'], r['reportId']): r for r in window['calibration'] if 'morning' in r}
-        for issued in study['morningMove']['rows']:
-            key = entry['day'], issued['code']
-            identity = issued['code'], issued['reportId']
-            p = trial.get(identity)
-            record = _record(issued, paired.get(identity), cutoff, window, p) if p is not None else None
+        for key, record in records(entry, trial):
             selected[key] = by_cut[cutoff][key] = record
-    return {'version': VERSION, 'costBps': cost, 'errors': errors, **_comparison(selected),
-            'cutoffs': {k: _comparison(v) for k, v in by_cut.items()}}
+    return {'version': VERSION, 'costBps': cost, 'errors': errors, **comparison(selected),
+            'cutoffs': {k: comparison(v) for k, v in by_cut.items()}}
 
 
 def review(daily):
