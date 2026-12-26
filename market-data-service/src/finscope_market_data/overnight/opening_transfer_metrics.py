@@ -5,6 +5,7 @@ from statistics import fmean
 import numpy as np
 
 from finscope_market_data.overnight import opening_activity_shift, opening_flat, opening_marks, opening_quota, opening_shape
+from finscope_market_data.overnight import opening_liquidity
 
 
 def selection_effect(pairs):
@@ -156,6 +157,9 @@ def combined(groups):
         for target, summary in result.items():
             summary['activityShiftQuota'] = opening_quota.compare(
                 batches, base='flatHistory', trial='activityShift', target=target)
+    if any(opening_liquidity.SCORE in row for _, rows in batches for row in rows):
+        for target, summary in result.items():
+            summary['liquidityOrder'] = opening_liquidity.compare(batches, target=target)
     return result
 
 
@@ -182,6 +186,8 @@ def summarize(groups):
         for target in ('move', 'priceMove'):
             scores = _directions(batches, target)
             scores['ranks'] = _ranks(batches, target)
+            if any(opening_liquidity.SCORE in row for _, rows in batches for row in rows):
+                scores['liquidityOrder'] = opening_liquidity.compare(batches, target=target)
             if index == 1 and any('known' in r for _, rows in batches for r in rows):
                 if any('known' not in r for _, rows in batches for r in rows):
                     raise ValueError('Incomplete coverage comparison')

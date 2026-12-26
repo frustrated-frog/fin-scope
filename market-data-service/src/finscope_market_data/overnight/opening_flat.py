@@ -31,13 +31,18 @@ def flat_risk(model, bar):
     return price_mass(bar)
 
 
-def price_mass(bar):
+def price_ticks(bar):
     # Only raw share prices on the one-cent grid. Never round adjusted prices onto it.
     for price in (bar.open, bar.high, bar.low, bar.close):
         if not isclose(price * 100, round(price * 100), rel_tol=0., abs_tol=1.e-7):
             return None
     ticks = round((bar.high - bar.low) * 100)
-    return 1 / (2 * ticks + 1) if ticks > 0 else None
+    return ticks if ticks > 0 else None
+
+
+def price_mass(bar):
+    ticks = price_ticks(bar)
+    return 1 / (2 * ticks + 1) if ticks else None
 
 
 def predict(model, bar, previous):

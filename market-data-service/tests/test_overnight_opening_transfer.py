@@ -245,6 +245,35 @@ def test_activity_shift_pairs_every_prior_and_freezes_the_call_before_the_target
     assert [r['activityShift'] for r in today] == [r['activityShift'] for r in revised]
 
 
+def test_liquidity_order_preserves_base_quota_and_old_replay_before_exits(tmp_path):
+    data = panel()
+    paths = []
+    for i, item in enumerate(data):
+        paths.append(tmp_path / f'{i}.json')
+        paths[-1].write_text(json.dumps(item))
+    old = cli.evaluate([paths], activity_shift=True)
+    assert 'liquidityOrderVersion' not in old
+    report = cli.evaluate([paths], liquidity_order=True, evidence=old)
+    assert report['liquidityOrderVersion'] == transfer.opening_liquidity.VERSION
+    assert report == cli.evaluate([paths], liquidity_order=True, evidence=json.loads(json.dumps(report)))
+    assert '基础版同名额试排' in cli.selection_markdown(report)
+    for target in ('move', 'priceMove'):
+        order = report['combined'][target]['liquidityOrder']
+        base = old['combined'][target]['probability']
+        assert order['quotes'] == 24 and order['samples'] == 23
+        assert order['base']['correct'] == base['correct']
+        assert order['slots'] == base['hits'] + base['falseAlarms'] + order['base']['missing']
+        assert report['combined'][target]['activityShift'] == old['combined'][target]['activityShift']
+    day = report['groups'][0]['periods'][1]['days'][0]['rows']
+    assert sum(r['liquiditySelected'] for r in day) == sum(r['probability'] > .5 for r in day)
+    assert any(r['activityShift'] != r['liquidityScore'] for r in day)
+    data[3]['windows'][0]['rows'][1]['move'] = .15
+    data[4]['windows'][0]['rows'] = []
+    revised = transfer.replay(*data, liquidity_order=True)['periods'][1]['days'][0]['rows']
+    for field in ('liquiditySelected', 'activityAtBaseQuota', 'liquidityScore'):
+        assert [r[field] for r in day] == [r[field] for r in revised]
+
+
 def test_paired_comparison_uses_whole_days_and_preserves_unsettled_slots():
     def group(code, correct):
         days = []

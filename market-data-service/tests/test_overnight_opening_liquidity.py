@@ -1,0 +1,108 @@
+from math import exp, log, sqrt
+
+import pytest
+
+from finscope_market_data.overnight import opening_liquidity as order
+from finscope_market_data.overnight.models import MinuteBar
+
+
+def quote(**overrides):
+    bar = dict(ended_at='2026-12-25T09:35', open=10., high=10.4, low=9.6, close=10.2, amount=25_000_000.)
+    return MinuteBar(**{**bar, **overrides})
+
+
+def test_score_blends_first_bar_and_price_grid_with_sqrt_turnover():
+    first = quote()
+    actual = order.score(.48, first, .8, (None, .04, 12_500_000.), 10., None)
+    surprise = (.15 - log(2) ** 2 + .5 - log(2)) / 2
+    flat = 1 / (1 + 2 * sqrt(80 * 40.8))
+    activity = (1 - flat) / (1 + exp(-.1 * (surprise + .4 - .5 * .5)))
+    assert actual == pytest.approx((.48 + activity) / 2)
+    # A high-turnover bar is fully weighted. Negative gaps never create a rebound bonus.
+    big = quote(amount=200_000_000.)
+    result = order.score(.45, big, 1.5, (None, .08, 200_000_000.), 11., None)
+    assert result == order.score(.45, big, 1., (None, .08, 200_000_000.), 10.2, None)
+    assert result == pytest.approx((1 - 1 / (1 + 2 * sqrt(80 * 81.6))) / (1 + exp(-.0825)))
+
+
+@pytest.mark.parametrize('score, ref, close', [
+    (None, [None, .01, 10.], 10.), (0., [], 10.), (0., [None, 0., 10.], 10.),
+    (0., [None, .01, 10.], None), (0., [None, .01, float('inf')], 10.)
+])
+def test_incomplete_references_preserve_previous_order_score(score, ref, close):
+    assert order.score(.54, quote(), score, ref, close, None) == .54
+
+
+def test_off_grid_and_limit_quotes_keep_their_previous_score():
+    for bar in (quote(open=10.001), quote(close=10.4)):
+        assert order.score(.41, bar, 1., (None, .02, 1.e7), 10., [900, 1040]) == .41
+
+
+def rows():
+    return [dict(code=code, probability=base, activityShift=prior, liquidityScore=score)
+            for code, base, prior, score in [('A', .6, .3, .38), ('B', .5, .45, .39), ('C', .4, .44, .41)]]
+
+
+def test_allocate_known_quota_before_settlement_even_under_fifty_percent():
+    batch = rows()
+    order.rank(batch)
+    assert [r['liquiditySelected'] for r in batch] == [False, False, True]
+    assert [r['activityAtBaseQuota'] for r in batch] == [False, True, False]
+    for item, y in zip(batch, (None, 0., .01)):
+        item['move'] = y
+    summary = order.compare([('2026-12-25', batch)], target='move')
+    assert (summary['slots'], summary['quotes'], summary['samples']) == (1, 3, 2)
+    assert summary['base'] == dict(correct=1, hits=0, falseAlarms=0, missing=1)
+    assert summary['activity'] == dict(correct=0, hits=0, falseAlarms=1, missing=0)
+    assert summary['trial'] == dict(correct=2, hits=1, falseAlarms=0, missing=0)
+    diff = summary['vsBase']
+    assert (diff['gain'], diff['confirmedGain'], diff['minGain'], diff['maxGain']) == (1, 1, 0, 1)
+    assert (diff['minCorrectGain'], diff['maxCorrectGain']) == (0, 2)
+    assert summary['vsActivity']['gain'] == 2
+    assert 'directionInterval95' not in diff
+    batch[0]['move'] = .02
+    order.rank(batch)
+    assert [r['liquiditySelected'] for r in batch] == [False, False, True]
+
+
+def test_boundary_tie_uses_base_without_dropping_the_day_and_preserves_other_control():
+    batch = rows()
+    batch[1]['liquidityScore'] = .41
+    order.rank(batch)
+    assert [r['liquiditySelected'] for r in batch] == [True, False, False]
+    assert [r['activityAtBaseQuota'] for r in batch] == [False, True, False]
+    assert order.compare([('2026-12-25', batch)], target='move')['tied'] == 1
+    for probability in (.5, .51):
+        for r in batch:
+            r['probability'] = probability
+        order.rank(batch)
+        assert all(r['liquiditySelected'] == (probability > .5) for r in batch)
+
+
+def test_same_day_lists_share_resampling_blocks_but_keep_distinct_quotas():
+    pairs = []
+    for i in range(20):
+        for suffix in ('a', 'b'):
+            batch = rows()
+            for item, y in zip(batch, (0., -.01, .01)):
+                item['code'] += suffix
+                item['move'] = y
+            order.rank(batch)
+            pairs.append((f'2026-12-{i + 1:02d}', batch))
+    stats = order.compare(pairs, target='move')
+    assert stats['days'] == 20 and stats['slots'] == 40 and stats['vsBase']['gain'] == 80
+    assert stats['vsBase']['directionInterval95'] == pytest.approx([2 / 3, 2 / 3])
+    assert stats['vsBase']['quotaInterval95'] == [1., 1.]
+    assert stats['vsBase']['gainWithoutBest'] == 76
+    assert stats == order.compare(reversed(pairs), target='move')
+    with pytest.raises(ValueError):
+        order.compare(pairs + pairs[:1], target='move')
+
+
+def test_incomplete_or_duplicate_quotes_cannot_change_the_reservation():
+    batch = rows()
+    with pytest.raises(ValueError):
+        order.rank(batch + [batch[0]])
+    batch[1].pop('liquidityScore')
+    with pytest.raises(ValueError):
+        order.rank(batch)
