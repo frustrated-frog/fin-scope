@@ -5,7 +5,7 @@ from statistics import fmean
 import numpy as np
 
 from finscope_market_data.overnight import opening_activity_shift, opening_flat, opening_marks, opening_quota, opening_shape
-from finscope_market_data.overnight import opening_liquidity
+from finscope_market_data.overnight import opening_liquidity, opening_supported
 
 
 def selection_effect(pairs):
@@ -150,6 +150,8 @@ def _orders(batches, target, summary):
         summary['liquidityOrder'] = opening_liquidity.compare(batches, target=target)
     if any(opening_liquidity.ROTATED in row for _, rows in batches for row in rows):
         summary['activityQuota'] = opening_liquidity.compare_activity(batches, target=target)
+    if any(opening_supported.SELECTED in row for _, rows in batches for row in rows):
+        summary['supportedDirection'] = opening_supported.compare(batches, target=target)
 
 
 def combined(groups):

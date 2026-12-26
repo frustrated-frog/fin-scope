@@ -15,12 +15,13 @@ from zoneinfo import ZoneInfo
 
 from finscope_market_data.overnight import opening_ceiling, opening_resolution, opening_shape, opening_update
 from finscope_market_data.overnight import opening_activity_shift, opening_flat_history, opening_transfer
-from finscope_market_data.overnight import opening_liquidity, opening_transfer_metrics
+from finscope_market_data.overnight import opening_liquidity, opening_supported, opening_transfer_metrics
 from finscope_market_data.overnight.return_distribution import digest
 
 
 def evaluate(series, *, db=None, evidence=None, resolution=False, no_before=False, flat_history=False,
-             activity_shift=False, liquidity_order=False, activity_quota=False):
+             activity_shift=False, liquidity_order=False, activity_quota=False, supported_direction=False):
+    activity_quota = activity_quota or supported_direction
     liquidity_order = liquidity_order or activity_quota
     activity_shift = activity_shift or liquidity_order
     flat_history = flat_history or activity_shift
@@ -44,7 +45,8 @@ def evaluate(series, *, db=None, evidence=None, resolution=False, no_before=Fals
             archives.insert(2, None)
         result = opening_transfer.replay(*archives, db=db, marks=marks, resolution=resolution,
                                          flat_history=flat_history, activity_shift=activity_shift,
-                                         liquidity_order=liquidity_order, activity_quota=activity_quota)
+                                         liquidity_order=liquidity_order, activity_quota=activity_quota,
+                                         supported_direction=supported_direction)
         groups.append({**result, 'inputs': sources, 'priceId': digest(result['prices'])})
     periods = opening_transfer_metrics.summarize(groups)
     return {'version': opening_transfer.VERSION, 'origin': 'FIXED_LIST_REPLAY', 'eligible': False,
@@ -56,6 +58,7 @@ def evaluate(series, *, db=None, evidence=None, resolution=False, no_before=Fals
             **({'activityShiftVersion': opening_activity_shift.VERSION} if activity_shift else {}),
             **({'liquidityOrderVersion': opening_liquidity.VERSION} if liquidity_order else {}),
             **({'activityQuotaVersion': opening_liquidity.ACTIVITY_VERSION} if activity_quota else {}),
+            **({'supportedDirectionVersion': opening_supported.VERSION} if supported_direction else {}),
             **({'noBefore': True} if no_before else {}),
             'blendVersion': opening_update.BLEND_VERSION, 'ceilingVersion': opening_ceiling.VERSION,
             'shapeVersion': opening_shape.VERSION, 'groups': groups,
@@ -97,6 +100,39 @@ def liquidity_markdown(report, *, activity_quota=False):
             notes.extend([text, ''])
     lines.extend(['', *notes, '按同日合并、连续五日循环分块重采样 10,000 次。少于 20 日不计算区间。'
                   '多轮选参未校正，固定名单结果仅用于研究。', ''])
+    return lines
+
+
+def supported_markdown(report):
+    lines = ['## 放开名额后的方向核对', '',
+             '每组只要基础版有一只判涨，就按流动性排序分是否超过 0.5 判涨。'
+             '基础版全判未涨时沿用量价条件修正。排序分只给方向，不当作上涨概率。', '']
+    for key, title in [('move', '原始结算'), ('priceMove', '补充十点单价线')]:
+        check = report['combined'][key].get('supportedDirection')
+        if not check:
+            continue
+        lines.extend([f'### {title}', '',
+                      f"{check['quotes']:,} 条报价中有效 {check['samples']:,} 条，"
+                      f"有 {check['fallbackLists']} 组沿用量价条件修正。", '',
+                      '| 方法 | 判涨 | 缺结果的判涨 | 判对 | 抓涨 | 漏涨 | 误报 |', '|---|---:|---:|---:|---:|---:|---:|'])
+        methods = [('base', '基础版'), ('activity', '量价条件修正'), ('rotation', '同名额重排'),
+                   ('scoreOnly', '仅看排序分'), ('trial', '放开名额'), ('allUp', '全判涨'), ('allNonUp', '全判未涨')]
+        for field, name in methods:
+            r = check[field]
+            missed = check['allUp']['correct'] - r['hits']
+            lines.append(f"| {name} | {r['calls']:,} | {r['missing']:,} | {r['correct']:,} | "
+                         f"{r['hits']:,} | {missed:,} | {r['falseAlarms']:,} |")
+        diff = check['vsBase']
+        text = (f"相对基础版命中变化 {diff['gain']:+,} 条，抓涨变化 {diff['confirmedGain']:+,} 次。"
+                f"计入改判中的未知结果后，命中差为 {diff['minCorrectGain']:+,} 至 {diff['maxCorrectGain']:+,} 条。")
+        if 'directionInterval95' in diff:
+            low, high = diff['directionInterval95']
+            text += f'连续五日分块的准确率差 95% 区间为 {low * 100:+.2f} 至 {high * 100:+.2f} 个百分点。'
+        lines.extend(['', text, '', f"另按新判涨数重排基础版和量价条件修正，剔除边界并列 {check['tiedLists']} 组。"])
+        if pair := check['matched']:
+            lines.append(f"同名额共 {pair['trial']['calls']:,} 次，基础版、量价条件修正、放开名额分别抓涨 "
+                         f"{pair['base']['hits']:,}、{pair['activity']['hits']:,}、{pair['trial']['hits']:,} 次。")
+        lines.append('')
     return lines
 
 
@@ -169,6 +205,8 @@ def selection_markdown(report):
         lines.extend(['', *liquidity_markdown(report)])
     if 'activityQuotaVersion' in report:
         lines.extend(['', *liquidity_markdown(report, activity_quota=True)])
+    if 'supportedDirectionVersion' in report:
+        lines.extend(['', *supported_markdown(report)])
     return '\n'.join(lines) + '\n'
 
 
@@ -181,11 +219,14 @@ def main():
     parser.add_argument('--activity-shift', action='store_true', help='Compare conditional odds to --flat-history')
     parser.add_argument('--liquidity-order', action='store_true', help='Reassign the base quota before settlement')
     parser.add_argument('--activity-quota', action='store_true', help='Reassign activity slots on two-sided lists')
+    parser.add_argument('--supported-direction', action='store_true',
+                        help='Compare unconstrained direction votes and their recall against equal-count controls')
     source = parser.add_mutually_exclusive_group()
     source.add_argument('--database', type=Path)
     source.add_argument('--evidence', type=Path)
     parser.add_argument('--output', type=Path, default=Path('data/overnight-opening-transfer'))
     args = parser.parse_args()
+    args.activity_quota = args.activity_quota or args.supported_direction
     args.liquidity_order = args.liquidity_order or args.activity_quota
     args.activity_shift = args.activity_shift or args.liquidity_order
     evidence = json.loads(args.evidence.read_text()) if args.evidence else None
@@ -195,7 +236,8 @@ def main():
             db.execute('BEGIN')
         report = evaluate(args.series, db=db, evidence=evidence, resolution=args.resolution, no_before=args.no_before,
                           flat_history=args.flat_history, activity_shift=args.activity_shift,
-                          liquidity_order=args.liquidity_order, activity_quota=args.activity_quota)
+                          liquidity_order=args.liquidity_order, activity_quota=args.activity_quota,
+                          supported_direction=args.supported_direction)
     args.output.mkdir(parents=True, exist_ok=True)
     path = args.output / datetime.now(ZoneInfo('Asia/Shanghai')).strftime('%Y%m%d-%H%M%S-%f.json')
     with path.open('x') as file:
@@ -222,6 +264,10 @@ def main():
                 trial = full['activityQuota']
                 print('Activity slots', trial['slots'], trial['trial']['correct'], 'correct',
                       trial['vsActivity']['gain'], 'vs conditional odds')
+            if args.supported_direction:
+                trial = full['supportedDirection']
+                print('Unconstrained', trial['trial'], 'vs base', trial['vsBase']['gain'],
+                      'rise hit change', trial['vsBase']['confirmedGain'])
     for period in report['periods']:
         print(period['first'], period['last'], period['forecasts'], 'forecasts')
         for target in ('move', 'priceMove'):

@@ -285,6 +285,20 @@ def test_liquidity_order_preserves_base_quota_and_old_replay_before_exits(tmp_pa
     original = rotated['groups'][0]['periods'][1]['days'][0]['rows']
     revised = transfer.replay(*data, activity_quota=True)['periods'][1]['days'][0]['rows']
     assert [r['rotationSelected'] for r in original] == [r['rotationSelected'] for r in revised]
+    assert 'supportedDirectionVersion' not in rotated
+    test = cli.evaluate([paths], evidence=rotated, supported_direction=True)
+    assert test == cli.evaluate([paths], evidence=test, supported_direction=True)
+    assert test['supportedDirectionVersion'] == transfer.opening_supported.VERSION
+    assert '放开名额后的方向核对' in cli.selection_markdown(test)
+    for key in ('move', 'priceMove'):
+        score = test['combined'][key]['supportedDirection']
+        assert score['samples'] == 23 and score['quotes'] == 24
+        assert score['base']['correct'] == rotated['combined'][key]['probability']['correct']
+        assert score['rotation']['correct'] == rotated['combined'][key]['activityQuota']['trial']['correct']
+    chosen = test['groups'][0]['periods'][1]['days'][0]['rows']
+    revised = transfer.replay(*data, supported_direction=True)['periods'][1]['days'][0]['rows']
+    for field in ('supportedRise', 'baseAtSupportedCount', 'activityAtSupportedCount'):
+        assert [r[field] for r in chosen] == [r[field] for r in revised]
 
 
 def test_paired_comparison_uses_whole_days_and_preserves_unsettled_slots():

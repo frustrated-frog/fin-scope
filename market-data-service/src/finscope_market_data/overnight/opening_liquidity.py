@@ -109,7 +109,8 @@ def pooled(groups, quotes):
     return orders
 
 
-def _difference(before, after, actual, days, counts, slots):
+def decision_change(before, after, actual, days, counts, slots=None):
+    """Keep missing outcomes paired, whether or not the two decisions share a fixed budget."""
     changed = before != after
     added = changed & after & np.isnan(actual)
     removed = changed & before & np.isnan(actual)
@@ -123,12 +124,17 @@ def _difference(before, after, actual, days, counts, slots):
                   minCorrectGain=gain - unknown, maxCorrectGain=gain + unknown,
                   wins=int((delta > 0).sum()), losses=int((delta < 0).sum()),
                   gainWithoutBest=gain - int(delta.max()) if len(delta) > 1 else None)
+    if slots is None:
+        result['added'] = result.pop('replaced')
+        result['removed'] = int((changed & before).sum())
     # Keep independent lists on the same day together, including zero and full quotas.
     n = len(delta)
     if n >= 20:
         starts = np.random.default_rng(2026).integers(n, size=(10_000, (n + 4) // 5))
         draws = ((starts[:, :, None] + np.arange(5)) % n).reshape(len(starts), -1)[:, :n]
         for name, change, size in (('direction', delta, counts), ('quota', hit, slots)):
+            if size is None:
+                continue
             den = size[draws].sum(axis=1)
             valid = den > 0
             if valid.any():
@@ -175,8 +181,8 @@ def _paired(batches, target, base, control_field, trial_field):
                     falseAlarms=int((selected & (actual <= 0)).sum()), missing=int((selected & ~valid).sum()))
 
     common = dict(days=len(dates), quotes=len(data), samples=int(valid.sum()), slots=int(original.sum()), tied=ties)
-    prior = _difference(original, trial, actual, days, counts, slots)
-    alternative = _difference(control, trial, actual, days, counts, slots)
+    prior = decision_change(original, trial, actual, days, counts, slots)
+    alternative = decision_change(control, trial, actual, days, counts, slots)
     if trial_field == ROTATED:
         return dict(version=ACTIVITY_VERSION, **common, unanimousLists=unanimous,
                     activity=measure(original), unrestricted=measure(control), trial=measure(trial),

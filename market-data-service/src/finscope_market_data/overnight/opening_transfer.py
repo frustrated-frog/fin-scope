@@ -4,7 +4,7 @@ from datetime import datetime
 from itertools import chain
 
 from finscope_market_data.overnight import opening_activity, opening_archive, opening_ceiling, opening_flat_history
-from finscope_market_data.overnight import opening_activity_shift, opening_liquidity
+from finscope_market_data.overnight import opening_activity_shift, opening_liquidity, opening_supported
 from finscope_market_data.overnight import opening_direction, opening_gap, opening_resolution, opening_shape, opening_update
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.return_distribution import digest
@@ -102,10 +102,11 @@ def _predict(day, bars, history, refs, typical, gap, fitted, resolution, *, prio
 
 
 def replay(warmup, development, earlier, current, *later, db=None, marks=None, resolution=False, flat_history=False,
-           activity_shift=False, liquidity_order=False, activity_quota=False):
+           activity_shift=False, liquidity_order=False, activity_quota=False, supported_direction=False):
     """Fit on a pinned chronological panel. Earlier coverage is only a scoring stratum."""
     if db is not None and marks is not None:
         raise ValueError('Choose one source of one-price evidence')
+    activity_quota = activity_quota or supported_direction
     liquidity_order = liquidity_order or activity_quota
     activity_shift = activity_shift or liquidity_order
     flat_history = flat_history or activity_shift
@@ -141,6 +142,8 @@ def replay(warmup, development, earlier, current, *later, db=None, marks=None, r
                 rows = _predict(day, bars, history, refs, typical, gap, fitted, resolution or flat_history,
                                 prior_bars=raw if flat_history else None, activity_shift=activity_shift,
                                 liquidity_order=liquidity_order, activity_quota=activity_quota)
+                if supported_direction:
+                    opening_supported.choose(rows)
             # No target, revised membership or missing-price evidence enters the above ranking.
             batch = opening_archive.settle(window, bars)
             outcomes = {c: y for _, c, _, y in batch}
