@@ -56,7 +56,7 @@ def transaction(event, prior, bar, volume, sellable, *, friction=1):
 
 def account(path, tape, first, *, friction=1, delay=1, on_mark=None):
     """Rebuild balances in integer cents using yesterday's inventory and the original quotes."""
-    require(friction in (1, 2) and delay in (1, 2), "未知交易压力情景")
+    require(friction in (1, 2) and type(delay) is int and 1 <= delay <= 5, "未知交易压力情景")
     columns = {code: i for i, code in enumerate(tape.codes)}
     cash = equity = cents(path["capital"])
     receivable = 0
