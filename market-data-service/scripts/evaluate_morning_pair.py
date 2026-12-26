@@ -53,6 +53,39 @@ def evaluate(database, through, *, archive=None, last_signal=None, level_calibra
             'inputsId': digest([e['selectionReview'] for e in entries])}
 
 
+def _attribution(group):
+    trials = [('同档收缩', group['single']), ('双档平均', group['paired'])]
+    if 'level' in group:
+        trials.append(('分开校准整体方向', group['level']['overall']))
+    lines = ['### 判涨数量与选股', '',
+             '| 相对原模型 | 净增判对 | 数量贡献 | 选股贡献 | 固定名额 | 换股 | 抓涨变化 | 含未知结果范围 | 并列 / 不完整日 |',
+             '|---|---:|---:|---:|---:|---:|---:|---:|---:|']
+    intervals = []
+    for name, trial in trials:
+        effect, quota = trial['selectionEffect'], trial['fixedQuota']
+        gains = '— | — | —'
+        if effect:
+            gains = f"{effect['gain']:+d} | {effect['callCountEffect']:+.2f} | {effect['stockEffect']:+.2f}"
+            if 'gainBlockInterval95' in effect:
+                low, high = effect['gainBlockInterval95']
+                left, right = effect['stockBlockInterval95']
+                intervals.append(f'{name}的准确率差为 {100 * low:+.2f} 至 {100 * high:+.2f} 个百分点，'
+                                 f'其中选股贡献为 {100 * left:+.2f} 至 {100 * right:+.2f} 个百分点。')
+        swaps = '— | — | — | —'
+        if quota['days']:
+            confirmed = f"{quota['confirmedGain']:+d}" if quota['replaced'] else '0'
+            swaps = (f"{quota['slots']} | {quota['replaced']} | {confirmed} | "
+                     f"{quota['minGain']:+d} 至 {quota['maxGain']:+d}")
+        lines.append(f"| {name} | {gains} | {swaps} | {quota['tied']} / {quota['incomplete']} |")
+    lines.extend(['', '前三项只用有效结算。每天随机选择与各方法相同数量的股票判涨，'
+                  '两者期望判对数之差计入数量贡献，余下差值计入选股贡献，单位为条。', '',
+                  '固定名额另算。每日按原模型判涨数取试验概率最高的股票，未结算保留名额，'
+                  '只比较抓到上涨的只数。边界并列或预测不完整的日期不参与固定名额比较。', ''])
+    if intervals:
+        lines.extend(['至少有 20 个有效日时，按五日分块给出 95% 区间。', '', *intervals, ''])
+    return lines
+
+
 def markdown(report):
     source = '历史回放' if report['parentSource'] == 'REPLAY' else '当时冻结'
     lines = ['# 尾盘预测次日开盘至十点', '', f"截至 {report['through']}，原概率来自{source}。"
@@ -88,6 +121,7 @@ def markdown(report):
                     note += '暂无可计分结果。'
             lines.extend([f"分开校准相对双档平均纠正 {change['fixed']}，改错 {change['broken']}，"
                           f"未计分的改判 {change['unscoredChanges']}。{note}", ''])
+        lines.extend(_attribution(group))
     return '\n'.join(lines)
 
 

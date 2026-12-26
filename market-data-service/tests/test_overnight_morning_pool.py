@@ -96,6 +96,8 @@ def test_legacy_and_corrupt_trials_never_get_reconstructed_or_merged_across_cost
     assert not pool.review([late])
     out, = pool.review([early, late])
     assert out['errors'] == 0 and out['forecasts'] == 0
+    assert out['selectionEffect'] is None
+    assert out['fixedQuota']['days'] == 0 and out['fixedQuota']['incomplete'] == 1
     assert out['cutoffs']['14:30']['samples'] == 6
     late['study']['morningPool'] = early['study']['morningPool']
     first, second = pool.review([sample(cost=30), early, late])
@@ -117,6 +119,48 @@ def test_daily_weighting_and_zero_increment_ties_are_consistent_with_morning_rev
     base = fmean((p - int(i == 0)) ** 2 for i, p in enumerate(PROBS))
     assert out['base']['brier'] == pytest.approx((base + .25) / 2)
     assert out['trial']['called'] == out['trial']['hits'] == 1
+
+
+def test_quota_reserves_every_issued_slot_before_matching_any_leg():
+    rows = {
+        (DAY, 'a'): dict(code='a', base=.60, trial=.38, status='PAIRED', up=False),
+        (DAY, 'b'): dict(code='b', base=.75, trial=.37, status='MISSING'),
+        (DAY, 'c'): dict(code='c', base=.50, trial=.48, status='PAIRED', up=True),
+        (DAY, 'd'): dict(code='d', base=.40, trial=.56, status='UNCHECKED'),
+        (DAY, 'e'): dict(code='e', base=.40, trial=.33, status='PAIRED', up=False),
+    }
+    before = deepcopy(rows)
+    result = pool.comparison(rows)
+    assert rows == before
+    effect = result['selectionEffect']
+    assert effect['gain'] == 1 and effect['samples'] == 3
+    assert effect['callCountEffect'] == pytest.approx(1 / 3)
+    assert effect['stockEffect'] == pytest.approx(2 / 3)
+    assert 'gainBlockInterval95' not in effect
+    quota = result['fixedQuota']
+    assert quota['slots'] == quota['replaced'] == 2
+    assert quota['confirmedGain'] == quota['addedMissing'] == quota['removedMissing'] == 1
+    assert (quota['minGain'], quota['maxGain']) == (0, 2)
+    assert result['trial']['called'] == 0
+    rows[DAY, 'b'].update(status='PAIRED', up=True)
+    rows[DAY, 'd'].update(status='PAIRED', up=False)
+    resolved = pool.comparison(rows)['fixedQuota']
+    assert resolved['slots'] == resolved['replaced'] == 2
+    assert resolved['confirmedGain'] == resolved['minGain'] == resolved['maxGain'] == 0
+
+
+def test_quota_does_not_rank_an_incomplete_day_or_break_a_tie_by_code():
+    rows = {
+        (DAY, 'a'): dict(code='a', base=.60, trial=.4, status='PAIRED', up=False),
+        (DAY, 'b'): dict(code='b', base=.50, trial=.4, status='PAIRED', up=True),
+        ('2026-09-11', 'c'): dict(code='c', base=.60, trial=.6, status='PAIRED', up=True),
+        ('2026-09-11', 'd'): None,
+    }
+    result = pool.comparison(rows)
+    assert result['selectionEffect']['days'] == 2 and result['selectionEffect']['samples'] == 3
+    quota = result['fixedQuota']
+    assert quota['tied'] == quota['incomplete'] == 1
+    assert quota['days'] == quota['slots'] == 0
 
 
 def test_forward_job_stores_comparison_before_deadline_and_preserves_base_on_failure(flow, monkeypatch):

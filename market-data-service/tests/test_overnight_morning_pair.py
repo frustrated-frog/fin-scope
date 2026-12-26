@@ -1,5 +1,5 @@
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta
 import importlib.util
 import json
 from pathlib import Path
@@ -64,6 +64,22 @@ def test_exact_neutral_tie_is_not_a_rise_and_a_mixed_archive_fails_closed():
     late['selectionReview']['morningId'] = 'wrong'
     with pytest.raises(ValueError, match='Unverified'):
         morning_pair.replay([early, late])
+
+
+def test_daily_selection_breakdown_does_not_claim_unchanged_order_captured_more_rises():
+    days = [datetime.fromisoformat(DAY) + timedelta(days=i) for i in range(28)]
+    entries = [sample(day=d.date().isoformat()) for d in days if d.weekday() < 5]
+    result = morning_pair.replay(entries)
+    single = result['groups'][0]['single']
+    effect = single['selectionEffect']
+    assert effect['days'] == 20 and effect['gain'] == 20
+    assert effect['gainBlockInterval95'] == pytest.approx([1 / 6, 1 / 6])
+    assert single['fixedQuota']['replaced'] == single['fixedQuota']['confirmedGain'] == 0
+    text = cli.markdown({**result, 'through': entries[-1]['day'], 'parentSource': 'REPLAY'})
+    assert '判涨数量与选股' in text and '五日分块' in text
+    assert '| 同档收缩 | +20 | +13.33 | +6.67 | 40 | 0 | 0 |' in text
+    partial = morning_pair.replay(entries[:-1])
+    assert '五日分块' not in cli.markdown({**partial, 'through': entries[-1]['day'], 'parentSource': 'REPLAY'})
 
 
 def test_archived_windows_must_be_unique_and_no_later_than_the_review(tmp_path):

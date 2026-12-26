@@ -3,6 +3,8 @@ from collections import defaultdict
 from statistics import fmean
 
 from finscope_market_data.discovery.daily_matrix import number
+from finscope_market_data.overnight import opening_quota
+from finscope_market_data.overnight.opening_transfer_metrics import selection_effect
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.tail_selection import CUTOFFS, MIN_PEERS, TARGET
 
@@ -83,6 +85,27 @@ def _aggregate(days, field):
     return result
 
 
+def _attribution(days, selected):
+    """Explain scored gains separately from reordering the complete, pre-settlement list."""
+    def counts(day, field):
+        values = day[field]
+        return dict(samples=day['samples'], up=day['up'], correct=values['correct'],
+                    hits=values['hits'], falseAlarms=values['falseCalls'])
+
+    effect = selection_effect((d['day'], counts(d, 'base'), counts(d, 'trial')) for d in days)
+    batches = defaultdict(list)
+    for (day, code), row in sorted(selected.items()):
+        # A missing later trial must void that day's quota comparison, even when the
+        # earlier trial was valid. A missing outcome still occupies its original slot.
+        item = {'code': code}
+        if row is not None:
+            item.update(base=row['base'], trial=row['trial'],
+                        rise=float(row['up']) if row['status'] == 'PAIRED' else None)
+        batches[day].append(item)
+    quota = opening_quota.compare(batches.items(), base='base', trial='trial', target='rise')
+    return {'selectionEffect': effect, 'fixedQuota': quota}
+
+
 def comparison(selected):
     grouped = defaultdict(list)
     for (day, _), row in sorted(selected.items()):
@@ -94,6 +117,7 @@ def comparison(selected):
               for k in ('forecasts', 'samples', 'up', 'missing', 'unchecked', 'outsideOriginal')}
     changes = [r for day in days for r in day['changes']]
     gains = [d['trial']['correct'] - d['base']['correct'] for d in paired]
+    result.update(_attribution(paired, selected))
     result.update(days=len(paired), history=days, base=_aggregate(days, 'base'), trial=_aggregate(days, 'trial'),
                   fixed=sum((r['trial'] > .5) == r['up'] for r in changes if 'up' in r),
                   broken=sum((r['trial'] > .5) != r['up'] for r in changes if 'up' in r),
