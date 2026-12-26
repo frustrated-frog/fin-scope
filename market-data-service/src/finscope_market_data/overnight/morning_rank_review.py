@@ -9,15 +9,13 @@ TARGETS = ('trade', 'price', 'verifiedPrice')
 ARMS = ('base', 'pooled', 'ranked')
 
 
-def _labels(day, entries, cost, prices):
-    studies = {cut: entries[cut]['study'] for cut in CUTOFFS}
-    value = studies[CUTOFFS[-1]]['morningRank']
-    issued = morning_rank_forward.verified(value, day, studies, cost)
+def matched(day, entries, cost, prices, issued):
+    """Use the same latest issue, calibrated parent and independently frozen prices for both comparisons."""
     selected = {}
     for cut in CUTOFFS:
         entry = entries[cut]
         window = entry['selectionReview']
-        parent = studies[cut]['morningPool']
+        parent = entry['study']['morningPool']
         if window['morningId'] != parent['morningId'] or window['costBps'] != cost:
             raise ValueError('Wrong morning rank settlement cohort')
         probabilities = {(r['code'], r['reportId']): r['probability'] for r in parent['rows']}
@@ -34,9 +32,19 @@ def _labels(day, entries, cost, prices):
             raise ValueError('Morning rank price belongs to another quote')
         if price is not None and type(price) is not bool:
             raise ValueError('Invalid morning price direction')
-        records.append(dict(code=code, cutoff=cutoff, base=original['base'] > .5, pooled=row['trial'] > .5,
-                            ranked=code in value['selected'], trade=original.get('up'), price=price,
+        records.append(dict(code=code, cutoff=cutoff, base=original['base'], pooled=row['trial'],
+                            trade=original.get('up'), price=price,
                             verifiedPrice=price if mark.get('verified') is True else None))
+    return records
+
+
+def _labels(day, entries, cost, prices):
+    studies = {cut: entries[cut]['study'] for cut in CUTOFFS}
+    value = studies[CUTOFFS[-1]]['morningRank']
+    issued = morning_rank_forward.verified(value, day, studies, cost)
+    records = matched(day, entries, cost, prices, issued)
+    for row in records:
+        row.update(base=row['base'] > .5, pooled=row['pooled'] > .5, ranked=row['code'] in value['selected'])
     return records
 
 
