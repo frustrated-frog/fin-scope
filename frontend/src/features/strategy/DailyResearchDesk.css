@@ -211,6 +211,18 @@
   font-size: 11px;
   color: var(--st-ink-soft);
 }
+.dr-window {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--st-ink);
+}
+.dr-window a {
+  color: var(--st-cyan);
+}
 .dr-metrics {
   display: grid;
   grid-template-columns: 1fr 1.2fr 1fr .85fr;

@@ -116,6 +116,25 @@ function StudyChart({ sample }: { sample: Sample }) {
   </div>;
 }
 
+function WindowNote({ batch, study }: Pick<Entry, 'batch' | 'study'>) {
+  const locked = batch.dailyWindow;
+  const holdout = sampleOf(study, 'holdout');
+  const days = holdout?.days ?? study?.holdout?.days ?? locked?.holdoutDays;
+  const short = days != null && days <= 20;
+  const idle = holdout?.strategy.fills === 0;
+  if (!locked && !short && !idle) {
+    return null;
+  }
+  return <div className="dr-window" aria-label="日频样本核对">
+    {locked && <span title={`开发至 ${locked.developmentEnd}，留出自 ${locked.holdoutStart}`}>
+      已冻结 {locked.sessions} 日 · 开发 {locked.sessions - locked.holdoutDays} 日 · 留出 {locked.holdoutDays} 日
+    </span>}
+    {short && <span>留出仅 {days} 日，短期结果需跨年复核</span>}
+    {idle && <span>留出零成交，无法判断选股收益</span>}
+    <a href="?agentView=strategy&quantTab=longHorizon">跨年检验与旧研究复盘 ↗</a>
+  </div>;
+}
+
 function StudyPreview({ entry, phase, forward, expanded, toggle, compare, diagnose }: {
   entry: Entry; phase: Phase; forward: boolean; expanded: boolean; toggle: () => void; compare?: () => void;
   diagnose?: () => void;
@@ -135,8 +154,9 @@ function StudyPreview({ entry, phase, forward, expanded, toggle, compare, diagno
     </div>
     {forward && study?.forwardReview ? <ReviewPreview review={study.forwardReview} versions={study.versions} /> : <>
       <div className="dr-context">
-        {phases[phase]}{range && ` · ${range.start} 至 ${range.end} · ${range.days} 日`}
+        {phases[phase]}{range && ` · ${range.start} 至 ${range.end}`}{range?.days != null && ` · ${range.days} 日`}
         {sample && ` · ${study?.dailyExecution ? '日线近似' : '五分钟撮合'} · 整手 ${sample.capital.toLocaleString('zh-CN')} 元`}
+        <WindowNote batch={batch} study={study} />
       </div>
       {sample ? <>
         <div className="dr-metrics">

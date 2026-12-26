@@ -173,6 +173,7 @@ export type CrossCampaign = {
   parentDiscovery?: number | null;
   referenceJob?: number | null;
   studies: DailyStudy[];
+  dailyWindow?: NonNullable<DiscoveryPlan['window']> & { sessions: number };
   discoveryPlan?: DiscoveryPlan;
   discovery?: DiscoveryEvidence | null;
 };

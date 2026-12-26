@@ -23,6 +23,25 @@ function campaign(): CrossCampaign {
   }] };
 }
 
+it('把历史短样本、零成交和冻结长区间分开说明', () => {
+  const batch = campaign();
+  const view = render(<CrossSectionResearch campaigns={[batch]} />);
+  const note = () => screen.getByLabelText('日频样本核对');
+  expect(note()).toHaveTextContent('留出仅 13 日');
+  expect(within(note()).getByRole('link')).toHaveAttribute('href', '?agentView=strategy&quantTab=longHorizon');
+  batch.studies[0].dailyExecution!.holdout!.strategy.fills = 0;
+  view.rerender(<CrossSectionResearch campaigns={[batch]} />);
+  expect(note()).toHaveTextContent('留出零成交');
+  const next = campaign();
+  next.dailyWindow = { start: '2025-12-30', developmentEnd: '2026-09-24', holdoutStart: '2026-09-28',
+    end: '2026-12-25', sessions: 240, holdoutDays: 60 };
+  next.studies[0].holdout!.days = 60;
+  view.rerender(<CrossSectionResearch campaigns={[next]} />);
+  expect(note()).toHaveTextContent('已冻结 240 日 · 开发 180 日 · 留出 60 日');
+  expect(note()).not.toHaveTextContent('零成交');
+  expect(note()).not.toHaveTextContent('短期结果');
+});
+
 function pairedCampaign() {
   const batch = campaign();
   const study = batch.studies[0];
