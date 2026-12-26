@@ -1,0 +1,98 @@
+"""Reconstruct original tail probabilities and test shrinkage across overlapping training schedules."""
+import argparse
+from contextlib import closing
+from datetime import date
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+
+from finscope_market_data.overnight import morning_scan_panel, morning_scan_replay
+from finscope_market_data.overnight import opening_scan_archive, opening_scan_replay
+from finscope_market_data.overnight.return_distribution import digest
+
+
+def evaluate(database, codes, first, last, *, all_offsets=False):
+    dates = list(opening_scan_replay.sessions(first, last))
+    if len(dates) <= morning_scan_replay.WARMUP + 1:
+        raise ValueError('Need at least 162 exchange dates for the morning scan')
+    counts = dict.fromkeys(sorted(codes), 0)
+    signature = hashlib.sha256()
+    with closing(sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        db.execute('PRAGMA query_only=ON')
+        db.execute('BEGIN')
+        tape = opening_scan_archive.sessions(db, dates, counts, signature)
+        panel = morning_scan_panel.collect(tape, dates, codes)
+    # Do not retain the SQLite snapshot while fitting models.
+    report = morning_scan_replay.compare(panel, all_offsets=all_offsets)
+    report['source'] = dict(first=dates[0], last=dates[-1], sessions=dates, table='overnight_historical_minute',
+                            counts=counts, inputId=signature.hexdigest(), listsId=digest(panel.lists))
+    return report
+
+
+def markdown(report):
+    source = report['source']
+    lines = ['# 尾盘预测次日开盘至十点 · 重训日期检验', '',
+             f"历史分钟 {source['first']} 至 {source['last']}，固定 {len(source['counts'])} 只。"
+             f"前 {report['warmup']} 个交易日预热，每 {report['refresh']} 日重训一次，最多回看 {report['lookback']} 日。",
+             '', '上一交易日 14:20、14:40 分别扫描，14:30、14:45 预测。每档至少 6 只才将个股概率向当档均值收缩三分之二。'
+             '同股保留较晚一档，缺价不替换。预测概率严格大于 50% 判涨，实际平盘计未涨。', '',
+             '交易口径要求尾盘入场、次日开盘和十点代理线有成交额且有价格区间。'
+             '价格口径只要求开盘和十点线有成交额。未核验公司行动、历史风险警示及实际成交。仅供研究。', '',
+             '各起点共用同一批股票和日期，按起点取均值，样本只计一次。'
+             '满 20 个有效日时按连续五个有效日分块，同日所有起点一起重采样。', '']
+    for mode, label in [('price', '价格强度'), ('volume', '估算量比')]:
+        lines.extend([f'## {label}扫描', ''])
+        for target, title in [('trade', '交易口径'), ('price', '价格口径')]:
+            s = report['summary'][mode][target]
+            if not s:
+                lines.extend([f'{title}无有效样本。', ''])
+                continue
+            n = s['samples']
+            lines.extend([f"### {title} · {s['days']} 个信号日 · 有效 {n} / {s['forecasts']}", '',
+                          f"原版 {100 * s['meanBase'] / n:.2f}% → 同档收缩 {100 * s['meanTrial'] / n:.2f}%。"
+                          f"全判未涨对 {s['allNonUp']} 条，全判涨对 {s['allUp']} 条。", '',
+                          '| 改善起点 / 全部 | 平均净增判对 | 中位数 | 最少至最多 | 抓涨变化 | 误报变化 | 最坏净增 | 日均 Brier 变化 |',
+                          '|---:|---:|---:|---:|---:|---:|---:|---:|',
+                          f"| {s['better']} / {s['schedules']} | {s['meanGain']:+.2f} | {s['medianGain']:+.1f} "
+                          f"| {s['minGain']:+d} 至 {s['maxGain']:+d} | {s['meanHitGain']:+.2f} "
+                          f"| {s['meanFalseCallGain']:+.2f} | {s['meanWorstGain']:+.2f} "
+                          f"| {s['meanBrierChange']:+.6f} |", ''])
+            quota = s['meanFixedQuota']
+            lines.extend([f"其中判涨数量贡献 {s['meanCallCountEffect']:+.2f} 条，"
+                          f"选股贡献 {s['meanStockEffect']:+.2f} 条。"
+                          f"假定未结算的每次改判都改错，仍改善 {s['betterWorst']} 个起点。", '',
+                          f"固定原判涨名额时，平均换股 {quota['replaced']:.2f} 次，"
+                          f"抓涨净增 {quota['confirmedGain']:+.2f} 次，"
+                          f"计入缺价为 {quota['minGain']:+.2f} 至 {quota['maxGain']:+.2f} 次。"
+                          f"平均跳过 {quota['tied']:.2f} 个边界并列日。", ''])
+            if s['gainBlockInterval95']:
+                low, high = s['gainBlockInterval95']
+                lines.extend([f'准确率差的 95% 区间为 {low * 100:+.2f} 至 {high * 100:+.2f} 个百分点。', ''])
+    lines.extend(['判涨数量贡献按每天有效样本的上涨比例估算，判对增量减去它得到选股贡献。'
+                  '固定名额时先选股再结算，缺价保留名额。Brier 越低越好。各起点不代表多次独立验证。', ''])
+    return '\n'.join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--database', type=Path, required=True)
+    parser.add_argument('--codes', type=Path, required=True, help='每行一只股票，需包含交易所后缀')
+    parser.add_argument('--first', type=date.fromisoformat, required=True)
+    parser.add_argument('--last', type=date.fromisoformat, required=True)
+    parser.add_argument('--all-offsets', action='store_true', help='同时核对全部 20 个滚动重训起点')
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    if args.output.exists():
+        parser.error('请选择新的输出目录')
+    codes = [line.strip() for line in args.codes.read_text(encoding='utf-8').splitlines() if line.strip()]
+    result = evaluate(args.database, codes, args.first, args.last, all_offsets=args.all_offsets)
+    data = json.dumps(result, ensure_ascii=False, allow_nan=False)
+    notes = markdown(result)
+    args.output.mkdir(parents=True, exist_ok=False)
+    (args.output / 'morning-scan.json').write_text(data, encoding='utf-8')
+    (args.output / 'morning-scan.md').write_text(notes, encoding='utf-8')
+
+
+if __name__ == '__main__':
+    main()

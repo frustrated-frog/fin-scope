@@ -40,7 +40,15 @@ def sessions(first, last):
         current += timedelta(days=1)
 
 
-def _validate(day, previous, market, universe):
+def validate_universe(codes):
+    universe = set(codes)
+    if (len(universe) != len(codes) or len(universe) < MIN_PEERS
+            or any(not re.fullmatch(r'(?:6[0-9]{5}\.SH|[03][0-9]{5}\.SZ)', c) for c in codes)):
+        raise ValueError('Invalid or duplicate scan universe')
+    return universe
+
+
+def validate_session(day, previous, market, universe):
     current = date.fromisoformat(day)
     first = date.fromisoformat(previous) + timedelta(days=1) if previous else current
     if list(sessions(first, current)) != [day]:
@@ -181,15 +189,12 @@ class _Trial:
 
 def compare(sessions, codes, *, modes=(False, True), location=False):
     """Read each market session once and lock all requested forecasts before matching any exits."""
-    universe = set(codes)
-    if (len(universe) != len(codes) or len(universe) < MIN_PEERS
-            or any(not re.fullmatch(r'(?:6[0-9]{5}\.SH|[03][0-9]{5}\.SZ)', c) for c in codes)):
-        raise ValueError('Invalid or duplicate scan universe')
+    universe = validate_universe(codes)
     trials = {mode: _Trial(mode) for mode in modes}
     history = deque(maxlen=opening_location.LOOKBACK)
     previous, prior = None, {}
     for day, market in sessions:
-        _validate(day, previous, market, universe)
+        validate_session(day, previous, market, universe)
         first = {c: stock[model.START] for c, stock in market.items()
                  if model.usable(stock.get(model.START), day, model.START)}
         predictions = [t.predict(previous, day, first, prior) for t in trials.values()]

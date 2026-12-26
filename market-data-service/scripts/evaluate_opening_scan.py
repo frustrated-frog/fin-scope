@@ -1,36 +1,15 @@
 """Rebuild 14:20/14:40 snapshots from local, unadjusted five-minute bars, for research only."""
 import argparse
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date
 import hashlib
 import json
 from pathlib import Path
 import sqlite3
 
 from finscope_market_data.overnight import opening_scan_replay as simulation
-from finscope_market_data.overnight.models import MinuteBar
+from finscope_market_data.overnight.opening_scan_archive import sessions as _sessions
 from finscope_market_data.overnight.return_distribution import digest
-
-
-def _sessions(db, dates, counts, signature):
-    for day in dates:
-        market = {}
-        end = str(date.fromisoformat(day) + timedelta(days=1))
-        for code in counts:
-            records = db.execute("""SELECT ended_at,payload FROM overnight_historical_minute
-                WHERE code=? AND ended_at>=? AND ended_at<? ORDER BY ended_at""", (code, day, end))
-            bars = {}
-            for stamp, payload in records:
-                key = stamp[11:16]
-                bar = MinuteBar.model_validate_json(payload)
-                if stamp != bar.ended_at.isoformat() or key in bars:
-                    raise ValueError('Conflicting or duplicate historical minute')
-                bars[key] = bar
-                signature.update(f'{code}\t{stamp}\t{payload}\n'.encode())
-            if bars:
-                market[code] = bars
-                counts[code] += len(bars)
-        yield day, market
 
 
 def evaluate(database, codes, first, last, *, modes=(False, True), location=False):

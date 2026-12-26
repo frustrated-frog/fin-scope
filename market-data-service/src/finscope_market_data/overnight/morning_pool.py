@@ -85,14 +85,18 @@ def _aggregate(days, field):
     return result
 
 
-def _attribution(days, selected):
-    """Explain scored gains separately from reordering the complete, pre-settlement list."""
+def daily_effect(days):
+    """Keep all comparisons from the same signal day together in the block interval."""
     def counts(day, field):
         values = day[field]
         return dict(samples=day['samples'], up=day['up'], correct=values['correct'],
                     hits=values['hits'], falseAlarms=values['falseCalls'])
 
-    effect = selection_effect((d['day'], counts(d, 'base'), counts(d, 'trial')) for d in days)
+    return selection_effect((d['day'], counts(d, 'base'), counts(d, 'trial')) for d in days if d['samples'])
+
+
+def _attribution(days, selected):
+    """Explain scored gains separately from reordering the complete, pre-settlement list."""
     batches = defaultdict(list)
     for (day, code), row in sorted(selected.items()):
         # A missing later trial must void that day's quota comparison, even when the
@@ -103,7 +107,7 @@ def _attribution(days, selected):
                         rise=float(row['up']) if row['status'] == 'PAIRED' else None)
         batches[day].append(item)
     quota = opening_quota.compare(batches.items(), base='base', trial='trial', target='rise')
-    return {'selectionEffect': effect, 'fixedQuota': quota}
+    return {'selectionEffect': daily_effect(days), 'fixedQuota': quota}
 
 
 def comparison(selected):
