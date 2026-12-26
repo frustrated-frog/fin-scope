@@ -6,6 +6,7 @@ import { HorizonStyles } from './HorizonStyles';
 import { CashLaunches } from './CashLaunches';
 import { CandidateValidation } from './CandidateValidation';
 import { QualityGrowthStudy } from './QualityGrowthStudy';
+import { EarlierStudy } from './EarlierStudy';
 import {
   money, pct, phases, points, ratio, recipes, signed, states, tone, useHorizonReport,
   type Evaluation, type Period, type Ready, type Rule, type Study,
@@ -14,14 +15,14 @@ import './LongHorizon.css';
 
 type Selection = { rule: string; period: string; view: string; launch?: 'full' | 'holdout' };
 type SetSelection = (change: Partial<Selection>) => void;
-const pages = [['compare', '策略对照'], ['quality', '质量成长'], ['validation', '候选核验'], ['styles', '风格对照'],
+const pages = [['compare', '策略对照'], ['earlier', '跨期复验'], ['quality', '质量成长'], ['validation', '候选核验'], ['styles', '风格对照'],
   ['starts', '不同起点'], ['execution', '成交与压力测试'],
   ['review', '收益来源与复核'], ['archive', '原研究复盘'], ['notes', '资料与规则']];
 
 function initial(snapshot?: Ready): Selection {
   const url = new URLSearchParams(window.location.search);
   const view = url.get('horizonView') ||
-    (snapshot?.qualityGrowth ? 'quality' : snapshot?.earningsCheck ? 'validation' : 'compare');
+    (snapshot?.earlier ? 'earlier' : snapshot?.qualityGrowth ? 'quality' : snapshot?.earningsCheck ? 'validation' : 'compare');
   const launch = url.get('horizonLaunch');
   return {
     view: pages.some(([id]) => id === view) ? view : 'compare',
@@ -143,6 +144,9 @@ function Review({ report, selection, choose }: { report: Ready; selection: Selec
   }
   if (selection.view === 'quality') {
     return <QualityGrowthStudy report={report} />;
+  }
+  if (selection.view === 'earlier') {
+    return <EarlierStudy report={report} />;
   }
   if (selection.view === 'validation') {
     return <CandidateValidation report={report} initialKind={selection.launch}

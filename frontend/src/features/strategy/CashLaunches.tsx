@@ -39,14 +39,17 @@ function Scenarios({ launch, rule, code, scenario, choose }: {
 }
 
 export function CashLaunches({ data, initial, initialKind = 'holdout', quality }: {
-  data: CashStarts; initial: string; initialKind?: 'full' | 'holdout';
-  quality?: { names: Record<string, string>; choose: (key: string) => void };
+  data: Pick<CashStarts, 'launches' | 'summary' | 'cases'>; initial: string; initialKind?: 'full' | 'holdout';
+  quality?: { names: Record<string, string>; choose: (key: string) => void; earlyFund?: string };
 }) {
   const options = quality?.names ?? rules;
-  const references = quality ? { EP_ONLY: '原组合 · 同一情景', ...refs } : refs;
   const [rule, select] = useState(Object.keys(options).includes(initial) ? initial : quality ? 'REPORT' : 'L4');
+  const early = quality?.earlyFund;
+  const comparisons = Object.fromEntries(Object.entries(refs).filter(([k]) => k in data.launches[0].references));
+  const references = quality && rule !== 'EP_ONLY' ? { EP_ONLY: '原组合 · 同一情景', ...comparisons } : comparisons;
   const [scenario, change] = useState('base');
-  const [code, compare] = useState(quality ? 'EP_ONLY' : '512890');
+  const [comparison, compare] = useState(early ?? (quality ? 'EP_ONLY' : '512890'));
+  const code = comparison in references ? comparison : early ?? '512890';
   const [relative, toggle] = useState(false);
   const launches = data.launches.filter(row => row.kind === 'year');
   const years = Array.from(new Set(launches.map(row => row.start.slice(0, 4))));
@@ -55,7 +58,7 @@ export function CashLaunches({ data, initial, initialKind = 'holdout', quality }
     () => data.launches.find(row => row.kind === initialKind) ?? data.launches[1]);
   const selected = data.launches.find(r => r.kind === choice.kind && r.start === choice.start) ?? data.launches[0];
   const totals = data.summary[rule][scenario];
-  const choices = [data.launches[0], data.launches[1], ...calendar];
+  const choices = early ? [data.launches[0], ...calendar] : [data.launches[0], data.launches[1], ...calendar];
   return <>
     <section className="lh-level">
       <div className="lh-picker">
@@ -100,7 +103,7 @@ export function CashLaunches({ data, initial, initialKind = 'holdout', quality }
               const prefix = year + '-' + String(m).padStart(2, '0');
               const row = launches.find(r => r.start.startsWith(prefix));
               if (!row) {
-                return <td key={m}>未满期</td>;
+                return <td key={m}>{prefix < launches[0].start.slice(0, 7) ? '未开始' : '未满期'}</td>;
               }
               const n = row.accounts[rule][scenario].net - (relative ? reference(row, code, scenario) : 0);
               const value = relative ? signed(n, 1) : pct(n, 1);
@@ -116,7 +119,7 @@ export function CashLaunches({ data, initial, initialKind = 'holdout', quality }
     </section>
     <div className="lh-pair lh-launch-pair">
       <section className="lh-panel">
-        <header><h4>{quality ? '全期、近期与独立自然年' : '全期、留出与独立自然年'}</h4><span>公告校准 · 事后复验</span></header>
+        <header><h4>{early ? '全期与独立自然年' : quality ? '全期、近期与独立自然年' : '全期、留出与独立自然年'}</h4><span>公告校准 · 事后复验</span></header>
         <table aria-label="现金启动区间">
           <thead><tr><th>区间</th><th>账户收益</th><th>参照收益</th><th>差 / 百分点</th><th>最大回撤</th></tr></thead>
           <tbody>{choices.map(r => {
@@ -132,7 +135,8 @@ export function CashLaunches({ data, initial, initialKind = 'holdout', quality }
             </tr>;
           })}</tbody>
         </table>
-        <p>完整自然年互不重叠。{quality ? '近期从 ' + data.launches[1].start + ' 重新投入现金。原组合与质量成长按同一成本、本金和延迟对照。' :
+        <p>完整自然年互不重叠。{early ? '按年从现金开始。全期账户跨年保持仓位，包含首个不足一年的区间。' :
+          quality ? '近期从 ' + data.launches[1].start + ' 重新投入现金。原组合与质量成长按同一成本、本金和延迟对照。' :
           '全期和留出均算至 ' + data.launches[0].end + '。L1 加盈价比为事后拆分，两部分各占一半。'}</p>
       </section>
       <Scenarios launch={selected} rule={rule} code={code} scenario={scenario} choose={change} />
