@@ -11,7 +11,7 @@ from ..research_calendar import FIRST as HISTORY_START, sessions
 from . import analysis, archive, execution, ledger, market, protocol, replay, results, signals
 from . import starts, statistics, style_funds
 
-VERSION = "forward-v1"
+VERSION = "forward-v2"
 FIRST = date(2026, 12, 31)
 PRIMARY, SECONDARY = "EP_ONLY", "L4"
 TARGET = "512890"

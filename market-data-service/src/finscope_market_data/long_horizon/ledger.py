@@ -2,6 +2,7 @@
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from math import floor
 
 from ..paper.engine import money
@@ -49,9 +50,9 @@ def entitlement(pos, terms, day, prior_day, reference, has_marker):
     if (reference <= 0 or before <= 0 or pos.absent
             or not all(t["verified"] and t["record"] == prior_day and t["ex"] == day for t in terms)):
         return 0., 0, "UNVERIFIED"
-    cash = sum(t["cash"] for t in terms)
+    cash = sum(Decimal(str(t["cash"])) for t in terms)
     shares = sum(t["shares"] for t in terms)
-    expected = (before - cash) / (1 + shares)
+    expected = (before - float(cash)) / (1 + shares)
     # Distributions may exclude repurchased shares. Flag basis differences separately.
     if abs(expected - reference) <= .005001:
         kind = "MATCH"
@@ -59,7 +60,7 @@ def entitlement(pos, terms, day, prior_day, reference, has_marker):
         kind = "BASIS_GAP"
     else:
         return 0., 0, "CONFLICT"
-    return money(pos.quantity * cash * .8), floor(pos.quantity * shares + 1e-8), kind
+    return money(pos.quantity * cash * Decimal(".8")), floor(pos.quantity * shares + 1e-8), kind
 
 
 class Account:

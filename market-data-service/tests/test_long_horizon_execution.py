@@ -34,6 +34,15 @@ def test_fees_respect_both_changes_and_only_stress_the_variable_assumptions():
     assert limit_width("300001", True, SIGNAL) == .2
 
 
+def test_round_to_cents_after_decimal_multiplication_for_odd_lots_and_minimum_commission():
+    # A 49% share distribution and a later round-lot adjustment can leave a 398-share balance.
+    order = Order("2023-07-31", "002932", 398, False)
+    result = fill(order, Print(25.10, 25.10, False, 5_000_000), "2023-08-01", 0., 398, 1)
+    assert result == (398, 25.0875, 9984.83, 15.08, None)
+    assert fees(OPEN, 17050., True, 1) == 5.29
+    assert fees(OPEN, 17050., True, 2) == 10.40
+
+
 def test_target_is_fixed_before_open_and_reduces_only_for_cash_or_prior_volume():
     order, = plan(SIGNAL, [CODE], {CODE: 10}, {}, 10_000, .95, .01)
     assert order.quantity == 900

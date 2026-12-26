@@ -94,7 +94,7 @@ def account(path, tape, first):
                     terms = tape.actions[day, code]
                     require(all(t["verified"] and t["record"] == prior and t["ex"] == day for t in terms),
                             f"{day} {code} 分配日期")
-                    entitlement = old[code] * sum(t["cash"] for t in terms) * .8
+                    entitlement = sum(Decimal(str(t["cash"])) * old[code] * 4 / 5 for t in terms)
                     stock = floor(old[code] * sum(t["shares"] for t in terms) + 1e-8)
                     require(cents(entitlement) == credited and stock == bonus, f"{day} {code} 分配金额")
                 else:
