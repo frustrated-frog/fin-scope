@@ -233,6 +233,8 @@ def test_shift_uses_only_sealed_inputs_and_is_not_an_available_primary(mixed_ope
         inputs = opening_frozen.capture(db, START.replace(hour=11), 1, activity_shift=True)
         early = opening_frozen.capture(db, START.replace(minute=39), 1, activity_shift=True)
     assert 'activityShiftQuota' not in opening_frozen.compare(early)[0]
+    assert 'activityQuotaVersion' not in early
+    assert 'activityQuota' not in opening_frozen.compare(early)[0]
     assert 'activityShiftVersion' not in marked
     assert 'activityShift' not in opening_frozen.compare(marked)[0]['paired']
     item, = inputs['evidence']
@@ -264,8 +266,31 @@ def test_shift_uses_only_sealed_inputs_and_is_not_an_available_primary(mixed_ope
     assert json.loads(rerun.read_text()) == result and text == cli.markdown(result)
     assert '四种概率均取当天冻结值' in text and '量价条件修正 · 已冻结' in text
     assert '量价条件修正 · 事后试算' not in text
+    assert '合并两档 · 原榜结算' in text and '合并两档 · 十点原价' in text
+    assert '两档合并后' in text
+    assert result['activityQuotaVersion'] == opening_liquidity.ACTIVITY_VERSION
+    summary = group['activityQuota']
+    assert summary == report['activityQuotaByStock'][0]['comparison']
+    prices = group['priceCheck']
+    for key in ('quotes', 'slots', 'days', 'tied', 'unanimousLists'):
+        assert summary[key] == prices['activityQuota'][key]
+    assert summary['samples'] == 2 and prices['activityQuota']['samples'] == 3
+    assert prices['activityQuota']['primary']['correct'] == prices['scores']['primary']['correct']
+    assert summary['primary']['correct'] == group['actual']['correct']
+    for row, price_row in zip(group['rows'], prices['rows'], strict=True):
+        assert row['code'] == price_row['code']
+        assert row['liquidityScore'] == item['quotes'][row['code']]['liquidityScore']
+        assert row['rotationSelected'] == price_row['rotationSelected']
+    saved.write_text(json.dumps({**result, 'activityQuotaVersion': 'wrong'}))
+    with pytest.raises(ValueError, match='Wrong version'):
+        cli.run(None, tmp_path, archive=saved)
+    with pytest.raises(ValueError, match='activity quota version'):
+        cli.evaluate({**inputs, 'activityQuotaVersion': 'other'})
     with pytest.raises(ValueError, match='activity shift version'):
         opening_frozen.compare({**inputs, 'activityShiftVersion': 'unknown'})
+    report['activityQuotaByStock'][0]['comparison']['slots'] += 1
+    with pytest.raises(ValueError, match='does not match the sealed lists'):
+        cli.evaluate(inputs)
 
 
 def test_order_score_is_frozen_while_pooled_choices_wait_until_close(mixed_opening, evidence):
@@ -374,6 +399,7 @@ def test_pre_shift_plan_reuses_its_flat_probabilities_without_refit(mixed_openin
     result = cli.evaluate(inputs)
     group, = result['groups']
     assert group['mode'] == 'SHIFT_ON_FROZEN_HISTORY'
+    assert 'activityQuota' not in group and 'activityQuotaVersion' not in result
     for row in group['rows']:
         expected = item['quotes'][row['code']]
         assert row['flatHistory'] == expected[opening_flat_history.FIELD]

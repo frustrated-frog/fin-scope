@@ -15,6 +15,7 @@ def evaluate(inputs):
     return {'version': opening_frozen.VERSION, 'trialVersion': opening_resolution.VERSION,
             **({'flatHistoryVersion': inputs['flatHistoryVersion']} if 'flatHistoryVersion' in inputs else {}),
             **({'activityShiftVersion': inputs['activityShiftVersion']} if 'activityShiftVersion' in inputs else {}),
+            **({'activityQuotaVersion': inputs['activityQuotaVersion']} if 'activityQuotaVersion' in inputs else {}),
             'eligible': False, 'through': inputs['report']['through'], 'inputsId': digest(inputs),
             'groups': opening_frozen.compare(inputs), 'inputs': inputs}
 
@@ -60,6 +61,24 @@ def _shift_quota(quota):
             f"跳过边界并列 {quota['tied']} 组、概率不齐 {quota['incomplete']} 组。")
 
 
+def _rotation(summary, *, prices=False):
+    label = '十点原价' if prices else '原榜结算'
+    change = summary['vsActivity']
+    prior, trial = summary['activity'], summary['trial']
+    text = (f"**合并两档 · {label}**　仅纳入当天冻结排序分且已结束取价的 {summary['days']} 天，"
+            f"{summary['quotes']} 条报价，保留量价条件修正的 {summary['slots']} 个判涨名额。"
+            f"换股 {change['replaced']} 次，基础判断同向 {summary['unanimousLists']} 天，"
+            f"边界同分 {summary['tied']} 天。主预测保持不变。")
+    if not summary['samples']:
+        return text + '暂无有效结果。'
+    return (text + f"同样本 {summary['samples']} 条，主预测判对 {summary['primary']['correct']} 条，"
+            f"全判上涨 {summary['allUp']} 条，全判未涨 {summary['allNonUp']} 条。"
+            f"重排前后判对 {prior['correct']} → {trial['correct']} 条，"
+            f"抓涨 {prior['hits']} → {trial['hits']} 次，误报 {prior['falseAlarms']} → {trial['falseAlarms']} 次，"
+            f"判涨后缺结果 {prior['missing']} → {trial['missing']} 次。"
+            f"计入换股中的未知结果后，命中差为 {change['minCorrectGain']:+} 至 {change['maxCorrectGain']:+} 条。")
+
+
 def _price_lines(check, trial, corrected, shifted=None):
     lines = ['', '### 当天冻结的十点价格', '',
              '按冻结首根到十点收价独立判涨。单一价格可核对方向，不能据此认定成交。缺价不补取，不改写交易结算。',
@@ -101,6 +120,8 @@ def _price_lines(check, trial, corrected, shifted=None):
         lines.extend(['', summary + f"跳过边界并列 {quota['tied']} 组、概率不齐 {quota['incomplete']} 组。"])
     if quota := check.get('activityShiftQuota'):
         lines.extend(['', _shift_quota(quota)])
+    if rotation := check.get('activityQuota'):
+        lines.extend(['', _rotation(rotation, prices=True)])
     differences = [r for r in check['rows'] if 'up' in r and (not r['tradeLabel'] or r.get('directionChanged'))]
     if differences:
         lines.extend(['', '| 兑现日 | 股票 | 09:35 价 / 元 | 10:00 价 / 元 | 价格方向 | 交易结算 |',
@@ -198,6 +219,8 @@ def markdown(result):
                           f"跳过边界并列 {quota['tied']} 组、概率不齐 {quota['incomplete']} 组。"])
         if quota := group.get('activityShiftQuota'):
             lines.extend(['', _shift_quota(quota)])
+        if rotation := group.get('activityQuota'):
+            lines.extend(['', _rotation(rotation)])
         if check := group.get('priceCheck'):
             lines.extend(_price_lines(check, trial, corrected, shifted))
         for day in group['days']:
@@ -210,6 +233,10 @@ def markdown(result):
             if shifted:
                 extras += f' {shifted} |'
                 columns += '---:|'
+            ranked = 'activityQuota' in group
+            if ranked:
+                extras += ' 两档合并后 |'
+                columns += '---|'
             lines.extend([f'| 股票 | 原榜 | 冻结时刻 | 09:35 价 / 元 | 主预测 | {trial} |{extras} 实际涨跌 | 除权 |',
                           f'|---|---|---|---:|---:|---:|{columns}---:|---|'])
             for row in group['rows']:
@@ -228,6 +255,13 @@ def markdown(result):
                     extra = f"{counts} | {_probability(row, 'flatHistory')}{fallback} | "
                 if shifted:
                     extra += f"{_probability(row, 'activityShift')} | "
+                if ranked:
+                    choice = '未纳入'
+                    if 'rotationSelected' in row:
+                        choice = '判涨' if row['rotationSelected'] else '判未涨'
+                        if row['rotationSelected'] != (row['activityShift'] > .5):
+                            choice += ' · 换入' if row['rotationSelected'] else ' · 换出'
+                    extra += f'{choice} | '
                 lines.append(f"| {name} {symbol} | {'、'.join(row['cutoffs'])} | {row['frozenAt'][11:19]} | "
                              f"{row['close']:.2f} | {_probability(row, 'primary')} | {_probability(row, 'trial')} | "
                              f"{extra}{move} | {verified} |")
@@ -243,6 +277,7 @@ def run(database, output, *, count=5, archive=None, flat_history=False, activity
         if (saved['version'] != opening_frozen.VERSION or saved['trialVersion'] != opening_resolution.VERSION
                 or saved.get('flatHistoryVersion') != inputs.get('flatHistoryVersion')
                 or saved.get('activityShiftVersion') != inputs.get('activityShiftVersion')
+                or saved.get('activityQuotaVersion') != inputs.get('activityQuotaVersion')
                 or (activity_shift and 'activityShiftVersion' not in inputs)
                 or (flat_history and 'flatHistoryVersion' not in inputs) or saved['inputsId'] != digest(inputs)):
             raise ValueError('Wrong version or modified evaluation inputs')
@@ -276,7 +311,7 @@ if __name__ == '__main__':
     parser.add_argument('--flat-history', action='store_true',
                         help='Compare per-stock flat-rate correction and separately score sealed 10:00 prices')
     parser.add_argument('--activity-shift', action='store_true',
-                        help='Compare conditional odds to flat history and keep retrospective scores separate')
+                        help='Compare conditional odds and same-day sealed rankings separately from historical refits')
     parser.add_argument('--output', type=Path, default=Path('data/overnight-opening-frozen'))
     args = parser.parse_args()
     run(args.database, args.output, count=args.count, archive=args.archive,

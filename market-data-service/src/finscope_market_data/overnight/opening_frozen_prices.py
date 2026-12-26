@@ -1,7 +1,7 @@
 """Audit sealed 10:00 prices separately from the original list's trading outcomes."""
 from collections import defaultdict
 
-from finscope_market_data.overnight import opening_marks, opening_quota
+from finscope_market_data.overnight import opening_liquidity, opening_marks, opening_quota
 
 
 def _price(row, quote, mark, through):
@@ -63,6 +63,8 @@ def compare(rows, prices, fields, *, quota):
             record['directionChanged'] = row['up'] != price['up']
         if all(row[k] is not None for k in fields):
             record.update({k: row[k] for k in fields})
+        if opening_liquidity.ROTATED in row:
+            record.update({k: row[k] for k in opening_liquidity.DECISIONS})
         records.append(record)
         daily[row['day']].append(record)
     if not records:
@@ -75,4 +77,6 @@ def compare(rows, prices, fields, *, quota):
         if 'activityShift' in fields:
             result['activityShiftQuota'] = opening_quota.compare(
                 daily.items(), base='flatHistory', trial='activityShift', target='priceMove')
+            if comparison := opening_liquidity.compare_frozen(daily.items(), target='priceMove'):
+                result['activityQuota'] = comparison
     return result

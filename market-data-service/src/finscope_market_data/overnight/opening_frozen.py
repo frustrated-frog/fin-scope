@@ -4,7 +4,7 @@ from datetime import datetime
 from math import isfinite
 
 from finscope_market_data.overnight import opening_activity_shift, opening_flat_history, opening_frozen_prices
-from finscope_market_data.overnight import opening_marks, opening_quota, opening_shape
+from finscope_market_data.overnight import opening_liquidity, opening_marks, opening_quota, opening_shape
 from finscope_market_data.overnight import opening_resolution, opening_review, opening_update, opening_window
 from finscope_market_data.overnight.models import MinuteBar
 
@@ -36,6 +36,8 @@ def capture(db, through, count, *, flat_history=False, activity_shift=False):
         inputs.update(flatHistoryVersion=opening_flat_history.VERSION, quotaVersion=opening_quota.VERSION)
         if activity_shift:
             inputs['activityShiftVersion'] = opening_activity_shift.VERSION
+            if report.get('activityQuotaByStock'):
+                inputs['activityQuotaVersion'] = opening_liquidity.ACTIVITY_VERSION
         if report.get('priceDirection'):
             inputs['priceComparisonVersion'] = opening_marks.VERSION
     return inputs
@@ -128,6 +130,10 @@ def compare(inputs):
             raise ValueError('Unknown activity shift version or missing flat history')
         fields = (*fields, 'activityShift')
     report = inputs['report']
+    ranked = 'activityQuotaVersion' in inputs
+    if ranked and (not activity_shift or inputs['activityQuotaVersion'] != opening_liquidity.ACTIVITY_VERSION
+                   or 'quotaVersion' not in inputs or not report.get('activityQuotaByStock')):
+        raise ValueError('Unknown activity quota version or missing comparison')
     if report.get('origin') != 'FORWARD':
         raise ValueError('Expected a forward settlement report')
     through = datetime.fromisoformat(report['through'])
@@ -151,6 +157,9 @@ def compare(inputs):
         if not item['quotes']:
             continue
         mode, forecasts = _predictions(item, through, flat_history, activity_shift)
+        orders = {}
+        if ranked and mode == 'FROZEN_PAIR' and through >= opening_window.bounds(day)[1]:
+            orders = opening_liquidity.pooled(plan['groups'], item['quotes'])
         if mode == 'REFIT_ON_FROZEN_BAR' and item['refit']['model']:
             refit = item['refit']
             sessions[day] = {'trainingThrough': refit['model']['through'],
@@ -168,6 +177,9 @@ def compare(inputs):
                     names[key] = row.get('name') or ''
         for (cost, code), results in labels.items():
             forecast = {**forecasts[code], 'name': names[cost, code], 'cutoffs': sorted(cutoffs[cost, code])}
+            if cost in orders:
+                decision = orders[cost][code]
+                forecast.update({k: decision[k] for k in (*opening_liquidity.DECISIONS, opening_liquidity.SCORE)})
             if any((c, start, p) != (code, forecast['close'], forecast['primary']) for c, start, p, _, _ in results):
                 raise ValueError('Settlement does not match the frozen first bar')
             if len(results) == 1:
@@ -196,9 +208,16 @@ def compare(inputs):
                 if activity_shift:
                     group['activityShiftQuota'] = opening_quota.compare(
                         closed, base='flatHistory', trial='activityShift', target='actualMove')
+                if comparison := opening_liquidity.compare_frozen(closed, target='actualMove'):
+                    group['activityQuota'] = comparison
         if prices:
             check = opening_frozen_prices.compare(rows, prices, fields, quota='quotaVersion' in inputs)
             if check:
                 group['priceCheck'] = check
         results.append(group)
+    if ranked:
+        expected = [(r['costBps'], r['comparison']) for r in report['activityQuotaByStock']]
+        actual = [(g['costBps'], g['activityQuota']) for g in results if 'activityQuota' in g]
+        if actual != expected:
+            raise ValueError('Activity quota does not match the sealed lists')
     return results

@@ -159,3 +159,21 @@ def test_pooled_choices_are_deduplicated_and_use_the_underlying_base_per_fee():
     quotes['A'].pop('liquidityScore')
     assert set(order.pooled(groups, quotes)) == {20}
     assert not order.pooled(groups, {})
+
+
+def test_sealed_comparison_uses_identical_dates_for_primary_and_simple_baselines():
+    current = rows()
+    current[0]['activityShift'] = .6
+    order.rank_activity(current)
+    for row, move, primary in zip(current, [0., None, .01], [.4, .6, .5], strict=True):
+        row.update(move=move, primary=primary)
+    old = [dict(code='A', primary=.1, activityShift=.9, move=.02)]
+    assert order.compare_frozen([('old', old)], target='move') is None
+    result = order.compare_frozen([('old', old), ('today', current)], target='move')
+    assert result['quotes'] == 3 and result['samples'] == 2 and result['days'] == 1
+    assert result['primary'] == dict(slots=1, hits=0, falseAlarms=0, missing=1, correct=1)
+    assert result['allUp'] == result['allNonUp'] == 1
+    assert result['activity']['correct'] == 0 and result['trial']['correct'] == 2
+    current[2].pop(order.ROTATED)
+    with pytest.raises(ValueError, match='call count'):
+        order.compare_frozen([('today', current)], target='move')

@@ -14,6 +14,7 @@ SELECTED = 'liquiditySelected'
 CONTROL = 'activityAtBaseQuota'
 ROTATED = 'rotationSelected'
 UNRESTRICTED = 'liquidityAtActivityQuota'
+DECISIONS = (ROTATED, UNRESTRICTED, ROTATED + 'Tie', 'baseUnanimous')
 
 
 def _clip(value):
@@ -192,3 +193,20 @@ def compare(batches, *, target, base='probability'):
 def compare_activity(batches, *, target, activity='activityShift'):
     """Pair the conditional reranking with the original and always-reranked activity quota."""
     return _paired(batches, target, activity, UNRESTRICTED, ROTATED)
+
+
+def compare_frozen(batches, *, target, primary='primary', activity='activityShift'):
+    """Older days can have all probabilities but no sealed ordering. Compare on complete lists only."""
+    closed = [(d, rows) for d, rows in batches if any(ROTATED in r for r in rows)]
+    if not closed:
+        return None
+    result = compare_activity(closed, target=target, activity=activity)
+    rows = [r for _, batch in closed for r in batch]
+    scored = [r for r in rows if r.get(target) is not None]
+    up = sum(r[target] > 0 for r in scored)
+    slots = sum(r[primary] > .5 for r in rows)
+    hits = sum(r[primary] > .5 and r[target] > 0 for r in scored)
+    errors = sum(r[primary] > .5 and r[target] <= 0 for r in scored)
+    base = dict(slots=slots, hits=hits, falseAlarms=errors, missing=slots - hits - errors,
+                correct=hits + len(scored) - up - errors)
+    return dict(result, primary=base, allUp=up, allNonUp=len(scored) - up)

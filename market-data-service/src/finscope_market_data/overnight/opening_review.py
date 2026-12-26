@@ -148,8 +148,8 @@ def activity_quota_by_stock(windows):
                 move = next(iter(values))[0] if len(values) == 1 else None
                 rows.append({**copies[0], 'actualMove': move})
             batches.append((day, rows))
-        result = opening_liquidity.compare_activity(
-            batches, target='actualMove', activity=opening_activity_shift.FIELD)
+        result = opening_liquidity.compare_frozen(
+            batches, target='actualMove', primary='probability', activity=opening_activity_shift.FIELD)
         results.append(dict(costBps=fee, duplicates=duplicates, conflicts=conflicts, comparison=result))
     return results
 
