@@ -1,0 +1,85 @@
+import { useState } from 'react';
+import {
+  count, origins, ratio, stamp, useMinuteExecution, verdict, type ExecutionStatus,
+} from './minuteExecutionReport';
+import { MinuteWindows } from './MinuteWindows';
+import './MinuteExecution.css';
+
+function Health({ state }: { state: ExecutionStatus }) {
+  const { failure, expected, status, nextAt } = state;
+  const due = expected && expected.day + ' ' + expected.through;
+  if (status === 'FAILED' && failure) {
+    return <span role="alert">{failure.day} {failure.through} 验收失败 · {failure.type} · 后台将重试</span>;
+  }
+  if (status === 'OVERDUE') {
+    return <span role="alert">验收逾期 · {due} 尚未生成报告，请检查行情服务</span>;
+  }
+  if (status === 'NOT_STARTED') {
+    return <span role="alert">验收任务尚未启动，请检查普通模拟服务</span>;
+  }
+  if (status === 'NO_CALENDAR') {
+    return <span role="alert">交易日历未确认，暂停验收</span>;
+  }
+  if (status === 'UNREADABLE') {
+    return <span role="alert">验收快照无法读取，请核对原始轮询和账本</span>;
+  }
+  if (status === 'DUE') {
+    return <span role="status">等待 {due} 验收结果</span>;
+  }
+  return <span>下一次 {nextAt ? stamp(nextAt).slice(0, 11) : '待交易日历确认'} · 上海时间</span>;
+}
+
+export function MinuteExecution({ compact, open, onAccount }: {
+  compact: boolean; open: () => void; onAccount: (id: number, day?: string) => void;
+}) {
+  const [day, setDay] = useState(() => compact ? '' : new URLSearchParams(window.location.search).get('acceptDay') ?? '');
+  const { report: state, failed, refresh } = useMinuteExecution(day);
+  const current = state?.report;
+  const latest = state?.recent[0];
+  const last = state?.checks[state.checks.length - 1];
+  const health = failed
+    ? <span role="alert">读取失败{state ? '，保留 ' + stamp(state.asOf) + ' 读取的旧报告' : ''}</span>
+    : state ? <Health state={state} /> : <span role="status">正在读取盘中验收…</span>;
+  const reload = <button type="button" onClick={refresh}>{failed ? '重新读取' : '刷新报告'}</button>;
+  if (compact) {
+    return <aside className="me-watch me-strip" aria-label="普通模拟自动验收">
+      <strong>盘中验收</strong>
+      {current && last && <><span>{current.day} · {origins[last.origin]}至 {current.through}</span>
+        <b data-verdict={current.result}>{verdict[current.result]}</b>
+        <span>到期入账 {ratio(current.totals.due - current.totals.missing, current.totals.due)} 次</span>
+        {current.totals.missing > 0 && <span className="me-warn">缺 {count(current.totals.missing)} 次</span>}</>}
+      {health}{failed && reload}
+      <button type="button" onClick={open}>查看盘中验收</button>
+    </aside>;
+  }
+  function choose(next: string) {
+    const url = new URL(window.location.href);
+    if (next) {
+      url.searchParams.set('acceptDay', next);
+    } else {
+      url.searchParams.delete('acceptDay');
+    }
+    url.searchParams.delete('acceptAt');
+    url.searchParams.delete('acceptBook');
+    window.history.replaceState(window.history.state, '', url);
+    setDay(next);
+  }
+  return <section className="me-watch" aria-label="普通模拟盘中验收">
+    <header className="me-strip">
+      <strong>普通模拟 · 盘中验收</strong>
+      <select aria-label="自动验收交易日" value={day} onChange={e => choose(e.target.value)}>
+        <option value="">跟随最新交易日</option>
+        {day && !state?.recent.some(r => r.day === day) && <option value={day}>{day}</option>}
+        {state?.recent.map(r => <option key={r.day} value={r.day}>{r.day} · {verdict[r.result]}</option>)}
+      </select>
+      {health}
+      {day && latest && day !== latest.day && <button type="button" onClick={() => choose('')}>
+        最新 {latest.day} · {verdict[latest.result]}</button>}
+      {reload}
+    </header>
+    {current && state && last
+      ? <MinuteWindows key={current.day} state={state} report={current} onAccount={onAccount} selectDay={choose} />
+      : state && <p className="me-empty">{day ? day + ' 没有可用的自动验收报告。' : '等待首个已截止的五分钟窗口。'}
+        {day && <button type="button" onClick={() => choose('')}>返回最新交易日</button>}</p>}
+  </section>;
+}

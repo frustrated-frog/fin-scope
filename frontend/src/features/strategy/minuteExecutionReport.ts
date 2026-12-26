@@ -1,0 +1,129 @@
+import { useEffect, useState } from 'react';
+import { readAlphaReport } from './alphaReportRead';
+import type { DayCheck, SharedFull } from './MinuteAcceptance';
+import type { DeadlineAudit } from './MinuteDeadlines';
+import type { Signal } from './MinuteLedger';
+import type { SourceAudit } from './MinuteSources';
+
+type Result = DayCheck['result'];
+type Origin = 'HISTORY' | 'CATCH_UP' | 'ON_TIME';
+type Check = {
+  day: string; through: string; checkedAt: string; firstCheckedAt: string; origin: Origin; result: Result;
+  accounts: number; due: number; missing: number; points: number; cached: number; partial: number; archived: number;
+  late: number; expired: number; polls: number; reconciled: number; firstIssue: string | null;
+};
+export type AuditDay = Check & { checks: number; expected: number; onTime: number };
+export type ExecutionWindow = {
+  at: string; due: number[]; points: number[]; archived: number[]; polls: number; tracked: number; reconciled: number;
+  sharedFull: SharedFull | null; best: { current: number; requested: number } | null; blocked: number | null;
+  gap?: { previous?: string; next?: string; suspendedMs?: number };
+};
+export type Finding = {
+  at: string | null; code: string; ids: number[]; incomplete: boolean;
+  reason?: string | null; count?: number; symbols?: string[]; firstFullAt?: string | null;
+  finishedAt?: string | null; recovered?: boolean; early?: boolean;
+};
+type Period = {
+  period: 'AM' | 'PM'; slots: number; polled: number; full: number; verifiedFull: number;
+  polls: number; measured: number; requested: number; received: number; current: number;
+};
+type Summary = Omit<DayCheck['accounts'][number], 'id' | 'pending'> & { expected: number; standby: number };
+type Recovery = {
+  nextAt?: string | null; unreadablePoints?: number;
+  priorOrders?: (Omit<Signal, 'action'> & { code: string })[];
+};
+export type ExecutionReport = {
+  day: string; through: string; closed: boolean; result: Result; totals: Summary;
+  accounts: (Summary & { python: boolean; id: number })[];
+  polls: { runs: number; complete: number; failed: number; unfinished: number; tracked: number;
+    reconciled: number; outsideWindow: number; orphaned: number };
+  feed: SourceAudit['feed']; windows: ExecutionWindow[]; coverage: Period[]; findings: Finding[];
+  deadlines: Omit<DeadlineAudit, 'rows'> & { lateSignals: number; errors: number; unverifiedSignalRows: number;
+    rows: (DeadlineAudit['rows'][number] & Recovery)[] };
+};
+export type ExecutionStatus = {
+  asOf: string; activatedAt: string | null;
+  status: 'NOT_STARTED' | 'CURRENT' | 'DUE' | 'OVERDUE' | 'NO_CALENDAR' | 'FAILED' | 'UNREADABLE';
+  failure: { day: string; through: string; at: string; type: string } | null;
+  expected: { day: string; through: string; dueAt: string } | null; nextAt: string | null;
+  recent: AuditDay[]; checks: Check[]; report: ExecutionReport | null;
+};
+
+export const verdict = {
+  REVIEW: '需复核', INCOMPLETE: '证据不全', VERIFIED: '执行通过', PENDING: '截至当前正常', NO_SAMPLE: '无到期样本',
+};
+export const origins = { ON_TIME: '按时验收', CATCH_UP: '补验', HISTORY: '历史复核' };
+export const count = (n: number) => n.toLocaleString('zh-CN');
+export const time = (iso: string) => iso.slice(11, 19);
+export const stamp = (iso: string) => iso.slice(5, 19).replace('T', ' ');
+export const ratio = (a: number, b: number) => count(a) + ' / ' + count(b);
+export function sourceLink(day: string, at?: string) {
+  const params = new URLSearchParams({ agentView: 'strategy', quantTab: 'alphaResearch', minuteDay: day });
+  if (at) {
+    params.set('minuteAt', at);
+  }
+  return '?' + params.toString() + '#minute-sources';
+}
+
+function delay(report: ExecutionStatus) {
+  if (report.status !== 'CURRENT' || (report.report?.polls.unfinished && report.report.day === report.expected?.day)) {
+    return 15_000;
+  }
+  if (!report.nextAt) {
+    return 300_000;
+  }
+  const wait = Date.parse(report.nextAt) - Date.parse(report.asOf);
+  return Math.min(300_000, Math.max(5000, wait + 4000));
+}
+
+export function useMinuteExecution(day: string) {
+  const [state, setState] = useState<{ day: string; report?: ExecutionStatus; failed?: boolean }>();
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let timer: number | undefined;
+    let active: AbortController | undefined;
+    function failure() {
+      setState(previous => ({ day, report: previous?.day === day ? previous.report : undefined, failed: true }));
+      timer = window.setTimeout(update, 30_000);
+    }
+    function update() {
+      window.clearTimeout(timer);
+      active?.abort();
+      if (document.hidden) {
+        return;
+      }
+      const ctrl = new AbortController();
+      active = ctrl;
+      timer = window.setTimeout(() => {
+        ctrl.abort();
+        failure();
+      }, 20_000);
+      readAlphaReport<ExecutionStatus>({ mode: 'minuteExecution', date: day || undefined }, ctrl.signal).then(report => {
+        if (ctrl.signal.aborted) {
+          return;
+        }
+        const data = report?.report;
+        if (!Array.isArray(report?.recent) || !Array.isArray(report.checks)
+          || (data && (!report.checks.length || !data.windows?.length || (day && data.day !== day)))) {
+          throw new Error('验收报告不完整');
+        }
+        window.clearTimeout(timer);
+        setState({ day, report });
+        timer = window.setTimeout(update, delay(report));
+      }).catch(() => {
+        if (!ctrl.signal.aborted) {
+          window.clearTimeout(timer);
+          failure();
+        }
+      });
+    }
+    update();
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      active?.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [day, tick]);
+  return { ...(state?.day === day ? state : {}), refresh: () => setTick(current => current + 1) };
+}

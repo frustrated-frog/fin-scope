@@ -1,0 +1,156 @@
+import { useState } from 'react';
+import { MinuteExecutionDetails, WindowEvidence } from './MinuteExecutionDetails';
+import {
+  count, origins, ratio, stamp, verdict, type ExecutionReport, type ExecutionStatus, type ExecutionWindow,
+} from './minuteExecutionReport';
+
+function label(i: number) {
+  const minutes = (i < 24 ? 9 * 60 + 35 : 13 * 60 + 5) + i % 24 * 5;
+  return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
+}
+
+const sessions = [0, 24].map(start => Array.from({ length: 24 }, (_, index) => label(start + index)));
+
+function counts(slot: ExecutionWindow, book: number) {
+  const due = book ? slot.due.filter(id => id === book) : slot.due;
+  const points = book ? slot.points.filter(id => id === book) : slot.points;
+  const recorded = due.filter(id => points.includes(id)).length;
+  const archived = book ? Number(slot.archived.includes(book)) : slot.archived.length;
+  return { due: due.length, points: points.length, recorded, archived };
+}
+
+function level(value: number, base: number) {
+  if (!base) {
+    return 'none';
+  }
+  return value === base ? 'met' : value ? 'some' : 'empty';
+}
+
+function Tracks({ report, book, active, select, issues }: {
+  report: ExecutionReport; book: number; active: string; select: (at: string) => void; issues: Set<string | null>;
+}) {
+  const byTime = new Map(report.windows.map(s => [s.at, s]));
+  return <div className="me-tracks">
+    <div className="me-track-key"><span>收线</span><span>到期入账</span><span>行情取齐</span><span>输入归档</span></div>
+    {sessions.map((times, period) => <div className="me-period" key={period} role="group" aria-label={period ? '下午收线' : '上午收线'}>
+      {times.map((at, index) => {
+        const slot = byTime.get(at);
+        const tick = index % 6 === 0 || index === 23;
+        const axis = <span aria-hidden="true">{tick && at}</span>;
+        if (!slot) {
+          return <span key={at} className="me-cell" title={at + ' 尚无到期报告'}>{axis}<i /><i /><i /></span>;
+        }
+        const qty = counts(slot, book);
+        const filled = level(qty.recorded, qty.due);
+        const quote = slot.best ? level(slot.best.current, slot.best.requested)
+          : slot.polls || !slot.due.length ? 'none' : 'absent';
+        const input = level(qty.archived, qty.points);
+        const summary = [at, qty.due ? '入账 ' + ratio(qty.recorded, qty.due) : '无到期账户',
+          slot.best ? '最高当期覆盖 ' + ratio(slot.best.current, slot.best.requested) : slot.polls ? '覆盖缺证' : '无轮询记录',
+          qty.points ? '输入归档 ' + ratio(qty.archived, qty.points) : '无入账', issues.has(at) ? '需复核' : ''].filter(Boolean).join(' · ');
+        return <button type="button" className="me-cell" key={at} aria-label={summary} title={summary}
+          aria-pressed={active === at} data-problem={issues.has(at)} onClick={() => select(at)}
+          onKeyDown={event => {
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault();
+              const offset = event.key === 'ArrowLeft' ? -1 : 1;
+              const buttons = event.currentTarget.closest('.me-tracks')?.querySelectorAll<HTMLButtonElement>('button');
+              const next = buttons?.[period * 24 + index + offset];
+              next?.focus();
+              next?.click();
+            }
+          }}>
+          {axis}<i data-level={filled} /><i data-level={quote} /><i data-level={input} />
+        </button>;
+      })}
+    </div>)}
+  </div>;
+}
+
+function initialValue(key: string) {
+  return new URLSearchParams(window.location.search).get(key) ?? '';
+}
+
+function sync(book: number, at: string) {
+  const url = new URL(window.location.href);
+  for (const [key, value] of [['acceptBook', book ? String(book) : ''], ['acceptAt', at]]) {
+    if (value) {
+      url.searchParams.set(key, value);
+    } else {
+      url.searchParams.delete(key);
+    }
+  }
+  window.history.replaceState(window.history.state, '', url);
+}
+
+export function MinuteWindows({ report, state, onAccount, selectDay }: {
+  report: ExecutionReport; state: ExecutionStatus; onAccount: (id: number, day: string) => void; selectDay: (day: string) => void;
+}) {
+  const [chosen, setChosen] = useState(() => Number(initialValue('acceptBook')));
+  const [pinned, pin] = useState(() => initialValue('acceptAt'));
+  const row = report.accounts.find(a => a.id === chosen);
+  const id = row?.id ?? 0;
+  const totals = row ?? report.totals;
+  const findings = report.findings.filter(f => !id || !f.ids.length || f.ids.includes(id));
+  const issues = new Set(findings.filter(f => !f.incomplete).map(f => f.at));
+  const problemTimes = report.windows.filter(slot => issues.has(slot.at));
+  const selected = report.windows.find(slot => slot.at === pinned) ?? problemTimes[0] ?? report.windows[report.windows.length - 1];
+  const last = state.checks[state.checks.length - 1];
+  const times = state.checks.filter(c => c.origin === 'ON_TIME').length;
+  const scope = id ? '#' + id : report.accounts.length + ' 个账户';
+  const recorded = totals.due - totals.missing;
+  function select(at: string) {
+    pin(at);
+    sync(id, at);
+  }
+  function filter(book: number) {
+    setChosen(book);
+    sync(book, pinned);
+  }
+  function jump(forward: boolean) {
+    const list = forward ? problemTimes : [...problemTimes].reverse();
+    const match = list.find(s => forward ? s.at > selected.at : s.at < selected.at);
+    if (list.length) {
+      select((match ?? list[0]).at);
+    }
+  }
+  return <>
+    <section className="me-block" aria-label="分时执行核对">
+      <header className="me-section-head">
+        <strong>{report.day} · 09:35–{report.through} {report.closed ? '收盘' : '盘中'}</strong>
+        <b data-verdict={report.result}>全账户 · {verdict[report.result]}</b>
+        <span>{origins[last.origin]}于 {stamp(last.checkedAt)}</span>
+        {last.origin !== 'HISTORY' && <span>按时检查 {ratio(times, report.windows.length)} 个窗口</span>}
+        <select aria-label="验收账户" value={id} onChange={event => filter(Number(event.target.value))}>
+          <option value={0}>全部 {report.accounts.length} 个账户</option>
+          {report.accounts.map(a => <option key={a.id} value={a.id}>#{a.id} · {a.python ? 'Python' : '规则'} · 缺 {a.missing} 次</option>)}
+        </select>
+        {row && <button type="button" onClick={() => onAccount(id, report.day)}>查看 #{id} 账本</button>}
+      </header>
+      {last.origin === 'HISTORY' && <p className="me-note">验收服务启用前的记录，仅作历史复核。{state.activatedAt && '服务启用于 ' + stamp(state.activatedAt) + '。'}</p>}
+      <dl className="me-metrics" aria-label={scope + '累计结果'}>
+        <div><dt>入账 / 应执行 · 次</dt><dd>{totals.due ? ratio(recorded, totals.due) : '无到期时点'}</dd></div>
+        <div><dt>缺失 · 次</dt><dd className={totals.missing ? 'me-warn' : ''}>{count(totals.missing)}</dd></div>
+        <div><dt>输入归档 / 实记 · 份</dt><dd>{totals.points ? ratio(totals.archived, totals.points) : '无入账'}</dd></div>
+        <div><dt>已证实用缓存 · 只次</dt><dd className={totals.cached ? 'me-warn' : ''}>
+          {totals.archived && (totals.cached || !totals.unverified) ? count(totals.cached) : '无凭证'}</dd></div>
+        <div><dt>输入不全 · 次</dt><dd>{totals.archived ? count(totals.partial) : '无凭证'}</dd></div>
+        <div><dt>逐股核实 / 轮询 · 轮</dt><dd>{report.polls.runs ? ratio(report.polls.reconciled, report.polls.runs) : '缺轮询'}</dd></div>
+      </dl>
+      <div className="me-legend">
+        <strong>{scope} · 五分钟收线</strong>
+        <span><i data-level="met" />齐全</span><span><i data-level="some" />部分</span>
+        <span><i data-level="empty" />缺失</span><span><i data-level="none" />无样本</span>
+        <span><i className="me-under" />需复核</span><span>行情按全账户单轮最高覆盖显示</span>
+        <div><button type="button" disabled={!problemTimes.length} onClick={() => jump(false)}>上一异常</button>
+          <span>{problemTimes.length} 个异常时点</span>
+          <button type="button" disabled={!problemTimes.length} onClick={() => jump(true)}>下一异常</button></div>
+      </div>
+      <Tracks report={report} book={id} active={selected.at} select={select} issues={issues} />
+      <WindowEvidence report={report} selected={selected} book={id} findings={findings.filter(f => f.at === selected.at)}
+        check={state.checks.find(c => c.through === selected.at)} />
+    </section>
+    <MinuteExecutionDetails state={state} report={report} book={id} active={selected.at}
+      findings={findings} select={select} filter={filter} selectDay={selectDay} />
+  </>;
+}

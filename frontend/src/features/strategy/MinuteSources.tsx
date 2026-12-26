@@ -77,7 +77,7 @@ const inputLabels: Record<string, string> = {
   AFTER_SEEN: '取回晚于决策取样', LATE_BAR: '收线时刻不符', MISSING_WINDOW: '缺输入窗口',
   INVALID_WINDOW: '行情窗口数据异常',
 };
-const inputLabel = (code: string) => inputLabels[code] ?? '未核实';
+export const inputLabel = (code: string) => inputLabels[code] ?? '未核实';
 
 function inputReasons(items: Counts) {
   return Object.entries(items).map(([reason, n]) =>
@@ -120,7 +120,7 @@ function classify(slot: SourceSlot, other?: Inputs | null): Mark {
   return 'rest';
 }
 
-function RouteTimings({ stats }: { stats?: Record<string, RouteStats> }) {
+export function RouteTimings({ stats }: { stats?: Record<string, RouteStats> }) {
   if (!stats || !Object.keys(stats).length) {
     return null;
   }
@@ -457,6 +457,7 @@ export function MinuteSources({ initial, linked, tick }: { initial?: SourceAudit
           {cached > 0 && <span className="mn-alert">曾用缓存 {cached} 个时点</span>}
         </>}
       {intercepted > 0 && <span className="mn-alert">缓存拦截 {number(intercepted)} 只次</span>}
+      <a href="?agentView=strategy&quantTab=minuteExecution">最新全账户验收 ↗</a>
       <button type="button" aria-expanded={expanded} onClick={() => {
         expand(!expanded);
         syncLink(day, !expanded);

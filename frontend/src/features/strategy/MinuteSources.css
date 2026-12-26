@@ -11,6 +11,10 @@
 .mn-sources > header button {
   margin-left: auto;
 }
+.alpha-lab .mn-sources > header a {
+  color: var(--st-cyan);
+  font-size: 12px;
+}
 .alpha-lab .mn-sources > header span {
   opacity: 1;
   font-size: 12px;
