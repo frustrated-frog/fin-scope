@@ -44,6 +44,25 @@ def _decision(signal, studies, cost, release, vectors, rows):
                 vectors=vectors, **order)
 
 
+def first_study(db, signal):
+    """Both forward comparisons require the first prediction to be saved in its own window."""
+    first = CUTOFFS[0]
+    key = f'{signal}|TAIL|{first}'
+    item = db.execute('SELECT payload FROM overnight_automation_job WHERE key=?', (key,)).fetchone()
+    if not item:
+        return None
+    job = json.loads(item[0])
+    if (job['key'] != key or job['status'] != 'COMPLETED' or job['phase'] != 'PREDICT'
+            or job['mode'] != 'TAIL_ENTRY' or job['signalDate'] != signal or job['cutoff'] != first
+            or not job.get('shadowStudy') or not job['shadowStudy'].get('morningPool')):
+        return None
+    prior = job['shadowStudy']
+    deadline = datetime.fromisoformat(f'{signal}T{first}') + timedelta(minutes=5)
+    if not datetime.fromisoformat(prior['computedAt']) <= datetime.fromisoformat(job['finishedAt']) < deadline:
+        return None
+    return prior
+
+
 def capture(store, decision, current, clock):
     """No inference, extra requests or price lookups if a research release was not prepared."""
     if (decision.strftime('%H:%M:%S') != CUTOFFS[-1] + ':00' or current.get('origin') != 'FORWARD'
@@ -53,23 +72,12 @@ def capture(store, decision, current, clock):
     if not release:
         return None
     signal, cost = str(decision.date()), current['costBps']
-    first = CUTOFFS[0]
-    key = f'{signal}|TAIL|{first}'
     with store.connect() as db:
         db.execute('BEGIN')
-        item = db.execute('SELECT payload FROM overnight_automation_job WHERE key=?', (key,)).fetchone()
-        if not item:
+        prior = first_study(db, signal)
+        if not prior:
             return None
-        job = json.loads(item[0])
-        if (job['key'] != key or job['status'] != 'COMPLETED' or job['phase'] != 'PREDICT'
-                or job['mode'] != 'TAIL_ENTRY' or job['signalDate'] != signal or job['cutoff'] != first
-                or not job.get('shadowStudy') or not job['shadowStudy'].get('morningPool')):
-            return None
-        prior = job['shadowStudy']
-        deadline = datetime.fromisoformat(f'{signal}T{first}') + timedelta(minutes=5)
-        if not datetime.fromisoformat(prior['computedAt']) <= datetime.fromisoformat(job['finishedAt']) < deadline:
-            return None
-        studies = {first: prior, CUTOFFS[-1]: current}
+        studies = {CUTOFFS[0]: prior, CUTOFFS[-1]: current}
         rows = cohort(signal, studies, cost)
         vectors = {}
         for row in rows:
@@ -101,12 +109,12 @@ def verified(value, signal, studies, cost):
     return rows
 
 
-def timely(job, through):
-    """The independently timestamped order must be saved within the later tail window."""
+def timely(job, through, *, field='morningRank'):
+    """An independently timestamped comparison must be saved within the later tail window."""
     try:
         current = job['shadowStudy']
         late = datetime.fromisoformat(f"{job['signalDate']}T{CUTOFFS[-1]}")
-        stamped = datetime.fromisoformat(current['morningRank']['sealedAt'])
+        stamped = datetime.fromisoformat(current[field]['sealedAt'])
         end = datetime.fromisoformat(job['finishedAt'])
         return (job['mode'] == 'TAIL_ENTRY' and job['cutoff'] == CUTOFFS[-1] and job['status'] == 'COMPLETED'
                 and job['key'] == f"{job['signalDate']}|TAIL|{CUTOFFS[-1]}"

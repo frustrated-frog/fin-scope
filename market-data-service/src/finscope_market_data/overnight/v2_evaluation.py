@@ -8,7 +8,8 @@ from statistics import fmean
 from finscope_market_data.forecast.trading_calendar import next_session, previous_session
 from finscope_market_data.overnight import (
     continuation, continuation_evidence, distribution_review, environment, environment_review, return_distribution,
-    loss_guard, loss_review, morning_pool, morning_rank_forward, opening_review, opening_update, regime_model,
+    loss_guard, loss_review, morning_market_forward, morning_pool, morning_rank_forward,
+    opening_review, opening_update, regime_model,
     regime_review, scan_path,
     staged_forecast,
     tail_calibration, tail_holdout, tail_selection, tail_selection_review,
@@ -168,6 +169,9 @@ def frozen(db, through):
         if 'morningRank' in value and not morning_rank_forward.timely(job, through):
             value.pop('morningRank')
             value['morningRankError'] = 'INVALID_WINDOW'
+        if 'morningMarket' in value and not morning_market_forward.timely(job, through):
+            value.pop('morningMarket')
+            value['morningMarketError'] = 'INVALID_WINDOW'
         if (key[1] != scan_path.CUTOFF or job.get('mode') != 'TAIL_ENTRY'
                 or not timely_stage(value, key, job['finishedAt'])):
             value.pop('scanPath', None)
