@@ -10,8 +10,8 @@ PAIRS = (tuple((key, control) for key in RULES for control in (ORIGINAL, FUND))
          + ((PRIMARY, "NO_CASH"), ("RECENT", "LAGGED")))
 
 
-def compare(dates, nav, coverage, *, family=PAIRS):
-    points = statistics.month_points(dates[1:])
+def compare(dates, nav, coverage, *, family=PAIRS, endpoints=None):
+    points = statistics.month_points(dates[1:]) if endpoints is None else endpoints
     if (any(len(values) != len(dates) for values in nav.values())
             or [r["day"] for r in coverage] != [dates[i] for i in points if i < len(dates) - 1]):
         raise ValueError("财报信号、净值与完整月错位")
