@@ -203,7 +203,7 @@ async def test_ordinary_run_drives_acceptance_with_no_ui_and_personal_run_does_n
             await task
 
 
-async def test_real_poll_to_checkpoint_path_through_two_simulated_sessions(lab, monkeypatch):
+async def simulate_day(lab, monkeypatch, *, interrupted=False):
     from types import SimpleNamespace
 
     from test_minute_acceptance import companion
@@ -231,16 +231,40 @@ async def test_real_poll_to_checkpoint_path_through_two_simulated_sessions(lab, 
     lab.router = lambda: SimpleNamespace(fetch=fetch)
     for slot in minute_watch.CLOSES:
         close = at(MONDAY, slot)
-        now = close + timedelta(seconds=6)
-        if slot == "09:35":
-            quality = STALE
+        rounds = [BACKUP] if slot == "13:05" else [FRESH]
+        if interrupted and slot == "10:40":
+            rounds = []
+        elif interrupted and slot in ("14:10", "14:15", "14:20"):
+            rounds = [STALE] * 12
+        elif slot == "09:35":
+            rounds.insert(0, STALE)
+        for index, quality in enumerate(rounds):
+            now = close + timedelta(seconds=6 + 25 * index)
             await lab.tick()
-            now += timedelta(seconds=25)
-        quality = BACKUP if slot == "13:05" else FRESH
-        await lab.tick()
         now = close + timedelta(minutes=5, seconds=2)
         run(lab, now)
-    data = read(lab, now)
+    return now, read(lab, now)
+
+
+async def test_on_time_monitoring_never_clears_missing_books_after_the_feed_recovers(lab, monkeypatch):
+    _, data = await simulate_day(lab, monkeypatch, interrupted=True)
+    latest = data["recent"][0]
+    assert data["status"] == "CURRENT" and latest["onTime"] == latest["checks"] == 48
+    assert latest["firstIssue"] == "10:40" and latest["missing"] == 8
+    report = data["report"]
+    assert latest["session"] == report["session"] == report["result"] == "REVIEW"
+    assert report["totals"]["points"] == report["totals"]["archived"] == 88
+    assert report["totals"]["cached"] == 0 and report["feed"]["outcomes"]["STALE_FALLBACK"] == 37
+    missing = [(row["at"], row["reason"], row["ids"]) for row in report["findings"] if row["code"] == "MISSING"]
+    assert missing == [("10:40", "NO_POLL", [1, 91]), ("14:10", "NO_CURRENT", [1, 91]),
+                       ("14:15", "NO_CURRENT", [1, 91]), ("14:20", "NO_CURRENT", [1, 91])]
+    assert [p["polled"] for p in report["coverage"]] == [23, 24]
+    assert [p["verifiedFull"] for p in report["coverage"]] == [23, 21]
+    assert all(c["result"] == ("PENDING" if c["through"] < "10:40" else "REVIEW") for c in data["checks"])
+
+
+async def test_real_poll_to_checkpoint_path_through_two_simulated_sessions(lab, monkeypatch):
+    now, data = await simulate_day(lab, monkeypatch)
     assert data["status"] == "CURRENT"
     assert data["recent"][0]["onTime"] == data["recent"][0]["checks"] == 48
     assert all(c["result"] == "PENDING" for c in data["checks"][:-1])
