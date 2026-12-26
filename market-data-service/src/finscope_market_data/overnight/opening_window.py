@@ -6,7 +6,7 @@ import logging
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
-from finscope_market_data.overnight import morning_price_marks, opening_activity_shift, opening_liquidity
+from finscope_market_data.overnight import morning_pool, morning_price_marks, opening_activity_shift, opening_liquidity
 from finscope_market_data.overnight import opening_location_forward as location
 from finscope_market_data.overnight import opening_resolution, opening_shape, opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_flat_history, opening_gap, opening_marks
@@ -413,54 +413,74 @@ class OpeningWindow:
         self.location_day = None
 
     @staticmethod
-    def _pending_exit(db, row, cutoff, due, now, *, needs_mark):
-        result = db.execute('SELECT payload FROM overnight_prediction WHERE id=?', (row['reportId'],)).fetchone()
+    def _pending_exit(db, identifier, code, cutoff, due, now, *, needs_mark):
+        result = db.execute('SELECT payload FROM overnight_prediction WHERE id=?', (identifier,)).fetchone()
         if not result:
             return None
         report = json.loads(result[0])
-        if (report.get('targetDate') != str(now.date()) or report.get('instrumentCode') != row['code']
-                or report.get('id') != row['reportId'] or report.get('cutoff') != cutoff
-                or report.get('evidenceKind') != 'FORWARD' or not report.get('request')
+        request = report.get('request')
+        if (report.get('targetDate') != str(now.date()) or report.get('instrumentCode') != code
+                or report.get('id') != identifier or report.get('cutoff') != cutoff
+                or report.get('signalDate') != str(previous_session(now.date())) or report.get('mode') != 'TAIL_ENTRY'
+                or report.get('evidenceKind') != 'FORWARD' or not isinstance(request, dict)
+                or any(request.get(k) != report[k] for k in ('instrumentCode', 'mode', 'cutoff', 'signalDate'))
                 or (not needs_mark and model.TARGET in first_labels(db, report, now))):
             return None
         # Count actual post-maturity fetches, not cached recomputations or pre-open retries.
         attempts, last = db.execute('''SELECT COUNT(*), MAX(observed_at) FROM overnight_outcome
             WHERE prediction_id=? AND observed_at BETWEEN ? AND ?
             AND json_extract(payload,'$.quoteRefreshAt')>=?''',
-            (row['reportId'], due.isoformat(), now.isoformat(), due.isoformat())).fetchone()
+            (identifier, due.isoformat(), now.isoformat(), due.isoformat())).fetchone()
         if attempts >= 3 or (last and now - datetime.fromisoformat(last) < timedelta(minutes=2)):
             return None
         return attempts, report
 
+    @staticmethod
+    def _opening_exits(db, day, now):
+        plan = read(db, plan_key(day))
+        if not plan or not plan.get('model') or not valid_plan(plan, day, now):
+            return {}
+        needs_mark = {}
+        for code in codes(plan['groups']):
+            try:
+                record = read(db, quote_key(day, code))
+                if record and verified_quote(plan, code, record, now):
+                    needs_mark[code] = 'priceMarkVersion' in plan and not db.execute(
+                        'SELECT 1 FROM overnight_automation_meta WHERE key=?',
+                        (opening_marks.key(day, code),)).fetchone()
+            except (KeyError, ValueError, TypeError):
+                logger.warning('Invalid frozen opening quote for %s on %s', code, day, exc_info=True)
+        return {(row['reportId'], row['code'], cut): needs_mark[row['code']]
+                for cut, group in plan['groups'].items() for row in group['rows'] if row['code'] in needs_mark}
+
     def pending_exits(self, now):
-        """Prioritize today's sealed quotes until their first 10:00 result is published."""
+        """Both forecasts share each report's existing retry budget, even without a 09:35 quote."""
         day = str(now.date())
         due, end = opening_marks.bounds(day)
         if not due <= now < end:
             return []
         with self.service.store.connect() as db:
             db.execute('BEGIN')
-            plan = read(db, plan_key(day))
-            if not plan or not plan.get('model') or not valid_plan(plan, day, now):
-                return []
-            needs_mark = {}
-            for code in codes(plan['groups']):
-                record = read(db, quote_key(day, code))
-                try:
-                    if record and verified_quote(plan, code, record, now):
-                        needs_mark[code] = 'priceMarkVersion' in plan and not db.execute(
-                            'SELECT 1 FROM overnight_automation_meta WHERE key=?',
-                            (opening_marks.key(day, code),)).fetchone()
-                except (KeyError, ValueError, TypeError):
-                    logger.warning('Invalid frozen opening quote for %s on %s', code, day, exc_info=True)
+            try:
+                targets = self._opening_exits(db, day, now)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                logger.warning('Invalid opening plan for %s', day, exc_info=True)
+                targets = {}
+            for cut, pool in morning_pool.price_cohorts(db, now).items():
+                for row in pool['rows']:
+                    code = row['code']
+                    if not db.execute('SELECT 1 FROM overnight_automation_meta WHERE key=?',
+                                      (morning_price_marks.key(day, code),)).fetchone():
+                        targets[row['reportId'], code, cut] = True
             pending = []
-            for cutoff, group in plan['groups'].items():
-                for row in group['rows']:
-                    if row['code'] not in needs_mark:
-                        continue
-                    result = self._pending_exit(db, row, cutoff, due, now, needs_mark=needs_mark[row['code']])
-                    if result:
-                        pending.append(result)
+            for (identifier, code, cut), needed in targets.items():
+                try:
+                    result = self._pending_exit(db, identifier, code, cut, due, now, needs_mark=needed)
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    logger.warning('Invalid exit report for %s on %s at %s', code, day, cut, exc_info=True)
+                    continue
+                if result:
+                    pending.append(result)
             return [report for _, report in sorted(pending, key=lambda item: item[0])]
 
     def freeze_marks(self, requested, fresh):
@@ -469,9 +489,15 @@ class OpeningWindow:
         start, end = opening_marks.bounds(day)
         if not start <= requested < end:
             return
-        self._freeze_opening_marks(day, requested, end, fresh)
         try:
-            morning_price_marks.capture(self.store, self.service.clock, requested, fresh)
+            self._freeze_opening_marks(day, requested, end, fresh)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            logger.warning('Invalid opening plan for %s', day, exc_info=True)
+        try:
+            with self.service.store.connect() as db:
+                db.execute('BEGIN')
+                cohorts = morning_pool.price_cohorts(db, requested)
+            morning_price_marks.capture(self.store, self.service.clock, requested, fresh, cohorts)
         except Exception:
             logger.exception('Could not freeze the opening-to-ten price comparison on %s', day)
 

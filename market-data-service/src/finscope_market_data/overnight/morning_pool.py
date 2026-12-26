@@ -1,14 +1,19 @@
 """Freeze a same-cutoff probability comparison for the next opening half-hour."""
 from collections import defaultdict
+from datetime import datetime, timedelta
+import json
+import logging
 from statistics import fmean
 
 from finscope_market_data.discovery.daily_matrix import number
+from finscope_market_data.forecast.trading_calendar import next_session, previous_session
 from finscope_market_data.overnight import morning_price_marks, opening_quota
 from finscope_market_data.overnight.opening_transfer_metrics import selection_effect
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.tail_selection import CUTOFFS, MIN_PEERS, TARGET
 
 VERSION = 'overnight-morning-pool-v1'
+logger = logging.getLogger(__name__)
 
 
 def probabilities(values):
@@ -43,6 +48,38 @@ def matches(study):
                 and value['fingerprint'] == digest({k: v for k, v in value.items() if k != 'fingerprint'}))
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         return False
+
+
+def price_cohorts(db, requested):
+    """Use the same independently validated tail forecasts for scheduling and for freezing prices."""
+    signal = previous_session(requested.date())
+    if not signal or next_session(signal) != requested.date():
+        return {}
+    cohorts = {}
+    for cut in CUTOFFS:
+        key = f'{signal}|TAIL|{cut}'
+        raw = db.execute('SELECT payload FROM overnight_automation_job WHERE key=?', (key,)).fetchone()
+        if not raw:
+            continue
+        try:
+            job = json.loads(raw[0])
+            study = job.get('shadowStudy') or {}
+            if study.get('morningPriceVersion') != morning_price_marks.VERSION or not matches(study):
+                continue
+            decision = datetime.fromisoformat(f'{signal}T{cut}')
+            computed = datetime.fromisoformat(study['computedAt'])
+            pool = study['morningPool']
+            morning = study['morningMove']
+            if (job['key'] == key and job['mode'] == 'TAIL_ENTRY' and job['signalDate'] == str(signal)
+                    and job['cutoff'] == cut and datetime.fromisoformat(pool['asOf']) == decision
+                    and decision <= computed < decision + timedelta(minutes=5)
+                    and computed <= datetime.fromisoformat(job['finishedAt']) < requested
+                    and morning['fingerprint'] == digest({k: v for k, v in morning.items() if k != 'fingerprint'})
+                    and all(isinstance(row[k], str) and row[k] for row in pool['rows'] for k in ('code', 'reportId'))):
+                cohorts[cut] = pool
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+            logger.warning('Invalid tail price cohort for %s', key, exc_info=True)
+    return cohorts
 
 
 def _record(issued, row, cutoff, window, trial):

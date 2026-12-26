@@ -1,13 +1,13 @@
 """Observe both half-hour price endpoints in one original, post-maturity market response."""
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 import json
 
-from finscope_market_data.forecast.trading_calendar import next_session, previous_session
+from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.overnight import opening_marks
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.return_distribution import digest
-from finscope_market_data.overnight.tail_selection import CUTOFFS, TARGET
+from finscope_market_data.overnight.tail_selection import TARGET
 from finscope_market_data.overnight.v2_evidence import exit_action
 
 VERSION = 'overnight-morning-prices-v1'
@@ -17,31 +17,6 @@ def key(day, code):
     return f'morning-price|{day}|{code}'
 
 
-def _parents(store, day, requested):
-    """Only collect marks for stocks that already had an on-time, versioned tail forecast."""
-    signal = previous_session(day)
-    parents = defaultdict(dict)
-    if not signal or next_session(signal) != day:
-        return parents
-    for cut in CUTOFFS:
-        job = store.job(f'{signal}|TAIL|{cut}') or {}
-        study = job.get('shadowStudy') or {}
-        if study.get('morningPriceVersion') != VERSION:
-            continue
-        decision = datetime.fromisoformat(f'{signal}T{cut}')
-        pool = study['morningPool']
-        computed = datetime.fromisoformat(study['computedAt'])
-        if (job['mode'] != 'TAIL_ENTRY' or job['signalDate'] != str(signal) or job['cutoff'] != cut
-                or study['origin'] != 'FORWARD' or pool['target'] != TARGET
-                or datetime.fromisoformat(pool['asOf']) != decision
-                or not decision <= computed < decision + timedelta(minutes=5)
-                or not computed <= datetime.fromisoformat(job['finishedAt']) < requested):
-            continue
-        for row in pool['rows']:
-            parents[row['code']][cut] = pool['fingerprint']
-    return parents
-
-
 def snapshot(code, parents, first, last, source, requested, frozen):
     value = {'version': VERSION, 'code': code, 'parents': parents, 'source': source,
              'requestedAt': requested.isoformat(), 'frozenAt': frozen.isoformat(),
@@ -49,13 +24,16 @@ def snapshot(code, parents, first, last, source, requested, frozen):
     return {**value, 'fingerprint': digest(value)}
 
 
-def capture(store, clock, requested, fresh):
+def capture(store, clock, requested, fresh, cohorts):
     """Reuse the settlement response without issuing requests or relying on a 09:35 forecast."""
     day = str(requested.date())
     start, end = opening_marks.bounds(day)
     if not start <= requested < end:
         return
-    parents = _parents(store, requested.date(), requested)
+    parents = defaultdict(dict)
+    for cut, pool in cohorts.items():
+        for row in pool['rows']:
+            parents[row['code']][cut] = pool['fingerprint']
     for code in sorted(parents.keys() & fresh.keys()):
         batch = fresh[code]
         last = opening_marks.target(batch, day)

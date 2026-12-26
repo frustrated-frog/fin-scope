@@ -1,5 +1,6 @@
 from copy import deepcopy
 from datetime import datetime, timedelta
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +8,9 @@ import pytest
 from finscope_market_data.overnight import morning_pool, morning_price_marks as marks
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.automation import OvernightAutomation
+from finscope_market_data.overnight.capture import OvernightCapture
 from finscope_market_data.overnight.models import MinuteBar
+from finscope_market_data.overnight.opening_window import plan_key
 from finscope_market_data.overnight.provider import MinuteBatch
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.service import OvernightService
@@ -187,3 +190,97 @@ def test_corrupt_mark_or_late_trial_never_reactivates_the_earlier_forecast(flow,
     assert result['invalid'] == 1 and result['samples'] == 0
     late['study']['morningPool']['rows'][0]['probability'] = .01
     assert 'priceCheck' not in review(auto, [late, early])[0]
+
+
+def register(auto, code='600001.SH', cut='14:30', **options):
+    entry = publish(auto, cut, code=code, **options)
+    identifier = entry['study']['morningMove']['rows'][0]['reportId']
+    request = dict(instrumentCode=code, signalDate=DAY, mode='TAIL_ENTRY', cutoff=cut, costBps=20)
+    report = dict(**request, request=request, id=identifier, targetDate=TARGET_DAY, evidenceKind='FORWARD')
+    with auto.service.store.connect() as db:
+        db.execute('INSERT INTO overnight_prediction VALUES(?,?,?,?,?)',
+                   (identifier, identifier, f'{DAY}T{cut}:00', json.dumps(report), '[]'))
+    return entry, report
+
+
+def test_tail_reports_share_one_priority_refresh_without_an_opening_plan_or_quote(flow):
+    auto, now, calls, _ = flow
+    early, report = register(auto)
+    late, later = register(auto, cut='14:45')
+    premature = DUE - timedelta(seconds=11)
+    for identifier in (report['id'], later['id']):
+        auto.service.store.outcome(identifier, premature, dict(quoteRefreshAt=premature.isoformat(),
+                                   targets=[dict(target='10:00', actualNetReturn=.01)]))
+
+    def fetch(code, at):
+        calls.append((code, at))
+        return tape()
+
+    service = OvernightService(auto.service.store, SimpleNamespace(fetch=fetch), auto.service.clock)
+    now[0] = DUE
+    assert not auto.opening.pending_exits(premature)
+    assert len(auto.opening.pending_exits(DUE)) == 2
+    OvernightCapture(service, auto.opening).tick()
+    assert calls == [('600001.SH', DUE)]
+    restarted = OvernightAutomation(service, auto.scanner)
+    assert not restarted.opening.pending_exits(LATER)
+    with service.store.connect() as db:
+        assert db.execute('SELECT count(*) FROM overnight_outcome').fetchone()[0] == 4
+    price = review(auto, [early, late])[0]['priceCheck']
+    assert price['samples'] == 1 and price['rows'][0]['cutoff'] == '14:45'
+
+
+def test_both_priorities_obey_one_retry_budget_and_ignore_incomplete_prices(flow, monkeypatch):
+    auto, now, calls, _ = flow
+    _, report = register(auto)
+    key = (report['id'], report['instrumentCode'], report['cutoff'])
+    monkeypatch.setattr(auto.opening, '_opening_exits', lambda *args: {key: False})
+
+    def fetch(code, at):
+        calls.append(code)
+        batch = tape()
+        batch.pop(0)
+        return batch
+
+    service = OvernightService(auto.service.store, SimpleNamespace(fetch=fetch), auto.service.clock)
+    now[0] = DUE
+    for _ in range(3):
+        assert len(auto.opening.pending_exits(now[0])) == 1
+        OvernightCapture(service, auto.opening).tick()
+        now[0] += timedelta(seconds=119)
+        assert not auto.opening.pending_exits(now[0])
+        now[0] += timedelta(seconds=1)
+    assert calls == ['600001.SH'] * 3
+    assert not auto.store.get(marks.key(TARGET_DAY, report['instrumentCode']))
+    assert not OvernightAutomation(service, auto.scanner).opening.pending_exits(now[0])
+
+
+@pytest.mark.parametrize('damage', ['prior', 'replay', 'cutoff', 'binding', 'clock', 'request', 'wrongDay'])
+def test_bad_early_report_and_damaged_opening_plan_do_not_block_the_later_cut(flow, damage):
+    auto, now, _, _ = flow
+    _, report = register(auto, versioned=damage != 'prior')
+    late, later = register(auto, '600002.SH', '14:45')
+    job = auto.store.job(f'{DAY}|TAIL|14:30')
+    study = job['shadowStudy']
+    if damage == 'replay':
+        study['origin'] = 'REPLAY'
+    elif damage == 'cutoff':
+        job['cutoff'] = '14:45'
+    elif damage == 'binding':
+        study['morningPool']['rows'][0]['reportId'] = later['id']
+    elif damage == 'clock':
+        del study['computedAt']
+    elif damage == 'request':
+        report['request']['instrumentCode'] = '600003.SH'
+    elif damage == 'wrongDay':
+        report['targetDate'] = DAY
+    with auto.service.store.connect() as db:
+        db.execute('UPDATE overnight_automation_job SET payload=? WHERE key=?', (json.dumps(job), job['key']))
+        db.execute('UPDATE overnight_prediction SET payload=? WHERE id=?', (json.dumps(report), report['id']))
+    auto.store.put(plan_key(TARGET_DAY), {'model': 'damaged', 'cohortModel': 'invalid'})
+    now[0] = DUE
+    assert auto.opening.pending_exits(DUE) == [later]
+    assert not auto.opening.pending_exits(DUE.replace(hour=11, minute=30))
+    auto.opening.freeze_marks(DUE, {'600002.SH': tape()})
+    assert not auto.opening.pending_exits(LATER)
+    assert review(auto, [late])[0]['priceCheck']['samples'] == 1
