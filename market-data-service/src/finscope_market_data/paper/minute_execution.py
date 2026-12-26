@@ -3,7 +3,7 @@ from collections import Counter
 from datetime import datetime
 
 from ..overnight.engine import expected_times
-from . import minute_acceptance, minute_continuity, minute_deadlines, minute_evidence, minute_poll, minute_sources
+from . import minute_acceptance, minute_continuity, minute_deadlines, minute_evidence, minute_orders, minute_poll, minute_sources
 from .engine import SHANGHAI
 from .minute_acceptance import Result, State
 from .minute_sources import timestamp
@@ -229,6 +229,9 @@ def evaluate(snapshot):
         for check in slot["checks"]:
             _inputs(slot["at"], check, accounts[check["id"]], findings)
     deadlines = _deadlines(snapshot, accounts, findings)
+    windows = [_window(snapshot, slot, polls.get(slot["at"], ()), receipts) for slot in slots]
+    orders = minute_orders.assess(accounts, windows, findings.rows.values(), snapshot.now)
+    minute_orders.add_findings(orders, findings)
     active = [dict(a, python=accounts[a["id"]]["python"]) for a in acceptance["accounts"] if a["points"] or a["due"]]
     totals = {k: sum(a[k] for a in active) for k in (
         "due", "missing", "points", "archived", "timed", "expected", "used", "cached", "unusedCached",
@@ -239,5 +242,5 @@ def evaluate(snapshot):
             "polls": summary, "feed": minute_sources.summarize(receipts[b["started"]] for b in snapshot.polls
                                                               if b["started"] in receipts),
             "coverage": _coverage(slots, polls), "deadlines": deadlines,
-            "windows": [_window(snapshot, slot, polls.get(slot["at"], ()), receipts) for slot in slots],
+            "windows": windows, "orders": orders,
             "findings": sorted(findings.rows.values(), key=lambda r: (r["incomplete"], r["at"] or "", r["code"]))}

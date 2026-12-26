@@ -10,7 +10,7 @@ from enum import StrEnum
 
 from ..forecast.trading_calendar import next_session, previous_session, verified_through
 from ..overnight.engine import expected_times
-from . import minute_evidence, minute_execution, minute_poll
+from . import minute_evidence, minute_execution, minute_orders, minute_poll
 from .engine import INTERVAL, SHANGHAI
 from .minute_acceptance import Result
 
@@ -272,8 +272,12 @@ def read(db, now, day=None):
                     or saved.get("result") != checks[-1]["result"]):
                 raise ValueError("验收快照与索引不一致")
             saved["session"] = _session(checks[-1], sum(c["origin"] == Origin.ON_TIME for c in checks))
+            if "orders" not in saved and saved["session"] == "HISTORY":
+                books = minute_evidence.historical_ledgers(db, saved, now)
+                saved["orders"] = minute_orders.assess(books, saved["windows"], saved["findings"], now,
+                                                       historical=True)
             report = saved
-        except (zlib.error, ValueError, TypeError):
+        except (zlib.error, ValueError, TypeError, KeyError):
             status = "UNREADABLE"
     return {"asOf": now.isoformat(), "activatedAt": state["activated"] if state else None,
             "status": status, "failure": failure,

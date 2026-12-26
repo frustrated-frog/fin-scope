@@ -15,8 +15,20 @@ def _event(event):
     return detail
 
 
-def ledger(points, now):
-    """Join only a unique subsequent settlement on the same book, day, code, side and order time."""
+def _order_context(point):
+    previous = point.get("previousPlan")
+    replacement = None
+    if (isinstance(previous, dict) and previous.get("status") == "已替换" and previous.get("updated") == point["at"]
+            and timestamp(previous.get("at")) and isinstance(previous.get("legs"), dict)):
+        replacement = {"planAt": timestamp(previous["at"]).astimezone(SHANGHAI).isoformat(),
+                       "codes": set(previous["legs"])}
+    blocks = point.get("orderWindowBlocks", [])
+    return {"replaced": replacement,
+            "blocks": [c for c in blocks if isinstance(c, str) and c] if isinstance(blocks, list) else []}
+
+
+def ledger(points, now, *, include_orders=False):
+    """Only join unique same-day events with matching code, side, availability and plan clocks."""
     result = {}
     orders = defaultdict(list)
     outcomes = defaultdict(list)
@@ -27,12 +39,18 @@ def ledger(points, now):
         events = defaultdict(list)
         result[point["at"]] = {"holdings": point.get("holdings"), "values": point.get("positionValues"),
                                "events": events}
+        if include_orders:
+            result[point["at"]].update(_order_context(point))
         for event in point.get("events", ()):
             if event.get("action") not in ("信号", "成交", "未成交") or event.get("side") not in ("BUY", "SELL"):
                 continue
             code = event.get("code")
             detail = _event(event)
             events[code].append(detail)
+            for field in ("planAt", "entryAt"):
+                if field in event:
+                    clock = timestamp(event[field])
+                    detail[field] = clock.astimezone(SHANGHAI).isoformat() if clock else None
             available = timestamp(event.get("available"))
             if not available:
                 continue
@@ -44,12 +62,21 @@ def ledger(points, now):
                 outcomes[key].append((at, detail))
     for key, signals in orders.items():
         matches = outcomes.get(key, ())
+        if len(signals) == 1 and not matches:
+            continue
         if len(signals) == len(matches) == 1:
             issued, signal = signals[0]
             at, resolution = matches[0]
             available = key[-1]
-            if at > issued and issued <= available <= at:
+            same_plan = all((field not in signal and field not in resolution)
+                            or (signal.get(field) and signal[field] == resolution.get(field))
+                            for field in ("planAt", "entryAt"))
+            if same_plan and at > issued and issued <= available <= at:
                 signal["resolution"] = {"at": at.astimezone(SHANGHAI).isoformat(), **resolution}
+                continue
+        if include_orders:
+            for _, signal in signals:
+                signal["conflict"] = True
     return result
 
 

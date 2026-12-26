@@ -97,12 +97,14 @@ def trace(batches, end):
     return result
 
 
-def expired_windows(batches, available):
-    """List all possible bar ends, including both boundaries for an exactly aligned signal."""
-    start = datetime.fromisoformat(available).astimezone(SHANGHAI)
-    ends = []
+def matching_closes(available):
+    """Both boundaries count for an exactly aligned signal. Never span a session break."""
+    start = available.astimezone(SHANGHAI)
     for clock in CLOSES:
         end = start.replace(hour=int(clock[:2]), minute=int(clock[3:]), second=0, microsecond=0)
         if INTERVAL <= end - start <= 2 * INTERVAL:
-            ends.append(trace(batches, end))
-    return ends
+            yield end
+
+
+def expired_windows(batches, available):
+    return [trace(batches, end) for end in matching_closes(datetime.fromisoformat(available))]

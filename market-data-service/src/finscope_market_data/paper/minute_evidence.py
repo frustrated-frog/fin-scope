@@ -107,5 +107,25 @@ def unpack(snapshot):
             except (ValueError, TypeError, zlib.error):
                 pass
     for version, account in accounts.items():
-        account["ledger"] = minute_ledger.ledger(points[version], snapshot.now)
+        account["ledger"] = minute_ledger.ledger(points[version], snapshot.now, include_orders=True)
+    return accounts
+
+
+def historical_ledgers(db, report, now):
+    """Supplement a pre-upgrade historical review only for points named in its saved windows."""
+    expected = defaultdict(set)
+    day = report["day"]
+    for window in report["windows"]:
+        at = datetime.fromisoformat(day + "T" + window["at"]).replace(tzinfo=SHANGHAI).isoformat()
+        for version in window["points"]:
+            expected[version].add(at)
+    accounts = {}
+    for version, stamps in expected.items():
+        points = []
+        for at, raw in db.execute("SELECT at,point FROM paper_point WHERE id=? AND at>=? AND at<=? ORDER BY at",
+                                  (version, day, max(stamps))):
+            if at in stamps and (point := _point(at, raw)) is not None:
+                points.append(point)
+        ledger = minute_ledger.ledger(points, now, include_orders=True)
+        accounts[version] = {"ledger": ledger, "unreadable": stamps.difference(ledger)}
     return accounts

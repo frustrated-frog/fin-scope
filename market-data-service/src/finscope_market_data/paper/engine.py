@@ -14,6 +14,7 @@ from .actions import apply_entitlements
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 INTERVAL = timedelta(minutes=5)
+EXPIRED_ORDER_REASON = "委托超过两个五分钟窗口或已跨日"
 LEGACY_ENGINE = "cn-paper-5m-v1"
 ENGINE = "cn-paper-5m-v2"
 RANKED_CASH_ENGINE = "cn-paper-ranked-5m-v3"
@@ -113,7 +114,7 @@ def has_matching_window(available):
 def unfilled_reason(order, bar, end):
     available = datetime.fromisoformat(order["available"])
     if available.date() != end.date() or end - available > 2 * INTERVAL:
-        return "委托超过两个五分钟窗口或已跨日"
+        return EXPIRED_ORDER_REASON
     if bar.volume <= 0:
         return "行情无成交量"
     if bar.high == bar.low:
