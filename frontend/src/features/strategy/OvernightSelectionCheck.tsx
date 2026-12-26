@@ -3,6 +3,7 @@ import { percent } from './OvernightHorizons';
 import { MORNING_POOL_VERSION, MorningPoolChanges, MorningPoolCheck } from './OvernightMorningPool';
 import { MorningPriceDay } from './OvernightMorningPrices';
 import { MorningRankDay } from './OvernightMorningRank';
+import { MorningMarketDay, MorningMarketSummary } from './OvernightMorningMarket';
 import { OvernightRankBenchmark } from './OvernightRankBenchmark';
 import type { MorningPoolReview, SelectionDay, SelectionGroup } from './overnightTailSelectionTypes';
 import type { OvernightQuantEvaluation } from './overnightTypes';
@@ -97,6 +98,7 @@ function MorningCheck({ group, pool }: { group: SelectionGroup; pool?: MorningPo
       取得预测 {view.forecasts} / {view.candidates} 只次，缺同价两段结算 {view.missing} 只次，除权未核验 {view.unchecked} 只次。
       {!!view.errors && `另有 ${view.errors} 个窗口未通过预测核验。`}</p>
     {pool && <MorningPoolCheck pool={pool} cutoff={group.cutoff} />}
+    <MorningMarketSummary market={pool?.marketShift} />
     {view.samples > 0 && <>
       <p>上涨指十点价高于开盘价，预测概率超过 50% 计为看涨。半小时增量以尾盘入场价为分母。
         {view.days} 个交易日等权计算误差与区间指标，方向命中逐股计数。独立对照不影响排序。</p>
@@ -234,6 +236,7 @@ function Picks({ day, pool }: { day: SelectionDay; pool?: MorningPoolReview }) {
     <MorningPoolChanges key={day.day} record={pool?.history.find(d => d.day === day.day)} />
     <MorningPriceDay key={`prices-${day.day}`} check={pool?.priceCheck} day={day.day} />
     <MorningRankDay key={`rank-${day.day}`} rank={pool?.pairwise} day={day.day} />
+    <MorningMarketDay key={`market-${day.day}`} market={pool?.marketShift} day={day.day} />
     <RevisedReturns day={day} />
     {day.issues && !!Object.keys(day.issues).length
       ? <p>{Object.entries(reasonNames).map(([key, reason]) => {

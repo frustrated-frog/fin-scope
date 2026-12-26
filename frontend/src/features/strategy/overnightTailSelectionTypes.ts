@@ -577,6 +577,53 @@ export interface MorningRankReview {
   }>;
 }
 
+export interface MorningMarketCounts {
+  samples: number;
+  baseCorrect: number;
+  trialCorrect: number;
+  gain: number;
+}
+
+interface MorningMarketScore extends MorningMarketCounts {
+  days: number;
+  up: number;
+  hitGain: number;
+  falseCallGain: number;
+  worst: number;
+  brierChange: number;
+  gainWithoutBest: number | null;
+  gainBlockInterval95: [number, number] | null;
+}
+
+export interface MorningMarketReview {
+  version: string;
+  eligible: boolean;
+  invalid: number;
+  forecasts: number;
+  applied: number;
+  missingContext: number;
+  limited: number;
+  summary: Record<'price' | 'vsPool' | 'verifiedPrice' | 'trade', MorningMarketScore | null>;
+  history: Array<{
+    day: string;
+    sealedAt: string;
+    status: 'APPLIED' | 'MISSING_CONTEXT' | 'COUNT_LIMIT';
+    difference: number;
+    breadth: number | null;
+    activity: Record<'14:30' | '14:45', number | null>;
+    gaps: string[];
+    forecasts: number;
+    price: MorningMarketCounts;
+    changes: Array<{
+      code: string;
+      cutoff: string;
+      base: number;
+      market: number;
+      price: boolean | null;
+    }>;
+  }>;
+}
+
 export interface MorningPoolReview extends MorningPoolStats {
   version: string;
   costBps: number;
@@ -584,6 +631,7 @@ export interface MorningPoolReview extends MorningPoolStats {
   cutoffs: Record<string, MorningPoolStats>;
   priceCheck?: MorningPriceCheck;
   pairwise?: MorningRankReview;
+  marketShift?: MorningMarketReview;
 }
 
 export interface SelectionSummary {

@@ -407,6 +407,81 @@ test('shows the independently priced morning direction for just the selected day
   expect(screen.queryByText(/开盘至十点实价/)).not.toBeInTheDocument();
 });
 
+function forwardMarket() {
+  const data = forwardPool();
+  const pool = data.forward.selection!.morningPoolByStock![0];
+  const counts = { samples: 5, baseCorrect: 2, trialCorrect: 4, gain: 2 };
+  const score = { ...counts, days: 1, up: 2, hitGain: 1, falseCallGain: -1, worst: 1, brierChange: -.000192,
+    gainWithoutBest: null, gainBlockInterval95: null };
+  pool.marketShift = {
+    version: 'overnight-morning-market-forward-v1', eligible: false, invalid: 0, forecasts: 8, applied: 1,
+    missingContext: 1, limited: 0, summary: { price: score, verifiedPrice: null, trade: null,
+      vsPool: { ...score, baseCorrect: 3, gain: 1, hitGain: 0, worst: 0, brierChange: .000071 } },
+    history: [
+      { day: '2026-12-17', sealedAt: '2026-12-17T14:45:21', status: 'APPLIED', forecasts: 6,
+        difference: 1, breadth: .6, activity: { '14:30': .8, '14:45': .4 }, gaps: [], price: counts, changes: [
+          { code: '600001.SH', cutoff: '14:30', base: .4999999, market: .505, price: true },
+          { code: '600002.SH', cutoff: '14:45', base: .51, market: .5, price: false },
+          { code: '600003.SH', cutoff: '14:30', base: .48, market: .500001, price: null },
+        ] },
+      { day: '2026-12-18', sealedAt: '2026-12-18T14:45:19', status: 'MISSING_CONTEXT', forecasts: 2,
+        difference: 1, breadth: null, activity: { '14:30': null, '14:45': .4 },
+        gaps: ['2026-12-16|SCAN|14:30', '2026-12-17|DAILY'], changes: [],
+        price: { samples: 0, baseCorrect: 0, trialCorrect: 0, gain: 0 } },
+    ],
+  };
+  return data;
+}
+
+test('compares frozen market calls with base and shrinkage, and follows the shared selection', async () => {
+  render(<OvernightSelectionCheck data={forwardMarket()} />);
+  await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
+  await userEvent.click(screen.getByText(/市场调整 · 14:45 前向对照/));
+  expect(screen.getByText(/已应用 1 \/ 2 日/)).toHaveTextContent('实价判对 2 → 4 / 5');
+  expect(screen.getByText(/改判缺价全错时/)).toHaveTextContent('+1 次');
+  expect(screen.getByText(/同批实价全判涨 40.00%，全判不涨 60.00%/)).toHaveTextContent('满 20 个有效日');
+  const table = screen.getByRole('table', { name: '市场调整准确率核验' });
+  expect(within(table).getByRole('row', { name: /全部实价/ })).toHaveTextContent('40.00% → 80.00%+2+1-1-0.000192');
+  expect(within(table).getByRole('row', { name: /对照收缩/ })).toHaveTextContent('60.00% → 80.00%+10-1+0.000071');
+  expect(within(table).getAllByText('暂缺有效配对')).toHaveLength(2);
+  await userEvent.click(screen.getByText(/市场调整 · 已应用/));
+  const picks = screen.getByRole('table', { name: '市场调整逐股改判' });
+  expect(within(picks).getByRole('row', { name: /600001.SH/ })).toHaveTextContent('略低于 50% → 50.50%补回上涨');
+  expect(within(picks).getByRole('row', { name: /600002.SH/ })).toHaveTextContent('50.00%减少误报');
+  expect(within(picks).getByRole('row', { name: /600003.SH/ })).toHaveTextContent('略高于 50%缺实价');
+  await userEvent.click(screen.getByRole('button', { name: '12-18' }));
+  await userEvent.click(screen.getByText(/市场调整 · 缺行情，保留原值/));
+  expect(screen.getByText(/缺少可核验的输入/)).toHaveTextContent('12-16 14:30 档扫描、12-17 前一交易日日线');
+  expect(screen.queryByRole('table', { name: '市场调整逐股改判' })).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByRole('combobox'), '30');
+  expect(screen.queryByText(/市场调整 ·/)).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByRole('combobox'), '20');
+  await userEvent.click(screen.getByRole('button', { name: '留出周' }));
+  expect(screen.queryByText(/市场调整 ·/)).not.toBeInTheDocument();
+});
+
+test('distinguishes pending market marks from failed checks and hides unsupported market protocols', async () => {
+  const data = forwardMarket();
+  const market = data.forward.selection!.morningPoolByStock![0].marketShift!;
+  const score = market.summary.price!;
+  market.invalid = 1;
+  market.summary.price = null;
+  market.summary.vsPool = null;
+  const { rerender } = render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
+  await userEvent.click(screen.getByText(/市场调整 · 14:45 前向对照/));
+  expect(screen.getByText(/已封存 8 只次，暂无可核对/)).toBeVisible();
+  expect(screen.getByText(/1 日的对照记录未通过核验/)).toBeVisible();
+  expect(screen.queryByRole('table', { name: '市场调整准确率核验' })).not.toBeInTheDocument();
+  market.summary.price = { ...score, days: 20, gainBlockInterval95: [-.0024, .0082], gainWithoutBest: 0 };
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(screen.getByText(/准确率差 95% 区间/)).toHaveTextContent('-0.24 至 +0.82 个百分点');
+  expect(screen.getByText('去最佳日 0 次')).toBeVisible();
+  market.version = 'unknown';
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(screen.queryByText(/市场调整 ·/)).not.toBeInTheDocument();
+});
+
 test('compares sealed swaps on identical forecasts and scopes changes by day, cost and origin', async () => {
   render(<OvernightSelectionCheck data={forwardRank()} />);
   await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
