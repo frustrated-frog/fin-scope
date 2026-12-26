@@ -108,6 +108,13 @@ def archive(path):
 def report(path, through=END):
     record = results.read(path.parent, through)
     if record:
+        from . import style_funds
+        try:
+            styles = style_funds.read(path.parent, through, record)
+            if styles:
+                record["styleFunds"] = styles
+        except (KeyError, OSError, ValueError, TypeError):
+            record["styleError"] = "风格参照未通过核验，原检验不变"
         try:
             reviewed = results.read(path.parent, through, reviewed=True)
             if reviewed:

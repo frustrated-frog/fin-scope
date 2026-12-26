@@ -56,6 +56,13 @@ def test_research_session_adds_only_the_dated_benchmarks_to_the_stock_reader(cod
     assert any(r.symbol.code == code for r in study) is expected
 
 
+@pytest.mark.parametrize("code", ["510300", "510880", "512890", "600519", "000300", "510500"])
+def test_style_benchmarks_never_include_unrelated_series(code):
+    rows = TdxDailyPackageService.parse_style_references(package(sh_code=code), DAY)
+    expected = [("SH", code)] if code in ("510300", "510880", "512890") else []
+    assert [(r.symbol.market.value, r.symbol.code) for r in rows] == expected
+
+
 def test_traded_closes_keep_market_identity_and_require_positive_volume():
     parse = TdxDailyPackageService.parse_traded_closes
     assert parse(package(), DAY) == {"SH": {"600519": 11}, "SZ": {"000001": 9}, "BJ": {"920002": 10}}

@@ -87,6 +87,46 @@ test('does not show inconsistent net returns, and reloads a verified replacement
   expect((await screen.findByRole('slider')).getAttribute('aria-valuetext')).toContain('缩量回落 -5.00%');
 });
 
+function withStyles() {
+  const report = sample();
+  const curves = { '510880': [100, 100, 102, 110], '512890': [100, 110, 112, 132] };
+  const periods = Object.fromEntries(Object.entries(report.study.periods).map(([key, period]) => {
+    const funds = Object.fromEntries(Object.entries(curves).map(([code, path]) => {
+      const net = path[period.until] / path[period.offset] - 1;
+      const comparisons = Object.fromEntries(report.study.strategies.map(s => [s.key, {
+        gap: s.windows[key].net - net, correlation: .81, months: 12, wins: 7, average: .004,
+      }]));
+      return [code, { net, comparisons, drawdown: -.12 }];
+    }));
+    return [key, { funds, completeThrough: period.end }];
+  }));
+  return { ...report, styleFunds: { originalDigest: report.digest, digest: 'xyz', periods, curves,
+    funds: { '510880': '上证红利', '512890': '中证红利低波动' } } };
+}
+
+test('style comparison keeps the same dates, original strategy, and two reference series', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse(withStyles())));
+  const user = userEvent.setup();
+  render(<LongHorizon />);
+  await screen.findByRole('slider');
+  await user.click(screen.getByRole('button', { name: '风格对照' }));
+  expect(screen.getByRole('slider').getAttribute('aria-valuetext')).toContain('510880 红利 +10.00%，512890 红利低波 +20.00%');
+  expect(screen.getByRole('table', { name: '风格对照的完整月统计' })).toHaveTextContent('7 / 12');
+  await user.click(screen.getByRole('button', { name: '缩量回落' }));
+  await user.click(screen.getByRole('button', { name: '2024' }));
+  expect(screen.getByRole('slider').getAttribute('aria-valuetext')).toContain('缩量回落 -5.00%');
+  await user.click(screen.getByRole('button', { name: '策略对照' }));
+  expect(screen.getByRole('combobox')).toHaveValue('L2');
+});
+
+test('rejects mismatched fund prices in the style report', async () => {
+  const data = withStyles();
+  data.styleFunds.curves['510880'][3] -= 10;
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse(data)));
+  render(<LongHorizon />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('不一致');
+});
+
 function reviewed() {
   const report = sample();
   const l4 = { ...report.study.strategies[0], key: 'L4', name: '盈价与盈利能力' };

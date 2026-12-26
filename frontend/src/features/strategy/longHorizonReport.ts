@@ -70,9 +70,16 @@ export type Supplement = {
     variants: Record<string, { changedMonths: number; windows: Record<string, ReviewRow> }>;
   };
 };
+type StylePair = { correlation: number | null; months: number; wins: number; gap: number; average: number | null };
+type FundResult = { net: number; drawdown: number; completeNet: number | null; comparisons: Record<string, StylePair> };
+export type StyleFunds = {
+  originalDigest: string; digest: string; funds: Record<string, string>; curves: Record<string, number[]>;
+  periods: Record<string, { completeThrough: string | null; funds: Record<string, FundResult> }>;
+};
 export type Ready = {
   status: 'READY'; through: string; study: Study; archive: PriorStudies; createdAt: string; digest: string; proof: string;
   supplement?: Supplement; supplementError?: string;
+  styleFunds?: StyleFunds; styleError?: string;
 };
 type Report = Ready | { status: 'NOT_RUN'; through: string; archive: PriorStudies };
 
@@ -129,6 +136,19 @@ function validSupplement(report: Ready, review: Supplement) {
     });
 }
 
+function validStyles(report: Ready, styles: StyleFunds) {
+  const study = report.study;
+  return styles.originalDigest === report.digest && ['510880', '512890'].every(code => {
+    const curve = styles.curves?.[code];
+    return !!styles.funds?.[code] && curve?.length === study.dates.length && curve.every(v => Number.isFinite(v) && v > 0) &&
+      Object.entries(study.periods).every(([key, period]) => {
+        const fund = styles.periods?.[key]?.funds?.[code];
+        return fund && Math.abs(fund.net - (curve[period.until] / curve[period.offset] - 1)) < .000001 &&
+          study.strategies.every(r => Math.abs(fund.comparisons?.[r.key]?.gap - r.windows[key].net + fund.net) < .000001);
+      });
+  });
+}
+
 function valid(report: Report, offline = false) {
   if (!report?.archive?.summary?.holdout || !Array.isArray(report.archive.rows)) {
     return false;
@@ -152,7 +172,8 @@ function valid(report: Report, offline = false) {
         const row = r.windows?.[id];
         return row?.counts && Array.isArray(row.issues) && Number.isFinite(row.net) &&
           Math.abs(row.net - (r.equity[period.until] / r.equity[period.offset] - 1)) < .000001;
-      })) && (!report.supplement || validSupplement(report, report.supplement));
+      })) && (!report.supplement || validSupplement(report, report.supplement)) &&
+    (!report.styleFunds || validStyles(report, report.styleFunds));
 }
 
 export function useHorizonReport(snapshot?: Ready) {

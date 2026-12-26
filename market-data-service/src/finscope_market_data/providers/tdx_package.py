@@ -176,7 +176,13 @@ class TdxDailyPackageService:
                           extra_symbols={('SH', '000300'), ('SH', '510300')})
 
     @classmethod
-    def _parse(cls, content, business_date, *, a_shares_only, closes_only, extra_symbols=()):
+    def parse_style_references(cls, content, business_date):
+        """Shanghai cash-equity ETF controls only, validating the same archived mappings."""
+        return cls._parse(content, business_date, a_shares_only=False, closes_only=False,
+                          only_symbols={('SH', '510300'), ('SH', '510880'), ('SH', '512890')})
+
+    @classmethod
+    def _parse(cls, content, business_date, *, a_shares_only, closes_only, extra_symbols=(), only_symbols=()):
         if len(content) > cls.max_download_bytes:
             raise ProviderError('PACKAGE_TOO_LARGE', '通达信压缩包超过限额', False)
         key = business_date.strftime('%Y%m%d')[2:]
@@ -209,6 +215,8 @@ class TdxDailyPackageService:
                         start = sequence*512
                         if start+512 > len(blocks):
                             raise ValueError('block out of bounds')
+                        if only_symbols and (exchange, code) not in only_symbols:
+                            continue
                         if (a_shares_only and not TdxDailyRecord.is_stock_code(exchange, code)
                                 and (exchange, code) not in extra_symbols):
                             continue
