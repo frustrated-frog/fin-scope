@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { percent } from './OvernightHorizons';
+import { MORNING_POOL_VERSION, poolProbability } from './OvernightMorningPool';
 import type { OvernightAutomationJob } from './overnightTypes';
 import type { SelectionBoard, SelectionRow } from './overnightTailSelectionTypes';
 import './OvernightSelection.css';
@@ -144,6 +145,10 @@ export function SelectionReading({ board, code, reportId }: { board: SelectionBo
   }
   const estimate = legEstimate(board, row);
   const morning = morningEstimate(board, row);
+  const pool = board.morningPool;
+  const trial = board.origin === 'FORWARD' && morning && pool?.version === MORNING_POOL_VERSION
+    && pool.asOf === board.forecast.asOf && pool.morningId && pool.morningId === board.morning?.fingerprint
+    ? pool.rows.find(r => r.code === code && r.reportId === reportId) : undefined;
   return <div className="on-selection-reading">
     <b>次日 10:00 · 联合第 {row.rank} 名 · {board.origin === 'REPLAY' ? '历史试算' : '当时冻结'}</b>
     <p>排序用回归净收益 {percent(row.returnSignal)}（第 {row.returnRank} 名，计两份）和条件盈利概率 {probability(row.profitSignal)}（第 {row.profitRank} 名，计一份）。</p>
@@ -151,5 +156,7 @@ export function SelectionReading({ board, code, reportId }: { board: SelectionBo
     {estimate && <p>分段校准对照 · 开盘扣费 {percent(estimate.opening)}，至 10:00 增量 {percent(estimate.increment)}，合计 {percent(estimate.expected)}。</p>}
     {morning && <p>早盘半小时对照 · 次日 10:00 高于开盘价的概率 {probability(morning.probability)}，
       增量中位数 {percent(morning.median)}，80% 预测区间 {percent(morning.p10)} 至 {percent(morning.p90)}。增量以尾盘入场价为分母，不参与排序。</p>}
+    {trial && <p>尾盘冻结的同档收缩试验 · 上涨概率 {poolProbability(trial.probability)}，
+      {trial.probability > .5 ? '判涨' : '判未涨'}。只跟踪方向，原预测区间与顺序不变。</p>}
   </div>;
 }

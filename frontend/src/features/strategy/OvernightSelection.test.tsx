@@ -122,3 +122,32 @@ test('shows the frozen half-hour interval only for its own stock and report', ()
   expect(screen.getByText(/次日 10:00 高于开盘价/)).toHaveTextContent('中位数 +0.10%');
   expect(screen.queryByText(/81.2%/)).not.toBeInTheDocument();
 });
+
+test('the trial in stock details requires a matching forward snapshot, cutoff and report', () => {
+  const { board } = fixture();
+  board.origin = 'FORWARD';
+  board.morning = { fingerprint: 'mid', trainingDays: 180, calibrationDays: 35, rows: [
+    { code: 'c0', reportId: 'r0', probability: .51, p10: -.024, median: .001, p90: .028 },
+  ] };
+  board.morningPool = { version: 'overnight-morning-pool-v1', morningId: 'mid', asOf: board.forecast.asOf,
+    rows: [{ code: 'c0', reportId: 'r0', probability: .49 }] };
+  const content = () => <SelectionReading board={board} reportId="r0" code="c0" />;
+  const { rerender } = render(content());
+  expect(screen.getByText(/同档收缩试验/)).toHaveTextContent('49.00%');
+  expect(screen.getByText(/同档收缩试验/)).toHaveTextContent('判未涨');
+  board.morningPool.rows[0].reportId = 'wrong';
+  rerender(content());
+  expect(screen.queryByText(/同档收缩试验/)).not.toBeInTheDocument();
+  board.morningPool.rows[0].reportId = 'r0';
+  board.morningPool.morningId = 'other';
+  rerender(content());
+  expect(screen.queryByText(/同档收缩试验/)).not.toBeInTheDocument();
+  board.morningPool.morningId = 'mid';
+  board.morningPool.asOf = '2026-12-18T14:30:00';
+  rerender(content());
+  expect(screen.queryByText(/同档收缩试验/)).not.toBeInTheDocument();
+  board.morningPool.asOf = board.forecast.asOf;
+  board.origin = 'REPLAY';
+  rerender(content());
+  expect(screen.queryByText(/同档收缩试验/)).not.toBeInTheDocument();
+});

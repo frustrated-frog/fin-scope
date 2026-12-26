@@ -255,7 +255,14 @@ export interface SelectionRow {
 export interface SelectionBoard {
   origin: 'FORWARD' | 'REPLAY';
   computedAt: string;
+  morningPool?: {
+    version: string;
+    asOf: string;
+    morningId: string;
+    rows: Array<{ code: string; reportId: string; probability: number }>;
+  };
   morning?: {
+    fingerprint?: string;
     trainingDays: number;
     calibrationDays: number;
     rows: Array<{ code: string; reportId: string; probability: number; p10: number; median: number; p90: number }>;
@@ -424,7 +431,55 @@ export interface SelectionGroup {
   accounts: Array<{ arm: Arm; capital: number; end: string; return: number; drawdown: number; fees: number;
     fills: number; unfilled: number; remaining: number; warnings: number }>;
 }
+interface MorningCounts {
+  called: number;
+  correct: number;
+  hits: number;
+  falseCalls: number;
+  brier?: number | null;
+}
+
+export interface MorningPoolDay {
+  day: string;
+  samples: number;
+  base: MorningCounts;
+  trial: MorningCounts;
+  changes: Array<{
+    code: string;
+    cutoff: string;
+    base: number;
+    trial: number;
+    status: 'PAIRED' | 'MISSING' | 'UNCHECKED' | 'OUTSIDE_ORIGINAL';
+    up?: boolean;
+  }>;
+}
+
+interface MorningPoolStats {
+  days: number;
+  forecasts: number;
+  missing: number;
+  unchecked: number;
+  outsideOriginal: number;
+  samples: number;
+  up: number;
+  fixed: number;
+  broken: number;
+  unscoredChanges: number;
+  gainWithoutBest?: number;
+  base: MorningCounts;
+  trial: MorningCounts;
+  history: MorningPoolDay[];
+}
+
+export interface MorningPoolReview extends MorningPoolStats {
+  version: string;
+  costBps: number;
+  errors: number;
+  cutoffs: Record<string, MorningPoolStats>;
+}
+
 export interface SelectionSummary {
+  morningPoolByStock?: MorningPoolReview[];
   version: string;
   target: '10:00';
   groups: SelectionGroup[];

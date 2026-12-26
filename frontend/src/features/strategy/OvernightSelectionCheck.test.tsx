@@ -267,3 +267,65 @@ test('compares half-hour forecasts on paired labels and does not score pending f
   expect(screen.getByText(/暂无有效配对/)).toBeVisible();
   expect(screen.queryByRole('table', { name: '半小时方向与幅度' })).not.toBeInTheDocument();
 });
+
+function forwardPool() {
+  const g = group('FORWARD', '14:30');
+  g.calibration = { days: 1, samples: 6, legSamples: 6, errors: 0, top: g.top, morning: {
+    errors: 0, windows: 2, covered: 2, days: 1, candidates: 12, forecasts: 12, samples: 6,
+    missing: 6, unchecked: 0, up: 2, called: 3, correct: 3, oldCorrect: 2, brier: .26101, coverage: .7,
+  } };
+  const base = { correct: 4, called: 4, hits: 2, falseCalls: 2, brier: .25115 };
+  const trial = { correct: 5, called: 5, hits: 3, falseCalls: 2, brier: .24989 };
+  const stats = { days: 1, samples: 8, forecasts: 14, missing: 4, unchecked: 1, outsideOriginal: 1, up: 4,
+    fixed: 2, broken: 1, unscoredChanges: 3, base, trial, history: [
+      { day: '2026-12-17', samples: 8, base, trial, changes: [
+        { code: '600001.SH', cutoff: '14:45', base: .49, trial: .500001, status: 'PAIRED' as const, up: true },
+        { code: '600002.SH', cutoff: '14:30', base: .51, trial: .49, status: 'PAIRED' as const, up: false },
+        { code: '600003.SH', cutoff: '14:45', base: .45, trial: .53, status: 'PAIRED' as const, up: false },
+        { code: '600004.SH', cutoff: '14:30', base: .48, trial: .51, status: 'UNCHECKED' as const },
+        { code: '600005.SH', cutoff: '14:45', base: .5, trial: .51, status: 'OUTSIDE_ORIGINAL' as const },
+        { code: '600006.SH', cutoff: '14:45', base: .49, trial: .51, status: 'MISSING' as const },
+      ] },
+    ] };
+  const pool = { ...stats, costBps: 20, version: 'overnight-morning-pool-v1', errors: 0,
+    cutoffs: { '14:30': { ...stats, samples: 6, up: 2, base: { ...base, correct: 3, called: 3, hits: 1 },
+      trial: { ...trial, correct: 4, called: 2, hits: 1, falseCalls: 1 } } } };
+  const forward = summary('FORWARD', [g, { ...g, costBps: 30 }]);
+  forward.selection!.morningPoolByStock = [pool];
+  return { forward, replay: summary('REPLAY', [{ ...g, segment: 'HOLDOUT' }]) };
+}
+
+test('compares only the current forward cost and keeps merged changes on the selected day', async () => {
+  const data = forwardPool();
+  render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
+  const table = screen.getByRole('table', { name: '半小时同档收缩对照' });
+  expect(table).toHaveTextContent('4 → 5 / 8');
+  expect(table).toHaveTextContent('50.00% → 62.50%');
+  expect(table).toHaveTextContent('3 → 4 / 6');
+  expect(table).toHaveTextContent('0.25115 → 0.24989');
+  expect(screen.getByText(/纠正 2 次/)).toHaveTextContent('改错 1 次');
+  await userEvent.click(screen.getByText(/半小时改判 · 两档去重/));
+  const detail = screen.getByRole('table', { name: '半小时逐股改判' });
+  expect(detail).toHaveTextContent('略高于 50%');
+  for (const status of ['补回上涨', '消除误报', '新增误报', '除权待核验', '未进共同原榜', '缺两段结算']) {
+    expect(within(detail).getByText(status)).toBeVisible();
+  }
+  await userEvent.click(screen.getByRole('button', { name: '12-18' }));
+  expect(screen.queryByText(/半小时改判 · 两档去重/)).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByRole('combobox'), '30');
+  expect(screen.queryByText(/同档收缩 · 前向对照/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '留出周' }));
+  expect(screen.queryByText(/同档收缩 · 前向对照/)).not.toBeInTheDocument();
+});
+
+test('pending trials do not claim a zero hit rate or display an unavailable comparison', async () => {
+  const data = forwardPool();
+  const pool = data.forward.selection!.morningPoolByStock![0];
+  Object.assign(pool, { days: 0, samples: 0, errors: 1, history: [] });
+  render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
+  expect(screen.getByText(/1 档未通过核验/)).toBeVisible();
+  expect(screen.queryByRole('table', { name: '半小时同档收缩对照' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/纠正 2 次/)).not.toBeInTheDocument();
+});

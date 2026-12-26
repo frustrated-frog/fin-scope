@@ -106,6 +106,9 @@
 .on-check-picks sup { color: var(--on-focus); line-height: 0; }
 .on-check-picks table { margin-top: 6px; }
 .on-check-revisions { margin-top: 8px; font-size: 12px; }
+.on-morning-pool { margin-top: 12px; padding: 12px 0 2px; border-top: 1px solid var(--overnight-rule); overflow-x: auto; }
+.on-morning-pool table { white-space: nowrap; }
+.on-morning-pool tbody tr:first-child { background: var(--on-active); }
 .on-check-revisions td small { display: block; margin-top: 2px; color: var(--muted); font: 11px var(--on-num); }
 .on-selection-check .on-check-picks tr > * { font-size: 11px; padding: 4px 6px; }
 .on-selection-check .on-check-picks tbody th { font-size: 12px; }

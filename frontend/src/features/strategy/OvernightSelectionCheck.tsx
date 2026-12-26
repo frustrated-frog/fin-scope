@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { percent } from './OvernightHorizons';
+import { MORNING_POOL_VERSION, MorningPoolChanges, MorningPoolCheck } from './OvernightMorningPool';
 import { OvernightRankBenchmark } from './OvernightRankBenchmark';
-import type { SelectionDay, SelectionGroup } from './overnightTailSelectionTypes';
+import type { MorningPoolDay, MorningPoolReview, SelectionDay, SelectionGroup } from './overnightTailSelectionTypes';
 import type { OvernightQuantEvaluation } from './overnightTypes';
 import './OvernightSelection.css';
 
@@ -81,7 +82,7 @@ function ErrorTable({ scores, verified = false }: { scores: SelectionGroup['scor
 
 const errorPoints = (value?: number) => value == null ? '—' : (value * 100).toFixed(3);
 
-function MorningCheck({ group }: { group: SelectionGroup }) {
+function MorningCheck({ group, pool }: { group: SelectionGroup; pool?: MorningPoolReview }) {
   const view = group.calibration?.morning;
   if (!view) {
     return null;
@@ -93,6 +94,7 @@ function MorningCheck({ group }: { group: SelectionGroup }) {
     <p>{group.segment === 'FORWARD' ? '尾盘冻结' : '历史试算，仅供诊断'} · 覆盖 {view.covered} / {view.windows} 个校准窗口，
       取得预测 {view.forecasts} / {view.candidates} 只次，缺同价两段结算 {view.missing} 只次，除权未核验 {view.unchecked} 只次。
       {!!view.errors && `另有 ${view.errors} 个窗口未通过预测核验。`}</p>
+    {pool && <MorningPoolCheck pool={pool} cutoff={group.cutoff} />}
     {view.samples > 0 && <>
       <p>上涨指十点价高于开盘价，预测概率超过 50% 计为看涨。半小时增量以尾盘入场价为分母。
         {view.days} 个交易日等权计算误差与区间指标，方向命中逐股计数。独立对照不影响排序。</p>
@@ -190,7 +192,7 @@ function RevisedReturns({ day }: { day: SelectionDay }) {
   </details>;
 }
 
-function Picks({ day }: { day: SelectionDay }) {
+function Picks({ day, poolDay }: { day: SelectionDay; poolDay?: MorningPoolDay }) {
   const labels = { PAIRED: '计入配对', SHORT: '共同候选不足', OPEN: missingLabel(day),
     TIED: '边界并列，单列观察', UNVERIFIED: '分时榜无法核验' };
   const { lists } = day;
@@ -227,6 +229,7 @@ function Picks({ day }: { day: SelectionDay }) {
     {miss && <p>分时前三外已结算盈利最高的股票为 {miss.name || miss.code}（第 {miss.originalRank} 名），
       预计 {percent(miss.original)}，校准 {percent(miss.expected)}，实际 <b data-change="1">{percent(miss.actual)}</b>。
       {miss.inCalibrated ? '进入校准试排前三（含并列）。' : '未进校准试排前三。'}</p>}
+    <MorningPoolChanges key={day.day} record={poolDay} />
     <RevisedReturns day={day} />
     {day.issues && !!Object.keys(day.issues).length
       ? <p>{Object.entries(reasonNames).map(([key, reason]) => {
@@ -240,7 +243,7 @@ function Picks({ day }: { day: SelectionDay }) {
   </aside>;
 }
 
-function DayReview({ days }: { days: SelectionDay[] }) {
+function DayReview({ days, pool }: { days: SelectionDay[]; pool?: MorningPoolReview }) {
   const [date, setDate] = useState('');
   const recent = [...days].reverse();
   const selected = days.find(d => d.day === date) ?? recent.find(d => d.status === 'PAIRED') ?? recent[0];
@@ -267,7 +270,7 @@ function DayReview({ days }: { days: SelectionDay[] }) {
             : day.status === 'UNVERIFIED' ? '分时榜无法核验' : missingLabel(day)}</td>}
         </tr>)}</tbody></table>
     </div>
-    {selected && <Picks day={selected} />}
+    {selected && <Picks day={selected} poolDay={pool?.history.find(d => d.day === selected.day)} />}
   </section>;
 }
 
@@ -336,6 +339,8 @@ export function OvernightSelectionCheck({ data, cutoff: chosenCutoff, onCutoffCh
     g.segment === segment && g.cutoff === cutoff))?.[0] ?? 'FORWARD';
   const groups = available.filter(g => g.cutoff === cutoff && g.segment === current);
   const group = groups.find(g => g.costBps === cost) ?? groups[0];
+  const pool = group?.segment === 'FORWARD' ? forward?.morningPoolByStock?.find(item =>
+    item.costBps === group.costBps && item.version === MORNING_POOL_VERSION) : undefined;
   const source = current === 'FORWARD' ? data.forward : data.replay;
   return <section className="on-selection-check" aria-label="次日十点主榜检验">
     <header>
@@ -370,8 +375,8 @@ export function OvernightSelectionCheck({ data, cutoff: chosenCutoff, onCutoffCh
       <div className="on-check-grid"><PickRates group={group} /><ErrorTable scores={group.scores} /></div>
       <ActionCheck group={group} />
       <CalibrationCheck group={group} />
-      <MorningCheck group={group} />
-      <DayReview key={`${group.segment}-${cutoff}-${group.costBps}`} days={group.history} />
+      <MorningCheck group={group} pool={pool} />
+      <DayReview key={`${group.segment}-${cutoff}-${group.costBps}`} days={group.history} pool={pool} />
       {group.benchmark && <OvernightRankBenchmark data={group.benchmark} />}
       {group.commonSources && <OvernightRankBenchmark data={group.commonSources} fixedSources />}
       <Sensitivity group={group} /><Accounts books={group.accounts} />
