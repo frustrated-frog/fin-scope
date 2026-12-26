@@ -4,7 +4,8 @@ from math import isclose
 
 from ..paper import cross_experiment_archive as sealed
 from . import cash_notices, early_archive, early_repair, income_archive, income_audit
-from . import income_liquidity, income_notices, income_protocol as spec, protocol, quality_review, replay, results
+from . import income_liquidity, income_notices, income_protocol as spec, income_timing_report
+from . import protocol, quality_review, replay, results
 
 
 def source(root, prior, current, funds):
@@ -106,6 +107,15 @@ def report(root):
                 incomeStrength=study)
 
 
+def attach_timing(root, current):
+    try:
+        appendix = income_timing_report.read(root, current)
+        if appendix:
+            current["openingStress"] = appendix
+    except (KeyError, OSError, ValueError, TypeError, IndexError, ArithmeticError, EOFError):
+        current["timingError"] = "开盘压力的原始账本、时点或归因未通过核对，仅保留原研究。"
+
+
 def public(root, funds):
     if not available(root):
         return None
@@ -119,6 +129,7 @@ def public(root, funds):
     stress = receipt(income_liquidity.path(root), income_liquidity.identity(current))
     current["auditDigest"] = audit["digest"]
     current["liquidityDigest"] = stress["digest"]
+    attach_timing(root, current)
     current["cases"] = {k: dict(capital=c, friction=f, delay=d) for k, (c, f, d) in replay.CASES.items()}
     for name, part in current["parts"].items():
         evidence = audit["result"][name]
