@@ -99,6 +99,42 @@ def candidate(field="industry"):
     return cross_protocol.AuthoredProgram.model_validate(data)
 
 
+def test_long_window_avoids_lookahead_and_preserves_short_source_fallback(jobs, monkeypatch):
+    history = discovery.cross_history_window
+    days = [str(CUTOFF.date() - timedelta(days=i)) for i in range(239, -1, -1)]
+    windows = [history.describe(days, 60), history.describe(days[-120:], 30)]
+    monkeypatch.setattr(history, "options", lambda *_: windows)
+    monkeypatch.setattr(obs, "discover", lambda *_: [dict(card(), end=days[-121]), card(True)])
+    plan = prepare(jobs)
+    assert plan["dailyWindow"] == plan["discoveryPlan"]["window"] == windows[1]
+    assert plan["researchSource"]["end"] < plan["researchStart"] == days[-120]
+    assert len(plan["discoveryPlan"]["offered"]) == 1
+    program = cross_protocol.author_dynamic(lambda *_: candidate(), plan, plan["researchStart"], 30)
+    discovery.validate(plan, program)
+    discovery.freeze(plan)
+    discovery.verify(plan, program)
+    monkeypatch.setattr(obs, "discover", lambda *_: [card(True)])
+    short = daily_python.prepare(jobs, DAILY, lambda *_: choose(True))
+    assert "dailyWindow" not in short
+    assert short["fillRaw"] and short["researchStart"] == "2026-09-12"
+
+
+@pytest.mark.parametrize("pool", ["MARKET_DAILY", "MARKET_MINUTE"])
+def test_independent_daily_research_uses_longest_window_only_for_daily(jobs, monkeypatch, pool):
+    days = [str(CUTOFF.date() - timedelta(days=i)) for i in range(239, -1, -1)]
+    locked = discovery.cross_history_window.describe(days, 60)
+    monkeypatch.setattr(discovery.cross_history_window, "options", lambda *_: [locked])
+    monkeypatch.setattr(daily_python, "discover_public", lambda *_: [])
+    monkeypatch.setattr(daily_python, "market_observations", lambda *_: [])
+    plan = daily_python.prepare(jobs, DAILY, lambda *_: choose(sourceId="qlib", pool=pool))
+    if pool == "MARKET_DAILY":
+        assert plan["dailyWindow"] == locked
+        assert plan["researchStart"] == days[0]
+    else:
+        assert plan["researchStart"] == "2026-09-12"
+        assert "dailyWindow" not in plan
+
+
 def test_cadence_requires_two_regular_revisions_and_rotates_sources(jobs):
     with jobs.lab.db() as db:
         assert not discovery.due(db, CUTOFF)

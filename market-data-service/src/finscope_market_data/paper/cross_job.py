@@ -12,7 +12,7 @@ from ..research_archive import DB_NAME
 from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 from .engine import SHANGHAI
-from . import cross_discovery
+from . import cross_discovery, cross_history_window
 from . import cross_effect, cross_enrollment, cross_environment, cross_forward_review, cross_hypothesis, cross_opening_log, cross_pnl, cross_research_feedback
 from . import cross_alpha_evidence, cross_contributions, cross_daily_execution, cross_execution, cross_live, cross_managed, cross_screen, daily_python
 from .cross_panel import CrossPanel
@@ -182,17 +182,28 @@ def run(jobs, job, request, invoke, program_type):
         panel = CrossPanel(root, jobs.lab.index_store, request["researchStart"], day)
         if len(panel.days) < 22:
             raise ValueError("动态股票池需要至少 12 个开发和 10 个检验交易日")
+        locked = request.get("dailyWindow")
+        if locked:
+            cross_history_window.verify(request, panel)
         if fresh:
             cross_discovery.check_window(request, panel.days)
         if managed and daily and not request.get("personalStudy"):
             cross_environment.archive(root, panel)
         if not request.get("programs"):
             jobs.update(job, "CODING", "Astra 正在冻结全市场初筛条件、候选数量和组合规则")
-            holdout = (request["dynamicParent"]["program"]["holdoutDays"] if revision
-                       else min(80, max(10, len(panel.days) // 5)))
+            if locked:
+                holdout = locked["holdoutDays"]
+            elif revision:
+                holdout = request["dynamicParent"]["program"]["holdoutDays"]
+            else:
+                holdout = min(80, max(10, len(panel.days) // 5))
             candidate = author_dynamic(invoke, request, panel.days[0], holdout)
+            if locked:
+                cross_history_window.verify_program(locked, candidate)
             persist_programs(jobs, job, request, [candidate])
         programs = [DynamicProgram.model_validate(request["programs"][0])]
+        if locked:
+            cross_history_window.verify_program(locked, programs[0])
         if fresh:
             cross_discovery.verify(request, programs[0])
     elif discovery:
@@ -891,6 +902,7 @@ def reports(jobs, selected_job=None):
             rows.append(dict(id=campaign["id"], state=campaign["state"],
                              day=request["researchDate"], sourceJob=request.get("sourceJob"), parentDiscovery=request.get("parentDiscovery"),
                              referenceJob=request.get("referenceJob"), studies=studies,
+                             **({"dailyWindow": request["dailyWindow"]} if request.get("dailyWindow") else {}),
                              **({"discoveryPlan": cross_discovery.public(request)} if request.get("discoveryPlan") else {}),
                              discovery=data.get("discovery"),
                              message=(json.loads(campaign["log"]) or ["等待日频研究"])[-1]))

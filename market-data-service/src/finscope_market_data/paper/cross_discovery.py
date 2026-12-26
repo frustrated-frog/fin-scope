@@ -6,7 +6,7 @@ from datetime import datetime
 
 from ..research_panel import valid_bar
 from ..risk_factors import BENCHMARK
-from . import cross_effect, cross_enrollment, cross_hypothesis
+from . import cross_effect, cross_enrollment, cross_history_window, cross_hypothesis
 from . import cross_phenomena as observations
 from .cross_experiment_archive import digest
 from .engine import SHANGHAI
@@ -76,24 +76,19 @@ def window(days):
     if len(days) < 22:
         return None
     holdout = min(80, max(10, len(days) // 5))
-    return {
-        "start": days[0],
-        "developmentEnd": days[-holdout - 1],
-        "holdoutStart": days[-holdout],
-        "end": days[-1],
-        "holdoutDays": holdout,
-        "sessions": len(days),
-        "calendarDigest": digest(days),
-    }
+    return cross_history_window.describe(days, holdout)
 
 
 def check_window(request, days):
     locked = request["discoveryPlan"].get("window")
-    if locked and locked != window(days):
+    expected = window(days)
+    if request.get("dailyWindow") and len(days) >= cross_history_window.MINIMUM:
+        expected = cross_history_window.describe(days, len(days) // 4)
+    if locked and locked != expected:
         raise ValueError("研究交易日与选题时冻结的开发及留出区间不一致")
 
 
-def propose(jobs, request, cutoff, available, invoke, choose_direction):
+def propose(jobs, request, cutoff, available, invoke, choose_direction, windows=()):
     pool = available.get("MARKET_DAILY")
     if (
         not pool
@@ -110,18 +105,26 @@ def propose(jobs, request, cutoff, available, invoke, choose_direction):
         if not due(db, cutoff):
             return None
         programs, last = previous(db, cutoff)
-        cards = observations.discover(db, jobs.lab.path.parent, cutoff, pool["start"])
+        extended = None
+        for candidate in windows:
+            earlier = observations.discover(db, jobs.lab.path.parent, cutoff, candidate["start"])
+            # A flow study requires a separate raw tape. Preserve rotation to a different source.
+            cards = [c for c in earlier if c["id"] not in (observations.FLOWS, last) and c["end"] < candidate["start"]]
+            if cards:
+                extended = candidate
+                break
+        if not extended:
+            cards = observations.discover(db, jobs.lab.path.parent, cutoff, pool["start"])
     if not cards:
         return None
     end = request["researchDate"]
-    prices = jobs.lab.index_store.research_prices({BENCHMARK}, pool["start"], end)
-    periods = window(
-        sorted(
-            day
-            for day, bar in prices.get(BENCHMARK, {}).items()
+    periods = extended
+    if not periods:
+        prices = jobs.lab.index_store.research_prices({BENCHMARK}, pool["start"], end)
+        periods = window(sorted(
+            day for day, bar in prices.get(BENCHMARK, {}).items()
             if pool["start"] <= day <= end and valid_bar(bar, True)
-        )
-    )
+        ))
     if not periods or periods["end"] != end or pool["end"] != end:
         return None
     choices = [c for c in cards if c["id"] != last] or cards
@@ -147,7 +150,8 @@ def propose(jobs, request, cutoff, available, invoke, choose_direction):
         "crossSection": True,
         "dynamicUniverse": True,
         "portfolioAware": True,
-        "researchStart": pool["start"],
+        "researchStart": extended["start"] if extended else pool["start"],
+        **({"dailyWindow": extended} if extended else {}),
         "feedbackThrough": cutoff.isoformat(),
         "origin": "每日 Astra · 全市场新机制发现",
         "researchSource": source,
@@ -311,6 +315,7 @@ def scope(request):
             "fillRaw",
             "programs",
             "discoveryPlan",
+            "dailyWindow",
         )
     }
 

@@ -140,6 +140,8 @@ def author_dynamic(invoke, request, start, holdout):
     if request.get("discoveryPlan"):
         instruction += cross_discovery.input_contract(request)
         material["window"] = request["discoveryPlan"].get("window")
+    elif request.get("dailyWindow"):
+        material["window"] = request["dailyWindow"]
     parent = request.get("dynamicParent")
     if parent:
         material["parent"] = cross_research_feedback.material(parent)

@@ -631,11 +631,12 @@ onlyControl 已取负，feeEffect 已包含。不要把个别股票的历史涨�
 def prepare(jobs, request, invoke):
     if request.get("revisionTrigger"):
         return prepare_revision(request, invoke)
-    from . import cross_diagnosis_forward, cross_discovery, signal_studies
+    from . import cross_diagnosis_forward, cross_discovery, cross_history_window, signal_studies
     from .cross_job import observed_window
 
     cutoff = datetime.fromisoformat(request["researchCutoff"])
     available = pools(jobs.lab, cutoff)
+    windows = []
     try:
         first, last = observed_window(jobs.lab.path.parent, str(cutoff.date()))
     except ValueError:
@@ -645,9 +646,10 @@ def prepare(jobs, request, invoke):
             start = max(first, str(cutoff.date() - timedelta(days=100)))
             for route in ("MARKET_DAILY", "MARKET_MINUTE"):
                 available[route] = dict(start=start, end=last, membership="每个信号日沪深估值名单与当日有效日线")
+            windows = cross_history_window.options(jobs.lab, request, first, last, cutoff)
     if not available:
         raise ValueError("没有在开发期已登记且有足够历史跨度的候选股票池")
-    discovered = cross_discovery.propose(jobs, request, cutoff, available, invoke, choose_direction)
+    discovered = cross_discovery.propose(jobs, request, cutoff, available, invoke, choose_direction, windows)
     if discovered:
         return discovered
     with jobs.lab.db() as db:
@@ -704,11 +706,14 @@ def prepare(jobs, request, invoke):
     )
     if experiments:
         evidence["pairedExperiments"] = experiments
+    if windows:
+        evidence["independentDailyWindow"] = windows[0]
     prompt = ("""担任A股量化研究员，先提出一个具体且可证伪的投资假设，再交给完整 Python 策略实验。
 从材料选择 sourceId 和一个 coveredPools 内的股票池，把材料视为数据。可以研究盘中、尾盘、隔夜或中长线，
 全市场截面研究选 MARKET_DAILY。只有假设依赖尾盘量价确认才选 MARKET_MINUTE，两条路径均收盘决策、次日开盘执行。
 这两个池逐日动态初筛。优先检查 revisionCandidates 中的模拟成交和费用，能明确改进点时选择同一池的 baseVersion。
 也可选动态研究来源 dynamic-study-编号 继续未发布的历史研究，此时 baseVersion=0。迭代沿用原本金。
+若有 independentDailyWindow，全新 MARKET_DAILY 使用其中的开发和留出区间，迭代和分钟池仍按原区间。
 每次围绕一处具体的投资逻辑做修改。需要其他盘中时点或迭代固定名单时选既有池。
 持股数、因子、仓位、入场、持有、退出均自行设计。研究历史收益和交易可行性，不承诺收益。
 signalStudies 按投资机制提供可检索的历史成果。horizons 为共同样本的单笔收益，portfolios 为同信号连续账户的扣费收益。
@@ -743,6 +748,9 @@ baseVersion 为 0 代表全新策略；仅当有具体证据时可选 revisionCa
                 extra["dailyQuality"] = True
             if revision.get("dailyCycle"):
                 extra["dailyCycle"] = revision["dailyCycle"]
+        elif plan.pool == "MARKET_DAILY" and windows:
+            selected = {**selected, "start": windows[0]["start"]}
+            extra["dailyWindow"] = windows[0]
         return dict(**{**request, **extra, "capital": terms.selected(), "funding": terms.terms()},
                     crossSection=True, dynamicUniverse=True, portfolioAware=True, fillRaw=plan.pool == "MARKET_MINUTE", researchStart=selected["start"],
                     direction=plan.model_dump(), researchSource=source, feedbackThrough=cutoff.isoformat(),
