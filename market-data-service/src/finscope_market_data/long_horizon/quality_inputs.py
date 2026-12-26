@@ -94,7 +94,8 @@ def load(root, days):
     for kind, day in needed(days):
         part = read(root, kind, day)
         data[kind, day] = part["result"]
-        sources.append(dict(kind=kind, day=day, digest=part["digest"], count=len(part["result"]),
+        file_digest = archive.fingerprint(location(root, kind, day).read_bytes())
+        sources.append(dict(kind=kind, day=day, digest=part["digest"], fileDigest=file_digest, count=len(part["result"]),
                             collected=part["createdAt"]))
     return data, sources
 
