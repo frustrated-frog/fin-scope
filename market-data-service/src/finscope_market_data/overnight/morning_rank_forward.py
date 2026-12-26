@@ -20,7 +20,7 @@ def cohort(signal, studies, cost):
         decision = datetime.fromisoformat(f'{signal}T{cut}')
         if (study['costBps'] != cost or datetime.fromisoformat(study['asOf']) != decision
                 or not decision <= datetime.fromisoformat(study['computedAt']) < decision + timedelta(minutes=5)
-                or not morning_pool.matches(study)
+                or not morning_pool.matches(study) or datetime.fromisoformat(study['morningPool']['asOf']) != decision
                 or not continuation_evidence.morning_matches(study, (signal, cut), cost)):
             raise ValueError('Unverified morning ranking cohort')
         for row in study['morningPool']['rows']:
