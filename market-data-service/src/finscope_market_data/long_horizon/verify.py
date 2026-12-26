@@ -97,13 +97,23 @@ def account(path, tape, first, *, friction=1, delay=1):
                 marks[code] = 0
             else:
                 credited, bonus = cents(event["credited"]), event["bonus"]
-                if kind in ("BASIS_GAP", "MATCH"):
+                if kind in ("BASIS_GAP", "MATCH", "HALT_CASH"):
                     terms = tape.actions[day, code]
                     require(all(t["verified"] and t["record"] == prior and t["ex"] == day for t in terms),
                             f"{day} {code} 分配日期")
                     entitlement = sum(Decimal(str(t["cash"])) * old[code] * 4 / 5 for t in terms)
                     stock = floor(old[code] * sum(t["shares"] for t in terms) + 1e-8)
                     require(cents(entitlement) == credited and stock == bonus, f"{day} {code} 分配金额")
+                    if kind == "HALT_CASH":
+                        quote = tape.bars[i, j]
+                        require(not quote["close"] and not quote["opening"] and not quote["volume"]
+                                and not quote["previous"] and not quote["exit"] and old[code] > 0
+                                and all(t["cash"] > 0 and not t["shares"] and t["notice"] <= prior for t in terms),
+                                f"{day} {code} 停牌现金条件不符")
+                        net = Decimal(marks[code]) / 100 - sum(Decimal(str(t["cash"])) for t in terms)
+                        require(cents(event["prior"]) == marks[code] and 0 < cents(net) == cents(event["reference"]),
+                                f"{day} {code} 停牌除息估值不符")
+                        marks[code] = cents(net)
                 else:
                     require(not credited and not bonus, f"{day} {code} 待核权益入账")
                 shares[code] += bonus

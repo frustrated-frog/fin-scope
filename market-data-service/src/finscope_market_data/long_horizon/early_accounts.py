@@ -64,9 +64,9 @@ def check_prices(path, tape, days, columns):
     return count
 
 
-def launch(tape, samples, columns, start, end, rules):
+def launch(tape, samples, columns, start, end, rules, *, account_type=EarlyAccount):
     accounts, proof, checks = quality_accounts.launch(
-        tape, samples, columns, start, end, rules=rules, account_type=EarlyAccount)
+        tape, samples, columns, start, end, rules=rules, account_type=account_type)
     days = {d: i for i, d in enumerate(tape.days)}
     checks["priceChecks"] = sum(check_prices(path, tape, days, columns)
                                 for group in proof.values() for path in group.values())
