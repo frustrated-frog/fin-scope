@@ -120,12 +120,13 @@ def comparison(selected):
     result = {k: sum(day[k] for day in days)
               for k in ('forecasts', 'samples', 'up', 'missing', 'unchecked', 'outsideOriginal')}
     changes = [r for day in days for r in day['changes']]
+    scored = [r for r in changes if r['status'] == 'PAIRED']
     gains = [d['trial']['correct'] - d['base']['correct'] for d in paired]
     result.update(_attribution(paired, selected))
     result.update(days=len(paired), history=days, base=_aggregate(days, 'base'), trial=_aggregate(days, 'trial'),
-                  fixed=sum((r['trial'] > .5) == r['up'] for r in changes if 'up' in r),
-                  broken=sum((r['trial'] > .5) != r['up'] for r in changes if 'up' in r),
-                  unscoredChanges=sum('up' not in r for r in changes))
+                  fixed=sum((r['trial'] > .5) == r['up'] for r in scored),
+                  broken=sum((r['trial'] > .5) != r['up'] for r in scored),
+                  unscoredChanges=len(changes) - len(scored))
     if len(gains) > 1:
         result['gainWithoutBest'] = sum(gains) - max(gains)
     return result

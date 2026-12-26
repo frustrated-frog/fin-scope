@@ -81,6 +81,19 @@ def test_shrink_before_merging_and_do_not_backfill_a_missing_late_exit():
     assert all(r['trade'] for r in latest[1:])
 
 
+def test_unsettled_changes_do_not_count_as_errors_but_reduce_the_worst_case_gain():
+    days = [dict(day=DATES[0], latest=[
+        dict(code=CODES[0], base=.51, trial=.49, trade=None, price=True),
+        dict(code=CODES[1], base=.51, trial=.49, trade=False, price=False),
+    ])]
+    trade = replay._score(days, 'trade')
+    price = replay._score(days, 'price')
+    assert trade['unscoredChanges'] == trade['fixed'] == 1 and trade['broken'] == 0
+    assert price['unscoredChanges'] == 0 and price['fixed'] == price['broken'] == 1
+    summary = replay.summarize([trade])
+    assert summary['meanGain'] == 1 and summary['meanWorstGain'] == summary['betterWorst'] == 0
+
+
 def synthetic(size):
     panel = dataset.Panel(DATES[:size], CODES)
     generator = np.random.default_rng(7)
