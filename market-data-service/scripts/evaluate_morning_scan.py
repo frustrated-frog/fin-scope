@@ -16,7 +16,7 @@ from finscope_market_data.overnight.return_distribution import digest
 
 
 def evaluate(database, codes, first, last, *, all_offsets=False, pairwise=False, intraday_rank=False,
-             market_packages=None, market_rank=False):
+             market_packages=None, market_rank=False, peer_rank=False):
     if market_rank and market_packages is None:
         raise ValueError('Market rank requires a historical daily package directory')
     dates = list(opening_scan_replay.sessions(first, last))
@@ -28,13 +28,20 @@ def evaluate(database, codes, first, last, *, all_offsets=False, pairwise=False,
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')
         tape = opening_scan_archive.sessions(db, dates, counts, signature)
-        panel = morning_scan_panel.collect(tape, dates, codes, include_turnover=market_packages is not None)
+        if peer_rank:
+            from finscope_market_data.overnight import morning_peer_features, morning_peer_replay
+            panel, prefixes = morning_peer_features.collect(
+                tape, dates, codes, include_turnover=market_packages is not None)
+        else:
+            panel = morning_scan_panel.collect(tape, dates, codes, include_turnover=market_packages is not None)
     # Do not retain the SQLite snapshot while fitting models.
     report = morning_scan_replay.compare(panel, all_offsets=all_offsets)
     if pairwise:
         report['pairwise'] = morning_rank_replay.compare(panel, report)
-    if intraday_rank or market_rank:
+    if intraday_rank or market_rank or peer_rank:
         report['intradayRank'] = morning_intraday_replay.compare(panel, report)
+    if peer_rank:
+        report['peerRank'] = morning_peer_replay.compare(panel, prefixes, report)
     if market_packages is not None:
         report['marketShift'] = morning_market_replay.compare(panel, report, market_packages)
     if market_rank:
@@ -168,6 +175,10 @@ def markdown(report):
     if 'marketRank' in report:
         lines.extend(['组合先确定市场调整后的判涨数量，保护调整后首尾各三名含并列，再按盘中与隔夜表现重排名单。'
                       '市场信息不足或触发数量限制时，仍可在原版名额上排序。重新分配的数值只用于研究排序。', ''])
+    if 'peerRank' in report:
+        lines.extend(['同日相对排序用历史实涨结果减去当日实涨比例训练。两档分别打分，合并时保留原版的判涨数量、'
+                      '前三名和末三名及边界并列。只重排中间同时有涨与未涨判断的股票。'
+                      '树分值只用于排序，Brier 检查的是重新分配的原分值。', ''])
     for mode, label in [('price', '价格强度'), ('volume', '估算量比')]:
         lines.extend([f'## {label}扫描', ''])
         for target, title in [('trade', '交易口径'), ('price', '价格口径')]:
@@ -202,6 +213,9 @@ def markdown(report):
                 lines.extend(pairwise_lines(report['pairwise'][mode]['summary'][target]))
             if 'intradayRank' in report:
                 lines.extend(intraday_lines(report['intradayRank'][mode]['summary'][target]))
+            if 'peerRank' in report:
+                comparisons = [('peer', '原版 → 同日相对排序'), ('vsRank', '盘中排序 → 同日相对排序')]
+                lines.extend(_paired_lines(report['peerRank'][mode]['summary'][target], comparisons))
             if 'marketShift' in report:
                 lines.extend(market_lines(report['marketShift'][mode], target))
             if 'marketRank' in report:
@@ -220,6 +234,7 @@ def main():
     parser.add_argument('--all-offsets', action='store_true', help='同时核对全部 20 个滚动重训起点')
     parser.add_argument('--pairwise', action='store_true', help='在同档收缩的判涨名额内，核验盘中两档结束后的成对排序')
     parser.add_argument('--intraday-rank', action='store_true', help='保留原榜判涨名额，核验盘中与隔夜差异排序')
+    parser.add_argument('--peer-rank', action='store_true', help='按历史同日实涨比例训练个股排序，并与盘中排序比较')
     parser.add_argument('--market-packages', type=Path, help='读取本地通达信逐日压缩包，单独核验市场方向调整')
     parser.add_argument('--market-rank', action='store_true', help='先调整市场方向再重排个股，同时保留两个单项对照')
     parser.add_argument('--output', type=Path, required=True)
@@ -233,7 +248,7 @@ def main():
     codes = [line.strip() for line in args.codes.read_text(encoding='utf-8').splitlines() if line.strip()]
     result = evaluate(args.database, codes, args.first, args.last, all_offsets=args.all_offsets,
                       pairwise=args.pairwise, intraday_rank=args.intraday_rank,
-                      market_packages=args.market_packages, market_rank=args.market_rank)
+                      market_packages=args.market_packages, market_rank=args.market_rank, peer_rank=args.peer_rank)
     data = json.dumps(result, ensure_ascii=False, allow_nan=False)
     notes = markdown(result)
     args.output.mkdir(parents=True, exist_ok=False)
