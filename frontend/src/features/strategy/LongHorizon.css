@@ -86,12 +86,18 @@
   padding: 10px 12px;
 }
 .lh-level .lh-picker { justify-content: flex-start; }
-.long-horizon .lh-level .lh-picker select {
+.long-horizon .lh-level .lh-picker select, .long-horizon .lh-panel.lh-q-table > header select {
   width: 184px;
   color: var(--st-ink);
   padding-right: 8px;
   appearance: auto;
   background-image: none;
+}
+.long-horizon .lh-panel.lh-q-table > header select {
+  flex: none;
+  min-width: 106px;
+  width: auto;
+  max-width: 204px;
 }
 .lh-line { padding-top: 9px; }
 .lh-line b { font: 600 12px var(--st-mono); }
