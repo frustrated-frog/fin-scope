@@ -24,16 +24,22 @@ def ranked_inputs(panel, mode, index):
     if not keys:
         return keys, None
     data = np.stack([panel.x[cut][index, panel.index[code]] for code, cut in keys])
+    return keys, standardize(data)
+
+
+def standardize(data):
     if not np.isfinite(data).all():
         raise ValueError('Incomplete morning ranking features')
     ranks = rankdata(data, axis=0, method='average')
-    return keys, ((ranks - .5) / len(keys) - .5) * sqrt(12)
+    return ((ranks - .5) / len(data) - .5) * sqrt(12)
 
 
-def differences(panel, index, keys, features):
+def differences(panel, index, keys, features, *, eligible=None):
     """All up versus non-up pairs in one earlier list. A flat price is a non-rise."""
     moves = np.asarray([panel.moves[cut][index, panel.index[code]] for code, cut in keys])
     valid = np.isfinite(moves)
+    if eligible is not None:
+        valid &= np.asarray([code in eligible for code, _ in keys], dtype=bool)
     if valid.sum() < MIN_PEERS:
         return None
     positive = features[valid & (moves > 0)]
