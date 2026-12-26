@@ -78,6 +78,11 @@ def test_daily_prices_use_the_same_response_and_no_opening_plan_or_fill_is_requi
     prices = combined['priceCheck']
     assert prices['forecasts'] == 6 and prices['samples'] == prices['onePrice'] == 2
     assert prices['missing'] == 4 and prices['withoutTradeLabel'] == prices['directionChanges'] == 1
+    assert prices['collecting'] == 4
+    assert all(r.get('collecting', False) == (r['status'] == 'NO_MARK') for r in prices['rows'])
+    closed = review(auto, [late, early], DUE.replace(hour=11, minute=30, second=0))[0]['priceCheck']
+    assert closed['collecting'] == 0 and closed['missing'] == 4
+    assert closed['scores'] == prices['scores']
     assert prices['scores']['base']['hits'] == 1
     assert prices['scores']['trial']['correct'] == 0
     assert prices['verifiedScores'] == {} and prices['verified'] == 0

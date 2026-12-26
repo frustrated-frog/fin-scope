@@ -499,10 +499,10 @@ def summarize(db, daily, through, replay):
         comparison = morning_pool.review(daily, db=db, through=through)
         if comparison:
             for pool in comparison:
-                rank = morning_rank_review.review(daily, pool)
+                rank = morning_rank_review.review(daily, pool, through=through)
                 if rank:
                     pool['pairwise'] = rank
-                market = morning_market_review.review(db, daily, pool)
+                market = morning_market_review.review(db, daily, pool, through=through)
                 if market:
                     pool['marketShift'] = market
             result['morningPoolByStock'] = comparison

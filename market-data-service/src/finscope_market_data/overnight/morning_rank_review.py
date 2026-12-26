@@ -1,7 +1,7 @@
 """Evaluate only actually sealed, two-window morning rank comparisons on identical quotes."""
 from collections import defaultdict
 
-from finscope_market_data.overnight import morning_pool, morning_rank_forward
+from finscope_market_data.overnight import morning_pool, morning_price_marks, morning_rank_forward
 from finscope_market_data.overnight.opening_transfer_metrics import block_intervals
 from finscope_market_data.overnight.tail_selection import CUTOFFS
 
@@ -9,7 +9,7 @@ TARGETS = ('trade', 'price', 'verifiedPrice')
 ARMS = ('base', 'pooled', 'ranked')
 
 
-def matched(day, entries, cost, prices, issued):
+def matched(day, entries, cost, prices, issued, through=None):
     """Use the same latest issue, calibrated parent and independently frozen prices for both comparisons."""
     selected = {}
     for cut in CUTOFFS:
@@ -26,23 +26,21 @@ def matched(day, entries, cost, prices, issued):
         original = selected[day, code]
         if not original or original['cutoff'] != cutoff or original['trial'] != row['trial']:
             raise ValueError('Unverified morning rank quote')
-        mark = prices.get((day, code, cutoff), {})
-        price = mark.get('up') if mark.get('status') == 'PRICED' else None
-        if price is not None and (mark['base'] != original['base'] or mark['trial'] != row['trial']):
-            raise ValueError('Morning rank price belongs to another quote')
-        if price is not None and type(price) is not bool:
-            raise ValueError('Invalid morning price direction')
+        mark = prices.get((day, code), {})
+        tracked = entries[cutoff]['study'].get('morningPriceVersion') == morning_price_marks.VERSION
+        status = morning_price_marks.comparison_status(day, through, tracked, mark, original)
+        price = mark['up'] if status == 'PRICED' else None
         records.append(dict(code=code, cutoff=cutoff, base=original['base'], pooled=row['trial'],
-                            trade=original.get('up'), price=price,
+                            trade=original.get('up'), price=price, priceStatus=status,
                             verifiedPrice=price if mark.get('verified') is True else None))
     return records
 
 
-def _labels(day, entries, cost, prices):
+def _labels(day, entries, cost, prices, through):
     studies = {cut: entries[cut]['study'] for cut in CUTOFFS}
     value = studies[CUTOFFS[-1]]['morningRank']
     issued = morning_rank_forward.verified(value, day, studies, cost)
-    records = matched(day, entries, cost, prices, issued)
+    records = matched(day, entries, cost, prices, issued, through)
     for row in records:
         row.update(base=row['base'] > .5, pooled=row['pooled'] > .5, ranked=row['code'] in value['selected'])
     return records
@@ -74,9 +72,10 @@ def _summary(history, target):
     return result
 
 
-def review(entries, pool):
+def review(entries, pool, *, through=None):
     cost = pool['costBps']
-    batches, duplicate = defaultdict(dict), set()
+    prices, duplicate = morning_price_marks.price_index(pool)
+    batches = defaultdict(dict)
     for entry in entries:
         if (entry['cutoff'] in CUTOFFS and entry['study'].get('origin') == 'FORWARD'
                 and entry['study'].get('costBps') == cost):
@@ -84,7 +83,6 @@ def review(entries, pool):
             if entry['cutoff'] in batch:
                 duplicate.add(entry['day'])
             batch[entry['cutoff']] = entry
-    prices = {(r['day'], r['code'], r['cutoff']): r for r in (pool.get('priceCheck') or {}).get('rows', [])}
     history = []
     invalid = 0
     for day, batch in sorted(batches.items()):
@@ -96,7 +94,7 @@ def review(entries, pool):
             invalid += 1
             continue
         try:
-            records = _labels(day, batch, cost, prices)
+            records = _labels(day, batch, cost, prices, through)
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             invalid += 1
             continue

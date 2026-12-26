@@ -3,7 +3,8 @@ from collections import Counter, defaultdict
 import sqlite3
 
 from finscope_market_data.overnight import morning_intraday_review as metrics, morning_market_forward as forward
-from finscope_market_data.overnight import morning_market_inputs as inputs, morning_rank_forward, morning_rank_review
+from finscope_market_data.overnight import morning_market_inputs as inputs, morning_price_marks
+from finscope_market_data.overnight import morning_rank_forward, morning_rank_review
 from finscope_market_data.overnight.tail_selection import CUTOFFS
 
 COMPARISONS = {'price': ('price', 'base'), 'vsPool': ('price', 'pooled'),
@@ -36,14 +37,17 @@ def _source_groups(history):
                       unpricedChanges=price['missingAdded'] + price['missingRemoved'])
         counts.update({name: price[name] for name in ('samples', 'baseCorrect', 'trialCorrect',
                                                       'gain', 'hitGain', 'falseCallGain')})
+        for row in day['changes']:
+            if row.get('priceStatus') in morning_price_marks.PENDING:
+                counts['pendingChanges'] += 1
     return {key: dict(totals) for key, totals in groups.items()}
 
 
-def _day(db, signal, entries, cost, prices):
+def _day(db, signal, entries, cost, prices, through):
     studies = {cut: entries[cut]['study'] for cut in CUTOFFS}
     value = forward.verified(db, signal, studies, cost)
     issued = morning_rank_forward.cohort(signal, studies, cost)
-    records = morning_rank_review.matched(signal, entries, cost, prices, issued)
+    records = morning_rank_review.matched(signal, entries, cost, prices, issued, through)
     for row in records:
         row['market'] = value['probabilities'][row['code']]
     scores = {key: metrics.daily(records, target, before, 'market')
@@ -62,9 +66,10 @@ def _summary(history, name):
     return dict(days=totals['days'], **totals['primary'])
 
 
-def review(db, entries, pool):
+def review(db, entries, pool, *, through=None):
     cost = pool['costBps']
-    groups, duplicates = defaultdict(dict), set()
+    prices, duplicates = morning_price_marks.price_index(pool)
+    groups = defaultdict(dict)
     for entry in entries:
         cut, study, signal = entry['cutoff'], entry['study'], entry['day']
         if cut not in CUTOFFS or study.get('origin') != 'FORWARD' or study.get('costBps') != cost:
@@ -72,12 +77,6 @@ def review(db, entries, pool):
         if cut in groups[signal]:
             duplicates.add(signal)
         groups[signal][cut] = entry
-    prices = {}
-    for mark in (pool.get('priceCheck') or {}).get('rows', []):
-        key = mark['day'], mark['code'], mark['cutoff']
-        if key in prices:
-            duplicates.add(mark['day'])
-        prices[key] = mark
     history, invalid = [], 0
     for signal, batch in sorted(groups.items()):
         current = batch.get(CUTOFFS[-1], {}).get('study', {})
@@ -88,7 +87,7 @@ def review(db, entries, pool):
             invalid += 1
             continue
         try:
-            history.append(_day(db, signal, batch, cost, prices))
+            history.append(_day(db, signal, batch, cost, prices, through))
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError, sqlite3.Error):
             invalid += 1
     if not history and not invalid:

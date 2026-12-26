@@ -2,7 +2,7 @@ from copy import deepcopy
 from datetime import timedelta
 import json
 
-from finscope_market_data.overnight import morning_pool, morning_rank_review as review
+from finscope_market_data.overnight import morning_pool, morning_price_marks, morning_rank_review as review
 from test_overnight_automation import flow
 from test_overnight_morning_rank_forward import LATE, SIGNAL, rank, setup
 
@@ -75,6 +75,32 @@ def test_reject_partial_duplicate_conflicting_or_different_cost_evidence(flow, m
     assert review.review(items, pool) is None
     items[1]['study']['morningRankError'] = 'INVALID_WINDOW'
     assert review.review(items, pool)['invalid'] == 1
+
+
+def test_reject_duplicate_codes_across_price_rows_and_inconsistent_prices(flow, monkeypatch):
+    items, pool = data(flow[0], monkeypatch)
+    rows = pool['priceCheck']['rows']
+    for duplicate in [dict(rows[0]), dict(rows[0], up=True), dict(rows[0], cutoff='14:30')]:
+        invalid = review.review(items, {**pool, 'priceCheck': {'rows': [*rows, duplicate]}})
+        assert invalid['invalid'] == 1 and not invalid['history']
+    for patch in [dict(up=None), dict(up=1), dict(status='NO_MARK'), dict(open=9., end=10.),
+                  dict(cutoff='14:30'), dict(targetDay=SIGNAL)]:
+        invalid = review.review(items, {**pool, 'priceCheck': {'rows': [{**rows[0], **patch}, *rows[1:]]}})
+        assert invalid['invalid'] == 1 and not invalid['history']
+    assert review.review(items, pool)['invalid'] == 0
+
+
+def test_pending_rank_changes_keep_the_quota_and_never_count_as_prices(flow, monkeypatch):
+    items, pool = data(flow[0], monkeypatch)
+    pool.pop('priceCheck')
+    items[1]['study']['morningPriceVersion'] = morning_price_marks.VERSION
+    result = review.review(items, pool, through=LATE + timedelta(hours=1))
+    day, = result['history']
+    assert [r['priceStatus'] for r in day['changes']] == ['NOT_DUE'] * 3 + ['NOT_TRACKED']
+    assert all(r['price'] is None for r in day['changes'])
+    score = result['summary']['price']
+    assert score['samples'] == 0 and (score['hitLower'], score['hitUpper']) == (-2, 2)
+    assert morning_price_marks.comparison_status('2099-01-05', None, True, {}, {}) == 'UNKNOWN_SESSION'
 
 
 def test_cross_date_intervals_resample_the_change_in_correct_predictions():

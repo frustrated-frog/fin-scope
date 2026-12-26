@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import date, datetime
 import json
 
+from finscope_market_data.discovery.daily_matrix import number
 from finscope_market_data.forecast.trading_calendar import next_session
 from finscope_market_data.overnight import opening_marks
 from finscope_market_data.overnight.models import MinuteBar
@@ -11,6 +12,7 @@ from finscope_market_data.overnight.tail_selection import TARGET
 from finscope_market_data.overnight.v2_evidence import exit_action
 
 VERSION = 'overnight-morning-prices-v1'
+PENDING = ('NOT_DUE', 'COLLECTING')
 
 
 def key(day, code):
@@ -73,6 +75,60 @@ def _read(db, day, code, cut, parent, through, has_actions):
             'onePrice': first.high == first.low or last.high == last.low}
 
 
+def price_index(pool):
+    """The two tail windows have already been merged. Never let a later duplicate override an outcome."""
+    prices, duplicates = {}, set()
+    for mark in (pool.get('priceCheck') or {}).get('rows', []):
+        key = mark['day'], mark['code']
+        if key in prices:
+            duplicates.add(mark['day'])
+        prices[key] = mark
+    return prices, duplicates
+
+
+def _check_observation(mark, start, end, through):
+    if through is not None or 'frozenAt' in mark:
+        frozen = datetime.fromisoformat(mark['frozenAt'])
+        if not start <= frozen < end or (through is not None and frozen >= through):
+            raise ValueError('Morning price outside the review window')
+    if type(mark['up']) is not bool:
+        raise ValueError('Invalid morning price direction')
+    if through is not None or 'open' in mark or 'end' in mark:
+        first, last = number(mark['open']), number(mark['end'])
+        if first is None or last is None or min(first, last) <= 0 or (last > first) != mark['up']:
+            raise ValueError('Inconsistent morning price direction')
+
+
+def comparison_status(signal, through, tracked, mark, original):
+    """Explain unsettled changes at the review cutoff without reading a subsequent snapshot."""
+    target = next_session(date.fromisoformat(signal))
+    if not target:
+        if mark:
+            raise ValueError('Morning price has no verified target session')
+        return 'UNKNOWN_SESSION'
+    start, end = opening_marks.bounds(str(target))
+    if through is not None and through <= start:
+        if mark:
+            raise ValueError('Morning price precedes its collection window')
+        return 'NOT_DUE' if tracked else 'NOT_TRACKED'
+    if not mark:
+        if not tracked:
+            return 'NOT_TRACKED'
+        return 'COLLECTING' if through is not None and through < end else 'NO_MARK'
+    if ((through is not None and not tracked) or mark['cutoff'] != original['cutoff']
+            or mark.get('targetDay', str(target)) != str(target)
+            or mark['base'] != original['base'] or mark['trial'] != original['trial']):
+        raise ValueError('Morning price belongs to another forecast')
+    status = mark['status']
+    if status == 'PRICED':
+        _check_observation(mark, start, end, through)
+    elif status not in ('NO_MARK', 'INVALID_MARK', 'EX_DATE') or mark.get('up') is not None:
+        raise ValueError('Unexpected morning price evidence')
+    if status == 'NO_MARK' and (mark.get('collecting') if through is None else through < end):
+        return 'COLLECTING'
+    return status
+
+
 def review(db, through, selected, parents):
     """Choose the latest forecast before looking at the quotes. Do not infer an unobserved price."""
     if not any(parents.values()):
@@ -84,11 +140,16 @@ def review(db, through, selected, parents):
         if not parent or not row:
             continue
         target = next_session(date.fromisoformat(signal))
-        if not target or through <= opening_marks.bounds(str(target))[0]:
+        if not target:
+            continue
+        start, end = opening_marks.bounds(str(target))
+        if through <= start:
             continue
         price = _read(db, str(target), code, row['cutoff'], parent, through, has_actions)
         mark = dict(day=signal, targetDay=str(target), code=code, cutoff=row['cutoff'], **price,
                     base=row['base'], trial=row['trial'], tradeLabel=row['status'] == 'PAIRED')
+        if price['status'] == 'NO_MARK' and through < end:
+            mark['collecting'] = True
         if mark['tradeLabel'] and 'up' in price:
             mark['directionChanged'] = price['up'] != row['up']
         rows.append(mark)
@@ -96,5 +157,6 @@ def review(db, through, selected, parents):
         return None
     result = opening_marks.summarize(rows, ('base', 'trial'))
     result.update(version=VERSION, target=TARGET, forecasts=result.pop('quotes'),
+                  collecting=sum(1 for r in rows if r.get('collecting')),
                   directionChanges=sum(r.get('directionChanged', False) for r in rows))
     return result

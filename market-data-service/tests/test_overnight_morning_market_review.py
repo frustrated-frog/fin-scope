@@ -73,6 +73,46 @@ def test_missing_changed_price_keeps_the_call_and_reduces_worst_case(flow, tmp_p
     assert result['sourceGroups']['consistent']['unpricedChanges'] == 1
 
 
+def test_price_changes_wait_for_the_morning_collection_window(flow, tmp_path, monkeypatch):
+    auto, now, *_ = flow
+    entries = saved(auto, tmp_path, monkeypatch)
+    now[0] = DUE
+    auto.opening.freeze_marks(DUE, {'0': tape(day=str(DUE.date()))})
+    end = DUE.replace(hour=11, minute=30, second=0)
+    with auto.service.store.connect() as db:
+        for stamp, state in [(DUE - timedelta(hours=1), 'NOT_DUE'), (DUE, 'NOT_DUE'),
+                             (DUE + timedelta(seconds=1), 'COLLECTING'),
+                             (end - timedelta(microseconds=1), 'COLLECTING'), (end, 'NO_MARK')]:
+            pool, = morning_pool.review(entries, db=db, through=stamp)
+            result = review.review(db, entries, pool, through=stamp)
+            day, = result['history']
+            change, = day['changes']
+            assert change['priceStatus'] == state and change['price'] is None
+            assert result['sourceGroups']['consistent'].get('pendingChanges', 0) == int(state != 'NO_MARK')
+            if state == 'NOT_DUE':
+                assert result['summary']['price'] is None
+            else:
+                assert result['summary']['price']['samples'] == 1
+                assert result['summary']['price']['worst'] == -1
+
+
+def test_reused_or_out_of_window_price_pool_cannot_settle_earlier_reviews(flow, tmp_path, monkeypatch):
+    auto, now, *_ = flow
+    entries = saved(auto, tmp_path, monkeypatch)
+    now[0] = DUE + timedelta(minutes=1)
+    auto.opening.freeze_marks(now[0], {'2': tape(day=str(DUE.date()))})
+    with auto.service.store.connect() as db:
+        through = now[0] + timedelta(seconds=1)
+        pool, = morning_pool.review(entries, db=db, through=through)
+        assert review.review(db, entries, pool, through=through)['invalid'] == 0
+        assert review.review(db, entries, pool, through=now[0])['invalid'] == 1
+        mark, = [r for r in pool['priceCheck']['rows'] if r['status'] == 'PRICED']
+        for timestamp in [DUE - timedelta(seconds=1), DUE.replace(hour=11, minute=30, second=0)]:
+            mark['frozenAt'] = timestamp.isoformat()
+            invalid = review.review(db, entries, pool, through=DUE + timedelta(hours=2))
+            assert invalid['invalid'] == 1 and not invalid['history']
+
+
 def test_fallback_counts_in_the_comparison_and_never_reuses_other_costs(flow, tmp_path, monkeypatch):
     auto, *_ = flow
     entries = saved(auto, tmp_path, monkeypatch, fallback=True)
@@ -165,7 +205,12 @@ def test_comparison_is_exposed_only_on_forward_reviews(flow, tmp_path, monkeypat
     original = morning_pool.review(entries)
     monkeypatch.setattr(morning_pool, 'review', lambda *args, **kwargs: deepcopy(original))
     data = [{k: v for k, v in entry.items() if k != 'selectionReview'} for entry in entries]
-    monkeypatch.setattr(review, 'review', lambda db, daily, pool: dict(eligible=False, invalid=0))
+
+    def check_clock(db, daily, pool, *, through):
+        assert through == DUE
+        return dict(eligible=False, invalid=0)
+
+    monkeypatch.setattr(review, 'review', check_clock)
     with auto.service.store.connect() as db:
         live, _ = tail_selection_review.summarize(db, data, DUE, False)
         past, _ = tail_selection_review.summarize(db, data, DUE, True)
