@@ -7,12 +7,13 @@ import json
 from pathlib import Path
 import sqlite3
 
-from finscope_market_data.overnight import morning_rank_replay, morning_scan_panel, morning_scan_replay
+from finscope_market_data.overnight import morning_intraday_replay, morning_rank_replay
+from finscope_market_data.overnight import morning_scan_panel, morning_scan_replay
 from finscope_market_data.overnight import opening_scan_archive, opening_scan_replay
 from finscope_market_data.overnight.return_distribution import digest
 
 
-def evaluate(database, codes, first, last, *, all_offsets=False, pairwise=False):
+def evaluate(database, codes, first, last, *, all_offsets=False, pairwise=False, intraday_rank=False):
     dates = list(opening_scan_replay.sessions(first, last))
     if len(dates) <= morning_scan_replay.WARMUP + 1:
         raise ValueError('Need at least 162 exchange dates for the morning scan')
@@ -27,6 +28,8 @@ def evaluate(database, codes, first, last, *, all_offsets=False, pairwise=False)
     report = morning_scan_replay.compare(panel, all_offsets=all_offsets)
     if pairwise:
         report['pairwise'] = morning_rank_replay.compare(panel, report)
+    if intraday_rank:
+        report['intradayRank'] = morning_intraday_replay.compare(panel, report)
     report['source'] = dict(first=dates[0], last=dates[-1], sessions=dates, table='overnight_historical_minute',
                             counts=counts, inputId=signature.hexdigest(), listsId=digest(panel.lists))
     return report
@@ -75,6 +78,31 @@ def pairwise_lines(summary):
     return lines
 
 
+def intraday_lines(summary):
+    lines = ['**开盘方向与名额**　原起点单列，其余起点只做敏感性检验。', '',
+             '| 比较 | 起点 | 判对前后 | 抓涨前后 | 误报前后 | 缺价最坏净增 | 去最佳日 | 日均 Brier 变化 | 准确率差 95% 区间（百分点） |',
+             '|---|---|---:|---:|---:|---:|---:|---:|---:|']
+    for key, title in [('pool', '原版 → 收缩'), ('rank', '原版 → 盘中排序'), ('rankVsPool', '收缩 → 盘中排序')]:
+        scores = summary[key]
+        for field, label in [('primary', '原'), ('mean', '均值')]:
+            if field == 'mean' and scores['offsets'] == 1:
+                continue
+            row = scores[field]
+            interval = row['gainBlockInterval95']
+            limits = f'{interval[0] * 100:+.2f} 至 {interval[1] * 100:+.2f}' if interval else '不足 20 日'
+            drop = row['gainWithoutBest']
+            without = f'{drop:+.2f}' if drop is not None else '不足 2 日'
+            lines.append(f"| {title} | {label} | {row['baseCorrect']:.2f} → {row['trialCorrect']:.2f} "
+                         f"| {row['baseHits']:.2f} → {row['trialHits']:.2f} "
+                         f"| {row['baseFalse']:.2f} → {row['trialFalse']:.2f} "
+                         f"| {row['worst']:+.2f} | {without} | {row['brierChange']:+.6f} | {limits} |")
+    primary = summary['rank']['primary']
+    lines.extend(['', f"盘中排序相对原版，未结算换入 {primary['missingAdded']} 条，"
+                  f"换出 {primary['missingRemoved']} 条。抓涨净增范围 "
+                  f"{primary['minHitGain']:+d} 至 {primary['maxHitGain']:+d} 次。", ''])
+    return lines
+
+
 def markdown(report):
     source = report['source']
     lines = ['# 尾盘预测次日开盘至十点 · 重训日期检验', '',
@@ -93,6 +121,11 @@ def markdown(report):
         lines.extend(['成对排序只在两档结束后比较。用过去同日入选的上涨股与未涨股学习相对顺序，'
                       '满 60 个有效配对日才启用。每天保留同档收缩的判涨数量。名单不足 6 只、'
                       '训练不足或边界并列时保留原选择。排序分数只用于比较名次。', ''])
+    if 'intradayRank' in report:
+        lines.extend(['盘中排序在两档合并后保留原判涨名额，原榜前后三名含并列不动。'
+                      '按前五日盘中与隔夜收益之差、截至当日近 60 日的开盘到十点表现等权排名。'
+                      '缺历史保持原值，缺结果不补位。排序分配的概率仅用于试验。'
+                      '下方名额对照表按连续五日循环分块重采样一万次。', ''])
     for mode, label in [('price', '价格强度'), ('volume', '估算量比')]:
         lines.extend([f'## {label}扫描', ''])
         for target, title in [('trade', '交易口径'), ('price', '价格口径')]:
@@ -125,6 +158,8 @@ def markdown(report):
                 lines.extend(leader_lines(s['leaders']))
             if 'pairwise' in report:
                 lines.extend(pairwise_lines(report['pairwise'][mode]['summary'][target]))
+            if 'intradayRank' in report:
+                lines.extend(intraday_lines(report['intradayRank'][mode]['summary'][target]))
     lines.extend(['判涨数量贡献按每天有效样本的上涨比例估算，判对增量减去它得到选股贡献。'
                   '固定名额时先选股再结算，缺价保留名额。Brier 越低越好。各起点不代表多次独立验证。', ''])
     return '\n'.join(lines)
@@ -138,12 +173,14 @@ def main():
     parser.add_argument('--last', type=date.fromisoformat, required=True)
     parser.add_argument('--all-offsets', action='store_true', help='同时核对全部 20 个滚动重训起点')
     parser.add_argument('--pairwise', action='store_true', help='在同档收缩的判涨名额内，核验盘中两档结束后的成对排序')
+    parser.add_argument('--intraday-rank', action='store_true', help='保留原榜判涨名额，核验盘中与隔夜差异排序')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists():
         parser.error('请选择新的输出目录')
     codes = [line.strip() for line in args.codes.read_text(encoding='utf-8').splitlines() if line.strip()]
-    result = evaluate(args.database, codes, args.first, args.last, all_offsets=args.all_offsets, pairwise=args.pairwise)
+    result = evaluate(args.database, codes, args.first, args.last, all_offsets=args.all_offsets,
+                      pairwise=args.pairwise, intraday_rank=args.intraday_rank)
     data = json.dumps(result, ensure_ascii=False, allow_nan=False)
     notes = markdown(result)
     args.output.mkdir(parents=True, exist_ok=False)

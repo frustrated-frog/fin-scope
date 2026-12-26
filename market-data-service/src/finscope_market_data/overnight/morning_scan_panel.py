@@ -13,12 +13,20 @@ ENTRY = {'14:30': '14:40', '14:45': '14:55'}
 COST = .002
 
 
+def opening_move(bars):
+    """Unadjusted open to ten. A one-price bar with turnover is still a price observation."""
+    first, last = bars.get('09:35'), bars.get('10:00')
+    if not first or not last or first.amount <= 0 or last.amount <= 0:
+        return None
+    return last.close / first.open - 1
+
+
 def outcomes(entry, following):
     """Return the trade-proxy increment and the less restrictive open-to-ten price move separately."""
-    first, last = following.get('09:35'), following.get('10:00')
-    if not first or not last or first.amount <= 0 or last.amount <= 0:
+    price = opening_move(following)
+    if price is None:
         return None, None
-    price = last.close / first.open - 1
+    first, last = following['09:35'], following['10:00']
     if (not entry or entry.amount <= 0 or entry.high == entry.low
             or first.high == first.low or last.high == last.low):
         return None, price
@@ -35,9 +43,15 @@ class Panel:
         self.x = {cut: np.full((*shape, FEATURE_DIM), np.nan) for cut in CUTOFFS}
         self.moves = {cut: np.full(shape, np.nan) for cut in CUTOFFS}
         self.prices = np.full(shape, np.nan)
+        # Index t observes the morning of t, unlike prices[t] which settles on t+1.
+        self.mornings = np.full(shape, np.nan)
         self.lists = {'price': [], 'volume': []}
 
     def observe(self, index, market, history):
+        for code, bars in market.items():
+            move = opening_move(bars)
+            if move is not None:
+                self.mornings[index, self.index[code]] = move
         if len(history) < 6:
             return
         day = date.fromisoformat(self.dates[index].item())

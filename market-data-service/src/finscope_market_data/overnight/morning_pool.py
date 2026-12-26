@@ -95,7 +95,7 @@ def _record(issued, row, cutoff, window, trial):
     return result
 
 
-def _measure(rows, field):
+def measure(rows, field):
     return {'called': sum(r[field] > .5 for r in rows),
             'correct': sum((r[field] > .5) == r['up'] for r in rows),
             'hits': sum(r[field] > .5 and r['up'] for r in rows),
@@ -110,7 +110,7 @@ def _day(day, rows):
             'outsideOriginal': sum(r['status'] == 'OUTSIDE_ORIGINAL' for r in rows),
             'missing': sum(r['status'] == 'MISSING' for r in rows),
             'unchecked': sum(r['status'] == 'UNCHECKED' for r in rows),
-            'base': _measure(settled, 'base'), 'trial': _measure(settled, 'trial'), 'changes': changes}
+            'base': measure(settled, 'base'), 'trial': measure(settled, 'trial'), 'changes': changes}
 
 
 def _aggregate(days, field):

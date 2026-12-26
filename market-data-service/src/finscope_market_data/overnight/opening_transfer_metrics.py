@@ -37,12 +37,12 @@ def selection_effect(pairs):
     return result
 
 
-def block_intervals(counts, **changes):
+def block_intervals(counts, *, resamples=5000, **changes):
     """Sample five consecutive dates on a circle after combining all lists from each date."""
     n = len(counts)
     if n < 20:
         return {}
-    starts = np.random.default_rng(2026).integers(n, size=(5000, (n + 4) // 5))
+    starts = np.random.default_rng(2026).integers(n, size=(resamples, (n + 4) // 5))
     draws = ((starts[:, :, None] + np.arange(5)) % n).reshape(len(starts), -1)[:, :n]
     sizes = np.asarray(counts)[draws].sum(axis=1)
     result = {}
