@@ -272,6 +272,19 @@ def test_liquidity_order_preserves_base_quota_and_old_replay_before_exits(tmp_pa
     revised = transfer.replay(*data, liquidity_order=True)['periods'][1]['days'][0]['rows']
     for field in ('liquiditySelected', 'activityAtBaseQuota', 'liquidityScore'):
         assert [r[field] for r in day] == [r[field] for r in revised]
+    assert 'activityQuotaVersion' not in report
+    rotated = cli.evaluate([paths], evidence=report, activity_quota=True)
+    assert rotated['activityQuotaVersion'] == transfer.opening_liquidity.ACTIVITY_VERSION
+    assert '保留量价判涨名额' in cli.selection_markdown(rotated)
+    assert rotated == cli.evaluate([paths], evidence=rotated, activity_quota=True)
+    for target in ('move', 'priceMove'):
+        totals = rotated['combined'][target]
+        assert totals['liquidityOrder'] == report['combined'][target]['liquidityOrder']
+        assert totals['activityQuota']['activity']['correct'] == totals['activityShift']['correct']
+        assert totals['activityQuota']['samples'] == 23
+    original = rotated['groups'][0]['periods'][1]['days'][0]['rows']
+    revised = transfer.replay(*data, activity_quota=True)['periods'][1]['days'][0]['rows']
+    assert [r['rotationSelected'] for r in original] == [r['rotationSelected'] for r in revised]
 
 
 def test_paired_comparison_uses_whole_days_and_preserves_unsettled_slots():

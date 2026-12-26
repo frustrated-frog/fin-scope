@@ -49,7 +49,7 @@ def price_return(evidence, day, code, first):
 
 
 def _predict(day, bars, history, refs, typical, gap, fitted, resolution, *, prior_bars=None, activity_shift=False,
-             liquidity_order=False):
+             liquidity_order=False, activity_quota=False):
     sample = list(chain.from_iterable(batch for _, batch in list(history)[-opening_update.CALIBRATION_DAYS:]))
     cohort = opening_direction.fit(sample, day)
     typical_fit = opening_activity.fit_typical(sample, typical, bars, day, cohort) if cohort else None
@@ -96,14 +96,17 @@ def _predict(day, bars, history, refs, typical, gap, fitted, resolution, *, prio
     opening_shape.rank(rows)
     if liquidity_order:
         opening_liquidity.rank(rows)
+    if activity_quota:
+        opening_liquidity.rank_activity(rows)
     return rows
 
 
 def replay(warmup, development, earlier, current, *later, db=None, marks=None, resolution=False, flat_history=False,
-           activity_shift=False, liquidity_order=False):
+           activity_shift=False, liquidity_order=False, activity_quota=False):
     """Fit on a pinned chronological panel. Earlier coverage is only a scoring stratum."""
     if db is not None and marks is not None:
         raise ValueError('Choose one source of one-price evidence')
+    liquidity_order = liquidity_order or activity_quota
     activity_shift = activity_shift or liquidity_order
     flat_history = flat_history or activity_shift
     codes = sorted(warmup['codes'])
@@ -137,7 +140,7 @@ def replay(warmup, development, earlier, current, *later, db=None, marks=None, r
                     raise ValueError('Invalid previous session reference')
                 rows = _predict(day, bars, history, refs, typical, gap, fitted, resolution or flat_history,
                                 prior_bars=raw if flat_history else None, activity_shift=activity_shift,
-                                liquidity_order=liquidity_order)
+                                liquidity_order=liquidity_order, activity_quota=activity_quota)
             # No target, revised membership or missing-price evidence enters the above ranking.
             batch = opening_archive.settle(window, bars)
             outcomes = {c: y for _, c, _, y in batch}

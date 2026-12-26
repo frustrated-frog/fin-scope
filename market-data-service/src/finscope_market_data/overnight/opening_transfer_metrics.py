@@ -145,6 +145,13 @@ def _ranks(batches, target):
     return result
 
 
+def _orders(batches, target, summary):
+    if any(opening_liquidity.SCORE in row for _, rows in batches for row in rows):
+        summary['liquidityOrder'] = opening_liquidity.compare(batches, target=target)
+    if any(opening_liquidity.ROTATED in row for _, rows in batches for row in rows):
+        summary['activityQuota'] = opening_liquidity.compare_activity(batches, target=target)
+
+
 def combined(groups):
     """Aggregate scored sessions without merging the quotas of independently fitted lists."""
     batches = [(day['day'], day['rows']) for g in groups for p in g['periods'] for day in p['days']]
@@ -157,9 +164,8 @@ def combined(groups):
         for target, summary in result.items():
             summary['activityShiftQuota'] = opening_quota.compare(
                 batches, base='flatHistory', trial='activityShift', target=target)
-    if any(opening_liquidity.SCORE in row for _, rows in batches for row in rows):
-        for target, summary in result.items():
-            summary['liquidityOrder'] = opening_liquidity.compare(batches, target=target)
+    for target, summary in result.items():
+        _orders(batches, target, summary)
     return result
 
 
@@ -186,8 +192,7 @@ def summarize(groups):
         for target in ('move', 'priceMove'):
             scores = _directions(batches, target)
             scores['ranks'] = _ranks(batches, target)
-            if any(opening_liquidity.SCORE in row for _, rows in batches for row in rows):
-                scores['liquidityOrder'] = opening_liquidity.compare(batches, target=target)
+            _orders(batches, target, scores)
             if index == 1 and any('known' in r for _, rows in batches for r in rows):
                 if any('known' not in r for _, rows in batches for r in rows):
                     raise ValueError('Incomplete coverage comparison')

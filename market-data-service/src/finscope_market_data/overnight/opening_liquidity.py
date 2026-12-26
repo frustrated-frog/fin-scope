@@ -7,9 +7,12 @@ import numpy as np
 from finscope_market_data.overnight import opening_activity_shift, opening_ceiling, opening_flat, opening_quota
 
 VERSION = 'opening-liquidity-order-v1'
+ACTIVITY_VERSION = 'opening-activity-quota-v1'
 SCORE = 'liquidityScore'
 SELECTED = 'liquiditySelected'
 CONTROL = 'activityAtBaseQuota'
+ROTATED = 'rotationSelected'
+UNRESTRICTED = 'liquidityAtActivityQuota'
 
 
 def _clip(value):
@@ -39,11 +42,17 @@ def score(previous, bar, shape, reference, close, limits):
     return previous + weight * (alternative - previous)
 
 
-def rank(rows, *, base='probability', activity='activityShift'):
-    """Keep every name including unpriced exits. Boundary ties revert to the original calls."""
-    original = {r['code'] for r in rows if r[base] > .5}
+def _original(rows, base):
     if len({r['code'] for r in rows}) != len(rows):
         raise ValueError('Duplicate opening quote in liquidity order')
+    if any(type(r.get(base)) not in (int, float) or not 0 <= r[base] <= 1 for r in rows):
+        raise ValueError('Invalid base opening direction')
+    return {r['code'] for r in rows if r[base] > .5}
+
+
+def rank(rows, *, base='probability', activity='activityShift'):
+    """Keep every name including unpriced exits. Boundary ties revert to the original calls."""
+    original = _original(rows, base)
     selections = {}
     for field, selected in ((activity, CONTROL), (SCORE, SELECTED)):
         reservation = opening_quota.reserve(rows, base, field)
@@ -58,6 +67,25 @@ def rank(rows, *, base='probability', activity='activityShift'):
                 row[selected + 'Tie'] = True
             else:
                 row.pop(selected + 'Tie', None)
+
+
+def rank_activity(rows, *, base='probability', activity='activityShift'):
+    """Use activity calls as the budget. A one-sided base cannot support a reranking."""
+    base_calls = _original(rows, base)
+    unanimous = len(base_calls) in (0, len(rows))
+    chosen = opening_quota.reserve(rows, activity, SCORE)
+    if chosen == 'incomplete':
+        raise ValueError('Incomplete activity quota')
+    tied = chosen == 'tied'
+    if tied:
+        before = after = {r['code'] for r in rows if r[activity] > .5}
+    else:
+        before, after = chosen
+    for row in rows:
+        row[UNRESTRICTED] = row['code'] in after
+        row[ROTATED] = row['code'] in (before if unanimous else after)
+        row['baseUnanimous'] = unanimous
+        row[ROTATED + 'Tie'] = tied
 
 
 def _difference(before, after, actual, days, counts, slots):
@@ -88,17 +116,17 @@ def _difference(before, after, actual, days, counts, slots):
     return result
 
 
-def compare(batches, *, target, base='probability'):
-    """Score the two fixed rankings against exactly the same reserved base slots."""
+def _paired(batches, target, base, control_field, trial_field):
     by_day = defaultdict(dict)
-    ties = control_ties = 0
+    ties = control_ties = unanimous = 0
     for day, rows in batches:
         if not rows:
             continue
-        ties += bool(rows[0].get(SELECTED + 'Tie'))
-        control_ties += bool(rows[0].get(CONTROL + 'Tie'))
+        ties += bool(rows[0].get(trial_field + 'Tie'))
+        control_ties += bool(rows[0].get(control_field + 'Tie'))
+        unanimous += bool(rows[0].get('baseUnanimous'))
         calls = sum(r[base] > .5 for r in rows)
-        for field in (CONTROL, SELECTED):
+        for field in (control_field, trial_field):
             if any(type(r.get(field)) is not bool for r in rows) or sum(r[field] for r in rows) != calls:
                 raise ValueError('Opening call count changed')
         for row in rows:
@@ -116,8 +144,8 @@ def compare(batches, *, target, base='probability'):
     actual = np.array([r.get(target) for r in data], dtype=float)
     valid = ~np.isnan(actual)
     original = np.array([r[base] > .5 for r in data])
-    control = np.array([r[CONTROL] for r in data])
-    trial = np.array([r[SELECTED] for r in data])
+    control = np.array([r[control_field] for r in data])
+    trial = np.array([r[trial_field] for r in data])
     counts = np.bincount(days, weights=valid)
     slots = np.bincount(days, weights=original)
 
@@ -125,8 +153,22 @@ def compare(batches, *, target, base='probability'):
         return dict(correct=int(((selected == (actual > 0)) & valid).sum()), hits=int((selected & (actual > 0)).sum()),
                     falseAlarms=int((selected & (actual <= 0)).sum()), missing=int((selected & ~valid).sum()))
 
-    return dict(version=VERSION, days=len(dates), quotes=len(data), samples=int(valid.sum()),
-                slots=int(original.sum()), tied=ties, activityTied=control_ties,
-                base=measure(original), activity=measure(control), trial=measure(trial),
-                vsBase=_difference(original, trial, actual, days, counts, slots),
-                vsActivity=_difference(control, trial, actual, days, counts, slots))
+    common = dict(days=len(dates), quotes=len(data), samples=int(valid.sum()), slots=int(original.sum()), tied=ties)
+    prior = _difference(original, trial, actual, days, counts, slots)
+    alternative = _difference(control, trial, actual, days, counts, slots)
+    if trial_field == ROTATED:
+        return dict(version=ACTIVITY_VERSION, **common, unanimousLists=unanimous,
+                    activity=measure(original), unrestricted=measure(control), trial=measure(trial),
+                    vsActivity=prior, vsUnrestricted=alternative)
+    return dict(version=VERSION, **common, activityTied=control_ties, base=measure(original),
+                activity=measure(control), trial=measure(trial), vsBase=prior, vsActivity=alternative)
+
+
+def compare(batches, *, target, base='probability'):
+    """Score the two fixed rankings against exactly the same reserved base slots."""
+    return _paired(batches, target, base, CONTROL, SELECTED)
+
+
+def compare_activity(batches, *, target, activity='activityShift'):
+    """Pair the conditional reranking with the original and always-reranked activity quota."""
+    return _paired(batches, target, activity, UNRESTRICTED, ROTATED)

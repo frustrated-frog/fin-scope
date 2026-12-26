@@ -106,3 +106,39 @@ def test_incomplete_or_duplicate_quotes_cannot_change_the_reservation():
     batch[1].pop('liquidityScore')
     with pytest.raises(ValueError):
         order.rank(batch)
+
+
+def test_activity_quota_holds_prior_decisions_when_the_base_is_unanimous():
+    batch = rows()
+    batch[0]['activityShift'] = .56
+    batch[1]['activityShift'] = .55
+    order.rank_activity(batch)
+    assert [r[order.ROTATED] for r in batch] == [False, True, True]
+    for p in (.5, .6):
+        for row, move in zip(batch, (.01, None, 0.)):
+            row.update(probability=p, move=move)
+        order.rank_activity(batch)
+        assert [r[order.ROTATED] for r in batch] == [True, True, False]
+        summary = order.compare_activity([('2026-12-25', batch)], target='move')
+        assert summary['unanimousLists'] == 1 and summary['slots'] == 2
+        assert summary['activity'] == summary['trial']
+        assert summary['vsActivity']['gain'] == 0 and summary['vsUnrestricted']['gain'] == 2
+    batch[0]['probability'] = .3
+    batch[0]['liquidityScore'] = batch[1]['liquidityScore']
+    order.rank_activity(batch)
+    assert [r[order.ROTATED] for r in batch] == [True, True, False]
+    summary = order.compare_activity([('2026-12-25', batch)], target='move')
+    assert summary['unanimousLists'] == 0 and summary['tied'] == 1
+    batch[0][order.ROTATED] = False
+    with pytest.raises(ValueError, match='count'):
+        order.compare_activity([('2026-12-25', batch)], target='move')
+
+
+def test_activity_quota_requires_all_base_directions_and_distinct_symbols():
+    batch = rows()
+    with pytest.raises(ValueError):
+        order.rank_activity(batch + batch)
+    for bad in (None, True, float('nan'), 1.1):
+        batch[0]['probability'] = bad
+        with pytest.raises(ValueError):
+            order.rank_activity(batch)
