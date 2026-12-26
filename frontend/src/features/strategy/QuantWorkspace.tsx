@@ -375,7 +375,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     }
     url.searchParams.delete('a03Pair');
     if (pane !== 'minuteExecution') {
-      for (const key of ['acceptDay', 'acceptAt', 'acceptBook', 'acceptOrders']) {
+      for (const key of ['acceptDay', 'acceptThrough', 'acceptAt', 'acceptBook', 'acceptOrders']) {
         url.searchParams.delete(key);
       }
     }

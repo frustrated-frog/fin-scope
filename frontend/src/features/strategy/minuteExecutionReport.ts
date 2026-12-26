@@ -121,7 +121,7 @@ function delay(report: ExecutionStatus) {
   return Math.min(300_000, Math.max(5000, wait + 4000));
 }
 
-function validReport(state: ExecutionStatus, day: string): boolean {
+function validReport(state: ExecutionStatus, day: string, through: string): boolean {
   if (!Array.isArray(state?.recent) || !Array.isArray(state.checks)
     || (state.pastDays !== undefined && !Array.isArray(state.pastDays))) {
     return false;
@@ -133,6 +133,14 @@ function validReport(state: ExecutionStatus, day: string): boolean {
   if (!data.windows?.length || (day && data.day !== day)) {
     return false;
   }
+  if (through) {
+    const last = state.checks[state.checks.length - 1];
+    const closes = tradingPeriods.flat();
+    return !!day && !data.reconstructed && data.through === through && last?.through === through
+      && last.day === day && data.windows.length === closes.indexOf(through) + 1
+      && data.windows.every((w, i) => w.at === closes[i])
+      && state.checks.every(c => c.day === day && c.through <= through);
+  }
   if (data.reconstructed) {
     const closes = tradingPeriods.flat();
     return !!day && !!state.pastDays?.includes(day) && data.closed && data.through === '15:00'
@@ -143,14 +151,15 @@ function validReport(state: ExecutionStatus, day: string): boolean {
   return state.checks.length > 0;
 }
 
-export function useMinuteExecution(day: string) {
-  const [state, setState] = useState<{ day: string; report?: ExecutionStatus; failed?: boolean }>();
+export function useMinuteExecution(day: string, through = '') {
+  const key = day + '@' + through;
+  const [state, setState] = useState<{ key: string; report?: ExecutionStatus; failed?: boolean }>();
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let timer: number | undefined;
     let active: AbortController | undefined;
     function failure() {
-      setState(previous => ({ day, report: previous?.day === day ? previous.report : undefined, failed: true }));
+      setState(previous => ({ key, report: previous?.key === key ? previous.report : undefined, failed: true }));
       timer = window.setTimeout(update, 30_000);
     }
     function update() {
@@ -165,15 +174,16 @@ export function useMinuteExecution(day: string) {
         ctrl.abort();
         failure();
       }, 20_000);
-      readAlphaReport<ExecutionStatus>({ mode: 'minuteExecution', date: day || undefined }, ctrl.signal).then(report => {
+      const query = { mode: 'minuteExecution', date: day || undefined, checkThrough: through || undefined } as const;
+      readAlphaReport<ExecutionStatus>(query, ctrl.signal).then(report => {
         if (ctrl.signal.aborted) {
           return;
         }
-        if (!validReport(report, day)) {
+        if (!validReport(report, day, through)) {
           throw new Error('验收报告不完整');
         }
         window.clearTimeout(timer);
-        setState({ day, report });
+        setState({ key, report });
         timer = window.setTimeout(update, delay(report));
       }).catch(() => {
         if (!ctrl.signal.aborted) {
@@ -189,6 +199,6 @@ export function useMinuteExecution(day: string) {
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', update);
     };
-  }, [day, tick]);
-  return { ...(state?.day === day ? state : {}), refresh: () => setTick(current => current + 1) };
+  }, [day, through, key, tick]);
+  return { ...(state?.key === key ? state : {}), refresh: () => setTick(current => current + 1) };
 }

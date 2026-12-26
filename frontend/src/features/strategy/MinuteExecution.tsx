@@ -29,11 +29,41 @@ function Health({ state }: { state: ExecutionStatus }) {
   return <span>下一次 {nextAt ? stamp(nextAt).slice(0, 11) : '待交易日历确认'} · 上海时间</span>;
 }
 
+function useReportSelection(compact: boolean) {
+  const [{ day, through }, setSelection] = useState(() => {
+    const params = new URLSearchParams(compact ? '' : window.location.search);
+    return { day: params.get('acceptDay') ?? '', through: params.get('acceptThrough') ?? '' };
+  });
+  function navigate(next: string, fixed: string, keepFocus: boolean) {
+    const url = new URL(window.location.href);
+    if (next) {
+      url.searchParams.set('acceptDay', next);
+    } else {
+      url.searchParams.delete('acceptDay');
+    }
+    if (fixed) {
+      url.searchParams.set('acceptThrough', fixed);
+      url.searchParams.set('acceptAt', fixed);
+    } else {
+      url.searchParams.delete('acceptThrough');
+    }
+    if (!keepFocus) {
+      url.searchParams.delete('acceptAt');
+      url.searchParams.delete('acceptBook');
+      url.searchParams.delete('acceptOrders');
+    }
+    window.history.replaceState(window.history.state, '', url);
+    setSelection({ day: next, through: fixed });
+  }
+  return { day, through, choose: (next: string) => navigate(next, '', false),
+    showCheck: (date: string, at: string) => navigate(date, at, true) };
+}
+
 export function MinuteExecution({ compact, open, onAccount }: {
   compact: boolean; open: () => void; onAccount: (id: number, day?: string) => void;
 }) {
-  const [day, setDay] = useState(() => compact ? '' : new URLSearchParams(window.location.search).get('acceptDay') ?? '');
-  const { report: state, failed, refresh } = useMinuteExecution(day);
+  const { day, through, choose, showCheck } = useReportSelection(compact);
+  const { report: state, failed, refresh } = useMinuteExecution(day, through);
   const current = state?.report;
   const latest = state?.recent[0];
   const last = state?.checks[state.checks.length - 1];
@@ -56,19 +86,6 @@ export function MinuteExecution({ compact, open, onAccount }: {
       <button type="button" onClick={open}>查看盘中验收</button>
     </aside>;
   }
-  function choose(next: string) {
-    const url = new URL(window.location.href);
-    if (next) {
-      url.searchParams.set('acceptDay', next);
-    } else {
-      url.searchParams.delete('acceptDay');
-    }
-    url.searchParams.delete('acceptAt');
-    url.searchParams.delete('acceptBook');
-    url.searchParams.delete('acceptOrders');
-    window.history.replaceState(window.history.state, '', url);
-    setDay(next);
-  }
   return <section className="me-watch" aria-label="普通模拟盘中验收">
     <header className="me-strip">
       <strong>普通模拟 · 盘中验收</strong>
@@ -81,14 +98,18 @@ export function MinuteExecution({ compact, open, onAccount }: {
           {state.pastDays.map(d => <option key={d} value={d}>{d} · 账本复核</option>)}
         </optgroup>}
       </select>
+      {through && <><strong>固定至 {through}</strong>
+        <button type="button" onClick={() => showCheck(day, '')}>返回当日最新</button></>}
       {health}
       {day && latest && day !== latest.day && <button type="button" onClick={() => choose('')}>
         最新 {latest.day} · {dayLabel(latest)}</button>}
       {reload}
     </header>
     {current && state && (last || current.reconstructed)
-      ? <MinuteWindows key={current.day} state={state} report={current} onAccount={onAccount} selectDay={choose} />
-      : state && <p className="me-empty">{day ? day + ' 没有可用的自动验收报告。' : '等待首个已截止的五分钟窗口。'}
+      ? <MinuteWindows key={current.day + through} state={state} report={current} onAccount={onAccount} selectDay={choose}
+          through={through} openCheck={at => showCheck(current.day, at)} />
+      : state && <p className="me-empty">{through ? day + ' ' + through + ' 没有可用的单独检查记录。'
+        : day ? day + ' 没有可用的自动验收报告。' : '等待首个已截止的五分钟窗口。'}
         {day && <button type="button" onClick={() => choose('')}>返回最新交易日</button>}</p>}
   </section>;
 }

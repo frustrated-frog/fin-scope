@@ -77,10 +77,10 @@ function Deadlines({ report, at, book }: { report: ExecutionReport; at: string; 
   </div>)}</>;
 }
 
-export function WindowEvidence({ report, selected, book, findings, check, orders, showOrders }: {
+export function WindowEvidence({ report, selected, book, findings, check, orders, showOrders, openCheck }: {
   report: ExecutionReport; selected: ExecutionWindow; book: number; findings: Finding[];
   check?: ExecutionStatus['checks'][number];
-  orders: OrderSelection; showOrders: () => void;
+  orders: OrderSelection; showOrders: () => void; openCheck?: () => void;
 }) {
   const { at, gap, best, sharedFull } = selected;
   const relevant = (ids: number[]) => book ? ids.filter(id => id === book).length : ids.length;
@@ -92,6 +92,8 @@ export function WindowEvidence({ report, selected, book, findings, check, orders
       {best && <span>当期最高 {ratio(best.current, best.requested)} 只</span>}
       {selected.blocked != null && <span>拦截缓存 {selected.blocked} 只次</span>}
       {orders && <button type="button" onClick={showOrders}>关联委托 {orders.related.length} 笔{orders.unreadable > 0 && ' · 部分缺证'}</button>}
+      {check && check.origin !== 'HISTORY' && openCheck &&
+        <button type="button" onClick={openCheck}>查看 {at} 检查存档</button>}
       <a href={sourceLink(report.day, at)}>逐轮行情 ↗</a>
     </header>
     {gap && <p>前一轮 {gap.previous ? time(gap.previous) : '无记录'} · 后一轮 {gap.next ? time(gap.next) : '尚无记录'}

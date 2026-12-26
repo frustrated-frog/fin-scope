@@ -3,7 +3,8 @@ import { api, ApiError } from '../../shared/api/client';
 type ReportQuery =
   | { mode: 'alphaRegistry' }
   | { mode: 'alphaResearch'; date?: string; researchJob?: number }
-  | { mode: 'minuteSources' | 'minuteExecution'; date?: string };
+  | { mode: 'minuteSources'; date?: string }
+  | { mode: 'minuteExecution'; date?: string; checkThrough?: string };
 
 function retryDelay(signal: AbortSignal) {
   return new Promise<void>(resolve => {

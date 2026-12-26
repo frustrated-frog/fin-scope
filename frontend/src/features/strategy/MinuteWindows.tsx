@@ -23,9 +23,9 @@ function level(value: number, base: number) {
 
 const checkLevels = { ON_TIME: 'met', CATCH_UP: 'some', MISSED: 'empty', HISTORY: 'none' };
 
-function Tracks({ report, book, active, select, issues, timing }: {
+function Tracks({ report, book, active, select, issues, timing, fixed }: {
   report: ExecutionReport; book: number; active: string; select: (at: string) => void; issues: Set<string | null>;
-  timing: Map<string, CheckTiming>;
+  timing: Map<string, CheckTiming>; fixed: boolean;
 }) {
   const byTime = new Map(report.windows.map(s => [s.at, s]));
   const live = timing.get(report.through) !== 'HISTORY';
@@ -38,7 +38,8 @@ function Tracks({ report, book, active, select, issues, timing }: {
         const tick = index % 6 === 0 || index === 23;
         const axis = <span aria-hidden="true">{tick && at}</span>;
         if (!slot) {
-          return <span key={at} className="me-cell" title={at + ' 尚无到期报告'}>{axis}<i /><i /><i />{live && <i />}</span>;
+          const hint = fixed ? ' 不在所选检查范围内' : ' 尚无到期报告';
+          return <span key={at} className="me-cell" title={at + hint}>{axis}<i /><i /><i />{live && <i />}</span>;
         }
         const qty = counts(slot, book);
         const filled = level(qty.recorded, qty.due);
@@ -89,7 +90,7 @@ function sync(book: number, at: string, view: DetailView) {
 
 function useWindowSelection(report: ExecutionReport, state: ExecutionStatus) {
   const [chosen, setChosen] = useState(() => Number(initialValue('acceptBook')));
-  const [pinned, pin] = useState(() => initialValue('acceptAt'));
+  const [pinned, pin] = useState(() => initialValue('acceptAt') || initialValue('acceptThrough'));
   const [view, setView] = useState<DetailView>(() => {
     const requested = initialValue('acceptOrders');
     return isOrderScope(requested) ? requested : '异常明细';
@@ -127,8 +128,9 @@ function useWindowSelection(report: ExecutionReport, state: ExecutionStatus) {
   return { id, row, timing, gaps, findings, issues, problemTimes, selected, view, select, filter, change, jump };
 }
 
-export function MinuteWindows({ report, state, onAccount, selectDay }: {
+export function MinuteWindows({ report, state, onAccount, selectDay, through, openCheck }: {
   report: ExecutionReport; state: ExecutionStatus; onAccount: (id: number, day: string) => void; selectDay: (day: string) => void;
+  through: string; openCheck: (at: string) => void;
 }) {
   const { id, row, timing, gaps, findings, issues, problemTimes, selected, view, select, filter, change, jump } =
     useWindowSelection(report, state);
@@ -142,10 +144,10 @@ export function MinuteWindows({ report, state, onAccount, selectDay }: {
   return <>
     <section className="me-block" aria-label="分时执行核对">
       <header className="me-section-head">
-        <strong>{report.day} · 09:35–{report.through} {report.closed ? '收盘' : '盘中'}</strong>
+        <strong>{report.day} · 09:35–{report.through} {through ? '检查存档' : report.closed ? '收盘' : '盘中'}</strong>
         <b data-verdict={report.result}>全账户 · {historical && report.result === 'VERIFIED' ? '账本核对通过' : verdict[report.result]}</b>
         {report.reconstructed ? <span>按账本复核于 {stamp(state.asOf)}</span>
-          : <span>{origins[last.origin]}于 {stamp(last.checkedAt)}</span>}
+          : <span title={'最近保存 ' + stamp(last.checkedAt)}>{origins[last.origin]}于 {stamp(last.firstCheckedAt)}</span>}
         {!historical && <span className={gaps.length ? 'me-warn' : ''}>
           按时检查 {ratio(times, report.windows.length)} 个窗口</span>}
         <select aria-label="验收账户" value={id} onChange={event => filter(Number(event.target.value))}>
@@ -154,6 +156,7 @@ export function MinuteWindows({ report, state, onAccount, selectDay }: {
         </select>
         {row && <button type="button" onClick={() => onAccount(id, report.day)}>查看 #{id} 账本</button>}
       </header>
+      {through && <p className="me-note">此处仅展示截至 {through} 的已存检查，含该次检查的后续修订。任务状态和最近交易日仍显示最新情况，另开的账本与行情可查看全日。</p>}
       {historical ? <p className="me-note">验收服务启用前的记录，仅作历史复核。{report.reconstructed && '本次按留存证据计算，不写入自动验收记录。'}
         {state.activatedAt && '服务启用于 ' + stamp(state.activatedAt) + '。'}</p>
         : <p className="me-note">整日验收 · <b data-verdict={report.session}>{sessionText(report.session)}</b>
@@ -177,8 +180,9 @@ export function MinuteWindows({ report, state, onAccount, selectDay }: {
           <span>{problemTimes.length} 个异常时点</span>
           <button type="button" disabled={!problemTimes.length} onClick={() => jump(true)}>下一异常</button></div>
       </div>
-      <Tracks report={report} book={id} active={selected.at} select={select} issues={issues} timing={timing} />
+      <Tracks report={report} book={id} active={selected.at} select={select} issues={issues} timing={timing} fixed={!!through} />
       <WindowEvidence report={report} selected={selected} book={id} findings={findings.filter(f => f.at === selected.at)}
+        openCheck={selected.at === through ? undefined : () => openCheck(selected.at)}
         orders={orders} showOrders={() => change('related')} check={state.checks.find(c => c.through === selected.at)} />
     </section>
     <MinuteExecutionDetails state={state} report={report} book={id} active={selected.at}
