@@ -164,8 +164,14 @@ def report(path, through=END, *, prior=False):
             except (KeyError, OSError, ValueError, TypeError):
                 record["startsError"] = "多起点账户未通过核验，已保留其他复验结果"
         if through == END and not prior and "cashStarts" in record:
-            from . import earnings_check, forward
+            from . import early_public, earnings_check, forward
             add_quality(path.parent, record)
+            try:
+                earlier = early_public.public(path.parent)
+                if earlier:
+                    record["earlier"] = earlier
+            except (KeyError, OSError, ValueError, TypeError, IndexError):
+                record["earlierError"] = "早期交易日、持仓或归因与档案不符，已保留五年研究"
             try:
                 checks = earnings_check.read(path.parent, record["cashStarts"])
                 if checks:
