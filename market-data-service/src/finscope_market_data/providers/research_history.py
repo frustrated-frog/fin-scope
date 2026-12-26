@@ -37,6 +37,50 @@ async def partition(http, kind, day):
     else:
         report = "RPT_VALUEANALYSIS_DET" if valuation else "RPT_LICO_FN_CPD"
         columns = COLUMNS[kind]
+    items = await _section(http, report, field, filters, columns, day)
+    rows = []
+    for code, item in items:
+        if valuation:
+            rows.append((code, item["SECURITY_NAME_ABBR"], numeric(item["TOTAL_MARKET_CAP"]),
+                         numeric(item["PE_TTM"]), numeric(item["PB_MRQ"])))
+        elif item.get("NOTICE_DATE") and item.get("UPDATE_DATE"):
+            announced = date.fromisoformat(item["NOTICE_DATE"][:10])
+            revision = max(announced, date.fromisoformat(item["UPDATE_DATE"][:10]))
+            if statement and announced >= day:
+                rows.append((code, str(announced), str(revision), numeric(item[metric])))
+            elif announced >= day:
+                rows.append((code, item["SECURITY_NAME_ABBR"], str(announced), str(revision),
+                             numeric(item["WEIGHTAVG_ROE"], 100), numeric(item["YSTZ"], 100),
+                             numeric(item["SJLTZ"], 100)))
+    if not rows:
+        raise ValueError("历史截面行数不完整")
+    return rows
+
+
+async def quality_partition(http, kind, day):
+    """Include statement scope, dated amounts and market ratios without altering shared storage."""
+    if kind == "ratios":
+        columns = "TOTAL_MARKET_CAP,PS_TTM,PE_TTM,PCF_OCF_TTM"
+        items = await _section(http, "RPT_VALUEANALYSIS_DET", "TRADE_DATE", f"(TRADE_DATE='{day}')",
+                               "SECUCODE,TRADE_DATE," + columns, day)
+        return {code: [numeric(row[k]) for k in columns.split(",")] for code, row in items}
+    if kind not in ("income", "cash"):
+        raise ValueError("未知质量成长数据类型")
+    report, metric = STATEMENTS["netProfit" if kind == "income" else "operatingCashFlow"]
+    fields = ["TOTAL_OPERATE_INCOME", metric] if kind == "income" else [metric]
+    columns = "SECUCODE,REPORT_DATE,ORG_TYPE,CURRENCY,NOTICE_DATE,UPDATE_DATE," + ",".join(fields)
+    filters = f"(REPORT_DATE='{day}')" + '(SECURITY_TYPE_CODE="058001001")(CURRENCY="CNY")'
+    items = await _section(http, report, "REPORT_DATE", filters, columns, day)
+    rows = {}
+    for code, row in items:
+        if row["CURRENCY"] != "CNY":
+            raise ValueError("非人民币财报")
+        dates = [str(date.fromisoformat(row[k][:10])) if row[k] else None for k in ("NOTICE_DATE", "UPDATE_DATE")]
+        rows[code] = [*dates, row["ORG_TYPE"], *(numeric(row[k]) for k in fields)]
+    return rows
+
+
+async def _section(http, report, field, filters, columns, day):
     params = dict(reportName=report, filter=filters, columns=columns, sortColumns="SECUCODE", sortTypes="1",
                   pageSize=500, source="WEB", client="WEB")
     page, expected, pages = 1, None, 1
@@ -59,18 +103,7 @@ async def partition(http, kind, day):
             code, market = symbol.split(".")
             if not (market == "SH" and code.startswith("6") or market == "SZ" and code.startswith(("0", "3"))):
                 continue
-            if valuation:
-                rows.append((code, item["SECURITY_NAME_ABBR"], numeric(item["TOTAL_MARKET_CAP"]),
-                             numeric(item["PE_TTM"]), numeric(item["PB_MRQ"])))
-            elif item.get("NOTICE_DATE") and item.get("UPDATE_DATE"):
-                announced = date.fromisoformat(item["NOTICE_DATE"][:10])
-                revision = max(announced, date.fromisoformat(item["UPDATE_DATE"][:10]))
-                if statement and announced >= day:
-                    rows.append((code, str(announced), str(revision), numeric(item[metric])))
-                elif announced >= day:
-                    rows.append((code, item["SECURITY_NAME_ABBR"], str(announced), str(revision),
-                                 numeric(item["WEIGHTAVG_ROE"], 100), numeric(item["YSTZ"], 100),
-                                 numeric(item["SJLTZ"], 100)))
+            rows.append((code, item))
         page += 1
     if len(seen) != expected or not rows:
         raise ValueError("历史截面行数不完整")
