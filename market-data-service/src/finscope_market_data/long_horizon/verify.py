@@ -54,7 +54,7 @@ def transaction(event, prior, bar, volume, sellable, *, friction=1):
     return -sign * gross - fee
 
 
-def account(path, tape, first, *, friction=1, delay=1):
+def account(path, tape, first, *, friction=1, delay=1, on_mark=None):
     """Rebuild balances in integer cents using yesterday's inventory and the original quotes."""
     require(friction in (1, 2) and delay in (1, 2), "未知交易压力情景")
     columns = {code: i for i, code in enumerate(tape.codes)}
@@ -131,11 +131,15 @@ def account(path, tape, first, *, friction=1, delay=1):
                 checks["actions"] += 1
         shares = +shares
         market_value = 0
+        stale = {}
         for code, quantity in shares.items():
-            close = tape.bars[i, columns[code]]["close"]
+            bar = tape.bars[i, columns[code]]
+            close = bar["close"]
             if close > 0:
                 marks[code] = cents(close)
             value = marks[code] * quantity
+            if on_mark and (not close or not bar["volume"]):
+                stale[code] = value
             pnl[code] += value
             market_value += value
         require((row.get("fills", 0), cents(row.get("fees", 0)), row["holdings"]) == (fills, fees, len(shares)),
@@ -144,6 +148,8 @@ def account(path, tape, first, *, friction=1, delay=1):
         equity += sum(pnl.values())
         require(equity == cash + receivable + market_value and cents(row["equity"]) == equity
                 and cents(row["cash"]) == cash and cents(row["receivable"]) == receivable, f"{day} 资产不平")
+        if on_mark:
+            on_mark(row, equity, stale)
         checks["fills"] += fills
         checks["accountDays"] += 1
     require(not orders, "存在区间外委托")
