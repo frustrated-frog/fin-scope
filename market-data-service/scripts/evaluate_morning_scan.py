@@ -30,6 +30,31 @@ def evaluate(database, codes, first, last, *, all_offsets=False):
     return report
 
 
+def leader_lines(leaders):
+    lines = [f"**固定前三名**　少于 6 只跳过 {leaders['short']} 日，"
+             f"任一起点有边界并列 {leaders['tied']} 日。", '']
+    if not leaders['shared']:
+        return lines
+    lines.extend(['| 范围 | 名额 | 原版抓涨 | 收缩抓涨 | 全池等权预期 | 原版缺价 | 收缩缺价 | 抓涨变化范围 |',
+                  '|---|---:|---:|---:|---:|---:|---:|---:|'])
+    for key, title in [('strict', '无边界并列'), ('shared', '并列均分在内')]:
+        result = leaders[key]
+        if result:
+            lines.append(f"| {title} | {result['slots']} | {result['baseUp']:.2f} | {result['trialUp']:.2f} "
+                         f"| {result['poolUp']:.2f} | {result['baseMissing']:.2f} | {result['trialMissing']:.2f} "
+                         f"| {result['gainLower']:+.2f} 至 {result['gainUpper']:+.2f} |")
+    lines.append('')
+    interval = leaders['shared'].get('gainBlockInterval95')
+    if interval:
+        lines.extend([f'含并列时，每个名额已确认抓涨率变化的 95% 区间为 '
+                      f'{interval[0] * 100:+.2f} 至 {interval[1] * 100:+.2f} 个百分点。', ''])
+    shared = leaders['shared']
+    lines.extend([f"全池等权预期中有 {shared['poolMissing']:.2f} 个名额缺价。"
+                  f"含并列时，相对全池等权，收缩后的抓涨净增范围为 "
+                  f"{shared['excessLower']:+.2f} 至 {shared['excessUpper']:+.2f} 次。", ''])
+    return lines
+
+
 def markdown(report):
     source = report['source']
     lines = ['# 尾盘预测次日开盘至十点 · 重训日期检验', '',
@@ -40,7 +65,10 @@ def markdown(report):
              '交易口径要求尾盘入场、次日开盘和十点代理线有成交额且有价格区间。'
              '价格口径只要求开盘和十点线有成交额。未核验公司行动、历史风险警示及实际成交。仅供研究。', '',
              '各起点共用同一批股票和日期，按起点取均值，样本只计一次。'
-             '满 20 个有效日时按连续五个有效日分块，同日所有起点一起重采样。', '']
+             '满 20 个有效日时按连续五个有效日分块，同日所有起点一起重采样。', '',
+             '每天在合并名单按概率排前三，不设 50% 门槛。并列时仅均分剩余名额。'
+             '全池等权预期按当天全部股票的已确认上涨占比乘以 3 计算。'
+             '缺价保留名额，抓涨变化范围按同股同日共享一个未知结果计算。', '']
     for mode, label in [('price', '价格强度'), ('volume', '估算量比')]:
         lines.extend([f'## {label}扫描', ''])
         for target, title in [('trade', '交易口径'), ('price', '价格口径')]:
@@ -69,6 +97,8 @@ def markdown(report):
             if s['gainBlockInterval95']:
                 low, high = s['gainBlockInterval95']
                 lines.extend([f'准确率差的 95% 区间为 {low * 100:+.2f} 至 {high * 100:+.2f} 个百分点。', ''])
+            if s.get('leaders'):
+                lines.extend(leader_lines(s['leaders']))
     lines.extend(['判涨数量贡献按每天有效样本的上涨比例估算，判对增量减去它得到选股贡献。'
                   '固定名额时先选股再结算，缺价保留名额。Brier 越低越好。各起点不代表多次独立验证。', ''])
     return '\n'.join(lines)

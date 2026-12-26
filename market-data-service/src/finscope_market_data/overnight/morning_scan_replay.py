@@ -3,7 +3,7 @@ from statistics import fmean, median
 
 import numpy as np
 
-from finscope_market_data.overnight import morning_move, morning_pool
+from finscope_market_data.overnight import morning_leaders, morning_move, morning_pool
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.tail_selection import CUTOFFS
 
@@ -145,7 +145,12 @@ def compare(panel, *, all_offsets=False):
                       for g in selected]
         if len(set(identities)) != 1:
             raise ValueError('Different issued names across morning model schedules')
-        summary[mode] = {target: summarize([g[target] for g in selected]) for target in TARGETS}
+        summary[mode] = {}
+        for target in TARGETS:
+            result = summarize([g[target] for g in selected])
+            if result:
+                result['leaders'] = morning_leaders.compare([g['days'] for g in selected], target)
+            summary[mode][target] = result
     return dict(version=VERSION, trial=morning_pool.VERSION, origin='REPLAY', eligible=False, prospective=False,
                 warmup=WARMUP, refresh=REFRESH, lookback=LOOKBACK,
                 lists=panel.lists, schedules=schedules, summary=summary)

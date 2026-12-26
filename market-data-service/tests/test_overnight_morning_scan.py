@@ -149,6 +149,9 @@ def test_refits_are_staggered_but_scores_cover_the_same_dates_once(monkeypatch):
     assert summary['meanFixedQuota']['replaced'] == scores['fixedQuota']['replaced']
     result['source'] = dict(counts=CODES, first=DATES[0], last=DATES[182])
     assert '固定原判涨名额' in cli.markdown(result)
+    assert '固定前三名' in cli.markdown(result)
+    assert summary['leaders']['shared']['slots'] == 22 * 3
+    assert summary['leaders']['shared']['gain'] == 0
     assert result['summary']['volume']['trade'] is None
     with pytest.raises(ValueError, match='Inconsistent coverage'):
         replay.summarize([scores, {**scores, 'history': scores['history'][1:]}])

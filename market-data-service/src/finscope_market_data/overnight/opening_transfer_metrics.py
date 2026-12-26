@@ -33,15 +33,22 @@ def selection_effect(pairs):
     selection = gain - volume
     result = {'days': len(daily), 'samples': int(sum(counts)), 'base': int(sum(base)), 'trial': int(sum(trial)),
               'gain': int(sum(gain)), 'callCountEffect': float(sum(volume)), 'stockEffect': float(sum(selection))}
-    if len(daily) >= 20:
-        # Sample contiguous runs of five observed days on a circle, keeping all lists together.
-        n = len(daily)
-        starts = np.random.default_rng(2026).integers(n, size=(5000, (n + 4) // 5))
-        draws = ((starts[:, :, None] + np.arange(5)) % n).reshape(len(starts), -1)[:, :n]
-        sizes = counts[draws].sum(axis=1)
-        for name, delta in (('gain', gain), ('stock', selection)):
-            rates = delta[draws].sum(axis=1) / sizes
-            result[name + 'BlockInterval95'] = np.quantile(rates, [.025, .975]).tolist()
+    result.update(block_intervals(counts, gain=gain, stock=selection))
+    return result
+
+
+def block_intervals(counts, **changes):
+    """Sample five consecutive dates on a circle after combining all lists from each date."""
+    n = len(counts)
+    if n < 20:
+        return {}
+    starts = np.random.default_rng(2026).integers(n, size=(5000, (n + 4) // 5))
+    draws = ((starts[:, :, None] + np.arange(5)) % n).reshape(len(starts), -1)[:, :n]
+    sizes = np.asarray(counts)[draws].sum(axis=1)
+    result = {}
+    for name, delta in changes.items():
+        rates = np.asarray(delta)[draws].sum(axis=1) / sizes
+        result[name + 'BlockInterval95'] = np.quantile(rates, [.025, .975]).tolist()
     return result
 
 
