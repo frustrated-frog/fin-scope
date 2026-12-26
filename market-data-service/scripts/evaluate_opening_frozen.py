@@ -14,6 +14,7 @@ from finscope_market_data.overnight.return_distribution import digest
 def evaluate(inputs):
     return {'version': opening_frozen.VERSION, 'trialVersion': opening_resolution.VERSION,
             **({'flatHistoryVersion': inputs['flatHistoryVersion']} if 'flatHistoryVersion' in inputs else {}),
+            **({'activityShiftVersion': inputs['activityShiftVersion']} if 'activityShiftVersion' in inputs else {}),
             'eligible': False, 'through': inputs['report']['through'], 'inputsId': digest(inputs),
             'groups': opening_frozen.compare(inputs), 'inputs': inputs}
 
@@ -51,7 +52,15 @@ def _history_summary(group):
             f"其中判涨数量变化贡献 {effect['callCountEffect']:+.2f} 条，选股贡献 {effect['stockEffect']:+.2f} 条。")
 
 
-def _price_lines(check, trial, corrected):
+def _shift_quota(quota):
+    return (f"按平盘修正原定的 {quota['slots']} 个名额核对量价条件修正，换股 {quota['replaced']} 次。"
+            f"确认上涨 {quota['baseUp']} → {quota['trialUp']} 次，"
+            f"缺结果 {quota['baseMissing']} → {quota['trialMissing']} 次。"
+            f"考虑缺失后上涨次数差为 {quota['minGain']:+} 至 {quota['maxGain']:+}。"
+            f"跳过边界并列 {quota['tied']} 组、概率不齐 {quota['incomplete']} 组。")
+
+
+def _price_lines(check, trial, corrected, shifted=None):
     lines = ['', '### 当天冻结的十点价格', '',
              '按冻结首根到十点收价独立判涨。单一价格可核对方向，不能据此认定成交。缺价不补取，不改写交易结算。',
              f"共 {check['days']} 天 {check['quotes']} 条报价，取得有效价格 {check['samples']} 条，"
@@ -62,10 +71,13 @@ def _price_lines(check, trial, corrected):
     if check['scores']:
         lines.extend(['', '| 配对范围 | 方法 | 命中 / 样本 | 命中率 | 抓涨 | 漏涨 | 误报 |',
                       '|---|---|---:|---:|---:|---:|---:|'])
+        methods = [('primary', '主预测'), ('trial', trial), ('flatHistory', corrected)]
+        if shifted:
+            methods.append(('activityShift', shifted))
         for key, label in [('scores', '全部配对'), ('verifiedScores', '已核除权')]:
             if not check[key]:
                 continue
-            for field, name in [('primary', '主预测'), ('trial', trial), ('flatHistory', corrected)]:
+            for field, name in methods:
                 lines.append(f"| {label} | {name} | {_score(check[key].get(field))} |")
         paired = check['scores']
         primary = paired['primary']
@@ -73,6 +85,10 @@ def _price_lines(check, trial, corrected):
                       f"全猜未涨命中 {primary['samples'] - primary['up']} 条。"
                       f"主预测、量价校准和平盘修正的 Brier 误差依次为 {primary['brier']:.5f}、"
                       f"{paired['trial']['brier']:.5f}、{paired['flatHistory']['brier']:.5f}。"])
+        if shifted:
+            lines.append(f"{shifted}的 Brier 误差为 {paired['activityShift']['brier']:.5f}。")
+    elif shifted:
+        lines.extend(['', '暂无四种概率齐全且十点价格有效的配对样本。'])
     else:
         lines.extend(['', '暂无三种概率齐全且十点价格有效的配对样本。'])
     if quota := check.get('flatHistoryQuota'):
@@ -83,6 +99,8 @@ def _price_lines(check, trial, corrected):
                        f"缺有效价格 {quota['baseMissing']} → {quota['trialMissing']} 次。"
                        f"计入未知结果后，上涨次数差为 {quota['minGain']:+} 至 {quota['maxGain']:+}。")
         lines.extend(['', summary + f"跳过边界并列 {quota['tied']} 组、概率不齐 {quota['incomplete']} 组。"])
+    if quota := check.get('activityShiftQuota'):
+        lines.extend(['', _shift_quota(quota)])
     differences = [r for r in check['rows'] if 'up' in r and (not r['tradeLabel'] or r.get('directionChanged'))]
     if differences:
         lines.extend(['', '| 兑现日 | 股票 | 09:35 价 / 元 | 10:00 价 / 元 | 价格方向 | 交易结算 |',
@@ -96,6 +114,7 @@ def _price_lines(check, trial, corrected):
 
 def markdown(result):
     history = 'flatHistoryVersion' in result
+    activity_shift = 'activityShiftVersion' in result
     lines = ['# 开盘方向复盘', '', f"截至 {result['through'][:19].replace('T', ' ')}，上海时间。",
              '核对 09:35 至 10:00 的涨跌。上涨概率超过 50% 才判涨，平盘计未涨。'
              '同日同股同费率只计一次。使用原榜首次有效交易结算，缺失或冲突不计分。', '']
@@ -106,6 +125,7 @@ def markdown(result):
         supplemented = group['mode'] == 'HISTORY_ON_FROZEN_RESOLUTION'
         trial = ('量价校准 · ' if history else '') + ('事后试算' if refit else '冻结试验')
         corrected = '平盘修正 · ' + ('事后试算' if refit or supplemented else '已冻结')
+        shifted = None
         if refit:
             title = '主预测与两项事后试算'
             note = ('主预测取当时实际冻结值。试算使用同一首根报价和后来取得的历史训练档案。'
@@ -118,6 +138,20 @@ def markdown(result):
             note = '三种概率均取当天冻结值。' if history else '两种概率均取当天冻结值。'
         if not history:
             title = f'主预测与{trial}'
+        if activity_shift:
+            sealed = group['mode'] == 'FROZEN_PAIR'
+            shifted = '量价条件修正 · ' + ('已冻结' if sealed else '事后试算')
+            if sealed:
+                title = '主预测与三项冻结试验'
+                note = '四种概率均取当天冻结值。'
+            elif group['mode'] == 'SHIFT_ON_FROZEN_HISTORY':
+                title = '三种冻结概率与事后量价条件修正'
+                note = '仅补算量价条件修正，复用冻结的平盘概率和开盘参照，不计入前向成绩。'
+            elif refit:
+                title = '主预测与三项事后试算'
+            else:
+                title = '主预测、冻结量价与两项事后试算'
+                note = '量价校准取当天冻结值，平盘与量价条件修正均为事后试算，不计入前向成绩。'
         lines.extend([f"## {title} · 往返 {group['costBps']:g} 基点", '', note, '',
                       '| 兑现日 | 冻结 | 方法 | 命中 / 样本 | 命中率 | 抓涨 | 漏涨 | 误报 |',
                       '|---|---:|---|---:|---:|---:|---:|---:|'])
@@ -129,6 +163,8 @@ def markdown(result):
             lines.append(f"| {stamp} | — | {trial} | {_score(item['paired'].get('trial'))} |")
             if history:
                 lines.append(f"| {stamp} | — | {corrected} | {_score(item['paired'].get('flatHistory'))} |")
+            if shifted:
+                lines.append(f"| {stamp} | — | {shifted} | {_score(item['paired'].get('activityShift'))} |")
         actual, paired = group['actual'], group['paired']
         settled = actual['samples'] if actual else 0
         checked = group['verified'].get('primary', {}).get('samples', 0)
@@ -148,6 +184,11 @@ def markdown(result):
                           '以每天随机选出同样数量股票的预期命中数为对照，预期值可以是小数。'])
             if history:
                 lines.append(_history_summary(group))
+            if shifted:
+                changes = group['activityShiftChanges']
+                lines.append(f"{shifted}相对平盘修正多抓到 {changes['recovered']} 次上涨，新增 {changes['falseAlarms']} 次误报，"
+                             f"少抓到 {changes['missed']} 次上涨，避免 {changes['avoided']} 次误报。"
+                             f"同样本 Brier 误差为 {paired['activityShift']['brier']:.5f}。")
         if quota := group.get('flatHistoryQuota'):
             lines.extend(['', '仅比较 09:40 已结束取价的交易日。按每日量价判涨数固定名额，再按修正概率重排，缺结算不补位。'
                           f"共 {quota['slots']} 个名额，换股 {quota['replaced']} 次。"
@@ -155,8 +196,10 @@ def markdown(result):
                           f"未结算 {quota['baseMissing']} → {quota['trialMissing']} 次。"
                           f"计入换股中所有未知结果后，上涨次数差最少 {quota['minGain']:+}，最多 {quota['maxGain']:+}。"
                           f"跳过边界并列 {quota['tied']} 组、概率不齐 {quota['incomplete']} 组。"])
+        if quota := group.get('activityShiftQuota'):
+            lines.extend(['', _shift_quota(quota)])
         if check := group.get('priceCheck'):
-            lines.extend(_price_lines(check, trial, corrected))
+            lines.extend(_price_lines(check, trial, corrected, shifted))
         for day in group['days']:
             lines.extend(['', f"### {day['day']} 逐股核对", ''])
             if 'trainingThrough' in day:
@@ -164,6 +207,9 @@ def markdown(result):
                 lines.extend([f"试算训练与校准截至 {day['trainingThrough']}，可对照的训练样本摘要{note}。", ''])
             extras = f' 平盘 / 有效日 | {corrected} |' if history else ''
             columns = '---:|---:|' if history else ''
+            if shifted:
+                extras += f' {shifted} |'
+                columns += '---:|'
             lines.extend([f'| 股票 | 原榜 | 冻结时刻 | 09:35 价 / 元 | 主预测 | {trial} |{extras} 实际涨跌 | 除权 |',
                           f'|---|---|---|---:|---:|---:|{columns}---:|---|'])
             for row in group['rows']:
@@ -180,6 +226,8 @@ def markdown(result):
                               if 'flatHistorySamples' in row else '—')
                     fallback = ' · 沿用量价' if row.get('flatHistoryFallback') else ''
                     extra = f"{counts} | {_probability(row, 'flatHistory')}{fallback} | "
+                if shifted:
+                    extra += f"{_probability(row, 'activityShift')} | "
                 lines.append(f"| {name} {symbol} | {'、'.join(row['cutoffs'])} | {row['frozenAt'][11:19]} | "
                              f"{row['close']:.2f} | {_probability(row, 'primary')} | {_probability(row, 'trial')} | "
                              f"{extra}{move} | {verified} |")
@@ -187,13 +235,15 @@ def markdown(result):
     return '\n'.join(lines) + '\n'
 
 
-def run(database, output, *, count=5, archive=None, flat_history=False):
+def run(database, output, *, count=5, archive=None, flat_history=False, activity_shift=False):
     now = datetime.now(ZoneInfo('Asia/Shanghai')).replace(tzinfo=None)
     if archive:
         saved = json.loads(archive.read_text())
         inputs = saved['inputs']
         if (saved['version'] != opening_frozen.VERSION or saved['trialVersion'] != opening_resolution.VERSION
                 or saved.get('flatHistoryVersion') != inputs.get('flatHistoryVersion')
+                or saved.get('activityShiftVersion') != inputs.get('activityShiftVersion')
+                or (activity_shift and 'activityShiftVersion' not in inputs)
                 or (flat_history and 'flatHistoryVersion' not in inputs) or saved['inputsId'] != digest(inputs)):
             raise ValueError('Wrong version or modified evaluation inputs')
     else:
@@ -201,7 +251,7 @@ def run(database, output, *, count=5, archive=None, flat_history=False):
             raise ValueError('Choose between 1 and 60 sessions')
         with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro')) as db:
             db.execute('BEGIN')
-            inputs = opening_frozen.capture(db, now, count, flat_history=flat_history)
+            inputs = opening_frozen.capture(db, now, count, flat_history=flat_history, activity_shift=activity_shift)
     result = evaluate(inputs)
     output.mkdir(parents=True, exist_ok=True)
     path = output / now.strftime('%Y%m%d-%H%M%S-%f.json')
@@ -225,6 +275,9 @@ if __name__ == '__main__':
     parser.add_argument('--count', type=int, default=5, help='Number of recent exchange sessions to read')
     parser.add_argument('--flat-history', action='store_true',
                         help='Compare per-stock flat-rate correction and separately score sealed 10:00 prices')
+    parser.add_argument('--activity-shift', action='store_true',
+                        help='Compare conditional odds to flat history and keep retrospective scores separate')
     parser.add_argument('--output', type=Path, default=Path('data/overnight-opening-frozen'))
     args = parser.parse_args()
-    run(args.database, args.output, count=args.count, archive=args.archive, flat_history=args.flat_history)
+    run(args.database, args.output, count=args.count, archive=args.archive,
+        flat_history=args.flat_history, activity_shift=args.activity_shift)

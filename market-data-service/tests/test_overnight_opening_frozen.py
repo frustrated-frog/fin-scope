@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from finscope_market_data.overnight import opening_flat_history, opening_frozen, opening_frozen_prices, opening_marks
-from finscope_market_data.overnight import opening_resolution, opening_window
+from finscope_market_data.overnight import opening_activity_shift, opening_direction, opening_resolution, opening_window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.provider import MinuteBatch
 from finscope_market_data.providers.baostock_actions import BaostockActionProvider
@@ -75,8 +75,9 @@ def test_missing_frozen_trial_keeps_replay_separate_with_same_day_and_no_new_bar
     original = {c: q[field] for c, q in item['quotes'].items()}
     plan['activityModel']['shape'].pop('resolution')
     item['plan'] = opening_window.seal({k: v for k, v in plan.items() if k != 'fingerprint'})
+    excluded = ('fingerprint', field, opening_flat_history.FIELD, opening_activity_shift.FIELD)
     for c, q in item['quotes'].items():
-        payload = {k: v for k, v in q.items() if k not in ('fingerprint', field, opening_flat_history.FIELD)}
+        payload = {k: v for k, v in q.items() if k not in excluded}
         item['quotes'][c] = opening_window.seal({**payload, 'planId': item['plan']['fingerprint']})
     result, = opening_frozen.compare(evidence)
     assert result['mode'] == 'REFIT_ON_FROZEN_BAR'
@@ -84,6 +85,10 @@ def test_missing_frozen_trial_keeps_replay_separate_with_same_day_and_no_new_bar
     replay, = opening_frozen.compare(extended)
     assert replay['mode'] == 'REFIT_ON_FROZEN_BAR'
     assert replay['paired']['flatHistory']['samples'] == 2
+    shifted = cli.evaluate({**extended, 'activityShiftVersion': opening_activity_shift.VERSION})
+    assert shifted['groups'][0]['mode'] == 'REFIT_ON_FROZEN_BAR'
+    assert shifted['groups'][0]['paired']['activityShift']['samples'] == 2
+    assert '主预测与三项事后试算' in cli.markdown(shifted)
     assert all(r['flatHistory'] <= original[r['code']] for r in replay['rows'])
     malformed = deepcopy(extended)
     malformed['evidence'][0]['refit']['activityModel']['shape']['resolution']['statsId'] = 'modified'
@@ -169,10 +174,12 @@ def test_only_missing_history_is_rebuilt_when_resolution_was_already_sealed(mixe
     item, = evidence['evidence']
     plan = item['plan']
     flags = plan['activityModel']['shape']['resolution'].pop('flatHistory')
+    plan['activityModel']['shape']['resolution'].pop('activityShiftVersion')
     plan = opening_window.seal({k: v for k, v in plan.items() if k != 'fingerprint'})
     auto.store.put(opening_window.plan_key(DAY), plan)
     for code, quote in item['quotes'].items():
-        prior = {k: v for k, v in quote.items() if k not in ('fingerprint', opening_flat_history.FIELD)}
+        prior = {k: v for k, v in quote.items()
+                 if k not in ('fingerprint', opening_flat_history.FIELD, opening_activity_shift.FIELD)}
         auto.store.put(opening_window.quote_key(DAY, code),
                        opening_window.seal({**prior, 'planId': plan['fingerprint']}))
 
@@ -186,6 +193,9 @@ def test_only_missing_history_is_rebuilt_when_resolution_was_already_sealed(mixe
     assert 'refit' not in captured and captured['historyOnly'] == flags
     summary, = opening_frozen.compare(inputs)
     assert summary['mode'] == 'HISTORY_ON_FROZEN_RESOLUTION'
+    shifted = cli.evaluate({**inputs, 'activityShiftVersion': opening_activity_shift.VERSION})
+    assert shifted['groups'][0]['mode'] == 'HISTORY_ON_FROZEN_RESOLUTION'
+    assert '主预测、冻结量价与两项事后试算' in cli.markdown(shifted)
     assert '修正结果不计前向成绩' in cli.markdown(cli.evaluate(inputs))
     for row in summary['rows']:
         sealed = item['quotes'][row['code']]
@@ -211,6 +221,104 @@ def marked(mixed_opening, evidence):
     auto.store.put(opening_marks.key(DAY, CODES[4]), {'frozenAt': start.isoformat()})
     with auto.service.store.connect() as db:
         return opening_frozen.capture(db, START.replace(hour=11), 1, flat_history=True)
+
+
+def test_shift_uses_only_sealed_inputs_and_is_not_an_available_primary(mixed_opening, marked, tmp_path):
+    auto, _, _ = mixed_opening
+    field = opening_activity_shift.FIELD
+    with auto.service.store.connect() as db:
+        inputs = opening_frozen.capture(db, START.replace(hour=11), 1, activity_shift=True)
+        early = opening_frozen.capture(db, START.replace(minute=39), 1, activity_shift=True)
+    assert 'activityShiftQuota' not in opening_frozen.compare(early)[0]
+    assert 'activityShiftVersion' not in marked
+    assert 'activityShift' not in opening_frozen.compare(marked)[0]['paired']
+    item, = inputs['evidence']
+    assert 'refit' not in item and 'historyOnly' not in item
+    plan = item['plan']
+    resolution = plan['activityModel']['shape']['resolution']
+    assert resolution['activityShiftVersion'] == opening_activity_shift.VERSION
+    assert field not in opening_direction.FIELDS
+    assert field not in opening_direction.available_fields(plan['cohortModel'], plan['activityModel'], plan['model'])
+    assert all(field in row and row['probability'] == row[opening_direction.BASE] for row in item['quotes'].values())
+    report = inputs['report']
+    assert report['activityShiftByStock'][0]['comparison']['samples'] == 2
+    for part in report['groups']:
+        assert part['accuracy']['activityShiftComparison']['previousField'] == opening_flat_history.FIELD
+        assert 'activityShiftQuota' in part['windows'][0]
+    result = cli.evaluate(inputs)
+    group, = result['groups']
+    assert group['mode'] == 'FROZEN_PAIR'
+    assert {s['samples'] for s in group['paired'].values()} == {2}
+    assert all(row['activityShift'] == item['quotes'][row['code']][field] for row in group['rows'])
+    assert group['priceCheck']['scores']['activityShift'] == report['priceDirection']['scores'][field]
+    for key in ('quotes', 'slots', 'replaced', 'incomplete', 'tied'):
+        assert group['priceCheck']['activityShiftQuota'][key] == group['activityShiftQuota'][key]
+    assert group['activityShiftQuota']['slots'] == sum(r['flatHistory'] > .5 for r in group['rows'])
+    saved = tmp_path / 'shift.json'
+    saved.write_text(json.dumps(result))
+    rerun = cli.run(None, tmp_path, archive=saved, activity_shift=True)
+    text = rerun.with_suffix('.md').read_text()
+    assert json.loads(rerun.read_text()) == result and text == cli.markdown(result)
+    assert '四种概率均取当天冻结值' in text and '量价条件修正 · 已冻结' in text
+    assert '量价条件修正 · 事后试算' not in text
+    with pytest.raises(ValueError, match='activity shift version'):
+        opening_frozen.compare({**inputs, 'activityShiftVersion': 'unknown'})
+
+
+def test_shift_rejects_removed_or_changed_quoted_values_and_invalid_plan_versions(evidence):
+    item, = evidence['evidence']
+    plan = item['plan']
+    field = opening_activity_shift.FIELD
+    code, quote = next(iter(item['quotes'].items()))
+    through = START.replace(hour=11)
+    without = {k: v for k, v in quote.items() if k not in ('fingerprint', field)}
+    assert not opening_window.verified_quote(plan, code, opening_window.seal(without), through)
+    changed = opening_window.seal({**without, field: quote[field] + .001})
+    assert not opening_window.verified_quote(plan, code, changed, through)
+    for bad in ['next', None]:
+        altered = deepcopy(plan)
+        altered.pop('fingerprint')
+        altered['activityModel']['shape']['resolution']['activityShiftVersion'] = bad
+        assert not opening_window.valid_plan(opening_window.seal(altered), DAY, through)
+    altered = deepcopy(plan)
+    altered.pop('fingerprint')
+    altered['directionSelection']['field'] = field
+    assert not opening_window.valid_plan(opening_window.seal(altered), DAY, through)
+    altered = deepcopy(plan)
+    altered.pop('fingerprint')
+    altered['activityModel']['shape']['resolution'].pop('flatHistory')
+    assert not opening_window.valid_plan(opening_window.seal(altered), DAY, through)
+
+
+def test_pre_shift_plan_reuses_its_flat_probabilities_without_refit(mixed_opening, evidence, monkeypatch):
+    auto, _, _ = mixed_opening
+    item, = evidence['evidence']
+    plan = item['plan']
+    plan['activityModel']['shape']['resolution'].pop('activityShiftVersion')
+    old = opening_window.seal({k: v for k, v in plan.items() if k != 'fingerprint'})
+    auto.store.put(opening_window.plan_key(DAY), old)
+    for code, quote in item['quotes'].items():
+        unsigned = {k: v for k, v in quote.items() if k not in ('fingerprint', opening_activity_shift.FIELD)}
+        prior = opening_window.seal({**unsigned, 'planId': old['fingerprint']})
+        auto.store.put(opening_window.quote_key(DAY, code), prior)
+
+    def forbid_refit(*args):
+        pytest.fail('Rebuilt a sealed flat history or forecast')
+
+    monkeypatch.setattr(opening_window, 'prepare', forbid_refit)
+    monkeypatch.setattr(opening_flat_history, 'freeze', forbid_refit)
+    with auto.service.store.connect() as db:
+        inputs = opening_frozen.capture(db, START.replace(hour=11), 1, activity_shift=True)
+    assert 'activityShiftByStock' not in inputs['report']
+    result = cli.evaluate(inputs)
+    group, = result['groups']
+    assert group['mode'] == 'SHIFT_ON_FROZEN_HISTORY'
+    for row in group['rows']:
+        expected = item['quotes'][row['code']]
+        assert row['flatHistory'] == expected[opening_flat_history.FIELD]
+        assert row['activityShift'] == expected[opening_activity_shift.FIELD]
+    assert '仅补算量价条件修正' in cli.markdown(result)
+    assert '四种概率均取当天冻结值' not in cli.markdown(result)
 
 
 def test_prices_keep_trade_disagreements_and_missing_slots_and_reproduce_offline(marked, tmp_path):

@@ -8,7 +8,7 @@ import pytest
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_accuracy, opening_activity, opening_direction, opening_extremes
 from finscope_market_data.overnight import opening_flat, opening_gap, opening_persistence, opening_update as model
-from finscope_market_data.overnight import opening_ceiling, opening_flat_history, opening_marks
+from finscope_market_data.overnight import opening_activity_shift, opening_ceiling, opening_flat_history, opening_marks
 from finscope_market_data.overnight import opening_resolution, opening_shape
 from finscope_market_data.overnight import opening_review as review, opening_window as window
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
@@ -1340,7 +1340,8 @@ def test_shape_score_is_sealed_as_a_ranking_only_and_uses_no_future_prices(mixed
     previous = {**activity, 'shape': {k: v for k, v in activity['shape'].items() if k != 'resolution'}}
     ranking = window.seal({**unsigned, 'activityModel': previous})
     assert window.valid_plan(ranking, DAY, END)
-    only_score = {k: v for k, v in quote.items() if k not in ('fingerprint', field, opening_flat_history.FIELD)}
+    excluded = ('fingerprint', field, opening_flat_history.FIELD, opening_activity_shift.FIELD)
+    only_score = {k: v for k, v in quote.items() if k not in excluded}
     assert not window.verified_quote(plan, CODES[0], window.seal(only_score), END)
     assert window.verified_quote(ranking, CODES[0], window.seal({**only_score, 'planId': ranking['fingerprint']}), END)
     old = window.seal({**unsigned, 'activityModel': {k: v for k, v in activity.items() if k != 'shape'}})
@@ -1348,6 +1349,7 @@ def test_shape_score_is_sealed_as_a_ranking_only_and_uses_no_future_prices(mixed
     assert not window.verified_quote(old, CODES[0], window.seal({**stripped, 'planId': old['fingerprint']}), END)
     stripped.pop(field)
     stripped.pop(opening_flat_history.FIELD)
+    stripped.pop(opening_activity_shift.FIELD)
     assert window.verified_quote(old, CODES[0], window.seal({**stripped, 'planId': old['fingerprint']}), END)
     with auto.service.store.connect() as db:
         now[0] += timedelta(seconds=1)
@@ -1388,11 +1390,13 @@ def test_flat_history_is_frozen_before_quotes_and_cannot_enter_primary_selection
     assert not window.verified_quote(plan, code, window.seal(payload), END)
     assert not window.verified_quote(plan, code, window.seal({**payload, field: .99}), END)
     unsigned = {k: v for k, v in plan.items() if k != 'fingerprint'}
-    calibration = {k: v for k, v in resolution.items() if k != 'flatHistory'}
+    calibration = {k: v for k, v in resolution.items() if k not in ('flatHistory', 'activityShiftVersion')}
     old_activity = {**activity, 'shape': {**activity['shape'], 'resolution': calibration}}
     old = window.seal({**unsigned, 'activityModel': old_activity})
     assert window.valid_plan(old, DAY, END)
     legacy = {**payload, 'planId': old['fingerprint']}
+    assert not window.verified_quote(old, code, window.seal(legacy), END)
+    legacy.pop(opening_activity_shift.FIELD)
     assert window.verified_quote(old, code, window.seal(legacy), END)
     assert not window.verified_quote(old, code, window.seal({**legacy, field: quote[field]}), END)
     invalid = {**resolution, 'flatHistory': {**resolution['flatHistory'], 'sessions': [DAY]}}

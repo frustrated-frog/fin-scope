@@ -72,4 +72,7 @@ def compare(rows, prices, fields, *, quota):
     if quota:
         result['flatHistoryQuota'] = opening_quota.compare(
             daily.items(), base='trial', trial='flatHistory', target='priceMove')
+        if 'activityShift' in fields:
+            result['activityShiftQuota'] = opening_quota.compare(
+                daily.items(), base='flatHistory', trial='activityShift', target='priceMove')
     return result

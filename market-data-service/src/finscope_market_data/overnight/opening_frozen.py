@@ -3,7 +3,8 @@ from collections import defaultdict
 from datetime import datetime
 from math import isfinite
 
-from finscope_market_data.overnight import opening_flat_history, opening_frozen_prices, opening_marks, opening_quota
+from finscope_market_data.overnight import opening_activity_shift, opening_flat_history, opening_frozen_prices
+from finscope_market_data.overnight import opening_marks, opening_quota, opening_shape
 from finscope_market_data.overnight import opening_resolution, opening_review, opening_update, opening_window
 from finscope_market_data.overnight.models import MinuteBar
 
@@ -11,7 +12,8 @@ VERSION = 'opening-frozen-comparison-v1'
 FIELDS = ('primary', 'trial')
 
 
-def capture(db, through, count, *, flat_history=False):
+def capture(db, through, count, *, flat_history=False, activity_shift=False):
+    flat_history = flat_history or activity_shift
     evidence = []
     report = opening_review.report(db, through, count=count, archive=evidence)
     for item in evidence:
@@ -32,12 +34,14 @@ def capture(db, through, count, *, flat_history=False):
     inputs = {'report': report, 'evidence': evidence}
     if flat_history:
         inputs.update(flatHistoryVersion=opening_flat_history.VERSION, quotaVersion=opening_quota.VERSION)
+        if activity_shift:
+            inputs['activityShiftVersion'] = opening_activity_shift.VERSION
         if report.get('priceDirection'):
             inputs['priceComparisonVersion'] = opening_marks.VERSION
     return inputs
 
 
-def _predictions(item, through, flat_history):
+def _predictions(item, through, flat_history, activity_shift=False):
     plan, quotes = item['plan'], item['quotes']
     day = plan['day']
     if not opening_window.valid_plan(plan, day, through):
@@ -68,6 +72,9 @@ def _predictions(item, through, flat_history):
                 mode = 'HISTORY_ON_FROZEN_RESOLUTION'
             if not opening_flat_history.valid(history, day, codes, source['cohortModel']['trainingId']):
                 raise ValueError('Invalid stock flat history or trading sessions')
+    if activity_shift and mode == 'FROZEN_PAIR' and not all(
+            opening_activity_shift.FIELD in q for q in quotes.values()):
+        mode = 'SHIFT_ON_FROZEN_HISTORY'
     rows = {}
     for code, quote in quotes.items():
         if not opening_window.verified_quote(plan, code, quote, through):
@@ -83,11 +90,19 @@ def _predictions(item, through, flat_history):
                       'frozenAt': quote['frozenAt'], 'close': quote['bar']['close']}
         if flat_history:
             rows[code]['flatHistory'] = None
+            if activity_shift:
+                rows[code]['activityShift'] = None
             if trial is not None:
                 bar = MinuteBar.model_validate(quote['bar'])
                 check = opening_window.history_check(source['activityModel'], code, bar, trial, replay_history=history)
                 computed = check.pop(opening_flat_history.FIELD)
                 rows[code].update(check, flatHistory=values.get(opening_flat_history.FIELD, computed))
+                if activity_shift:
+                    if mode == 'FROZEN_PAIR':
+                        rows[code]['activityShift'] = quote[opening_activity_shift.FIELD]
+                    else:
+                        rows[code]['activityShift'] = opening_window.activity_shift(
+                            source['activityModel'], code, bar, values.get(opening_shape.SCORE), rows[code]['flatHistory'])
     return mode, rows
 
 
@@ -102,11 +117,16 @@ def _stats(rows, fields):
 
 def compare(inputs):
     flat_history = 'flatHistoryVersion' in inputs
+    activity_shift = 'activityShiftVersion' in inputs
     if flat_history and inputs['flatHistoryVersion'] != opening_flat_history.VERSION:
         raise ValueError('Unknown flat history version')
     if 'quotaVersion' in inputs and (not flat_history or inputs['quotaVersion'] != opening_quota.VERSION):
         raise ValueError('Unknown opening quota version')
     fields = (*FIELDS, 'flatHistory') if flat_history else FIELDS
+    if activity_shift:
+        if not flat_history or inputs['activityShiftVersion'] != opening_activity_shift.VERSION:
+            raise ValueError('Unknown activity shift version or missing flat history')
+        fields = (*fields, 'activityShift')
     report = inputs['report']
     if report.get('origin') != 'FORWARD':
         raise ValueError('Expected a forward settlement report')
@@ -130,7 +150,7 @@ def compare(inputs):
         sessions[day] = {}
         if not item['quotes']:
             continue
-        mode, forecasts = _predictions(item, through, flat_history)
+        mode, forecasts = _predictions(item, through, flat_history, activity_shift)
         if mode == 'REFIT_ON_FROZEN_BAR' and item['refit']['model']:
             refit = item['refit']
             sessions[day] = {'trainingThrough': refit['model']['through'],
@@ -164,11 +184,18 @@ def compare(inputs):
             daily[row['day']].append(row)
         group = {'mode': mode, 'costBps': fee, **_stats(rows, fields), 'rows': rows,
                  'days': [{'day': d, **sessions[d], **_stats(daily[d], fields)} for d in sorted(daily, reverse=True)]}
+        if activity_shift:
+            paired = [r for r in rows if r['activityShift'] is not None]
+            group['activityShiftChanges'] = opening_activity_shift.changes(
+                paired, 'flatHistory', 'activityShift', 'actualMove')
         if 'quotaVersion' in inputs:
             closed = [(d, batch) for d, batch in daily.items() if through >= opening_window.bounds(d)[1]]
             if closed:
                 group['flatHistoryQuota'] = opening_quota.compare(
                     closed, base='trial', trial='flatHistory', target='actualMove')
+                if activity_shift:
+                    group['activityShiftQuota'] = opening_quota.compare(
+                        closed, base='flatHistory', trial='activityShift', target='actualMove')
         if prices:
             check = opening_frozen_prices.compare(rows, prices, fields, quota='quotaVersion' in inputs)
             if check:
