@@ -74,15 +74,19 @@ export function MinuteExecution({ compact, open, onAccount }: {
       <strong>普通模拟 · 盘中验收</strong>
       <select aria-label="自动验收交易日" value={day} onChange={e => choose(e.target.value)}>
         <option value="">跟随最新交易日</option>
-        {day && !state?.recent.some(r => r.day === day) && <option value={day}>{day}</option>}
+        {day && !state?.recent.some(r => r.day === day) && !state?.pastDays?.includes(day)
+          && <option value={day}>{day}</option>}
         {state?.recent.map(r => <option key={r.day} value={r.day}>{r.day} · {dayLabel(r)}</option>)}
+        {!!state?.pastDays?.length && <optgroup label="启用前 · 只读复核">
+          {state.pastDays.map(d => <option key={d} value={d}>{d} · 账本复核</option>)}
+        </optgroup>}
       </select>
       {health}
       {day && latest && day !== latest.day && <button type="button" onClick={() => choose('')}>
         最新 {latest.day} · {dayLabel(latest)}</button>}
       {reload}
     </header>
-    {current && state && last
+    {current && state && (last || current.reconstructed)
       ? <MinuteWindows key={current.day} state={state} report={current} onAccount={onAccount} selectDay={choose} />
       : state && <p className="me-empty">{day ? day + ' 没有可用的自动验收报告。' : '等待首个已截止的五分钟窗口。'}
         {day && <button type="button" onClick={() => choose('')}>返回最新交易日</button>}</p>}

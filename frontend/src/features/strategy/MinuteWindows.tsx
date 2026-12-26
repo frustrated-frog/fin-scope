@@ -2,16 +2,9 @@ import { useState } from 'react';
 import { MinuteExecutionDetails, WindowEvidence, type DetailView } from './MinuteExecutionDetails';
 import { isOrderScope, orderSelection } from './minuteOrderTrace';
 import {
-  checkTimeline, count, origins, ratio, sessionText, stamp, timingText, verdict,
+  checkTimeline, count, origins, ratio, sessionText, stamp, timingText, tradingPeriods, verdict,
   type CheckTiming, type ExecutionReport, type ExecutionStatus, type ExecutionWindow,
 } from './minuteExecutionReport';
-
-function label(i: number) {
-  const minutes = (i < 24 ? 9 * 60 + 35 : 13 * 60 + 5) + i % 24 * 5;
-  return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
-}
-
-const sessions = [0, 24].map(start => Array.from({ length: 24 }, (_, index) => label(start + index)));
 
 function counts(slot: ExecutionWindow, book: number) {
   const due = book ? slot.due.filter(id => id === book) : slot.due;
@@ -39,7 +32,7 @@ function Tracks({ report, book, active, select, issues, timing }: {
   return <div className="me-tracks" data-live={live}>
     <div className="me-track-key"><span>收线</span><span>到期入账</span><span>行情取齐</span><span>输入归档</span>
       {live && <span>按时检查</span>}</div>
-    {sessions.map((times, period) => <div className="me-period" key={period} role="group" aria-label={period ? '下午收线' : '上午收线'}>
+    {tradingPeriods.map((times, period) => <div className="me-period" key={period} role="group" aria-label={period ? '下午收线' : '上午收线'}>
       {times.map((at, index) => {
         const slot = byTime.get(at);
         const tick = index % 6 === 0 || index === 23;
@@ -141,6 +134,7 @@ export function MinuteWindows({ report, state, onAccount, selectDay }: {
     useWindowSelection(report, state);
   const orders = orderSelection(report.orders, id, selected.at);
   const last = state.checks[state.checks.length - 1];
+  const historical = report.reconstructed || last?.origin === 'HISTORY';
   const times = state.checks.filter(c => c.origin === 'ON_TIME').length;
   const scope = id ? '#' + id : report.accounts.length + ' 个账户';
   const totals = row ?? report.totals;
@@ -149,9 +143,10 @@ export function MinuteWindows({ report, state, onAccount, selectDay }: {
     <section className="me-block" aria-label="分时执行核对">
       <header className="me-section-head">
         <strong>{report.day} · 09:35–{report.through} {report.closed ? '收盘' : '盘中'}</strong>
-        <b data-verdict={report.result}>全账户 · {verdict[report.result]}</b>
-        <span>{origins[last.origin]}于 {stamp(last.checkedAt)}</span>
-        {last.origin !== 'HISTORY' && <span className={gaps.length ? 'me-warn' : ''}>
+        <b data-verdict={report.result}>全账户 · {historical && report.result === 'VERIFIED' ? '账本核对通过' : verdict[report.result]}</b>
+        {report.reconstructed ? <span>按账本复核于 {stamp(state.asOf)}</span>
+          : <span>{origins[last.origin]}于 {stamp(last.checkedAt)}</span>}
+        {!historical && <span className={gaps.length ? 'me-warn' : ''}>
           按时检查 {ratio(times, report.windows.length)} 个窗口</span>}
         <select aria-label="验收账户" value={id} onChange={event => filter(Number(event.target.value))}>
           <option value={0}>全部 {report.accounts.length} 个账户</option>
@@ -159,7 +154,8 @@ export function MinuteWindows({ report, state, onAccount, selectDay }: {
         </select>
         {row && <button type="button" onClick={() => onAccount(id, report.day)}>查看 #{id} 账本</button>}
       </header>
-      {last.origin === 'HISTORY' ? <p className="me-note">验收服务启用前的记录，仅作历史复核。{state.activatedAt && '服务启用于 ' + stamp(state.activatedAt) + '。'}</p>
+      {historical ? <p className="me-note">验收服务启用前的记录，仅作历史复核。{report.reconstructed && '本次按留存证据计算，不写入自动验收记录。'}
+        {state.activatedAt && '服务启用于 ' + stamp(state.activatedAt) + '。'}</p>
         : <p className="me-note">整日验收 · <b data-verdict={report.session}>{sessionText(report.session)}</b>
           {' · '}有到期账户 {report.windows.filter(w => w.due.length).length} / 48 个时点
           {' · '}48 次均按时、有样本且账本核对通过才计全天通过。</p>}

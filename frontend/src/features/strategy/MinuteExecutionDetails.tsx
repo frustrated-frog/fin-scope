@@ -161,7 +161,7 @@ export function MinuteExecutionDetails({ state, report, book, active, findings, 
       {tab === '异常明细' && alerts.length > 0 && alerts.length < findings.length && <label>
         <input type="checkbox" checked={all} onChange={e => include(e.target.checked)} />显示缺证项</label>}
     </header>
-    {isOrderScope(view) && <MinuteOrders orders={orders} scope={view} change={change}
+    {isOrderScope(view) && <MinuteOrders orders={orders} scope={view} change={change} reconstructed={report.reconstructed}
       book={book} active={active} select={select} filter={filter} />}
     {tab === '异常明细' && <>
       {!visible.length ? <p>{report.accounts.length ? '已核对的窗口暂无异常。' : '本日没有到期的普通模拟账户。'}</p> :
@@ -195,7 +195,8 @@ export function MinuteExecutionDetails({ state, report, book, active, findings, 
     {tab === '验收记录' && <>
       <p>{closed.length
         ? '下表启用后已收盘 ' + closed.length + ' 天，整日验收通过 ' + closed.filter(d => d.session === 'VERIFIED').length + ' 天。'
-        : '尚无启用后已收盘的交易日样本。'} 仅统计最近 20 个有记录的交易日。</p>
+        : '尚无启用后已收盘的交易日样本。'} 仅统计最近 20 个有记录的交易日。
+        {!!state.pastDays?.length && '日期栏另有 ' + state.pastDays.length + ' 天可按账本复核，不计入本表。'}</p>
       <table aria-label="最近交易日验收"><thead><tr><th>选择交易日</th><th>截至</th><th>最近检查</th><th>按时 / 到期</th><th>执行</th><th>整日验收</th>
         <th>缺失 / 应执行</th><th>首个执行异常</th></tr></thead><tbody>
         {state.recent.map(d => <tr key={d.day} data-active={report.day === d.day}>

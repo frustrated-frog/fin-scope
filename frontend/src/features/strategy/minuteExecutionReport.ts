@@ -38,7 +38,7 @@ type Recovery = {
 };
 export type ExecutionReport = {
   day: string; through: string; closed: boolean; result: Result; session?: Session; totals: Summary;
-  orders?: OrderReport;
+  orders?: OrderReport; reconstructed?: boolean;
   accounts: (Summary & { python: boolean; id: number })[];
   polls: { runs: number; complete: number; failed: number; unfinished: number; tracked: number;
     reconciled: number; outsideWindow: number; orphaned: number };
@@ -51,7 +51,7 @@ export type ExecutionStatus = {
   status: 'NOT_STARTED' | 'CURRENT' | 'DUE' | 'OVERDUE' | 'NO_CALENDAR' | 'FAILED' | 'UNREADABLE';
   failure: { day: string; through: string; at: string; type: string } | null;
   expected: { day: string; through: string; dueAt: string } | null; nextAt: string | null;
-  recent: AuditDay[]; checks: Check[]; report: ExecutionReport | null;
+  recent: AuditDay[]; pastDays?: string[]; checks: Check[]; report: ExecutionReport | null;
 };
 
 export const verdict = {
@@ -71,6 +71,12 @@ export const time = (iso: string) => iso.slice(11, 19);
 export const stamp = (iso: string) => iso.slice(5, 19).replace('T', ' ');
 export const ratio = (a: number, b: number) => count(a) + ' / ' + count(b);
 
+export const tradingPeriods = [9 * 60 + 35, 13 * 60 + 5].map(start =>
+  Array.from({ length: 24 }, (_, i) => {
+    const minutes = start + i * 5;
+    return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
+  }));
+
 /** Use the cumulative windows as the denominator, including missed checks but excluding future closes. */
 export function checkTimeline(state: ExecutionStatus, report: ExecutionReport) {
   const byClose = new Map(state.checks.map(c => [c.through, c]));
@@ -81,7 +87,7 @@ export function checkTimeline(state: ExecutionStatus, report: ExecutionReport) {
   for (const { at } of report.windows) {
     const check = byClose.get(at);
     const due = Date.parse(report.day + 'T' + at + ':00+08:00') + 300_000;
-    const beforeStart = at <= history || due <= activated;
+    const beforeStart = report.reconstructed || at <= history || due <= activated;
     const origin = check?.origin ?? (beforeStart ? 'HISTORY' : 'MISSED');
     timing.set(at, origin);
     if (origin === 'MISSED' || origin === 'CATCH_UP') {
@@ -115,6 +121,28 @@ function delay(report: ExecutionStatus) {
   return Math.min(300_000, Math.max(5000, wait + 4000));
 }
 
+function validReport(state: ExecutionStatus, day: string): boolean {
+  if (!Array.isArray(state?.recent) || !Array.isArray(state.checks)
+    || (state.pastDays !== undefined && !Array.isArray(state.pastDays))) {
+    return false;
+  }
+  const data = state.report;
+  if (!data) {
+    return true;
+  }
+  if (!data.windows?.length || (day && data.day !== day)) {
+    return false;
+  }
+  if (data.reconstructed) {
+    const closes = tradingPeriods.flat();
+    return !!day && !!state.pastDays?.includes(day) && data.closed && data.through === '15:00'
+      && data.windows.length === closes.length && closes.every((at, index) => data.windows[index]?.at === at)
+      && data.session === 'HISTORY' && !state.checks.length && !state.recent.some(d => d.day === day)
+      && !!state.activatedAt && Date.parse(day + 'T15:05:00+08:00') < Date.parse(state.activatedAt);
+  }
+  return state.checks.length > 0;
+}
+
 export function useMinuteExecution(day: string) {
   const [state, setState] = useState<{ day: string; report?: ExecutionStatus; failed?: boolean }>();
   const [tick, setTick] = useState(0);
@@ -141,9 +169,7 @@ export function useMinuteExecution(day: string) {
         if (ctrl.signal.aborted) {
           return;
         }
-        const data = report?.report;
-        if (!Array.isArray(report?.recent) || !Array.isArray(report.checks)
-          || (data && (!report.checks.length || !data.windows?.length || (day && data.day !== day)))) {
+        if (!validReport(report, day)) {
           throw new Error('验收报告不完整');
         }
         window.clearTimeout(timer);

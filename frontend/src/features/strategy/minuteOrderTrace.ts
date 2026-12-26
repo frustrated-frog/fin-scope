@@ -32,7 +32,14 @@ export function orderSelection(data: OrderReport | undefined, book: number, acti
   if (!data || !Array.isArray(data.rows) || !Array.isArray(data.blocks)) {
     return undefined;
   }
-  const all = data.rows.filter(r => !book || r.id === book);
+  const all = data.rows.filter(r => !book || r.id === book).map(row => {
+    const { resultAt, windows } = row;
+    // A scheduled close after a recorded result no longer belongs to the order. Keep disputed evidence intact.
+    if (!row.issue && resultAt && windows.some(w => w.at > resultAt)) {
+      return { ...row, windows: windows.filter(w => w.at <= resultAt) };
+    }
+    return row;
+  });
   const review = all.filter(r => r.issue);
   const related = all.filter(r => r.at === active || r.resultAt === active || r.nextAt === active
     || r.windows.some(w => w.at === active));

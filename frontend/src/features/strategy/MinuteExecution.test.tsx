@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 import * as client from '../../shared/api/client';
 import { MinuteExecution } from './MinuteExecution';
-import type { ExecutionReport, ExecutionStatus } from './minuteExecutionReport';
+import { tradingPeriods, type ExecutionReport, type ExecutionStatus } from './minuteExecutionReport';
 
 const day = '2026-12-28';
 const previous = '2026-12-25';
@@ -192,6 +192,69 @@ it('历史收线链接可恢复，切换日期后取消旧请求，错误日期�
   expect(api.mock.calls[0][1]?.signal?.aborted).toBe(true);
   expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toEqual({ mode: 'minuteExecution', date: previous, version: 1 });
   expect(screen.queryByText(/全账户 · 需复核/)).toBeNull();
+});
+
+const past = '2026-12-09';
+
+function earlier() {
+  const data = orders();
+  data.checks = [];
+  data.pastDays = [past];
+  Object.assign(data.report!, { day: past, session: 'HISTORY', closed: true, through: '15:00', reconstructed: true });
+  data.report!.windows = tradingPeriods.flat().map(at => ({ ...data.report!.windows[1], at }));
+  const proof = data.report!.orders!;
+  proof.source = 'LEDGER';
+  proof.rows = [{ id: 1, at: '09:35', availableAt: past + 'T09:35:08+08:00', windows: [{ at: '09:45', state: 'RECORDED' }],
+    side: 'SELL', code: '001209', issue: null, outcome: 'REPLACED', resultAt: '09:40' }];
+  return data;
+}
+
+it('启用前只读复核按需加载且不产生漏验提示、原报告或按时记录，可一键返回最新', async () => {
+  const live = { ...status(), pastDays: [past] };
+  const api = vi.spyOn(client, 'api').mockResolvedValueOnce(live).mockResolvedValueOnce(earlier()).mockResolvedValue(live);
+  render(<MinuteExecution {...props} />);
+  expect(await screen.findByRole('option', { name: past + ' · 账本复核' })).toBeInTheDocument();
+  expect(api).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByLabelText('自动验收交易日'), { target: { value: past } });
+  expect(await screen.findByText(/本次按留存证据计算/)).toBeVisible();
+  expect(screen.getByText('按账本复核于 12-28 09:46:00')).toBeVisible();
+  expect(screen.queryByText(/缺单独检查记录|按时检查|全天通过/)).toBeNull();
+  expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toEqual({ version: 1, date: past, mode: 'minuteExecution' });
+  fireEvent.click(screen.getByRole('button', { name: '委托追踪' }));
+  expect(screen.getByRole('table', { name: '逐笔委托追踪' })).toHaveTextContent('原计划已被替换');
+  expect(screen.getByText('撮合前被替换')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /^09:45 ·/ }));
+  expect(screen.getByRole('button', { name: '关联委托 0 笔' })).toBeVisible();
+  expect(screen.getByText(/按当日留存的账本复核/)).toBeVisible();
+  expect(screen.queryByText(/按原报告点位/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '验收记录' }));
+  expect(screen.getByText(/另有 1 天可按账本复核/)).toBeVisible();
+  expect(screen.getByRole('table', { name: '最近交易日验收' })).not.toHaveTextContent(past);
+  fireEvent.click(screen.getByRole('button', { name: /最新 2026-12-28/ }));
+  expect(await screen.findByText('按时检查 2 / 2 个窗口')).toBeVisible();
+  expect(window.location.search).toBe('');
+});
+
+it.each(['current', 'unsaved', 'unknown', 'live', 'saved', 'partial'])('历史复核不能替代真实缺失的检查或混入验收记录 · %s', async kind => {
+  const data = earlier();
+  if (kind === 'current') {
+    data.activatedAt = past + 'T09:30:00+08:00';
+  } else if (kind === 'unsaved') {
+    data.report!.reconstructed = false;
+  } else if (kind === 'unknown') {
+    data.pastDays = [];
+  } else if (kind === 'live') {
+    data.report!.session = 'VERIFIED';
+  } else if (kind === 'partial') {
+    data.report!.windows.pop();
+  } else {
+    data.checks = status().checks;
+  }
+  vi.spyOn(client, 'api').mockResolvedValue(data);
+  window.history.replaceState({}, '', '/?acceptDay=' + past);
+  render(<MinuteExecution {...props} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('读取失败');
+  expect(screen.queryByLabelText('分时执行核对')).toBeNull();
 });
 
 it('按下次到期时间刷新，切到后台暂停并在返回前台时立刻重读，失败只展示已标明日期的旧报告', async () => {

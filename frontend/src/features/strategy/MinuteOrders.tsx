@@ -32,9 +32,10 @@ function reason(row: OrderRow) {
   return details.join(' · ') || '—';
 }
 
-export function MinuteOrders({ orders, scope, change, book, active, select, filter }: {
+export function MinuteOrders({ orders, scope, change, book, active, select, filter, reconstructed }: {
   orders: OrderSelection; scope: OrderScope; change: (scope: OrderScope) => void;
   book: number; active: string; select: (at: string) => void; filter: (id: number) => void;
+  reconstructed?: boolean;
 }) {
   if (!orders) {
     return <p>此报告缺少委托明细，无法判断成交与过期数量。</p>;
@@ -80,14 +81,15 @@ export function MinuteOrders({ orders, scope, change, book, active, select, filt
               <td>{clock(r.at)}</td><td title={r.availableAt}>{r.availableAt ? time(r.availableAt) : '缺证'}</td>
               <td>{r.windows.length ? r.windows.map(w => <div key={w.at} className={w.state === 'MISSING' ? 'me-warn' : ''}>
                 {w.state === 'PENDING' ? w.at : clock(w.at)} {status(w)}{r.entryAt && ' · 指定'}
-              </div>) : r.issue === 'ORDER_NO_WINDOW' ? '无窗口' : '缺证'}</td>
+              </div>) : r.outcome === 'REPLACED' ? '撮合前被替换' : r.issue === 'ORDER_NO_WINDOW' ? '无窗口' : '缺证'}</td>
               <td className={r.issue ? 'me-warn' : ''}>{orderResults[r.outcome]}</td>
               <td>{r.resultAt ? clock(r.resultAt) : '—'}</td><td>{reason(r)}
                 {r.planAt && <small title={r.planAt}>计划 {r.planAt.slice(5, 16).replace('T', ' ')}</small>}</td>
             </tr>)}</tbody>
           </table>
         </div>}
-    <p>{orders.source === 'LEDGER' ? '按原报告点位补查主账本，原验收结论不变。' : '委托证据随验收报告留存。'}
+    <p>{reconstructed ? '按当日留存的账本复核。' : orders.source === 'LEDGER'
+      ? '按原报告点位补查主账本，原验收结论不变。' : '委托证据随验收报告留存。'}
       只跟踪当日主账本新发委托。发单前拦截另计，缺账无法证明本可成交。</p>
   </>;
 }
