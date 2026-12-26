@@ -5,6 +5,7 @@ import re
 
 from finscope_market_data.forecast.trading_calendar import next_session, verified_through
 from finscope_market_data.overnight import opening_activity, opening_flat_history, opening_scan, opening_transfer
+from finscope_market_data.overnight import opening_location
 from finscope_market_data.overnight import opening_transfer_metrics, opening_update as model
 from finscope_market_data.overnight.tail_selection import MIN_PEERS
 
@@ -170,24 +171,35 @@ class _Trial:
 
     def report(self, codes):
         combined = opening_transfer_metrics.combined_batches((d['day'], d['rows']) for d in self.days)
+        if self.days and 'location' in self.days[0]:
+            for target in ('move', 'priceMove'):
+                combined[target]['openingLocation'] = opening_location.compare(self.days, target)
         return dict(version=VERSION, eligible=False, prospective=False, staticMembership=True,
                     estimateVolume=self.scanner.estimate_volume, warmupSessions=WARMUP, codes=sorted(codes),
                     lists=self.lists, days=self.days, skipped=self.skipped, combined=combined)
 
 
-def compare(sessions, codes, *, modes=(False, True)):
+def compare(sessions, codes, *, modes=(False, True), location=False):
     """Read each market session once and lock all requested forecasts before matching any exits."""
     universe = set(codes)
     if (len(universe) != len(codes) or len(universe) < MIN_PEERS
             or any(not re.fullmatch(r'(?:6[0-9]{5}\.SH|[03][0-9]{5}\.SZ)', c) for c in codes)):
         raise ValueError('Invalid or duplicate scan universe')
     trials = {mode: _Trial(mode) for mode in modes}
+    history = deque(maxlen=opening_location.LOOKBACK)
     previous, prior = None, {}
     for day, market in sessions:
         _validate(day, previous, market, universe)
         first = {c: stock[model.START] for c, stock in market.items()
                  if model.usable(stock.get(model.START), day, model.START)}
         predictions = [t.predict(previous, day, first, prior) for t in trials.values()]
+        if location:
+            for _, forecast in predictions:
+                if forecast:
+                    forecast['location'] = opening_location.choose(day, forecast['rows'], first, history)
+            # Include every quoted stock in the universe. Tomorrow's list is not known yet.
+            history.append((day, {c: opening_location.observation(day, bar, market[c].get(model.TARGET))
+                                  for c, bar in first.items()}))
         for trial, (names, forecast) in zip(trials.values(), predictions, strict=True):
             trial.history.close(day, names, first, market, forecast)
             trial.cohorts = trial.scanner.scan(day, market)
@@ -196,5 +208,5 @@ def compare(sessions, codes, *, modes=(False, True)):
     return {mode: trial.report(codes) for mode, trial in trials.items()}
 
 
-def replay(sessions, codes, *, estimate_volume=False):
-    return compare(sessions, codes, modes=(estimate_volume,))[estimate_volume]
+def replay(sessions, codes, *, estimate_volume=False, location=False):
+    return compare(sessions, codes, modes=(estimate_volume,), location=location)[estimate_volume]

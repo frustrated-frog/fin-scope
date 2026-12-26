@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from finscope_market_data.forecast.trading_calendar import previous_session
-from finscope_market_data.overnight import opening_scan as scan, opening_scan_replay as replay
+from finscope_market_data.overnight import opening_location as location, opening_scan as scan, opening_scan_replay as replay
 from finscope_market_data.overnight.models import MinuteBar
 
 
@@ -93,11 +93,13 @@ def panel(count):
 def test_membership_and_rank_are_frozen_before_settlement_even_without_exits():
     sessions = panel(82)
     day, market = sessions[-1]
-    original = replay.replay(sessions, CODES)
+    original = replay.replay(sessions, CODES, location=True)
     assert [x['day'] for x in original['days']] == [d for d, _ in sessions[-2:]]
     previous, last = original['days']
     assert previous['through'] < previous['day'] == last['through'] < day
     assert last['trainingThrough'] < last['calibrationStart'] == sessions[-21][0]
+    assert last['location']['training'] == 81
+    assert last['location']['end'] == previous['day']
     first, second = [original['lists'][k]['cohorts'] for k in (-2, -1)]
     assert first != second
     expected = {p['code'] for p in second['14:30']}
@@ -108,7 +110,7 @@ def test_membership_and_rank_are_frozen_before_settlement_even_without_exits():
         market[code]['10:00'] = MinuteBar(ended_at=day + 'T10:00', open=10, high=10, low=10, close=10, amount=amount)
     for code in expected.difference({missing, single, stale}):
         market[code]['10:00'] = bar(day, '10:00', 10.33)
-    changed = replay.replay(sessions, list(reversed(CODES)))
+    changed = replay.replay(sessions, list(reversed(CODES)), location=True)
     assert changed['lists'] == original['lists']
     assert changed['days'][0] == previous
     before, after = deepcopy(last), deepcopy(changed['days'][-1])
@@ -121,6 +123,12 @@ def test_membership_and_rank_are_frozen_before_settlement_even_without_exits():
         check = changed['combined'][field]['supportedDirection']
         assert check['quotes'] == 16 and check['samples'] == 16 - lost
         assert check['trial']['calls'] == original['combined'][field]['supportedDirection']['trial']['calls']
+        trial = changed['combined'][field]['openingLocation']
+        assert trial['trainedDays'] == 2 and trial['samples'] == check['samples']
+        assert trial['supported'] == check['trial']
+        for key in ('location', 'position'):
+            assert trial[key]['vsBase']['gain'] == trial[key]['correct'] - check['base']['correct']
+            assert trial[key]['calls'] == original['combined'][field]['openingLocation'][key]['calls']
     del market[missing]['09:35']
     removed = replay.replay(sessions, CODES)['days'][-1]
     assert removed['noQuote'] == [missing]
@@ -166,6 +174,12 @@ def test_readonly_cli_keeps_empty_stocks_and_explicit_skips(tmp_path):
     assert len(result['days']) == 1
     assert json.loads(json.dumps(result, allow_nan=False)) == result
     assert '量价名额重排' in cli.markdown(result)
+    assert 'openingLocation' not in result['combined']['move']
+    trial = cli.evaluate(path, codes, first, last, modes=(False,), location=True)[False]
+    assert trial['source'] == result['source']
+    assert trial['combined']['move']['supportedDirection'] == result['combined']['move']['supportedDirection']
+    assert '双位置修正' in cli.markdown(trial)
+    assert '单位置修正' in cli.markdown(trial)
     assert path.read_bytes() == before
     with pytest.raises(ValueError, match='warm-up'):
         cli.evaluate(path, codes, first, first)

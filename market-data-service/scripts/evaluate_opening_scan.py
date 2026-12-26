@@ -33,7 +33,7 @@ def _sessions(db, dates, counts, signature):
         yield day, market
 
 
-def evaluate(database, codes, first, last, *, modes=(False, True)):
+def evaluate(database, codes, first, last, *, modes=(False, True), location=False):
     dates = list(simulation.sessions(first, last))
     if len(dates) <= simulation.WARMUP:
         raise ValueError('Not enough declared sessions after warm-up')
@@ -43,11 +43,28 @@ def evaluate(database, codes, first, last, *, modes=(False, True)):
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')
         inputs = _sessions(db, dates, counts, signature)
-        reports = simulation.compare(inputs, codes, modes=modes)
+        reports = simulation.compare(inputs, codes, modes=modes, location=location)
     for report in reports.values():
         report['source'] = dict(first=dates[0], last=dates[-1], sessions=dates, table='overnight_historical_minute',
                                 counts=counts, inputId=signature.hexdigest(), listsId=digest(report['lists']))
     return reports
+
+
+def _location_notes(result):
+    lines = [f"{result['days']} 个预测日中，有 {result['trainedDays']} 日在此前 120 个交易日内具备至少 60 天有效样本。"
+             "历史不足时位置修正为零。开盘位置只用于判方向。", '']
+    for key, title, control, baseline in [('location', '双位置修正', 'vsWithoutLocation', '只重定中心'),
+                                           ('position', '单位置修正', 'vsSupported', '放开名额')]:
+        item = result[key]
+        diff = item['vsBase']
+        note = (f"{title}相比基础版判对数变化 {diff['gain']:+,} 条，抓涨变化 {diff['confirmedGain']:+,} 条，"
+                f"误报变化 {item['falseAlarms'] - result['base']['falseAlarms']:+,} 条。"
+                f"相对全判未涨、{baseline}分别变化 {item['vsAllNonUp']['gain']:+,}、{item[control]['gain']:+,} 条。")
+        if 'directionInterval95' in diff:
+            lower, upper = diff['directionInterval95']
+            note += f"相对基础版的连续五日分块 95% 区间为 {lower * 100:+.2f} 至 {upper * 100:+.2f} 个百分点。"
+        lines.extend([note, ''])
+    return lines
 
 
 def markdown(report):
@@ -70,9 +87,14 @@ def markdown(report):
         lines.extend([f'## {label}', '', f"共 {check['quotes']:,} 条报价，{samples:,} 条有效。平盘计入未涨，缺价不补位。", '',
                       '| 方法 | 判涨 | 判对 | 准确率 | 抓涨 | 漏涨 | 误报 | 判涨缺价 |',
                       '|---|---:|---:|---:|---:|---:|---:|---:|'])
-        for title, method in [('基础版', check['base']), ('基础名额重排', fixed['trial']),
-                              ('量价修正', check['activity']), ('量价名额重排', check['rotation']),
-                              ('放开名额', check['trial']), ('全判未涨', check['allNonUp']), ('全判涨', check['allUp'])]:
+        methods = [('基础版', check['base']), ('基础名额重排', fixed['trial']),
+                   ('量价修正', check['activity']), ('量价名额重排', check['rotation']), ('放开名额', check['trial'])]
+        location = results.get('openingLocation')
+        if location:
+            methods.extend([('只重定中心', location['withoutLocation']), ('双位置修正', location['location']),
+                            ('单位置修正', location['position'])])
+        methods.extend([('全判未涨', check['allNonUp']), ('全判涨', check['allUp'])])
+        for title, method in methods:
             calls = method.get('calls', fixed['slots'])
             missed = check['allUp']['correct'] - method['hits']
             rate = f"{method['correct'] / samples:.2%}" if samples else '—'
@@ -87,6 +109,8 @@ def markdown(report):
                 lower, upper = diff['directionInterval95']
                 note += f'连续五日分块的准确率差 95% 区间为 {100 * lower:+.2f} 至 {100 * upper:+.2f} 个百分点。'
             lines.extend([note, ''])
+        if location:
+            lines.extend(_location_notes(location))
     return '\n'.join(lines)
 
 
@@ -97,13 +121,14 @@ def main():
     parser.add_argument('--first', required=True, type=date.fromisoformat)
     parser.add_argument('--last', required=True, type=date.fromisoformat)
     parser.add_argument('--mode', choices=('both', 'price', 'volume'), default='both')
+    parser.add_argument('--opening-location', action='store_true', help='Also evaluate first-bar location votes')
     parser.add_argument('--output', required=True, type=Path, help='A new directory for JSON and Markdown')
     args = parser.parse_args()
     codes = [line.strip() for line in args.codes.read_text(encoding='utf-8').splitlines() if line.strip()]
     modes = {'both': (False, True), 'price': (False,), 'volume': (True,)}[args.mode]
     if args.output.exists():
         parser.error('Expected a new output directory')
-    reports = evaluate(args.database, codes, args.first, args.last, modes=modes)
+    reports = evaluate(args.database, codes, args.first, args.last, modes=modes, location=args.opening_location)
     args.output.mkdir(parents=True, exist_ok=False)
     for mode, result in reports.items():
         folder = args.output / ('volume' if mode else 'price')
