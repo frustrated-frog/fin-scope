@@ -4,11 +4,32 @@ import sqlite3
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from finscope_market_data.long_horizon import archive, desk, protocol, results
+from finscope_market_data.long_horizon import archive, desk, income_public, protocol, results, style_funds
 from finscope_market_data.paper.lab import PaperLab
 
 ROUTE = "/v1/paper/versions/desk-studies"
 QUERY = {"mode": "longHorizon", "version": 1}
+
+
+def test_income_endpoint_is_closed_to_commands_and_bound_to_the_main_archives(tmp_path, monkeypatch):
+    lab = PaperLab(tmp_path / "paper.db", None)
+    app = FastAPI()
+    app.include_router(lab.routes())
+    query = dict(mode="longHorizonIncome", version=1)
+    with TestClient(app) as client:
+        assert client.post(ROUTE, json=query).json()["status"] == "NOT_RUN"
+        assert not (tmp_path / archive.FOLDER).exists()
+        for change in (dict(version=2), dict(date="2026-02-02"), dict(capital=10000), dict(accountIds=[4])):
+            assert client.post(ROUTE, json=dict(query, **change)).status_code == 422
+        monkeypatch.setattr(income_public, "available", lambda *_: True)
+        monkeypatch.setattr(results, "read", lambda *_: {"digest": "original"})
+        monkeypatch.setattr(style_funds, "read", lambda *_: {"digest": "fund"})
+        monkeypatch.setattr(income_public, "public", lambda *_: {"digest": "income"})
+        assert client.post(ROUTE, json=query).json() == dict(status="READY", through=str(protocol.END),
+                                                            baseline="original", styles="fund",
+                                                            incomeStrength={"digest": "income"})
+        monkeypatch.setattr(style_funds, "read", lambda *_: None)
+        assert client.post(ROUTE, json=query).status_code == 422
 
 
 def records():

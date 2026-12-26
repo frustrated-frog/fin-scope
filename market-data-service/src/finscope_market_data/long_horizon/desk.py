@@ -134,7 +134,7 @@ def add_quality(root, record):
         current["diagnosticError"] = "部分缺数、换股或压力证据与已核验账本不符，仅显示通过核对的结果"
 
 
-def report(path, through=END, *, prior=False):
+def report(path, through=END, *, prior=False, inline_income=True):
     record = results.read(path.parent, through, prior=prior)
     if not record and not prior:
         record = results.read(path.parent, through, prior=True)
@@ -167,9 +167,13 @@ def report(path, through=END, *, prior=False):
             from . import early_public, earnings_check, forward, income_public
             add_quality(path.parent, record)
             try:
-                income = income_public.public(path.parent, record["styleFunds"])
-                if income:
-                    record["incomeStrength"] = income
+                if inline_income:
+                    income = income_public.public(path.parent, record["styleFunds"])
+                    if income:
+                        record["incomeStrength"] = income
+                elif income_public.available(path.parent):
+                    # The full offline export exceeds the shared 2 MiB RPC response limit.
+                    record["incomeDeferred"] = True
             except (KeyError, OSError, ValueError, TypeError, IndexError, ArithmeticError):
                 record["incomeError"] = "派现强度的行情、账本或估值复核不一致，其他研究仍可查阅"
             try:

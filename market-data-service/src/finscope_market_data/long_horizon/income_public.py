@@ -77,12 +77,39 @@ def receipt(path, identity):
     return sealed.read(path, identity)
 
 
-def public(root, funds):
+def available(root):
     location = income_audit.path(root)
-    if not location.exists() and not location.is_symlink():
-        return None
     if location.is_symlink():
         raise ValueError("派现强度复核附件不能是链接")
+    return location.exists()
+
+
+def report(root):
+    """Load the optional study separately, binding both underlying cutoffs for the browser."""
+    from . import style_funds
+    missing = dict(status="NOT_RUN", through=str(protocol.END))
+    if not available(root):
+        return missing
+    original = results.read(root)
+    if not original:
+        raise ValueError("原研究不在当前截止日")
+    funds = style_funds.read(root, protocol.END, original)
+    if not funds:
+        raise ValueError("分红强度缺少相应基金参照")
+    try:
+        study = public(root, funds)
+    except (KeyError, OSError, ValueError, TypeError, IndexError, ArithmeticError) as error:
+        raise ValueError("派现强度的行情、账本或估值诊断未通过复核") from error
+    if not study:
+        return missing
+    return dict(status="READY", through=str(protocol.END), baseline=original["digest"], styles=funds["digest"],
+                incomeStrength=study)
+
+
+def public(root, funds):
+    if not available(root):
+        return None
+    location = income_audit.path(root)
     prior = income_archive.read(root)
     current = income_archive.read(root, prior) if prior else None
     if not current:

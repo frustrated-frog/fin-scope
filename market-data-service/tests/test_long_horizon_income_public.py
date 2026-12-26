@@ -22,8 +22,12 @@ def test_missing_data_is_optional_and_invalid_evidence_never_starts_or_blocks_a_
     report = desk.report(file)
     assert "incomeStrength" not in report and report["incomeError"] and report["cashStarts"]
     monkeypatch.setattr(view, "public", lambda *_: {"digest": "income"})
+    monkeypatch.setattr(view, "available", lambda *_: True)
     assert desk.report(file)["incomeStrength"]["digest"] == "income"
     assert "incomeStrength" not in desk.report(file, prior=True)
+    web = desk.report(file, inline_income=False)
+    assert web["incomeDeferred"] and "incomeStrength" not in web
+    assert "incomeDeferred" not in desk.report(file, prior=True, inline_income=False)
 
 
 def fixture():
