@@ -54,7 +54,8 @@ def check_prices(path, tape, days, columns):
         code, day = event["code"], event["day"]
         bar = tape.bars[days[day], columns[code]]
         wider = code.startswith(("688", "689")) or (code.startswith("30") and day >= REFORM)
-        percent = 20 if wider else (5 if bar["risk"] or bar["exit"] else 10)
+        narrow = (bar["risk"] or bar["exit"]) and day < "2026-07-06"
+        percent = 20 if wider else (5 if narrow else 10)
         sign = 1 if event["kind"] == "BUY" else -1
         tick = verify.cents(bar["previous"])
         boundary = (tick * (100 + sign * percent) + 50) // 100

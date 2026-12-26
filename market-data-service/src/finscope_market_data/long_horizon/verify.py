@@ -46,6 +46,8 @@ def transaction(event, prior, bar, volume, sellable, *, friction=1):
     # Multiply before rounding. The broker minimum also scales in the stress case.
     commission = max(500 * friction, (gross * 3 * friction + 5000) // 10000)
     transfer = (gross * (2 if day < "2022-04-29" else 1) + 50000) // 100000
+    if day < "2015-08-01":
+        transfer = (size * 3 + 50) // 100 if code.startswith("6") else (gross * 255 + 5_000_000) // 10_000_000
     stamp = (gross * (10 if day < "2023-08-28" else 5) + 5000) // 10000 if sign < 0 else 0
     fee = commission + transfer + stamp
     require(cents(event["fee"]) == fee, f"{label} 成交费用与费率不符")
