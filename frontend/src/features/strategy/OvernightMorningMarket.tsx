@@ -18,6 +18,45 @@ function pct(value: number | null) {
   return value == null ? '缺数据' : `${(100 * value).toFixed(2)}%`;
 }
 
+function SourceCheck({ market }: { market: MorningMarketReview }) {
+  const groups = market.sourceGroups;
+  if (!groups || (!groups.mixed && !groups.consistent)) {
+    return null;
+  }
+  const changed = (groups.mixed?.changedDays ?? 0) + (groups.consistent?.changedDays ?? 0);
+  return <details className="on-check-revisions">
+    <summary>同档行情源核验
+      <span>应用 {market.applied} 日 · 出现改判 {changed} 日 · 同档换源 {groups.mixed?.days ?? 0} 日</span>
+    </summary>
+    <p>仅统计使用市场调整的日期。每档单独对照当日与此前五个交易日，任一档换源都可能改变参与比较的股票。</p>
+    <table aria-label="按扫描来源核验实价改判">
+      <thead><tr><th>同档来源</th><th>有价日 / 应用日</th><th>缺价改判 / 改判</th>
+        <th>实价判对 / 有效</th><th>判对变化</th><th>抓涨变化</th><th>误报变化</th></tr></thead>
+      <tbody>{(['consistent', 'mixed'] as const).map(key => {
+        const score = groups[key];
+        if (!score) {
+          return null;
+        }
+        return <tr key={key}>
+          <th scope="row">{key === 'consistent' ? '来源稳定' : '出现换源'}</th>
+          <td>{score.pricedDays} / {score.days}</td><td>{score.unpricedChanges} / {score.changedCalls}</td>
+          {score.samples ? <>
+            <td>{score.baseCorrect} → {score.trialCorrect} / {score.samples}</td>
+            <td>{signed(score.gain)}</td><td>{signed(score.hitGain)}</td><td>{signed(score.falseCallGain)}</td>
+          </> : <td colSpan={4}>暂缺有效实价</td>}
+        </tr>;
+      })}</tbody>
+    </table>
+  </details>;
+}
+
+function sourceName(source: string | null) {
+  if (!source) {
+    return '缺行情';
+  }
+  return source === 'TENCENT_LIVE' ? '腾讯' : source === 'EASTMONEY_LIVE' ? '东方财富' : '来源待核';
+}
+
 export function MorningMarketSummary({ market }: MarketProps) {
   if (!supported(market)) {
     return null;
@@ -58,6 +97,7 @@ export function MorningMarketSummary({ market }: MarketProps) {
       ? `准确率差 95% 区间 ${interval.map(v => signed(v * 100, 2)).join(' 至 ')} 个百分点，按连续五日分块估算。`
       : '满 20 个有效日后估计准确率差区间。'}</p>}
     <p>同日同股只取较晚档。{hasSamples && '仅第二行与同档收缩比较，其余与原模型比较。Brier 按日等权，越低越好。'}主榜保持原样。</p>
+    <SourceCheck market={market} />
   </details>;
 }
 
@@ -96,6 +136,10 @@ export function MorningMarketDay({ market, day }: MarketProps & { day: string })
       <span>成交额中位数相对此前五日同档的分位</span>
       <span>14:30 档 {pct(activity['14:30'])} · 14:45 档 {pct(activity['14:45'])}</span>
     </p>
+    {entry.scanSources && <p className="on-market-meta">
+      <span>本日扫描 · 14:30 {sourceName(entry.scanSources['14:30'])} · 14:45 {sourceName(entry.scanSources['14:45'])}</span>
+      {!!entry.mixedCutoffs?.length && <span>{entry.mixedCutoffs.join('、')} 档与此前五日相比出现换源</span>}
+    </p>}
     {!!gaps.length && <p>缺少可核验的输入 · {gaps.map(gapLabel).join('、')}</p>}
     {!!changes.length && <table aria-label="市场调整逐股改判">
       <thead><tr><th>股票</th><th>原概率 → 调整后</th><th>实价核验</th></tr></thead>

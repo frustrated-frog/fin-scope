@@ -415,10 +415,13 @@ function forwardMarket() {
     gainWithoutBest: null, gainBlockInterval95: null };
   pool.marketShift = {
     version: 'overnight-morning-market-forward-v1', eligible: false, invalid: 0, forecasts: 8, applied: 1,
+    sourceGroups: { mixed: { ...counts, days: 1, pricedDays: 1, changedDays: 1, changedCalls: 3,
+      unpricedChanges: 1, hitGain: 1, falseCallGain: -1 } },
     missingContext: 1, limited: 0, summary: { price: score, verifiedPrice: null, trade: null,
       vsPool: { ...score, baseCorrect: 3, gain: 1, hitGain: 0, worst: 0, brierChange: .000071 } },
     history: [
       { day: '2026-12-17', sealedAt: '2026-12-17T14:45:21', status: 'APPLIED', forecasts: 6,
+        scanSources: { '14:30': 'TENCENT_LIVE', '14:45': 'EASTMONEY_LIVE' }, mixedCutoffs: ['14:45'],
         difference: 1, breadth: .6, activity: { '14:30': .8, '14:45': .4 }, gaps: [], price: counts, changes: [
           { code: '600001.SH', cutoff: '14:30', base: .4999999, market: .505, price: true },
           { code: '600002.SH', cutoff: '14:45', base: .51, market: .5, price: false },
@@ -444,13 +447,20 @@ test('compares frozen market calls with base and shrinkage, and follows the shar
   expect(within(table).getByRole('row', { name: /全部实价/ })).toHaveTextContent('40.00% → 80.00%+2+1-1-0.000192');
   expect(within(table).getByRole('row', { name: /对照收缩/ })).toHaveTextContent('60.00% → 80.00%+10-1+0.000071');
   expect(within(table).getAllByText('暂缺有效配对')).toHaveLength(2);
+  await userEvent.click(screen.getByText('同档行情源核验'));
+  const bySource = screen.getByRole('table', { name: '按扫描来源核验实价改判' });
+  expect(within(bySource).getByRole('row', { name: /出现换源/ })).toHaveTextContent('1 / 32 → 4 / 5+2+1-1');
+  expect(within(bySource).queryByText('来源稳定')).not.toBeInTheDocument();
   await userEvent.click(screen.getByText(/市场调整 · 已应用/));
+  expect(screen.getByText(/本日扫描/)).toHaveTextContent('14:30 腾讯 · 14:45 东方财富');
+  expect(screen.getByText(/档与此前五日相比出现换源/)).toHaveTextContent('14:45 档');
   const picks = screen.getByRole('table', { name: '市场调整逐股改判' });
   expect(within(picks).getByRole('row', { name: /600001.SH/ })).toHaveTextContent('略低于 50% → 50.50%补回上涨');
   expect(within(picks).getByRole('row', { name: /600002.SH/ })).toHaveTextContent('50.00%减少误报');
   expect(within(picks).getByRole('row', { name: /600003.SH/ })).toHaveTextContent('略高于 50%缺实价');
   await userEvent.click(screen.getByRole('button', { name: '12-18' }));
   await userEvent.click(screen.getByText(/市场调整 · 缺行情，保留原值/));
+  expect(screen.queryByText(/档与此前五日相比出现换源/)).not.toBeInTheDocument();
   expect(screen.getByText(/缺少可核验的输入/)).toHaveTextContent('12-16 14:30 档扫描、12-17 前一交易日日线');
   expect(screen.queryByRole('table', { name: '市场调整逐股改判' })).not.toBeInTheDocument();
   await userEvent.selectOptions(screen.getByRole('combobox'), '30');
@@ -467,14 +477,21 @@ test('distinguishes pending market marks from failed checks and hides unsupporte
   market.invalid = 1;
   market.summary.price = null;
   market.summary.vsPool = null;
+  market.sourceGroups = { consistent: { days: 1, pricedDays: 0, changedDays: 1, changedCalls: 3, unpricedChanges: 3,
+    baseCorrect: 0, trialCorrect: 0, samples: 0, gain: 0, hitGain: 0, falseCallGain: 0 } };
   const { rerender } = render(<OvernightSelectionCheck data={data} />);
   await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
   await userEvent.click(screen.getByText(/市场调整 · 14:45 前向对照/));
   expect(screen.getByText(/已封存 8 只次，暂无可核对/)).toBeVisible();
   expect(screen.getByText(/1 日的对照记录未通过核验/)).toBeVisible();
   expect(screen.queryByRole('table', { name: '市场调整准确率核验' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText('同档行情源核验'));
+  const bySource = screen.getByRole('table', { name: '按扫描来源核验实价改判' });
+  expect(within(bySource).getByRole('row', { name: /来源稳定/ })).toHaveTextContent('3 / 3暂缺有效实价');
+  delete market.sourceGroups;
   market.summary.price = { ...score, days: 20, gainBlockInterval95: [-.0024, .0082], gainWithoutBest: 0 };
   rerender(<OvernightSelectionCheck data={data} />);
+  expect(screen.queryByText('同档行情源核验')).not.toBeInTheDocument();
   expect(screen.getByText(/准确率差 95% 区间/)).toHaveTextContent('-0.24 至 +0.82 个百分点');
   expect(screen.getByText('去最佳日 0 次')).toBeVisible();
   market.version = 'unknown';

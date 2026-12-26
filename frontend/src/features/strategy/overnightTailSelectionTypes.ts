@@ -595,6 +595,16 @@ interface MorningMarketScore extends MorningMarketCounts {
   gainBlockInterval95: [number, number] | null;
 }
 
+interface MorningSourceGroup extends MorningMarketCounts {
+  days: number;
+  pricedDays: number;
+  changedDays: number;
+  changedCalls: number;
+  unpricedChanges: number;
+  hitGain: number;
+  falseCallGain: number;
+}
+
 export interface MorningMarketReview {
   version: string;
   eligible: boolean;
@@ -603,6 +613,7 @@ export interface MorningMarketReview {
   applied: number;
   missingContext: number;
   limited: number;
+  sourceGroups?: Partial<Record<'consistent' | 'mixed', MorningSourceGroup>>;
   summary: Record<'price' | 'vsPool' | 'verifiedPrice' | 'trade', MorningMarketScore | null>;
   history: Array<{
     day: string;
@@ -611,6 +622,8 @@ export interface MorningMarketReview {
     difference: number;
     breadth: number | null;
     activity: Record<'14:30' | '14:45', number | null>;
+    scanSources?: Record<'14:30' | '14:45', string | null>;
+    mixedCutoffs?: string[];
     gaps: string[];
     forecasts: number;
     price: MorningMarketCounts;
