@@ -13,6 +13,9 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS paper_minute_source_poll (
     started TEXT PRIMARY KEY REFERENCES paper_minute_poll(started),
     payload TEXT NOT NULL CHECK(json_valid(payload)));
+CREATE TABLE IF NOT EXISTS paper_minute_close_input (
+    id INTEGER NOT NULL, at TEXT NOT NULL, payload BLOB NOT NULL,
+    PRIMARY KEY(id,at), FOREIGN KEY(id,at) REFERENCES paper_point(id,at));
 """
 
 _ROUTES = {"TENCENT_MINUTE_PRIMARY": "primary", "TENCENT_MINUTE_STANDBY": "standby"}
@@ -172,7 +175,7 @@ def timestamp(value):
     return parsed if parsed.tzinfo else None
 
 
-def _snapshot(payload):
+def decode_snapshot(payload):
     body = json.loads(zlib.decompress(payload))
     if (not isinstance(body, dict) or body.get("version") != 1
             or not isinstance(body.get("windows"), dict) or not isinstance(body.get("universe"), list)
@@ -196,7 +199,7 @@ def archives(db, day, version):
         inputs[at] = None
         if payload is not None:
             try:
-                inputs[at] = _snapshot(payload)
+                inputs[at] = decode_snapshot(payload)
             except (ValueError, zlib.error, TypeError):
                 logging.getLogger(__name__).warning("Unreadable decision input for account %s at %s", version, at)
     return inputs

@@ -619,19 +619,33 @@ class PaperLab:
 
     async def _minute_account(self, row, data, now, timelines, slots, quotes_ready):
         version = row["id"]
+        close_input = {}
         try:
             async with slots:
                 evaluating = stamp()
                 try:
-                    result = await self.update_account(row, data, now, timelines=timelines)
+                    result = await self.update_account(row, data, now, timelines=timelines, close_input=close_input)
                 except Exception:
                     log.exception("minute strategy %s failed in poll %s", version, now)
                     result = minute_poll.AccountOutcome.STRATEGY_ERROR, None
                 finished = stamp()
+                payload = None
+                if close_input and result[0] == minute_poll.AccountOutcome.COMMITTED:
+                    try:
+                        payload = decision_inputs.encode_close(**close_input)
+                    except Exception as error:
+                        log.warning("missing minute close input for account %s at %s: %s", version, now, type(error).__name__)
                 with self.db() as db:
                     minute_poll.account_attempt(db, now, version, result, finished)
                     db.execute("INSERT OR IGNORE INTO paper_minute_account_timing VALUES(?,?,?,?)",
                                (now.isoformat(), version, quotes_ready.isoformat(), evaluating.isoformat()))
+                    if payload is not None:
+                        try:
+                            db.execute("INSERT INTO paper_minute_close_input VALUES(?,?,?)",
+                                       (version, result[1].isoformat(), payload))
+                        except sqlite3.Error as error:
+                            log.warning("cannot archive minute close for account %s at %s: %s",
+                                        version, now, type(error).__name__)
         except Exception:
             log.exception("could not record minute attempt for account %s at %s", version, now)
             return False
@@ -730,7 +744,7 @@ class PaperLab:
         windows = await asyncio.gather(*(attach(c, bars) for c, bars in histories.items()))
         return {code: window for code, window in zip(histories, windows) if window}
 
-    async def update_account(self, row, data, now, *, timelines=None):
+    async def update_account(self, row, data, now, *, timelines=None, close_input=None):
         spec = Research.model_validate_json(row["spec"])
         book = json.loads(row["book"])
         session_close = now.replace(hour=15, minute=0, second=0, microsecond=0)
@@ -903,6 +917,7 @@ class PaperLab:
         if isinstance(spec.rule, Rule):
             sources = {code: window.source for code, window in panel.items() if isinstance(window, decision_inputs.QuoteWindow)}
             inputs = decision_inputs.encode(history, spec.codes, seen, ready, sources=sources)
+        checked = None
         if unverified:
             status = "收盘估值不完整，部分证券公司行为待核验" if end == session_close else "部分证券公司行为待核验"
         elif end == session_close:
@@ -920,11 +935,16 @@ class PaperLab:
                                [(row["id"], point["at"], i, r["code"], dumps(r)) for i, r in enumerate(journal)])
                 # A suspension or a wait for the SQLite writer can outlast the quote window.
                 # Check while the book, fills, inputs and journal are still one transaction.
-                if not hasattr(self, "source_path") and max(ready, stamp()) > end + INTERVAL:
+                if not hasattr(self, "source_path"):
+                    checked = stamp()
+                if checked and max(ready, checked) > end + INTERVAL:
                     db.rollback()
                     db.execute("UPDATE paper_account SET status=? WHERE id=? AND revision=? AND lifecycle='RUNNING'",
                                ("已超过五分钟决策窗口，本轮未入账", row["id"], row["revision"]))
                     return minute_poll.AccountOutcome.WINDOW_EXPIRED, end
+        if checked and close_input is not None and isinstance(spec.rule, PythonRule):
+            # Evidence is written with the attempt, outside the transaction that advances the book.
+            close_input.update(histories=history, universe=closed.keys(), panel=panel, seen=seen, checked=checked)
         if changed.rowcount == 1 and allocation_observation.supports(row["id"], recipe):
             try:
                 with self.db() as db:

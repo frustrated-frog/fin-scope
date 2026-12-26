@@ -104,6 +104,14 @@ def encode(histories, universe, seen, ready, *, sources=None):
     return compress(json.dumps(body, allow_nan=False, separators=(",", ":")).encode(), level=1)
 
 
+def encode_close(histories, universe, panel, seen, checked):
+    """Python accounts need the accepted close and its predecessor, never a truncated replay archive."""
+    sources = {code: window.source for code, window in panel.items()
+               if code in universe and isinstance(window, QuoteWindow)}
+    return encode({code: bars[-2:] for code, bars in histories.items()}, sorted(universe), seen, checked,
+                  sources=sources)
+
+
 def _bars(window):
     return [SimpleNamespace(observed_at=datetime.fromisoformat(at), open=o, high=h, low=l,
                             close=c, volume=v, estimated_volume=estimated)
