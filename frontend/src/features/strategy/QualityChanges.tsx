@@ -1,5 +1,6 @@
-import { money, signed, tone } from './longHorizonReport';
-import { allNames, followupNames, type Attribution, type QualityGrowth } from './qualityGrowthReport';
+import { CashStressPanel } from './CashStressPanel';
+import { money, signed, tone, type CashStarts } from './longHorizonReport';
+import { allNames, followupNames, type Attribution, type CashStress, type QualityGrowth } from './qualityGrowthReport';
 
 type Selection = { data: QualityGrowth; rule: string };
 type Row = Attribution['rows'][string];
@@ -61,13 +62,16 @@ function Breakdown({ row, rule }: { row: Row; rule: string }) {
   </section>;
 }
 
-export function QualityChanges({ data, rule }: Selection) {
+export function QualityChanges({ data, rule, stress, original }: Selection & {
+  stress?: CashStress; original: CashStarts;
+}) {
   const row = data.attribution!.rows[rule];
   const chosen = (rule in followupNames ? data.followup! : data).selections[rule];
   return <>
     <div className="lh-pair lh-q-pair">
       <Breakdown row={row} rule={rule} />
-      <CoverageEffect data={data} rule={rule} />
+      {rule === 'CASH_VETO' && stress ? <CashStressPanel report={stress} original={original} /> :
+        <CoverageEffect data={data} rule={rule} />}
       <Leaders entries={row.positive} label="正贡献最大" />
       <Leaders entries={row.negative} label="负贡献最大" />
     </div>

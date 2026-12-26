@@ -6,7 +6,7 @@ import { money, pct, ratio, signed, tone, type CashStarts, type Ready } from './
 import { CoverageEffect, QualityChanges } from './QualityChanges';
 import {
   allNames, followupNames, gateLabels, pairedStarts, qualityNames, supplemental, validAttribution, validFollowup,
-  validQuality, type QualityGrowth,
+  validQuality, validStress, type QualityGrowth,
 } from './qualityGrowthReport';
 
 const methods: Record<string, string> = {
@@ -34,8 +34,8 @@ function Paths({ data, report, rule }: { data: QualityGrowth; report: Ready; rul
   </section>;
 }
 
-function Results({ data, original, rule, choose }: {
-  data: QualityGrowth; original: CashStarts; rule: string; choose: (id: string) => void;
+function Results({ data, original, rule, choose, inspect }: {
+  data: QualityGrowth; original: CashStarts; rule: string; choose: (id: string) => void; inspect?: () => void;
 }) {
   const [full, restart] = data.launches;
   const old = original.launches[0].accounts.EP_ONLY.base;
@@ -62,6 +62,7 @@ function Results({ data, original, rule, choose }: {
     <p>持有一年，{stats.count} 个重叠起点中 {stats.losses} 个亏损，{stats.wins.EP_ONLY} 个领先原组合，
       {stats.wins['512890']} 个领先基金。</p>
     {extra && <p className="lh-warn">看过首轮收益后追加的诊断，不能当作独立验证。</p>}
+    {inspect && <p><button type="button" onClick={inspect}>查看剔除前三只股票后的配对重跑</button></p>}
     {(full.accounts[rule].base.pending > 0 || restart.accounts[rule].base.pending > 0 || stats.pending > 0) &&
       <p className="lh-warn">存在待核账务，收益仅供排查。</p>}
   </section>;
@@ -127,6 +128,7 @@ export function QualityGrowthStudy({ report }: { report: Ready }) {
   }
   const hasExtra = validFollowup(main, original, report);
   const hasBreakdown = hasExtra && validAttribution(main);
+  const stress = hasBreakdown && validStress(main) ? main.cashStress : undefined;
   const page = view === 'changes' && !hasBreakdown ? 'returns' : view;
   const extra = hasExtra && selected in followupNames;
   const rule = !extra && selected in followupNames ? 'REPORT' : selected;
@@ -135,8 +137,8 @@ export function QualityGrowthStudy({ report }: { report: Ready }) {
   const full = original.launches[0];
   return <>
     {main.diagnosticError && <p role="alert">{main.diagnosticError}</p>}
-    {((main.followup && !hasExtra) || (main.attribution && !hasBreakdown)) &&
-      <p role="alert">补充检验或逐股损益无法对上原始账本，已隐藏不一致的结果。</p>}
+    {((main.followup && !hasExtra) || (main.attribution && !hasBreakdown) || (main.cashStress && !stress)) &&
+      <p role="alert">补充检验、逐股损益或配对重跑无法对上原始账本，已隐藏不一致的结果。</p>}
     <section className="lh-level lh-quality">
       <div className="lh-picker">
         {hasExtra && <nav aria-label="质量研究批次">
@@ -158,14 +160,15 @@ export function QualityGrowthStudy({ report }: { report: Ready }) {
       </div>}
     </section>
     {page === 'returns' && <div className="lh-pair lh-q-pair">
-      <Results data={data} original={original} rule={rule} choose={choose} />
+      <Results data={data} original={original} rule={rule} choose={choose}
+        inspect={rule === 'CASH_VETO' && stress ? () => open('changes') : undefined} />
       <Paths data={data} report={report} rule={rule} />
       <ByYear data={data} rule={rule} />
       {extra ? <CoverageEffect data={main} rule={rule} /> : <Decision data={data} />}
     </div>}
     {page === 'launches' && <CashLaunches key={data.digest} data={pairedStarts(data, original)} initial={rule} initialKind="full"
       quality={{ names, choose }} />}
-    {page === 'changes' && <QualityChanges data={main} rule={rule} />}
+    {page === 'changes' && <QualityChanges data={main} rule={rule} original={original} stress={stress} />}
     {page === 'checks' && <QualityEvidence data={data} rule={rule} />}
   </>;
 }

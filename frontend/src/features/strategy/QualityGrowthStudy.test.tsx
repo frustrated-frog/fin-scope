@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { QualityGrowthStudy } from './QualityGrowthStudy';
 import type { Ready } from './longHorizonReport';
-import { allNames, followupNames, gateLabels, qualityNames, supplementCases } from './qualityGrowthReport';
+import { allNames, followupNames, gateLabels, qualityNames, stressPairs, supplementCases } from './qualityGrowthReport';
 
 function fixture(): Ready {
   const dates = ['2021-12-31', '2022-12-01', '2022-12-30', '2023-01-03', '2023-02-01'];
@@ -182,4 +182,42 @@ test('isolates damaged contributor totals, rank counts and supplemental pairings
     expect(!!screen.queryByRole('button', { name: '补充三组' })).toBe(['annual', 'parent'].includes(field));
     expect(screen.getByRole('button', { name: '财报质量成长' })).toBeInTheDocument();
   }
+});
+
+test('uses the matching rerun for both accounts and hides only the stress panel on code drift', async () => {
+  const user = userEvent.setup();
+  const report = withSupplement();
+  const q = report.qualityGrowth!;
+  const row = q.attribution!.rows.CASH_VETO;
+  const excluded = { positive: ['600001', '600002', '600003'], negative: ['600004', '600005', '600006'] };
+  for (const group of ['positive', 'negative'] as const) {
+    const pnl = group === 'positive' ? 1 : -1;
+    row[group] = excluded[group].map(code => ({ code, name: '历史名称', at: '2022-12-01', pnl, contribution: pnl / 100 }));
+  }
+  const keys = Object.values(stressPairs).flat().filter(k => k !== 'EP_ONLY');
+  const stats = Object.fromEntries(Object.keys(report.cashStarts!.cases).map(id =>
+    [id, { count: 1, wins: 0, pending: 0, losses: 0, peerLosses: 0 }]));
+  q.cashStress = {
+    digest: 'stress', attribution: q.attribution!.digest, version: 'cash-stress-v1',
+    launches: q.launches.slice(0, 2).map(r => ({ ...r, accounts: Object.fromEntries(
+      keys.map((k, i) => [k, r.accounts[Object.keys(qualityNames)[i]]])) })),
+    summary: { positive: stats, negative: stats, statements: stats }, more: 0, vetoed: 0,
+    excluded, checks: { accounts: 75, accountDays: 150, fills: 120 }, changed: Object.fromEntries(keys.map(k => [k, 5])),
+  };
+  const { rerender } = render(<QualityGrowthStudy report={report} />);
+  await user.click(screen.getByRole('button', { name: '补充三组' }));
+  await user.click(screen.getByRole('button', { name: '现金流筛查' }));
+  await user.click(screen.getByRole('button', { name: /查看剔除前三/ }));
+  const study = screen.getByRole('table', { name: '双边剔除与取消估算要求' });
+  expect(within(study).getByRole('row', { name: /剔除正贡献/ })).toHaveTextContent('+10.00%+11.00%-1.00');
+  await user.selectOptions(screen.getByLabelText('现金流重跑条件'), 'friction');
+  expect(within(study).getByRole('row', { name: /剔除正贡献/ })).toHaveTextContent('+8.00%+9.00%-1.00');
+  await user.click(within(study).getByRole('button', { name: /取消估算门槛/ }));
+  expect(within(study).getByRole('row', { name: /取消估算门槛/ })).toHaveTextContent('+12.00%+15.00%-3.00');
+  expect(screen.getByText(/筛查目标改变 5 席/)).toBeInTheDocument();
+  q.cashStress.excluded.positive[0] = '000000';
+  rerender(<QualityGrowthStudy report={{ ...report }} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('已隐藏');
+  expect(screen.queryByLabelText('现金流重跑条件')).toBeNull();
+  expect(screen.getByRole('table', { name: '逐年损益差归因' })).toBeInTheDocument();
 });

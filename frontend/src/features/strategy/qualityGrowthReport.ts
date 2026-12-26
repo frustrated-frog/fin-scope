@@ -31,6 +31,18 @@ export type Followup = Pick<QualityGrowth, 'launches' | 'years' | 'comparison' |
 type QualityBook = Omit<Launch, 'references' | 'accounts'> & {
   accounts: Record<string, Record<string, Outcome & { basisGaps: number }>>;
 };
+export const stressPairs = {
+  positive: ['POS_CASH', 'POS_EP'], negative: ['NEG_CASH', 'NEG_EP'], statements: ['STATEMENTS', 'EP_ONLY'],
+} as const;
+export type StressGroup = keyof typeof stressPairs;
+export type CashStress = {
+  version: string; digest: string; attribution: string; more: number; vetoed: number;
+  launches: QualityBook[]; changed: Numbers; excluded: { positive: string[]; negative: string[] };
+  checks: { accounts: number; accountDays: number; fills: number };
+  summary: Record<StressGroup, Record<string, {
+    count: number; wins: number; losses: number; peerLosses: number; pending: number;
+  }>>;
+};
 type QualitySignal = {
   day: string; period: string; latest: string | null; months: string[]; matched: number; eligible: number;
   reasons: Numbers; sufficient: boolean; market60: number;
@@ -38,7 +50,7 @@ type QualitySignal = {
 export type QualityGrowth = {
   primary: string; version: string; baseline: string; digest: string; target: string; inputDigest: string;
   reviewOf?: string;
-  followup?: Followup; attribution?: Attribution; diagnosticError?: string;
+  followup?: Followup; attribution?: Attribution; cashStress?: CashStress; diagnosticError?: string;
   cashReview?: {
     original: string; before: { full: Numbers; holdout: Numbers }; changed: number; pendingBefore: number; pendingAfter: number;
     notices: { code: string; name: string; ex: string; cash: number; url: string }[];
@@ -199,4 +211,38 @@ export function validAttribution(data: QualityGrowth) {
         typeof r?.code === 'string' && typeof r.at === 'string' && (i ? r.pnl < 0 : r.pnl > 0) &&
         Number.isFinite(r.pnl) && Math.abs(r.pnl / ep[0] - r.contribution) < 1e-8));
   });
+}
+
+export function validStress(data: QualityGrowth) {
+  const s = data.cashStress;
+  const contributions = data.attribution?.rows.CASH_VETO;
+  const rules = Object.values(stressPairs).flat().filter(k => k !== 'EP_ONLY');
+  const count = data.launches.length;
+  const cases = ['base', 'friction', 'delay', 'smaller', 'larger'];
+  if (!s || !contributions || !s.digest || s.attribution !== data.attribution?.digest ||
+      s.version !== 'cash-stress-v1' || !Array.isArray(s.launches) || s.launches.length !== 2 ||
+      !Number.isInteger(s.vetoed) || s.vetoed < 0 || s.vetoed > s.more ||
+      s.more !== (data.summary.coverage.reasons.noEstimate ?? 0) ||
+      s.checks?.accounts !== count * rules.length * cases.length || !Number.isInteger(s.checks.fills)) {
+    return false;
+  }
+  for (const side of ['positive', 'negative'] as const) {
+    const codes = s.excluded?.[side];
+    if (!Array.isArray(codes) || codes.length !== 3 || !codes.every((c, i) => c === contributions[side][i]?.code)) {
+      return false;
+    }
+  }
+  return s.launches.every((book, i) => {
+    const ref = data.launches[i];
+    return book?.kind === ref.kind && book.start === ref.start && book.end === ref.end &&
+      book.signal === ref.signal && book.days === ref.days && rules.every(k =>
+        Number.isInteger(s.changed?.[k]) && s.changed[k] >= 0 && cases.every(id => {
+          const item = book.accounts?.[k]?.[id];
+          return item && [item.net, item.drawdown, item.pending].every(Number.isFinite);
+        }));
+  }) && (Object.keys(stressPairs) as StressGroup[]).every(group => cases.every(id => {
+    const stats = s.summary?.[group]?.[id];
+    return stats?.count === count - 2 && Number.isInteger(stats.pending) && stats.pending >= 0 && stats.pending <= count &&
+      [stats.losses, stats.peerLosses, stats.wins].every(v => Number.isInteger(v) && v >= 0 && v <= stats.count);
+  }));
 }
