@@ -130,6 +130,14 @@ def report(path, through=END):
                     record["cashStarts"] = launches
             except (KeyError, OSError, ValueError, TypeError):
                 record["startsError"] = "多起点账户未通过核验，已保留其他复验结果"
+        if through == END and "cashStarts" in record:
+            from . import forward
+            try:
+                status = forward.report(path.parent, record["cashStarts"])
+                if status:
+                    record["forward"] = status
+            except (KeyError, OSError, ValueError, TypeError, IndexError):
+                record["forwardError"] = "前向登记、交易日历或留样核验失败，未计入前向样本"
     return dict(status="READY" if record else "NOT_RUN", through=str(through), archive=archive(path),
                 **(record or {}))
 
@@ -137,10 +145,12 @@ def report(path, through=END):
 if __name__ == "__main__":
     import argparse
     from pathlib import Path
+    from ..forecast.calendar_update import restore
 
     parser = argparse.ArgumentParser(description="向本地离线查看器导出已校验的研究摘要")
     parser.add_argument("--through", type=date.fromisoformat, default=END)
     options = parser.parse_args()
+    restore(Path("data"))
     exported = report(Path("data/paper-trading.db"), options.through)
     if exported["status"] != "READY":
         parser.error("没有相应截止日的完整归档")

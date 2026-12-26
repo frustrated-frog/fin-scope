@@ -79,16 +79,16 @@ def monthly_excess(days, wealth, passive):
                      for a, b in zip([start, *points[:-1]], points)])
 
 
-def paired_tests(samples, iterations=ITERATIONS):
-    """Shared circular block draws, centered two-sided null and fixed four-hypothesis family."""
-    counts = {len(samples[key]) for key in CANDIDATES}
-    if len(counts) != 1 or iterations < 100:
+def paired_tests(samples, iterations=ITERATIONS, *, family=CANDIDATES):
+    """Shared circular block draws, centered two-sided null and a fixed hypothesis family."""
+    counts = {len(samples[key]) for key in family}
+    if len(counts) != 1 or len(set(family)) != len(family) or iterations < 100:
         raise ValueError("配对月份或重采样次数无效")
     n = counts.pop()
     base = dict(months=n, block=BLOCK, iterations=0, mean=None, lower=None, upper=None, p=None, adjusted=None)
     if n < MIN_MONTHS:
-        return {key: dict(base) for key in CANDIDATES}
-    values = np.asarray([samples[k] for k in CANDIDATES], dtype=float)
+        return {key: dict(base) for key in family}
+    values = np.asarray([samples[k] for k in family], dtype=float)
     if not np.isfinite(values).all():
         raise ValueError("超额收益包含无效值")
     draws = np.array([moving_block_indices(n, block_length=BLOCK, seed=20261226 + i)
@@ -104,4 +104,4 @@ def paired_tests(samples, iterations=ITERATIONS):
     return {key: dict(base, iterations=iterations, mean=float(means[i]), lower=float(low[i]), upper=float(high[i]),
                       p=None if degenerate[i] else float(raw[i]),
                       adjusted=None if degenerate[i] else float(corrected[i]))
-            for i, key in enumerate(CANDIDATES)}
+            for i, key in enumerate(family)}

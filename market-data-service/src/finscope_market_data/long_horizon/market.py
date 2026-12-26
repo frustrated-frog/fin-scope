@@ -6,6 +6,7 @@ from math import isclose, isfinite
 
 import numpy as np
 
+from ..forecast import calendar_update
 from ..providers.tdx_package import TdxDailyPackageService
 from . import archive
 from .protocol import dates, signals
@@ -85,10 +86,12 @@ def prices(root, days):
     return keys, bars, np.array(benchmark), np.array(passive), hashes
 
 
-def actions(root, through, days):
+def actions(root, through, days, *, first_year=2022):
     grouped, hashes = defaultdict(list), {}
     known = set(days)
     for first, last in archive.years(through):
+        if first.year < first_year:
+            continue
         path = archive.action_file(root, first, last)
         # A shorter development replay can use the verified prefix of a complete year.
         if not path.exists():
@@ -118,6 +121,7 @@ def valuations(root, days):
 
 
 def load(root, through):
+    calendar_update.restore(root)
     days = tuple(dates(through))
     events, notices = actions(root, through, days)
     ratios, values = valuations(root, days)

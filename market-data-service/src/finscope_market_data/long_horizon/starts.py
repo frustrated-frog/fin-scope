@@ -23,18 +23,21 @@ def launches(dates):
             *(("year", a, b) for a, b in zip(ends, ends[12:]))]
 
 
-def frames(tape):
-    samples = {}
-    for day in protocol.signals(tape.days):
-        i = tape.days.index(day)
-        frame = signals.sample(tape, i)
-        prices = dict(zip(frame.codes.tolist(), frame.prices.tolist()))
-        values = tape.valuations[day]
-        ranks = signals.scores(frame, values)
-        earnings, _ = signals.value_components(frame.codes, values)
-        ranks["EP_ONLY"] = (ranks["L1"] + earnings) / 2
-        samples[i] = frame, prices, ranks
-    return samples
+def monthly_scores(tape, i):
+    frame = signals.sample(tape, i)
+    if len(frame.codes) < 100:
+        raise ValueError(f"{tape.days[i]} 可交易截面不足 100 只")
+    prices = dict(zip(frame.codes.tolist(), frame.prices.tolist()))
+    values = tape.valuations[tape.days[i]]
+    ranks = signals.scores(frame, values)
+    earnings, _ = signals.value_components(frame.codes, values)
+    ranks["EP_ONLY"] = (ranks["L1"] + earnings) / 2
+    return frame, prices, ranks
+
+
+def frames(tape, *, first=protocol.FIRST_SIGNAL):
+    indices = (tape.days.index(day) for day in protocol.signals(tape.days) if day >= first)
+    return {i: monthly_scores(tape, i) for i in indices}
 
 
 def launch(tape, samples, columns, start, end):

@@ -12,6 +12,7 @@ import sqlite3
 from tempfile import NamedTemporaryFile
 import time
 
+from ..forecast import calendar_update
 from ..providers.http import ProviderHttpClient
 from ..providers.research_distributions import distributions
 from ..providers.research_history import partition
@@ -141,6 +142,7 @@ async def valuations(root, http, days):
 
 
 async def collect(root, through, part):
+    calendar_update.restore(root)
     calendar = dates(through)
     (root / FOLDER).mkdir(parents=True, exist_ok=True)
     if part in ("all", "notices", "valuations"):

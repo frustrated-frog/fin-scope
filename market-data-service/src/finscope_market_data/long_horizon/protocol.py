@@ -13,7 +13,8 @@ MATCHES = 20
 
 
 def dates(through=END):
-    if through > datetime.now(ZoneInfo("Asia/Shanghai")).date() or str(through) <= FIRST_SIGNAL:
+    local = datetime.now(ZoneInfo("Asia/Shanghai"))
+    if through > local.date() or (through == local.date() and local.hour < 15) or str(through) <= FIRST_SIGNAL:
         raise ValueError("回放截止日无效")
     days = list(sessions(FIRST, through))
     if days[-1] != str(through):
