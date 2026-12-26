@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ..paper import cross_experiment_archive as sealed
 from . import cash_notices, forward, market, protocol, quality_accounts, quality_archive, quality_evidence
-from . import quality_inputs, quality_scores, results, starts, statistics, style_funds
+from . import quality_inputs, quality_review, quality_scores, results, starts, statistics, style_funds
 from .quality_scores import ORIGINAL, RULES
 
 LOG = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ def align(tape, dates, baseline, references):
     return offset
 
 
-def backtest(root, tape, dates, baseline, references, samples, *, check_only):
+def backtest(root, tape, dates, baseline, references, samples, *, check_only, revised=False):
     offset = align(tape, dates, baseline, references)
     columns = {code: i for i, code in enumerate(tape.codes)}
     checks = Counter()
@@ -46,7 +46,7 @@ def backtest(root, tape, dates, baseline, references, samples, *, check_only):
             curves = {k: [book["capital"], *(r["equity"] for r in book["curve"])] for k, book in paths.items()}
             composition = quality_evidence.selections(samples, paths)
             del paths
-        proof = quality_archive.save_book(root, books, check_only=check_only)
+        proof = quality_archive.save_book(root, books, check_only=check_only, revised=revised)
         del books
         rows.append(dict(kind=kind, signal=dates[a], start=dates[a + 1], end=dates[b], days=b-a,
                          accounts=accounts, proof=proof))
@@ -60,7 +60,7 @@ def backtest(root, tape, dates, baseline, references, samples, *, check_only):
                 summary=quality_evidence.summarize(rows, baseline["launches"], years, coverage))
 
 
-def run(root, *, check_only=False, align_ratios=False):
+def run(root, *, check_only=False, align_ratios=False, revised=False):
     if align_ratios and not check_only:
         raise ValueError("只读复核才允许临时替换旧估值")
     baseline = forward.load_baseline(root)
@@ -68,13 +68,24 @@ def run(root, *, check_only=False, align_ratios=False):
     reviewed = results.read(root, reviewed=True)
     styles = style_funds.read(root, protocol.END, original)
     dates = original["study"]["dates"]
-    if check_only and not quality_archive.read(root, baseline, dates):
+    initial = quality_archive.read(root, baseline, dates) if check_only or revised else None
+    if (check_only or revised) and not initial:
         raise ValueError("没有已封存的质量成长报告")
+    revision = initial["digest"] if revised else None
+    if check_only and revised and not quality_archive.read(root, baseline, dates, revision=revision):
+        raise ValueError("尚未封存特别分红复核")
     LOG.info("正在核对日包、估值和公告")
-    tape = cash_notices.corrected(market.load(root, protocol.END))
+    original_tape = market.load(root, protocol.END)
+    tape = cash_notices.corrected(original_tape)
     if sealed.digest(tape.sources) != reviewed["study"]["coverage"]["inputDigest"]:
         raise ValueError("历史行情、估值或分配与公告校准研究不一致")
+    if revised:
+        tape = cash_notices.corrected(original_tape, (*cash_notices.NOTICES, *quality_review.NOTICES))
+        LOG.info("逐日检查新增特别分红是否影响原组合")
+        quality_review.check_control(root, baseline, tape)
     data, sources = quality_inputs.load(root, tape.days)
+    if revised and initial["inputDigest"] != sealed.digest(sources):
+        raise ValueError("财务来源与初算不一致")
     if align_ratios:
         from .quality_prefix import overlap
         changes = overlap(root, tape.days, align=data)
@@ -86,8 +97,11 @@ def run(root, *, check_only=False, align_ratios=False):
     LOG.info("共同有效 %d / %d，最低 %.2f%%，%d 个月覆盖不足", counts["matched"], counts["eligible"],
              counts["minimum"] * 100, counts["insufficient"])
     references = {"000300": original["study"]["index"], "510300": original["study"]["passive"], **styles["curves"]}
-    out = backtest(root, tape, dates, baseline, references, samples, check_only=check_only)
-    return quality_archive.finish(root, baseline, dates, dict(out, sources=sources), check_only=check_only)
+    out = backtest(root, tape, dates, baseline, references, samples, check_only=check_only, revised=revised)
+    if revised:
+        out["cashReview"] = quality_review.comparison(initial, out)
+    return quality_archive.finish(root, baseline, dates, dict(out, sources=sources),
+                                  check_only=check_only, revision=revision)
 
 
 if __name__ == "__main__":
@@ -95,9 +109,10 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, default=Path("data"))
     parser.add_argument("--verify", action="store_true", help="只读重放，核对已封存的输入、打分、原账本和统计")
     parser.add_argument("--align-ratios", action="store_true", help="仅限 --verify，检查重叠估值改回原值后是否一致")
+    parser.add_argument("--cash-review", action="store_true", help="按新增两份特别分红公告另存复核报告")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
-    report = run(args.root, check_only=args.verify, align_ratios=args.align_ratios)
+    report = run(args.root, check_only=args.verify, align_ratios=args.align_ratios, revised=args.cash_review)
     print(report["digest"], report["checks"], report["summary"]["gates"])
     for rule in RULES:
         full, recent = [r["accounts"][rule]["base"] for r in report["launches"][:2]]

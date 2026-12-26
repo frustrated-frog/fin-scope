@@ -13,12 +13,16 @@ VERSION = "quality-growth-v1"
 PROTOCOL = "6a7b2966"
 
 
-def folder(root):
-    return results.location(root, protocol.END) / VERSION
+def folder(root, *, revised=False):
+    base = results.location(root, protocol.END) / VERSION
+    return base / "cash-review-v1" if revised else base
 
 
-def identity(baseline):
-    return dict(version=VERSION, protocol=PROTOCOL, baseline=baseline["digest"], primary=PRIMARY, target=FUND)
+def identity(baseline, revision=None):
+    key = dict(version=VERSION, protocol=PROTOCOL, baseline=baseline["digest"], primary=PRIMARY, target=FUND)
+    if revision:
+        key["reviewOf"] = revision
+    return key
 
 
 def checked(path, limit):
@@ -45,13 +49,13 @@ def baseline_path(root, first):
     return book
 
 
-def save_book(root, books, *, check_only):
+def save_book(root, books, *, check_only, revised=False):
     raw = gzip.compress(archive.canonical(books), compresslevel=4, mtime=0)
     digest = archive.fingerprint(raw)
     if check_only:
-        proof_bytes(folder(root), digest)
+        proof_bytes(folder(root, revised=revised), digest)
     else:
-        archive.publish(folder(root) / (digest + ".json.gz"), raw)
+        archive.publish(folder(root, revised=revised) / (digest + ".json.gz"), raw)
     return digest
 
 
@@ -73,10 +77,10 @@ def check_sources(root, sources, days):
             raise ValueError("归档财报或历史估值发生变化")
 
 
-def check_rows(root, rows, checks):
+def check_rows(root, rows, checks, *, revised=False):
     totals = Counter()
     for row in rows:
-        proof_bytes(folder(root), row["proof"])
+        proof_bytes(folder(root, revised=revised), row["proof"])
         if set(row["accounts"]) != set(RULES):
             raise ValueError("质量成长规则不完整")
         for group in row["accounts"].values():
@@ -104,7 +108,7 @@ def check_curves(result, dates, baseline):
             raise ValueError("净值与已封存账户不匹配")
 
 
-def validate(root, baseline, dates, result):
+def validate(root, baseline, dates, result, *, revised=False):
     sources = result["sources"]
     days = protocol.dates()
     if (days[days.index(protocol.FIRST_SIGNAL):] != list(dates)
@@ -112,7 +116,7 @@ def validate(root, baseline, dates, result):
         raise ValueError("财报信号与原报告日期不符")
     check_sources(root, sources, days)
     rows = result["launches"]
-    check_rows(root, rows, result["checks"])
+    check_rows(root, rows, result["checks"], revised=revised)
     check_curves(result, dates, baseline)
     summary = quality_evidence.summarize(rows, baseline["launches"], result["years"], result["signals"])
     tests = result["comparison"]["tests"]
@@ -122,27 +126,28 @@ def validate(root, baseline, dates, result):
         raise ValueError("质量成长统计与配对账户不符")
 
 
-def read(root, baseline, dates):
-    path = folder(root) / "report.json"
+def read(root, baseline, dates, *, revision=None):
+    path = folder(root, revised=bool(revision)) / "report.json"
     if not path.exists() and not path.is_symlink():
         return None
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 2 * 1024**2:
         raise ValueError("质量成长报告无效")
-    item = sealed.read(path, identity(baseline))
+    item = sealed.read(path, identity(baseline, revision))
     result = dict(item["result"])
-    validate(root, baseline, dates, result)
+    validate(root, baseline, dates, result, revised=bool(revision))
     sources = result.pop("sources")
     return dict(result, inputs=source_stats(sources), inputDigest=sealed.digest(sources),
                 digest=item["digest"], createdAt=item["createdAt"], **item["identity"])
 
 
-def finish(root, baseline, dates, report, *, check_only):
-    path = folder(root) / "report.json"
+def finish(root, baseline, dates, report, *, check_only, revision=None):
+    path = folder(root, revised=bool(revision)) / "report.json"
+    key = identity(baseline, revision)
     if check_only:
-        saved = sealed.read(path, identity(baseline))
+        saved = sealed.read(path, key)
         if not saved or saved["result"] != report:
             raise ValueError("质量成长重放与原档不一致")
     else:
-        validate(root, baseline, dates, report)
-        sealed.publish(path, identity(baseline), datetime.now(archive.ZONE), report)
-    return read(root, baseline, dates)
+        validate(root, baseline, dates, report, revised=bool(revision))
+        sealed.publish(path, key, datetime.now(archive.ZONE), report)
+    return read(root, baseline, dates, revision=revision)

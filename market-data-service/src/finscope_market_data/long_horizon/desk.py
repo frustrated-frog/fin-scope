@@ -135,11 +135,12 @@ def report(path, through=END, *, prior=False):
             except (KeyError, OSError, ValueError, TypeError):
                 record["startsError"] = "多起点账户未通过核验，已保留其他复验结果"
         if through == END and not prior and "cashStarts" in record:
-            from . import earnings_check, forward, quality_archive
+            from . import earnings_check, forward, quality_archive, quality_review
             try:
                 quality = quality_archive.read(path.parent, record["cashStarts"], record["study"]["dates"])
                 if quality:
-                    record["qualityGrowth"] = quality
+                    record["qualityGrowth"] = quality_review.public(
+                        path.parent, record["cashStarts"], record["study"]["dates"], quality)
             except (KeyError, OSError, ValueError, TypeError, IndexError):
                 record["qualityError"] = "财报、估值或质量成长账本未通过核验，已保留原研究"
             try:
