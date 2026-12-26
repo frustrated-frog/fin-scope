@@ -8,14 +8,17 @@ import json
 from pathlib import Path
 import sqlite3
 
-from finscope_market_data.overnight import morning_intraday_replay, morning_market_replay, morning_rank_replay
+from finscope_market_data.overnight import morning_intraday_replay, morning_market_rank, morning_market_replay
+from finscope_market_data.overnight import morning_rank_replay
 from finscope_market_data.overnight import morning_scan_panel, morning_scan_replay
 from finscope_market_data.overnight import opening_scan_archive, opening_scan_replay
 from finscope_market_data.overnight.return_distribution import digest
 
 
 def evaluate(database, codes, first, last, *, all_offsets=False, pairwise=False, intraday_rank=False,
-             market_packages=None):
+             market_packages=None, market_rank=False):
+    if market_rank and market_packages is None:
+        raise ValueError('Market rank requires a historical daily package directory')
     dates = list(opening_scan_replay.sessions(first, last))
     if len(dates) <= morning_scan_replay.WARMUP + 1:
         raise ValueError('Need at least 162 exchange dates for the morning scan')
@@ -30,10 +33,12 @@ def evaluate(database, codes, first, last, *, all_offsets=False, pairwise=False,
     report = morning_scan_replay.compare(panel, all_offsets=all_offsets)
     if pairwise:
         report['pairwise'] = morning_rank_replay.compare(panel, report)
-    if intraday_rank:
+    if intraday_rank or market_rank:
         report['intradayRank'] = morning_intraday_replay.compare(panel, report)
     if market_packages is not None:
         report['marketShift'] = morning_market_replay.compare(panel, report, market_packages)
+    if market_rank:
+        report['marketRank'] = morning_market_rank.compare(report)
     report['source'] = dict(first=dates[0], last=dates[-1], sessions=dates, table='overnight_historical_minute',
                             counts=counts, inputId=signature.hexdigest(), listsId=digest(panel.lists))
     return report
@@ -123,6 +128,16 @@ def market_lines(group, target):
     return lines
 
 
+def market_rank_lines(summary):
+    lines = _paired_lines(summary, [('marketRank', '原版 → 组合'), ('vsPool', '收缩 → 组合'),
+                                    ('vsRank', '盘中排序 → 组合'), ('vsMarket', '市场调整 → 组合')])
+    record = summary['vsMarket']['primary']
+    lines.extend(['', f"保持市场调整名额后，未结算换入 {record['missingAdded']} 条，"
+                  f"换出 {record['missingRemoved']} 条。抓涨净增范围 "
+                  f"{record['minHitGain']:+d} 至 {record['maxHitGain']:+d} 次。", ''])
+    return lines
+
+
 def markdown(report):
     source = report['source']
     lines = ['# 尾盘预测次日开盘至十点 · 重训日期检验', '',
@@ -150,6 +165,9 @@ def markdown(report):
         lines.extend(['市场调整使用前一交易日的沪深上涨占比，以及价格扫描成交额中位数在同档前五日中的位置。'
                       '整日调整后累计判涨差若超过正负 18 只，当天保留原值。仅对照历史行情，'
                       '无法证明盘后文件当时的可用时间。下方市场调整表按连续五日循环分块重采样一万次。', ''])
+    if 'marketRank' in report:
+        lines.extend(['组合先确定市场调整后的判涨数量，保护调整后首尾各三名含并列，再按盘中与隔夜表现重排名单。'
+                      '市场信息不足或触发数量限制时，仍可在原版名额上排序。重新分配的数值只用于研究排序。', ''])
     for mode, label in [('price', '价格强度'), ('volume', '估算量比')]:
         lines.extend([f'## {label}扫描', ''])
         for target, title in [('trade', '交易口径'), ('price', '价格口径')]:
@@ -186,6 +204,8 @@ def markdown(report):
                 lines.extend(intraday_lines(report['intradayRank'][mode]['summary'][target]))
             if 'marketShift' in report:
                 lines.extend(market_lines(report['marketShift'][mode], target))
+            if 'marketRank' in report:
+                lines.extend(market_rank_lines(report['marketRank'][mode]['summary'][target]))
     lines.extend(['判涨数量贡献按每天有效样本的上涨比例估算，判对增量减去它得到选股贡献。'
                   '固定名额时先选股再结算，缺价保留名额。Brier 越低越好。各起点不代表多次独立验证。', ''])
     return '\n'.join(lines)
@@ -201,15 +221,19 @@ def main():
     parser.add_argument('--pairwise', action='store_true', help='在同档收缩的判涨名额内，核验盘中两档结束后的成对排序')
     parser.add_argument('--intraday-rank', action='store_true', help='保留原榜判涨名额，核验盘中与隔夜差异排序')
     parser.add_argument('--market-packages', type=Path, help='读取本地通达信逐日压缩包，单独核验市场方向调整')
+    parser.add_argument('--market-rank', action='store_true', help='先调整市场方向再重排个股，同时保留两个单项对照')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists():
         parser.error('请选择新的输出目录')
+    if args.market_rank and args.market_packages is None:
+        parser.error('--market-rank 需要同时提供 --market-packages')
     if args.market_packages is not None and not args.market_packages.is_dir():
         parser.error('未找到本地盘后包目录')
     codes = [line.strip() for line in args.codes.read_text(encoding='utf-8').splitlines() if line.strip()]
     result = evaluate(args.database, codes, args.first, args.last, all_offsets=args.all_offsets,
-                      pairwise=args.pairwise, intraday_rank=args.intraday_rank, market_packages=args.market_packages)
+                      pairwise=args.pairwise, intraday_rank=args.intraday_rank,
+                      market_packages=args.market_packages, market_rank=args.market_rank)
     data = json.dumps(result, ensure_ascii=False, allow_nan=False)
     notes = markdown(result)
     args.output.mkdir(parents=True, exist_ok=False)
