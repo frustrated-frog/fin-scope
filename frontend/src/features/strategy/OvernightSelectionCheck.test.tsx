@@ -295,6 +295,33 @@ function forwardPool() {
   return { forward, replay: summary('REPLAY', [{ ...g, segment: 'HOLDOUT' }]) };
 }
 
+function forwardPrices() {
+  const data = forwardPool();
+  const pool = data.forward.selection!.morningPoolByStock![0];
+  const info = { day: '2026-12-17', targetDay: '2026-12-18', cutoff: '14:45', base: .49, trial: .51,
+    tradeLabel: true };
+  const priced = { ...info, status: 'PRICED' as const, open: 10, end: 10.15, up: true, onePrice: false,
+    verified: true, source: 'SINA_5M_RAW' as const, frozenAt: '2026-12-18T10:00:26.321' };
+  const all = { samples: 3, up: 1, hits: 1, falseAlarms: 1, correct: 2, brier: .246 };
+  const verified = { samples: 1, up: 1, hits: 1, falseAlarms: 0, correct: 1, brier: .2401 };
+  pool.priceCheck = {
+    version: 'overnight-morning-prices-v1', target: '10:00', days: 1, forecasts: 6, samples: 3, verified: 1,
+    missing: 1, invalid: 1, exDates: 1, onePrice: 1, withoutTradeLabel: 1, directionChanges: 1,
+    scores: { base: { ...all, correct: 1, hits: 0 }, trial: all },
+    verifiedScores: { base: { ...verified, correct: 0, hits: 0 }, trial: verified },
+    rows: [
+      { ...priced, code: '600001.SH' },
+      { ...priced, code: '600002.SH', base: .51, trial: .49, end: 10, up: false, onePrice: true,
+        verified: false, cutoff: '14:30', tradeLabel: false },
+      { ...priced, code: '600003.SH', end: 9.88, up: false, verified: false, directionChanged: true },
+      { ...info, code: '600004.SH', status: 'NO_MARK' },
+      { ...info, code: '600005.SH', status: 'EX_DATE' },
+      { ...info, code: '600006.SH', status: 'INVALID_MARK' },
+    ],
+  };
+  return data;
+}
+
 test('compares only the current forward cost and keeps merged changes on the selected day', async () => {
   const data = forwardPool();
   render(<OvernightSelectionCheck data={data} />);
@@ -328,4 +355,39 @@ test('pending trials do not claim a zero hit rate or display an unavailable comp
   expect(screen.getByText(/1 档未通过核验/)).toBeVisible();
   expect(screen.queryByRole('table', { name: '半小时同档收缩对照' })).not.toBeInTheDocument();
   expect(screen.queryByText(/纠正 2 次/)).not.toBeInTheDocument();
+});
+
+test('shows the independently priced morning direction for just the selected day and fee', async () => {
+  render(<OvernightSelectionCheck data={forwardPrices()} />);
+  await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
+  await userEvent.click(screen.getByText(/开盘至十点实价 · 两档去重/));
+  const summaryTable = screen.getByRole('table', { name: '半小时实价方向核验' });
+  expect(summaryTable).toHaveTextContent('1 → 2 / 3');
+  expect(summaryTable).toHaveTextContent('33.33% → 66.67%');
+  expect(summaryTable).toHaveTextContent('0 → 1 / 1');
+  expect(screen.getByText(/与交易结算方向不同 1 只次/)).toBeVisible();
+  await userEvent.click(screen.getByText(/次日实价 · 2026-12-18/));
+  const table = screen.getByRole('table', { name: '半小时逐股实价' });
+  expect(table).toHaveTextContent('10.00 → 10.15');
+  expect(table).toHaveTextContent('新浪 10:00:26');
+  for (const status of ['含一字线', '无交易配对', '方向不一致', '缺同批行情', '价格核验失败', '除权日']) {
+    expect(within(table).getByText(status)).toBeVisible();
+  }
+  await userEvent.click(screen.getByRole('button', { name: '12-18' }));
+  expect(screen.queryByText(/次日实价 ·/)).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByRole('combobox'), '30');
+  expect(screen.queryByText(/开盘至十点实价/)).not.toBeInTheDocument();
+});
+
+test('does not report a success rate for missing prices or a different price protocol', async () => {
+  const data = forwardPrices();
+  const check = data.forward.selection!.morningPoolByStock![0].priceCheck!;
+  Object.assign(check, { samples: 0, verified: 0, scores: {}, verifiedScores: {}, rows: [], missing: 4 });
+  const { rerender } = render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
+  expect(screen.getByText(/取得 0 \/ 6 只次/)).toBeVisible();
+  expect(screen.queryByRole('table', { name: '半小时实价方向核验' })).not.toBeInTheDocument();
+  check.version = 'unknown';
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(screen.queryByText(/开盘至十点实价/)).not.toBeInTheDocument();
 });

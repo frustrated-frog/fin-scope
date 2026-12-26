@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { percent } from './OvernightHorizons';
 import { MORNING_POOL_VERSION, MorningPoolChanges, MorningPoolCheck } from './OvernightMorningPool';
+import { MorningPriceDay } from './OvernightMorningPrices';
 import { OvernightRankBenchmark } from './OvernightRankBenchmark';
-import type { MorningPoolDay, MorningPoolReview, SelectionDay, SelectionGroup } from './overnightTailSelectionTypes';
+import type { MorningPoolReview, SelectionDay, SelectionGroup } from './overnightTailSelectionTypes';
 import type { OvernightQuantEvaluation } from './overnightTypes';
 import './OvernightSelection.css';
 
@@ -192,7 +193,7 @@ function RevisedReturns({ day }: { day: SelectionDay }) {
   </details>;
 }
 
-function Picks({ day, poolDay }: { day: SelectionDay; poolDay?: MorningPoolDay }) {
+function Picks({ day, pool }: { day: SelectionDay; pool?: MorningPoolReview }) {
   const labels = { PAIRED: '计入配对', SHORT: '共同候选不足', OPEN: missingLabel(day),
     TIED: '边界并列，单列观察', UNVERIFIED: '分时榜无法核验' };
   const { lists } = day;
@@ -229,7 +230,8 @@ function Picks({ day, poolDay }: { day: SelectionDay; poolDay?: MorningPoolDay }
     {miss && <p>分时前三外已结算盈利最高的股票为 {miss.name || miss.code}（第 {miss.originalRank} 名），
       预计 {percent(miss.original)}，校准 {percent(miss.expected)}，实际 <b data-change="1">{percent(miss.actual)}</b>。
       {miss.inCalibrated ? '进入校准试排前三（含并列）。' : '未进校准试排前三。'}</p>}
-    <MorningPoolChanges key={day.day} record={poolDay} />
+    <MorningPoolChanges key={day.day} record={pool?.history.find(d => d.day === day.day)} />
+    <MorningPriceDay key={`prices-${day.day}`} check={pool?.priceCheck} day={day.day} />
     <RevisedReturns day={day} />
     {day.issues && !!Object.keys(day.issues).length
       ? <p>{Object.entries(reasonNames).map(([key, reason]) => {
@@ -270,7 +272,7 @@ function DayReview({ days, pool }: { days: SelectionDay[]; pool?: MorningPoolRev
             : day.status === 'UNVERIFIED' ? '分时榜无法核验' : missingLabel(day)}</td>}
         </tr>)}</tbody></table>
     </div>
-    {selected && <Picks day={selected} poolDay={pool?.history.find(d => d.day === selected.day)} />}
+    {selected && <Picks day={selected} pool={pool} />}
   </section>;
 }
 

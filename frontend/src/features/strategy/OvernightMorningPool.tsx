@@ -1,4 +1,5 @@
 import type { MorningPoolDay, MorningPoolReview } from './overnightTailSelectionTypes';
+import { MorningPriceSummary } from './OvernightMorningPrices';
 
 export const MORNING_POOL_VERSION = 'overnight-morning-pool-v1';
 
@@ -74,5 +75,6 @@ export function MorningPoolCheck({ pool, cutoff }: { pool: MorningPoolReview; cu
     <p>原概率占三分之一，同一档全部已发预测的均值占三分之二。少于 6 只时保持原值。只核对新冻结的方向，Brier 按日等权，越低越好。
       {!!pool.missing && `缺同价结算 ${pool.missing} 只次。`}{!!pool.unchecked && `除权待核验 ${pool.unchecked} 只次。`}
       {!!pool.outsideOriginal && `未进共同原榜 ${pool.outsideOriginal} 只次。`}{!!pool.errors && `${pool.errors} 档未通过核验。`}</p>
+    <MorningPriceSummary check={pool.priceCheck} />
   </section>;
 }

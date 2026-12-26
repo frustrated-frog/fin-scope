@@ -507,11 +507,32 @@ interface MorningPoolStats {
   history: MorningPoolDay[];
 }
 
+type MorningPriceScores = Partial<Record<'base' | 'trial', OpeningPriceScore>>;
+
+export interface MorningPriceCheck extends Omit<OpeningPriceCheck, 'quotes' | 'scores' | 'verifiedScores' | 'rows'> {
+  version: string;
+  target: '10:00';
+  days: number;
+  forecasts: number;
+  scores: MorningPriceScores;
+  verifiedScores: MorningPriceScores;
+  rows: Array<OpeningPriceCheck['rows'][number] & {
+    day: string;
+    targetDay: string;
+    cutoff: string;
+    base: number;
+    trial: number;
+    tradeLabel: boolean;
+    open?: number;
+  }>;
+}
+
 export interface MorningPoolReview extends MorningPoolStats {
   version: string;
   costBps: number;
   errors: number;
   cutoffs: Record<string, MorningPoolStats>;
+  priceCheck?: MorningPriceCheck;
 }
 
 export interface SelectionSummary {
