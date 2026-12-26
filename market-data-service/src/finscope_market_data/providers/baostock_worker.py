@@ -11,6 +11,7 @@ from finscope_market_data.providers.baostock_session import login
 
 def download(code, start, end, mode='minutes'):
     import baostock as bs
+    from baostock.common.contants import BAOSTOCK_PER_PAGE_COUNT
 
     socket.setdefaulttimeout(8)
     with open(os.devnull, 'w') as quiet, redirect_stdout(quiet):
@@ -35,6 +36,10 @@ def download(code, start, end, mode='minutes'):
                     raise ValueError('Historical source exceeded row limit')
             if result.error_code != '0':
                 raise RuntimeError('Historical source query failed')
+            # In SDK 0.9.4 a lost next-page reply also returns False with error_code '0'.
+            # A confirmed end replaces the full page with a short or empty one.
+            if mode == 'minutes' and len(result.data) == BAOSTOCK_PER_PAGE_COUNT:
+                raise RuntimeError('Incomplete minute history')
             payload = {'fields': fields, 'rows': rows}
             if mode == 'actions' and rows:
                 symbol = code[-2:].lower() + '.' + code[:6]
