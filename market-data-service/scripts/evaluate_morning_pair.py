@@ -1,4 +1,4 @@
-"""只读复算前日尾盘对次日开盘至十点的方向预测，两种新概率均为事后对照。"""
+"""只读复算前日尾盘对次日开盘至十点的方向预测，试验概率均为事后对照。"""
 import argparse
 from contextlib import closing
 from datetime import date, datetime
@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from finscope_market_data.overnight import morning_pair, tail_selection_review, v2_evaluation
+from finscope_market_data.overnight import morning_level_replay, morning_pair, tail_selection_review, v2_evaluation
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.tail_selection import CUTOFFS
 
@@ -26,7 +26,7 @@ def _replayed(archive, through):
     return studies
 
 
-def evaluate(database, through, *, archive=None, last_signal=None):
+def evaluate(database, through, *, archive=None, last_signal=None, level_calibration=False):
     if through.tzinfo is not None:
         raise ValueError('Expected local Shanghai time without UTC offset')
     with closing(sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True)) as db:
@@ -46,7 +46,8 @@ def evaluate(database, through, *, archive=None, last_signal=None):
             if not entry.get('selectionReview', {}).get('morningId'):
                 raise ValueError(f'Cannot verify morning input at {day} {cut}')
             entries.append(entry)
-    return {**morning_pair.replay(entries), 'through': through.isoformat(),
+        levels = morning_level_replay.estimate(db, entries) if level_calibration else None
+    return {**morning_pair.replay(entries, levels=levels), 'through': through.isoformat(),
             'lastSignal': str(last_signal) if last_signal else None,
             'parentSource': 'REPLAY' if archive else 'FROZEN',
             'inputsId': digest([e['selectionReview'] for e in entries])}
@@ -63,13 +64,30 @@ def markdown(report):
                       '| 方法 | 有效 / 发出 | 全判未涨 | 方向命中 | 抓到上涨 | 误报 | 日均 Brier |',
                       '|---|---:|---:|---:|---:|---:|---:|'])
         stats = group['paired']
-        for name, row in [('原模型', stats['base']), ('同档收缩', group['single']['trial']), ('双档平均', stats['trial'])]:
+        methods = [('原模型', stats['base']), ('同档收缩', group['single']['trial']),
+                   ('双档平均', stats['trial'])]
+        if 'level' in group:
+            methods.append(('分开校准整体方向', group['level']['overall']['trial']))
+        for name, row in methods:
             score = f"{row['brier']:.6f}" if stats['samples'] else '待结算'
             lines.append(f"| {name} | {stats['samples']} / {stats['forecasts']} | {stats['samples'] - stats['up']} "
                          f"| {row['correct']} | {row['hits']} | {row['falseCalls']} | {score} |")
         lines.extend(['', f"缺结算 {stats['missing']}，未进共同原榜 {stats['outsideOriginal']}，"
                       f"除权待核验 {stats['unchecked']}。双档平均相对原模型纠正 {stats['fixed']}，"
                       f"改错 {stats['broken']}，未计分的改判 {stats['unscoredChanges']}。", ''])
+        if 'level' in group:
+            neutral = group['level']['neutral']
+            change = group['level']['vsPaired']
+            note = '本组没有原校准斜率为零的预测。'
+            if neutral['forecasts']:
+                note = f"按同股最后一档计，原校准斜率为零的预测有 {neutral['forecasts']} 条。"
+                if neutral['samples']:
+                    note += (f"其中 {neutral['samples']} 条有效，判对数 "
+                             f"{neutral['base']['correct']} → {neutral['trial']['correct']}。")
+                else:
+                    note += '暂无可计分结果。'
+            lines.extend([f"分开校准相对双档平均纠正 {change['fixed']}，改错 {change['broken']}，"
+                          f"未计分的改判 {change['unscoredChanges']}。{note}", ''])
     return '\n'.join(lines)
 
 
@@ -79,11 +97,14 @@ def main():
     parser.add_argument('--archive', type=Path, help='历史 overnight-v2 回放。省略时只读当时发出的原模型预测。')
     parser.add_argument('--through', type=datetime.fromisoformat, required=True)
     parser.add_argument('--last-signal', type=date.fromisoformat)
+    parser.add_argument('--level-calibration', action='store_true',
+                        help='另用原始周训练档分开校准整体方向。')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists():
         parser.error('请选择新的输出目录')
-    report = evaluate(args.database, args.through, archive=args.archive, last_signal=args.last_signal)
+    report = evaluate(args.database, args.through, archive=args.archive, last_signal=args.last_signal,
+                      level_calibration=args.level_calibration)
     raw = json.dumps(report, ensure_ascii=False, allow_nan=False)
     text = markdown(report)
     args.output.mkdir(parents=True, exist_ok=False)
