@@ -10,6 +10,35 @@ COMPARISONS = {'price': ('price', 'base'), 'vsPool': ('price', 'pooled'),
                'verifiedPrice': ('verifiedPrice', 'base'), 'trade': ('trade', 'base')}
 
 
+def _source_check(context):
+    """Each slot compares its own five past observations. Cross-slot sources may legitimately differ."""
+    sources, mixed = {}, []
+    for cut in CUTOFFS:
+        series = [row['source'] if row and row['median'] is not None else None
+                  for row in context['scans'][cut]]
+        sources[cut] = series[-1]
+        if len(set(series) - {None}) > 1:
+            mixed.append(cut)
+    return dict(scanSources=sources, mixedCutoffs=mixed)
+
+
+def _source_groups(history):
+    """This diagnostic splits applied days only. The primary score still includes both fallbacks."""
+    groups = {}
+    for day in history:
+        if day['status'] != 'APPLIED':
+            continue
+        key = 'mixed' if day['mixedCutoffs'] else 'consistent'
+        counts = groups.setdefault(key, Counter())
+        price = day['price']
+        counts.update(days=1, pricedDays=int(price['samples'] > 0), forecasts=day['forecasts'],
+                      changedDays=int(bool(day['changes'])), changedCalls=len(day['changes']),
+                      unpricedChanges=price['missingAdded'] + price['missingRemoved'])
+        counts.update({name: price[name] for name in ('samples', 'baseCorrect', 'trialCorrect',
+                                                      'gain', 'hitGain', 'falseCallGain')})
+    return {key: dict(totals) for key, totals in groups.items()}
+
+
 def _day(db, signal, entries, cost, prices):
     studies = {cut: entries[cut]['study'] for cut in CUTOFFS}
     value = forward.verified(db, signal, studies, cost)
@@ -22,6 +51,7 @@ def _day(db, signal, entries, cost, prices):
     breadth, activity = inputs.values(value['context'], signal)
     return dict(day=signal, sealedAt=value['sealedAt'], status=value['status'], difference=value['difference'],
                 breadth=breadth, activity=activity, gaps=value['context']['gaps'], forecasts=len(records),
+                **_source_check(value['context']),
                 changes=[r for r in records if (r['base'] > .5) != (r['market'] > .5)], **scores)
 
 
@@ -70,5 +100,6 @@ def review(db, entries, pool):
             if not day[name]['samples']:
                 day[name].update(baseBrier=None, trialBrier=None)
     return dict(version=forward.VERSION, eligible=False, invalid=invalid, history=history,
+                sourceGroups=_source_groups(history),
                 forecasts=sum(d['forecasts'] for d in history), applied=counts['APPLIED'],
                 missingContext=counts['MISSING_CONTEXT'], limited=counts['COUNT_LIMIT'], summary=summary)

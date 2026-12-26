@@ -50,6 +50,9 @@ def test_only_first_observed_prices_count_and_do_not_change_trade_results(flow, 
     assert summary['gain'] == summary['hitGain'] == summary['worst'] == 1 and summary['falseCallGain'] == 0
     assert summary['brierChange'] < 0 and summary['gainBlockInterval95'] is None
     assert result['summary']['vsPool']['gain'] == 1
+    assert result['sourceGroups'] == {
+        'consistent': dict(days=1, pricedDays=1, forecasts=6, samples=2, changedDays=1, changedCalls=1,
+                           unpricedChanges=0, baseCorrect=1, trialCorrect=2, gain=1, hitGain=1, falseCallGain=0)}
     changed, = result['history'][0]['changes']
     assert changed['code'] == '2' and changed['cutoff'] == '14:30'
     assert changed['price'] is True and changed['trade'] is False
@@ -67,6 +70,7 @@ def test_missing_changed_price_keeps_the_call_and_reduces_worst_case(flow, tmp_p
     assert mark['forecasts'] == 6 and mark['samples'] == 1 and mark['missingAdded'] == 1
     assert mark['worst'] == -1 and mark['gain'] == 0
     assert result['history'][0]['changes'][0]['price'] is None
+    assert result['sourceGroups']['consistent']['unpricedChanges'] == 1
 
 
 def test_fallback_counts_in_the_comparison_and_never_reuses_other_costs(flow, tmp_path, monkeypatch):
@@ -77,8 +81,57 @@ def test_fallback_counts_in_the_comparison_and_never_reuses_other_costs(flow, tm
         result = review.review(db, entries, pool)
         assert review.review(db, entries, dict(costBps=10)) is None
     assert result['missingContext'] == 1 and result['applied'] == 0
+    assert result['sourceGroups'] == {}
     assert not result['history'][0]['changes'] and result['history'][0]['gaps'] == ['2026-10-09|DAILY']
     assert result['summary']['trade']['samples'] == 6 and result['summary']['trade']['gain'] == 0
+
+
+@pytest.mark.parametrize('only_today,expected', [(False, 'consistent'), (True, 'mixed')])
+def test_source_changes_are_measured_within_slot_and_survive_a_revised_feed(
+        flow, tmp_path, monkeypatch, only_today, expected):
+    auto, *_ = flow
+    entries = prepare(auto, tmp_path, monkeypatch)
+    pattern = (SIGNAL if only_today else '%') + '|SCAN|14:45'
+    with auto.service.store.connect() as db:
+        changed = db.execute("""UPDATE overnight_automation_job
+            SET payload=json_set(payload,'$.sourceCode','TENCENT_LIVE') WHERE key LIKE ?""", (pattern,))
+        assert changed.rowcount == (1 if only_today else 6)
+        db.commit()
+    entries['14:45']['study']['morningMarket'] = capture(auto, entries)
+    daily = list(entries.values())
+    pool, = morning_pool.review(daily)
+    with auto.service.store.connect() as db:
+        db.execute("DELETE FROM overnight_automation_job WHERE key LIKE '%|SCAN|%'")
+        result = review.review(db, daily, pool)
+    assert result['invalid'] == 0 and result['applied'] == 1
+    day, = result['history']
+    assert day['mixedCutoffs'] == (['14:45'] if only_today else [])
+    assert day['scanSources'] == {'14:30': 'EASTMONEY_LIVE', '14:45': 'TENCENT_LIVE'}
+    assert set(result['sourceGroups']) == {expected}
+    counts = result['sourceGroups'][expected]
+    assert counts['samples'] == counts['pricedDays'] == 0
+    assert counts['changedCalls'] == counts['unpricedChanges'] == 1
+    assert result['summary']['price'] is None
+
+
+def test_source_groups_keep_the_full_denominator_and_only_applied_days():
+    sample = dict(base=.4, price=False, market=.6)
+    unchanged = dict(sample, market=.4)
+    history = []
+    for status, cuts, quotes in (
+            ('APPLIED', [], [sample, unchanged]),
+            ('APPLIED', [], [unchanged]),
+            ('APPLIED', ['14:30'], [dict(sample, price=None)]),
+            ('COUNT_LIMIT', [], [unchanged]),
+            ('MISSING_CONTEXT', ['14:30'], [unchanged])):
+        history.append(dict(status=status, forecasts=len(quotes), mixedCutoffs=cuts,
+                            changes=[q for q in quotes if q['market'] > .5],
+                            price=review.metrics.daily(quotes, 'price', 'base', 'market')))
+    groups = review._source_groups(history)
+    assert groups['consistent']['days'] == 2 and groups['consistent']['changedDays'] == 1
+    assert groups['consistent']['samples'] == 3 and groups['consistent']['falseCallGain'] == 1
+    assert groups['mixed']['days'] == 1 and groups['mixed']['unpricedChanges'] == 1
+    assert review._summary(history, 'price')['samples'] == 5
 
 
 def test_reject_duplicate_partial_mismatched_or_modified_data(flow, tmp_path, monkeypatch):
