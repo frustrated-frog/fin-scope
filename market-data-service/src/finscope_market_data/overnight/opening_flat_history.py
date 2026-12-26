@@ -17,6 +17,12 @@ def sessions(day):
 def freeze(day, codes, observations, cohort_id):
     """One flag per previous exchange session. Never replace a missing session with an older one."""
     dates = sessions(day)
+    refs = flags_on(dates, codes, observations)
+    return {'version': VERSION, 'cohortId': cohort_id, 'sessions': list(dates),
+            'references': refs, 'referenceId': digest(refs)}
+
+
+def flags_on(dates, codes, observations):
     allowed = set(dates)
     by_code = {code: {} for code in codes}
     for session, code, move in observations:
@@ -25,9 +31,7 @@ def freeze(day, codes, observations, cohort_id):
         if session in by_code[code] or not isfinite(move) or move <= -1:
             raise ValueError('Invalid or duplicate prior opening return')
         by_code[code][session] = 'F' if move == 0 else 'M'
-    refs = {code: ''.join(values.get(d, '-') for d in dates) for code, values in by_code.items()}
-    return {'version': VERSION, 'cohortId': cohort_id, 'sessions': list(dates),
-            'references': refs, 'referenceId': digest(refs)}
+    return {code: ''.join(values.get(d, '-') for d in dates) for code, values in by_code.items()}
 
 
 def valid(model, day, codes, cohort_id):

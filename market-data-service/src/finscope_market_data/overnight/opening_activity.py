@@ -32,7 +32,12 @@ def previous_dates(day, lookback=LOOKBACK):
 
 def reference(day, history):
     """Only the prior ten exchange sessions. Never reach further back to fill a gap."""
-    dates = previous_dates(day)
+    return reference_on(previous_dates(day), history)
+
+
+def reference_on(dates, history):
+    """Use the given exchange dates in reverse chronological order, including missing sessions."""
+    dates = dates[:LOOKBACK]
     first = [history[d][0] for d in dates if d in history]
     if len(first) < LOOKBACK // 2:
         return None, None

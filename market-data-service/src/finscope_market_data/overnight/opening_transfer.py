@@ -49,16 +49,16 @@ def price_return(evidence, day, code, first):
 
 
 def _predict(day, bars, history, refs, typical, gap, fitted, resolution, *, prior_bars=None, activity_shift=False,
-             liquidity_order=False, activity_quota=False):
+             liquidity_order=False, activity_quota=False, prior_dates=None):
     sample = list(chain.from_iterable(batch for _, batch in list(history)[-opening_update.CALIBRATION_DAYS:]))
     cohort = opening_direction.fit(sample, day)
     typical_fit = opening_activity.fit_typical(sample, typical, bars, day, cohort) if cohort else None
     shape = opening_shape.fit(sample, refs, typical, bars, day, cohort) if typical_fit else None
     calibration = shape.get('resolution') if shape else None
     if prior_bars is not None:
-        dates = opening_flat_history.sessions(day)
+        dates = opening_flat_history.sessions(day) if prior_dates is None else prior_dates
         moves = ((d, c, prior_bars[c][d][1]) for c in bars for d in dates if d in prior_bars[c])
-        flags = opening_flat_history.freeze(day, bars, moves, cohort['trainingId'] if cohort else None)
+        flags = opening_flat_history.flags_on(dates, bars, moves)
     rows = []
     for code, bar in bars.items():
         prior = gap['references'].get(code)
@@ -81,7 +81,7 @@ def _predict(day, bars, history, refs, typical, gap, fitted, resolution, *, prio
                 row.update(resolution=row['probability'], calibrationMissing=True)
             if prior_bars is not None:
                 rate = calibration['prior']['flatRate'] if calibration else None
-                trial = opening_flat_history.evaluate(flags['references'][code], bar, limits, rate, row['resolution'])
+                trial = opening_flat_history.evaluate(flags[code], bar, limits, rate, row['resolution'])
                 row['flatHistory'] = trial.pop(opening_flat_history.FIELD)
                 row.update(trial)
                 if activity_shift:
@@ -98,6 +98,14 @@ def _predict(day, bars, history, refs, typical, gap, fitted, resolution, *, prio
         opening_liquidity.rank(rows)
     if activity_quota:
         opening_liquidity.rank_activity(rows)
+    return rows
+
+
+def predict_candidates(day, bars, history, refs, typical, gap, fitted, prior_bars, prior_dates):
+    """Apply the fixed-list research rules to one changing cohort before seeing its exits."""
+    rows = _predict(day, bars, history, refs, typical, gap, fitted, True, prior_bars=prior_bars,
+                    activity_shift=True, liquidity_order=True, activity_quota=True, prior_dates=prior_dates)
+    opening_supported.choose(rows)
     return rows
 
 

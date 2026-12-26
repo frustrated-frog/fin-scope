@@ -14,6 +14,7 @@ from finscope_market_data.overnight.pool_expansion import diversified_pool, POOL
 
 
 MAX_QUOTE_AGE = 180
+SCANNABLE_CODE = re.compile(r'(?:600|601|603|605|000|001|002|003|300|301)\d{3}')
 SECURITY_FLAG = re.compile(r'^(?:(?:XD|XR|DR)?S?\*?ST|[NC]|退)|退$')
 
 
@@ -122,7 +123,7 @@ class OvernightCandidateScanner:
         for observed, row in latest.values():
             code = str(row.get('f12', ''))
             name = str(row.get('f14') or '').strip()
-            if not re.fullmatch(r'(?:600|601|603|605|000|001|002|003|300|301)\d{3}', code):
+            if not SCANNABLE_CODE.fullmatch(code):
                 continue
             if not name or SECURITY_FLAG.search(''.join(name.upper().split())):
                 continue

@@ -157,6 +157,12 @@ def _orders(batches, target, summary):
 def combined(groups):
     """Aggregate scored sessions without merging the quotas of independently fitted lists."""
     batches = [(day['day'], day['rows']) for g in groups for p in g['periods'] for day in p['days']]
+    return combined_batches(batches)
+
+
+def combined_batches(batches):
+    """Use the same endpoints and controls on fixed and changing lists."""
+    batches = list(batches)
     result = {target: _directions(batches, target) for target in ('move', 'priceMove')}
     if any('flatHistory' in row for _, rows in batches for row in rows):
         for target, summary in result.items():
