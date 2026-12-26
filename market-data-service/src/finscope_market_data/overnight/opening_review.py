@@ -128,29 +128,46 @@ def by_stock(windows, field):
     return groups
 
 
+def _quota_row(copies):
+    """Use the sole consistent exit even when it came from the second cutoff."""
+    first = copies[0][1]
+    fields = ('code', 'probability', opening_activity_shift.FIELD, *opening_liquidity.DECISIONS)
+    row = {key: first[key] for key in fields}
+    row.update(name=first.get('name'), cutoffs=sorted(cutoff for cutoff, _ in copies))
+    settled = {(r['actualMove'], r['verified']) for _, r in copies if r['status'] == 'SETTLED'}
+    if len(settled) == 1:
+        move, verified = settled.pop()
+        row.update(status='SETTLED', actualMove=move, verified=verified)
+    elif settled:
+        row['status'] = 'CONFLICT'
+    else:
+        statuses = {r['status'] for _, r in copies}
+        row['status'] = next(key for key in ('EX_DATE', 'PENDING', 'MISSING_EXIT') if key in statuses)
+    return row
+
+
 def activity_quota_by_stock(windows):
     """Keep the reserved slot even when the two cutoffs disagree about the realized return."""
     pooled = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     for batch in windows:
         for row in batch['rows']:
             if opening_liquidity.ROTATED in row:
-                pooled[batch['costBps']][batch['day']][row['code']].append(row)
+                pooled[batch['costBps']][batch['day']][row['code']].append((batch['cutoff'], row))
     results = []
     for fee, by_day in sorted(pooled.items()):
-        batches = []
+        batches, days = [], []
         duplicates = conflicts = 0
-        for day, by_code in by_day.items():
-            rows = []
-            for copies in by_code.values():
-                duplicates += len(copies) - 1
-                values = {(r['actualMove'], r['verified']) for r in copies if r['status'] == 'SETTLED'}
-                conflicts += len(values) > 1
-                move = next(iter(values))[0] if len(values) == 1 else None
-                rows.append({**copies[0], 'actualMove': move})
+        for day, by_code in sorted(by_day.items(), reverse=True):
+            rows = [_quota_row(copies) for copies in by_code.values()]
+            duplicates += sum(len(row['cutoffs']) - 1 for row in rows)
+            conflicts += sum(row['status'] == 'CONFLICT' for row in rows)
             batches.append((day, rows))
+            summary = opening_liquidity.compare_frozen(
+                [(day, rows)], target='actualMove', primary='probability', activity=opening_activity_shift.FIELD)
+            days.append(dict(day=day, comparison=summary, rows=rows))
         result = opening_liquidity.compare_frozen(
             batches, target='actualMove', primary='probability', activity=opening_activity_shift.FIELD)
-        results.append(dict(costBps=fee, duplicates=duplicates, conflicts=conflicts, comparison=result))
+        results.append(dict(costBps=fee, duplicates=duplicates, conflicts=conflicts, comparison=result, days=days))
     return results
 
 

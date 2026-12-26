@@ -326,6 +326,12 @@ def test_order_score_is_frozen_while_pooled_choices_wait_until_close(mixed_openi
     group, = evidence['report']['activityQuotaByStock']
     assert group['duplicates'] == 6 and group['conflicts'] == 0
     assert group['comparison']['quotes'] == 6 and group['comparison']['samples'] == 2
+    day, = group['days']
+    assert day['day'] == DAY and day['comparison'] == group['comparison']
+    assert len(day['rows']) == 6 and all(r['cutoffs'] == ['14:30', '14:45'] for r in day['rows'])
+    pending, = ready['activityQuotaByStock'][0]['days']
+    assert all(r['status'] == 'PENDING' and 'actualMove' not in r for r in pending['rows'])
+    assert [r['rotationSelected'] for r in day['rows']] == [r['rotationSelected'] for r in pending['rows']]
     assert ready['activityQuotaByStock'][0]['comparison']['samples'] == 0
     snapshots = []
     for r in (ready, evidence['report']):
@@ -343,10 +349,17 @@ def test_order_score_is_frozen_while_pooled_choices_wait_until_close(mixed_openi
     settled['actualMove'] += .01
     conflict, = opening_frozen.opening_review.activity_quota_by_stock(windows)
     assert conflict['conflicts'] == 1 and conflict['comparison']['samples'] == 1
+    disputed = next(r for r in conflict['days'][0]['rows'] if r['code'] == settled['code'])
+    assert disputed['status'] == 'CONFLICT' and 'actualMove' not in disputed and 'verified' not in disputed
     assert conflict['comparison']['slots'] == group['comparison']['slots']
     settled['status'] = 'MISSING_EXIT'
     recovered, = opening_frozen.opening_review.activity_quota_by_stock(windows)
     assert recovered == group
+    windows[0]['costBps'] = 35
+    standard, other = opening_frozen.opening_review.activity_quota_by_stock(windows)
+    assert (standard['costBps'], other['costBps']) == (20, 35)
+    assert standard['comparison']['samples'] == 2 and other['comparison']['samples'] == 1
+    assert all(r['cutoffs'] == [windows[0]['cutoff']] for r in other['days'][0]['rows'])
 
 
 def test_shift_rejects_removed_or_changed_quoted_values_and_invalid_plan_versions(evidence):
