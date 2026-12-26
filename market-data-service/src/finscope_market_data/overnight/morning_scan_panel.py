@@ -4,7 +4,6 @@ from datetime import date
 
 import numpy as np
 
-from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import continuation, direction_dataset, engine, opening_scan, opening_scan_replay
 from finscope_market_data.overnight.tail_selection import CUTOFFS
 
@@ -39,7 +38,12 @@ class Panel:
         self.lists = {'price': [], 'volume': []}
 
     def observe(self, index, market, history):
+        if len(history) < 6:
+            return
         day = date.fromisoformat(self.dates[index].item())
+        # The history includes every validated exchange day, including days with no observations.
+        dates = [d for d, _ in history] + [day]
+        prior = dict(zip(dates[1:], dates[:-1], strict=True))
         for code, bars in market.items():
             previous = {d: session[code] for d, session in history if code in session}
             if len(previous) < 6:
@@ -47,7 +51,8 @@ class Panel:
             complete = set(previous)
             grouped = {**previous, day: bars}
             for cut in CUTOFFS:
-                features = direction_dataset.direction_features(grouped, day, cut, code, complete_dates=complete)
+                features = direction_dataset.direction_features(
+                    grouped, day, cut, code, complete_dates=complete, prior_session=prior.get)
                 if features is not None:
                     self.x[cut][index, self.index[code]] = continuation.inputs(features)
 
@@ -74,9 +79,6 @@ def collect(sessions, dates, codes):
     universe = opening_scan_replay.validate_universe(codes)
     if len(dates) < 2 or len(universe) < continuation.MIN_PEERS:
         raise ValueError('Insufficient sessions or securities to train a morning model')
-    for left, right in zip(dates, dates[1:]):
-        if str(previous_session(date.fromisoformat(right))) != left:
-            raise ValueError('Unsupported direction feature calendar or missing session')
     panel = Panel(dates, universe)
     scanners = {mode: opening_scan.HistoricalScan(mode == 'volume') for mode in panel.lists}
     history = deque(maxlen=6)

@@ -13,15 +13,27 @@ FEATURE_CODES = ('OPEN_GAP', 'PREVIOUS_OVERNIGHT', 'PREVIOUS_INTRADAY',
 
 
 def session_features(grouped, day, cutoff, *, complete_dates=None):
+    result = session_context(grouped, day, cutoff, complete_dates=complete_dates)
+    return result[0] if result is not None else None
+
+
+def session_context(grouped, day, cutoff, *, complete_dates=None, prior_session=previous_session):
+    """Resolve one complete history for both the session and the direction features."""
     current = features(grouped.get(day, {}), cutoff)
     if current is None:
         return None
     previous = []
     cursor = day
     for _ in range(6):
-        cursor = previous_session(cursor)
-        complete = cursor in complete_dates if complete_dates is not None else features(grouped.get(cursor, {}), '15:00') is not None
-        if cursor is None or not complete:
+        prior = prior_session(cursor)
+        if prior is None or prior >= cursor or prior not in grouped:
+            return None
+        cursor = prior
+        if complete_dates is not None:
+            complete = cursor in complete_dates
+        else:
+            complete = features(grouped[cursor], '15:00') is not None
+        if not complete:
             return None
         previous.append(grouped[cursor])
     overnight = [previous[i]['09:35'].open / previous[i + 1]['15:00'].close - 1 for i in range(5)]
@@ -31,6 +43,7 @@ def session_features(grouped, day, cutoff, *, complete_dates=None):
     if historical_amount <= 0:
         return None
     amount_ratio = sum(grouped[day][stamp].amount for stamp in times) / historical_amount
-    return current + [grouped[day]['09:35'].open / previous[0]['15:00'].close - 1,
-        overnight[0], intraday[0], sum(overnight) / 5, sum(intraday) / 5,
-        math.log(max(.01, min(100, amount_ratio)))]
+    local = current + [grouped[day]['09:35'].open / previous[0]['15:00'].close - 1,
+                       overnight[0], intraday[0], sum(overnight) / 5, sum(intraday) / 5,
+                       math.log(max(.01, min(100, amount_ratio)))]
+    return local, previous

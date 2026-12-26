@@ -7,7 +7,7 @@ import numpy as np
 
 from finscope_market_data.forecast.trading_calendar import next_session, previous_session
 from finscope_market_data.overnight.engine import expected_times, features, group_bars
-from finscope_market_data.overnight.session_features import FEATURE_CODES, session_features
+from finscope_market_data.overnight.session_features import FEATURE_CODES, session_context
 from finscope_market_data.overnight.joint_dataset import FEATURES as JOINT_FEATURES
 
 PROTOCOL = 'overnight-reference-direction-v2'
@@ -19,19 +19,16 @@ FEATURES = JOINT_FEATURES[:8] + FEATURE_CODES + (
     'LAST_30M_RELATIVE_AMOUNT', 'PREVIOUS_5D_RETURN', 'PREVIOUS_5D_VOLATILITY', 'GEM')
 
 
-def direction_features(grouped, day, cutoff, code, *, complete_dates=None):
-    local = session_features(grouped, day, cutoff, complete_dates=complete_dates)
-    if local is None:
+def direction_features(grouped, day, cutoff, code, *, complete_dates=None, prior_session=previous_session):
+    context = session_context(grouped, day, cutoff, complete_dates=complete_dates, prior_session=prior_session)
+    if context is None:
         return None
+    local, previous = context
     times = expected_times(cutoff)
     bars = [grouped[day][stamp] for stamp in times]
     closes = np.array([bar.close for bar in bars])
     changes = np.diff(closes) / closes[:-1]
     high, low, last = max(bar.high for bar in bars), min(bar.low for bar in bars), closes[-1]
-    previous, cursor = [], day
-    for _ in range(6):
-        cursor = previous_session(cursor)
-        previous.append(grouped[cursor])
     historical_amount = np.mean([sum(bars[stamp].amount for stamp in times[-6:]) for bars in previous[:5]])
     if historical_amount <= 0:
         return None

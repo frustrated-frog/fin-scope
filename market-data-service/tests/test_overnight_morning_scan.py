@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import continuation, direction_dataset, morning_move, morning_pool
 from finscope_market_data.overnight import morning_scan_panel as dataset, morning_scan_replay as replay
 from finscope_market_data.overnight import opening_scan_replay
@@ -51,6 +52,55 @@ def test_decisions_end_at_cutoff_and_require_six_complete_previous_sessions():
     assert changed.prices[6, 0] == pytest.approx(-.01)
     assert np.isnan(changed.x['14:30'][7:, 0]).all()
     assert np.isfinite(changed.x['14:30'][7:, 1]).all()
+
+
+@pytest.mark.parametrize('first,last', [(date(2024, 2, 1), date(2024, 2, 21)),
+                                        (date(2025, 12, 24), date(2026, 1, 7))])
+def test_verified_history_crosses_holidays_and_years_without_extending_the_live_calendar(first, last):
+    dates = list(opening_scan_replay.sessions(first, last))
+    assert len(dates) >= 8
+    live = previous_session(date.fromisoformat(dates[6]))
+    assert live is None
+    older, current = market(dates), market(DATES[:len(dates)])
+    for data in (older, current):
+        for i, (session, rows) in enumerate(data):
+            rows[CODES[0]] = {**rows[CODES[0]], '15:00': bar(session, '15:00', 10 + .02 * i)}
+    panel = dataset.collect(older, dates, CODES)
+    reference = dataset.collect(current, DATES[:len(dates)], CODES)
+    for cut in CUTOFFS:
+        assert np.isfinite(panel.x[cut][6]).all()
+        np.testing.assert_array_equal(panel.x[cut], reference.x[cut])
+        np.testing.assert_array_equal(panel.moves[cut], reference.moves[cut])
+    assert previous_session(date.fromisoformat(dates[6])) == live
+    grouped = {date.fromisoformat(d): m[CODES[0]] for d, m in older}
+    assert direction_dataset.direction_features(grouped, date.fromisoformat(dates[6]), '14:30', CODES[0]) is None
+
+
+@pytest.mark.parametrize('offset', [0, 1])
+def test_direction_history_rejects_repeated_or_future_dates(offset):
+    grouped = {date.fromisoformat(d): m[CODES[0]] for d, m in market(DATES[:9])}
+    dates = sorted(grouped)
+    prior = dict(zip(dates[1:], dates[:-1], strict=True))
+    prior[dates[6]] = dates[6 + offset]
+    assert direction_dataset.direction_features(
+        grouped, dates[6], '14:30', CODES[0], prior_session=prior.get) is None
+
+
+def test_missing_historical_exchange_day_is_not_a_holiday_or_a_shorter_feature_window():
+    dates = list(opening_scan_replay.sessions(date(2024, 2, 1), date(2024, 2, 29)))
+    assert dates[5:7] == ['2024-02-08', '2024-02-19']
+    source = market(dates)
+    del source[5][1][CODES[0]]
+    panel = dataset.collect(source, dates, CODES)
+    assert np.isnan(panel.x['14:30'][6:12, 0]).all()
+    assert np.isfinite(panel.x['14:30'][12, 0]).all()
+    assert np.isfinite(panel.x['14:30'][6:12, 1]).all()
+    incomplete = dates[:5] + dates[6:]
+    with pytest.raises(ValueError, match='consecutive'):
+        dataset.collect(market(incomplete), incomplete, CODES)
+    holiday = dates[:6] + ['2024-02-09'] + dates[6:]
+    with pytest.raises(ValueError, match='consecutive'):
+        dataset.collect(market(holiday), holiday, CODES)
 
 
 def test_missing_single_price_and_zero_amount_bars_are_distinct():
