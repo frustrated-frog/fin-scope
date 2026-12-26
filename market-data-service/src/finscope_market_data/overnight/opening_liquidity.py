@@ -4,7 +4,8 @@ from math import exp, isfinite, log, sqrt
 
 import numpy as np
 
-from finscope_market_data.overnight import opening_activity_shift, opening_ceiling, opening_flat, opening_quota
+from finscope_market_data.overnight import opening_activity_shift, opening_ceiling, opening_direction
+from finscope_market_data.overnight import opening_flat, opening_quota
 
 VERSION = 'opening-liquidity-order-v1'
 ACTIVITY_VERSION = 'opening-activity-quota-v1'
@@ -86,6 +87,25 @@ def rank_activity(rows, *, base='probability', activity='activityShift'):
         row[ROTATED] = row['code'] in (before if unanimous else after)
         row['baseUnanimous'] = unanimous
         row[ROTATED + 'Tie'] = tied
+
+
+def pooled(groups, quotes):
+    """One decision per security and fee, made solely from the plan and its verified first bars."""
+    names = defaultdict(set)
+    for group in groups.values():
+        for member in group['rows']:
+            if member['code'] in quotes:
+                names[group['costBps']].add(member['code'])
+    orders = {}
+    required = (SCORE, opening_activity_shift.FIELD, opening_direction.BASE)
+    for fee, codes in names.items():
+        # A legacy or incomplete set cannot be promoted to a frozen comparison.
+        if any(any(field not in quotes[c] for field in required) for c in codes):
+            continue
+        rows = [{'code': c, **{k: quotes[c][k] for k in required}} for c in sorted(codes)]
+        rank_activity(rows, base=opening_direction.BASE, activity=opening_activity_shift.FIELD)
+        orders[fee] = {r['code']: r for r in rows}
+    return orders
 
 
 def _difference(before, after, actual, days, counts, slots):

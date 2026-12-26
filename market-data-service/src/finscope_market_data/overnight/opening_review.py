@@ -6,7 +6,7 @@ from statistics import fmean
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
-from finscope_market_data.overnight import opening_activity_shift
+from finscope_market_data.overnight import opening_activity_shift, opening_liquidity
 from finscope_market_data.overnight import opening_resolution, opening_shape, opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_flat_history, opening_gap, opening_marks
 from finscope_market_data.overnight import opening_persistence, opening_quota
@@ -126,6 +126,32 @@ def by_stock(windows, field):
         summary = paired_accuracy([{'rows': batch} for batch in days.values()], field)
         groups.append({'costBps': cost, 'conflicts': conflicts, 'duplicates': duplicates, 'comparison': summary})
     return groups
+
+
+def activity_quota_by_stock(windows):
+    """Keep the reserved slot even when the two cutoffs disagree about the realized return."""
+    pooled = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+    for batch in windows:
+        for row in batch['rows']:
+            if opening_liquidity.ROTATED in row:
+                pooled[batch['costBps']][batch['day']][row['code']].append(row)
+    results = []
+    for fee, by_day in sorted(pooled.items()):
+        batches = []
+        duplicates = conflicts = 0
+        for day, by_code in by_day.items():
+            rows = []
+            for copies in by_code.values():
+                duplicates += len(copies) - 1
+                values = {(r['actualMove'], r['verified']) for r in copies if r['status'] == 'SETTLED'}
+                conflicts += len(values) > 1
+                move = next(iter(values))[0] if len(values) == 1 else None
+                rows.append({**copies[0], 'actualMove': move})
+            batches.append((day, rows))
+        result = opening_liquidity.compare_activity(
+            batches, target='actualMove', activity=opening_activity_shift.FIELD)
+        results.append(dict(costBps=fee, duplicates=duplicates, conflicts=conflicts, comparison=result))
+    return results
 
 
 def paired_accuracy(windows, field):
@@ -322,11 +348,15 @@ def report(db, through, *, replay=False, count=5, archive=None):
                 record = window.read(db, window.quote_key(day, code))
                 if record and window.verified_quote(plan, code, record, through):
                     quotes[code] = record
+        closed = through >= window.bounds(day)[1]
+        orders = opening_liquidity.pooled(plan['groups'], quotes) if closed and not replay else {}
         settled, marks, today = set(), {}, []
         for cutoff, group in plan['groups'].items():
             rows = [evaluate_row(db, day, group['costBps'], r, quotes.get(r['code']), through) for r in group['rows']]
             settled.update(r['code'] for r in rows if r['status'] == 'SETTLED')
             for row in rows:
+                if decision := orders.get(group['costBps'], {}).get(row['code']):
+                    row.update(decision)
                 if model.BLEND in row:
                     row['moveBlendFallback'] = False
                 if opening_ceiling.FIELD in row:
@@ -365,7 +395,6 @@ def report(db, through, *, replay=False, count=5, archive=None):
             selection = plan.get('directionSelection')
             level_only = (plan['model']['probabilityFit'][0] == 0
                           and (not selection or selection['field'] == opening_direction.BASE))
-            closed = through >= window.bounds(day)[1]
             quota = None
             shift_quota = None
             if closed:
@@ -411,6 +440,7 @@ def report(db, through, *, replay=False, count=5, archive=None):
             group['extremes'] = extremes
         groups.append(group)
     shifted = by_stock(windows, opening_activity_shift.FIELD)
+    ranked = activity_quota_by_stock(windows)
     return {'version': model.VERSION, 'origin': 'REPLAY' if replay else 'FORWARD',
             'through': through.isoformat(), 'groups': groups, 'skipped': skipped,
             'priceDirection': opening_marks.summarize(prices, ('probability', *DIRECTION_FIELDS))
@@ -420,6 +450,7 @@ def report(db, through, *, replay=False, count=5, archive=None):
             'resolutionByStock': by_stock(windows, opening_resolution.FIELD),
             'flatHistoryByStock': by_stock(windows, opening_flat_history.FIELD),
             **({'activityShiftByStock': shifted} if shifted else {}),
+            **({'activityQuotaByStock': ranked} if ranked else {}),
             'shapeByStock': opening_shape.by_stock(windows),
             'fusedByStock': by_stock(windows, opening_direction.FUSED),
             'reboundByStock': by_stock(windows, opening_direction.REBOUND),

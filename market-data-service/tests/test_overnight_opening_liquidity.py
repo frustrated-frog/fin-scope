@@ -142,3 +142,20 @@ def test_activity_quota_requires_all_base_directions_and_distinct_symbols():
         batch[0]['probability'] = bad
         with pytest.raises(ValueError):
             order.rank_activity(batch)
+
+
+def test_pooled_choices_are_deduplicated_and_use_the_underlying_base_per_fee():
+    data = rows()
+    quotes = {r['code']: dict(baseProbability=r['probability'], activityShiftProbability=r['activityShift'],
+                              probability=.1, liquidityScore=r['liquidityScore']) for r in data}
+    quotes['B']['activityShiftProbability'] = .55
+    groups = {'early': dict(costBps=10, rows=data[:2]), 'late': dict(costBps=10, rows=data[1:]),
+              'other': dict(costBps=20, rows=[*data[1:], {'code': 'missing'}])}
+    decisions = order.pooled(groups, quotes)
+    assert {c for c, r in decisions[10].items() if r[order.ROTATED]} == {'C'}
+    assert {c for c, r in decisions[20].items() if r[order.ROTATED]} == {'B'}
+    assert all('rotationSelected' not in q for q in quotes.values())
+    assert decisions == order.pooled(dict(reversed(groups.items())), quotes)
+    quotes['A'].pop('liquidityScore')
+    assert set(order.pooled(groups, quotes)) == {20}
+    assert not order.pooled(groups, {})

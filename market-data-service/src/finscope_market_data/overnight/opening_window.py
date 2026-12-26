@@ -6,7 +6,7 @@ import logging
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
-from finscope_market_data.overnight import opening_activity_shift
+from finscope_market_data.overnight import opening_activity_shift, opening_liquidity
 from finscope_market_data.overnight import opening_resolution, opening_shape, opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_flat_history, opening_gap, opening_marks
 from finscope_market_data.overnight import opening_persistence
@@ -157,6 +157,9 @@ def valid_plan(plan, day, through):
                  resolution['flatHistory'], day, codes(plan['groups']), cohort['trainingId']))
             and (not resolution or 'activityShiftVersion' not in resolution
                  or ('flatHistory' in resolution and resolution['activityShiftVersion'] == opening_activity_shift.VERSION))
+            and (not resolution or 'activityQuotaVersion' not in resolution
+                 or ('activityShiftVersion' in resolution
+                     and resolution['activityQuotaVersion'] == opening_liquidity.ACTIVITY_VERSION))
             and (not activity or 'ceiling' not in activity or (fit and fit.get('moveBlendVersion') == model.BLEND_VERSION
                  and activity['ceiling'] and activity['ceiling'] == opening_ceiling.freeze(plan['groups'], activity, gap)))
             and (extremes is None or (fit is not None and cohort is not None
@@ -183,6 +186,31 @@ def activity_shift(activity, code, bar, score, previous):
     return opening_activity_shift.predict(previous, bar, score, activity['references'].get(code), limits)
 
 
+def _shape_forecasts(plan, code, bar, limits, values):
+    activity = plan['activityModel']
+    shape = activity['shape']
+    score = opening_shape.score(shape, code, bar, limits)
+    if score is not None:
+        values[opening_shape.SCORE] = score
+    resolution = shape.get('resolution')
+    if not resolution:
+        return
+    values[opening_resolution.FIELD] = opening_resolution.predict(resolution, values['probability'], bar, score, limits)
+    if 'flatHistory' not in resolution:
+        return
+    history = history_check(activity, code, bar, values[opening_resolution.FIELD])
+    values[opening_flat_history.FIELD] = history[opening_flat_history.FIELD]
+    if resolution.get('activityShiftVersion') != opening_activity_shift.VERSION:
+        return
+    shifted = activity_shift(activity, code, bar, score, values[opening_flat_history.FIELD])
+    values[opening_activity_shift.FIELD] = shifted
+    if resolution.get('activityQuotaVersion') == opening_liquidity.ACTIVITY_VERSION:
+        gap = plan['cohortModel'].get('gap') or {}
+        prior = gap.get('references', {}).get(code)
+        values[opening_liquidity.SCORE] = opening_liquidity.score(
+            shifted, bar, score, activity['references'].get(code), prior[1] if prior else None, limits)
+
+
 def forecast(plan, code, bar):
     values = model.predict(plan['model'], bar)
     if plan.get('cohortModel'):
@@ -196,21 +224,9 @@ def forecast(plan, code, bar):
             if ceiling:
                 values[opening_ceiling.FIELD] = opening_ceiling.predict(
                     ceiling['references'].get(code), bar, values[model.BLEND])
-            shape = plan['activityModel'].get('shape')
-            if shape:
+            if plan['activityModel'].get('shape'):
                 limits = ceiling['references'].get(code) if ceiling else None
-                score = opening_shape.score(shape, code, bar, limits)
-                if score is not None:
-                    values[opening_shape.SCORE] = score
-                if shape.get('resolution'):
-                    values[opening_resolution.FIELD] = opening_resolution.predict(
-                        shape['resolution'], values['probability'], bar, score, limits)
-                    if 'flatHistory' in shape['resolution']:
-                        check = history_check(plan['activityModel'], code, bar, values[opening_resolution.FIELD])
-                        values[opening_flat_history.FIELD] = check[opening_flat_history.FIELD]
-                        if shape['resolution'].get('activityShiftVersion') == opening_activity_shift.VERSION:
-                            values[opening_activity_shift.FIELD] = activity_shift(
-                                plan['activityModel'], code, bar, score, values[opening_flat_history.FIELD])
+                _shape_forecasts(plan, code, bar, limits, values)
             typical = plan['activityModel'].get('typical')
             if typical:
                 values[opening_direction.TYPICAL] = opening_activity.predict_typical(
@@ -243,7 +259,7 @@ def verified_quote(plan, code, record, through):
         return False
     values = forecast(plan, code, bar)
     optional = (*opening_direction.FIELDS, *opening_extremes.FIELDS, opening_shape.SCORE, opening_resolution.FIELD,
-                opening_flat_history.FIELD, opening_activity_shift.FIELD)
+                opening_flat_history.FIELD, opening_activity_shift.FIELD, opening_liquidity.SCORE)
     if any((k in record) != (k in values) for k in optional):
         return False
     return all(type(record.get(k)) in (int, float) and abs(record[k] - v) <= 1.e-12 for k, v in values.items())
@@ -365,6 +381,7 @@ def prepare(db, day):
                     resolution['flatHistory'] = opening_flat_history.freeze(
                         day, names, moves, plan['cohortModel']['trainingId'])
                     resolution['activityShiftVersion'] = opening_activity_shift.VERSION
+                    resolution['activityQuotaVersion'] = opening_liquidity.ACTIVITY_VERSION
                 ceiling = opening_ceiling.freeze(groups, plan['activityModel'], plan['cohortModel'].get('gap'))
                 if ceiling:
                     plan['activityModel']['ceiling'] = ceiling

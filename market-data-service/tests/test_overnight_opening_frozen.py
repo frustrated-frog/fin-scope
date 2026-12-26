@@ -8,6 +8,7 @@ import pytest
 
 from finscope_market_data.overnight import opening_flat_history, opening_frozen, opening_frozen_prices, opening_marks
 from finscope_market_data.overnight import opening_activity_shift, opening_direction, opening_resolution, opening_window
+from finscope_market_data.overnight import opening_liquidity
 from finscope_market_data.overnight.action_verification import ActionVerificationStore
 from finscope_market_data.overnight.provider import MinuteBatch
 from finscope_market_data.providers.baostock_actions import BaostockActionProvider
@@ -75,7 +76,7 @@ def test_missing_frozen_trial_keeps_replay_separate_with_same_day_and_no_new_bar
     original = {c: q[field] for c, q in item['quotes'].items()}
     plan['activityModel']['shape'].pop('resolution')
     item['plan'] = opening_window.seal({k: v for k, v in plan.items() if k != 'fingerprint'})
-    excluded = ('fingerprint', field, opening_flat_history.FIELD, opening_activity_shift.FIELD)
+    excluded = ('fingerprint', field, opening_flat_history.FIELD, opening_activity_shift.FIELD, opening_liquidity.SCORE)
     for c, q in item['quotes'].items():
         payload = {k: v for k, v in q.items() if k not in excluded}
         item['quotes'][c] = opening_window.seal({**payload, 'planId': item['plan']['fingerprint']})
@@ -175,11 +176,13 @@ def test_only_missing_history_is_rebuilt_when_resolution_was_already_sealed(mixe
     plan = item['plan']
     flags = plan['activityModel']['shape']['resolution'].pop('flatHistory')
     plan['activityModel']['shape']['resolution'].pop('activityShiftVersion')
+    plan['activityModel']['shape']['resolution'].pop('activityQuotaVersion')
     plan = opening_window.seal({k: v for k, v in plan.items() if k != 'fingerprint'})
     auto.store.put(opening_window.plan_key(DAY), plan)
     for code, quote in item['quotes'].items():
         prior = {k: v for k, v in quote.items()
-                 if k not in ('fingerprint', opening_flat_history.FIELD, opening_activity_shift.FIELD)}
+                 if k not in ('fingerprint', opening_flat_history.FIELD, opening_activity_shift.FIELD,
+                              opening_liquidity.SCORE)}
         auto.store.put(opening_window.quote_key(DAY, code),
                        opening_window.seal({**prior, 'planId': plan['fingerprint']}))
 
@@ -265,6 +268,62 @@ def test_shift_uses_only_sealed_inputs_and_is_not_an_available_primary(mixed_ope
         opening_frozen.compare({**inputs, 'activityShiftVersion': 'unknown'})
 
 
+def test_order_score_is_frozen_while_pooled_choices_wait_until_close(mixed_opening, evidence):
+    auto, _, _ = mixed_opening
+    item, = evidence['evidence']
+    plan = item['plan']
+    field = opening_liquidity.SCORE
+    through = START.replace(hour=11)
+    assert plan['activityModel']['shape']['resolution']['activityQuotaVersion'] == opening_liquidity.ACTIVITY_VERSION
+    assert all(field in q for q in item['quotes'].values())
+    assert field not in opening_direction.available_fields(plan['cohortModel'], plan['activityModel'], plan['model'])
+    assert all(opening_liquidity.ROTATED not in q for q in item['quotes'].values())
+    code, quote = next(iter(item['quotes'].items()))
+    unsigned = {k: v for k, v in quote.items() if k not in ('fingerprint', field)}
+    for bad in (unsigned, {**unsigned, field: quote[field] + .01}):
+        assert not opening_window.verified_quote(plan, code, opening_window.seal(bad), through)
+    altered = deepcopy(plan)
+    altered.pop('fingerprint')
+    calibration = altered['activityModel']['shape']['resolution']
+    calibration['activityQuotaVersion'] = 'other'
+    assert not opening_window.valid_plan(opening_window.seal(altered), DAY, through)
+    calibration.pop('activityQuotaVersion')
+    legacy = opening_window.seal(altered)
+    assert opening_window.valid_plan(legacy, DAY, through)
+    prior = {**unsigned, 'planId': legacy['fingerprint']}
+    assert opening_window.verified_quote(legacy, code, opening_window.seal(prior), through)
+    assert not opening_window.verified_quote(legacy, code, opening_window.seal({**prior, field: quote[field]}), through)
+    with auto.service.store.connect() as db:
+        early = opening_frozen.capture(db, START.replace(minute=39), 1)['report']
+        ready = opening_frozen.capture(db, START.replace(minute=41), 1)['report']
+    assert 'activityQuotaByStock' not in early
+    assert all('rotationSelected' not in row for g in early['groups'] for w in g['windows'] for row in w['rows'])
+    group, = evidence['report']['activityQuotaByStock']
+    assert group['duplicates'] == 6 and group['conflicts'] == 0
+    assert group['comparison']['quotes'] == 6 and group['comparison']['samples'] == 2
+    assert ready['activityQuotaByStock'][0]['comparison']['samples'] == 0
+    snapshots = []
+    for r in (ready, evidence['report']):
+        decisions = {}
+        for part in r['groups']:
+            for row in part['windows'][0]['rows']:
+                if row['status'] != 'NO_QUOTE':
+                    decisions.setdefault(row['code'], set()).add(row['rotationSelected'])
+        assert len(decisions) == 6 and all(len(calls) == 1 for calls in decisions.values())
+        assert sum(True in values for values in decisions.values()) == group['comparison']['slots']
+        snapshots.append(decisions)
+    assert snapshots[0] == snapshots[1]
+    windows = deepcopy([w for group in evidence['report']['groups'] for w in group['windows']])
+    settled = next(r for r in windows[0]['rows'] if r['status'] == 'SETTLED')
+    settled['actualMove'] += .01
+    conflict, = opening_frozen.opening_review.activity_quota_by_stock(windows)
+    assert conflict['conflicts'] == 1 and conflict['comparison']['samples'] == 1
+    assert conflict['comparison']['slots'] == group['comparison']['slots']
+    settled['status'] = 'MISSING_EXIT'
+    recovered, = opening_frozen.opening_review.activity_quota_by_stock(windows)
+    assert recovered == group
+
+
 def test_shift_rejects_removed_or_changed_quoted_values_and_invalid_plan_versions(evidence):
     item, = evidence['evidence']
     plan = item['plan']
@@ -295,10 +354,12 @@ def test_pre_shift_plan_reuses_its_flat_probabilities_without_refit(mixed_openin
     item, = evidence['evidence']
     plan = item['plan']
     plan['activityModel']['shape']['resolution'].pop('activityShiftVersion')
+    plan['activityModel']['shape']['resolution'].pop('activityQuotaVersion')
     old = opening_window.seal({k: v for k, v in plan.items() if k != 'fingerprint'})
     auto.store.put(opening_window.plan_key(DAY), old)
     for code, quote in item['quotes'].items():
-        unsigned = {k: v for k, v in quote.items() if k not in ('fingerprint', opening_activity_shift.FIELD)}
+        unsigned = {k: v for k, v in quote.items()
+                    if k not in ('fingerprint', opening_activity_shift.FIELD, opening_liquidity.SCORE)}
         prior = opening_window.seal({**unsigned, 'planId': old['fingerprint']})
         auto.store.put(opening_window.quote_key(DAY, code), prior)
 
