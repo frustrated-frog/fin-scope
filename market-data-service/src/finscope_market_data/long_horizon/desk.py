@@ -107,6 +107,14 @@ def archive(path):
 
 def report(path, through=END):
     record = results.read(path.parent, through)
+    if record:
+        try:
+            reviewed = results.read(path.parent, through, reviewed=True)
+            if reviewed:
+                from .notice_review import public
+                record["supplement"] = public(record, reviewed)
+        except (KeyError, ValueError, TypeError):
+            record["supplementError"] = "事后诊断未通过校验，仅展示原始封存结果"
     return dict(status="READY" if record else "NOT_RUN", through=str(through), archive=archive(path),
                 **(record or {}))
 

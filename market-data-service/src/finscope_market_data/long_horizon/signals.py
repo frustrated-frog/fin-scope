@@ -52,14 +52,19 @@ def percentile(values):
     return result
 
 
-def value_scores(codes, valuations):
+def value_components(codes, valuations):
     ratios = [valuations.get(c, (None, None)) for c in codes]
     pe, pb = np.asarray(ratios, dtype=float).T
     use = np.isfinite(pe) & (pe != 0)
     missing = np.full(len(codes), np.nan)
     earnings = np.divide(1., pe, out=missing.copy(), where=use)
     equity = np.divide(pb, pe, out=missing.copy(), where=use & (pb > 0))
-    return (percentile(earnings) + percentile(equity)) / 2
+    return percentile(earnings), percentile(equity)
+
+
+def value_scores(codes, valuations):
+    earnings, equity = value_components(codes, valuations)
+    return (earnings + equity) / 2
 
 
 def scores(frame, valuations):

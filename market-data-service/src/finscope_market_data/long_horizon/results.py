@@ -8,17 +8,25 @@ from ..paper import cross_experiment_archive as sealed
 from .archive import FOLDER, ZONE, canonical, fingerprint, publish
 from .protocol import END, FIRST_SIGNAL, VERSION
 
-
-def identity(through):
-    return dict(version=VERSION, firstSignal=FIRST_SIGNAL, through=str(through))
+NOTICE_REVIEW = "notice-review-v1"
 
 
-def location(root, through):
-    return Path(root) / FOLDER / "results" / VERSION / str(through)
+def identity(through, *, reviewed=False):
+    key = dict(version=VERSION, firstSignal=FIRST_SIGNAL, through=str(through))
+    if reviewed:
+        key["review"] = NOTICE_REVIEW
+    return key
 
 
-def save(root, through, report, sources, portfolios):
-    target = location(root, through)
+def location(root, through, *, reviewed=False):
+    path = Path(root) / FOLDER / "results" / VERSION / str(through)
+    return path / NOTICE_REVIEW if reviewed else path
+
+
+def save(root, through, report, sources, portfolios, *, reviewed=False):
+    target = location(root, through, reviewed=reviewed)
+    if reviewed != ("supplement" in report):
+        raise ValueError("原报告与事后诊断须分开封存")
     if (report["coverage"]["inputDigest"] != fingerprint(canonical(sources))
             or report["dates"][-1] != str(through) or report["dates"][0] != FIRST_SIGNAL):
         raise ValueError("研究资料指纹或期间不符")
@@ -30,22 +38,23 @@ def save(root, through, report, sources, portfolios):
     data = gzip.compress(canonical(evidence), compresslevel=6, mtime=0)
     proof = fingerprint(data)
     publish(target / (proof + ".json.gz"), data)
-    return sealed.publish(target / "report.json", identity(through), datetime.now(ZONE),
+    return sealed.publish(target / "report.json", identity(through, reviewed=reviewed), datetime.now(ZONE),
                           dict(study=report, proof=proof))
 
 
-def read(root, through=END, *, with_evidence=False):
-    target = location(root, through)
+def read(root, through=END, *, with_evidence=False, reviewed=False):
+    target = location(root, through, reviewed=reviewed)
     path = target / "report.json"
     if not path.exists() and not path.is_symlink():
         return None
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 4 * 1024**2:
             raise ValueError("无效研究文件")
-        record = sealed.read(path, identity(through))
+        record = sealed.read(path, identity(through, reviewed=reviewed))
         result = record["result"]
         study, proof = result["study"], result["proof"]
         if (study["version"] != VERSION or study["dates"][-1] != str(through)
+                or reviewed != ("supplement" in study)
                 or len(proof) != 64 or set(proof) - set("0123456789abcdef")):
             raise ValueError("研究版本或证据摘要无效")
         ledger = target / (proof + ".json.gz")

@@ -157,6 +157,15 @@ def verify(root, through=END, *, prefixes=()):
     report = results.read(root, through, with_evidence=True)
     require(report, f"没有 {through} 封存档案")
     tape = market.load(root, through)
+    summary = reconcile(report, tape)
+    for day in prefixes:
+        old = results.read(root, day, with_evidence=True)
+        require(old and day < through, f"缺少早期封存 {day} 或日期不早于终点")
+        summary["prefixPaths"] += prefix(old, report)
+    return dict(summary)
+
+
+def reconcile(report, tape):
     require(report["evidence"]["sources"] == tape.sources, "原始行情或估值、分配资料与封存不符")
     first = tape.days.index(FIRST_SIGNAL)
     study = report["study"]
@@ -185,11 +194,7 @@ def verify(root, through=END, *, prefixes=()):
             require(isclose(net, strategy["windows"][name]["net"], abs_tol=1e-10), f"{key} {name} 区间收益不符")
         summary.update(account(paths[0], tape, first))
         summary["accounts"] += 1
-    for day in prefixes:
-        old = results.read(root, day, with_evidence=True)
-        require(old and day < through, f"缺少早期封存 {day} 或日期不早于终点")
-        summary["prefixPaths"] += prefix(old, report)
-    return dict(summary)
+    return summary
 
 
 if __name__ == "__main__":
