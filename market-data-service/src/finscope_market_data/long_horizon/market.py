@@ -1,5 +1,5 @@
 """As-of price tape. The union of identifiers is an array index, never a universe filter."""
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from datetime import date
 from math import isclose, isfinite
@@ -64,8 +64,8 @@ def decode(content, day):
 
 
 def prices(root, days):
-    hashes, chunks, benchmark, passive = {}, [], [], []
-    all_codes = set()
+    hashes, chunks, benchmark, passive = {}, deque(), [], []
+    identifiers = {}
     for day in days:
         raw = archive.read_package(root / archive.FOLDER / "batches" / (day.replace("-", "") + ".zip"))
         hashes[day] = archive.fingerprint(raw)
@@ -74,15 +74,20 @@ def prices(root, days):
             raise ValueError(f"{day} 沪深300行情不连续")
         if chunks and len(codes) < .97 * len(chunks[-1][0]):
             raise ValueError(f"{day} 沪深覆盖异常下降")
-        chunks.append((codes, quotes))
-        all_codes.update(codes)
+        # Keep a single string per security instead of one per security-day.
+        ids = np.fromiter((identifiers.setdefault(c, len(identifiers)) for c in codes),
+                          dtype=np.int32, count=len(codes))
+        chunks.append((ids, quotes))
         benchmark.append(index.close)
         passive.append((passive[-1] * fund.close / fund.previous_close) if passive else fund.close)
-    keys = tuple(sorted(all_codes))
-    column = {c: i for i, c in enumerate(keys)}
+    keys = tuple(sorted(identifiers))
+    column = np.empty(len(keys), dtype=np.int32)
+    for i, code in enumerate(keys):
+        column[identifiers[code]] = i
     bars = np.zeros((len(days), len(keys)), dtype=_BAR)
-    for i, (codes, quotes) in enumerate(chunks):
-        bars[i, [column[c] for c in codes]] = quotes
+    for i in range(len(days)):
+        ids, quotes = chunks.popleft()
+        bars[i, column[ids]] = quotes
     return keys, bars, np.array(benchmark), np.array(passive), hashes
 
 

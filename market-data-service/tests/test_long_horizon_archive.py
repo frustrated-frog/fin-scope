@@ -3,6 +3,7 @@ import json
 import sqlite3
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from finscope_market_data.long_horizon import archive, market, protocol
@@ -132,3 +133,24 @@ def test_replay_refuses_a_gap_in_the_index_even_if_stock_count_is_stable(tmp_pat
     monkeypatch.setattr(archive, "read_package", lambda path: b"package")
     with pytest.raises(ValueError, match="不连续"):
         market.prices(tmp_path, ["2022-01-04", "2022-01-05"])
+
+
+def test_dense_price_columns_stay_sorted_across_an_exit_new_listing_and_daily_reordering(tmp_path, monkeypatch):
+    days = ["2022-01-04", "2022-01-05", "2022-01-06"]
+    rows = [(["600001", "000001"], [10, 20]), (["000001", "600001"], [21, 11]),
+            (["300001", "000001"], [30, 22])]
+
+    def decode(raw, day):
+        codes, closes = rows[days.index(day)]
+        quotes = np.zeros(len(codes), dtype=market._BAR)
+        quotes["close"] = closes
+        ref = SimpleNamespace(close=10., previous_close=10.)
+        return codes, quotes, ref, ref
+
+    monkeypatch.setattr(market, "decode", decode)
+    monkeypatch.setattr(archive, "read_package", lambda path: path.name.encode())
+    codes, bars, _, passive, hashes = market.prices(tmp_path, days)
+    assert codes == ("000001", "300001", "600001")
+    assert bars["close"].tolist() == [[20., 0., 10.], [21., 0., 11.], [22., 30., 0.]]
+    assert list(hashes) == days and len(set(hashes.values())) == len(days)
+    assert passive.tolist() == [10., 10., 10.]
