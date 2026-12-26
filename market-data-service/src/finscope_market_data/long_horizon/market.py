@@ -90,9 +90,14 @@ def actions(root, through, days):
     known = set(days)
     for first, last in archive.years(through):
         path = archive.action_file(root, first, last)
-        data = archive.read_notices(path, first, last)
-        hashes[path.name] = data["digest"]
-        for row in data["rows"]:
+        # A shorter development replay can use the verified prefix of a complete year.
+        if not path.exists():
+            path = next((p for p in sorted(path.parent.glob(f"{first}_*.json"))
+                         if str(last) <= p.stem[-10:] <= f"{last.year}-12-31"), path)
+        data = archive.read_notices(path, first, date.fromisoformat(path.stem[-10:]))
+        visible = [row for row in data["rows"] if row["ex"] <= str(last)]
+        hashes[f"{first}_{last}"] = archive.fingerprint(archive.canonical(visible))
+        for row in visible:
             if (row["ex"] not in known or not str(first) <= row["ex"] <= str(last)
                     or any(not isfinite(row[k]) or row[k] < 0 for k in ("cash", "shares"))):
                 raise ValueError(f"分配记录日期或数值错配 {row['ex']}")
