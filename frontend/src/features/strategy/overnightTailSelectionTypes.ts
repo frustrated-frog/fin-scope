@@ -509,6 +509,9 @@ interface MorningPoolStats {
 
 type MorningPriceScores = Partial<Record<'base' | 'trial', OpeningPriceScore>>;
 
+export type MorningPriceStatus = OpeningPriceCheck['rows'][number]['status']
+  | 'NOT_DUE' | 'COLLECTING' | 'NOT_TRACKED' | 'UNKNOWN_SESSION';
+
 export interface MorningPriceCheck extends Omit<OpeningPriceCheck, 'quotes' | 'scores' | 'verifiedScores' | 'rows'> {
   version: string;
   target: '10:00';
@@ -516,6 +519,7 @@ export interface MorningPriceCheck extends Omit<OpeningPriceCheck, 'quotes' | 's
   forecasts: number;
   scores: MorningPriceScores;
   verifiedScores: MorningPriceScores;
+  collecting?: number;
   rows: Array<OpeningPriceCheck['rows'][number] & {
     day: string;
     targetDay: string;
@@ -524,6 +528,7 @@ export interface MorningPriceCheck extends Omit<OpeningPriceCheck, 'quotes' | 's
     trial: number;
     tradeLabel: boolean;
     open?: number;
+    collecting?: boolean;
   }>;
 }
 
@@ -572,6 +577,7 @@ export interface MorningRankReview {
       ranked: boolean;
       trade: boolean | null;
       price: boolean | null;
+      priceStatus?: MorningPriceStatus;
       verifiedPrice: boolean | null;
     }>;
   }>;
@@ -601,6 +607,7 @@ interface MorningSourceGroup extends MorningMarketCounts {
   changedDays: number;
   changedCalls: number;
   unpricedChanges: number;
+  pendingChanges?: number;
   hitGain: number;
   falseCallGain: number;
 }
@@ -633,6 +640,7 @@ export interface MorningMarketReview {
       base: number;
       market: number;
       price: boolean | null;
+      priceStatus?: MorningPriceStatus;
     }>;
   }>;
 }

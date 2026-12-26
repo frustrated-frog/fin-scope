@@ -1,4 +1,5 @@
 import type { MorningRankReview } from './overnightTailSelectionTypes';
+import { changedOutcome, pendingPrice, priceReason } from './morningPriceStatus';
 
 type RankProps = { rank?: MorningRankReview };
 const targets = [['price', '全部实价'], ['verifiedPrice', '除权已核'], ['trade', '交易结算']] as const;
@@ -17,6 +18,7 @@ export function MorningRankSummary({ rank }: RankProps) {
     return null;
   }
   const settled = targets.some(([key]) => rank.summary[key].samples > 0);
+  const pending = rank.history.reduce((n, day) => n + day.changes.filter(r => pendingPrice(r.priceStatus)).length, 0);
   return <details className="on-check-revisions">
     <summary>固定判涨名额 · 14:45 换股核验
       <span>{rank.history.length} 个信号日 · {rank.slots} 个名额 · 换股 {rank.replaced} 次</span>
@@ -39,25 +41,18 @@ export function MorningRankSummary({ rank }: RankProps) {
             <td>{scores.map(s => s.errors).join(' → ')}</td>
             <td>{hitLower === hitUpper ? signed(hitLower) : `${signed(hitLower)} 至 ${signed(hitUpper)}`} 次
               {!!(stats.removedMissing + stats.addedMissing) &&
-                <small>换出缺 {stats.removedMissing} · 换入缺 {stats.addedMissing}</small>}</td>
+                <small>{key !== 'trade' && pending
+                  ? `未知 · 换出 ${stats.removedMissing} · 换入 ${stats.addedMissing}`
+                  : `换出缺 ${stats.removedMissing} · 换入缺 ${stats.addedMissing}`}</small>}</td>
           </> : <td colSpan={4}>暂无可核验结果</td>}
         </tr>;
       })}</tbody>
     </table>}
-    {!settled && !!rank.forecasts && <p>已封存 {rank.forecasts} 只次，等待次日核验。</p>}
+    {!!pending && <p>换入和换出中有 {pending} 只次实价待结算，暂按涨跌未知计算范围。</p>}
+    {!settled && !!rank.forecasts && !pending && <p>已封存 {rank.forecasts} 只次，等待次日核验。</p>}
     <p>两档取较晚预测，换股沿用收缩后的判涨数量。净增抓涨相对收缩计算，范围包含换入和换出中所有未知涨跌。
       满 20 个有效日后按连续五日分块估计准确率差的区间。仅作对照，主榜保持原样。</p>
   </details>;
-}
-
-function outcome(added: boolean, up: boolean | null, missing: string) {
-  if (up == null) {
-    return missing;
-  }
-  if (up) {
-    return added ? '补回上涨' : '漏掉上涨';
-  }
-  return added ? '新增误报' : '减少误报';
 }
 
 export function MorningRankDay({ rank, day }: RankProps & { day: string }) {
@@ -74,9 +69,9 @@ export function MorningRankDay({ rank, day }: RankProps & { day: string }) {
       <tbody>{changes.map(item => <tr key={item.code}>
         <th scope="row">{item.code}<small>{item.cutoff}</small></th>
         <td>{item.ranked ? '换入' : '换出'}</td>
-        <td>{outcome(item.ranked, item.price, '无有效实价')}
+        <td>{changedOutcome(item.ranked, item.price, priceReason(item.priceStatus))}
           {item.price != null && item.verifiedPrice == null && <small>除权待核验</small>}</td>
-        <td>{outcome(item.ranked, item.trade, '无有效配对')}</td>
+        <td>{changedOutcome(item.ranked, item.trade, '无有效配对')}</td>
       </tr>)}</tbody>
     </table> : <p>{statuses[status]}，当日没有换股。</p>}
   </details>;

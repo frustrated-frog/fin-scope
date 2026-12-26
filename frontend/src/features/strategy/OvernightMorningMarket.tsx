@@ -1,5 +1,6 @@
 import type { MorningMarketReview } from './overnightTailSelectionTypes';
 import { poolProbability } from './OvernightMorningPool';
+import { changedOutcome, pendingPrice, priceReason } from './morningPriceStatus';
 
 type MarketProps = { market?: MorningMarketReview };
 const targets = [['price', '全部实价'], ['vsPool', '实价 · 对照收缩'], ['verifiedPrice', '除权已核'], ['trade', '交易代理']] as const;
@@ -30,7 +31,7 @@ function SourceCheck({ market }: { market: MorningMarketReview }) {
     </summary>
     <p>仅统计使用市场调整的日期。每档单独对照当日与此前五个交易日，任一档换源都可能改变参与比较的股票。</p>
     <table aria-label="按扫描来源核验实价改判">
-      <thead><tr><th>同档来源</th><th>有价日 / 应用日</th><th>缺价改判 / 改判</th>
+      <thead><tr><th>同档来源</th><th>有价日 / 应用日</th><th>未核验 / 改判</th>
         <th>实价判对 / 有效</th><th>判对变化</th><th>抓涨变化</th><th>误报变化</th></tr></thead>
       <tbody>{(['consistent', 'mixed'] as const).map(key => {
         const score = groups[key];
@@ -39,7 +40,9 @@ function SourceCheck({ market }: { market: MorningMarketReview }) {
         }
         return <tr key={key}>
           <th scope="row">{key === 'consistent' ? '来源稳定' : '出现换源'}</th>
-          <td>{score.pricedDays} / {score.days}</td><td>{score.unpricedChanges} / {score.changedCalls}</td>
+          <td>{score.pricedDays} / {score.days}</td>
+          <td>{score.unpricedChanges} / {score.changedCalls}
+            {!!score.pendingChanges && <small>其中待结算 {score.pendingChanges}</small>}</td>
           {score.samples ? <>
             <td>{score.baseCorrect} → {score.trialCorrect} / {score.samples}</td>
             <td>{signed(score.gain)}</td><td>{signed(score.hitGain)}</td><td>{signed(score.falseCallGain)}</td>
@@ -57,20 +60,24 @@ function sourceName(source: string | null) {
   return source === 'TENCENT_LIVE' ? '腾讯' : source === 'EASTMONEY_LIVE' ? '东方财富' : '来源待核';
 }
 
-function DirectionChanges({ market }: { market: MorningMarketReview }) {
-  const { price } = market.summary;
-  if (!price) {
-    return null;
-  }
+function changeCounts(market: MorningMarketReview) {
   let corrected = 0;
   let worsened = 0;
   let missing = 0;
+  let pending = 0;
+  let unavailable = 0;
   let pricedDays = 0;
   for (const day of market.history) {
     const before = corrected + worsened;
     for (const row of day.changes) {
       if (row.price == null) {
-        missing += 1;
+        if (pendingPrice(row.priceStatus)) {
+          pending += 1;
+        } else if (!row.priceStatus || row.priceStatus === 'NO_MARK') {
+          missing += 1;
+        } else {
+          unavailable += 1;
+        }
       } else if ((row.market > .5) === row.price) {
         corrected += 1;
       } else {
@@ -81,10 +88,25 @@ function DirectionChanges({ market }: { market: MorningMarketReview }) {
       pricedDays += 1;
     }
   }
-  const interval = price.days >= 20 && price.gainBlockInterval95;
+  return { corrected, worsened, missing, pending, unavailable, pricedDays };
+}
+
+function DirectionChanges({ price, counts }: {
+  price: MorningMarketReview['summary']['price'];
+  counts: ReturnType<typeof changeCounts>;
+}) {
+  const { corrected, worsened, missing, pending, unavailable, pricedDays } = counts;
+  if (!price && !pending && !missing && !unavailable) {
+    return null;
+  }
+  const interval = price && price.days >= 20 && price.gainBlockInterval95;
   let evidence = '满 20 个有效日后估计准确率差区间。';
   if (!pricedDays) {
-    evidence = missing ? '发生改判的股票均缺实价，暂无法评估改判。' : '未改变涨跌判断，暂无法评估改判。';
+    if (pending || unavailable) {
+      evidence = '目前没有可核对的改判，暂无法评估效果。';
+    } else {
+      evidence = missing ? '发生改判的股票均缺实价，暂无法评估改判。' : '未改变涨跌判断，暂无法评估改判。';
+    }
   } else if (interval && interval[0] === interval[1]) {
     evidence = '连续五日分块重抽的区间上下限相同，暂无法据此判断稳定性。';
   } else if (interval) {
@@ -93,11 +115,16 @@ function DirectionChanges({ market }: { market: MorningMarketReview }) {
   }
   return <>
     <div className="on-market-meta" role="group" aria-label="实价改判核验">
-      <span>实价有效 {price.days} 日，其中 {pricedDays} 日可核对改判</span>
-      <span>改对 {corrected} 次</span><span>改错 {worsened} 次</span><span>改判缺价 {missing} 次</span>
+      {price && <span>实价有效 {price.days} 日，其中 {pricedDays} 日可核对改判</span>}
+      {price && !!pricedDays && <>
+        <span>改对 {corrected} 次</span><span>改错 {worsened} 次</span>
+      </>}
+      {!!pending && <span>待结算 {pending} 次</span>}
+      {!!missing && <span>改判缺价 {missing} 次</span>}
+      {!!unavailable && <span>无法核验 {unavailable} 次</span>}
     </div>
-    <p>同批实价全判涨 {pct(price.up / price.samples)}，全判不涨 {pct((price.samples - price.up) / price.samples)}。
-      {evidence}</p>
+    {price && <p>同批实价全判涨 {pct(price.up / price.samples)}，全判不涨 {pct((price.samples - price.up) / price.samples)}。
+      {evidence}</p>}
   </>;
 }
 
@@ -106,6 +133,7 @@ export function MorningMarketSummary({ market }: MarketProps) {
     return null;
   }
   const { price } = market.summary;
+  const counts = changeCounts(market);
   const hasSamples = targets.some(([key]) => market.summary[key]?.samples);
   const dates = market.history;
   return <details className="on-check-revisions on-market-check">
@@ -119,7 +147,7 @@ export function MorningMarketSummary({ market }: MarketProps) {
     {price ? <div className="on-market-balance" aria-label="实价判对变化">
       <strong>判对变化 {signed(price.gain)} 次</strong>
       <span>抓涨 {signed(price.hitGain)} 次</span><span>误报 {signed(price.falseCallGain)} 次</span>
-      <span>改判缺价全错时 {signed(price.worst)} 次</span>
+      <span>{counts.pending || counts.unavailable ? '未核验改判全错时' : '改判缺价全错时'} {signed(price.worst)} 次</span>
       {price.gainWithoutBest != null && <span>去最佳日 {signed(price.gainWithoutBest)} 次</span>}
     </div> : !!market.forecasts && <p>已封存 {market.forecasts} 只次，暂无可核对的次日十点实价。</p>}
     {hasSamples && <table aria-label="市场调整准确率核验">
@@ -135,7 +163,7 @@ export function MorningMarketSummary({ market }: MarketProps) {
         </> : <td colSpan={6}>暂缺有效配对</td>}</tr>;
       })}</tbody>
     </table>}
-    <DirectionChanges market={market} />
+    <DirectionChanges price={price} counts={counts} />
     <p>同日同股只取较晚档。{hasSamples && '仅第二行与同档收缩比较，其余与原模型比较。Brier 按日等权，越低越好。'}主榜保持原样。</p>
     <SourceCheck market={market} />
   </details>;
@@ -144,16 +172,6 @@ export function MorningMarketSummary({ market }: MarketProps) {
 function gapLabel(key: string) {
   const [day, kind, cut] = key.split('|');
   return `${day.slice(5)} ${kind === 'DAILY' ? '前一交易日日线' : `${cut} 档扫描`}`;
-}
-
-function outcome(market: number, up: boolean | null) {
-  if (up == null) {
-    return '缺实价';
-  }
-  if (up) {
-    return market > .5 ? '补回上涨' : '漏掉上涨';
-  }
-  return market > .5 ? '新增误报' : '减少误报';
 }
 
 export function MorningMarketDay({ market, day }: MarketProps & { day: string }) {
@@ -186,7 +204,7 @@ export function MorningMarketDay({ market, day }: MarketProps & { day: string })
       <tbody>{changes.map(row => <tr key={row.code}>
         <th scope="row">{row.code}<small>{row.cutoff} 档</small></th>
         <td>{poolProbability(row.base)} → {poolProbability(row.market)}</td>
-        <td>{outcome(row.market, row.price)}</td>
+        <td>{changedOutcome(row.market > .5, row.price, priceReason(row.priceStatus, '缺实价'))}</td>
       </tr>)}</tbody>
     </table>}
   </details>;

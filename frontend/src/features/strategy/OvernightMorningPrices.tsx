@@ -1,7 +1,7 @@
 import type { MorningPriceCheck } from './overnightTailSelectionTypes';
+import { priceReason } from './morningPriceStatus';
 
 type PriceProps = { check?: MorningPriceCheck };
-const missing = { NO_MARK: '缺同批行情', INVALID_MARK: '价格核验失败', EX_DATE: '除权日' };
 const sources = { EASTMONEY_5M_RAW: '东方财富', SINA_5M_RAW: '新浪' };
 
 function supported(check?: MorningPriceCheck): check is MorningPriceCheck {
@@ -17,6 +17,7 @@ export function MorningPriceSummary({ check }: PriceProps) {
     return null;
   }
   const groups = [['全部实价', check.scores], ['除权已核', check.verifiedScores]] as const;
+  const collecting = check.collecting ?? 0;
   return <details className="on-check-revisions">
     <summary>开盘至十点实价 · 两档去重
       <span>{check.days} 个信号日 · 取得 {check.samples} / {check.forecasts} 只次 · 除权已核 {check.verified}</span>
@@ -39,8 +40,8 @@ export function MorningPriceSummary({ check }: PriceProps) {
     </table>}
     <p>用同一批行情的开盘价和十点价核对，不要求尾盘成交。含一字线 {check.onePrice} 只次，
       缺原交易配对 {check.withoutTradeLabel} 只次，与交易结算方向不同 {check.directionChanges} 只次。</p>
-    {!!(check.missing + check.invalid + check.exDates) && <p>未计分 · 缺同批行情 {check.missing} ·
-      核验失败 {check.invalid} · 除权日 {check.exDates}</p>}
+    {!!(check.missing + check.invalid + check.exDates) && <p>未计分 · {collecting > 0 && `采集中 ${collecting} 只次 · `}
+      缺同批行情 {check.missing - collecting} · 核验失败 {check.invalid} · 除权日 {check.exDates}</p>}
   </details>;
 }
 
@@ -70,7 +71,7 @@ export function MorningPriceDay({ check, day }: PriceProps & { day: string }) {
             {row.onePrice && <small>含一字线</small>}
             {row.directionChanged && <small>方向不一致</small>}
           </td>
-        </> : <td colSpan={2}>{row.status === 'PRICED' ? '缺开盘价' : missing[row.status]}</td>}
+        </> : <td colSpan={2}>{priceReason(row.collecting ? 'COLLECTING' : row.status, '缺开盘价')}</td>}
       </tr>)}</tbody>
     </table>
   </details>;

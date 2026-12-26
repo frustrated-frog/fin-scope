@@ -473,6 +473,61 @@ test('compares frozen market calls with base and shrinkage, and follows the shar
   expect(screen.queryByText(/市场调整 ·/)).not.toBeInTheDocument();
 });
 
+test('separates pending market calls from unavailable prices without reducing the conservative bound', async () => {
+  const data = forwardMarket();
+  const market = data.forward.selection!.morningPoolByStock![0].marketShift!;
+  const change = market.history[0].changes[2];
+  change.priceStatus = 'COLLECTING';
+  market.sourceGroups!.mixed!.pendingChanges = 1;
+  const { rerender } = render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
+  await userEvent.click(screen.getByText(/市场调整 · 14:45 前向对照/));
+  const evidence = screen.getByRole('group', { name: '实价改判核验' });
+  expect(evidence).toHaveTextContent('改对 2 次改错 0 次待结算 1 次');
+  expect(evidence).not.toHaveTextContent('改判缺价');
+  expect(screen.getByText(/未核验改判全错时/)).toHaveTextContent('+1 次');
+  await userEvent.click(screen.getByText('同档行情源核验'));
+  const bySource = screen.getByRole('table', { name: '按扫描来源核验实价改判' });
+  expect(bySource).toHaveTextContent('1 / 3其中待结算 1');
+  await userEvent.click(screen.getByText(/市场调整 · 已应用/));
+  const picks = screen.getByRole('table', { name: '市场调整逐股改判' });
+  expect(picks).toHaveTextContent('等待同批行情');
+  change.priceStatus = 'INVALID_MARK';
+  market.sourceGroups!.mixed!.pendingChanges = 0;
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(picks).toHaveTextContent('价格核验失败');
+  expect(evidence).toHaveTextContent('无法核验 1 次');
+  expect(evidence).not.toHaveTextContent('待结算');
+  change.priceStatus = 'NO_MARK';
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(picks).toHaveTextContent('缺同批行情');
+  expect(evidence).toHaveTextContent('改判缺价 1 次');
+});
+
+test('shows pending changes before the first price and never scores a zero-sample day', async () => {
+  const data = forwardMarket();
+  const market = data.forward.selection!.morningPoolByStock![0].marketShift!;
+  market.summary.price = null;
+  market.summary.vsPool = null;
+  delete market.sourceGroups;
+  const day = market.history[0];
+  day.price = { samples: 0, baseCorrect: 0, trialCorrect: 0, gain: 0 };
+  for (const change of day.changes) {
+    change.price = null;
+    change.priceStatus = 'NOT_DUE';
+  }
+  render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
+  await userEvent.click(screen.getByText(/市场调整 · 14:45 前向对照/));
+  const evidence = screen.getByRole('group', { name: '实价改判核验' });
+  expect(evidence).toHaveTextContent('待结算 3 次');
+  expect(evidence).not.toHaveTextContent(/改判缺价|改对|改错/);
+  expect(screen.queryByText(/同批实价全判涨/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText(/市场调整 · 已应用/));
+  const picks = screen.getByRole('table', { name: '市场调整逐股改判' });
+  expect(within(picks).getAllByText('待十点结算')).toHaveLength(3);
+});
+
 test('distinguishes pending market marks from failed checks and hides unsupported market protocols', async () => {
   const data = forwardMarket();
   const market = data.forward.selection!.morningPoolByStock![0].marketShift!;
@@ -561,6 +616,37 @@ test('compares sealed swaps on identical forecasts and scopes changes by day, co
   await userEvent.selectOptions(screen.getByRole('combobox'), '20');
   await userEvent.click(screen.getByRole('button', { name: '留出周' }));
   expect(screen.queryByText(/固定判涨名额/)).not.toBeInTheDocument();
+});
+
+test('waits for the same quote batch across independent prices and swaps, then marks the gap', async () => {
+  const data = forwardRank();
+  const pool = data.forward.selection!.morningPoolByStock![0];
+  const check = pool.priceCheck!;
+  const changes = pool.pairwise!.history[0].changes;
+  check.collecting = 1;
+  check.rows[3].collecting = true;
+  changes[2].priceStatus = 'COLLECTING';
+  changes[3].priceStatus = 'EX_DATE';
+  const { rerender } = render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
+  await userEvent.click(screen.getByText(/开盘至十点实价 · 两档去重/));
+  await userEvent.click(screen.getByText(/次日实价 · 2026-12-18/));
+  await userEvent.click(screen.getByText(/换入与换出 · 2 对/));
+  expect(screen.getByText(/采集中 1 只次/)).not.toHaveTextContent('缺同批行情 1');
+  const prices = screen.getByRole('table', { name: '半小时逐股实价' });
+  const swaps = screen.getByRole('table', { name: '半小时逐股换入换出' });
+  expect(prices).toHaveTextContent('等待同批行情');
+  expect(swaps).toHaveTextContent('换出等待同批行情漏掉上涨');
+  expect(swaps).toHaveTextContent('换入除权日无有效配对');
+  check.collecting = 0;
+  check.rows[3].collecting = false;
+  changes[2].priceStatus = 'NO_MARK';
+  changes[3].priceStatus = 'NOT_TRACKED';
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(screen.getByText(/未计分 · 缺同批行情 1/)).toBeVisible();
+  expect(prices).toHaveTextContent('缺同批行情');
+  expect(swaps).toHaveTextContent('换出缺同批行情漏掉上涨');
+  expect(swaps).toHaveTextContent('换入未跟踪实价');
 });
 
 test('hides unknown protocols and distinguishes pending results, ties and excluded days from misses', async () => {
