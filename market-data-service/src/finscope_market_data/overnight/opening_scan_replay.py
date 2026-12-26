@@ -14,8 +14,7 @@ WARMUP = model.TRAIN_DAYS + model.CALIBRATION_DAYS
 
 
 def sessions(first, last):
-    if first.year < 2023:
-        raise ValueError('Unsupported scan replay dates')
+    """Use the archived calendar's verified range for both morning studies."""
     yield from research_calendar.sessions(first, last)
 
 

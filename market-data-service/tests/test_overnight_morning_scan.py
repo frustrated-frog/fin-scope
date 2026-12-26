@@ -54,7 +54,9 @@ def test_decisions_end_at_cutoff_and_require_six_complete_previous_sessions():
     assert np.isfinite(changed.x['14:30'][7:, 1]).all()
 
 
-@pytest.mark.parametrize('first,last', [(date(2024, 2, 1), date(2024, 2, 21)),
+@pytest.mark.parametrize('first,last', [(date(2021, 12, 24), date(2022, 1, 7)),
+                                        (date(2022, 1, 21), date(2022, 2, 11)),
+                                        (date(2024, 2, 1), date(2024, 2, 21)),
                                         (date(2025, 12, 24), date(2026, 1, 7))])
 def test_verified_history_crosses_holidays_and_years_without_extending_the_live_calendar(first, last):
     dates = list(opening_scan_replay.sessions(first, last))

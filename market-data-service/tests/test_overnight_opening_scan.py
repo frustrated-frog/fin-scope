@@ -136,11 +136,14 @@ def test_membership_and_rank_are_frozen_before_settlement_even_without_exits():
 
 
 def test_research_calendar_includes_every_session_without_changing_live_dates():
+    assert list(replay.sessions(date(2021, 9, 30), date(2021, 10, 8))) == ['2021-09-30', '2021-10-08']
+    assert list(replay.sessions(date(2022, 1, 28), date(2022, 2, 7))) == ['2022-01-28', '2022-02-07']
+    assert list(replay.sessions(date(2021, 9, 1), date(2021, 9, 1))) == ['2021-09-01']
     assert list(replay.sessions(date(2024, 9, 30), date(2024, 10, 8))) == ['2024-09-30', '2024-10-08']
     assert len(list(replay.sessions(date(2023, 7, 1), date(2024, 9, 30)))) == 305
     assert previous_session(date(2024, 10, 8)) is None
     with pytest.raises(ValueError, match='Unsupported'):
-        list(replay.sessions(date(2022, 1, 1), date(2022, 3, 1)))
+        list(replay.sessions(date(2021, 8, 31), date(2021, 9, 1)))
     bad = [('2026-07-01', {}), ('2026-07-03', {})]
     with pytest.raises(ValueError, match='consecutive'):
         replay.replay(bad, CODES)
