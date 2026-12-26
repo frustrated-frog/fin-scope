@@ -106,7 +106,7 @@ def archive(path):
 
 
 def add_quality(root, record):
-    from . import quality_archive, quality_attribution, quality_followup, quality_review
+    from . import quality_archive, quality_attribution, quality_followup, quality_review, quality_stress
     baseline, dates = record["cashStarts"], record["study"]["dates"]
     try:
         initial = quality_archive.read(root, baseline, dates)
@@ -127,8 +127,11 @@ def add_quality(root, record):
         breakdown = quality_attribution.read(root, baseline, current, followup)
         if breakdown:
             current["attribution"] = breakdown
+            stress = quality_stress.read(root, baseline, current, breakdown)
+            if stress:
+                current["cashStress"] = stress
     except (KeyError, OSError, ValueError, TypeError, IndexError):
-        current["diagnosticError"] = "部分缺数或换股证据与已核验账本不符，仅显示通过核对的结果"
+        current["diagnosticError"] = "部分缺数、换股或压力证据与已核验账本不符，仅显示通过核对的结果"
 
 
 def report(path, through=END, *, prior=False):
