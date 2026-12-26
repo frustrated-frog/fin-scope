@@ -1,0 +1,111 @@
+"""Read-only comparison to the original execution archives, including failures and idle books."""
+from contextlib import closing
+from datetime import date
+import json
+from math import isfinite
+import sqlite3
+from statistics import median
+
+from . import results
+from .protocol import END
+
+_LIMIT = 200
+_PERIODS = ("development", "holdout")
+_SOURCES = ("execution", "targetExecution", "dailyExecution")
+
+
+def number(value):
+    if type(value) not in (float, int) or not isfinite(value):
+        raise ValueError("无效执行指标")
+    return value
+
+
+def side(window):
+    if not isinstance(window, dict) or not isinstance(window.get("strategy"), dict):
+        raise ValueError("缺少分段执行")
+    stock, control = window["strategy"], window.get("control")
+    capital = number(window["capital"])
+    start, end = date.fromisoformat(window["start"]), date.fromisoformat(window["end"])
+    days, fills, fees = number(window["days"]), number(stock["fills"]), number(stock["fees"])
+    if (start > end or not 0 < days <= (end - start).days + 1 or capital <= 0 or fees < 0
+            or type(fills) is not int or fills < 0):
+        raise ValueError("无效执行窗口")
+    return dict(start=str(start), end=str(end), days=days, capital=capital, net=number(stock["net"]),
+                fees=fees, feeRate=fees / capital, fills=fills, benchmark=number(window["benchmark"]),
+                control=number(control["net"]) if isinstance(control, dict) and control.get("net") is not None else None,
+                exposure=number(stock["meanExposure"]) if stock.get("meanExposure") is not None else None,
+                drawdown=-abs(number(stock["maximumDrawdown"])) if stock.get("maximumDrawdown") is not None else None,
+                pending=bool(stock.get("unresolvedActionDays") or stock.get("staleMarks") or stock.get("missingRaw")))
+
+
+def extract(job, raw):
+    result = json.loads(raw)
+    studies = result.get("studies") if isinstance(result, dict) else None
+    if not isinstance(studies, dict):
+        return []
+    rows = []
+    for key, study in studies.items():
+        if not isinstance(study, dict):
+            continue
+        for source in _SOURCES:
+            trial = study.get(source)
+            if not isinstance(trial, dict):
+                continue
+            try:
+                phases = {phase: side(trial[phase]) for phase in _PERIODS}
+            except (KeyError, TypeError, ValueError):
+                continue
+            if phases["development"]["end"] >= phases["holdout"]["start"]:
+                continue
+            rows.append(dict(job=job, family=key, name=str(study.get("name") or key)[:96], source=source, **phases))
+            break
+    return rows
+
+
+def describe(rows):
+    return dict(count=len(rows), intervals=len({(r["start"], r["end"]) for r in rows}),
+                losses=sum(r["net"] < 0 for r in rows), idle=sum(not r["fills"] for r in rows),
+                belowIndex=sum(r["net"] < r["benchmark"] for r in rows),
+                lossesWithoutFees=sum(r["net"] + r["feeRate"] < 0 for r in rows),
+                pending=sum(r["pending"] for r in rows), short=sum(r["days"] <= 20 for r in rows),
+                medianDays=median(r["days"] for r in rows) if rows else None,
+                medianNet=median(r["net"] for r in rows) if rows else None,
+                medianFees=median(r["feeRate"] for r in rows) if rows else None)
+
+
+def from_db(db):
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {"paper_job", "paper_walk_result"} <= tables:
+        return [], 0, False
+    sql = """SELECT j.id,w.result FROM paper_job j LEFT JOIN paper_walk_result w ON w.job=j.id
+        WHERE j.state='DONE' AND json_valid(j.request)
+        AND json_extract(j.request,'$.crossSection')=1 AND json_extract(j.request,'$.dynamicUniverse')=1
+        AND json_extract(j.request,'$.direction.pool')='MARKET_DAILY' ORDER BY j.id DESC LIMIT ?"""
+    rows, skipped = [], 0
+    for n, (job, raw) in enumerate(db.execute(sql, (_LIMIT + 1,))):
+        if n == _LIMIT:
+            return rows, skipped, True
+        try:
+            parsed = extract(job, raw) if raw else []
+        except (json.JSONDecodeError, TypeError):
+            parsed = []
+        if not parsed:
+            skipped += 1
+        rows.extend(parsed)
+    return rows, skipped, False
+
+
+def archive(path):
+    rows, skipped, truncated = [], 0, False
+    if path.is_file():
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+            db.execute("BEGIN")
+            rows, skipped, truncated = from_db(db)
+    summary = {phase: describe([r[phase] for r in rows]) for phase in _PERIODS}
+    return dict(rows=rows, summary=summary, skipped=skipped, truncated=truncated, jobLimit=_LIMIT)
+
+
+def report(path):
+    record = results.read(path.parent)
+    return dict(status="READY" if record else "NOT_RUN", through=str(END), archive=archive(path),
+                **(record or {}))

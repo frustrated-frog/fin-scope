@@ -1,0 +1,71 @@
+import json
+import sqlite3
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from finscope_market_data.long_horizon import archive, desk, protocol, results
+from finscope_market_data.paper.lab import PaperLab
+
+ROUTE = "/v1/paper/versions/desk-studies"
+QUERY = {"mode": "longHorizon", "version": 1}
+
+
+def records():
+    first = dict(start="2025-12-01", end="2025-12-08", days=6, benchmark=-.05, capital=10000,
+                 strategy=dict(net=-.10, fees=90., fills=3, maximumDrawdown=.14, meanExposure=.75))
+    last = dict(start="2026-01-05", end="2026-01-09", days=5, benchmark=.10, capital=10000,
+                strategy=dict(net=0., fees=0., fills=0, unresolvedActionDays=3))
+    return dict(development=first, holdout=last)
+
+
+def test_archive_counts_one_method_per_study_and_retains_unresolved_and_idle_results(tmp_path):
+    path = tmp_path / "paper.db"
+    request = dict(crossSection=True, dynamicUniverse=True, direction={"pool": "MARKET_DAILY"})
+    rows = records()
+    result = dict(studies={"one": dict(name="甲", execution=rows, dailyExecution=rows)})
+    bad = records()
+    bad["holdout"]["start"] = "2025-12-06"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE paper_job(id INTEGER PRIMARY KEY, request TEXT, state TEXT)")
+        db.execute("CREATE TABLE paper_walk_result(job INTEGER PRIMARY KEY, result TEXT)")
+        for job in range(1, 7):
+            payload = dict(request, dynamicUniverse=job != 4)
+            db.execute("INSERT INTO paper_job VALUES(?,?,?)",
+                       (job, json.dumps(payload), "PENDING" if job == 5 else "DONE"))
+            if job == 3:
+                continue
+            data = result if job != 6 else dict(studies={"bad": dict(dailyExecution=bad)})
+            db.execute("INSERT INTO paper_walk_result VALUES(?,?)", (job, json.dumps(data)))
+    digest = archive.fingerprint(path.read_bytes())
+    view = desk.archive(path)
+    assert archive.fingerprint(path.read_bytes()) == digest
+    assert view["skipped"] == 2
+    assert [row["job"] for row in view["rows"]] == [2, 1]
+    first, last = view["summary"]["development"], view["summary"]["holdout"]
+    assert first["losses"] == first["lossesWithoutFees"] == 2
+    assert first["intervals"] == 1 and first["medianNet"] == -.1
+    assert last["pending"] == last["idle"] == 2
+    assert view["rows"][0]["development"]["drawdown"] == -.14
+    assert view["rows"][0]["holdout"]["control"] is None
+
+
+def test_report_route_reads_only_the_registered_cutoff_and_detects_corruption(tmp_path):
+    path = tmp_path / "paper.db"
+    lab = PaperLab(path, None)
+    app = FastAPI()
+    app.include_router(lab.routes())
+    with TestClient(app) as client:
+        before = client.post(ROUTE, json=QUERY)
+        assert before.status_code == 200 and before.json()["status"] == "NOT_RUN"
+        assert not (tmp_path / archive.FOLDER).exists()
+        for change in (dict(version=2), dict(date="2025-01-02"), dict(capital=50000)):
+            assert client.post(ROUTE, json=dict(QUERY, **change)).status_code == 422
+        data = dict(version=protocol.VERSION, dates=[protocol.FIRST_SIGNAL, str(protocol.END)],
+                    coverage=dict(inputDigest=archive.fingerprint(archive.canonical({}))))
+        saved = results.save(tmp_path, protocol.END, data, {}, {})
+        output = client.post(ROUTE, json=QUERY).json()
+        assert output["status"] == "READY" and output["study"] == data and "evidence" not in output
+        assert output["digest"] == saved["digest"]
+        (results.location(tmp_path, protocol.END) / "report.json").write_text("broken")
+        assert client.post(ROUTE, json=QUERY).status_code == 422
