@@ -1,5 +1,6 @@
 import type { MorningPoolDay, MorningPoolReview } from './overnightTailSelectionTypes';
 import { MorningPriceSummary } from './OvernightMorningPrices';
+import { MorningRankSummary } from './OvernightMorningRank';
 
 export const MORNING_POOL_VERSION = 'overnight-morning-pool-v1';
 
@@ -76,5 +77,6 @@ export function MorningPoolCheck({ pool, cutoff }: { pool: MorningPoolReview; cu
       {!!pool.missing && `缺同价结算 ${pool.missing} 只次。`}{!!pool.unchecked && `除权待核验 ${pool.unchecked} 只次。`}
       {!!pool.outsideOriginal && `未进共同原榜 ${pool.outsideOriginal} 只次。`}{!!pool.errors && `${pool.errors} 档未通过核验。`}</p>
     <MorningPriceSummary check={pool.priceCheck} />
+    <MorningRankSummary rank={pool.pairwise} />
   </section>;
 }

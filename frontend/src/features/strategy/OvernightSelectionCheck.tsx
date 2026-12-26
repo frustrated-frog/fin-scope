@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { percent } from './OvernightHorizons';
 import { MORNING_POOL_VERSION, MorningPoolChanges, MorningPoolCheck } from './OvernightMorningPool';
 import { MorningPriceDay } from './OvernightMorningPrices';
+import { MorningRankDay } from './OvernightMorningRank';
 import { OvernightRankBenchmark } from './OvernightRankBenchmark';
 import type { MorningPoolReview, SelectionDay, SelectionGroup } from './overnightTailSelectionTypes';
 import type { OvernightQuantEvaluation } from './overnightTypes';
@@ -232,6 +233,7 @@ function Picks({ day, pool }: { day: SelectionDay; pool?: MorningPoolReview }) {
       {miss.inCalibrated ? '进入校准试排前三（含并列）。' : '未进校准试排前三。'}</p>}
     <MorningPoolChanges key={day.day} record={pool?.history.find(d => d.day === day.day)} />
     <MorningPriceDay key={`prices-${day.day}`} check={pool?.priceCheck} day={day.day} />
+    <MorningRankDay key={`rank-${day.day}`} rank={pool?.pairwise} day={day.day} />
     <RevisedReturns day={day} />
     {day.issues && !!Object.keys(day.issues).length
       ? <p>{Object.entries(reasonNames).map(([key, reason]) => {

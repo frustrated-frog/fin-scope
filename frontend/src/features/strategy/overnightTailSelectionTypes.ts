@@ -527,12 +527,63 @@ export interface MorningPriceCheck extends Omit<OpeningPriceCheck, 'quotes' | 's
   }>;
 }
 
+interface MorningRankScore {
+  correct: number;
+  hits: number;
+  errors: number;
+}
+
+interface MorningRankStats {
+  days: number;
+  samples: number;
+  up: number;
+  base: MorningRankScore;
+  pooled: MorningRankScore;
+  ranked: MorningRankScore;
+  removedMissing: number;
+  addedMissing: number;
+  hitLower: number;
+  hitUpper: number;
+  gainBlockInterval95?: [number, number];
+}
+
+export interface MorningRankReview {
+  version: string;
+  eligible: boolean;
+  invalid: number;
+  forecasts: number;
+  slots: number;
+  replaced: number;
+  summary: Record<'trade' | 'price' | 'verifiedPrice', MorningRankStats>;
+  history: Array<{
+    day: string;
+    sealedAt: string;
+    status: 'SHORT' | 'UNTRAINED' | 'TIED' | 'RANKED';
+    modelId: string;
+    trainedThrough: string;
+    trainingDays: number;
+    forecasts: number;
+    slots: number;
+    changes: Array<{
+      code: string;
+      cutoff: string;
+      base: boolean;
+      pooled: boolean;
+      ranked: boolean;
+      trade: boolean | null;
+      price: boolean | null;
+      verifiedPrice: boolean | null;
+    }>;
+  }>;
+}
+
 export interface MorningPoolReview extends MorningPoolStats {
   version: string;
   costBps: number;
   errors: number;
   cutoffs: Record<string, MorningPoolStats>;
   priceCheck?: MorningPriceCheck;
+  pairwise?: MorningRankReview;
 }
 
 export interface SelectionSummary {

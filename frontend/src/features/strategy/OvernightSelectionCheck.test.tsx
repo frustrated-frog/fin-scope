@@ -322,6 +322,34 @@ function forwardPrices() {
   return data;
 }
 
+function forwardRank() {
+  const data = forwardPrices();
+  const pool = data.forward.selection!.morningPoolByStock![0];
+  const info = { cutoff: '14:45', base: false, pooled: true, ranked: false, verifiedPrice: null };
+  const changes = [
+    { ...info, code: '600001.SH', price: true, verifiedPrice: true, trade: false },
+    { ...info, code: '600002.SH', cutoff: '14:30', base: true, pooled: false, ranked: true, price: false, trade: true },
+    { ...info, code: '600004.SH', price: null, trade: true },
+    { ...info, code: '600005.SH', pooled: false, ranked: true, price: null, trade: null },
+  ];
+  const price = { days: 1, samples: 3, up: 1, removedMissing: 1, addedMissing: 1, hitLower: -2, hitUpper: 0,
+    base: { correct: 1, hits: 0, errors: 1 }, pooled: { correct: 2, hits: 1, errors: 1 },
+    ranked: { correct: 0, hits: 0, errors: 2 } };
+  const zero = { correct: 0, hits: 0, errors: 0 };
+  const verifiedPrice = { ...price, samples: 1, addedMissing: 2, hitUpper: 1,
+    base: zero, pooled: { correct: 1, hits: 1, errors: 0 }, ranked: zero };
+  const trade = { ...price, up: 2, removedMissing: 0, hitLower: 0, hitUpper: 1,
+    base: { correct: 2, hits: 1, errors: 0 }, pooled: { correct: 1, hits: 1, errors: 1 },
+    ranked: { correct: 2, hits: 1, errors: 0 } };
+  pool.pairwise = {
+    version: 'overnight-morning-rank-forward-v1', eligible: false, invalid: 0, forecasts: 6, slots: 3, replaced: 2,
+    history: [{ day: '2026-12-17', sealedAt: '2026-12-17T14:45:35.576', status: 'RANKED', modelId: 'study-model',
+      trainingDays: 209, trainedThrough: '2026-12-11', forecasts: 6, slots: 3, changes }],
+    summary: { price, verifiedPrice, trade },
+  };
+  return data;
+}
+
 test('compares only the current forward cost and keeps merged changes on the selected day', async () => {
   const data = forwardPool();
   render(<OvernightSelectionCheck data={data} />);
@@ -377,6 +405,61 @@ test('shows the independently priced morning direction for just the selected day
   expect(screen.queryByText(/次日实价 ·/)).not.toBeInTheDocument();
   await userEvent.selectOptions(screen.getByRole('combobox'), '30');
   expect(screen.queryByText(/开盘至十点实价/)).not.toBeInTheDocument();
+});
+
+test('compares sealed swaps on identical forecasts and scopes changes by day, cost and origin', async () => {
+  render(<OvernightSelectionCheck data={forwardRank()} />);
+  await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
+  await userEvent.click(screen.getByText(/固定判涨名额 · 14:45 换股核验/));
+  const table = screen.getByRole('table', { name: '半小时换股对照' });
+  expect(table).toHaveTextContent('33.33% → 66.67% → 0.00%');
+  expect(table).toHaveTextContent('0 → 1 → 0 / 1');
+  expect(table).toHaveTextContent('1 → 1 → 2');
+  expect(table).toHaveTextContent('-2 至 0 次');
+  expect(table).toHaveTextContent('换出缺 1 · 换入缺 2');
+  expect(table).not.toHaveTextContent('95% 区间');
+  await userEvent.click(screen.getByText(/换入与换出 · 2 对/));
+  const changes = screen.getByRole('table', { name: '半小时逐股换入换出' });
+  expect(screen.getByText(/14:45:35 封存/)).toHaveTextContent('最后结算 2026-12-11');
+  expect(within(changes).getByRole('row', { name: /600001.SH/ })).toHaveTextContent('换出漏掉上涨减少误报');
+  expect(within(changes).getByRole('row', { name: /600002.SH/ })).toHaveTextContent('换入新增误报除权待核验补回上涨');
+  expect(within(changes).getByRole('row', { name: /600005.SH/ })).toHaveTextContent('换入无有效实价无有效配对');
+  await userEvent.click(screen.getByRole('button', { name: '12-18' }));
+  expect(screen.queryByText(/换入与换出/)).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByRole('combobox'), '30');
+  expect(screen.queryByText(/固定判涨名额/)).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByRole('combobox'), '20');
+  await userEvent.click(screen.getByRole('button', { name: '留出周' }));
+  expect(screen.queryByText(/固定判涨名额/)).not.toBeInTheDocument();
+});
+
+test('hides unknown protocols and distinguishes pending results, ties and excluded days from misses', async () => {
+  const data = forwardRank();
+  const rank = data.forward.selection!.morningPoolByStock![0].pairwise!;
+  rank.invalid = 1;
+  rank.replaced = 0;
+  Object.assign(rank.history[0], { status: 'TIED', changes: [] });
+  for (const stats of Object.values(rank.summary)) {
+    Object.assign(stats, { samples: 0, days: 0 });
+  }
+  const { rerender } = render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
+  await userEvent.click(screen.getByText(/固定判涨名额/));
+  expect(screen.getByText(/已封存 6 只次，等待次日核验/)).toBeVisible();
+  expect(screen.getByText(/1 个信号日未通过封存核验/)).toBeVisible();
+  expect(screen.queryByRole('table', { name: '半小时换股对照' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText(/换入与换出 · 0 对/));
+  expect(screen.getByText(/入选边界并列/)).toBeVisible();
+  rank.forecasts = 30;
+  Object.assign(rank.summary.price, { days: 19, samples: 23, gainBlockInterval95: [-.0123, .0321] });
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(screen.getByRole('table', { name: '半小时换股对照' })).not.toHaveTextContent('95% 区间');
+  rank.summary.price.days = 20;
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(screen.getByRole('table', { name: '半小时换股对照' })).toHaveTextContent('95% 区间 -1.23 至 +3.21 个百分点');
+  rank.version = 'unknown';
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(screen.queryByText(/固定判涨名额|换入与换出/)).not.toBeInTheDocument();
 });
 
 test('does not report a success rate for missing prices or a different price protocol', async () => {
