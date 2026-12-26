@@ -4,10 +4,14 @@ import { CashLaunches } from './CashLaunches';
 import { ExperimentReturnChart } from './ExperimentReturnChart';
 import { IncomeEvidence, IncomeRisks } from './IncomeEvidence';
 import { IncomeTiming } from './IncomeTiming';
+import { IncomeWindows } from './IncomeWindows';
 import { conditions, eras, incomeRules, periods, validIncome, type Era, type IncomePart, type IncomeReport } from './incomeReport';
 import { money, pct, ratio, signed, tone, type Ready } from './longHorizonReport';
 
-const tabs = { overview: '三段表现', starts: '起点与成本', timing: '时点压力', risk: '回撤与停牌', evidence: '归因与检验' };
+const tabs = {
+  overview: '三段表现', windows: '滚动一年', starts: '起点与成本',
+  timing: '时点压力', risk: '回撤与停牌', evidence: '归因与检验',
+};
 const formulas: Record<string, string> = {
   BALANCED: '持续分红、低下行与少跳涨、扣除市场后的价格强度各占三分之一。',
   INCOME: '仅保留持续分红和防御排名，各占一半。',
@@ -215,6 +219,7 @@ export function IncomeStudy({ report }: { report: Ready }) {
     {tab === 'starts' && <CashLaunches key={era} initial={rule} initialKind="full"
       data={{ cases: data.cases, launches: part.launches, summary: part.summary.rolling }}
       quality={{ names: incomeRules, choose, earlyFund: fund }} />}
+    {tab === 'windows' && <IncomeWindows {...{ data, era, rule, switchEra }} />}
     {tab === 'timing' && <IncomeTiming data={data} era={era} />}
     {tab === 'risk' && <IncomeRisks {...{ part, rule, fund }} />}
     {tab === 'evidence' && <IncomeEvidence {...{ data, era, rule }} />}
