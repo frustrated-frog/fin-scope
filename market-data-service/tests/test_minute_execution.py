@@ -86,7 +86,29 @@ async def test_only_elapsed_windows_and_verified_feed_can_pass(committed):
     assert result["feed"]["routeStats"]["primary"]["samples"] == 1
     assert result["feed"]["routeStats"]["standby"]["ok"] == 1
     assert result["coverage"][1]["verifiedFull"] == result["coverage"][1]["polled"] == 1
+    window = next(r for r in result["windows"] if r["at"] == "14:05")
+    assert window["due"] == window["points"] == window["archived"] == [1]
+    assert window["best"] == {"current": 1, "requested": 1}
+    assert window["sharedFull"]["verified"] and window["reconciled"] == 1
     assert evaluate(db)["result"] == "INCOMPLETE"
+
+
+def test_window_gap_needs_matching_sleep_measurement_and_no_future_poll(tmp_path):
+    lab = module.PaperLab(tmp_path / "paper.db", lambda: None)
+    account(lab, [A])
+    previous, following = END - timedelta(minutes=2), END + timedelta(minutes=7)
+    with lab.db() as db:
+        for start in (previous, following):
+            minute_poll.start(db, start)
+        current = evaluate(db, "14:05", END + INTERVAL)["windows"][-1]
+        assert current["due"] == [1] and not current["points"] and current["blocked"] is None
+        assert current["gap"]["previous"] == previous.isoformat() and "next" not in current["gap"]
+        db.execute("INSERT INTO paper_minute_elapsed VALUES(?,?,?)", (following.isoformat(), "unrelated", 340000))
+        gap = evaluate(db, "14:10")["windows"][-2]["gap"]
+        assert gap["next"] == following.isoformat() and "suspendedMs" not in gap
+        db.execute("UPDATE paper_minute_elapsed SET previous=?", (previous.isoformat(),))
+        measured = evaluate(db, "14:10")["windows"][-2]["gap"]
+        assert measured["suspendedMs"] == 340000
 
 
 @pytest.mark.parametrize(("change", "result", "code"), [

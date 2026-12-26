@@ -50,7 +50,7 @@ class PollClock:
         return now.isoformat(), prior[0].isoformat(), max(0, round((elapsed - awake) * 1000))
 
 
-def read(db, first, last):
+def read(db, first, last, *, before=None):
     """Load only common polling evidence. Old read-only archives may predate either table."""
     tables = {row[0] for row in db.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('paper_minute_poll','paper_minute_elapsed')"
@@ -58,7 +58,7 @@ def read(db, first, last):
     batches = defaultdict(list)
     if "paper_minute_poll" not in tables:
         return batches
-    bounds = (first, last + "Z")
+    bounds = (first, min(last + "Z", before) if before else last + "Z")
     elapsed = {}
     if "paper_minute_elapsed" in tables:
         for start, previous, ms in db.execute(

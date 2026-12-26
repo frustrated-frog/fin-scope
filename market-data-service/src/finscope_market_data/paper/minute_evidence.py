@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ..overnight.engine import expected_times
-from . import minute_ledger, minute_poll, minute_sources
+from . import minute_continuity, minute_ledger, minute_poll, minute_sources
 from .engine import INTERVAL, SHANGHAI
 from .minute_sources import timestamp
 
@@ -22,6 +22,7 @@ class Snapshot:
     stages: list
     receipts: list
     attempts: list
+    continuity: dict
 
 
 def capture(db, day, through, now):
@@ -62,7 +63,8 @@ def capture(db, day, through, now):
         FROM paper_minute_account_attempt a LEFT JOIN paper_minute_account_timing t USING(started,id)
         WHERE a.started>=? AND a.started<? ORDER BY a.started,a.id
         """, bounds).fetchall()
-    return Snapshot(day, through, now, accounts, points, polls, stages, receipts, attempts)
+    continuity = minute_continuity.read(db, day, day, before=bounds[1])
+    return Snapshot(day, through, now, accounts, points, polls, stages, receipts, attempts, continuity)
 
 
 def _point(at, raw):

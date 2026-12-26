@@ -3,7 +3,7 @@ from collections import Counter
 from datetime import datetime
 
 from ..overnight.engine import expected_times
-from . import minute_acceptance, minute_deadlines, minute_evidence, minute_poll, minute_sources
+from . import minute_acceptance, minute_continuity, minute_deadlines, minute_evidence, minute_poll, minute_sources
 from .engine import SHANGHAI
 from .minute_acceptance import Result, State
 from .minute_sources import timestamp
@@ -48,6 +48,25 @@ def _coverage(slots, polls):
                         "polls": len(batches), "measured": len(measured),
                         **{k: sum(b[k] for b in measured) for k in ("requested", "received", "current")}})
     return periods
+
+
+def _window(snapshot, slot, batches, receipts):
+    at = slot["at"]
+    checks = slot["checks"]
+    tracked = [receipts[b["started"]] for b in batches if b["started"] in receipts]
+    measured = [b for b in batches if b["current"] is not None and b["requested"]]
+    best = max(measured, key=lambda b: b["current"] / b["requested"], default=None)
+    item = {"at": at, "due": [c["id"] for c in checks if c["due"]],
+            "points": [c["id"] for c in checks if c["state"] in (State.RECORDED, State.NO_ARCHIVE)],
+            "archived": [c["id"] for c in checks if c["state"] == State.RECORDED],
+            "polls": len(batches), "tracked": len(tracked), "reconciled": slot["reconciled"],
+            "sharedFull": slot["sharedFull"],
+            "best": {"current": best["current"], "requested": best["requested"]} if best else None,
+            "blocked": sum(r["outcomes"].get("STALE_FALLBACK", 0) for r in tracked) if tracked else None}
+    if not batches and item["due"]:
+        end = datetime.fromisoformat(snapshot.day + "T" + at).replace(tzinfo=SHANGHAI)
+        item["gap"] = minute_continuity.trace(snapshot.continuity, end)
+    return item
 
 
 def _polls(snapshot, receipts, polls, slots, findings):
@@ -220,4 +239,5 @@ def evaluate(snapshot):
             "polls": summary, "feed": minute_sources.summarize(receipts[b["started"]] for b in snapshot.polls
                                                               if b["started"] in receipts),
             "coverage": _coverage(slots, polls), "deadlines": deadlines,
+            "windows": [_window(snapshot, slot, polls.get(slot["at"], ()), receipts) for slot in slots],
             "findings": sorted(findings.rows.values(), key=lambda r: (r["incomplete"], r["at"] or "", r["code"]))}
