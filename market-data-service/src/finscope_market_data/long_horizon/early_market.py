@@ -9,7 +9,7 @@ from . import early_protocol as spec, early_sources, market, quality_order, qual
 RESUMPTION = "2021-10-25"
 
 
-def reference(code, days, raw):
+def reference(code, days, raw, *, distributions=early_sources.CASH):
     """Fund prices are raw. Reinvest ex distributions, carry the split halt and double units once."""
     result = np.full(len(days), np.nan)
     previous = level = None
@@ -25,7 +25,7 @@ def reference(code, days, raw):
         if previous is None:
             level = price
         else:
-            cash = early_sources.CASH.get(code, {}).get(day, 0.)
+            cash = distributions.get(code, {}).get(day, 0.)
             units = 2 if code == "512890" and day == RESUMPTION else 1
             growth = price * units / (previous - cash)
             if not .89 <= growth <= 1.11:

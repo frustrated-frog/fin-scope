@@ -39,7 +39,7 @@ def local_files(root):
     return files
 
 
-def sections(files):
+def sections(files, *, first=spec.FIRST, last=spec.LAST):
     import duckdb
 
     with duckdb.connect(config={"threads": 2, "memory_limit": "1200MB", "allow_unsigned_extensions": False}) as con:
@@ -56,17 +56,17 @@ def sections(files):
                    coalesce(d.volume, 0)::BIGINT AS volume, coalesce(d.amount, 0) AS amount,
                    CASE WHEN v.is_st IS NULL THEN -1 ELSE v.is_st::INTEGER END AS risk
             FROM daily d LEFT JOIN valuation v USING(stock_code, date)
-            WHERE d.date BETWEEN '2017-10-09' AND '2021-12-31'
+            WHERE d.date BETWEEN ? AND ?
             ORDER BY stock_code, d.date
-        """).fetchnumpy()
+        """, params=[first, last]).fetchnumpy()
         factors = con.sql("""
             SELECT stock_code::INTEGER AS code, ex_date::DATE AS day, back_factor
-            FROM adj_factor WHERE ex_date <= '2021-12-31' ORDER BY stock_code, ex_date
-        """).fetchnumpy()
+            FROM adj_factor WHERE ex_date <= ? ORDER BY stock_code, ex_date
+        """, params=[last]).fetchnumpy()
         exits = dict(con.sql("""
             SELECT stock_code, out_date FROM stock_basic
-            WHERE out_date BETWEEN '2017-10-09' AND '2021-12-31'
-        """).fetchall())
+            WHERE out_date BETWEEN ? AND ?
+        """, params=[str(first), str(last)]).fetchall())
     return data, factors, exits
 
 
@@ -212,7 +212,7 @@ def load(root):
     return load_bars(material(root), metadata(root))
 
 
-def load_bars(directory, item):
+def load_bars(directory, item, *, sessions=None):
     row = item["result"]
     digest = row["proof"]
     path = directory / (digest + ".bin.gz")
@@ -221,7 +221,7 @@ def load_bars(directory, item):
     raw = path.read_bytes()
     if archive.fingerprint(raw) != digest:
         raise ValueError("早期日线文件已变化")
-    shape = (len(spec.sessions()), len(row["codes"]))
+    shape = (len(spec.sessions()) if sessions is None else sessions, len(row["codes"]))
     limit = shape[0] * shape[1] * BAR.itemsize
     with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
         binary = stream.read(limit + 1)

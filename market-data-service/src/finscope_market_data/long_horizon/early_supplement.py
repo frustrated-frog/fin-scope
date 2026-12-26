@@ -54,7 +54,7 @@ def instruments(package, category, days):
     return rows
 
 
-def additions(package, days, codes, bars):
+def additions(package, days, codes, bars, *, require_missing=True):
     calendar = read(package, "calendars/day.txt", 100_000).decode().splitlines()
     offset = calendar.index(days[0])
     if calendar[offset:offset + len(days)] != days:
@@ -65,8 +65,12 @@ def additions(package, days, codes, bars):
     output = defaultdict(list)
     counts, changes = Counter(), Counter()
     blank = np.zeros(len(days), dtype=bars.dtype)
+    files = set(package.namelist())
     for symbol in instruments(package, "all", days):
         code = symbol[:6]
+        if code not in positions and f"cn_data/features/{symbol}/open.day.bin" not in files:
+            counts["unquoted"] += 1
+            continue
         primary = bars[:, positions[code]] if code in positions else blank
         opening, close, volume, vwap = (column(package, symbol, k, offset, len(days), len(calendar))
                                         for k in ("open", "close", "volume", "vwap"))
@@ -98,7 +102,7 @@ def additions(package, days, codes, bars):
         output["risk"].append(flags[take].astype(int))
         for name in ("up_limit", "down_limit"):
             output[name].append(column(package, symbol, name, offset, len(days), len(calendar))[take])
-    if not changes:
+    if require_missing and not changes:
         raise ValueError("查无符合要求的历史补充交易")
     count = sum(changes.values())
     audit = dict(**counts, days=count, codes=len(changes), members=dict(changes))
