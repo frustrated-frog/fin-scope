@@ -7,12 +7,12 @@ import json
 from pathlib import Path
 import sqlite3
 
-from finscope_market_data.overnight import morning_scan_panel, morning_scan_replay
+from finscope_market_data.overnight import morning_rank_replay, morning_scan_panel, morning_scan_replay
 from finscope_market_data.overnight import opening_scan_archive, opening_scan_replay
 from finscope_market_data.overnight.return_distribution import digest
 
 
-def evaluate(database, codes, first, last, *, all_offsets=False):
+def evaluate(database, codes, first, last, *, all_offsets=False, pairwise=False):
     dates = list(opening_scan_replay.sessions(first, last))
     if len(dates) <= morning_scan_replay.WARMUP + 1:
         raise ValueError('Need at least 162 exchange dates for the morning scan')
@@ -25,6 +25,8 @@ def evaluate(database, codes, first, last, *, all_offsets=False):
         panel = morning_scan_panel.collect(tape, dates, codes)
     # Do not retain the SQLite snapshot while fitting models.
     report = morning_scan_replay.compare(panel, all_offsets=all_offsets)
+    if pairwise:
+        report['pairwise'] = morning_rank_replay.compare(panel, report)
     report['source'] = dict(first=dates[0], last=dates[-1], sessions=dates, table='overnight_historical_minute',
                             counts=counts, inputId=signature.hexdigest(), listsId=digest(panel.lists))
     return report
@@ -55,6 +57,24 @@ def leader_lines(leaders):
     return lines
 
 
+def pairwise_lines(summary):
+    m = summary['mean']
+    n = summary['samples']
+    lines = [f"**固定收缩后的判涨名额做成对排序**　平均 {m['slots']:.2f} 个名额，"
+             f"替换 {m['replaced']:.2f} 个。抓涨多于收缩的起点 {summary['moreHits']} / {summary['offsets']}，"
+             f"少于收缩的起点 {summary['fewerHits']} / {summary['offsets']}。", '',
+             f"已确认抓涨 {m['baseHits']:.2f} → {m['baseHits'] + m['hitGain']:.2f}，"
+             f"误报变化 {m['falseCallGain']:+.2f}。缺价占用 {m['baseMissing']:.2f} → {m['trialMissing']:.2f} 个名额，"
+             f"逐起点抓涨净增下界和上界的均值为 {m['lower']:+.2f} 至 {m['upper']:+.2f}。", '',
+             f"准确率 {100 * m['baseCorrect'] / n:.2f}% → {100 * (m['baseCorrect'] + m['gain']) / n:.2f}%，"
+             f"平均判对数变化 {m['gain']:+.2f} 条。缺价改判全部按错计为 {m['worst']:+.2f} 条。", '']
+    for key, title in [('gain', '准确率差'), ('hits', '每个名额的已确认抓涨率差')]:
+        interval = summary.get(key + 'BlockInterval95')
+        if interval:
+            lines.extend([f'{title}的 95% 区间为 {interval[0] * 100:+.2f} 至 {interval[1] * 100:+.2f} 个百分点。', ''])
+    return lines
+
+
 def markdown(report):
     source = report['source']
     lines = ['# 尾盘预测次日开盘至十点 · 重训日期检验', '',
@@ -69,6 +89,10 @@ def markdown(report):
              '每天在合并名单按概率排前三，不设 50% 门槛。并列时仅均分剩余名额。'
              '全池等权预期按当天全部股票的已确认上涨占比乘以 3 计算。'
              '缺价保留名额，抓涨变化范围按同股同日共享一个未知结果计算。', '']
+    if 'pairwise' in report:
+        lines.extend(['成对排序只在两档结束后比较。用过去同日入选的上涨股与未涨股学习相对顺序，'
+                      '满 60 个有效配对日才启用。每天保留同档收缩的判涨数量。名单不足 6 只、'
+                      '训练不足或边界并列时保留原选择。排序分数只用于比较名次。', ''])
     for mode, label in [('price', '价格强度'), ('volume', '估算量比')]:
         lines.extend([f'## {label}扫描', ''])
         for target, title in [('trade', '交易口径'), ('price', '价格口径')]:
@@ -99,6 +123,8 @@ def markdown(report):
                 lines.extend([f'准确率差的 95% 区间为 {low * 100:+.2f} 至 {high * 100:+.2f} 个百分点。', ''])
             if s.get('leaders'):
                 lines.extend(leader_lines(s['leaders']))
+            if 'pairwise' in report:
+                lines.extend(pairwise_lines(report['pairwise'][mode]['summary'][target]))
     lines.extend(['判涨数量贡献按每天有效样本的上涨比例估算，判对增量减去它得到选股贡献。'
                   '固定名额时先选股再结算，缺价保留名额。Brier 越低越好。各起点不代表多次独立验证。', ''])
     return '\n'.join(lines)
@@ -111,12 +137,13 @@ def main():
     parser.add_argument('--first', type=date.fromisoformat, required=True)
     parser.add_argument('--last', type=date.fromisoformat, required=True)
     parser.add_argument('--all-offsets', action='store_true', help='同时核对全部 20 个滚动重训起点')
+    parser.add_argument('--pairwise', action='store_true', help='在同档收缩的判涨名额内，核验盘中两档结束后的成对排序')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists():
         parser.error('请选择新的输出目录')
     codes = [line.strip() for line in args.codes.read_text(encoding='utf-8').splitlines() if line.strip()]
-    result = evaluate(args.database, codes, args.first, args.last, all_offsets=args.all_offsets)
+    result = evaluate(args.database, codes, args.first, args.last, all_offsets=args.all_offsets, pairwise=args.pairwise)
     data = json.dumps(result, ensure_ascii=False, allow_nan=False)
     notes = markdown(result)
     args.output.mkdir(parents=True, exist_ok=False)
