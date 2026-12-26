@@ -57,6 +57,50 @@ function sourceName(source: string | null) {
   return source === 'TENCENT_LIVE' ? '腾讯' : source === 'EASTMONEY_LIVE' ? '东方财富' : '来源待核';
 }
 
+function DirectionChanges({ market }: { market: MorningMarketReview }) {
+  const { price } = market.summary;
+  if (!price) {
+    return null;
+  }
+  let corrected = 0;
+  let worsened = 0;
+  let missing = 0;
+  let pricedDays = 0;
+  for (const day of market.history) {
+    const before = corrected + worsened;
+    for (const row of day.changes) {
+      if (row.price == null) {
+        missing += 1;
+      } else if ((row.market > .5) === row.price) {
+        corrected += 1;
+      } else {
+        worsened += 1;
+      }
+    }
+    if (corrected + worsened > before) {
+      pricedDays += 1;
+    }
+  }
+  const interval = price.days >= 20 && price.gainBlockInterval95;
+  let evidence = '满 20 个有效日后估计准确率差区间。';
+  if (!pricedDays) {
+    evidence = missing ? '发生改判的股票均缺实价，暂无法评估改判。' : '未改变涨跌判断，暂无法评估改判。';
+  } else if (interval && interval[0] === interval[1]) {
+    evidence = '连续五日分块重抽的区间上下限相同，暂无法据此判断稳定性。';
+  } else if (interval) {
+    const bounds = interval.map(v => signed(v * 100, 2)).join(' 至 ');
+    evidence = `准确率差 95% 区间 ${bounds} 个百分点，按全部有效日连续五日分块估算。`;
+  }
+  return <>
+    <div className="on-market-meta" role="group" aria-label="实价改判核验">
+      <span>实价有效 {price.days} 日，其中 {pricedDays} 日可核对改判</span>
+      <span>改对 {corrected} 次</span><span>改错 {worsened} 次</span><span>改判缺价 {missing} 次</span>
+    </div>
+    <p>同批实价全判涨 {pct(price.up / price.samples)}，全判不涨 {pct((price.samples - price.up) / price.samples)}。
+      {evidence}</p>
+  </>;
+}
+
 export function MorningMarketSummary({ market }: MarketProps) {
   if (!supported(market)) {
     return null;
@@ -64,7 +108,6 @@ export function MorningMarketSummary({ market }: MarketProps) {
   const { price } = market.summary;
   const hasSamples = targets.some(([key]) => market.summary[key]?.samples);
   const dates = market.history;
-  const interval = price && price.days >= 20 && price.gainBlockInterval95;
   return <details className="on-check-revisions on-market-check">
     <summary>市场调整 · 14:45 前向对照
       <span>已应用 {market.applied} / {dates.length} 日
@@ -92,10 +135,7 @@ export function MorningMarketSummary({ market }: MarketProps) {
         </> : <td colSpan={6}>暂缺有效配对</td>}</tr>;
       })}</tbody>
     </table>}
-    {price && <p>同批实价全判涨 {pct(price.up / price.samples)}，全判不涨 {pct((price.samples - price.up) / price.samples)}。
-      {price.days} 个实价有效日 · {interval
-      ? `准确率差 95% 区间 ${interval.map(v => signed(v * 100, 2)).join(' 至 ')} 个百分点，按连续五日分块估算。`
-      : '满 20 个有效日后估计准确率差区间。'}</p>}
+    <DirectionChanges market={market} />
     <p>同日同股只取较晚档。{hasSamples && '仅第二行与同档收缩比较，其余与原模型比较。Brier 按日等权，越低越好。'}主榜保持原样。</p>
     <SourceCheck market={market} />
   </details>;

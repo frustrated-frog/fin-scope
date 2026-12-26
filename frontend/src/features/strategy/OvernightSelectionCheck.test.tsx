@@ -443,6 +443,9 @@ test('compares frozen market calls with base and shrinkage, and follows the shar
   expect(screen.getByText(/已应用 1 \/ 2 日/)).toHaveTextContent('实价判对 2 → 4 / 5');
   expect(screen.getByText(/改判缺价全错时/)).toHaveTextContent('+1 次');
   expect(screen.getByText(/同批实价全判涨 40.00%，全判不涨 60.00%/)).toHaveTextContent('满 20 个有效日');
+  const evidence = screen.getByRole('group', { name: '实价改判核验' });
+  expect(evidence).toHaveTextContent('实价有效 1 日，其中 1 日可核对改判');
+  expect(evidence).toHaveTextContent('改对 2 次改错 0 次改判缺价 1 次');
   const table = screen.getByRole('table', { name: '市场调整准确率核验' });
   expect(within(table).getByRole('row', { name: /全部实价/ })).toHaveTextContent('40.00% → 80.00%+2+1-1-0.000192');
   expect(within(table).getByRole('row', { name: /对照收缩/ })).toHaveTextContent('60.00% → 80.00%+10-1+0.000071');
@@ -497,6 +500,41 @@ test('distinguishes pending market marks from failed checks and hides unsupporte
   market.version = 'unknown';
   rerender(<OvernightSelectionCheck data={data} />);
   expect(screen.queryByText(/市场调整 ·/)).not.toBeInTheDocument();
+});
+
+test('distinguishes absent and unpriced changes from a measured zero gain', async () => {
+  const data = forwardMarket();
+  const market = data.forward.selection!.morningPoolByStock![0].marketShift!;
+  delete market.sourceGroups;
+  market.summary.price = { ...market.summary.price!, days: 21, samples: 21, up: 10,
+    baseCorrect: 12, trialCorrect: 12, gain: 0, hitGain: 0, falseCallGain: 0,
+    worst: 0, brierChange: 0, gainBlockInterval95: [0, 0] };
+  market.history = Array.from({ length: 21 }, (_, i) => ({
+    ...market.history[0], day: `2026-12-${String(i + 1).padStart(2, '0')}`, changes: [],
+  }));
+  const { rerender } = render(<OvernightSelectionCheck data={data} />);
+  await userEvent.click(screen.getByText(/开盘至 10:00 · 半小时走势/));
+  await userEvent.click(screen.getByText(/市场调整 · 14:45 前向对照/));
+  const evidence = screen.getByRole('group', { name: '实价改判核验' });
+  expect(evidence).toHaveTextContent('实价有效 21 日，其中 0 日可核对改判');
+  expect(screen.getByText(/未改变涨跌判断/)).toBeVisible();
+  expect(screen.queryByText(/准确率差 95% 区间/)).not.toBeInTheDocument();
+
+  market.history[2].changes = [{ code: '600003.SH', cutoff: '14:45', base: .48, market: .52, price: null }];
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(evidence).toHaveTextContent('改判缺价 1 次');
+  expect(screen.getByText(/发生改判的股票均缺实价/)).toBeVisible();
+  expect(screen.queryByText(/准确率差 95% 区间/)).not.toBeInTheDocument();
+
+  market.history[3].changes = [
+    { code: '600001.SH', cutoff: '14:30', base: .48, market: .51, price: false },
+    { code: '600002.SH', cutoff: '14:45', base: .52, market: .5, price: false },
+  ];
+  rerender(<OvernightSelectionCheck data={data} />);
+  expect(evidence).toHaveTextContent('实价有效 21 日，其中 1 日可核对改判');
+  expect(evidence).toHaveTextContent('改对 1 次改错 1 次改判缺价 1 次');
+  expect(screen.getByText(/分块重抽的区间上下限相同/)).toBeVisible();
+  expect(screen.queryByText(/准确率差 95% 区间/)).not.toBeInTheDocument();
 });
 
 test('compares sealed swaps on identical forecasts and scopes changes by day, cost and origin', async () => {
