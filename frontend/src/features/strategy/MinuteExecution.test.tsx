@@ -145,10 +145,58 @@ it('按下次到期时间刷新，切到后台暂停并在返回前台时立刻�
 it('通过账本核对但有补验时，账户页不能报全天通过', async () => {
   const data = status();
   Object.assign(data.report!, { closed: true, through: '15:00', result: 'VERIFIED', session: 'CHECK_GAP' });
+  Object.assign(data.recent[0], { through: '15:00', result: 'VERIFIED', session: 'CHECK_GAP', onTime: 46, expected: 48 });
   vi.spyOn(client, 'api').mockResolvedValue(data);
   render(<MinuteExecution {...props} compact />);
   expect(await screen.findByText('缺按时检查')).toBeVisible();
+  expect(screen.getByText('按时检查 46 / 48 个窗口')).toBeVisible();
   expect(screen.queryByText('全天通过')).toBeNull();
+});
+
+it('漏验、补验可逐窗跳转，切换到无缺账的账户后仍显示自动验收缺口', async () => {
+  const data = status();
+  data.report!.findings = [];
+  data.report!.result = 'PENDING';
+  data.checks = [{ ...data.checks[1], origin: 'CATCH_UP', firstCheckedAt: at('09:46:03'), checkedAt: at('09:46:05') }];
+  vi.spyOn(client, 'api').mockResolvedValue(data);
+  render(<MinuteExecution {...props} />);
+  const missing = await screen.findByRole('button', { name: /^09:35 ·.*缺单独检查记录/ });
+  fireEvent.change(screen.getByLabelText('验收账户'), { target: { value: '1' } });
+  expect(missing).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText('按时检查 0 / 2 个窗口')).toBeVisible();
+  expect(screen.getByText('2 个异常时点')).toBeVisible();
+  expect(screen.getByText('已纳入后续累计报告')).toBeVisible();
+  expect(screen.getByText('首次补验 12-28 09:46:03')).toBeVisible();
+  expect(screen.queryByText('共享轮询')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '下一异常' }));
+  expect(screen.getByRole('button', { name: /^09:40 ·.*补验/ })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText(/补验 12-28 09:46:03 · 更新 12-28 09:46:05/)).toBeVisible();
+  expect(window.location.search).toContain('acceptAt=09%3A40');
+});
+
+it('盘中启用前到期的收线不会标为漏验，日期选项保留整日检查缺口', async () => {
+  const data = status();
+  data.activatedAt = at('09:40:00');
+  data.checks = [data.checks[1]];
+  Object.assign(data.recent[1], { origin: 'ON_TIME', result: 'VERIFIED', session: 'CHECK_GAP' });
+  vi.spyOn(client, 'api').mockResolvedValue(data);
+  render(<MinuteExecution {...props} />);
+  expect(await screen.findByRole('button', { name: /^09:35 ·.*历史复核/ })).toBeVisible();
+  expect(screen.getByRole('option', { name: previous + ' · 缺按时检查' })).toBeInTheDocument();
+  expect(screen.queryByText(/缺单独检查记录/)).toBeNull();
+  expect(screen.getByText('1 个异常时点')).toBeVisible();
+});
+
+it('只有下午的逐股证据时，上午的数量取齐仍提示缺证', async () => {
+  const data = status();
+  data.report!.coverage.push({ ...data.report!.coverage[0], period: 'PM' });
+  data.report!.coverage[0].verifiedFull = 0;
+  vi.spyOn(client, 'api').mockResolvedValue(data);
+  render(<MinuteExecution {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: '行情入口' }));
+  const table = within(screen.getByRole('table', { name: '上下午行情覆盖' }));
+  expect(table.getByRole('row', { name: /上午/ })).toHaveTextContent('缺逐股凭证');
+  expect(table.getByRole('row', { name: /下午/ })).not.toHaveTextContent('缺逐股凭证');
 });
 
 it('单次请求挂起时超时取消，并保留下一次自动读取', async () => {
@@ -187,6 +235,8 @@ it('没有历史轮询凭证时区分处理经过、无计时和拦截为零', a
   render(<MinuteExecution {...props} />);
   await waitFor(() => expect(screen.getByText(/停顿原因未确认/)).toBeVisible());
   expect(screen.getByText(/验收服务启用前/)).toBeVisible();
+  expect(screen.queryByText('按时检查')).toBeNull();
+  expect(screen.queryByText(/缺单独检查记录/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '行情入口' }));
   expect(screen.getByText(/缓存拦截和入口耗时均无法核实/)).toBeVisible();
   expect(screen.queryByText(/拦截缓存 0 只次/)).toBeNull();

@@ -132,7 +132,7 @@
 .me-watch .me-tracks .me-cell, .me-watch .me-track-key {
   position: relative;
   display: grid;
-  grid-template-rows: 16px repeat(3, 13px);
+  grid-template-rows: 16px repeat(var(--me-rows, 3), 13px);
   gap: 3px;
   border: 1px solid transparent;
   border-radius: 2px;
@@ -142,6 +142,7 @@
   color: var(--st-muted);
   align-items: center;
 }
+.me-tracks[data-live="true"] { --me-rows: 4; }
 .me-track-key { white-space: nowrap; }
 .me-watch .me-tracks .me-cell > span {
   position: relative;

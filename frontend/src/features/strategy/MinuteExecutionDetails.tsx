@@ -3,7 +3,7 @@ import { orderText } from './MinuteLedger';
 import { inputLabel, RouteTimings } from './MinuteSources';
 import { accountOutcomes } from './PollEvidence';
 import {
-  count, origins, ratio, sessionText, sourceLink, stamp, time, verdict, type ExecutionReport, type ExecutionStatus,
+  count, origins, ratio, sessionText, sourceLink, stamp, time, timingText, verdict, type ExecutionReport, type ExecutionStatus,
   type ExecutionWindow, type Finding,
 } from './minuteExecutionReport';
 
@@ -11,6 +11,7 @@ const reasons: Record<string, string> = {
   NO_POLL: '无轮询记录', NO_CURRENT: '未取得当期行情', ...accountOutcomes,
 };
 const labels: Record<string, string> = {
+  MISSED: timingText.MISSED, CATCH_UP: '未按时检查，已补验',
   NO_POLL: '无轮询记录', FAILED_POLL: '轮询失败', UNFINISHED_POLL: '轮询未结束',
   UNVERIFIED_POLL: '缺逐股回执', OUTSIDE_POLL: '窗口外或未匹配的轮询记录', UNVERIFIED_LATENCY: '入口耗时缺证',
   MISSING: '缺入账', NO_ARCHIVE: '无可读输入', UNVERIFIED_COMMIT: '缺入账时间', TIMING_MISMATCH: '执行时序不符',
@@ -29,6 +30,9 @@ function findingText(row: Finding) {
 }
 
 function findingScope(row: Finding, book: number) {
+  if (row.checkGap) {
+    return '自动验收';
+  }
   if (!row.ids.length) {
     return '共享轮询';
   }
@@ -96,8 +100,9 @@ export function WindowEvidence({ report, selected, book, findings, check }: {
         {f.firstFullAt && ' · 账户取齐 ' + time(f.firstFullAt)}{f.recovered && ' · 后续轮次恢复'}
       </span>)}
       {!findings.length && <span>{relevant(selected.points) ? '未发现执行异常' : '无到期样本'}</span>}
-      <span>{check ? origins[check.origin] + ' ' + stamp(check.firstCheckedAt)
-        + (check.firstCheckedAt === check.checkedAt ? '' : ' · 更新 ' + stamp(check.checkedAt)) : '仅累计核对，无单独检查记录'}</span>
+      {check ? <span>{origins[check.origin]} {stamp(check.firstCheckedAt)}
+        {check.firstCheckedAt !== check.checkedAt && ' · 更新 ' + stamp(check.checkedAt)}</span>
+        : !findings.some(f => f.checkGap) && <span>启用前 · 仅历史复核</span>}
     </div>
     <Deadlines report={report} at={at} book={book} />
   </div>;
@@ -112,7 +117,8 @@ function Feed({ report }: { report: ExecutionReport }) {
       <th>有计数 / 轮询</th><th>收到 / 请求 · 只次</th><th>当期 / 请求 · 只次</th></tr></thead>
       <tbody>{report.coverage.map(p => <tr key={p.period}>
         <th>{p.period === 'AM' ? '上午' : '下午'}</th><td>{ratio(p.polled, p.slots)}</td><td>{p.full} 个时点</td>
-        <td>{polls.reconciled ? p.verifiedFull + ' 个时点' : '缺回执'}</td><td>{ratio(p.measured, p.polls)}</td>
+        <td>{!p.measured ? '无样本' : p.full && !p.verifiedFull ? '缺逐股凭证' : p.verifiedFull + ' 个时点'}</td>
+        <td>{ratio(p.measured, p.polls)}</td>
         <td>{p.measured ? ratio(p.received, p.requested) : '无样本'}</td><td>{p.measured ? ratio(p.current, p.requested) : '无样本'}</td>
       </tr>)}</tbody></table>
     {feed ? <>
@@ -153,8 +159,8 @@ export function MinuteExecutionDetails({ state, report, book, active, findings, 
             <td title={f.ids.map(id => '#' + id).join('、')}>{findingScope(f, book)}</td>
             <td className={f.incomplete ? '' : 'me-warn'}>{findingText(f)}{f.early && ' · 早于等待时限'}</td>
             <td>{findingCount(f) || '—'}</td>
-            <td>{f.symbols?.length ? <>{f.symbols.join('、')}{(f.count ?? 0) > f.symbols.length && ' 等'}</>
-              : f.at && <a href={sourceLink(report.day, f.at)}>核对该时点行情 ↗</a>}</td>
+            <td>{f.checkGap ?? (f.symbols?.length ? <>{f.symbols.join('、')}{(f.count ?? 0) > f.symbols.length && ' 等'}</>
+              : f.at && <a href={sourceLink(report.day, f.at)}>核对该时点行情 ↗</a>)}</td>
           </tr>)}</tbody></table></div>}
       <p>同一收线、同一原因合并显示。账户范围可在上方切换。已用缓存和输入不全仅统计可读档案，缺证无法推断为零。</p>
     </>}
@@ -178,7 +184,7 @@ export function MinuteExecutionDetails({ state, report, book, active, findings, 
         ? '下表启用后已收盘 ' + closed.length + ' 天，整日验收通过 ' + closed.filter(d => d.session === 'VERIFIED').length + ' 天。'
         : '尚无启用后已收盘的交易日样本。'} 仅统计最近 20 个有记录的交易日。</p>
       <table aria-label="最近交易日验收"><thead><tr><th>选择交易日</th><th>截至</th><th>最近检查</th><th>按时 / 到期</th><th>执行</th><th>整日验收</th>
-        <th>缺失 / 应执行</th><th>首个异常</th></tr></thead><tbody>
+        <th>缺失 / 应执行</th><th>首个执行异常</th></tr></thead><tbody>
         {state.recent.map(d => <tr key={d.day} data-active={report.day === d.day}>
           <th><button type="button" onClick={() => selectDay(d.day)}>{d.day}</button></th><td>{d.through}</td>
           <td>{origins[d.origin]} · {stamp(d.checkedAt)}</td><td>{d.origin === 'HISTORY' ? '启用前' : ratio(d.onTime, d.expected)}</td>

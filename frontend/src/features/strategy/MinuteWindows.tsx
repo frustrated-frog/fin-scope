@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { MinuteExecutionDetails, WindowEvidence } from './MinuteExecutionDetails';
 import {
-  count, origins, ratio, sessionText, stamp, verdict, type ExecutionReport, type ExecutionStatus, type ExecutionWindow,
+  checkTimeline, count, origins, ratio, sessionText, stamp, timingText, verdict,
+  type CheckTiming, type ExecutionReport, type ExecutionStatus, type ExecutionWindow,
 } from './minuteExecutionReport';
 
 function label(i: number) {
@@ -26,28 +27,35 @@ function level(value: number, base: number) {
   return value === base ? 'met' : value ? 'some' : 'empty';
 }
 
-function Tracks({ report, book, active, select, issues }: {
+const checkLevels = { ON_TIME: 'met', CATCH_UP: 'some', MISSED: 'empty', HISTORY: 'none' };
+
+function Tracks({ report, book, active, select, issues, timing }: {
   report: ExecutionReport; book: number; active: string; select: (at: string) => void; issues: Set<string | null>;
+  timing: Map<string, CheckTiming>;
 }) {
   const byTime = new Map(report.windows.map(s => [s.at, s]));
-  return <div className="me-tracks">
-    <div className="me-track-key"><span>收线</span><span>到期入账</span><span>行情取齐</span><span>输入归档</span></div>
+  const live = timing.get(report.through) !== 'HISTORY';
+  return <div className="me-tracks" data-live={live}>
+    <div className="me-track-key"><span>收线</span><span>到期入账</span><span>行情取齐</span><span>输入归档</span>
+      {live && <span>按时检查</span>}</div>
     {sessions.map((times, period) => <div className="me-period" key={period} role="group" aria-label={period ? '下午收线' : '上午收线'}>
       {times.map((at, index) => {
         const slot = byTime.get(at);
         const tick = index % 6 === 0 || index === 23;
         const axis = <span aria-hidden="true">{tick && at}</span>;
         if (!slot) {
-          return <span key={at} className="me-cell" title={at + ' 尚无到期报告'}>{axis}<i /><i /><i /></span>;
+          return <span key={at} className="me-cell" title={at + ' 尚无到期报告'}>{axis}<i /><i /><i />{live && <i />}</span>;
         }
         const qty = counts(slot, book);
         const filled = level(qty.recorded, qty.due);
         const quote = slot.best ? level(slot.best.current, slot.best.requested)
           : slot.polls || !slot.due.length ? 'none' : 'absent';
         const input = level(qty.archived, qty.points);
+        const timingAt = timing.get(at);
         const summary = [at, qty.due ? '入账 ' + ratio(qty.recorded, qty.due) : '无到期账户',
           slot.best ? '最高当期覆盖 ' + ratio(slot.best.current, slot.best.requested) : slot.polls ? '覆盖缺证' : '无轮询记录',
-          qty.points ? '输入归档 ' + ratio(qty.archived, qty.points) : '无入账', issues.has(at) ? '需复核' : ''].filter(Boolean).join(' · ');
+          qty.points ? '输入归档 ' + ratio(qty.archived, qty.points) : '无入账',
+          timingAt && timingText[timingAt], issues.has(at) ? '需复核' : ''].filter(Boolean).join(' · ');
         return <button type="button" className="me-cell" key={at} aria-label={summary} title={summary}
           aria-pressed={active === at} data-problem={issues.has(at)} onClick={() => select(at)}
           onKeyDown={event => {
@@ -61,6 +69,7 @@ function Tracks({ report, book, active, select, issues }: {
             }
           }}>
           {axis}<i data-level={filled} /><i data-level={quote} /><i data-level={input} />
+          {live && timingAt && <i data-level={checkLevels[timingAt]} />}
         </button>;
       })}
     </div>)}
@@ -91,7 +100,8 @@ export function MinuteWindows({ report, state, onAccount, selectDay }: {
   const row = report.accounts.find(a => a.id === chosen);
   const id = row?.id ?? 0;
   const totals = row ?? report.totals;
-  const findings = report.findings.filter(f => !id || !f.ids.length || f.ids.includes(id));
+  const { timing, gaps } = checkTimeline(state, report);
+  const findings = [...gaps, ...report.findings.filter(f => !id || !f.ids.length || f.ids.includes(id))];
   const issues = new Set(findings.filter(f => !f.incomplete).map(f => f.at));
   const problemTimes = report.windows.filter(slot => issues.has(slot.at));
   const selected = report.windows.find(slot => slot.at === pinned) ?? problemTimes[0] ?? report.windows[report.windows.length - 1];
@@ -120,7 +130,8 @@ export function MinuteWindows({ report, state, onAccount, selectDay }: {
         <strong>{report.day} · 09:35–{report.through} {report.closed ? '收盘' : '盘中'}</strong>
         <b data-verdict={report.result}>全账户 · {verdict[report.result]}</b>
         <span>{origins[last.origin]}于 {stamp(last.checkedAt)}</span>
-        {last.origin !== 'HISTORY' && <span>按时检查 {ratio(times, report.windows.length)} 个窗口</span>}
+        {last.origin !== 'HISTORY' && <span className={gaps.length ? 'me-warn' : ''}>
+          按时检查 {ratio(times, report.windows.length)} 个窗口</span>}
         <select aria-label="验收账户" value={id} onChange={event => filter(Number(event.target.value))}>
           <option value={0}>全部 {report.accounts.length} 个账户</option>
           {report.accounts.map(a => <option key={a.id} value={a.id}>#{a.id} · {a.python ? 'Python' : '规则'} · 缺 {a.missing} 次</option>)}
@@ -142,14 +153,14 @@ export function MinuteWindows({ report, state, onAccount, selectDay }: {
       </dl>
       <div className="me-legend">
         <strong>{scope} · 五分钟收线</strong>
-        <span><i data-level="met" />齐全</span><span><i data-level="some" />部分</span>
+        <span><i data-level="met" />齐全</span><span><i data-level="some" />{gaps.length ? '部分 / 补验' : '部分'}</span>
         <span><i data-level="empty" />缺失</span><span><i data-level="none" />无样本</span>
         <span><i className="me-under" />需复核</span><span>行情按全账户单轮最高覆盖显示</span>
         <div><button type="button" disabled={!problemTimes.length} onClick={() => jump(false)}>上一异常</button>
           <span>{problemTimes.length} 个异常时点</span>
           <button type="button" disabled={!problemTimes.length} onClick={() => jump(true)}>下一异常</button></div>
       </div>
-      <Tracks report={report} book={id} active={selected.at} select={select} issues={issues} />
+      <Tracks report={report} book={id} active={selected.at} select={select} issues={issues} timing={timing} />
       <WindowEvidence report={report} selected={selected} book={id} findings={findings.filter(f => f.at === selected.at)}
         check={state.checks.find(c => c.through === selected.at)} />
     </section>

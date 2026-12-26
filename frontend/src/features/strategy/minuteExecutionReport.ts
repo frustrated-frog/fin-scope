@@ -14,6 +14,7 @@ type Check = {
   late: number; expired: number; polls: number; reconciled: number; firstIssue: string | null;
 };
 export type AuditDay = Check & { checks: number; expected: number; onTime: number; session?: Session };
+export type CheckTiming = Origin | 'MISSED';
 export type ExecutionWindow = {
   at: string; due: number[]; points: number[]; archived: number[]; polls: number; tracked: number; reconciled: number;
   sharedFull: SharedFull | null; best: { current: number; requested: number } | null; blocked: number | null;
@@ -21,6 +22,7 @@ export type ExecutionWindow = {
 };
 export type Finding = {
   at: string | null; code: string; ids: number[]; incomplete: boolean;
+  checkGap?: string;
   reason?: string | null; count?: number; symbols?: string[]; firstFullAt?: string | null;
   finishedAt?: string | null; recovered?: boolean; early?: boolean;
 };
@@ -61,10 +63,37 @@ export function sessionText(result?: Session) {
   return result ? sessions[result] : '待核对';
 }
 export const origins = { ON_TIME: '按时验收', CATCH_UP: '补验', HISTORY: '历史复核' };
+export const timingText = { ...origins, MISSED: '缺单独检查记录' };
 export const count = (n: number) => n.toLocaleString('zh-CN');
 export const time = (iso: string) => iso.slice(11, 19);
 export const stamp = (iso: string) => iso.slice(5, 19).replace('T', ' ');
 export const ratio = (a: number, b: number) => count(a) + ' / ' + count(b);
+
+/** Use the cumulative windows as the denominator, including missed checks but excluding future closes. */
+export function checkTimeline(state: ExecutionStatus, report: ExecutionReport) {
+  const byClose = new Map(state.checks.map(c => [c.through, c]));
+  const history = state.checks.find(c => c.origin === 'HISTORY')?.through ?? '';
+  const activated = state.activatedAt ? Date.parse(state.activatedAt) : Number.NEGATIVE_INFINITY;
+  const timing = new Map<string, CheckTiming>();
+  const gaps: Finding[] = [];
+  for (const { at } of report.windows) {
+    const check = byClose.get(at);
+    const due = Date.parse(report.day + 'T' + at + ':00+08:00') + 300_000;
+    const beforeStart = at <= history || due <= activated;
+    const origin = check?.origin ?? (beforeStart ? 'HISTORY' : 'MISSED');
+    timing.set(at, origin);
+    if (origin === 'MISSED' || origin === 'CATCH_UP') {
+      gaps.push({ at, ids: [], incomplete: false, code: origin,
+        checkGap: check ? '首次补验 ' + stamp(check.firstCheckedAt) : '已纳入后续累计报告' });
+    }
+  }
+  return { timing, gaps };
+}
+
+export function dayLabel(day: AuditDay) {
+  return day.result === 'VERIFIED' && day.session ? sessionText(day.session) : verdict[day.result];
+}
+
 export function sourceLink(day: string, at?: string) {
   const params = new URLSearchParams({ agentView: 'strategy', quantTab: 'alphaResearch', minuteDay: day });
   if (at) {

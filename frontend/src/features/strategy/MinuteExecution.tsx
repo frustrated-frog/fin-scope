@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  count, origins, ratio, sessionText, stamp, useMinuteExecution, verdict, type ExecutionStatus,
+  count, dayLabel, origins, ratio, sessionText, stamp, useMinuteExecution, verdict, type ExecutionStatus,
 } from './minuteExecutionReport';
 import { MinuteWindows } from './MinuteWindows';
 import './MinuteExecution.css';
@@ -48,6 +48,8 @@ export function MinuteExecution({ compact, open, onAccount }: {
         {current.result === 'VERIFIED' && last.origin !== 'HISTORY'
           ? <b data-verdict={current.session}>{sessionText(current.session)}</b>
           : <b data-verdict={current.result}>{verdict[current.result]}</b>}
+        {last.origin !== 'HISTORY' && latest && latest.onTime < latest.expected
+          && <span className="me-warn">按时检查 {ratio(latest.onTime, latest.expected)} 个窗口</span>}
         <span>到期入账 {ratio(current.totals.due - current.totals.missing, current.totals.due)} 次</span>
         {current.totals.missing > 0 && <span className="me-warn">缺 {count(current.totals.missing)} 次</span>}</>}
       {health}{failed && reload}
@@ -72,11 +74,11 @@ export function MinuteExecution({ compact, open, onAccount }: {
       <select aria-label="自动验收交易日" value={day} onChange={e => choose(e.target.value)}>
         <option value="">跟随最新交易日</option>
         {day && !state?.recent.some(r => r.day === day) && <option value={day}>{day}</option>}
-        {state?.recent.map(r => <option key={r.day} value={r.day}>{r.day} · {verdict[r.result]}</option>)}
+        {state?.recent.map(r => <option key={r.day} value={r.day}>{r.day} · {dayLabel(r)}</option>)}
       </select>
       {health}
       {day && latest && day !== latest.day && <button type="button" onClick={() => choose('')}>
-        最新 {latest.day} · {verdict[latest.result]}</button>}
+        最新 {latest.day} · {dayLabel(latest)}</button>}
       {reload}
     </header>
     {current && state && last
