@@ -11,7 +11,7 @@ from test_minute_freshness import A, END, account
 
 from finscope_market_data.paper import lab as module
 from finscope_market_data.paper import minute_execution, minute_poll, minute_watch
-from finscope_market_data.paper.engine import SHANGHAI
+from finscope_market_data.paper.engine import SHANGHAI, advance
 
 FRIDAY = "2026-12-25"
 MONDAY = "2026-12-28"
@@ -261,6 +261,42 @@ async def test_on_time_monitoring_never_clears_missing_books_after_the_feed_reco
     assert [p["polled"] for p in report["coverage"]] == [23, 24]
     assert [p["verifiedFull"] for p in report["coverage"]] == [23, 21]
     assert all(c["result"] == ("PENDING" if c["through"] < "10:40" else "REVIEW") for c in data["checks"])
+
+
+async def test_order_history_survives_outages_lunch_and_recovery_without_backdating(lab, monkeypatch):
+    goals = {"10:30": .3, "11:25": .3, "11:30": .3, "13:05": .3,
+             "14:00": .65, "14:55": .65, "15:00": .65}
+
+    async def forward(book, rule, spec, history, end, seen, decision_clock):
+        def decide(*args):
+            weight = goals.get(end.strftime("%H:%M"))
+            return ({A.code: weight}, {A.code: 1}) if weight else ({}, {})
+
+        return advance(book, None, history, end, seen, spec.capital, universe=spec.codes,
+                       decide=decide, decision_clock=decision_clock)
+
+    monkeypatch.setattr(lab, "forward", forward)
+    _, data = await simulate_day(lab, monkeypatch, interrupted=True)
+    orders = data["report"]["orders"]
+    assert orders["issued"] == 6 and orders["blocked"] == 8
+    assert orders["outcomes"] == {"FILLED": 2, "EXPIRED": 4}
+    assert orders["issues"] == {"ORDER_GAP": 4}
+    assert [b["at"] for b in orders["blocks"] if b["id"] == 1] == ["11:25", "11:30", "14:55", "15:00"]
+    for version in (1, 91):
+        morning, filled, afternoon = [r for r in orders["rows"] if r["id"] == version]
+        assert morning["windows"] == [{"at": "10:40", "state": "MISSING", "reason": "NO_POLL"}]
+        assert morning["nextAt"] == morning["resultAt"] == "10:45"
+        assert filled["at"] == "13:05" and filled["outcome"] == "FILLED" and filled["resultAt"] == "13:15"
+        assert afternoon["windows"] == [{"at": "14:10", "state": "MISSING", "reason": "NO_CURRENT"}]
+        assert afternoon["nextAt"] == afternoon["resultAt"] == "14:25"
+    # Reopen each cumulative checkpoint after the close. Later results may only appear in later checks.
+    waiting = read(lab, at(MONDAY, "10:40:03"))["report"]["orders"]
+    missed = read(lab, at(MONDAY, "10:45:03"))["report"]["orders"]
+    resumed = read(lab, at(MONDAY, "10:50:03"))["report"]["orders"]
+    assert waiting["outcomes"] == {"WAITING": 2} and not waiting["issues"]
+    assert missed["outcomes"] == {"NO_RESULT": 2} and missed["issues"] == {"ORDER_GAP": 2}
+    assert all(not r.get("nextAt") and "resultAt" not in r for r in missed["rows"])
+    assert resumed["outcomes"] == {"EXPIRED": 2}
 
 
 async def test_real_poll_to_checkpoint_path_through_two_simulated_sessions(lab, monkeypatch):
