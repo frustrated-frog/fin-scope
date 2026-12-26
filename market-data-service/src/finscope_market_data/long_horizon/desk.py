@@ -122,6 +122,14 @@ def report(path, through=END):
                 record["supplement"] = public(record, reviewed)
         except (KeyError, ValueError, TypeError):
             record["supplementError"] = "事后诊断未通过校验，仅展示原始封存结果"
+        if "supplement" in record and "styleFunds" in record:
+            from . import starts
+            try:
+                launches = starts.read(path.parent, through, record, record["supplement"], record["styleFunds"])
+                if launches:
+                    record["cashStarts"] = launches
+            except (KeyError, OSError, ValueError, TypeError):
+                record["startsError"] = "多起点账户未通过核验，已保留其他复验结果"
     return dict(status="READY" if record else "NOT_RUN", through=str(through), archive=archive(path),
                 **(record or {}))
 

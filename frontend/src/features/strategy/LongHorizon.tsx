@@ -3,6 +3,7 @@ import { ExperimentReturnChart } from './ExperimentReturnChart';
 import { ExecutionReview, PriorReview, ResearchNotes } from './LongHorizonDetails';
 import { HorizonReview } from './HorizonReview';
 import { HorizonStyles } from './HorizonStyles';
+import { CashLaunches } from './CashLaunches';
 import {
   money, pct, phases, points, ratio, recipes, signed, states, tone, useHorizonReport,
   type Evaluation, type Period, type Ready, type Rule, type Study,
@@ -11,7 +12,7 @@ import './LongHorizon.css';
 
 type Selection = { rule: string; period: string; view: string };
 type SetSelection = (change: Partial<Selection>) => void;
-const pages = [['compare', '策略对照'], ['styles', '风格对照'], ['execution', '成交与压力测试'],
+const pages = [['compare', '策略对照'], ['styles', '风格对照'], ['starts', '不同起点'], ['execution', '成交与压力测试'],
   ['review', '收益来源与复核'], ['archive', '原研究复盘'], ['notes', '资料与规则']];
 
 function initial(): Selection {
@@ -134,6 +135,10 @@ function Review({ report, selection, choose }: { report: Ready; selection: Selec
   if (selection.view === 'notes') {
     return <ResearchNotes report={report} />;
   }
+  if (selection.view === 'starts') {
+    return report.cashStarts ? <CashLaunches data={report.cashStarts} initial={rule.key} /> :
+      <p role="status">该截点缺少多起点复验，请查看已封存的连续账户。</p>;
+  }
   return <>
     <PeriodSwitch study={study} selected={active} period={period} rule={rule} choose={choose} />
     {selection.view === 'styles' && <HorizonStyles report={report} rule={rule} active={active}
@@ -177,6 +182,7 @@ export function LongHorizon({ snapshot }: { snapshot?: Ready }) {
     {error && <p role="alert">{error}</p>}
     {report?.status === 'READY' && report.supplementError && <p role="alert">{report.supplementError}</p>}
     {report?.status === 'READY' && report.styleError && <p role="alert">{report.styleError}</p>}
+    {report?.status === 'READY' && report.startsError && <p role="alert">{report.startsError}</p>}
     {!error && !report && <p role="status">正在核验研究档案与每日账本…</p>}
     {report?.status === 'NOT_RUN' && <p role="status">截至 {report.through} 的完整回放尚未封存，先展示原研究记录。资料不齐时不计算跨年收益。</p>}
     {report && (selection.view === 'archive' || report.status === 'NOT_RUN'

@@ -76,10 +76,24 @@ export type StyleFunds = {
   originalDigest: string; digest: string; funds: Record<string, string>; curves: Record<string, number[]>;
   periods: Record<string, { completeThrough: string | null; funds: Record<string, FundResult> }>;
 };
+type LaunchOutcome = ReviewRow & { costRate: number };
+export type Launch = {
+  start: string; end: string; signal: string; days: number; kind: 'year' | 'full' | 'holdout';
+  accounts: Record<string, Record<string, LaunchOutcome>>; references: Record<string, number>;
+};
+export type CashStarts = {
+  original: string; reviewed: string; styles: string; digest: string; launches: Launch[];
+  cases: Record<string, { capital: number; friction: number; delay: number }>;
+  summary: Record<string, Record<string, {
+    count: number; losses: number; wins: Record<string, number>; minimum: number; maximum: number;
+    median: number; pending: number; worstDrawdown: number;
+  }>>;
+};
 export type Ready = {
   status: 'READY'; through: string; study: Study; archive: PriorStudies; createdAt: string; digest: string; proof: string;
   supplement?: Supplement; supplementError?: string;
   styleFunds?: StyleFunds; styleError?: string;
+  cashStarts?: CashStarts; startsError?: string;
 };
 type Report = Ready | { status: 'NOT_RUN'; through: string; archive: PriorStudies };
 
@@ -149,6 +163,29 @@ function validStyles(report: Ready, styles: StyleFunds) {
   });
 }
 
+function validLaunches(report: Ready, starts: CashStarts) {
+  if (starts.original !== report.digest || starts.reviewed !== report.supplement?.digest ||
+      starts.styles !== report.styleFunds?.digest || !Array.isArray(starts.launches)) {
+    return false;
+  }
+  const rows = starts.launches;
+  const months = new Set(rows.filter(r => r.kind === 'year').map(r => r.start.slice(0, 7)));
+  const keys = ['DOWNSIDE', 'L1', 'L4', 'EP_ONLY'];
+  const cases = ['base', 'delay', 'friction', 'smaller', 'larger'];
+  const codes = ['000300', '510300', '510880', '512890'];
+  return months.size > 0 && rows.length === months.size + 2 && rows[0].kind === 'full' && rows[1].kind === 'holdout' &&
+    keys.every(key => cases.every(id => {
+      const stats = starts.summary?.[key]?.[id];
+      return starts.cases?.[id]?.capital > 0 && stats?.count === months.size &&
+        codes.every(code => Number.isFinite(stats.wins?.[code]));
+    })) && rows.every(r => {
+      const offset = report.study.dates.indexOf(r.signal);
+      return offset >= 0 && report.study.dates[offset + 1] === r.start && report.study.dates[offset + r.days] === r.end &&
+        codes.every(code => Number.isFinite(r.references?.[code])) &&
+        keys.every(key => cases.every(id => Number.isFinite(r.accounts?.[key]?.[id]?.net)));
+    });
+}
+
 function valid(report: Report, offline = false) {
   if (!report?.archive?.summary?.holdout || !Array.isArray(report.archive.rows)) {
     return false;
@@ -173,7 +210,8 @@ function valid(report: Report, offline = false) {
         return row?.counts && Array.isArray(row.issues) && Number.isFinite(row.net) &&
           Math.abs(row.net - (r.equity[period.until] / r.equity[period.offset] - 1)) < .000001;
       })) && (!report.supplement || validSupplement(report, report.supplement)) &&
-    (!report.styleFunds || validStyles(report, report.styleFunds));
+    (!report.styleFunds || validStyles(report, report.styleFunds)) &&
+    (!report.cashStarts || validLaunches(report, report.cashStarts));
 }
 
 export function useHorizonReport(snapshot?: Ready) {

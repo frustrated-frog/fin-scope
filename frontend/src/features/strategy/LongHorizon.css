@@ -122,6 +122,18 @@
 .lh-notes p { line-height: 1.8; }
 .lh-notices a { color: var(--st-cyan); text-underline-offset: 3px; }
 .lh-notices tr[data-in-period=true] { background: var(--st-accent-soft); }
+.lh-launches .lh-kpis { margin: 9px 0 5px; }
+.lh-launches table { min-width: 780px; }
+.lh-launches tr > :first-child { width: 54px; }
+.lh-launches thead th { padding-right: 8px; }
+.lh-launches table button { font-size: 12px; padding-right: 6px; }
+.lh-launch-pair { grid-template-columns: 1fr 1.12fr; }
+.lh-launch-pair table button { min-height: 24px; padding: 2px 8px; border-color: transparent; }
+.lh-launch-pair table button[aria-pressed=true] {
+  background: var(--st-accent-soft);
+  border-color: var(--st-line-glow);
+  color: var(--st-ink);
+}
 @container (max-width: 985px) {
   .lh-pair { grid-template-columns: minmax(0, 1fr); }
   .lh-chart .return-plot svg { max-height: 260px; }
