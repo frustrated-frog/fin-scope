@@ -125,7 +125,8 @@ def panel(data, factors, exits, days):
                    exits=len(set(exits) & set(labels)), minActive=int(np.bincount(row[traded], minlength=len(days)).min()))
     return labels, bars, metrics
 
-def overlap(root, codes, bars, days):
+
+def overlap(root, codes, bars, days, *, aliases=None, omissions=None):
     """Check the other supplier's raw market data. These prices never patch the early book."""
     locations = {c: i for i, c in enumerate(codes)}
     counts, evidence = Counter(), {}
@@ -136,8 +137,14 @@ def overlap(root, codes, bars, days):
         raw = archive.read_package(root / archive.FOLDER / "batches" / (day.replace("-", "") + ".zip"))
         evidence[day] = archive.fingerprint(raw)
         stocks, quotes, _, _ = market.decode(raw, day)
+        if aliases:
+            stocks = [aliases.get(code, code) for code in stocks]
+            if len(stocks) != len(set(stocks)):
+                raise ValueError("同一证券两个代码同时存在")
         available = [j for j, code in enumerate(stocks) if quotes["volume"][j] > 0 and quotes["opening"][j] > 0]
         common = [j for j in available if stocks[j] in locations and bars["volume"][i, locations[stocks[j]]] > 0]
+        if omissions is not None:
+            omissions.update(stocks[j] for j in set(available) - set(common))
         if not common:
             raise ValueError("行情比对没有共同股票")
         other = bars[i, [locations[stocks[j]] for j in common]]
@@ -183,11 +190,11 @@ def prepare(root, *, check_only=False):
         sealed.publish(material(root) / "report.json", identity(), datetime.now(archive.ZONE), content)
 
 
-def metadata(root):
-    path = material(root) / "report.json"
+def read_metadata(directory, expected):
+    path = directory / "report.json"
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 256 * 1024:
         raise ValueError("缺少早期行情摘要")
-    item = sealed.read(path, identity())
+    item = sealed.read(path, expected)
     row = item["result"]
     codes = row["codes"]
     check(codes, row["metrics"], row["overlap"])
@@ -197,11 +204,18 @@ def metadata(root):
     return item
 
 
+def metadata(root):
+    return read_metadata(material(root), identity())
+
+
 def load(root):
-    item = metadata(root)
+    return load_bars(material(root), metadata(root))
+
+
+def load_bars(directory, item):
     row = item["result"]
     digest = row["proof"]
-    path = material(root) / (digest + ".bin.gz")
+    path = directory / (digest + ".bin.gz")
     if not path.is_file() or path.is_symlink() or path.stat().st_size > 160 * 1024**2:
         raise ValueError("早期日线文件无效")
     raw = path.read_bytes()
