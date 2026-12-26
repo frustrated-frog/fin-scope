@@ -10,14 +10,14 @@ PAIRS = (tuple((key, control) for key in RULES for control in (ORIGINAL, FUND))
          + ((PRIMARY, "NO_CASH"), ("RECENT", "LAGGED")))
 
 
-def compare(dates, nav, coverage):
+def compare(dates, nav, coverage, *, family=PAIRS):
     points = statistics.month_points(dates[1:])
     if (any(len(values) != len(dates) for values in nav.values())
             or [r["day"] for r in coverage] != [dates[i] for i in points if i < len(dates) - 1]):
         raise ValueError("财报信号、净值与完整月错位")
     changes = [{k: statistics.change(values, a, b) for k, values in nav.items()}
                for a, b in zip(points, points[1:])]
-    pairs = {f"{key}-{ref}": [row[key] - row[ref] for row in changes] for key, ref in PAIRS}
+    pairs = {f"{key}-{ref}": [row[key] - row[ref] for row in changes] for key, ref in family}
     tests = statistics.paired_tests(pairs, family=tuple(pairs))
     by_state = {}
     for state, rising in (("up", True), ("down", False)):
@@ -58,17 +58,17 @@ def coverage_summary(coverage):
                 reasons=dict(reasons))
 
 
-def selections(samples, paths):
+def selections(samples, paths, *, rules=RULES):
     available = {sample.audit["day"]: sample.available for sample in samples.values()}
     targets = {}
-    for key in (*RULES, ORIGINAL):
+    for key in (*rules, ORIGINAL):
         choices = paths[key]["selections"]
         if [r["day"] for r in choices] != list(available):
             raise ValueError("选股信号与当期财报有效样本错位")
         targets[key] = {r["day"]: set(r["targets"]) for r in choices}
     output = {}
     for key, series in targets.items():
-        ref = "NO_CASH" if key == PRIMARY else PRIMARY
+        ref = "NO_CASH" if key == PRIMARY and "NO_CASH" in targets else PRIMARY
         output[key] = dict(total=sum(map(len, series.values())),
                            missing=sum(len(t - available[day]) for day, t in series.items()),
                            changed=sum(len(t - targets[ORIGINAL][day]) for day, t in series.items()),
@@ -76,11 +76,11 @@ def selections(samples, paths):
     return output
 
 
-def rolling(years, controls):
+def rolling(years, controls, *, rules=RULES):
     if not years or len(years) != len(controls):
         raise ValueError("缺少配对现金起点")
     summary = {}
-    for key in RULES:
+    for key in rules:
         summary[key] = {}
         for case in replay.CASES:
             rows = [row["accounts"][key][case] for row in years]

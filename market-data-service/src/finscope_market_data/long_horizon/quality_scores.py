@@ -20,6 +20,11 @@ class Section:
     scores: dict
     available: frozenset
     audit: dict
+    pools: dict | None = None
+
+    def choose(self, key, held):
+        frame = self.pools[key] if self.pools and key in self.pools else self.frame
+        return signals.ranks(frame, self.scores[key], held)
 
 
 def factors(sales, profit, cash, prior_sales, prior_profit):

@@ -50,12 +50,16 @@ def baseline_path(root, first):
 
 
 def save_book(root, books, *, check_only, revised=False):
+    return save_in(folder(root, revised=revised), books, check_only=check_only)
+
+
+def save_in(directory, books, *, check_only):
     raw = gzip.compress(archive.canonical(books), compresslevel=4, mtime=0)
     digest = archive.fingerprint(raw)
     if check_only:
-        proof_bytes(folder(root, revised=revised), digest)
+        proof_bytes(directory, digest)
     else:
-        archive.publish(folder(root, revised=revised) / (digest + ".json.gz"), raw)
+        archive.publish(directory / (digest + ".json.gz"), raw)
     return digest
 
 
@@ -78,10 +82,14 @@ def check_sources(root, sources, days):
 
 
 def check_rows(root, rows, checks, *, revised=False):
+    check_books(folder(root, revised=revised), rows, checks, RULES)
+
+
+def check_books(directory, rows, checks, rules):
     totals = Counter()
     for row in rows:
-        proof_bytes(folder(root, revised=revised), row["proof"])
-        if set(row["accounts"]) != set(RULES):
+        proof_bytes(directory, row["proof"])
+        if set(row["accounts"]) != set(rules):
             raise ValueError("质量成长规则不完整")
         for group in row["accounts"].values():
             if set(group) != set(replay.CASES):

@@ -1,7 +1,7 @@
 """Cash-only launches, including full order and position proofs for every stress book."""
 from collections import Counter
 
-from . import analysis, quality_scores, replay, signals, verify
+from . import analysis, quality_scores, replay, verify
 
 
 def reconcile(data, case, tape, start, end):
@@ -35,10 +35,12 @@ def results(paths, tape, start, end):
     return accounts, evidence, checks
 
 
-def launch(tape, samples, columns, start, end):
+def launch(tape, samples, columns, start, end, *, rules=quality_scores.RULES):
     if start not in samples or not 0 < start < end < len(tape.days):
         raise ValueError("独立现金账户必须有起始信号和后续交易日")
-    groups = {key: {case: replay.Portfolio(key, case) for case in replay.CASES} for key in quality_scores.RULES}
+    if not rules or len(set(rules)) != len(rules):
+        raise ValueError("账户比较需要独立规则")
+    groups = {key: {case: replay.Portfolio(key, case) for case in replay.CASES} for key in rules}
     paths = [path for group in groups.values() for path in group.values()]
     for path in paths:
         path.account.audit = True
@@ -52,7 +54,7 @@ def launch(tape, samples, columns, start, end):
         if not sample or sample.audit["day"] != tape.days[i]:
             raise ValueError("缺少对应月末质量成长信号")
         for key, group in groups.items():
-            targets = signals.ranks(sample.frame, sample.scores[key], group["base"].account.positions)
+            targets = sample.choose(key, group["base"].account.positions)
             for path in group.values():
                 path.schedule(i, tape.days[i], targets, sample.prices)
     return results(groups, tape, start, end)
