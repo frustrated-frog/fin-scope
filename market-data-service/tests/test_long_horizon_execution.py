@@ -35,10 +35,10 @@ def test_fees_respect_both_changes_and_only_stress_the_variable_assumptions():
 
 
 def test_round_to_cents_after_decimal_multiplication_for_odd_lots_and_minimum_commission():
-    # A 49% share distribution and a later round-lot adjustment can leave a 398-share balance.
-    order = Order("2023-07-31", "002932", 398, False)
-    result = fill(order, Print(25.10, 25.10, False, 5_000_000), "2023-08-01", 0., 398, 1)
-    assert result == (398, 25.0875, 9984.83, 15.08, None)
+    # The earnings-yield stress replay closed the remaining 322 shares after a distribution.
+    order = Order("2023-07-31", "002932", 322, False)
+    result = fill(order, Print(25.10, 25.10, False, 5_000_000), "2023-08-01", 0., 322, 1)
+    assert result == (322, 25.0875, 8078.18, 13.16, None)
     assert fees(OPEN, 17050., True, 1) == 5.29
     assert fees(OPEN, 17050., True, 2) == 10.40
 

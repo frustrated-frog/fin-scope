@@ -131,7 +131,13 @@ def report(path, through=END):
             except (KeyError, OSError, ValueError, TypeError):
                 record["startsError"] = "多起点账户未通过核验，已保留其他复验结果"
         if through == END and "cashStarts" in record:
-            from . import forward
+            from . import earnings_check, forward
+            try:
+                checks = earnings_check.read(path.parent, record["cashStarts"])
+                if checks:
+                    record["earningsCheck"] = checks
+            except (KeyError, OSError, ValueError, TypeError):
+                record["earningsError"] = "简化规则诊断与原多起点账本不符，已暂停展示该诊断"
             try:
                 status = forward.report(path.parent, record["cashStarts"])
                 if status:
