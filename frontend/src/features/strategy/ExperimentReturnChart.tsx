@@ -34,8 +34,9 @@ function chartSeries(points:EquityObservation[], capital:number, name:string, ba
   return series;
 }
 
-export function ExperimentReturnChart({points,capital,name,base,controlLabel,benchmarkLabel}: {
+export function ExperimentReturnChart({points,capital,name,base,controlLabel,benchmarkLabel,multiYear}: {
   points:EquityObservation[]; capital:number; name:string; base?:ComparisonCurve; controlLabel?:string; benchmarkLabel?:string;
+  multiYear?:boolean;
 }) {
   const svg=useRef<SVGSVGElement>(null);
   const gradient=useId();
@@ -103,7 +104,9 @@ export function ExperimentReturnChart({points,capital,name,base,controlLabel,ben
         <text x={right+11} y={at+4} style={{fill:lines[lineIndex].color,fontWeight:lineIndex===0?650:500}}>{fmt(v)}</text></g>)}
       {cursor!=null && <g><line x1={plot.x(index)} x2={plot.x(index)} y1={top} y2={bottom} stroke="#58d1e3" strokeOpacity=".65" strokeDasharray="3 4"/>
         {lines.map((l,i)=>l.values[index]!=null && <circle key={i} cx={plot.x(index)} cy={plot.y(l.values[index]!)} r={i===0?4:3.2} fill={l.color} stroke="#0d151d" strokeWidth="1.4"/>)}</g>}
-      {[...new Set([0,Math.round(last/2),last])].map(i=><text key={i} x={plot.x(i)} y="230" textAnchor="middle">{points[i].at.slice(5,10)}</text>)}
+      {[...new Set([0,Math.round(last/2),last])].map(i=><text key={i} x={plot.x(i)} y="230" textAnchor="middle">
+        {multiYear ? points[i].at.slice(0, 7) : points[i].at.slice(5, 10)}
+      </text>)}
     </svg>
     <input className="return-cursor" aria-label="查看历史时点收益" type="range" min="0" max={last} value={index}
       aria-valuetext={stamp+' '+lines.map(l=>l.label+' '+(l.values[index]!=null?fmt(l.values[index]!):'缺数')).join('，')}

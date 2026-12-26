@@ -105,7 +105,20 @@ def archive(path):
     return dict(rows=rows, summary=summary, skipped=skipped, truncated=truncated, jobLimit=_LIMIT)
 
 
-def report(path):
-    record = results.read(path.parent)
-    return dict(status="READY" if record else "NOT_RUN", through=str(END), archive=archive(path),
+def report(path, through=END):
+    record = results.read(path.parent, through)
+    return dict(status="READY" if record else "NOT_RUN", through=str(through), archive=archive(path),
                 **(record or {}))
+
+
+if __name__ == "__main__":
+    import argparse
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description="向本地离线查看器导出已校验的研究摘要")
+    parser.add_argument("--through", type=date.fromisoformat, default=END)
+    options = parser.parse_args()
+    exported = report(Path("data/paper-trading.db"), options.through)
+    if exported["status"] != "READY":
+        parser.error("没有相应截止日的完整归档")
+    print(json.dumps(exported, ensure_ascii=False, allow_nan=False, separators=(",", ":")))

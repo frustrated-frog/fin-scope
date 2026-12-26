@@ -1,0 +1,88 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, test, vi } from 'vitest';
+import { apiResponse } from '../../test/apiEnvelope';
+import { LongHorizon } from './LongHorizon';
+
+function sample() {
+  const dates = ['2023-12-29', '2024-01-02', '2025-01-02', '2025-01-03'];
+  const index = [100, 90, 98, 99];
+  const passive = [200, 180, 185, 189];
+  function interval(offset: number, until: number) {
+    return { start: dates[offset + 1], end: dates[until], offset, until, days: until - offset,
+      benchmark: index[until] / index[offset] - 1, passive: passive[until] / passive[offset] - 1 };
+  }
+  const periods = { full: interval(0, 3), validation: interval(0, 1), holdout: interval(1, 3),
+    '2024': interval(0, 1), '2025': interval(1, 3) };
+  function rule(key: string, name: string, equity: number[]) {
+    const windows = Object.fromEntries(Object.entries(periods).map(([id, p]) => {
+      const outcome = { net: equity[p.until] / equity[p.offset] - 1, exposure: .8, costRate: .01, drawdown: -.15, fills: 9 };
+      return [id, { ...outcome, opening: equity[p.offset], closing: equity[p.until], turnover: 8.33, fees: 1, slippage: 2,
+        counts: { requested: 10, partial: 0, rejected: 1, LIMIT: 1, actions: 1, unresolved: 0, stale: 0, writeDowns: 0 },
+        maxWeight: .06, averageHoldings: 17.5, leaders: [{ code: '600010', contribution: .05, pnl: 12 }],
+        laggards: [], issues: [], receivable: 0, stress: { delay: { ...outcome, capital: 100 } } }];
+    }));
+    return { key, name, equity, windows, rolling: {}, test: null, status: { state: 'CONTROL', reasons: [] } };
+  }
+  const summary = { count: 2, losses: 1, idle: 1, lossesWithoutFees: 1, intervals: 1, belowIndex: 1, pending: 1, short: 2 };
+  const point = { start: '2026-01-01', end: '2026-01-13', days: 9, capital: 10000, benchmark: .12,
+    net: -.04, feeRate: .005, fills: 5, pending: true, drawdown: -.11 };
+  return { status: 'READY', through: dates[3], createdAt: '2025-01-04T10:00', digest: '123', proof: '456',
+    study: { dates, index, passive, capital: 100, periods, coverage: { last: dates[3] },
+      strategies: [rule('L1', '低下行与少跳涨', [100, 80, 100, 105]), rule('L2', '缩量回落', [100, 95, 99, 103])] },
+    archive: { summary: { development: summary, holdout: summary }, rows: [
+      { name: '旧研究甲', job: 101, family: 'ONE', holdout: point, development: point },
+      { name: '旧研究乙', job: 102, family: 'TWO', holdout: { ...point, fills: 0, net: 0 }, development: point },
+    ], jobLimit: 200, skipped: 0 } };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
+
+test('one read shares rule, prior wealth and dates between year matrix, chart and cost review', async () => {
+  const mock = vi.fn(async () => apiResponse(sample()));
+  vi.stubGlobal('fetch', mock);
+  const user = userEvent.setup();
+  render(<LongHorizon />);
+  const chart = await screen.findByRole('slider');
+  expect(chart.getAttribute('aria-valuetext')).toContain('低下行与少跳涨 +31.25%，510300 含分配近似 +5.00%，沪深 300 +10.00%');
+  await user.click(screen.getByRole('button', { name: '缩量回落 2024 年 -5.0%' }));
+  expect(screen.getByRole('slider').getAttribute('aria-valuetext')).toContain('缩量回落 -5.00%');
+  expect(screen.getByRole('button', { name: '2024' })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(screen.getByRole('button', { name: '超沪深 300' }));
+  expect(screen.getByRole('button', { name: '缩量回落 2024 年 +5.0' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '查看成本与成交 →' }));
+  expect(screen.getByText('缩量回落 · 成交与压力测试')).toBeInTheDocument();
+  expect(screen.getByText(/开盘涨跌停 1 笔/)).toBeInTheDocument();
+  expect(screen.getByText('晚一日成交')).toBeInTheDocument();
+  expect(location.search).toContain('horizonPeriod=2024');
+  expect(location.search).toContain('horizonRule=L2');
+  expect(mock).toHaveBeenCalledTimes(1);
+});
+
+test('shows idle and loss records independently when the new archive is pending', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse({ ...sample(), status: 'NOT_RUN', study: undefined })));
+  render(<LongHorizon />);
+  expect(await screen.findByText(/完整回放尚未封存/)).toBeInTheDocument();
+  const table = screen.getByRole('table', { name: '原研究收益明细' });
+  await userEvent.click(screen.getByRole('button', { name: '未成交' }));
+  expect(within(table).queryByText(/旧研究甲/)).not.toBeInTheDocument();
+  expect(within(table).getByText(/旧研究乙/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '净亏损' }));
+  expect(within(table).getByText(/旧研究甲/)).toBeInTheDocument();
+  expect(within(table).queryByText(/旧研究乙/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+});
+
+test('does not show inconsistent net returns, and reloads a verified replacement', async () => {
+  const broken = sample();
+  broken.study.strategies[0].equity[3] = 10;
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(apiResponse(broken)).mockResolvedValueOnce(apiResponse(sample())));
+  window.history.replaceState(null, '', '?horizonRule=L2&horizonPeriod=2024');
+  render(<LongHorizon />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('不一致');
+  await userEvent.click(screen.getByRole('button', { name: '重新读取' }));
+  expect((await screen.findByRole('slider')).getAttribute('aria-valuetext')).toContain('缩量回落 -5.00%');
+});

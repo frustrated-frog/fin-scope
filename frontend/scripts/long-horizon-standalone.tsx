@@ -1,0 +1,7 @@
+import { createRoot } from 'react-dom/client';
+import '../src/features/strategy/StrategyTheme.css';
+import '../src/features/strategy/QuantHome.css';
+import { LongHorizon } from '../src/features/strategy/LongHorizon';
+
+const snapshot = JSON.parse(document.getElementById('report')!.textContent!);
+createRoot(document.getElementById('root')!).render(<LongHorizon snapshot={snapshot} />);

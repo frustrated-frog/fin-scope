@@ -45,14 +45,15 @@ import { AlphaResearch } from './AlphaResearch';
 import { useAlphaCatalog } from './alphaCatalog';
 import { AlphaAccountDetail } from './AlphaAccountDetail';
 import { MinuteExecution } from './MinuteExecution';
+import { LongHorizon } from './LongHorizon';
 import { ForwardExcess } from './ForwardExcess';
 
-type Pane = 'minuteExecution' | 'personalResearch' | 'alphaResearch' | 'researchPanel' | 'dailyMatrix' | 'portfolioPlan' | DeskMode | keyof typeof investmentTitles | 'classroom' | 'instrument' | 'portfolioRisk' | 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
+type Pane = 'longHorizon' | 'minuteExecution' | 'personalResearch' | 'alphaResearch' | 'researchPanel' | 'dailyMatrix' | 'portfolioPlan' | DeskMode | keyof typeof investmentTitles | 'classroom' | 'instrument' | 'portfolioRisk' | 'overview' | 'studies' | 'capital' | 'basket' | 'statistics' | 'learning' | 'discovery' | 'overnight' | 'forecast' | 'laboratory' | 'catalog' | 'factors' | 'experiments' | 'intraday' | 'dailyResult' | 'paper';
 const sections: { pane: Pane; label: string; children: [Pane, string][] }[] = [
   { pane: 'overview', label: '研究总览', children: [] },
   { pane: 'instrument', label: '市场与个股', children: [['instrument','个股行情'], ['market','历史市场'], ['dailyMatrix','日频截面'], ['researchPanel','股票池研究'], ['discovery', '股票发现'], ['overnight', '尾盘与盘后'], ['forecast', '单股预测']] },
   { pane: 'catalog', label: '策略与因子', children: [] },
-  { pane: 'experiments', label: '回测实验', children: [['experiments','实验列表'],['alphaResearch','每日 AI 策略'],['personalResearch','个人研究'],['capacity','投资容量'],['attribution','收益归因']] },
+  { pane: 'experiments', label: '回测实验', children: [['experiments','实验列表'],['longHorizon','跨年检验'],['alphaResearch','每日 AI 策略'],['personalResearch','个人研究'],['capacity','投资容量'],['attribution','收益归因']] },
   { pane: 'portfolioRisk', label: '组合与风险', children: [['portfolioRisk','持仓风险'], ['portfolioPlan','组合方案'], ['basket', '策略组合'], ['capital', '仓位管理'], ['allocation','动态调仓'], ['master','多策略资本'], ['riskModel','因子压力'], ['statistics', '金融统计']] },
   { pane: 'paper', label: '模拟执行', children: [['paper','账户运行'],['minuteExecution','盘中验收'],['opportunities','投资机会与持仓'],['execution','执行与流动性']] },
   { pane: 'learning', label: '学习与成果', children: [['learning', '量化学习'], ['studies', '自主研究成果'], ['classroom','情景研究课堂']] },
@@ -392,6 +393,11 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
         url.hash = '';
       }
     }
+    if (pane !== 'longHorizon') {
+      for (const key of ['horizonRule', 'horizonPeriod', 'horizonView']) {
+        url.searchParams.delete(key);
+      }
+    }
     if (pane!=='portfolioRisk') {
       url.searchParams.delete('riskAccount');
       url.searchParams.delete('riskDay');
@@ -528,6 +534,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
     {(pane === 'paper' || pane === 'minuteExecution') &&
       <MinuteExecution key={pane} compact={pane === 'paper'} open={() => setPane('minuteExecution')} onAccount={showAccount} />}
     {pane==='personalResearch' && <PersonalResearch />}
+    {pane === 'longHorizon' && <LongHorizon />}
     {pane==='alphaResearch' && <AlphaResearch onAccounts={showAlphaAccount} onPaperAccount={id => { paperCatalog.refresh(); showAccount(id); }} onExperiment={showPaperVersion}/>}
     {pane==='signals' && librarySwitch}
     {pane==='master' && <CapitalWorkspace versions={gridBases} loading={paperCatalog.loading} error={paperCatalog.error}/>}

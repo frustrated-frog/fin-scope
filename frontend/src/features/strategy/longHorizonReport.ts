@@ -1,0 +1,151 @@
+import { useEffect, useState } from 'react';
+import { readAlphaReport } from './alphaReportRead';
+import type { EquityObservation } from './ExperimentReturnChart';
+
+export type Phase = 'development' | 'holdout';
+type ArchivePoint = {
+  start: string; end: string; days: number; capital: number; net: number; benchmark: number; control: number | null;
+  fees: number; feeRate: number; fills: number; pending: boolean; exposure: number | null; drawdown: number | null;
+};
+type ArchiveSummary = {
+  count: number; intervals: number; losses: number; idle: number; belowIndex: number; lossesWithoutFees: number;
+  pending: number; short: number; medianDays: number | null; medianNet: number | null; medianFees: number | null;
+};
+export type PriorStudies = {
+  summary: Record<Phase, ArchiveSummary>; skipped: number; truncated: boolean; jobLimit: number;
+  rows: ({ job: number; family: string; name: string; source: string } & Record<Phase, ArchivePoint>)[];
+};
+export type Period = {
+  start: string; end: string; days: number; offset: number; until: number; benchmark: number;
+  passive: number; benchmarkDrawdown: number; passiveDrawdown: number;
+};
+export type Outcome = {
+  net: number; drawdown: number; exposure: number; fills: number; pending: number; costRate: number;
+};
+type Contributor = { code: string; pnl: number; contribution: number };
+type Issue = { day: string; code: string; kind: string; prior?: number; reference?: number; credited?: number; loss?: number };
+export type Evaluation = Outcome & {
+  opening: number; closing: number; fees: number; slippage: number; receivable: number; turnover: number;
+  maxWeight: number; averageHoldings: number; annualized: number | null; counts: Record<string, number>;
+  leaders: Contributor[]; laggards: Contributor[]; issues: Issue[];
+  stress?: Record<string, Outcome & { capital: number }>;
+  matched?: { count: number; median: number; wins: number; low: number; high: number; pending: number };
+};
+type Rolling = { start: string; end: string; net: number; benchmark: number; excess: number };
+export type Rule = {
+  key: string; name: string; equity: number[]; signals: number; windows: Record<string, Evaluation>;
+  status: { state: string; reasons: string[]; significant: boolean };
+  rolling: { count: number; wins: number; aboveGoal: number; worst: Rolling | null; best: Rolling | null; last: Rolling | null };
+  test: {
+    months: number; iterations: number; block: number;
+    mean: number | null; lower: number | null; upper: number | null; p: number | null; adjusted: number | null;
+  } | null;
+};
+export type Study = {
+  version: string; capital: number; periods: Record<string, Period>; dates: string[];
+  index: number[]; passive: number[]; strategies: Rule[];
+  coverage: {
+    first: string; last: string; sessions: number; codes: number; stockDays: number; minListed: number; maxListed: number;
+    absentAtEnd: number; distributions: number; inputDigest: string;
+    valuationCoverage: { day: string; listed: number; missing: number; absentAtEnd: number }[];
+  };
+};
+export type Ready = {
+  status: 'READY'; through: string; study: Study; archive: PriorStudies; createdAt: string; digest: string; proof: string;
+};
+type Report = Ready | { status: 'NOT_RUN'; through: string; archive: PriorStudies };
+
+export const phases: Record<string, string> = {
+  full: '全期', development: '开发段', validation: '验证段', holdout: '留出段',
+};
+export const recipes: Record<string, string> = {
+  L1: '60 日下行波动越小越好，占三分之二。20 日内最大单日涨幅越小越好，占三分之一。',
+  L2: '低下行风险占一半。近五日回落和成交额相对前十五日收缩各占四分之一。',
+  L3: '一半采用 L1，另一半比较扣除最近五日后的 55 日涨幅与日收益均方根之比。',
+  L4: '一半采用 L1，另一半均分给盈价比和市净率除以市盈率。估值缺失取中性，退市样本的缺失可能抬高结果。',
+  DOWNSIDE: 'L1 的对照，只按 60 日下行风险从低到高选股。',
+  UNBUFFERED: 'L1 的对照，取消前 40 名老仓优先保留规则，每月重新选股。',
+  RECOVERY: '原日频规则。近 60 日涨幅达到 10%，前四日回撤 3% 至 10%，当日收涨且成交额不高于前 20 日均额的 1.2 倍，最长持有 10 个自然日。',
+  NO_CONFIRM: '原缩量回调的日频对照，保留回调与量能限制，取消当日收涨条件。',
+};
+export const states: Record<string, string> = {
+  OBSERVE: '可前向观察', EXPLORATORY: '仅探索', REJECT: '暂不采用', CONTROL: '对照组', INCOMPLETE: '样本未齐',
+};
+export const signed = (v: number, digits = 2) => (v > 0 ? '+' : '') + (v * 100).toFixed(digits);
+export const pct = (v: number, digits = 2) => signed(v, digits) + '%';
+export const ratio = (v: number) => (v * 100).toFixed(2) + '%';
+export const money = (v: number) => v.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+export const tone = (v: number) => v > 0 ? 'lh-up' : v < 0 ? 'lh-down' : undefined;
+
+export function points(study: Study, rule: Rule, period: Period): EquityObservation[] {
+  const start = period.offset;
+  const capital = rule.equity[start];
+  return study.dates.slice(start, period.until + 1).map((at, i) => ({
+    at, equity: rule.equity[start + i], benchmark: capital * study.index[start + i] / study.index[start],
+    control: capital * study.passive[start + i] / study.passive[start],
+  }));
+}
+
+function valid(report: Report, offline = false) {
+  if (!report?.archive?.summary?.holdout || !Array.isArray(report.archive.rows)) {
+    return false;
+  }
+  if (report.status === 'NOT_RUN') {
+    return true;
+  }
+  const s = report.study;
+  if (!s?.periods?.full || (!offline && !s.periods.holdout) || !s.strategies?.length || !s.coverage
+      || !s.dates?.length || s.dates[s.dates.length - 1] !== report.through || !report.digest || !report.proof) {
+    return false;
+  }
+  const complete = (values: number[]) => values?.length === s.dates.length &&
+    values.every(n => Number.isFinite(n) && n > 0);
+  const windows = Object.entries(s.periods);
+  return complete(s.index) && complete(s.passive) && windows.every(([, w]) =>
+    w.offset >= 0 && w.offset < w.until && w.days === w.until - w.offset &&
+    s.dates[w.offset + 1] === w.start && s.dates[w.until] === w.end) &&
+    s.strategies.every(r => complete(r.equity) && r.status && r.rolling &&
+      windows.every(([id, period]) => {
+        const row = r.windows?.[id];
+        return row?.counts && Array.isArray(row.issues) && Number.isFinite(row.net) &&
+          Math.abs(row.net - (r.equity[period.until] / r.equity[period.offset] - 1)) < .000001;
+      }));
+}
+
+export function useHorizonReport(snapshot?: Ready) {
+  const [version, refresh] = useState(0);
+  const [state, setState] = useState<{ report?: Report; error?: string }>({});
+  useEffect(() => {
+    if (snapshot) {
+      if (valid(snapshot, true)) {
+        setState({ report: snapshot });
+      } else {
+        setState({ error: '离线快照不完整。' });
+      }
+      return;
+    }
+    const request = new AbortController();
+    setState({});
+    const timer = window.setTimeout(() => {
+      request.abort();
+      setState({ error: '读取超时，请检查行情服务后重试。' });
+    }, 20000);
+    readAlphaReport<Report>({ mode: 'longHorizon' }, request.signal).then(report => {
+      if (!request.signal.aborted) {
+        if (!valid(report)) {
+          throw new Error('研究结果与净值日期不一致，已停止展示。');
+        }
+        setState({ report });
+      }
+    }).catch(error => {
+      if (!request.signal.aborted) {
+        setState({ error: error instanceof Error ? error.message : '无法读取跨年检验结果。' });
+      }
+    }).finally(() => window.clearTimeout(timer));
+    return () => {
+      request.abort();
+      window.clearTimeout(timer);
+    };
+  }, [version, snapshot]);
+  return { ...state, reload: () => refresh(n => n + 1) };
+}
