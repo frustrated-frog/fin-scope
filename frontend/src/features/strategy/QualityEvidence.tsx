@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { money, pct, ratio, signed, tone } from './longHorizonReport';
-import { qualityNames, type QualityGrowth } from './qualityGrowthReport';
+import { allNames, followupNames, supplementCases, type QualityGrowth } from './qualityGrowthReport';
 
 const labels: Record<string, string> = {
   noReport: '缺报表', noDate: '缺有效日期', later: '公告或更新太晚', scope: '非通用报表',
@@ -10,17 +10,18 @@ const labels: Record<string, string> = {
 function Tests({ data, rule }: { data: QualityGrowth; rule: string }) {
   const { comparison, selections } = data;
   const chosen = selections[rule];
-  const cases = [
+  const extra = rule in followupNames;
+  const cases = extra ? supplementCases : [
     [rule + '-EP_ONLY', '所选对原组合'], [rule + '-512890', '所选对基金'],
     ['REPORT-NO_CASH', '财报对去现金'], ['RECENT-LAGGED', '上月对延迟'],
   ];
   return <section className="lh-panel lh-q-table">
-    <header><h4>{qualityNames[rule]} · 月均收益差</h4><span>{comparison.months} 个完整月 · 单位为百分点</span></header>
+    <header><h4>{extra ? '补充六项比较' : allNames[rule]} · 月均收益差</h4><span>{comparison.months} 个完整月 · 单位为百分点</span></header>
     <table aria-label="质量成长月收益差检验">
       <thead><tr><th>比较</th><th>月均差</th><th>95% 区间</th><th>校正后 p 值</th></tr></thead>
       <tbody>{cases.map(([id, name]) => {
         const t = comparison.tests[id];
-        return <tr key={id}><th scope="row">{name}</th>
+        return <tr key={id} data-active={extra && id.split('-').includes(rule)}><th scope="row">{name}</th>
           {t.mean != null && t.lower != null && t.upper != null ? <>
             <td className={tone(t.mean)}>{signed(t.mean)}</td>
             <td>{signed(t.lower)} 至 {signed(t.upper)}</td>
@@ -29,8 +30,9 @@ function Tests({ data, rule }: { data: QualityGrowth; rule: string }) {
         </tr>;
       })}</tbody>
     </table>
-    <p>后两行固定检验现金流和估算时点。按三个月成块重抽一万次，12 项比较统一做 Holm 校正，双侧门槛 0.05。</p>
-    <p>{money(chosen.total)} 个目标席次里，{money(chosen.missing)} 个财务分为中性，{money(chosen.changed)} 个与原组合不同。
+    <p>{extra ? '同一段历史追加检验，高亮所选规则参与的比较。' : '后两行固定检验现金流和估算时点。'}
+      按三个月成块重抽一万次，批内 {extra ? 6 : 12} 项比较做 Holm 校正，双侧门槛 0.05。</p>
+    <p>{allNames[rule]}的 {money(chosen.total)} 个目标席次里，{money(chosen.missing)} 个缺少可比数据，{money(chosen.changed)} 个与原组合不同。
       下表按信号前 60 个交易日沪深 300 涨跌分组，统计各组随后一个月的平均收益。</p>
     <table aria-label="市场状态与次月表现">
       <thead><tr><th>信号时状态</th><th>月数</th><th>所选规则</th><th>原组合</th><th>512890</th></tr></thead>
@@ -85,7 +87,7 @@ export function QualityEvidence({ data, rule }: { data: QualityGrowth; rule: str
         {money(data.checks.fills)} 笔成交。各账户本金独立，不代表真实交易。</p>
       {review && <>
         <p>特别分红按每股税前金额核对。{review.notices.map(n => <a key={n.code} href={n.url} rel="noreferrer" target="_blank">
-          {n.name} {n.ex} · {n.cash.toFixed(2)} 元　</a>)}{qualityNames[rule]}修订前 {pct(review.before.full[rule])}，
+          {n.name} {n.ex} · {n.cash.toFixed(2)} 元　</a>)}{allNames[rule]}修订前 {pct(review.before.full[rule])}，
           修订后 {pct(data.launches[0].accounts[rule].base.net)}。</p>
         <p>初算 <code>{review.original.slice(0, 12)}</code>　共 {review.changed} 套收益有变，待核账户从 {review.pendingBefore} 套变为 {review.pendingAfter} 套。
           {review.pendingAfter > 0 && '停牌时只能按最近收盘估值，无法按该价格卖出。'}</p>

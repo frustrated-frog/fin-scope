@@ -3,7 +3,11 @@ import { CashLaunches } from './CashLaunches';
 import { ExperimentReturnChart } from './ExperimentReturnChart';
 import { QualityEvidence } from './QualityEvidence';
 import { money, pct, ratio, signed, tone, type CashStarts, type Ready } from './longHorizonReport';
-import { gateLabels, pairedStarts, qualityNames, validQuality, type QualityGrowth } from './qualityGrowthReport';
+import { CoverageEffect, QualityChanges } from './QualityChanges';
+import {
+  allNames, followupNames, gateLabels, pairedStarts, qualityNames, supplemental, validAttribution, validFollowup,
+  validQuality, type QualityGrowth,
+} from './qualityGrowthReport';
 
 const methods: Record<string, string> = {
   REPORT: '原组合占 2/3，合并财报的营收增长、盈利改善、净利率与经营现金流率等权占 1/3。',
@@ -11,8 +15,11 @@ const methods: Record<string, string> = {
   DIRECT: '低下行与少跳涨占一半，财报质量成长占一半，不使用盈价比排名。',
   RECENT: '质量项改用上月和前十三个月末的估值反推。估算盈利口径可能与合并净利润不同。',
   LAGGED: '两个估算截面都再往前移一个月，检验估值时间差对排序的影响。',
+  LOCK: '缺少完整财务指标的股票保留原名次，只有数据可比的股票在剩余名次中按质量成长重排。',
+  LOCK_NO_CASH: '同样保留缺数股票原名次，可比股票按去掉现金流的质量成长分重排。',
+  CASH_VETO: '保留原组合排序，仅排除财务数据完整、滚动净利润为正且同期经营现金流非正的公司。',
 };
-const pages = { returns: '收益与回撤', launches: '起点与成本', checks: '统计与财报' };
+const pages = { returns: '收益与回撤', launches: '起点与成本', changes: '换股归因', checks: '统计与财报' };
 
 function Paths({ data, report, rule }: { data: QualityGrowth; report: Ready; rule: string }) {
   const { capital, dates } = report.study;
@@ -21,8 +28,8 @@ function Paths({ data, report, rule }: { data: QualityGrowth; report: Ready; rul
     at, equity: data.curves[rule][i], control: data.curves.EP_ONLY[i], benchmark: capital * fund[i] / fund[0],
   })), [data, dates, capital, fund, rule]);
   return <section className="lh-panel lh-chart">
-    <header><h4>{qualityNames[rule]} · 累计收益</h4><span>逐日收盘 · 512890 含分配近似</span></header>
-    <ExperimentReturnChart key={rule} name={qualityNames[rule]} points={points} capital={capital}
+    <header><h4>{allNames[rule]} · 累计收益</h4><span>逐日收盘 · 512890 含分配近似</span></header>
+    <ExperimentReturnChart key={rule} name={allNames[rule]} points={points} capital={capital}
       controlLabel="原组合" benchmarkLabel="512890" multiYear />
   </section>;
 }
@@ -34,11 +41,12 @@ function Results({ data, original, rule, choose }: {
   const old = original.launches[0].accounts.EP_ONLY.base;
   const fund = original.launches[0].references['512890'];
   const stats = data.summary.rolling[rule].base;
+  const extra = rule in followupNames;
   return <section className="lh-panel lh-q-table">
-    <header><h4>五组固定规则</h4><span>扣费累计 · 收益差为百分点</span></header>
+    <header><h4>{extra ? '三组补充检验' : '五组固定规则'}</h4><span>扣费累计 · 收益差为百分点</span></header>
     <table aria-label="质量成长规则对照">
       <thead><tr><th>选中规则</th><th>净收益</th><th>最大回撤</th><th>比原组合</th><th>比基金</th><th>近期重启</th></tr></thead>
-      <tbody>{Object.entries(qualityNames).map(([key, label]) => {
+      <tbody>{Object.entries(extra ? followupNames : qualityNames).map(([key, label]) => {
         const v = full.accounts[key].base;
         return <tr key={key} data-active={rule === key}>
           <th scope="row"><button type="button" onClick={() => choose(key)} aria-pressed={key === rule}>{label}</button></th>
@@ -53,6 +61,7 @@ function Results({ data, original, rule, choose }: {
       {pct(original.launches[1].references['512890'])}</b>。此段历史已用于研究。</p>
     <p>持有一年，{stats.count} 个重叠起点中 {stats.losses} 个亏损，{stats.wins.EP_ONLY} 个领先原组合，
       {stats.wins['512890']} 个领先基金。</p>
+    {extra && <p className="lh-warn">看过首轮收益后追加的诊断，不能当作独立验证。</p>}
     {(full.accounts[rule].base.pending > 0 || restart.accounts[rule].base.pending > 0 || stats.pending > 0) &&
       <p className="lh-warn">存在待核账务，收益仅供排查。</p>}
   </section>;
@@ -61,7 +70,7 @@ function Results({ data, original, rule, choose }: {
 function ByYear({ data, rule }: { data: QualityGrowth; rule: string }) {
   const [omit, setOmit] = useState(false);
   return <section className="lh-panel lh-q-table">
-    <header><h4>{qualityNames[rule]} · 单年影响</h4>
+    <header><h4>{allNames[rule]} · 单年影响</h4>
       <div className="lh-mode">
         <button type="button" aria-pressed={!omit} onClick={() => setOmit(false)}>逐年收益</button>
         <button type="button" aria-pressed={omit} onClick={() => setOmit(true)}>剔除该年</button>
@@ -107,28 +116,42 @@ function Decision({ data }: { data: QualityGrowth }) {
 }
 
 export function QualityGrowthStudy({ report }: { report: Ready }) {
-  const [rule, choose] = useState('REPORT');
-  const [page, open] = useState('returns');
-  const { qualityGrowth: data, cashStarts: original } = report;
-  if (!data || !original) {
+  const [selected, choose] = useState('REPORT');
+  const [view, open] = useState('returns');
+  const { qualityGrowth: main, cashStarts: original } = report;
+  if (!main || !original) {
     return report.qualityError ? null : <p role="status">该历史截点没有已核验的质量成长研究。</p>;
   }
-  if (!validQuality(data, original, report)) {
+  if (!validQuality(main, original, report)) {
     return <p role="alert">质量成长日期、账户或财务覆盖不一致，已暂停展示该项。</p>;
   }
+  const hasExtra = validFollowup(main, original, report);
+  const hasBreakdown = hasExtra && validAttribution(main);
+  const page = view === 'changes' && !hasBreakdown ? 'returns' : view;
+  const extra = hasExtra && selected in followupNames;
+  const rule = !extra && selected in followupNames ? 'REPORT' : selected;
+  const data = extra ? supplemental(main) : main;
+  const names = extra ? followupNames : qualityNames;
   const full = original.launches[0];
   return <>
+    {main.diagnosticError && <p role="alert">{main.diagnosticError}</p>}
+    {((main.followup && !hasExtra) || (main.attribution && !hasBreakdown)) &&
+      <p role="alert">补充检验或逐股损益无法对上原始账本，已隐藏不一致的结果。</p>}
     <section className="lh-level lh-quality">
       <div className="lh-picker">
-        <nav aria-label="质量成长分页">{Object.entries(pages).map(([key, title]) =>
+        {hasExtra && <nav aria-label="质量研究批次">
+          <button type="button" aria-pressed={!extra} onClick={() => choose('REPORT')}>首轮五组</button>
+          <button type="button" aria-pressed={extra} onClick={() => choose('LOCK')}>补充三组</button>
+        </nav>}
+        <nav aria-label="质量成长分页">{Object.entries(pages).filter(([k]) => k !== 'changes' || hasBreakdown).map(([key, title]) =>
           <button type="button" key={key} aria-pressed={page === key} onClick={() => open(key)}>{title}</button>)}</nav>
-        {page === 'checks' && <select aria-label="质量成长检验规则" value={rule} onChange={e => choose(e.target.value)}>
-          {Object.entries(qualityNames).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        {(page === 'checks' || page === 'changes') && <select aria-label="质量成长检验规则" value={rule} onChange={e => choose(e.target.value)}>
+          {Object.entries(names).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>}
-        <small>沪深 A 股 · 事后研究 · {data.cashReview ? '已核对两份特别分红' : '初算，尚未核对特别分红'}</small>
+        <small>沪深 A 股 · 事后研究 · {main.cashReview ? '已核对两份特别分红' : '初算，尚未核对特别分红'}</small>
       </div>
       {page !== 'launches' && <div className="lh-line">
-        <span>{qualityNames[rule]} · {full.start} 至 {full.end} 收盘 · 本金 {money(report.study.capital)} 元</span>
+        <span>{allNames[rule]} · {full.start} 至 {full.end} 收盘 · 本金 {money(report.study.capital)} 元</span>
         <span>原组合（低波动加盈价比） <b className={tone(full.accounts.EP_ONLY.base.net)}>{pct(full.accounts.EP_ONLY.base.net)}</b>
           {' '}· 512890 红利低波 <b className={tone(full.references['512890'])}>{pct(full.references['512890'])}</b></span>
         <span>共同覆盖 {ratio(data.summary.coverage.matched / data.summary.coverage.eligible)}</span>
@@ -138,10 +161,11 @@ export function QualityGrowthStudy({ report }: { report: Ready }) {
       <Results data={data} original={original} rule={rule} choose={choose} />
       <Paths data={data} report={report} rule={rule} />
       <ByYear data={data} rule={rule} />
-      <Decision data={data} />
+      {extra ? <CoverageEffect data={main} rule={rule} /> : <Decision data={data} />}
     </div>}
-    {page === 'launches' && <CashLaunches data={pairedStarts(data, original)} initial={rule} initialKind="full"
-      quality={{ names: qualityNames, choose }} />}
+    {page === 'launches' && <CashLaunches key={data.digest} data={pairedStarts(data, original)} initial={rule} initialKind="full"
+      quality={{ names, choose }} />}
+    {page === 'changes' && <QualityChanges data={main} rule={rule} />}
     {page === 'checks' && <QualityEvidence data={data} rule={rule} />}
   </>;
 }

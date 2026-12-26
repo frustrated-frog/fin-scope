@@ -51,6 +51,7 @@
 .lh-top h3 small { margin-left: 7px; }
 .lh-top > nav { margin-right: auto; }
 .lh-quality .lh-picker small { margin-left: auto; }
+.lh-quality .lh-picker nav + nav { border-left: 1px solid var(--st-line); padding-left: 10px; }
 .lh-q-pair { align-items: stretch; }
 .lh-q-table tr[data-active=true] { background: var(--st-accent-soft); }
 .long-horizon .lh-q-table :is(th, td) { padding-inline: 4px; }

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { QualityGrowthStudy } from './QualityGrowthStudy';
 import type { Ready } from './longHorizonReport';
-import { gateLabels, qualityNames } from './qualityGrowthReport';
+import { allNames, followupNames, gateLabels, qualityNames, supplementCases } from './qualityGrowthReport';
 
 function fixture(): Ready {
   const dates = ['2021-12-31', '2022-12-01', '2022-12-30', '2023-01-03', '2023-02-01'];
@@ -56,6 +56,45 @@ function fixture(): Ready {
     styleFunds: { curves: { '512890': [100, 98, 101, 111, 112] } } } as unknown as Ready;
 }
 
+function withSupplement() {
+  const report = fixture();
+  const q = report.qualityGrowth!;
+  const keys = Object.keys(followupNames);
+  const raw = Object.fromEntries(['EP_ONLY', 'REPORT', ...keys].map(k => [k, { top20: 1, top40: 2 }]));
+  const toSupplement = <T,>(rows: Record<string, T>) =>
+    Object.fromEntries(keys.map((key, i) => [key, rows[Object.keys(qualityNames)[i]]]));
+  const nets = q.years[0].nets;
+  const common = { ...nets, ...toSupplement(nets) };
+  q.reviewOf = 'initial';
+  q.cashReview = {
+    original: q.reviewOf, changed: 2, pendingBefore: 2, pendingAfter: 0, before: { full: nets, holdout: nets },
+    notices: ['000685', '000958'].map(code => ({ code, name: code, ex: '2025-01-15',
+      cash: .35, url: 'https://static.cninfo.com.cn/' + code + '.PDF' })),
+  };
+  q.followup = {
+    version: 'quality-order-v1', parent: q.digest, digest: 'supplement', checks: { accounts: 45, accountDays: 500, fills: 35 },
+    signals: q.signals.map(({ day }) => ({ day, raw: structuredClone(raw), vetoed: 9 })),
+    selections: { ...q.selections, ...toSupplement(q.selections) },
+    excluded: Object.fromEntries(Object.keys(raw).map(k => [k, { scope: 1 }])),
+    curves: toSupplement(q.curves), rolling: toSupplement(q.summary.rolling),
+    launches: q.launches.map(r => ({ ...r, accounts: toSupplement(r.accounts) })),
+    years: [{ ...q.years[0], nets: common, omitted: common }],
+    comparison: { ...q.comparison, tests: Object.fromEntries(supplementCases.map(([key]) =>
+      [key, q.comparison.tests['REPORT-EP_ONLY']])) },
+  };
+  const paths = { ...q.curves, ...q.followup.curves };
+  q.attribution = {
+    digest: 'audit', parent: q.digest, followup: q.followup.digest,
+    rows: Object.fromEntries(Object.keys(allNames).map(key => {
+      const net = (paths[key][4] - paths.EP_ONLY[4]) / 100;
+      const full = { net, added: net, omitted: 0, shared: 0 };
+      return [key, { full, annual: { '2022': { ...full } }, costSaving: 0, distribution: 0,
+        positive: [{ code: '600000', name: null, at: '2022-12-01', pnl: 2, contribution: .02 }], negative: [] }];
+    })),
+  };
+  return report;
+}
+
 test('links rule, curve, year and cash launches with the exact same friction in both arms', async () => {
   const user = userEvent.setup();
   render(<QualityGrowthStudy report={fixture()} />);
@@ -98,5 +137,49 @@ test('declines missing releases, unpaired dates, changed curves, and late statem
     }
     rerender(<QualityGrowthStudy report={copy} />);
     expect(screen.getByRole('alert')).toHaveTextContent('不一致');
+  }
+});
+
+test('keeps the same supplemental strategy across returns, contributors, starts and six tests', async () => {
+  const user = userEvent.setup();
+  render(<QualityGrowthStudy report={withSupplement()} />);
+  await user.click(screen.getByRole('button', { name: '补充三组' }));
+  await user.click(screen.getByRole('button', { name: '现金流筛查' }));
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining('现金流筛查 +12.00%'));
+  expect(screen.getByRole('table', { name: '排序与最终目标中的缺数席次' })).toHaveTextContent('原组合');
+  await user.click(screen.getByRole('button', { name: '换股归因' }));
+  expect(screen.getByRole('table', { name: '逐年损益差归因' })).toHaveTextContent('-13.00');
+  expect(screen.getByText('-15.00 个百分点')).toBeInTheDocument();
+  expect(screen.getByRole('table', { name: '正贡献最大' })).toHaveTextContent('当日缺名称');
+  await user.click(screen.getByRole('button', { name: '起点与成本' }));
+  expect(screen.getByLabelText('多起点规则')).toHaveValue('CASH_VETO');
+  await user.click(screen.getByRole('button', { name: '统计与财报' }));
+  expect(screen.getByLabelText('质量成长检验规则')).toHaveValue('CASH_VETO');
+  const table = screen.getByRole('table', { name: '质量成长月收益差检验' });
+  expect(within(table).getAllByRole('row')).toHaveLength(7);
+  await user.selectOptions(screen.getByLabelText('质量成长检验规则'), 'LOCK_NO_CASH');
+  expect(within(table).getByRole('row', { name: /保留名次对去现金流/ })).toHaveAttribute('data-active', 'true');
+  await user.click(screen.getByRole('button', { name: '首轮五组' }));
+  expect(screen.getByLabelText('质量成长检验规则')).toHaveValue('REPORT');
+  expect(screen.getByText(/初算/, { selector: 'p' })).toHaveTextContent('收益有变');
+});
+
+test('isolates damaged contributor totals, rank counts and supplemental pairings from the primary results', () => {
+  const { rerender } = render(<QualityGrowthStudy report={withSupplement()} />);
+  for (const field of ['annual', 'parent', 'coverage', 'comparison', 'validDay']) {
+    const report = withSupplement();
+    const q = report.qualityGrowth!;
+    switch (field) {
+      case 'annual': q.attribution!.rows.CASH_VETO.annual['2022'].net -= .1; break;
+      case 'parent': q.attribution!.followup = 'other'; break;
+      case 'coverage': q.followup!.signals[1].raw.LOCK.top20 = 0; break;
+      case 'comparison': delete q.followup!.comparison.tests['LOCK-REPORT']; break;
+      case 'validDay': q.followup!.launches[0].signal = '2009-01-01'; break;
+    }
+    rerender(<QualityGrowthStudy report={report} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('已隐藏');
+    expect(screen.queryByRole('button', { name: '换股归因' })).toBeNull();
+    expect(!!screen.queryByRole('button', { name: '补充三组' })).toBe(['annual', 'parent'].includes(field));
+    expect(screen.getByRole('button', { name: '财报质量成长' })).toBeInTheDocument();
   }
 });

@@ -3,11 +3,31 @@ import type { CashStarts, Launch, Outcome, Ready, Rule } from './longHorizonRepo
 export const qualityNames: Record<string, string> = {
   REPORT: '财报质量成长', NO_CASH: '去掉现金流', DIRECT: '替换盈价比', RECENT: '上月估算', LAGGED: '延迟一月估算',
 };
+export const followupNames: Record<string, string> = {
+  LOCK: '保留缺数股名次', LOCK_NO_CASH: '保留名次去现金流', CASH_VETO: '现金流筛查',
+};
+export const allNames: Record<string, string> = { ...qualityNames, ...followupNames };
+export const supplementCases = [
+  ['LOCK-REPORT', '保留名次对首轮主规则'], ['LOCK-EP_ONLY', '保留名次对原组合'],
+  ['LOCK-512890', '保留名次对基金'], ['LOCK-LOCK_NO_CASH', '保留名次对去现金流'],
+  ['CASH_VETO-EP_ONLY', '现金流筛查对原组合'], ['CASH_VETO-512890', '现金流筛查对基金'],
+];
 export const gateLabels: Record<string, string> = {
   coverage: '财报覆盖', accounting: '账务核对', full: '全期领先', restart: '近期重启', friction: '双倍摩擦',
   delay: '晚一天成交', starts: '过半起点领先', drawdown: '回撤控制', omitted: '逐年剔除',
 };
 type Numbers = Record<string, number>;
+type Difference = { added: number; omitted: number; shared: number; net: number };
+type Contribution = { code: string; name: string | null; at: string; pnl: number; contribution: number };
+export type Attribution = {
+  followup: string; parent: string; digest: string;
+  rows: Record<string, { full: Difference; annual: Record<string, Difference>; costSaving: number;
+    distribution: number; positive: Contribution[]; negative: Contribution[] }>;
+};
+export type Followup = Pick<QualityGrowth, 'launches' | 'years' | 'comparison' | 'checks' | 'selections' | 'curves'> & {
+  version: string; parent: string; digest: string; rolling: CashStarts['summary']; excluded: Record<string, Numbers>;
+  signals: { day: string; raw: Record<string, { top20: number; top40: number }>; vetoed: number }[];
+};
 type QualityBook = Omit<Launch, 'references' | 'accounts'> & {
   accounts: Record<string, Record<string, Outcome & { basisGaps: number }>>;
 };
@@ -18,6 +38,7 @@ type QualitySignal = {
 export type QualityGrowth = {
   primary: string; version: string; baseline: string; digest: string; target: string; inputDigest: string;
   reviewOf?: string;
+  followup?: Followup; attribution?: Attribution; diagnosticError?: string;
   cashReview?: {
     original: string; before: { full: Numbers; holdout: Numbers }; changed: number; pendingBefore: number; pendingAfter: number;
     notices: { code: string; name: string; ex: string; cash: number; url: string }[];
@@ -46,6 +67,13 @@ export function pairedStarts(data: QualityGrowth, baseline: CashStarts): CashSta
   return { ...baseline, digest: data.digest, summary: data.summary.rolling, launches };
 }
 
+export function supplemental(data: QualityGrowth): QualityGrowth {
+  const other = data.followup!;
+  return { ...data, curves: { ...other.curves, EP_ONLY: data.curves.EP_ONLY },
+    launches: other.launches, selections: other.selections, years: other.years, comparison: other.comparison,
+    summary: { ...data.summary, rolling: other.rolling }, checks: other.checks, digest: other.digest, cashReview: undefined };
+}
+
 function validSection(row: QualitySignal) {
   return row?.eligible > 0 && row.matched >= 0 && row.reasons &&
     row.eligible === row.matched + Object.values(row.reasons).reduce((a, b) => a + b, 0) &&
@@ -63,7 +91,6 @@ export function validQuality(data: QualityGrowth, baseline: CashStarts, report: 
   const gates = data.summary?.gates;
   const comparison = data.comparison;
   const cases = ['base', 'friction', 'delay', 'smaller', 'larger'];
-  const refs = ['EP_ONLY', '512890', '000300', '510300', '510880'];
   const family = [...rules.flatMap(k => [k + '-EP_ONLY', k + '-512890']), 'REPORT-NO_CASH', 'RECENT-LAGGED'];
   if (data.version !== 'quality-growth-v1' || !data.digest || !data.inputDigest || data.primary !== 'REPORT' ||
       data.target !== '512890' || baseline.digest !== data.baseline || !coverage || !gates || !comparison ||
@@ -93,6 +120,14 @@ export function validQuality(data: QualityGrowth, baseline: CashStarts, report: 
     return false;
   }
   const curves = [...rules, 'EP_ONLY'];
+  return validBooks(data, baseline, report, rules, curves);
+}
+
+function validBooks(data: QualityGrowth, baseline: CashStarts, report: Ready, rules: string[], curves: string[]) {
+  const dates = report.study.dates;
+  const cases = ['base', 'friction', 'delay', 'smaller', 'larger'];
+  const count = baseline.launches.length;
+  const refs = ['EP_ONLY', '512890', '000300', '510300', '510880'];
   return data.launches.every((row, i) => {
     const ref = baseline.launches[i];
     return row?.kind === ref.kind && row.start === ref.start && row.signal === ref.signal && row.end === ref.end &&
@@ -110,4 +145,58 @@ export function validQuality(data: QualityGrowth, baseline: CashStarts, report: 
     return r?.count === count - 2 && refs.every(code => Number.isInteger(r.wins?.[code]));
   })) && data.years.every(y => [...curves, '512890'].every(k =>
     Number.isFinite(y?.nets?.[k]) && Number.isFinite(y?.omitted?.[k])));
+}
+
+export function validFollowup(data: QualityGrowth, baseline: CashStarts, report: Ready) {
+  const f = data.followup;
+  const rules = Object.keys(followupNames);
+  if (!f || !data.cashReview || !f.digest || f.parent !== data.digest || f.version !== 'quality-order-v1' ||
+      !Array.isArray(f.signals) || f.signals.length !== data.signals.length ||
+      !Array.isArray(f.launches) || f.launches.length !== data.launches.length ||
+      f.checks?.accounts !== f.launches.length * rules.length * 5 ||
+      !Array.isArray(f.years) || f.years.length !== data.years.length ||
+      !f.years.every((row, i) => row?.year === data.years[i].year &&
+        row.start === data.years[i].start && row.end === data.years[i].end) ||
+      f.comparison?.months !== data.comparison.months ||
+      !['up', 'down'].every(k => f.comparison.states?.[k]?.months >= 0 && f.comparison.states[k].means) ||
+      f.comparison.states.up.months + f.comparison.states.down.months !== f.comparison.months ||
+      !supplementCases.every(([k]) => f.comparison.tests?.[k]?.months === f.comparison.months)) {
+    return false;
+  }
+  const names = ['REPORT', 'EP_ONLY', ...rules];
+  return f.signals.every((s, i) => s?.day === data.signals[i].day && Number.isInteger(s.vetoed) &&
+    s.vetoed >= 0 && s.vetoed <= data.signals[i].matched &&
+    names.every(k => Number.isInteger(s.raw?.[k]?.top20) && Number.isInteger(s.raw?.[k]?.top40) &&
+      s.raw[k].top20 >= 0 && s.raw[k].top20 <= 20 && s.raw[k].top20 <= s.raw[k].top40 && s.raw[k].top40 <= 40) &&
+    ['LOCK', 'LOCK_NO_CASH'].every(k => s.raw[k].top20 === s.raw.EP_ONLY.top20 && s.raw[k].top40 === s.raw.EP_ONLY.top40)) &&
+    names.every(k => f.excluded?.[k] && Object.values(f.excluded[k]).reduce((a, b) => a + b, 0) === f.selections?.[k]?.missing &&
+      f.selections[k].total === data.selections.REPORT.total && f.selections[k].missing <= f.selections[k].total) &&
+    ['EP_ONLY', 'REPORT'].every(k => f.selections[k].missing === data.selections[k]?.missing &&
+      f.selections[k].changed === data.selections[k]?.changed) &&
+    validBooks(supplemental(data), baseline, report, rules, [...rules, 'EP_ONLY']);
+}
+
+function validSum(part: Difference) {
+  return part && Math.abs(part.added + part.omitted + part.shared - part.net) < 1e-8;
+}
+
+export function validAttribution(data: QualityGrowth) {
+  const { attribution: audit, followup: extra } = data;
+  if (!audit || !audit.digest || !extra || audit.parent !== data.digest || audit.followup !== extra.digest) {
+    return false;
+  }
+  const ep = data.curves.EP_ONLY;
+  return Object.keys(allNames).every(key => {
+    const row = audit.rows?.[key];
+    const path = data.curves[key] ?? extra.curves[key];
+    const gap = (path[path.length - 1] - ep[ep.length - 1]) / ep[0];
+    return validSum(row?.full) && Math.abs(row.full.net - gap) < 1e-8 &&
+      row.annual && Object.keys(row.annual).length === data.years.length &&
+      data.years.every(y => validSum(row.annual[y.year])) &&
+      Math.abs(Object.values(row.annual).reduce((total, y) => total + y.net, 0) - gap) < 1e-8 &&
+      Number.isFinite(row.distribution) && Number.isFinite(row.costSaving) &&
+      [row.positive, row.negative].every((items, i) => Array.isArray(items) && items.length <= 5 && items.every(r =>
+        typeof r?.code === 'string' && typeof r.at === 'string' && (i ? r.pnl < 0 : r.pnl > 0) &&
+        Number.isFinite(r.pnl) && Math.abs(r.pnl / ep[0] - r.contribution) < 1e-8));
+  });
 }
