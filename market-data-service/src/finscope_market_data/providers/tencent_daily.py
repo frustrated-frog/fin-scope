@@ -76,6 +76,18 @@ class TencentDailyBarProvider:
             return [bar.model_copy(update={"adjustment": "QFQ"}) for bar in result]
         return await self.adjustment.adjust(symbol, result)
 
+    async def historical_closes(self, symbol, end: date, count: int):
+        """Raw closes for dated reference portfolios. Duplicates must not conceal a missing session."""
+        if not 1 <= count <= 640 or end > self.today():
+            raise ValueError("历史收盘价日期或条数超限")
+        values = {}
+        for row in await self._page(symbol, end, count):
+            stamp, close = row[0], float(row[2])
+            if date.fromisoformat(stamp) > end or stamp in values or not math.isfinite(close) or close <= 0:
+                raise ValueError("历史收盘价缺失、重复或越过截止日")
+            values[stamp] = close
+        return values
+
     async def _page(self, symbol, end, count):
         error = None
         for endpoint in self.endpoints:

@@ -57,6 +57,14 @@ async def partition(http, kind, day):
     return rows
 
 
+async def early_valuation(http, day):
+    """One section supplies both the prior earnings ranks and the reporting availability masks."""
+    fields = "TOTAL_MARKET_CAP,PS_TTM,PE_TTM,PCF_OCF_TTM,PB_MRQ"
+    rows = await _section(http, "RPT_VALUEANALYSIS_DET", "TRADE_DATE", f"(TRADE_DATE='{day}')",
+                          "SECUCODE,TRADE_DATE," + fields, day)
+    return {code: [numeric(item[k]) for k in fields.split(",")] for code, item in rows}
+
+
 async def quality_partition(http, kind, day):
     """Include statement scope, dated amounts and market ratios without altering shared storage."""
     if kind == "ratios":
