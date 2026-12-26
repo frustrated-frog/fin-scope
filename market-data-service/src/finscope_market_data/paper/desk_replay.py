@@ -76,6 +76,7 @@ class StudyQuery(BaseModel):
     riskDays: int = Field(default=10, ge=5, le=60)
     compareDate: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    checkThrough: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
 
 
     def industry_limit(self, sector):

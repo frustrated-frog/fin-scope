@@ -226,11 +226,13 @@ def _session(entry, on_time):
     return Result.VERIFIED
 
 
-def read(db, now, day=None):
+def read(db, now, day=None, *, through=None):
     """Read saved evidence, including when due checks have silently stopped. No synthetic checkpoint."""
     now = now.astimezone(SHANGHAI)
     if day:
         date.fromisoformat(day)
+    if through is not None and (not day or through not in CLOSES):
+        raise ValueError("查询指定验收记录需要交易日和有效的五分钟收线时点")
     latest, upcoming = schedule(now)
     state = db.execute("SELECT * FROM paper_minute_watch WHERE id=1").fetchone()
     recent = []
@@ -261,6 +263,11 @@ def read(db, now, day=None):
     checks = [_entry(row) for row in db.execute("""
         SELECT day,through,first_checked,checked,origin,result,summary FROM paper_minute_checkpoint
         WHERE day=? AND checked<=? ORDER BY through""", (selected, now.isoformat()))]
+    if through is not None:
+        # Keep scheduler health current, but never substitute another check or reveal later results in the report.
+        checks = [c for c in checks if c["through"] <= through]
+        if checks and checks[-1]["through"] != through:
+            checks = []
     report = None
     if checks:
         raw = db.execute("SELECT report FROM paper_minute_checkpoint WHERE day=? AND through=?",
@@ -272,7 +279,7 @@ def read(db, now, day=None):
                     or saved.get("result") != checks[-1]["result"]):
                 raise ValueError("验收快照与索引不一致")
             saved["session"] = _session(checks[-1], sum(c["origin"] == Origin.ON_TIME for c in checks))
-            if "orders" not in saved and saved["session"] == "HISTORY":
+            if through is None and "orders" not in saved and saved["session"] == "HISTORY":
                 books = minute_evidence.historical_ledgers(db, saved, now)
                 saved["orders"] = minute_orders.assess(books, saved["windows"], saved["findings"], now,
                                                        historical=True)
@@ -286,15 +293,15 @@ def read(db, now, day=None):
             "recent": recent, "checks": checks, "report": report}
 
 
-def inspect(lab, now, day=None):
+def inspect(lab, now, day=None, *, through=None):
     """Explicit pre-monitoring review only. Never stand in for a missing, failed or unreadable check."""
     with lab.db() as db:
         db.execute("BEGIN")
-        state = read(db, now, day)
+        state = read(db, now, day, through=through)
         activated = datetime.fromisoformat(state["activatedAt"]) if state["activatedAt"] else None
         first = schedule(activated)[0] if activated and activated <= now else None
         state["pastDays"] = minute_evidence.historical_days(db, first.day) if first else []
-        if not day or day not in state["pastDays"] or state["checks"]:
+        if through is not None or not day or day not in state["pastDays"] or state["checks"]:
             return state
         snapshot = minute_evidence.capture(db, day, CLOSES[-1], now)
     report = minute_execution.evaluate(snapshot, historical=True)

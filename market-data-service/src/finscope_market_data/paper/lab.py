@@ -1054,10 +1054,12 @@ class PaperLab:
         @router.post("/versions/desk-studies")
         def desk_study(query: desk_replay.StudyQuery):
             try:
+                if query.checkThrough is not None and query.mode != "minuteExecution":
+                    raise ValueError("指定检查时点仅用于盘中自动验收")
                 if query.mode == "minuteExecution":
                     if query.version != 1:
                         raise ValueError("盘中自动验收为普通模拟全账户报告")
-                    return minute_watch.inspect(self, stamp(), query.date)
+                    return minute_watch.inspect(self, stamp(), query.date, through=query.checkThrough)
                 if query.mode == "minuteSources":
                     from .existing_strategy_forward import MOMENTUM_KEY
                     from .minute_review import source_history

@@ -276,7 +276,7 @@ async def test_order_history_survives_outages_lunch_and_recovery_without_backdat
                        decide=decide, decision_clock=decision_clock)
 
     monkeypatch.setattr(lab, "forward", forward)
-    _, data = await simulate_day(lab, monkeypatch, interrupted=True)
+    now, data = await simulate_day(lab, monkeypatch, interrupted=True)
     orders = data["report"]["orders"]
     assert orders["issued"] == 6 and orders["blocked"] == 8
     assert orders["outcomes"] == {"FILLED": 2, "EXPIRED": 4}
@@ -297,6 +297,39 @@ async def test_order_history_survives_outages_lunch_and_recovery_without_backdat
     assert missed["outcomes"] == {"NO_RESULT": 2} and missed["issues"] == {"ORDER_GAP": 2}
     assert all(not r.get("nextAt") and "resultAt" not in r for r in missed["rows"])
     assert resumed["outcomes"] == {"EXPIRED": 2}
+    app = FastAPI()
+    app.include_router(lab.routes())
+    query = dict(QUERY, date=MONDAY, checkThrough="10:40")
+    with TestClient(app) as client:
+        selected = client.post(PATH, json=query).json()
+        assert selected["report"]["orders"] == missed
+        assert selected["report"]["through"] == selected["checks"][-1]["through"] == "10:40"
+        assert selected["report"]["session"] == "RUNNING"
+        assert selected["expected"]["through"] == selected["recent"][0]["through"] == "15:00"
+        assert selected["asOf"] == now.isoformat() and selected["status"] == "CURRENT"
+        assert client.post(PATH, json=QUERY).json()["report"]["orders"] == orders
+        with lab.db() as db:
+            db.execute("DELETE FROM paper_minute_checkpoint WHERE day=? AND through='10:40'", (MONDAY,))
+        missing = client.post(PATH, json=query).json()
+        assert missing["report"] is None and not missing["checks"]
+        assert missing["recent"][0]["checks"] == 47
+
+
+def test_fixed_check_requires_an_explicit_saved_day_and_valid_close(lab, monkeypatch):
+    now = at("2026-12-30", "08:30")
+    run(lab, now)
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    app = FastAPI()
+    app.include_router(lab.routes())
+    with TestClient(app) as client:
+        query = dict(QUERY, date=FRIDAY, checkThrough="10:40")
+        for invalid in ({"date": None}, {"mode": "minuteSources"}, {"checkThrough": "11:35"},
+                        {"checkThrough": "09:39"}, {"checkThrough": "9:35"}, {"checkThrough": ""}):
+            assert client.post(PATH, json={**query, **invalid}).status_code == 422
+        for day in (FRIDAY, MONDAY, "2026-12-31"):
+            missing = client.post(PATH, json={**query, "date": day}).json()
+            assert missing["report"] is None and not missing["checks"]
+        assert client.post(PATH, json={**QUERY, "date": FRIDAY}).json()["report"]["reconstructed"]
 
 
 async def test_real_poll_to_checkpoint_path_through_two_simulated_sessions(lab, monkeypatch):
