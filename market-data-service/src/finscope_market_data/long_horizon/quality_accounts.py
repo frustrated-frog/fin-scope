@@ -35,7 +35,7 @@ def results(paths, tape, start, end):
     return accounts, evidence, checks
 
 
-def launch(tape, samples, columns, start, end, *, rules=quality_scores.RULES):
+def launch(tape, samples, columns, start, end, *, rules=quality_scores.RULES, account_type=None):
     if start not in samples or not 0 < start < end < len(tape.days):
         raise ValueError("独立现金账户必须有起始信号和后续交易日")
     if not rules or len(set(rules)) != len(rules):
@@ -43,6 +43,8 @@ def launch(tape, samples, columns, start, end, *, rules=quality_scores.RULES):
     groups = {key: {case: replay.Portfolio(key, case) for case in replay.CASES} for key in rules}
     paths = [path for group in groups.values() for path in group.values()]
     for path in paths:
+        if account_type is not None:
+            path.account = account_type(path.capital, friction=replay.CASES[path.case][1])
         path.account.audit = True
     for i in range(start, end + 1):
         if i > start:
