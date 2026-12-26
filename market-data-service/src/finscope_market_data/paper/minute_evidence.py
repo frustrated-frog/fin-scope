@@ -3,10 +3,10 @@ import json
 import zlib
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from ..overnight.engine import expected_times
-from . import minute_continuity, minute_ledger, minute_poll, minute_sources
+from . import minute_acceptance, minute_continuity, minute_ledger, minute_poll, minute_sources
 from .engine import INTERVAL, SHANGHAI
 from .minute_sources import timestamp
 
@@ -109,6 +109,31 @@ def unpack(snapshot):
     for version, account in accounts.items():
         account["ledger"] = minute_ledger.ledger(points[version], snapshot.now, include_orders=True)
     return accounts
+
+
+def historical_days(db, before):
+    """List older ordinary sessions with points or elapsed runs, including wholly missing sessions."""
+    versions = [v for v, in db.execute("""
+        SELECT a.id FROM paper_account a JOIN paper_version v USING(id)
+        WHERE a.started<? AND json_extract(v.spec,'$.rule.crossCadence') IS NULL
+        """, (before,))]
+    recorded = [d for d, in db.execute("""
+        SELECT DISTINCT substr(at,1,10) FROM paper_point
+        WHERE id IN (SELECT value FROM json_each(?)) AND at<?
+        """, (json.dumps(versions), before))]
+    saved = {d for d, in db.execute("SELECT DISTINCT day FROM paper_minute_checkpoint WHERE day<?", (before,))}
+    cutoff = datetime.fromisoformat(before).replace(tzinfo=SHANGHAI)
+    days = []
+    for day in minute_acceptance.due_days(db, versions, cutoff, recorded):
+        if day >= before or day in saved:
+            continue
+        try:
+            session = date.fromisoformat(day)
+        except ValueError:
+            continue
+        if session.isoformat() == day and minute_poll.trading_date(session):
+            days.append(day)
+    return days
 
 
 def historical_ledgers(db, report, now):

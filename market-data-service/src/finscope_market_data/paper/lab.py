@@ -1057,9 +1057,7 @@ class PaperLab:
                 if query.mode == "minuteExecution":
                     if query.version != 1:
                         raise ValueError("盘中自动验收为普通模拟全账户报告")
-                    with self.db() as db:
-                        db.execute("BEGIN")
-                        return minute_watch.read(db, stamp(), query.date)
+                    return minute_watch.inspect(self, stamp(), query.date)
                 if query.mode == "minuteSources":
                     from .existing_strategy_forward import MOMENTUM_KEY
                     from .minute_review import source_history

@@ -284,3 +284,19 @@ def read(db, now, day=None):
             "expected": {"day": latest.day, "through": latest.through, "dueAt": latest.due.isoformat()} if latest else None,
             "nextAt": upcoming.due.isoformat() if upcoming else None,
             "recent": recent, "checks": checks, "report": report}
+
+
+def inspect(lab, now, day=None):
+    """Explicit pre-monitoring review only. Never stand in for a missing, failed or unreadable check."""
+    with lab.db() as db:
+        db.execute("BEGIN")
+        state = read(db, now, day)
+        activated = datetime.fromisoformat(state["activatedAt"]) if state["activatedAt"] else None
+        first = schedule(activated)[0] if activated and activated <= now else None
+        state["pastDays"] = minute_evidence.historical_days(db, first.day) if first else []
+        if not day or day not in state["pastDays"] or state["checks"]:
+            return state
+        snapshot = minute_evidence.capture(db, day, CLOSES[-1], now)
+    report = minute_execution.evaluate(snapshot, historical=True)
+    state["report"] = dict(report, session=Origin.HISTORY, reconstructed=True)
+    return state

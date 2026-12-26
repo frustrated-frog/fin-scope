@@ -215,7 +215,7 @@ def _deadlines(snapshot, accounts, findings):
     return result
 
 
-def evaluate(snapshot):
+def evaluate(snapshot, *, historical=False):
     accounts = minute_evidence.unpack(snapshot)
     polls = minute_poll.group_by_close(snapshot.polls, snapshot.stages, {})
     receipts = minute_sources.decode_receipts(snapshot.receipts)
@@ -230,7 +230,7 @@ def evaluate(snapshot):
             _inputs(slot["at"], check, accounts[check["id"]], findings)
     deadlines = _deadlines(snapshot, accounts, findings)
     windows = [_window(snapshot, slot, polls.get(slot["at"], ()), receipts) for slot in slots]
-    orders = minute_orders.assess(accounts, windows, findings.rows.values(), snapshot.now)
+    orders = minute_orders.assess(accounts, windows, findings.rows.values(), snapshot.now, historical=historical)
     minute_orders.add_findings(orders, findings)
     active = [dict(a, python=accounts[a["id"]]["python"]) for a in acceptance["accounts"] if a["points"] or a["due"]]
     totals = {k: sum(a[k] for a in active) for k in (
