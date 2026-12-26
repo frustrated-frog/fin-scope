@@ -133,6 +133,49 @@ def _price_lines(check, trial, corrected, shifted=None):
     return lines
 
 
+def _location_lines(group):
+    rows = group['comparison']
+    lines = ['', '### 09:40 后封存的整组方向', '',
+             '只比较有独立封存记录的日期。使用 09:35 首根线，收齐名单后生成。双位置为本项主要对照，'
+             '单位置仅检查敏感性。表中判涨数含缺价，漏涨和误报仅统计有结算的股票。', '',
+             '| 样本 | 方法 | 判涨 | 判对 / 有效 | 准确率 | 抓涨 | 漏涨 | 误报 | 判涨缺价 |',
+             '|---|---|---:|---:|---:|---:|---:|---:|---:|']
+    for title, data in [('全部', rows), ('已核除权', group['verified'])]:
+        if not data:
+            continue
+        for field, name in [('primary', '主预测'), ('activity', '量价修正'), ('rotation', '量价名额重排'),
+                            ('supported', '放开名额'), ('withoutLocation', '只重定中心'), ('location', '双位置'),
+                            ('position', '单位置'), ('allNonUp', '全判未涨'), ('allUp', '全判涨')]:
+            value = data[field]
+            rate = f"{value['correct'] / data['samples']:.2%}" if data['samples'] else '—'
+            lines.append(f"| {title} | {name} | {value['calls']} | {value['correct']} / {data['samples']} | {rate} | "
+                         f"{value['hits']} | {data['allUp']['correct'] - value['hits']} | "
+                         f"{value['falseAlarms']} | {value['missing']} |")
+    diff = rows['location']['vsPrimary']
+    lines.extend(['', f"共 {rows['days']} 个交易日，{rows['trainedDays']} 日达到 60 日历史门槛。"
+                  f"双位置相对主预测判对数变化 {diff['gain']:+} 条，"
+                  f"计入改判中全部未知结果后范围为 {diff['minCorrectGain']:+} 至 {diff['maxCorrectGain']:+} 条。"])
+    if not group['verified']:
+        lines.append('暂无已核验除权的有效结算。')
+    if 'directionInterval95' in diff:
+        low, high = diff['directionInterval95']
+        lines.append(f"按连续五日分块估计，准确率差的 95% 区间为 {100 * low:+.2f} 至 {100 * high:+.2f} 个百分点。")
+    for day in group['days']:
+        changes = [r for r in day['rows'] if (r['primary'] > .5) != r['locationRise']]
+        lines.extend(['', f"**{day['frozenAt'][:19].replace('T', ' ')}** 封存，训练 {day['location']['training']} 日，"
+                      f"双位置改判 {len(changes)} 只。"])
+        for row in changes:
+            action = '改判涨' if row['locationRise'] else '改判未涨'
+            value = row['actualMove']
+            if value is None:
+                outcome = {'CONFLICT': '结算冲突', 'PENDING': '待结算', 'EX_DATE': '除权日'}.get(row['status'], '缺价')
+            else:
+                correct = '改对' if row['locationRise'] == (value > 0) else '改错'
+                outcome = f"{value:+.2%}，{correct}，" + ('已核除权' if row['verified'] else '除权待核')
+            lines.append(f"- {row['code']} {action}，{outcome}。")
+    return lines
+
+
 def markdown(result):
     history = 'flatHistoryVersion' in result
     activity_shift = 'activityShiftVersion' in result
@@ -221,6 +264,8 @@ def markdown(result):
             lines.extend(['', _shift_quota(quota)])
         if rotation := group.get('activityQuota'):
             lines.extend(['', _rotation(rotation)])
+        if location := group.get('openingLocation'):
+            lines.extend(_location_lines(location))
         if check := group.get('priceCheck'):
             lines.extend(_price_lines(check, trial, corrected, shifted))
         for day in group['days']:
@@ -311,7 +356,7 @@ if __name__ == '__main__':
     parser.add_argument('--flat-history', action='store_true',
                         help='Compare per-stock flat-rate correction and separately score sealed 10:00 prices')
     parser.add_argument('--activity-shift', action='store_true',
-                        help='Compare conditional odds and same-day sealed rankings separately from historical refits')
+                        help='Compare conditional odds, sealed rankings and post-09:40 votes separately from refits')
     parser.add_argument('--output', type=Path, default=Path('data/overnight-opening-frozen'))
     args = parser.parse_args()
     run(args.database, args.output, count=args.count, archive=args.archive,

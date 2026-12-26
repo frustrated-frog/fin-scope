@@ -5,6 +5,7 @@ from math import isfinite
 
 from finscope_market_data.overnight import opening_activity_shift, opening_flat_history, opening_frozen_prices
 from finscope_market_data.overnight import opening_liquidity, opening_marks, opening_quota, opening_shape
+from finscope_market_data.overnight import opening_location_forward
 from finscope_market_data.overnight import opening_resolution, opening_review, opening_update, opening_window
 from finscope_market_data.overnight.models import MinuteBar
 
@@ -117,6 +118,24 @@ def _stats(rows, fields):
             'verified': opening_marks.direction_scores([r for r in paired if r['verified']], fields)}
 
 
+def _locations(studies, report, results):
+    expected = report.get('openingLocationByStock', [])
+    if not studies and not expected:
+        return
+    # Re-derive same-fee settlements (including conflicts) from the original windows.
+    windows = [w for group in report['groups'] for w in group['windows']]
+    ranked = opening_review.activity_quota_by_stock(windows)
+    observed = opening_location_forward.by_stock(studies, ranked)
+    count = sum(len(s['groups']) for s in studies)
+    if not observed or observed != expected or sum(len(g['days']) for g in observed) != count:
+        raise ValueError('Location results do not match sealed decisions and settlements')
+    paired = {g['costBps']: g for g in results if g['mode'] == 'FROZEN_PAIR'}
+    for group in observed:
+        if group['costBps'] not in paired:
+            raise ValueError('Missing sealed location pair')
+        paired[group['costBps']]['openingLocation'] = group
+
+
 def compare(inputs):
     flat_history = 'flatHistoryVersion' in inputs
     activity_shift = 'activityShiftVersion' in inputs
@@ -148,6 +167,7 @@ def compare(inputs):
                     outcomes[window['day'], row['reportId']].add(
                         (row['code'], row['close'], row['probability'], move, row['verified']))
     sessions, groups = {}, defaultdict(list)
+    studies = []
     for item in inputs['evidence']:
         plan = item['plan']
         day = plan['day']
@@ -160,6 +180,11 @@ def compare(inputs):
         orders = {}
         if ranked and mode == 'FROZEN_PAIR' and through >= opening_window.bounds(day)[1]:
             orders = opening_liquidity.pooled(plan['groups'], item['quotes'])
+        if ranked and 'locationStudy' in item:
+            study = item['locationStudy']
+            if not orders or not opening_location_forward.verified(study, plan, item['quotes'], through):
+                raise ValueError('Invalid sealed opening location study')
+            studies.append(study)
         if mode == 'REFIT_ON_FROZEN_BAR' and item['refit']['model']:
             refit = item['refit']
             sessions[day] = {'trainingThrough': refit['model']['through'],
@@ -220,4 +245,5 @@ def compare(inputs):
         actual = [(g['costBps'], g['activityQuota']) for g in results if 'activityQuota' in g]
         if actual != expected:
             raise ValueError('Activity quota does not match the sealed lists')
+        _locations(studies, report, results)
     return results

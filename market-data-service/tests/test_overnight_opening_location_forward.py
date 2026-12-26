@@ -2,9 +2,12 @@ from copy import deepcopy
 from datetime import timedelta
 import json
 
+import pytest
+
+from finscope_market_data.overnight import opening_frozen
 from finscope_market_data.overnight import opening_location as location, opening_location_forward as forward
 from finscope_market_data.overnight import opening_review, opening_window as window
-from test_overnight_opening_frozen import evidence
+from test_overnight_opening_frozen import cli, evidence
 from test_overnight_opening_update import CODES, DAY, END, START, flow, mixed_opening, opening, outcome, price
 
 
@@ -154,3 +157,41 @@ def test_different_fees_separate_the_same_name_and_only_verified_outcomes_count(
     assert second['verified']['allNonUp']['correct'] == 1
     ranked[0]['days'][0]['rows'].pop()
     assert forward.by_stock([record], ranked) == [second]
+
+
+def test_offline_study_rechecks_sealed_history_and_first_settlements(mixed_opening, evidence, tmp_path):
+    auto, now, _ = mixed_opening
+    through = START.replace(hour=11)
+    with auto.service.store.connect() as db:
+        old = opening_frozen.capture(db, through, 1, activity_shift=True)
+    assert 'openingLocation' not in cli.evaluate(old)['groups'][0]
+    now[0] = END
+    auto.tick()
+    with auto.service.store.connect() as db:
+        inputs = opening_frozen.capture(db, through, 1, activity_shift=True)
+    original = deepcopy(inputs)
+    result = cli.evaluate(inputs)
+    assert inputs == original
+    study, = inputs['report']['openingLocationByStock']
+    assert result['groups'][0]['openingLocation'] == study
+    assert not result['eligible']
+    text = cli.markdown(result)
+    assert '09:40 后封存' in text and '09:40:00' in text and '只重定中心' in text
+    assert '漏涨' in text and '判涨缺价' in text
+    snapshot = tmp_path / 'saved.json'
+    snapshot.write_text(json.dumps(result, allow_nan=False))
+    cli.run(None, tmp_path / 'again', archive=snapshot, activity_shift=True)
+    report, = (tmp_path / 'again').glob('*.md')
+    assert report.read_text() == text
+    bad = deepcopy(inputs)
+    bad['evidence'][0]['locationStudy']['history'].pop()
+    with pytest.raises(ValueError, match='location study'):
+        cli.evaluate(bad)
+    bad = deepcopy(inputs)
+    bad['evidence'][0].pop('locationStudy')
+    with pytest.raises(ValueError, match='Location results'):
+        cli.evaluate(bad)
+    bad = deepcopy(inputs)
+    bad['report']['openingLocationByStock'][0]['comparison']['location']['correct'] += 1
+    with pytest.raises(ValueError, match='Location results'):
+        cli.evaluate(bad)
