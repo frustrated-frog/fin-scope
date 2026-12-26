@@ -54,6 +54,8 @@ def prepare(tmp_path, monkeypatch):
 def test_full_pipeline_and_replay_are_reproducible_and_input_damage_is_isolated(tmp_path, monkeypatch):
     baseline, dates, tape = prepare(tmp_path, monkeypatch)
     assert quality_archive.read(tmp_path, baseline, dates) is None
+    with pytest.raises(ValueError, match="只读"):
+        quality_study.run(tmp_path, align_ratios=True)
     with pytest.raises(ValueError, match="没有已封存"):
         quality_study.run(tmp_path, check_only=True)
     report = quality_study.run(tmp_path)

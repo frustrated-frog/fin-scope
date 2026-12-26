@@ -54,12 +54,17 @@ def record(root, through):
                 signals=len(material["scores"]))
 
 
-def overlap(root, days):
+def overlap(root, days, *, align=None):
+    """With a private in-memory copy, substitute only the two fields archived in both vintages."""
     matched, extra, absent, changed = 0, 0, 0, 0
+    fields = {"cap": 0, "pe": 0}
+    codes, exposures = set(), 0
+    grid = quality_inputs.snapshot_dates(days) if align is not None else {}
     available = {d for kind, d in quality_inputs.needed(days) if kind == "ratios"}
     common = sorted(available.intersection(protocol.signals(days)))
     for day in common:
-        values = quality_inputs.read(root, "ratios", day)["result"]
+        values = (quality_inputs.read(root, "ratios", day)["result"] if align is None
+                  else align["ratios", day])
         prior = archive.valuation_rows(root / archive.FOLDER / DB_NAME, day)
         if not prior:
             raise ValueError("旧估值截面缺失")
@@ -70,9 +75,21 @@ def overlap(root, days):
                 absent += 1
             elif (values[code][0], values[code][2]) != (cap, pe):
                 changed += 1
+                fields["cap"] += int(values[code][0] != cap)
+                fields["pe"] += int(values[code][2] != pe)
+                codes.add(code)
+                if align is not None:
+                    for signal, months in grid.items():
+                        if day in months:
+                            factors, _ = quality_scores.disclosed(align, code, signal, quality_inputs.periods(signal))
+                            exposures += int(factors is not None)
+                    values[code][0], values[code][2] = cap, pe
             else:
                 matched += 1
-    return dict(days=len(common), matched=matched, extra=extra, absent=absent, changed=changed)
+    if align is not None and (extra or absent):
+        raise ValueError("估值截面代码发生变化，不支持仅替换市值和市盈率")
+    return dict(days=len(common), matched=matched, extra=extra, absent=absent, changed=changed,
+                changedCodes=len(codes), fields=fields, disclosedPairs=exposures if align is not None else None)
 
 
 def compare(root):

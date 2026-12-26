@@ -60,7 +60,9 @@ def backtest(root, tape, dates, baseline, references, samples, *, check_only):
                 summary=quality_evidence.summarize(rows, baseline["launches"], years, coverage))
 
 
-def run(root, *, check_only=False):
+def run(root, *, check_only=False, align_ratios=False):
+    if align_ratios and not check_only:
+        raise ValueError("只读复核才允许临时替换旧估值")
     baseline = forward.load_baseline(root)
     original = results.read(root)
     reviewed = results.read(root, reviewed=True)
@@ -73,6 +75,10 @@ def run(root, *, check_only=False):
     if sealed.digest(tape.sources) != reviewed["study"]["coverage"]["inputDigest"]:
         raise ValueError("历史行情、估值或分配与公告校准研究不一致")
     data, sources = quality_inputs.load(root, tape.days)
+    if align_ratios:
+        from .quality_prefix import overlap
+        changes = overlap(root, tape.days, align=data)
+        LOG.info("仅在内存中恢复旧档市值与市盈率，须逐项通过原始档案核验 %s", changes)
     LOG.info("财务输入共 %d 期，正在逐月评分", len(sources))
     samples = quality_scores.frames(tape, data)
     del data
@@ -88,9 +94,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="沪深质量成长五年回放，独立复算全部账本")
     parser.add_argument("--root", type=Path, default=Path("data"))
     parser.add_argument("--verify", action="store_true", help="只读重放，核对已封存的输入、打分、原账本和统计")
+    parser.add_argument("--align-ratios", action="store_true", help="仅限 --verify，检查重叠估值改回原值后是否一致")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
-    report = run(args.root, check_only=args.verify)
+    report = run(args.root, check_only=args.verify, align_ratios=args.align_ratios)
     print(report["digest"], report["checks"], report["summary"]["gates"])
     for rule in RULES:
         full, recent = [r["accounts"][rule]["base"] for r in report["launches"][:2]]
