@@ -4,22 +4,26 @@ import { ExecutionReview, PriorReview, ResearchNotes } from './LongHorizonDetail
 import { HorizonReview } from './HorizonReview';
 import { HorizonStyles } from './HorizonStyles';
 import { CashLaunches } from './CashLaunches';
+import { CandidateValidation } from './CandidateValidation';
 import {
   money, pct, phases, points, ratio, recipes, signed, states, tone, useHorizonReport,
   type Evaluation, type Period, type Ready, type Rule, type Study,
 } from './longHorizonReport';
 import './LongHorizon.css';
 
-type Selection = { rule: string; period: string; view: string };
+type Selection = { rule: string; period: string; view: string; launch?: 'full' | 'holdout' };
 type SetSelection = (change: Partial<Selection>) => void;
-const pages = [['compare', '策略对照'], ['styles', '风格对照'], ['starts', '不同起点'], ['execution', '成交与压力测试'],
+const pages = [['compare', '策略对照'], ['validation', '候选核验'], ['styles', '风格对照'],
+  ['starts', '不同起点'], ['execution', '成交与压力测试'],
   ['review', '收益来源与复核'], ['archive', '原研究复盘'], ['notes', '资料与规则']];
 
-function initial(): Selection {
+function initial(snapshot?: Ready): Selection {
   const url = new URLSearchParams(window.location.search);
-  const view = url.get('horizonView') || '';
+  const view = url.get('horizonView') || (snapshot?.earningsCheck ? 'validation' : 'compare');
+  const launch = url.get('horizonLaunch');
   return {
     view: pages.some(([id]) => id === view) ? view : 'compare',
+    launch: launch === 'full' || launch === 'holdout' ? launch : undefined,
     period: url.get('horizonPeriod') || 'holdout',
     rule: url.get('horizonRule') || 'L1',
   };
@@ -135,8 +139,12 @@ function Review({ report, selection, choose }: { report: Ready; selection: Selec
   if (selection.view === 'notes') {
     return <ResearchNotes report={report} />;
   }
+  if (selection.view === 'validation') {
+    return <CandidateValidation report={report} initialKind={selection.launch}
+      open={(key, launch) => choose({ view: 'starts', rule: key, launch })} />;
+  }
   if (selection.view === 'starts') {
-    return report.cashStarts ? <CashLaunches data={report.cashStarts} initial={rule.key} /> :
+    return report.cashStarts ? <CashLaunches data={report.cashStarts} initial={selection.rule} initialKind={selection.launch} /> :
       <p role="status">该截点缺少多起点复验，请查看已封存的连续账户。</p>;
   }
   return <>
@@ -157,13 +165,16 @@ function Review({ report, selection, choose }: { report: Ready; selection: Selec
 
 export function LongHorizon({ snapshot }: { snapshot?: Ready }) {
   const { report, reload, error } = useHorizonReport(snapshot);
-  const [selection, select] = useState(initial);
+  const [selection, select] = useState(() => initial(snapshot));
   function choose(change: Partial<Selection>) {
     const next = { ...selection, ...change };
     const url = new URL(window.location.href);
     url.searchParams.set('horizonRule', next.rule);
     url.searchParams.set('horizonPeriod', next.period);
     url.searchParams.set('horizonView', next.view);
+    if (next.launch) {
+      url.searchParams.set('horizonLaunch', next.launch);
+    }
     if (!snapshot) {
       window.history.replaceState(window.history.state, '', url);
     }
@@ -180,6 +191,8 @@ export function LongHorizon({ snapshot }: { snapshot?: Ready }) {
         <button type="button" onClick={reload} disabled={!error && !report}>重新读取</button>}
     </header>
     {error && <p role="alert">{error}</p>}
+    {report?.status === 'READY' && report.study.version === 'cn-long-v1' &&
+      <p className="lh-warn">正在查看分币取整修正前的历史档案。此版本不并入后续候选留样。</p>}
     {report?.status === 'READY' && report.supplementError && <p role="alert">{report.supplementError}</p>}
     {report?.status === 'READY' && report.styleError && <p role="alert">{report.styleError}</p>}
     {report?.status === 'READY' && report.startsError && <p role="alert">{report.startsError}</p>}

@@ -120,6 +120,20 @@
 .lh-prior .lh-picker input[type=search] { width: 206px; color: var(--st-ink); background: var(--st-bg); margin-left: auto; }
 .lh-prior tbody th { max-width: 245px; overflow: hidden; text-overflow: ellipsis; }
 .lh-notes p { line-height: 1.8; }
+.lh-validation { grid-template-columns: minmax(505px, 1fr) minmax(0, 1fr); align-items: start; }
+.lh-validation .lh-stack { display: grid; gap: 10px; min-width: 0; }
+.lh-validation .lh-kpis { grid-template-columns: .8fr .8fr 1.25fr 1.15fr; margin-top: 7px; }
+.lh-validation .lh-kpis dd { font-size: 14px; }
+.lh-validation tbody th button {
+  background: transparent;
+  border-color: transparent;
+  padding: 2px 0;
+  color: var(--st-cyan);
+}
+.lh-validation :is(td, th) { padding-inline: 4px; }
+.lh-variation tr[data-baseline=true] { background: var(--st-accent-soft); }
+.lh-variation tr[data-group=true] { border-top: 2px solid var(--st-line); }
+.lh-variation td { height: 34px; }
 .lh-notices a { color: var(--st-cyan); text-underline-offset: 3px; }
 .lh-notices tr[data-in-period=true] { background: var(--st-accent-soft); }
 .lh-launches .lh-kpis { margin: 9px 0 5px; }

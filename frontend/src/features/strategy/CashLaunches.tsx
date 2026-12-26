@@ -34,7 +34,9 @@ function Scenarios({ launch, rule, code, scenario, choose }: {
   </section>;
 }
 
-export function CashLaunches({ data, initial }: { data: CashStarts; initial: string }) {
+export function CashLaunches({ data, initial, initialKind = 'holdout' }: {
+  data: CashStarts; initial: string; initialKind?: 'full' | 'holdout';
+}) {
   const [rule, select] = useState(Object.keys(rules).includes(initial) ? initial : 'L4');
   const [scenario, change] = useState('base');
   const [code, compare] = useState('512890');
@@ -42,7 +44,7 @@ export function CashLaunches({ data, initial }: { data: CashStarts; initial: str
   const launches = data.launches.filter(row => row.kind === 'year');
   const years = Array.from(new Set(launches.map(row => row.start.slice(0, 4))));
   const calendar = launches.filter(row => row.start.slice(5, 7) === '01');
-  const [selected, pick] = useState(data.launches[1]);
+  const [selected, pick] = useState(() => data.launches.find(row => row.kind === initialKind) ?? data.launches[1]);
   const totals = data.summary[rule][scenario];
   const choices = [data.launches[0], data.launches[1], ...calendar];
   return <>

@@ -89,11 +89,33 @@ export type CashStarts = {
     median: number; pending: number; worstDrawdown: number;
   }>>;
 };
+type EarningsRow = Outcome & { withoutLeaders: number; missingSelections: number; months: number; basisGaps: number };
+export type EarningsInterval = {
+  signal: string; start: string; end: string; fund: number; pairedStart: string; pairedFund: number;
+  rows: Record<string, EarningsRow>;
+};
+export type EarningsCheck = {
+  baseline: string; target: string; digest: string;
+  intervals: { full: EarningsInterval; holdout: EarningsInterval };
+};
+export type ForwardReview = {
+  months: number; through: string; start: string; mode: 'SCORES_VERIFIED' | 'REPLAY_ONLY'; pending: boolean;
+  checks: { day: string; state: 'MATCH' | 'MISSING' | 'CHANGED' }[];
+  accounts: Launch['accounts']; references: Record<string, number>;
+  firstReview: Record<string, Rule['test']> | null;
+};
+export type ForwardStatus = {
+  registered: string; digest: string; captured: number; missed: string[];
+  rules: { primary: string; secondary: string; target: string; minMonths: number; start: string };
+  upcoming: { day: string; start: string; cutoff: string } | null; latest: ForwardReview | null;
+};
 export type Ready = {
   status: 'READY'; through: string; study: Study; archive: PriorStudies; createdAt: string; digest: string; proof: string;
   supplement?: Supplement; supplementError?: string;
   styleFunds?: StyleFunds; styleError?: string;
   cashStarts?: CashStarts; startsError?: string;
+  forward?: ForwardStatus; forwardError?: string;
+  earningsCheck?: EarningsCheck; earningsError?: string;
 };
 type Report = Ready | { status: 'NOT_RUN'; through: string; archive: PriorStudies };
 

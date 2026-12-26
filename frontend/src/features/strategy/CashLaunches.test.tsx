@@ -1,8 +1,9 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { CandidateValidation, ForwardEvidence } from './CandidateValidation';
 import { CashLaunches } from './CashLaunches';
-import type { CashStarts, Launch } from './longHorizonReport';
+import type { CashStarts, EarningsCheck, ForwardStatus, Launch } from './longHorizonReport';
 
 function sample(): CashStarts {
   const cases = Object.fromEntries(['base', 'friction', 'delay', 'smaller', 'larger'].map(id =>
@@ -46,4 +47,77 @@ test('links cash start, reference, rule and charge selection without mixing part
   expect(heatmap.getByRole('button', { name: '2022-02 起步 +20.0' })).toHaveAttribute('aria-pressed', 'true');
   await user.click(within(calendar).getByRole('button', { name: '2022' }));
   expect(screen.getByText(/空仓启动/)).toHaveTextContent('2022-01-04 至 2022-12-30');
+});
+
+function sampleForward(): ForwardStatus {
+  return {
+    registered: '2026-12-27T01:00:00+08:00', digest: 'valid', captured: 0, missed: [], latest: null,
+    rules: { primary: 'EP_ONLY', secondary: 'L4', minMonths: 18, target: '512890', start: '2026-12-31T15:00:00+08:00' },
+    upcoming: { day: '2026-12-31', start: '2026-12-31T15:00:00+08:00', cutoff: '2027-01-04T09:15:00+08:00' },
+  };
+}
+
+function checks(cash: CashStarts): EarningsCheck {
+  function interval(row: Launch) {
+    const net = row.accounts.EP_ONLY.base.net;
+    const item = { net, pending: 0, basisGaps: 4, drawdown: -.08, costRate: .012, exposure: .80, fills: 13, months: 12,
+      withoutLeaders: net - .05, missingSelections: 5 };
+    const keys = ['L1', 'W25', 'EP_ONLY', 'W75', 'VALUE', 'LOW', 'HIGH', 'ALIGNED', 'LAG'];
+    return { ...row, fund: .10, pairedStart: row.start, pairedFund: .10, rows: Object.fromEntries(keys.map(k => [k, item])) };
+  }
+  return { baseline: cash.digest, target: '512890', digest: 'checked',
+    intervals: { full: interval(cash.launches[0]), holdout: interval(cash.launches[1]) } };
+}
+
+test('separates the prospective clock from the historical period and links both candidate ledgers', async () => {
+  const user = userEvent.setup();
+  const cashStarts = sample();
+  const forward = sampleForward();
+  const report = { forward, cashStarts, earningsCheck: checks(cashStarts) };
+  const open = vi.fn();
+  const { rerender } = render(<CandidateValidation report={report} open={open} />);
+  const table = screen.getByRole('table', { name: '盈价比权重与缺失敏感性' });
+  expect(table).toHaveTextContent('+23.00%');
+  expect(screen.getByText('0 / 18')).toBeInTheDocument();
+  expect(screen.getByText(/2027-01-04 09:15 前/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '留出起点' }));
+  expect(table).toHaveTextContent('+9.00%');
+  expect(table).not.toHaveTextContent('+23.00%');
+  expect(screen.getByText('尚无完整月')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'L1 加盈价比 →' }));
+  expect(open).toHaveBeenCalledWith('EP_ONLY', 'holdout');
+  report.earningsCheck.baseline = 'other';
+  rerender(<CandidateValidation report={report} open={open} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('多起点账本不符');
+  expect(screen.queryByRole('table', { name: '盈价比权重与缺失敏感性' })).not.toBeInTheDocument();
+});
+
+test('a missing pre-open score invalidates the whole path and cannot be displayed as verified', () => {
+  const data = sampleForward();
+  const row = sample().launches[0];
+  data.missed = ['2026-12-31'];
+  data.upcoming = null;
+  data.latest = { start: '2027-01-04', through: '2027-01-29', months: 1, mode: 'REPLAY_ONLY',
+    checks: [{ day: '2026-12-31', state: 'MISSING' }], accounts: row.accounts, references: row.references,
+    firstReview: null, pending: false };
+  const { rerender } = render(<ForwardEvidence data={data} />);
+  expect(screen.getByText('仅历史回放')).toBeInTheDocument();
+  expect(screen.getByText('0 / 18')).toBeInTheDocument();
+  data.latest.mode = 'SCORES_VERIFIED';
+  rerender(<ForwardEvidence data={data} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('暂停展示');
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  data.latest.checks[0].state = 'MATCH';
+  data.captured = 1;
+  data.missed = [];
+  rerender(<ForwardEvidence data={data} />);
+  expect(screen.getByText('1 / 18')).toBeInTheDocument();
+  expect(screen.getByText('事前评分已核验 · 成交为模拟')).toBeInTheDocument();
+});
+
+test('keeps a full-period candidate on the corresponding independent cash book', () => {
+  render(<CashLaunches data={sample()} initial="EP_ONLY" initialKind="full" />);
+  expect(screen.getByLabelText('多起点规则')).toHaveValue('EP_ONLY');
+  expect(screen.getByText(/空仓启动/)).toHaveTextContent('2022-01-04 至 2026-12-25');
+  expect(screen.getByRole('table', { name: '同一起点的压力对照' })).toHaveTextContent('+23.00%');
 });
