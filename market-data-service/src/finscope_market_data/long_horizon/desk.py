@@ -164,8 +164,14 @@ def report(path, through=END, *, prior=False):
             except (KeyError, OSError, ValueError, TypeError):
                 record["startsError"] = "多起点账户未通过核验，已保留其他复验结果"
         if through == END and not prior and "cashStarts" in record:
-            from . import early_public, earnings_check, forward
+            from . import early_public, earnings_check, forward, income_public
             add_quality(path.parent, record)
+            try:
+                income = income_public.public(path.parent, record["styleFunds"])
+                if income:
+                    record["incomeStrength"] = income
+            except (KeyError, OSError, ValueError, TypeError, IndexError, ArithmeticError):
+                record["incomeError"] = "派现强度的行情、账本或估值复核不一致，其他研究仍可查阅"
             try:
                 earlier = early_public.public(path.parent)
                 if earlier:
