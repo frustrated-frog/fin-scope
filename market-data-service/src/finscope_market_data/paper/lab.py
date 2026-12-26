@@ -31,7 +31,7 @@ from .tail_experiment import RidgeRequest
 from .timeframes import ForwardFeatures
 from .datasets import ResearchDatasets
 from . import attribution, cross_targets, decision_inputs, forward_attribution, ledger_factor_risk
-from . import minute_continuity, minute_poll, minute_sources, performance_ledger
+from . import minute_continuity, minute_poll, minute_sources, minute_watch, performance_ledger
 from .actions import read_actions, verified_dates
 from .action_history import ActionHistoryCache
 from .engine import RANKED_ENGINE, INTERVAL, SHANGHAI, Rule, advance, money, new_book, synchronize_signals, valid_bar
@@ -150,7 +150,7 @@ class PaperLab:
                 id INTEGER NOT NULL, at TEXT NOT NULL, point TEXT NOT NULL, PRIMARY KEY(id,at));
             """ + decision_inputs.SCHEMA + minute_poll.SCHEMA
                 + ("" if hasattr(self, "source_path") else
-                   cross_opening_log.SCHEMA + minute_continuity.SCHEMA + minute_sources.SCHEMA))
+                   cross_opening_log.SCHEMA + minute_continuity.SCHEMA + minute_sources.SCHEMA + minute_watch.SCHEMA))
             _ensure_account_lifecycle(db)
             yield db
 
@@ -973,6 +973,8 @@ class PaperLab:
         async with asyncio.TaskGroup() as workers:
             workers.create_task(minute_poll.guard_trading_hours(stop, stamp))
             workers.create_task(minute_poll.guard_trading_hours(stop, stamp, system_sleep=True))
+            if not hasattr(self, "source_path"):
+                workers.create_task(minute_watch.maintain(self, stop, stamp))
             reconcile = True
             while not stop.is_set():
                 started = stamp()
@@ -1054,6 +1056,12 @@ class PaperLab:
         @router.post("/versions/desk-studies")
         def desk_study(query: desk_replay.StudyQuery):
             try:
+                if query.mode == "minuteExecution":
+                    if query.version != 1:
+                        raise ValueError("盘中自动验收为普通模拟全账户报告")
+                    with self.db() as db:
+                        db.execute("BEGIN")
+                        return minute_watch.read(db, stamp(), query.date)
                 if query.mode == "minuteSources":
                     from .existing_strategy_forward import MOMENTUM_KEY
                     from .minute_review import source_history
