@@ -8,7 +8,8 @@ from statistics import fmean
 from finscope_market_data.forecast.trading_calendar import next_session, previous_session
 from finscope_market_data.overnight import (
     continuation, continuation_evidence, distribution_review, environment, environment_review, return_distribution,
-    loss_guard, loss_review, opening_review, opening_update, regime_model, regime_review, scan_path, staged_forecast,
+    loss_guard, loss_review, morning_pool, opening_review, opening_update, regime_model, regime_review, scan_path,
+    staged_forecast,
     tail_calibration, tail_holdout, tail_selection, tail_selection_review,
 )
 from finscope_market_data.overnight.source_comparison import on_time
@@ -171,6 +172,7 @@ def frozen(db, through):
             value.pop('selection', None)
             value.pop('tailCalibration', None)
             value.pop('morningMove', None)
+            value.pop('morningPool', None)
             value.pop('lossGuard', None)
             value.pop('regime', None)
         staged = value.get('staged') or {}
@@ -546,6 +548,8 @@ def selection_board(store, job, now):
             board['calibration'] = calibration
             if continuation_evidence.morning_matches(study, key, study['costBps']):
                 board['morning'] = study['morningMove']
+                if morning_pool.matches(study):
+                    board['morningPool'] = study['morningPool']
         return board
     if study.get('selectionError'):
         return None

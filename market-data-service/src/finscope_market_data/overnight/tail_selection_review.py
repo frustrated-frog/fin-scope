@@ -6,7 +6,7 @@ from statistics import fmean
 
 from finscope_market_data.discovery.daily_matrix import number
 from finscope_market_data.forecast.trading_calendar import next_session
-from finscope_market_data.overnight import continuation_evidence, morning_move, source_comparison
+from finscope_market_data.overnight import continuation_evidence, morning_move, morning_pool, source_comparison
 from finscope_market_data.overnight import tail_benchmark, tail_calibration, tail_selection as model
 from finscope_market_data.overnight.joint_learning import LOSS_THRESHOLD
 from finscope_market_data.overnight.v2_execution import simulate
@@ -492,5 +492,10 @@ def summarize(db, daily, through, replay):
                        'history': [detail(w) for w in windows],
                        'accounts': [{k: v for k, v in b.items() if k not in ('events', 'flags', 'curve')}
                                     for b in books]})
-    return {'version': model.VERSION, 'target': model.TARGET, 'groups': groups, 'latest': latest,
-            'holdoutStart': HOLDOUT_START, 'holdoutEnd': HOLDOUT_END}, accounts
+    result = {'version': model.VERSION, 'target': model.TARGET, 'groups': groups, 'latest': latest,
+              'holdoutStart': HOLDOUT_START, 'holdoutEnd': HOLDOUT_END}
+    if not replay:
+        comparison = morning_pool.review(daily)
+        if comparison:
+            result['morningPoolByStock'] = comparison
+    return result, accounts
