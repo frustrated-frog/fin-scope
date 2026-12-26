@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { openingProbability } from './overnightOpeningFormat';
 import type { OpeningFlatHistoryQuota, OpeningRow } from './overnightTailSelectionTypes';
 
 type Pair = OpeningRow & { resolutionProbability: number; flatHistoryProbability: number };
@@ -11,14 +12,6 @@ const reasons = {
   NO_CALIBRATION: '缺少量价校准',
 };
 const status = { NO_QUOTE: '缺首根行情', PENDING: '等待十点', MISSING_EXIT: '缺结算', EX_DATE: '除权剔除' };
-
-function probability(value: number) {
-  const shown = `${(value * 100).toFixed(2)}%`;
-  if (shown === '50.00%' && value !== .5) {
-    return (value > .5 ? '>' : '<') + shown;
-  }
-  return shown;
-}
 
 function changed(row: Pair) {
   return row.resolutionProbability > .5 && row.flatHistoryProbability <= .5;
@@ -112,7 +105,7 @@ export function OvernightOpeningFlatHistory({ rows, quota, formatMove }: {
       <th scope="row"><small>{row.code}</small>{row.name}</th>
       <td>{row.flatHistorySamples != null && row.flatHistoryFlats != null
         ? `${row.flatHistoryFlats} / ${row.flatHistorySamples}` : '缺少记录'}</td>
-      <td>{probability(row.resolutionProbability)}</td><td>{probability(row.flatHistoryProbability)}</td>
+      <td>{openingProbability(row.resolutionProbability)}</td><td>{openingProbability(row.flatHistoryProbability)}</td>
       <td>{row.flatHistoryReason ? reasons[row.flatHistoryReason] : changed(row) ? '涨 → 未涨' : '方向不变'}</td>
       {ready && ready.slots > 0 && <td>{ready.added.includes(row.code) ? '换入'
         : ready.removed.includes(row.code) ? '换出' : row.resolutionProbability > .5 ? '保留' : '未入选'}</td>}

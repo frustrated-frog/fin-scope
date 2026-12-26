@@ -180,6 +180,7 @@ export interface OpeningGroup extends OpeningMetrics {
   extremes?: OpeningExtremes;
   windows: Array<OpeningMetrics & {
     day: string; signalDate: string; trainingThrough: string; family: EstimateFamily; rows: OpeningRow[];
+    rankingClosed?: boolean;
     levelOnly?: boolean;
     priceCheck?: OpeningPriceCheck;
     flatHistoryQuota?: OpeningFlatHistoryQuota;
@@ -193,10 +194,47 @@ export interface OpeningGroup extends OpeningMetrics {
   }>;
 }
 
+type OpeningCallCount = { correct: number; hits: number; falseAlarms: number; missing: number };
+
+interface OpeningRotationScore {
+  version: string;
+  days: number;
+  quotes: number;
+  samples: number;
+  slots: number;
+  allUp: number;
+  allNonUp: number;
+  primary: OpeningCallCount & { slots: number };
+  activity: OpeningCallCount;
+  trial: OpeningCallCount;
+  vsActivity: { replaced: number; minCorrectGain: number; maxCorrectGain: number };
+  unanimousLists: number;
+  tied: number;
+}
+
+export interface OpeningRotationRow {
+  code: string;
+  name?: string | null;
+  cutoffs: string[];
+  probability: number;
+  activityShiftProbability: number;
+  rotationSelected: boolean;
+  status: Exclude<OpeningRow['status'], 'NO_QUOTE'> | 'CONFLICT';
+  verified?: boolean;
+  actualMove?: number;
+}
+
+export interface OpeningRotation {
+  costBps: number;
+  comparison: OpeningRotationScore;
+  days?: Array<{ day: string; comparison: OpeningRotationScore; rows: OpeningRotationRow[] }>;
+}
+
 export interface OpeningReport {
   origin: 'FORWARD' | 'REPLAY';
   through: string;
   groups: OpeningGroup[];
+  activityQuotaByStock?: OpeningRotation[];
   skipped: Array<{ day: string; reason: 'NOT_FROZEN' | 'UNVERIFIED' | 'SHORT' | 'NO_TAIL' }>;
 }
 

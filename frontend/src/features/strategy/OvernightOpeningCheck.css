@@ -20,6 +20,11 @@
 }
 .on-opening-quota b { font-weight: 500; color: var(--on-focus); }
 .on-opening-quota span[title] { color: var(--muted); margin-left: auto; cursor: help; }
+.on-rotation summary:focus-visible { outline: 2px solid var(--overnight-blue); outline-offset: 3px; }
+.on-rotation .on-direction-header { margin: 10px 0 6px; font-size: 12px; }
+.on-rotation > table tbody tr:last-child th,
+.on-rotation tr[data-current=true] .on-rotation-choice { color: var(--on-focus); }
+.on-rotation .on-check-scroll tbody tr[data-current=true] th { box-shadow: inset 2px 0 var(--overnight-blue); }
 .on-opening .on-opening-direction tr > * { padding-inline: 5px; }
 .on-opening .on-opening-direction tbody tr:nth-child(2) th { color: var(--on-focus); }
 .on-opening .on-extreme-scores tr > * { padding: 6px 5px; }

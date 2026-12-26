@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import type { ShadowSummary } from './overnightShadowTypes';
-import type { OpeningPriceCheck, OpeningReport } from './overnightTailSelectionTypes';
+import type { OpeningPriceCheck, OpeningReport, OpeningRotation } from './overnightTailSelectionTypes';
 import { OvernightOpeningCheck } from './OvernightOpeningCheck';
 
 const through = '2026-12-22T18:56:00';
@@ -17,6 +17,84 @@ const openingReplay: OpeningReport = { origin: 'REPLAY', through, skipped: [], g
   { ...stats, cutoff: '14:45', costBps: 20, days: 2, windows: [latest,
     { ...latest, day: '2026-12-21', signalDate: '2026-12-18', rows: [{ ...latest.rows[0], name: '样本乙' }] }] },
 ] };
+
+const rotationSummary = {
+  version: 'opening-activity-quota-v1', days: 1, quotes: 4, samples: 2, slots: 2, allUp: 1, allNonUp: 1,
+  unanimousLists: 0, tied: 0, primary: { slots: 1, hits: 0, correct: 1, falseAlarms: 0, missing: 1 },
+  activity: { hits: 0, correct: 0, falseAlarms: 1, missing: 1 },
+  trial: { hits: 1, correct: 2, falseAlarms: 0, missing: 1 },
+  vsActivity: { replaced: 1, minCorrectGain: 2, maxCorrectGain: 2 },
+};
+const rotation: OpeningRotation = { costBps: 20, comparison: rotationSummary, days: [{
+  day: latest.day, comparison: rotationSummary, rows: [
+    { code: 'A', cutoffs: ['14:30', '14:45'], name: '换入样本', probability: .48, activityShiftProbability: .5,
+      rotationSelected: true, status: 'SETTLED', actualMove: .02, verified: true },
+    { code: 'B', cutoffs: ['14:30'], name: '换出样本', probability: .49, activityShiftProbability: .50001,
+      rotationSelected: false, status: 'SETTLED', actualMove: -.01, verified: false },
+    { code: 'C', cutoffs: ['14:30', '14:45'], probability: .52, activityShiftProbability: .53,
+      rotationSelected: true, status: 'CONFLICT' },
+    { code: 'D', cutoffs: ['14:45'], probability: .5, activityShiftProbability: .49,
+      rotationSelected: false, status: 'MISSING_EXIT' },
+  ],
+}] };
+
+test('keeps a deduplicated rotation on the correct fee, day and frozen source', async () => {
+  const group = openingReplay.groups[0];
+  const closed = { ...group, windows: group.windows.map(w => ({ ...w, rankingClosed: true })) };
+  const opening: OpeningReport = { ...openingReplay, origin: 'FORWARD',
+    groups: [closed, { ...closed, costBps: 35 }], activityQuotaByStock: [rotation] };
+  const replay = { ...opening, origin: 'REPLAY' as const };
+  render(<OvernightOpeningCheck data={{ forward, opening, openingReplay: replay }}
+    cutoff="14:45" onCutoffChange={vi.fn()} />);
+  const title = /合并核验 · 同名额重排/;
+  const summary = screen.getByText(title);
+  expect(summary).toHaveTextContent('14:30 + 14:45 · 去重后 4 只 · 判涨 2 只 · 换股 1 次');
+  await userEvent.click(summary);
+  const table = screen.getByRole('table', { name: '合并名单当日方向核验' });
+  expect(within(table).getByText('100.0%').closest('tr')).toHaveTextContent('同名额重排');
+  const changes = screen.getByRole('table', { name: '合并名单换股明细' });
+  expect(within(changes).getAllByRole('row')).toHaveLength(3);
+  expect(within(changes).getByText('补回漏涨').closest('tr')).toHaveTextContent('14:30 / 14:45');
+  expect(within(changes).getByText('避免误报').closest('tr')).toHaveTextContent('>50.00%');
+  await userEvent.click(screen.getByRole('button', { name: '全部 4' }));
+  expect(within(changes).getAllByRole('row')).toHaveLength(5);
+  expect(within(changes).getByText('两档结算冲突').closest('tr')).toHaveTextContent('保留');
+  expect(within(changes).getByText('缺结算')).toBeVisible();
+  await userEvent.selectOptions(screen.getByLabelText('往返成本'), '35');
+  expect(screen.queryByText(title)).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText('往返成本'), '20');
+  await userEvent.click(screen.getByRole('button', { name: '12-21' }));
+  expect(screen.queryByText(title)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '12-22' }));
+  expect(screen.getByText(title)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '历史回放' }));
+  expect(screen.queryByText(title)).not.toBeInTheDocument();
+});
+
+test('waits for ranking closure and keeps pending zero-quota lists out of hit rates', async () => {
+  const empty = { correct: 0, hits: 0, falseAlarms: 0, missing: 0 };
+  const comparison = { ...rotationSummary, samples: 0, slots: 0, quotes: 1, allUp: 0, allNonUp: 0,
+    activity: empty, trial: empty, primary: { ...empty, slots: 0 },
+    vsActivity: { replaced: 0, minCorrectGain: 0, maxCorrectGain: 0 } };
+  const pending: OpeningRotation = { costBps: 20, comparison, days: [{ day: latest.day, comparison, rows: [
+    { code: 'D', cutoffs: ['14:45'], probability: .5, activityShiftProbability: .49,
+      rotationSelected: false, status: 'PENDING' },
+  ] }] };
+  const display = (rankingClosed: boolean) => {
+    const group = { ...openingReplay.groups[0], windows: [{ ...latest, rankingClosed }] };
+    const opening: OpeningReport = {
+      ...openingReplay, origin: 'FORWARD', groups: [group], activityQuotaByStock: [pending],
+    };
+    return <OvernightOpeningCheck data={{ forward, opening }} cutoff="14:45" onCutoffChange={vi.fn()} />;
+  };
+  const { rerender } = render(display(false));
+  expect(screen.queryByText(/合并核验 · 同名额重排/)).not.toBeInTheDocument();
+  rerender(display(true));
+  await userEvent.click(screen.getByText(/没有判涨名额 · 暂无有效结算/));
+  expect(screen.queryByRole('table', { name: '合并名单当日方向核验' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '只看换股 0' })).toBeDisabled();
+  expect(screen.getByText('等待十点')).toBeVisible();
+});
 
 test('keeps the flat benchmark, the prior net estimate and the selected day distinct', async () => {
   const change = vi.fn();
