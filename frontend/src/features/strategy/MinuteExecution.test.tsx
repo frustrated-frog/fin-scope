@@ -15,7 +15,7 @@ function status(): ExecutionStatus {
     cached: 0, unusedCached: 0, verified: 36, invalid: 0, unverified: 0, partial: 0, early: 0, late: 0,
     standby: 1, recovered: 0, mismatch: 0 };
   const report: ExecutionReport = {
-    day, through: '09:40', closed: false, result: 'REVIEW',
+    day, through: '09:40', closed: false, result: 'REVIEW', session: 'RUNNING',
     polls: { runs: 2, tracked: 2, complete: 2, reconciled: 2, failed: 0, unfinished: 0, outsideWindow: 0, orphaned: 0 },
     totals: { ...good, due: 4, missing: 1, points: 3 },
     accounts: [{ ...good, id: 1, python: false }, { ...good, id: 91, python: true, missing: 1, points: 1, archived: 0 }],
@@ -46,8 +46,8 @@ function status(): ExecutionStatus {
   return { status: 'CURRENT', failure: null, asOf: at('09:46:00'), activatedAt: previous + 'T16:00:00+08:00',
     expected: { day, through: '09:40', dueAt: at('09:45:00') }, nextAt: at('09:50:00'), report,
     checks: [{ ...last, through: '09:35', checkedAt: at('09:40:02'), firstCheckedAt: at('09:40:01') }, last],
-    recent: [{ ...last, checks: 2, expected: 2, onTime: 2 },
-      { ...last, day: previous, through: '15:00', origin: 'HISTORY', checks: 1, expected: 48, onTime: 0 }] };
+    recent: [{ ...last, checks: 2, expected: 2, onTime: 2, session: 'RUNNING' },
+      { ...last, day: previous, through: '15:00', origin: 'HISTORY', checks: 1, expected: 48, onTime: 0, session: 'HISTORY' }] };
 }
 
 afterEach(() => {
@@ -102,6 +102,7 @@ it('历史收线链接可恢复，切换日期后取消旧请求，错误日期�
   expect(screen.getByRole('button', { name: /^09:40 ·/ })).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(screen.getByRole('button', { name: '验收记录' }));
   expect(screen.getByText('启用前')).toBeVisible();
+  expect(screen.getByText(/尚无启用后已收盘的交易日样本/)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: previous }));
   expect(await screen.findByRole('alert')).toHaveTextContent('读取失败');
   expect(window.location.search).toBe('?acceptDay=' + previous);
@@ -139,6 +140,15 @@ it('按下次到期时间刷新，切到后台暂停并在返回前台时立刻�
   view.unmount();
   await advance(600000);
   expect(api).toHaveBeenCalledTimes(4);
+});
+
+it('通过账本核对但有补验时，账户页不能报全天通过', async () => {
+  const data = status();
+  Object.assign(data.report!, { closed: true, through: '15:00', result: 'VERIFIED', session: 'CHECK_GAP' });
+  vi.spyOn(client, 'api').mockResolvedValue(data);
+  render(<MinuteExecution {...props} compact />);
+  expect(await screen.findByText('缺按时检查')).toBeVisible();
+  expect(screen.queryByText('全天通过')).toBeNull();
 });
 
 it('单次请求挂起时超时取消，并保留下一次自动读取', async () => {

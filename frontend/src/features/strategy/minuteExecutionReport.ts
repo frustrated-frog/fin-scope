@@ -6,13 +6,14 @@ import type { Signal } from './MinuteLedger';
 import type { SourceAudit } from './MinuteSources';
 
 type Result = DayCheck['result'];
+type Session = Result | 'HISTORY' | 'RUNNING' | 'CHECK_GAP' | 'COVERAGE_GAP';
 type Origin = 'HISTORY' | 'CATCH_UP' | 'ON_TIME';
 type Check = {
   day: string; through: string; checkedAt: string; firstCheckedAt: string; origin: Origin; result: Result;
   accounts: number; due: number; missing: number; points: number; cached: number; partial: number; archived: number;
   late: number; expired: number; polls: number; reconciled: number; firstIssue: string | null;
 };
-export type AuditDay = Check & { checks: number; expected: number; onTime: number };
+export type AuditDay = Check & { checks: number; expected: number; onTime: number; session?: Session };
 export type ExecutionWindow = {
   at: string; due: number[]; points: number[]; archived: number[]; polls: number; tracked: number; reconciled: number;
   sharedFull: SharedFull | null; best: { current: number; requested: number } | null; blocked: number | null;
@@ -33,7 +34,7 @@ type Recovery = {
   priorOrders?: (Omit<Signal, 'action'> & { code: string })[];
 };
 export type ExecutionReport = {
-  day: string; through: string; closed: boolean; result: Result; totals: Summary;
+  day: string; through: string; closed: boolean; result: Result; session?: Session; totals: Summary;
   accounts: (Summary & { python: boolean; id: number })[];
   polls: { runs: number; complete: number; failed: number; unfinished: number; tracked: number;
     reconciled: number; outsideWindow: number; orphaned: number };
@@ -52,6 +53,13 @@ export type ExecutionStatus = {
 export const verdict = {
   REVIEW: '需复核', INCOMPLETE: '证据不全', VERIFIED: '执行通过', PENDING: '截至当前正常', NO_SAMPLE: '无到期样本',
 };
+const sessions = {
+  ...verdict, HISTORY: '仅历史复核', RUNNING: '盘中未结束', VERIFIED: '全天通过',
+  CHECK_GAP: '缺按时检查', COVERAGE_GAP: '未覆盖全天',
+};
+export function sessionText(result?: Session) {
+  return result ? sessions[result] : '待核对';
+}
 export const origins = { ON_TIME: '按时验收', CATCH_UP: '补验', HISTORY: '历史复核' };
 export const count = (n: number) => n.toLocaleString('zh-CN');
 export const time = (iso: string) => iso.slice(11, 19);

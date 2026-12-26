@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  count, origins, ratio, stamp, useMinuteExecution, verdict, type ExecutionStatus,
+  count, origins, ratio, sessionText, stamp, useMinuteExecution, verdict, type ExecutionStatus,
 } from './minuteExecutionReport';
 import { MinuteWindows } from './MinuteWindows';
 import './MinuteExecution.css';
@@ -45,7 +45,9 @@ export function MinuteExecution({ compact, open, onAccount }: {
     return <aside className="me-watch me-strip" aria-label="普通模拟自动验收">
       <strong>盘中验收</strong>
       {current && last && <><span>{current.day} · {origins[last.origin]}至 {current.through}</span>
-        <b data-verdict={current.result}>{verdict[current.result]}</b>
+        {current.result === 'VERIFIED' && last.origin !== 'HISTORY'
+          ? <b data-verdict={current.session}>{sessionText(current.session)}</b>
+          : <b data-verdict={current.result}>{verdict[current.result]}</b>}
         <span>到期入账 {ratio(current.totals.due - current.totals.missing, current.totals.due)} 次</span>
         {current.totals.missing > 0 && <span className="me-warn">缺 {count(current.totals.missing)} 次</span>}</>}
       {health}{failed && reload}

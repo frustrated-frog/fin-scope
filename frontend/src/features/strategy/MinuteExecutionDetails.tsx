@@ -3,7 +3,7 @@ import { orderText } from './MinuteLedger';
 import { inputLabel, RouteTimings } from './MinuteSources';
 import { accountOutcomes } from './PollEvidence';
 import {
-  count, origins, ratio, sourceLink, stamp, time, verdict, type ExecutionReport, type ExecutionStatus,
+  count, origins, ratio, sessionText, sourceLink, stamp, time, verdict, type ExecutionReport, type ExecutionStatus,
   type ExecutionWindow, type Finding,
 } from './minuteExecutionReport';
 
@@ -135,6 +135,7 @@ export function MinuteExecutionDetails({ state, report, book, active, findings, 
   const alerts = findings.filter(f => !f.incomplete);
   const visible = all || !alerts.length ? findings : alerts;
   const { deadlines } = report;
+  const closed = state.recent.filter(d => d.through === '15:00' && d.origin !== 'HISTORY');
   return <section className="me-block me-lists" aria-label="验收证据">
     <header className="me-section-head">
       <nav aria-label="验收明细">{tabs.map(t => <button type="button" key={t} aria-pressed={tab === t} onClick={() => change(t)}>{t}</button>)}</nav>
@@ -173,12 +174,16 @@ export function MinuteExecutionDetails({ state, report, book, active, findings, 
     </>}
     {tab === '行情入口' && <Feed report={report} />}
     {tab === '验收记录' && <>
-      <table aria-label="最近交易日验收"><thead><tr><th>选择交易日</th><th>截至</th><th>最近检查</th><th>按时 / 到期</th><th>结果</th>
+      <p>{closed.length
+        ? '下表启用后已收盘 ' + closed.length + ' 天，整日验收通过 ' + closed.filter(d => d.session === 'VERIFIED').length + ' 天。'
+        : '尚无启用后已收盘的交易日样本。'} 仅统计最近 20 个有记录的交易日。</p>
+      <table aria-label="最近交易日验收"><thead><tr><th>选择交易日</th><th>截至</th><th>最近检查</th><th>按时 / 到期</th><th>执行</th><th>整日验收</th>
         <th>缺失 / 应执行</th><th>首个异常</th></tr></thead><tbody>
         {state.recent.map(d => <tr key={d.day} data-active={report.day === d.day}>
           <th><button type="button" onClick={() => selectDay(d.day)}>{d.day}</button></th><td>{d.through}</td>
           <td>{origins[d.origin]} · {stamp(d.checkedAt)}</td><td>{d.origin === 'HISTORY' ? '启用前' : ratio(d.onTime, d.expected)}</td>
-          <td>{verdict[d.result]}</td><td>{ratio(d.missing, d.due)}</td><td>{d.firstIssue ?? '—'}</td>
+          <td>{verdict[d.result]}</td><td data-verdict={d.session}>{sessionText(d.session)}</td>
+          <td>{ratio(d.missing, d.due)}</td><td>{d.firstIssue ?? '—'}</td>
         </tr>)}</tbody></table>
       <p>服务在每根收线五分钟后检查，截止后一分钟内完成计为按时。历史复核和停机补验单列，点击时间轴可查首次检查时间。</p>
     </>}

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { MinuteExecutionDetails, WindowEvidence } from './MinuteExecutionDetails';
 import {
-  count, origins, ratio, stamp, verdict, type ExecutionReport, type ExecutionStatus, type ExecutionWindow,
+  count, origins, ratio, sessionText, stamp, verdict, type ExecutionReport, type ExecutionStatus, type ExecutionWindow,
 } from './minuteExecutionReport';
 
 function label(i: number) {
@@ -127,7 +127,10 @@ export function MinuteWindows({ report, state, onAccount, selectDay }: {
         </select>
         {row && <button type="button" onClick={() => onAccount(id, report.day)}>查看 #{id} 账本</button>}
       </header>
-      {last.origin === 'HISTORY' && <p className="me-note">验收服务启用前的记录，仅作历史复核。{state.activatedAt && '服务启用于 ' + stamp(state.activatedAt) + '。'}</p>}
+      {last.origin === 'HISTORY' ? <p className="me-note">验收服务启用前的记录，仅作历史复核。{state.activatedAt && '服务启用于 ' + stamp(state.activatedAt) + '。'}</p>
+        : <p className="me-note">整日验收 · <b data-verdict={report.session}>{sessionText(report.session)}</b>
+          {' · '}有到期账户 {report.windows.filter(w => w.due.length).length} / 48 个时点
+          {' · '}48 次均按时、有样本且账本核对通过才计全天通过。</p>}
       <dl className="me-metrics" aria-label={scope + '累计结果'}>
         <div><dt>入账 / 应执行 · 次</dt><dd>{totals.due ? ratio(recorded, totals.due) : '无到期时点'}</dd></div>
         <div><dt>缺失 · 次</dt><dd className={totals.missing ? 'me-warn' : ''}>{count(totals.missing)}</dd></div>

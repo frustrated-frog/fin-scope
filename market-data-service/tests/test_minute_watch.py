@@ -74,6 +74,7 @@ def test_getting_report_can_never_run_or_refresh_an_acceptance(lab, monkeypatch)
         latest, = report["recent"]
         assert latest["day"] == FRIDAY and latest["through"] == "15:00"
         assert latest["origin"] == "HISTORY" and latest["onTime"] == 0
+        assert latest["session"] == report["report"]["session"] == "HISTORY"
         assert latest["checks"] == 1 and latest["expected"] == 48
         assert report["report"]["result"] == "REVIEW"
         assert client.post(PATH, json=QUERY).json() == report
@@ -99,6 +100,7 @@ def test_without_one_poll_catches_up_whole_sessions_but_never_fakes_live_checkpo
     response = read(lab, now)
     assert [r["day"] for r in response["recent"]] == ["2026-12-30", "2026-12-29", MONDAY, FRIDAY]
     assert [r["origin"] for r in response["recent"]] == ["CATCH_UP"] * 3 + ["HISTORY"]
+    assert [r["session"] for r in response["recent"]] == ["RUNNING", "REVIEW", "REVIEW", "HISTORY"]
     assert [r["missing"] for r in response["recent"]] == [24, 48, 48, 12]
     assert all(r["checks"] == 1 and r["onTime"] == 0 for r in response["recent"])
     assert read(lab, now, MONDAY)["report"]["totals"]["missing"] == 48
@@ -244,6 +246,7 @@ async def test_real_poll_to_checkpoint_path_through_two_simulated_sessions(lab, 
     assert all(c["result"] == "PENDING" for c in data["checks"][:-1])
     report = data["report"]
     assert report["result"] == "VERIFIED" and report["findings"] == []
+    assert report["session"] == data["recent"][0]["session"] == "VERIFIED"
     assert report["polls"]["runs"] == report["polls"]["reconciled"] == 49
     assert report["feed"]["routeStats"]["standby"]["p95Ms"] == 38
     assert report["feed"]["outcomes"]["STALE_FALLBACK"] == 1
@@ -251,3 +254,16 @@ async def test_real_poll_to_checkpoint_path_through_two_simulated_sessions(lab, 
     assert report["totals"]["due"] == report["totals"]["points"] == report["totals"]["archived"] == 96
     assert report["deadlines"]["committed"] == 96
     assert [p["verifiedFull"] for p in report["coverage"]] == [24, 24]
+    with lab.db() as db:
+        db.execute("DELETE FROM paper_minute_checkpoint WHERE day=? AND through='09:35'", (MONDAY,))
+    result = read(lab, now)
+    assert result["report"]["result"] == "VERIFIED"
+    assert result["report"]["session"] == result["recent"][0]["session"] == "CHECK_GAP"
+
+
+def test_whole_day_gate_does_not_promote_partial_or_historical_samples():
+    last = dict(origin="ON_TIME", through="15:00", result="VERIFIED", dueWindows=47)
+    assert minute_watch._session(last, 48) == "COVERAGE_GAP"
+    assert minute_watch._session(dict(last, origin="HISTORY"), 48) == "HISTORY"
+    assert minute_watch._session(dict(last, result="NO_SAMPLE"), 48) == "NO_SAMPLE"
+    assert minute_watch._session(dict(last, result="INCOMPLETE"), 48) == "INCOMPLETE"

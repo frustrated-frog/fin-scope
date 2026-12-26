@@ -41,7 +41,8 @@
   font-size: 13px;
   color: var(--st-ink);
 }
-.me-watch :is([role="alert"], .me-warn, [data-verdict="REVIEW"], [data-verdict="INCOMPLETE"]) {
+.me-watch :is([role="alert"], .me-warn, [data-verdict="REVIEW"], [data-verdict="INCOMPLETE"],
+    [data-verdict="CHECK_GAP"], [data-verdict="COVERAGE_GAP"]) {
   color: var(--st-warn);
 }
 .me-watch a, .me-watch [data-verdict="VERIFIED"] {

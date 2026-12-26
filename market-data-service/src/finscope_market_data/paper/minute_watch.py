@@ -12,6 +12,7 @@ from ..forecast.trading_calendar import next_session, previous_session, verified
 from ..overnight.engine import expected_times
 from . import minute_evidence, minute_execution, minute_poll
 from .engine import INTERVAL, SHANGHAI
+from .minute_acceptance import Result
 
 log = logging.getLogger(__name__)
 CLOSES = tuple(expected_times("15:00"))
@@ -97,6 +98,7 @@ def _origin(target, activated, checked):
 def _summary(report):
     totals = report["totals"]
     return {"accounts": len(report["accounts"]), "due": totals["due"], "missing": totals["missing"],
+            "dueWindows": sum(bool(w["due"]) for w in report["windows"]),
             "cached": totals["cached"], "archived": totals["archived"], "points": totals["points"],
             "partial": totals["partial"], "expired": report["deadlines"]["expired"],
             "late": report["deadlines"]["late"], "reconciled": report["polls"]["reconciled"],
@@ -116,8 +118,8 @@ def _save(lab, target, activated, captured, checked, report, revision):
                 revision=excluded.revision,summary=excluded.summary,report=excluded.report
             WHERE paper_minute_checkpoint.captured<excluded.captured
               AND paper_minute_checkpoint.revision IS NOT NULL
-            """, (target.day, target.through, checked.isoformat(), captured.isoformat(), checked.isoformat(), origin, report["result"],
-                  revision if report["polls"]["unfinished"] else None, summary, payload))
+            """, (target.day, target.through, checked.isoformat(), captured.isoformat(), checked.isoformat(), origin,
+                  report["result"], revision if report["polls"]["unfinished"] else None, summary, payload))
         db.execute("""UPDATE paper_minute_watch SET failed_at=NULL,failed_day=NULL,failed_through=NULL,failure=NULL
             WHERE failed_day=? AND failed_through<=? AND failed_at<=?""",
                    (target.day, target.through, captured.isoformat()))
@@ -170,10 +172,13 @@ def check(lab, clock):
     try:
         with lab.db() as db:
             db.execute("BEGIN")
-            snapshot = minute_evidence.capture(db, target.day, target.through, now)
+            # Acquire the snapshot before sampling its clock. A poll may have just committed.
+            db.execute("SELECT activated FROM paper_minute_watch WHERE id=1").fetchone()
+            captured = clock().astimezone(SHANGHAI)
+            snapshot = minute_evidence.capture(db, target.day, target.through, captured)
             revision = _revision(db, target)
         report = minute_execution.evaluate(snapshot)
-        _save(lab, target, activated, now, clock().astimezone(SHANGHAI), report, revision)
+        _save(lab, target, activated, captured, clock().astimezone(SHANGHAI), report, revision)
     except Exception as error:
         _failed(lab, target, now, error)
         return min(next_check, now + RETRY)
@@ -206,6 +211,21 @@ def _entry(row):
             "result": row["result"], **json.loads(row["summary"])}
 
 
+def _session(entry, on_time):
+    """Verified books for a subset of closes are not proof of a full day of automatic monitoring."""
+    if entry["origin"] == Origin.HISTORY:
+        return "HISTORY"
+    if entry["through"] != CLOSES[-1]:
+        return "RUNNING"
+    if entry["result"] != Result.VERIFIED:
+        return entry["result"]
+    if on_time != len(CLOSES):
+        return "CHECK_GAP"
+    if entry.get("dueWindows") != len(CLOSES):
+        return "COVERAGE_GAP"
+    return Result.VERIFIED
+
+
 def read(db, now, day=None):
     """Read saved evidence, including when due checks have silently stopped. No synthetic checkpoint."""
     now = now.astimezone(SHANGHAI)
@@ -220,8 +240,9 @@ def read(db, now, day=None):
               FROM paper_minute_checkpoint WHERE checked<=? GROUP BY day ORDER BY day DESC LIMIT 20) d
         JOIN paper_minute_checkpoint c USING(day,through) ORDER BY c.day DESC
         """, (now.isoformat(),)):
-        recent.append(dict(_entry(row), checks=row["checks"], onTime=row["on_time"],
-                           expected=CLOSES.index(row["through"]) + 1))
+        entry = _entry(row)
+        recent.append(dict(entry, checks=row["checks"], onTime=row["on_time"],
+                           session=_session(entry, row["on_time"]), expected=CLOSES.index(row["through"]) + 1))
     failure = None
     if state and state["failed_at"]:
         failure = {"at": state["failed_at"], "day": state["failed_day"], "through": state["failed_through"],
@@ -247,8 +268,10 @@ def read(db, now, day=None):
         try:
             saved = json.loads(zlib.decompress(raw))
             if (not isinstance(saved, dict) or saved.get("day") != selected
-                    or saved.get("through") != checks[-1]["through"] or saved.get("result") != checks[-1]["result"]):
+                    or not saved.get("windows") or saved.get("through") != checks[-1]["through"]
+                    or saved.get("result") != checks[-1]["result"]):
                 raise ValueError("验收快照与索引不一致")
+            saved["session"] = _session(checks[-1], sum(c["origin"] == Origin.ON_TIME for c in checks))
             report = saved
         except (zlib.error, ValueError, TypeError):
             status = "UNREADABLE"
