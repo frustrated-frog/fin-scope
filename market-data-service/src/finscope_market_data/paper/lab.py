@@ -790,6 +790,7 @@ class PaperLab:
             return ready
 
         unverified = []
+        ordinary = not hasattr(self, "source_path")
         try:
             if isinstance(spec.rule, PythonRule) and spec.rule.exDateAccounting:
                 if not history:
@@ -861,17 +862,12 @@ class PaperLab:
                             tick["ruleEvents"] = reference["events"]
                         tick["ruleComparison"] = dict(equity=reference["equity"], fees=shadow["fees"], fills=shadow["fills"],
                                                       aiEquity=tick["equity"], aiFees=book["fees"], aiFills=book["fills"])
-                    announced = stamp().isoformat()
+                    announced = stamp()
                     tick["executionQualityEvents"] = []
                     for ledger, observation, source in observations:
-                        for event in observation["events"]:
-                            if event["action"] == "信号":
-                                event["available"] = announced
-                                for order in ledger["pending"]:
-                                    if order["code"] == event["code"] and order["planAt"] == event["planAt"]:
-                                        order["available"] = announced
+                        synchronize_signals(ledger, observation, announced, require_window=ordinary)
                         tick["executionQualityEvents"].extend(execution_quality.capture(
-                            ledger, observation, history, source, approved_at=announced))
+                            ledger, observation, history, source, approved_at=announced.isoformat()))
                     return tick
                 point = await asyncio.to_thread(classic_tick)
             else:
@@ -886,9 +882,11 @@ class PaperLab:
                 # Both legs may trade only after the slower decision was available.
                 announced = decision_clock()
                 for ledger, tick in ((book, point), (book["control"], control)):
-                    synchronize_signals(ledger, tick, announced)
+                    synchronize_signals(ledger, tick, announced, require_window=ordinary)
                 point["control"] = control["equity"]
                 point["controlEvents"] = control["events"]
+            elif ordinary and not (recipe and recipe.family in RESEARCH_FAMILIES):
+                synchronize_signals(book, point, None, require_window=True)
             if unverified:
                 point["unverifiedActions"] = unverified
                 for event in point["events"] + point.get("controlEvents", []):
@@ -935,7 +933,7 @@ class PaperLab:
                                [(row["id"], point["at"], i, r["code"], dumps(r)) for i, r in enumerate(journal)])
                 # A suspension or a wait for the SQLite writer can outlast the quote window.
                 # Check while the book, fills, inputs and journal are still one transaction.
-                if not hasattr(self, "source_path"):
+                if ordinary:
                     checked = stamp()
                 if checked and max(ready, checked) > end + INTERVAL:
                     db.rollback()

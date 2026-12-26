@@ -396,22 +396,37 @@ def advance(book, rule, histories, end, available, capital, *, universe=None, de
     return point
 
 
-def synchronize_signals(book, point, available):
-    signals = [event for event in point["events"] if event["action"] == "信号"]
+def synchronize_signals(book, point, available, *, require_window=False):
+    """Use the final publication clock for new orders. A fixed entry has its own schedule."""
+    signals = [event for event in point["events"] if event["action"] == "信号" and "entryAt" not in event]
     if not signals:
         return
-    codes = {event["code"] for event in signals}
-    if point.get("rankedEngine") == RANKED_ENGINE and not has_matching_window(available):
-        book["pending"] = [order for order in book["pending"] if order["code"] not in codes]
-        point["events"] = [event for event in point["events"] if event["action"] != "信号"]
-        point["orderWindowBlocks"] = [event["code"] for event in signals]
+
+    def key(order):
+        return order["code"], order["side"], order["available"], order.get("planAt"), order.get("entryAt")
+
+    fresh = {key(event) for event in signals}
+    if require_window or point.get("rankedEngine") == RANKED_ENGINE:
+        blocked = [e for e in signals if not has_matching_window(available or datetime.fromisoformat(e["available"]))]
+    else:
+        blocked = []
+    if blocked:
+        excluded = {key(event) for event in blocked}
+        fresh -= excluded
+        book["pending"] = [order for order in book["pending"] if key(order) not in excluded]
+        # The rule comparison can already reference this list. Keep fills and earlier outcomes intact.
+        point["events"][:] = [e for e in point["events"] if e["action"] != "信号" or key(e) not in excluded]
+        for event in blocked:
+            point.setdefault("orderWindowBlocks", []).append(event["code"])
+            plan = book.get("rebalancePlan")
+            if plan and event.get("planAt") == plan["at"]:
+                plan["legs"][event["code"]]["reason"] = "等待下一时段的可成交窗口"
         point["reason"] += "，委托有效期内没有完整的五分钟撮合窗口"
+    if available is None or not fresh:
         return
-    for order in book["pending"]:
-        if order["code"] in codes:
+    for order in book["pending"] + signals:
+        if key(order) in fresh:
             order["available"] = available.isoformat()
-    for event in signals:
-        event["available"] = available.isoformat()
 
 
 def valid_bar(bar):
