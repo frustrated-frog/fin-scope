@@ -105,6 +105,32 @@ def archive(path):
     return dict(rows=rows, summary=summary, skipped=skipped, truncated=truncated, jobLimit=_LIMIT)
 
 
+def add_quality(root, record):
+    from . import quality_archive, quality_attribution, quality_followup, quality_review
+    baseline, dates = record["cashStarts"], record["study"]["dates"]
+    try:
+        initial = quality_archive.read(root, baseline, dates)
+        if not initial:
+            return
+        current = quality_review.public(root, baseline, dates, initial)
+        record["qualityGrowth"] = current
+    except (KeyError, OSError, ValueError, TypeError, IndexError):
+        record["qualityError"] = "财报、估值或质量成长账本未通过核验，已保留原研究"
+        return
+    if not current.get("cashReview"):
+        return
+    try:
+        followup = quality_followup.read(root, current, baseline, dates)
+        if not followup:
+            return
+        current["followup"] = followup
+        breakdown = quality_attribution.read(root, baseline, current, followup)
+        if breakdown:
+            current["attribution"] = breakdown
+    except (KeyError, OSError, ValueError, TypeError, IndexError):
+        current["diagnosticError"] = "部分缺数或换股证据与已核验账本不符，仅显示通过核对的结果"
+
+
 def report(path, through=END, *, prior=False):
     record = results.read(path.parent, through, prior=prior)
     if not record and not prior:
@@ -135,14 +161,8 @@ def report(path, through=END, *, prior=False):
             except (KeyError, OSError, ValueError, TypeError):
                 record["startsError"] = "多起点账户未通过核验，已保留其他复验结果"
         if through == END and not prior and "cashStarts" in record:
-            from . import earnings_check, forward, quality_archive, quality_review
-            try:
-                quality = quality_archive.read(path.parent, record["cashStarts"], record["study"]["dates"])
-                if quality:
-                    record["qualityGrowth"] = quality_review.public(
-                        path.parent, record["cashStarts"], record["study"]["dates"], quality)
-            except (KeyError, OSError, ValueError, TypeError, IndexError):
-                record["qualityError"] = "财报、估值或质量成长账本未通过核验，已保留原研究"
+            from . import earnings_check, forward
+            add_quality(path.parent, record)
             try:
                 checks = earnings_check.read(path.parent, record["cashStarts"])
                 if checks:
