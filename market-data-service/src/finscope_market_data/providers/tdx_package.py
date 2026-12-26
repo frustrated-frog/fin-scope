@@ -170,7 +170,13 @@ class TdxDailyPackageService:
         return cls._parse(content, business_date, a_shares_only=True, closes_only=True)
 
     @classmethod
-    def _parse(cls, content, business_date, *, a_shares_only, closes_only):
+    def parse_research_session(cls, content, business_date):
+        """Read stocks and the two exact Shanghai benchmarks without unrelated instruments."""
+        return cls._parse(content, business_date, a_shares_only=True, closes_only=False,
+                          extra_symbols={('SH', '000300'), ('SH', '510300')})
+
+    @classmethod
+    def _parse(cls, content, business_date, *, a_shares_only, closes_only, extra_symbols=()):
         if len(content) > cls.max_download_bytes:
             raise ProviderError('PACKAGE_TOO_LARGE', '通达信压缩包超过限额', False)
         key = business_date.strftime('%Y%m%d')[2:]
@@ -203,7 +209,8 @@ class TdxDailyPackageService:
                         start = sequence*512
                         if start+512 > len(blocks):
                             raise ValueError('block out of bounds')
-                        if a_shares_only and not TdxDailyRecord.is_stock_code(exchange, code):
+                        if (a_shares_only and not TdxDailyRecord.is_stock_code(exchange, code)
+                                and (exchange, code) not in extra_symbols):
                             continue
                         previous,opening,high,low,close = struct.unpack_from('<5d',blocks,start+4)
                         volume = struct.unpack_from('<Q',blocks,start+56)[0]

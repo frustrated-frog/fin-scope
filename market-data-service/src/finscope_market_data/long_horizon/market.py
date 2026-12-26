@@ -1,0 +1,121 @@
+"""As-of price tape. The union of identifiers is an array index, never a universe filter."""
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import date
+from math import isclose, isfinite
+
+import numpy as np
+
+from ..providers.tdx_package import TdxDailyPackageService
+from . import archive
+from .protocol import dates, signals
+
+_BAR = np.dtype([("previous", "<f8"), ("opening", "<f8"), ("close", "<f8"), ("volume", "<i8"),
+                 ("amount", "<f8"), ("risk", "?"), ("exit", "?"), ("ex", "?"), ("name", "S32")])
+_INDEX, _ETF = "000300", "510300"
+
+
+@dataclass(frozen=True)
+class Tape:
+    days: tuple[str, ...]
+    codes: tuple[str, ...]
+    bars: np.ndarray
+    index: np.ndarray
+    passive: np.ndarray
+    actions: dict
+    valuations: dict
+    sources: dict
+
+    def coverage(self):
+        present = self.bars["close"] > 0
+        counts = present.sum(axis=1)
+        missing, all_rows = [], 0
+        for day, values in self.valuations.items():
+            row = present[self.days.index(day)]
+            absent = [i for i in np.flatnonzero(row) if self.codes[i] not in values]
+            missing.append(dict(day=day, listed=int(row.sum()), missing=len(absent),
+                                absentAtEnd=sum(not present[-1, i] for i in absent)))
+            all_rows += len(values)
+        return dict(first=self.days[0], last=self.days[-1], sessions=len(self.days), codes=len(self.codes),
+                    minListed=int(counts.min()), maxListed=int(counts.max()), stockDays=int(counts.sum()),
+                    absentAtEnd=int((~present[-1]).sum()), valuationRows=all_rows, valuationCoverage=missing,
+                    distributions=sum(map(len, self.actions.values())),
+                    inputDigest=archive.fingerprint(archive.canonical(self.sources)))
+
+
+def decode(content, day):
+    records = TdxDailyPackageService.parse_research_session(content, date.fromisoformat(day))
+    references = {r.symbol.code: r for r in records if r.symbol.market.value == "SH" and not r.is_a_share}
+    stocks = [r for r in records if r.symbol.market.value in ("SH", "SZ") and r.is_a_share]
+    counts = Counter(r.symbol.market.value for r in stocks)
+    if counts["SH"] < 1500 or counts["SZ"] < 2000:
+        raise ValueError(f"{day} 沪深行情截面不完整")
+    if (set(references) != {_INDEX, _ETF}
+            or any(r.close <= 0 or r.previous_close <= 0 or not r.volume for r in references.values())):
+        raise ValueError(f"{day} 缺少基准行情")
+    codes = [r.symbol.code for r in stocks]
+    if len(set(codes)) != len(codes):
+        raise ValueError(f"{day} 股票代码重复")
+    quotes = np.array([(r.previous_close, r.open, r.close, r.volume, r.amount, "ST" in r.name.upper(),
+                        "退" in r.name, r.name.startswith(("XD", "XR", "DR")), r.name.encode("gbk"))
+                       for r in stocks], dtype=_BAR)
+    return codes, quotes, references[_INDEX], references[_ETF]
+
+
+def prices(root, days):
+    hashes, chunks, benchmark, passive = {}, [], [], []
+    all_codes = set()
+    for day in days:
+        raw = archive.read_package(root / archive.FOLDER / "batches" / (day.replace("-", "") + ".zip"))
+        hashes[day] = archive.fingerprint(raw)
+        codes, quotes, index, fund = decode(raw, day)
+        if benchmark and not isclose(index.previous_close, benchmark[-1], abs_tol=.01):
+            raise ValueError(f"{day} 沪深300行情不连续")
+        if chunks and len(codes) < .97 * len(chunks[-1][0]):
+            raise ValueError(f"{day} 沪深覆盖异常下降")
+        chunks.append((codes, quotes))
+        all_codes.update(codes)
+        benchmark.append(index.close)
+        passive.append((passive[-1] * fund.close / fund.previous_close) if passive else fund.close)
+    keys = tuple(sorted(all_codes))
+    column = {c: i for i, c in enumerate(keys)}
+    bars = np.zeros((len(days), len(keys)), dtype=_BAR)
+    for i, (codes, quotes) in enumerate(chunks):
+        bars[i, [column[c] for c in codes]] = quotes
+    return keys, bars, np.array(benchmark), np.array(passive), hashes
+
+
+def actions(root, through, days):
+    grouped, hashes = defaultdict(list), {}
+    known = set(days)
+    for first, last in archive.years(through):
+        path = archive.action_file(root, first, last)
+        data = archive.read_notices(path, first, last)
+        hashes[path.name] = data["digest"]
+        for row in data["rows"]:
+            if (row["ex"] not in known or not str(first) <= row["ex"] <= str(last)
+                    or any(not isfinite(row[k]) or row[k] < 0 for k in ("cash", "shares"))):
+                raise ValueError(f"分配记录日期或数值错配 {row['ex']}")
+            grouped[row["ex"], row["code"]].append(row)
+    return dict(grouped), hashes
+
+
+def valuations(root, days):
+    columns, hashes = {}, {}
+    for day in signals(days):
+        result = archive.valuation_rows(root / archive.FOLDER / archive.DB_NAME, day)
+        if not result or len(result[0]) < 3500:
+            raise ValueError(f"{day} 月末估值不足")
+        rows, _ = result
+        hashes[day] = archive.fingerprint(archive.canonical(rows))
+        columns[day] = {code: (pe, pb) for code, _, _, pe, pb in rows}
+    return columns, hashes
+
+
+def load(root, through):
+    days = tuple(dates(through))
+    events, notices = actions(root, through, days)
+    ratios, values = valuations(root, days)
+    keys, bars, index, passive, hashes = prices(root, days)
+    return Tape(days, keys, bars, index, passive, events, ratios,
+                dict(packages=hashes, distributions=notices, valuations=values))

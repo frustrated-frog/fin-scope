@@ -3,7 +3,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 import re
 
-from finscope_market_data.forecast.trading_calendar import next_session, verified_through
+from finscope_market_data import research_calendar
 from finscope_market_data.overnight import opening_activity, opening_flat_history, opening_scan, opening_transfer
 from finscope_market_data.overnight import opening_location
 from finscope_market_data.overnight import opening_transfer_metrics, opening_update as model
@@ -11,33 +11,12 @@ from finscope_market_data.overnight.tail_selection import MIN_PEERS
 
 VERSION = 'opening-scan-replay-v1'
 WARMUP = model.TRAIN_DAYS + model.CALIBRATION_DAYS
-# Retrospective research only. Do not change the shared calendar of previously frozen studies.
-# https://www.sse.com.cn/disclosure/dealinstruc/closed/c/c_20221227_5714459.shtml
-# https://www.sse.com.cn/disclosure/dealinstruc/closed/c/c_20231226_5733941.shtml
-# https://www.szse.cn/disclosure/notice/t20241223_611283.html
-_HISTORICAL_CLOSURES = {
-    2023: (('01-01', '01-02'), ('01-21', '01-27'), ('04-05', '04-05'), ('04-29', '05-03'),
-           ('06-22', '06-24'), ('09-29', '10-06')),
-    2024: (('01-01', '01-01'), ('02-09', '02-17'), ('04-04', '04-06'), ('05-01', '05-05'),
-           ('06-10', '06-10'), ('09-15', '09-17'), ('10-01', '10-07')),
-    2025: (('01-01', '01-01'), ('01-28', '02-04'), ('04-04', '04-06'), ('05-01', '05-05'),
-           ('05-31', '06-02'), ('10-01', '10-08')),
-}
 
 
 def sessions(first, last):
-    if first > last or first.year < min(_HISTORICAL_CLOSURES) or last.year > verified_through():
+    if first.year < 2023:
         raise ValueError('Unsupported scan replay dates')
-    current = first
-    while current <= last:
-        holidays = _HISTORICAL_CLOSURES.get(current.year)
-        if holidays:
-            key = current.strftime('%m-%d')
-            if current.weekday() < 5 and not any(start <= key <= end for start, end in holidays):
-                yield str(current)
-        elif next_session(current - timedelta(days=1)) == current:
-            yield str(current)
-        current += timedelta(days=1)
+    yield from research_calendar.sessions(first, last)
 
 
 def validate_universe(codes):

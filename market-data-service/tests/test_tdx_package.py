@@ -46,6 +46,16 @@ def test_real_binary_layout_preserves_units_and_exchanges():
     assert rows[1].change_pct == pytest.approx(-10)
 
 
+@pytest.mark.parametrize("code,expected", [("000300", True), ("510300", True), ("510500", False)])
+def test_research_session_adds_only_the_dated_benchmarks_to_the_stock_reader(code, expected):
+    data = package(sh_code=code)
+    stocks = TdxDailyPackageService.parse(data, DAY, a_shares_only=True)
+    study = TdxDailyPackageService.parse_research_session(data, DAY)
+    assert all(r.is_a_share for r in stocks)
+    assert [r for r in study if r.is_a_share] == stocks
+    assert any(r.symbol.code == code for r in study) is expected
+
+
 def test_traded_closes_keep_market_identity_and_require_positive_volume():
     parse = TdxDailyPackageService.parse_traded_closes
     assert parse(package(), DAY) == {"SH": {"600519": 11}, "SZ": {"000001": 9}, "BJ": {"920002": 10}}

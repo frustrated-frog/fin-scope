@@ -1,0 +1,134 @@
+from datetime import date
+import json
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+
+from finscope_market_data.long_horizon import archive, market, protocol
+from finscope_market_data.overnight import opening_scan_replay
+from finscope_market_data.providers.base import ProviderError
+from finscope_market_data.providers.research_distributions import distributions
+from finscope_market_data.research_calendar import FIRST, sessions
+from finscope_market_data.research_archive import DB_NAME, save
+
+
+def test_history_includes_2021_warmup_and_complete_market_sessions_without_changing_scans():
+    days = list(sessions(FIRST, protocol.END))
+    assert (days[0], days[-1], len(days)) == ("2021-09-01", "2026-12-25", 1288)
+    assert len(protocol.signals(days)) == 60
+    assert protocol.signals(days)[0] == "2021-12-31"
+    assert protocol.signals(days)[-1] == "2026-11-30"
+    assert list(sessions(date(2022, 1, 28), date(2022, 2, 7))) == ["2022-01-28", "2022-02-07"]
+    assert list(sessions(date(2021, 9, 17), date(2021, 9, 22))) == ["2021-09-17", "2021-09-22"]
+    with pytest.raises(ValueError):
+        list(sessions(date(2021, 8, 31), date(2021, 9, 3)))
+    with pytest.raises(ValueError):
+        list(opening_scan_replay.sessions(date(2022, 12, 30), date(2023, 1, 3)))
+    with pytest.raises(ValueError):
+        protocol.dates(date(2022, 10, 5))
+
+
+def test_atomic_archive_accepts_identical_retry_but_never_overwrites_or_follows_links(tmp_path):
+    path = tmp_path / "20220104.zip"
+    archive.publish(path, b"abc")
+    archive.publish(path, b"abc")
+    with pytest.raises(ValueError, match="拒绝覆盖"):
+        archive.publish(path, b"def")
+    assert archive.read_package(path) == b"abc"
+    link = tmp_path / "20220105.zip"
+    link.symlink_to(path)
+    with pytest.raises(ValueError):
+        archive.read_package(link)
+    with pytest.raises(ValueError):
+        archive.publish(link, b"abc")
+    assert len(list(tmp_path.iterdir())) == 2
+
+
+def test_daily_import_reuses_paper_copy_without_downloading_or_replacing_it(tmp_path, monkeypatch):
+    day = "2022-01-04"
+    original = tmp_path / "paper-cross-daily-packages" / "20220104.zip"
+    archive.publish(original, b"real")
+    checked = []
+    monkeypatch.setattr(archive.TdxDailyPackageService, "parse_research_session",
+                        lambda data, d: checked.append((data, d)))
+    archive.quotes(tmp_path, [day, day], None)
+    path = tmp_path / archive.FOLDER / "batches" / original.name
+    assert checked == [(b"real", date.fromisoformat(day))]
+    assert path.read_bytes() == original.read_bytes() == b"real"
+    assert not path.samefile(original)
+    with pytest.raises(ValueError, match="20220105"):
+        market.prices(tmp_path, ["2022-01-05"])
+
+
+async def test_valuation_replay_checks_partition_count_and_ignores_unavailable_future(tmp_path):
+    (tmp_path / archive.FOLDER).mkdir()
+    day = "2021-12-31"
+    save(tmp_path / DB_NAME, "valuation", day, [("600519", "测试", 1, 12, 2)], day)
+    await archive.valuations(tmp_path, None, [day, "2022-01-04"])
+    target = tmp_path / archive.FOLDER / DB_NAME
+    assert archive.valuation_rows(target, day) == archive.valuation_rows(tmp_path / DB_NAME, day)
+    assert archive.valuation_rows(target, "2022-01-04") is None
+    with sqlite3.connect(target) as db:
+        db.execute("DELETE FROM valuation")
+    with pytest.raises(ValueError, match="分区不完整"):
+        archive.valuation_rows(target, day)
+
+
+def _item(**fields):
+    return dict(dict(SECUCODE="600001.SH", REPORT_DATE="2021-12-31", EX_DIVIDEND_DATE="2022-06-01",
+                     EQUITY_RECORD_DATE="2022-05-31", ASSIGN_PROGRESS="实施分配", BONUS_IT_RATIO=3,
+                     BONUS_RATIO=1, IT_RATIO=2, PRETAX_BONUS_RMB=5, NOTICE_DATE="2022-05-25"), **fields)
+
+
+class Source:
+    def __init__(self, *records):
+        self.records = records
+
+    async def get_json(self, provider, url, *, params):
+        if not self.records:
+            return {"success": False}
+        page = params["pageNumber"]
+        assert params["sortColumns"].startswith("EX_DIVIDEND_DATE")
+        return dict(success=True, result=dict(pages=len(self.records), count=len(self.records),
+                                              data=[self.records[page - 1]]))
+
+
+async def test_ex_dates_have_per_share_terms_and_unverified_records_do_not_disappear(tmp_path):
+    first, last = date(2022, 1, 1), date(2022, 12, 31)
+    source = Source(_item(), _item(SECUCODE="300001.SZ", NOTICE_DATE="2022-06-03"),
+                    _item(SECUCODE="920001.BJ"), _item(SECUCODE="600004.SH", BONUS_IT_RATIO=5))
+    await archive.notices(tmp_path, source, last)
+    await archive.notices(tmp_path, Source(), last)
+    path = archive.action_file(tmp_path, first, last)
+    payload = archive.read_notices(path, first, last)
+    a, b, c = payload["rows"]
+    assert a["verified"] and a["cash"] == .5 and a["shares"] == .3
+    assert not b["verified"] and not c["verified"]
+    with pytest.raises(ValueError, match="错配"):
+        market.actions(tmp_path, last, ["2022-06-02"])
+    payload["rows"].pop()
+    path.write_text(json.dumps(payload))
+    with pytest.raises(ValueError, match="校验"):
+        archive.read_notices(path, first, last)
+
+
+@pytest.mark.parametrize("source,exc", [
+    (Source(), ProviderError),
+    (Source(_item(), _item()), ValueError),
+    (Source(_item(EX_DIVIDEND_DATE="2022-07-01")), ValueError),
+    (Source(_item(PRETAX_BONUS_RMB=-1)), ValueError),
+    (Source(_item(PRETAX_BONUS_RMB="NaN")), ValueError),
+])
+async def test_rejects_missing_duplicate_wrong_window_or_negative_records(source, exc):
+    with pytest.raises(exc):
+        await distributions(source, date(2022, 6, 1), date(2022, 6, 30))
+
+
+def test_replay_refuses_a_gap_in_the_index_even_if_stock_count_is_stable(tmp_path, monkeypatch):
+    def decode(raw, day):
+        return ["000001"], [], SimpleNamespace(close=10., previous_close=9.), SimpleNamespace(close=1., previous_close=1.)
+    monkeypatch.setattr(market, "decode", decode)
+    monkeypatch.setattr(archive, "read_package", lambda path: b"package")
+    with pytest.raises(ValueError, match="不连续"):
+        market.prices(tmp_path, ["2022-01-04", "2022-01-05"])
