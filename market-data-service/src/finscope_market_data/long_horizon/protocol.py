@@ -4,7 +4,10 @@ from zoneinfo import ZoneInfo
 
 from ..research_calendar import FIRST, sessions
 
-VERSION = "cn-long-v1"
+PREVIOUS = "cn-long-v1"
+VERSION = "cn-long-v2"
+# The accounting correction must never redraw the matched peer portfolios.
+PEER_SEED = "cn-long-v1"
 FIRST_SIGNAL = "2021-12-31"
 END = date(2026, 12, 25)
 CAPITAL = 250_000

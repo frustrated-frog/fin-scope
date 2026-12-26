@@ -1,11 +1,12 @@
-from datetime import date
+from datetime import date, datetime
 import gzip
 import json
 
 import numpy as np
 import pytest
 
-from finscope_market_data.long_horizon import analysis, archive, protocol, results, statistics
+from finscope_market_data.long_horizon import analysis, archive, desk, protocol, results, statistics
+from finscope_market_data.paper import cross_experiment_archive as sealed
 
 
 def test_holdout_starts_at_prior_equity_and_does_not_include_an_incomplete_month():
@@ -87,3 +88,28 @@ def test_publish_is_idempotent_and_rejects_changed_report_or_ledger(tmp_path):
     path.write_text(json.dumps(obj))
     with pytest.raises(ValueError, match="未通过核验"):
         results.read(tmp_path, end)
+
+
+def test_currency_revision_keeps_previous_reports_read_only_and_never_masks_corrupt_new_ones(tmp_path):
+    end = protocol.END
+    path = tmp_path / "paper-trading.db"
+    old = dict(version=protocol.PREVIOUS, dates=[protocol.FIRST_SIGNAL, str(end)],
+               coverage=dict(inputDigest=sealed.digest({})))
+    target = results.location(tmp_path, end, prior=True)
+    blob = gzip.compress(b"{}")
+    proof = archive.fingerprint(blob)
+    archive.publish(target / (proof + ".json.gz"), blob)
+    sealed.publish(target / "report.json", results.identity(end, prior=True), datetime.now(archive.ZONE),
+                   dict(study=old, proof=proof))
+    assert desk.report(path)["study"] == old
+    assert results.read(tmp_path) is None
+    with pytest.raises(ValueError, match="其他版本"):
+        results.save(tmp_path, end, old, {}, {})
+    current = dict(old, version=protocol.VERSION)
+    results.save(tmp_path, end, current, {}, {})
+    assert desk.report(path)["study"] == current
+    assert desk.report(path, prior=True)["study"] == old
+    (results.location(tmp_path, end) / "report.json").write_text("broken")
+    with pytest.raises(ValueError, match="未通过核验"):
+        desk.report(path)
+    assert desk.report(path, prior=True)["study"] == old

@@ -75,12 +75,12 @@ def identity(original):
     return dict(version=VERSION, originalDigest=original["digest"])
 
 
-def location(root, through):
-    return results.location(root, through) / (VERSION + ".json")
+def location(root, through, *, prior=False):
+    return results.location(root, through, prior=prior) / (VERSION + ".json")
 
 
-def read(root, through, original):
-    path = location(root, through)
+def read(root, through, original, *, prior=False):
+    path = location(root, through, prior=prior)
     if not path.exists() and not path.is_symlink():
         return None
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024**2:

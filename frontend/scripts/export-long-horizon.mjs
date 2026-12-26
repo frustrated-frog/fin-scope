@@ -10,7 +10,7 @@ const market = join(root, '../market-data-service');
 const data = execFileSync(join(market, '.venv/bin/python'), [
   '-B', '-m', 'finscope_market_data.long_horizon.desk', ...process.argv.slice(2),
 ], { cwd: market, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' });
-const { through } = JSON.parse(data);
+const { through, study } = JSON.parse(data);
 if (!/^\d{4}-\d{2}-\d{2}$/.test(through)) {
   throw new Error('研究截止日格式不正确');
 }
@@ -39,7 +39,8 @@ body { margin: 0; padding: 20px; background: #0d151d; color: #e8f1f8; font-famil
 <body><main id="root" class="strategy-mode-shell"></main>
 <script type="application/json" id="report">${data.replaceAll('<', '\\u003c')}</script>
 <script>${js.replace(/<\/script/gi, '<\\/script')}</script></body></html>`;
-const output = join(market, 'data/long-horizon', '沪深跨年检验-' + through + '.html');
+const suffix = study.version === 'cn-long-v1' ? '-v1' : '';
+const output = join(market, 'data/long-horizon', '沪深跨年检验-' + through + suffix + '.html');
 const temp = output + '.' + process.pid + '.tmp';
 await writeFile(temp, page, { mode: 0o600, flag: 'wx' });
 await rename(temp, output);

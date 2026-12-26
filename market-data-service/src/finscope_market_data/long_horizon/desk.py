@@ -105,18 +105,21 @@ def archive(path):
     return dict(rows=rows, summary=summary, skipped=skipped, truncated=truncated, jobLimit=_LIMIT)
 
 
-def report(path, through=END):
-    record = results.read(path.parent, through)
+def report(path, through=END, *, prior=False):
+    record = results.read(path.parent, through, prior=prior)
+    if not record and not prior:
+        record = results.read(path.parent, through, prior=True)
+        prior = bool(record)
     if record:
         from . import style_funds
         try:
-            styles = style_funds.read(path.parent, through, record)
+            styles = style_funds.read(path.parent, through, record, prior=prior)
             if styles:
                 record["styleFunds"] = styles
         except (KeyError, OSError, ValueError, TypeError):
             record["styleError"] = "风格参照未通过核验，原检验不变"
         try:
-            reviewed = results.read(path.parent, through, reviewed=True)
+            reviewed = results.read(path.parent, through, reviewed=True, prior=prior)
             if reviewed:
                 from .notice_review import public
                 record["supplement"] = public(record, reviewed)
@@ -125,12 +128,13 @@ def report(path, through=END):
         if "supplement" in record and "styleFunds" in record:
             from . import starts
             try:
-                launches = starts.read(path.parent, through, record, record["supplement"], record["styleFunds"])
+                launches = starts.read(path.parent, through, record, record["supplement"], record["styleFunds"],
+                                       prior=prior)
                 if launches:
                     record["cashStarts"] = launches
             except (KeyError, OSError, ValueError, TypeError):
                 record["startsError"] = "多起点账户未通过核验，已保留其他复验结果"
-        if through == END and "cashStarts" in record:
+        if through == END and not prior and "cashStarts" in record:
             from . import earnings_check, forward
             try:
                 checks = earnings_check.read(path.parent, record["cashStarts"])
@@ -155,9 +159,10 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="向本地离线查看器导出已校验的研究摘要")
     parser.add_argument("--through", type=date.fromisoformat, default=END)
+    parser.add_argument("--prior", action="store_true", help="只查看分币修复前的原始研究")
     options = parser.parse_args()
     restore(Path("data"))
-    exported = report(Path("data/paper-trading.db"), options.through)
+    exported = report(Path("data/paper-trading.db"), options.through, prior=options.prior)
     if exported["status"] != "READY":
         parser.error("没有相应截止日的完整归档")
     print(json.dumps(exported, ensure_ascii=False, allow_nan=False, separators=(",", ":")))

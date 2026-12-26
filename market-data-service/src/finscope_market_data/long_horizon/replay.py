@@ -5,7 +5,7 @@ from random import Random
 from . import signals
 from .execution import plan
 from .ledger import Account
-from .protocol import CAPITAL, CANDIDATES, FIRST_SIGNAL, MATCHES, VERSION, signals as month_ends
+from .protocol import CAPITAL, CANDIDATES, FIRST_SIGNAL, MATCHES, PEER_SEED, signals as month_ends
 
 CASES = {"base": (CAPITAL, 1, 1), "friction": (CAPITAL, 2, 1), "delay": (CAPITAL, 1, 2),
          "smaller": (100_000, 1, 1), "larger": (1_000_000, 1, 1)}
@@ -23,7 +23,7 @@ class Portfolio:
     def __post_init__(self):
         self.capital, friction, self.lag = CASES[self.case]
         self.account = Account(self.capital, friction=friction, audit=self.peer is None and self.case == "base")
-        self.rng = Random(f"{VERSION}-{self.key}-{self.peer}")
+        self.rng = Random(f"{PEER_SEED}-{self.key}-{self.peer}")
 
     def schedule(self, i, day, targets, prices, weight=signals.WEIGHT, band=signals.WEIGHT * .25):
         book = self.account

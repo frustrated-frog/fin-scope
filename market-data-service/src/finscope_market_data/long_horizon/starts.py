@@ -105,12 +105,12 @@ def identity(original, reviewed, styles):
     return dict(version=VERSION, original=original["digest"], reviewed=reviewed["digest"], styles=styles["digest"])
 
 
-def folder(root, through):
-    return results.location(root, through) / VERSION
+def folder(root, through, *, prior=False):
+    return results.location(root, through, prior=prior) / VERSION
 
 
-def read(root, through, original, reviewed, styles):
-    directory = folder(root, through)
+def read(root, through, original, reviewed, styles, *, prior=False):
+    directory = folder(root, through, prior=prior)
     path = directory / "report.json"
     if not path.exists() and not path.is_symlink():
         return None
