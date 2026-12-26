@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import type { ShadowSummary } from './overnightShadowTypes';
-import type { OpeningPriceCheck, OpeningReport, OpeningRotation } from './overnightTailSelectionTypes';
+import type { OpeningLocation, OpeningPriceCheck, OpeningReport, OpeningRotation } from './overnightTailSelectionTypes';
 import { OvernightOpeningCheck } from './OvernightOpeningCheck';
 
 const through = '2026-12-22T18:56:00';
@@ -37,6 +37,112 @@ const rotation: OpeningRotation = { costBps: 20, comparison: rotationSummary, da
       rotationSelected: false, status: 'MISSING_EXIT' },
   ],
 }] };
+
+const full = { correct: 2, calls: 2, hits: 1, falseAlarms: 0, missing: 1 };
+const locScore = {
+  version: 'opening-location-v1', days: 1, samples: 2,
+  allUp: { ...full, correct: 1, calls: 4, falseAlarms: 1, missing: 2 },
+  allNonUp: { ...full, correct: 1, calls: 0, hits: 0, missing: 0 },
+  primary: { ...full, correct: 0, calls: 1, hits: 0, falseAlarms: 1, missing: 0 },
+  withoutLocation: { ...full, correct: 1, calls: 0, hits: 0, missing: 0 },
+  location: { ...full, vsPrimary: { minCorrectGain: 1, maxCorrectGain: 3 } },
+};
+const study: OpeningLocation = {
+  version: 'opening-location-forward-v1', costBps: 20, comparison: locScore,
+  verified: { ...locScore, samples: 1, primary: { ...locScore.primary, missing: 1 },
+    allUp: { ...locScore.allUp, falseAlarms: 0, missing: 3 }, allNonUp: { ...locScore.allNonUp, correct: 0 },
+    withoutLocation: { ...locScore.withoutLocation, correct: 0 },
+    location: { ...full, correct: 1, vsPrimary: { minCorrectGain: -1, maxCorrectGain: 3 } } },
+  days: [{
+    day: latest.day, frozenAt: latest.day + 'T09:40:28.125', location: { version: locScore.version, training: 87 },
+    rows: [
+      { code: 'A', cutoffs: ['14:30', '14:45'], name: '样本一', primary: .50, withoutLocationRise: false,
+        locationRise: true, status: 'SETTLED', actualMove: .02, verified: true },
+      { code: 'B', cutoffs: ['14:30'], name: '样本二', primary: .50001, withoutLocationRise: false,
+        locationRise: false, status: 'SETTLED', actualMove: 0, verified: false },
+      { code: 'C', cutoffs: ['14:30', '14:45'], primary: .48, withoutLocationRise: false,
+        locationRise: true, status: 'CONFLICT', actualMove: null },
+      { code: 'D', cutoffs: ['14:45'], primary: .48, withoutLocationRise: false,
+        locationRise: false, status: 'MISSING_EXIT', actualMove: null },
+    ],
+  }],
+};
+
+test('checks the dated opening study only on its sealed list, date and cost', async () => {
+  const group = openingReplay.groups[0];
+  const closed = { ...group, windows: group.windows.map(w => ({ ...w, rankingClosed: true })) };
+  const opening: OpeningReport = { ...openingReplay, origin: 'FORWARD',
+    groups: [closed, { ...closed, costBps: 35 }], openingLocationByStock: [study] };
+  const replay = { ...opening, origin: 'REPLAY' as const };
+  render(<OvernightOpeningCheck data={{ forward, opening, openingReplay: replay }}
+    cutoff="14:45" onCutoffChange={vi.fn()} />);
+  const title = /合并核验 · 开盘位置/;
+  const summary = screen.getByText(title);
+  expect(summary).toHaveTextContent('09:40:28 封存 · 当日 4 只 · 改判 3 只 · 主预测 → 双位置判对 0 → 2 / 2');
+  await userEvent.click(summary);
+  const scores = within(screen.getByRole('table', { name: '开盘位置累计核验' }));
+  expect(scores.getByText('2 / 2').closest('tr')).toHaveTextContent('双位置试验');
+  const rows = within(screen.getByRole('table', { name: '开盘位置当日明细' }));
+  expect(rows.getByText('补回漏涨').closest('tr')).toHaveTextContent('14:30 / 14:45');
+  expect(rows.getByText('避免误报').closest('tr')).toHaveTextContent('>50.00%');
+  expect(rows.getByText('两档结算冲突').closest('tr')).toHaveTextContent('—');
+  expect(screen.getByText(/判对条数变化为 1 至 3/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '除权已核 1' }));
+  expect(scores.getByText('1 / 1').closest('tr')).toHaveTextContent('双位置试验');
+  expect(screen.getByText(/判对条数变化为 -1 至 3/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '当日全部 4' }));
+  expect(rows.getByText('缺结算')).toBeVisible();
+  await userEvent.selectOptions(screen.getByLabelText('往返成本'), '35');
+  expect(screen.queryByText(title)).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText('往返成本'), '20');
+  await userEvent.click(screen.getByRole('button', { name: '12-21' }));
+  expect(screen.queryByText(title)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '12-22' }));
+  expect(screen.getByText(title)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '历史回放' }));
+  expect(screen.queryByText(title)).not.toBeInTheDocument();
+});
+
+test('keeps pending and cold opening studies unscored and ignores unknown versions', async () => {
+  const day = study.days[0];
+  const pending: OpeningLocation = { ...study, comparison: { ...locScore, samples: 0 }, verified: null,
+    days: [{ ...day, location: { ...day.location, training: 59 }, rows: [
+      { ...day.rows[3], status: 'PENDING' },
+    ] }] };
+  function panel(closed: boolean, value: OpeningLocation) {
+    const group = { ...openingReplay.groups[0], windows: [{ ...latest, rankingClosed: closed }] };
+    const opening: OpeningReport = { ...openingReplay, origin: 'FORWARD', groups: [group], openingLocationByStock: [value] };
+    return <OvernightOpeningCheck data={{ forward, opening }} cutoff="14:45" onCutoffChange={vi.fn()} />;
+  }
+  const title = /合并核验 · 开盘位置/;
+  const { rerender } = render(panel(false, pending));
+  expect(screen.queryByText(title)).not.toBeInTheDocument();
+  rerender(panel(true, { ...pending, version: 'unknown' }));
+  expect(screen.queryByText(title)).not.toBeInTheDocument();
+  rerender(panel(true, pending));
+  await userEvent.click(screen.getByText(title));
+  expect(screen.getByText(/训练 59 日，/)).toBeVisible();
+  expect(screen.queryByRole('table', { name: '开盘位置累计核验' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '除权已核 0' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '当日改判 0' })).toBeDisabled();
+  expect(screen.getByText('等待十点')).toBeVisible();
+});
+
+test('only exposes a paired interval after twenty sealed opening lists', async () => {
+  const group = { ...openingReplay.groups[0], windows: [{ ...latest, rankingClosed: true }] };
+  const vsPrimary = { ...locScore.location.vsPrimary, directionInterval95: [-.02, .04] as [number, number] };
+  function panel(days: number) {
+    const comparison = { ...locScore, days, location: { ...locScore.location, vsPrimary } };
+    const opening: OpeningReport = { ...openingReplay, origin: 'FORWARD', groups: [group],
+      openingLocationByStock: [{ ...study, comparison }] };
+    return <OvernightOpeningCheck data={{ forward, opening }} cutoff="14:45" onCutoffChange={vi.fn()} />;
+  }
+  const { rerender } = render(panel(19));
+  await userEvent.click(screen.getByText(/合并核验 · 开盘位置/));
+  expect(screen.queryByText(/五日分块/)).not.toBeInTheDocument();
+  rerender(panel(20));
+  expect(screen.getByText(/五日分块 95% 区间为 -2.00 至 \+4.00 个百分点/)).toBeVisible();
+});
 
 test('keeps a deduplicated rotation on the correct fee, day and frozen source', async () => {
   const group = openingReplay.groups[0];

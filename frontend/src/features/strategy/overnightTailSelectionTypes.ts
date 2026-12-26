@@ -230,11 +230,47 @@ export interface OpeningRotation {
   days?: Array<{ day: string; comparison: OpeningRotationScore; rows: OpeningRotationRow[] }>;
 }
 
+type LocationCount = OpeningCallCount & { calls: number };
+
+interface OpeningLocationScore {
+  version: string;
+  days: number;
+  samples: number;
+  allUp: LocationCount;
+  allNonUp: LocationCount;
+  primary: LocationCount;
+  withoutLocation: LocationCount;
+  location: LocationCount & {
+    vsPrimary: { minCorrectGain: number; maxCorrectGain: number; directionInterval95?: [number, number] };
+  };
+}
+
+type OpeningLocationRow = Pick<OpeningRotationRow, 'code' | 'cutoffs' | 'name' | 'status' | 'verified'> & {
+  primary: number;
+  withoutLocationRise: boolean;
+  locationRise: boolean;
+  actualMove: number | null;
+};
+
+export interface OpeningLocation {
+  version: string;
+  costBps: number;
+  comparison: OpeningLocationScore;
+  verified: OpeningLocationScore | null;
+  days: Array<{
+    day: string;
+    frozenAt: string;
+    location: { version: string; training: number };
+    rows: OpeningLocationRow[];
+  }>;
+}
+
 export interface OpeningReport {
   origin: 'FORWARD' | 'REPLAY';
   through: string;
   groups: OpeningGroup[];
   activityQuotaByStock?: OpeningRotation[];
+  openingLocationByStock?: OpeningLocation[];
   skipped: Array<{ day: string; reason: 'NOT_FROZEN' | 'UNVERIFIED' | 'SHORT' | 'NO_TAIL' }>;
 }
 

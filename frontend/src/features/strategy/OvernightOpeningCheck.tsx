@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { percent } from './OvernightHorizons';
 import { OvernightOpeningExtremes } from './OvernightOpeningExtremes';
 import { OvernightOpeningFlatHistory } from './OvernightOpeningFlatHistory';
+import { OvernightOpeningLocation } from './OvernightOpeningLocation';
 import { OvernightOpeningPrices } from './OvernightOpeningPrices';
 import { OvernightOpeningRotation } from './OvernightOpeningRotation';
 import type { OpeningDirection, OpeningGroup, OpeningRow, OpeningShapeRanking } from './overnightTailSelectionTypes';
@@ -262,6 +263,9 @@ export function OvernightOpeningCheck({ data, cutoff, onCutoffChange }: {
       {!extremes && !replay && report?.origin === 'FORWARD' && day.rankingClosed &&
         <OvernightOpeningRotation key={`${group.costBps}-${day.day}`} date={day.day} formatMove={move}
           rotation={report.activityQuotaByStock?.find(item => item.costBps === group.costBps)} />}
+      {!extremes && !replay && report?.origin === 'FORWARD' && day.rankingClosed &&
+        <OvernightOpeningLocation key={`location-${group.costBps}-${day.day}`} date={day.day} formatMove={move}
+          study={report.openingLocationByStock?.find(item => item.costBps === group.costBps)} />}
       {!extremes && <OvernightOpeningFlatHistory key={`${report?.origin}-${cutoff}-${group.costBps}-${day.day}`}
         rows={day.rows} quota={day.flatHistoryQuota} formatMove={move} />}
       {!extremes && day.levelOnly && <p className="on-check-empty">当天主预测校准后，所有股票的上涨概率相同，主预测不排前 25%。</p>}

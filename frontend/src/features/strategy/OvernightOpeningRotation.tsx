@@ -1,29 +1,9 @@
 import { useState } from 'react';
-import { openingProbability } from './overnightOpeningFormat';
+import { openingOutcome, openingProbability } from './overnightOpeningFormat';
 import type { OpeningRotation, OpeningRotationRow } from './overnightTailSelectionTypes';
-
-const unscored = { CONFLICT: '两档结算冲突', EX_DATE: '除权剔除', PENDING: '等待十点', MISSING_EXIT: '缺结算' };
 
 function changed(row: OpeningRotationRow) {
   return (row.activityShiftProbability > .5) !== row.rotationSelected;
-}
-
-function outcome(row: OpeningRotationRow) {
-  if (row.status !== 'SETTLED') {
-    return unscored[row.status];
-  }
-  if (row.actualMove == null) {
-    return '缺结算';
-  }
-  if (changed(row)) {
-    return row.rotationSelected
-      ? (row.actualMove > 0 ? '补回漏涨' : '新增误报')
-      : (row.actualMove > 0 ? '新增漏涨' : '避免误报');
-  }
-  if (row.rotationSelected) {
-    return row.actualMove > 0 ? '判涨命中' : '误报';
-  }
-  return row.actualMove > 0 ? '漏涨' : '未涨命中';
 }
 
 function summary(score: OpeningRotation['comparison']) {
@@ -96,7 +76,8 @@ export function OvernightOpeningRotation({ rotation, date, formatMove }: {
           {changed(row) ? row.rotationSelected ? '换入' : '换出' : row.rotationSelected ? '保留' : '未入选'}
         </td>
         <td data-change={Math.sign(move ?? 0)}>{move != null ? formatMove(move) : '—'}</td>
-        <td>{outcome(row)}{row.verified === false && <sup title="除权待核">＊</sup>}</td>
+        <td>{openingOutcome(row.status, move, row.activityShiftProbability > .5, row.rotationSelected)}
+          {row.verified === false && <sup title="除权待核">＊</sup>}</td>
       </tr>;
     })}</tbody></table></div>
     {rotation.comparison.days > 1 &&
