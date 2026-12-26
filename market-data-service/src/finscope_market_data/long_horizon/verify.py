@@ -23,7 +23,7 @@ def cents(value):
     return int((Decimal(str(value)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
-def transaction(event, prior, bar, volume, sellable):
+def transaction(event, prior, bar, volume, sellable, *, friction=1):
     day, code, size = event["day"], event["code"], event["filled"]
     label = f"{day} {code}"
     require(event["signal"] == prior and event["opening"] == bar["opening"], f"{label} 信号或开盘价错位")
@@ -39,11 +39,12 @@ def transaction(event, prior, bar, volume, sellable):
     else:
         require(not bar["risk"] and not bar["exit"], f"{label} 风险证券买入")
     require(size % lot == 0 or (sign < 0 and size == sellable), f"{label} 非整手")
-    expected = event["opening"] * (1 + sign * .0005)
+    expected = event["opening"] * (1 + sign * .0005 * friction)
     require(event["opening"] > 0 and abs(expected - event["price"]) <= .000050001, f"{label} 滑点")
     gross = cents(Decimal(str(event["price"])) * size)
     require(cents(event["gross"]) == gross, f"{label} 成交金额")
-    commission = max(500, (gross * 3 + 5000) // 10000)
+    # Multiply before rounding. The broker minimum also scales in the stress case.
+    commission = max(500 * friction, (gross * 3 * friction + 5000) // 10000)
     transfer = (gross * (2 if day < "2022-04-29" else 1) + 50000) // 100000
     stamp = (gross * (10 if day < "2023-08-28" else 5) + 5000) // 10000 if sign < 0 else 0
     fee = commission + transfer + stamp
@@ -51,8 +52,9 @@ def transaction(event, prior, bar, volume, sellable):
     return -sign * gross - fee
 
 
-def account(path, tape, first):
+def account(path, tape, first, *, friction=1, delay=1):
     """Rebuild balances in integer cents using yesterday's inventory and the original quotes."""
+    require(friction in (1, 2) and delay in (1, 2), "未知交易压力情景")
     columns = {code: i for i, code in enumerate(tape.codes)}
     cash = equity = cents(path["capital"])
     receivable = 0
@@ -61,10 +63,13 @@ def account(path, tape, first):
     for event in path["orders"]:
         orders[event["day"]].append(event)
     for selection in path["selections"]:
+        require(selection["day"] not in targets and len(selection["targets"]) == len(set(selection["targets"])),
+                "同一信号重复选股")
         targets[selection["day"]] = set(selection["targets"])
     checks = Counter()
     for i, (row, reported) in enumerate(zip(path["curve"], path["contributions"], strict=True), first + 1):
         day, prior = tape.days[i], tape.days[i - 1]
+        require(row["day"] == day, f"{day} 账本日期错位")
         old = shares.copy()
         pnl = Counter({code: -qty * marks[code] for code, qty in old.items()})
         fees = fills = 0
@@ -72,8 +77,10 @@ def account(path, tape, first):
             code, kind = event["code"], event["kind"]
             j = columns[code]
             if kind in ("BUY", "SELL"):
-                require(prior in targets and (kind == "SELL" or code in targets[prior]), f"{day} {code} 缺少选股信号")
-                delta = transaction(event, prior, tape.bars[i, j], int(tape.bars[i - 1, j]["volume"]), old[code])
+                signal = tape.days[i - delay] if i - delay >= first else None
+                require(signal in targets and (kind == "SELL" or code in targets[signal]), f"{day} {code} 缺少选股信号")
+                delta = transaction(event, signal, tape.bars[i, j], int(tape.bars[i - 1, j]["volume"]),
+                                    old[code], friction=friction)
                 if kind == "SELL":
                     old[code] -= event["filled"]
                     shares[code] -= event["filled"]
