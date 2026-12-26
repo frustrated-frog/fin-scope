@@ -189,7 +189,7 @@ def _gap(batches, attempts):
 
 def _check(account, end, now, batches, passed):
     at, deadline = end.isoformat(), end + INTERVAL
-    active = minute_poll.trading_date(end.date()) and any(
+    active = at >= account.get("firstSession", "") and minute_poll.trading_date(end.date()) and any(
         start < at and min(now, deadline).isoformat() <= stop for start, stop in account["intervals"])
     check = {"id": account["id"], "due": active and now >= deadline}
     attempts = account["attempts"]
@@ -212,7 +212,8 @@ def _check(account, end, now, batches, passed):
     fresh = passed.get(started)
     if fresh is not None:
         used = {c: snapshot["sources"].get(c, {}).get("quality_status") for c in snapshot["windows"]}
-        if used != {c: fresh[c] for c in codes.intersection(fresh)}:
+        excluded = account.get("actionGaps", {}).get(at, set())
+        if used != {c: fresh[c] for c in codes.intersection(fresh) - excluded}:
             check["mismatch"] = True
     dispatched = timestamp(attempts.get(started, {}).get("quotesReady"))
     if ((finished and ready and finished < ready) or (started and seen and timestamp(started) > seen)
@@ -272,6 +273,11 @@ def _result(summaries, closed, reconciled, runs):
 def review(db, day, now, audit, polls, receipts, books):
     """Attach per-close evidence only to the dedicated read-only source report."""
     accounts = [_account(db, day, now, key, inputs, points, polls) for key, (inputs, points) in books.items()]
+    return assess(day, now, audit, polls, receipts, accounts)
+
+
+def assess(day, now, audit, polls, receipts, accounts, *, include_coverage=False):
+    """Use identical input and timing checks for manual inspection and the automatic read snapshot."""
     passed = {b["started"]: _passed(b, receipts.get(b["started"])) for rows in polls.values() for b in rows}
     checks = []
     for slot in audit["slots"]:
@@ -283,6 +289,8 @@ def review(db, day, now, audit, polls, receipts, books):
             slot["checks"].append(check)
             checks.append(dict(check, at=end.isoformat()))
         slot["sharedFull"] = _shared_coverage(batches, passed, end)
+        if include_coverage:
+            slot["reconciled"] = sum(passed[b["started"]] is not None for b in batches)
     summaries = [_summary(a, checks) for a in accounts]
     closed = now >= datetime.fromisoformat(day + "T15:00").replace(tzinfo=SHANGHAI) + INTERVAL
     reconciled = sum(matches is not None for matches in passed.values())

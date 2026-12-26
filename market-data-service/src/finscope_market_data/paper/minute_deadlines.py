@@ -41,16 +41,23 @@ def _signals(events, end, finished):
 
 def review(db, day, now):
     """Count only finished commits and explicit rollbacks, not retries or missing windows."""
+    attempts = db.execute("""
+        SELECT id,observed,started,finished,outcome FROM paper_minute_account_attempt
+        WHERE started>=? AND started<? AND outcome IN (?,?) ORDER BY started,id
+        """, (day, day + "Z", minute_poll.AccountOutcome.COMMITTED, minute_poll.AccountOutcome.WINDOW_EXPIRED))
+    return evaluate(day, now, attempts, lambda version: _events(db, version, day, now))
+
+
+def evaluate(day, now, attempts, events_for):
     clocks = set(expected_times("15:00"))
     outcomes = minute_poll.AccountOutcome
     books = set()
     ledgers = {}
     committed = expired = unverified = 0
     details = []
-    for version, observed, start, finish, outcome in db.execute("""
-        SELECT id,observed,started,finished,outcome FROM paper_minute_account_attempt
-        WHERE started>=? AND started<? AND outcome IN (?,?) ORDER BY started,id
-        """, (day, day + "Z", outcomes.COMMITTED, outcomes.WINDOW_EXPIRED)):
+    for version, observed, start, finish, outcome in attempts:
+        if outcome not in (outcomes.COMMITTED, outcomes.WINDOW_EXPIRED):
+            continue
         end, started, finished = timestamp(observed), timestamp(start), timestamp(finish)
         if (started and started > now) or (finished and finished > now):
             continue
@@ -75,7 +82,7 @@ def review(db, day, now):
                 "overtimeMs": max(0, ceil(overtime * 1000))}
         if outcome == outcomes.COMMITTED:
             if version not in ledgers:
-                ledgers[version] = _events(db, version, day, now)
+                ledgers[version] = events_for(version)
             if end in ledgers[version]:
                 item.update(_signals(ledgers[version][end], end, finished))
         details.append(item)

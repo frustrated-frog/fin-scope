@@ -330,12 +330,17 @@ def attempts(db, day, version):
 
 def by_slot(db, day, version):
     bounds = (day, day+"Z")
+    rows = db.execute("SELECT * FROM paper_minute_poll WHERE started>=? AND started<? ORDER BY started", bounds)
+    stages = db.execute("SELECT * FROM paper_minute_poll_stage WHERE started>=? AND started<?", bounds)
+    return group_by_close(rows, stages, attempts(db, day, version))
+
+
+def group_by_close(rows, stage_rows, account):
     stages = {}
-    for started, phase, at, current in db.execute("SELECT * FROM paper_minute_poll_stage WHERE started>=? AND started<?", bounds):
+    for started, phase, at, current in stage_rows:
         stages.setdefault(started, {})[phase] = (at, current)
-    account = attempts(db, day, version)
     slots = {}
-    for row in db.execute("SELECT * FROM paper_minute_poll WHERE started>=? AND started<? ORDER BY started", bounds):
+    for row in rows:
         started = row["started"]
         expected = expected_bar(datetime.fromisoformat(started))
         if expected is None:

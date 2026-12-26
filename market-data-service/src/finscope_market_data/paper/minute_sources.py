@@ -4,7 +4,7 @@ import logging
 import zlib
 from collections import Counter, defaultdict
 from datetime import datetime
-from math import ceil
+from math import ceil, isfinite
 
 from ..models import QualityStatus
 from .engine import SHANGHAI
@@ -99,13 +99,50 @@ def record(db, started, codes, data, pending, current):
                (started.isoformat(), json.dumps(receipt, separators=(",", ":"))))
 
 
+def _nonnegative(value):
+    return type(value) in (int, float) and isfinite(value) and value >= 0
+
+
+def _counts(counts):
+    return isinstance(counts, dict) and all(type(n) is int and n >= 0 for n in counts.values())
+
+
+def decode_receipts(rows):
+    """An unreadable receipt leaves its poll in the denominator, without poisoning the whole day."""
+    result = {}
+    for at, raw in rows:
+        try:
+            row = json.loads(raw)
+            if (not isinstance(row, dict) or not _counts(row.get("outcomes"))
+                    or not isinstance(row.get("routes"), dict) or not all(_counts(r) for r in row["routes"].values())
+                    or not isinstance(row.get("timings", {}), dict)
+                    or any(not isinstance(seq, list) or not all(map(_nonnegative, seq))
+                           for seq in row.get("timings", {}).values())
+                    or not isinstance(row.get("delayedThrough", {}), dict)
+                    or any(not timestamp(t) for t in row.get("delayedThrough", {}).values())
+                    or any(row.get(k) is not None and not _nonnegative(row[k])
+                           for k in ("maxDurationMs", "maxStaleSeconds"))):
+                continue
+            result[at] = row
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return result
+
+
 def read(db, day):
     if not db.execute("""SELECT 1 FROM sqlite_master WHERE type='table'
                          AND name='paper_minute_source_poll'""").fetchone():
         return {}
-    return {at: json.loads(payload) for at, payload in db.execute("""
+    return decode_receipts(db.execute("""
         SELECT started,payload FROM paper_minute_source_poll WHERE started>=? AND started<?
-        """, (day, day + "Z"))}
+        """, (day, day + "Z")))
+
+
+def complete_timings(receipt):
+    timings = receipt.get("timings", {})
+    return (timings.keys() <= receipt["routes"].keys()
+            and all(len(timings.get(route, ())) == sum(n for reason, n in events.items() if reason not in _SKIPPED)
+                    for route, events in receipt["routes"].items()))
 
 
 def _route_stats(events, durations):
@@ -140,8 +177,8 @@ def summarize(receipts):
         "routes": dict(routes),
         "routeStats": {route: _route_stats(events, durations[route]) for route, events in routes.items()},
         **({"delayedThrough": delayed} if delayed else {}),
-        "maxStaleSeconds": max((r["maxStaleSeconds"] for r in rows if r["maxStaleSeconds"] is not None), default=None),
-        "maxDurationMs": max((r["maxDurationMs"] for r in rows if r["maxDurationMs"] is not None), default=None),
+        "maxStaleSeconds": max((r["maxStaleSeconds"] for r in rows if r.get("maxStaleSeconds") is not None), default=None),
+        "maxDurationMs": max((r["maxDurationMs"] for r in rows if r.get("maxDurationMs") is not None), default=None),
     }
 
 
