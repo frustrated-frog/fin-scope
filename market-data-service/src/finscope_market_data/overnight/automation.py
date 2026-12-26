@@ -32,6 +32,18 @@ logger = logging.getLogger(__name__)
 SLOTS = (('14:20', '14:30'), ('14:40', '14:45'))
 MAX_EVALUATION_CANDIDATES = 18
 POLL_SECONDS = 20
+# The fallback can still revise a 14:30 / 14:45 bar carrying the correct end timestamp.
+TAIL_QUOTE_DELAY = timedelta(seconds=20)
+
+
+def _poll_delay(now):
+    if '09:34:40' <= now.strftime('%H:%M:%S') < '09:40:00':
+        return min(3, POLL_SECONDS)
+    if now.strftime('%H:%M') in {slot for _, slot in SLOTS}:
+        remaining = now.replace(second=0, microsecond=0) + TAIL_QUOTE_DELAY - now
+        if remaining > timedelta(0):
+            return min(remaining.total_seconds(), POLL_SECONDS)
+    return POLL_SECONDS
 
 
 class OvernightAutomation:
@@ -305,7 +317,13 @@ class OvernightAutomation:
                 self._prepare(scan, cutoff_at, metadata)
                 prepare_pool_risk(self.store, self._package_directories(), scan, cutoff_at, self.clock)
             return
-        job = self.store.claim(key, now, metadata)
+        quote_start = cutoff_at + TAIL_QUOTE_DELAY
+        if now < quote_start:
+            # Do not claim a lease while waiting. A restart can pick up the same sealed scan.
+            scan = self.store.job(scan_key)
+            if scan and scan['status'] == 'COMPLETED':
+                return
+        job = self.store.claim(key, now, {**metadata, 'quoteNotBefore': quote_start.isoformat()})
         if not job:
             return
         scan = self.store.job(scan_key)
@@ -495,8 +513,7 @@ class OvernightAutomation:
                     # The database itself may be unavailable. Recovery must not depend on a write.
                     logger.exception('Automatic overnight research failed; next tick will retry')
                 try:
-                    delay = 3 if '09:34:40' <= self.clock().strftime('%H:%M:%S') < '09:40:00' else POLL_SECONDS
-                    await asyncio.wait_for(stop.wait(), timeout=min(delay, POLL_SECONDS))
+                    await asyncio.wait_for(stop.wait(), timeout=_poll_delay(self.clock()))
                 except TimeoutError:
                     pass
 

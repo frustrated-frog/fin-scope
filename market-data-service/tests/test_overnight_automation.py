@@ -35,17 +35,51 @@ def test_discovers_without_a_manual_list_and_freezes_at_each_cutoff(flow):
     auto, now, calls, scans = flow
     auto.tick()
     assert len(scans) == 1 and not calls
-    now[0] = now[0].replace(minute=30)
+    now[0] = now[0].replace(minute=30, second=20)
     auto.tick()
     auto.tick()
     assert len(calls) == 1 and calls[0].cutoff == '14:30'
     now[0] = now[0].replace(minute=40)
     auto.tick()
-    now[0] = now[0].replace(minute=45)
+    now[0] = now[0].replace(minute=45, second=20)
     auto.tick()
     assert [call.cutoff for call in calls] == ['14:30', '14:45']
     assert all(call.mode == 'TAIL_ENTRY' for call in calls)
     assert auto.store.job('2026-09-21|TAIL|14:30')['results'][0]['status'] == 'INSUFFICIENT_DATA'
+
+
+@pytest.mark.parametrize('prepare,cutoff', [(20, 30), (40, 45)])
+def test_tail_waits_for_bar_revisions_without_changing_scan_or_deadline(flow, prepare, cutoff):
+    auto, now, calls, scans = flow
+    now[0] = now[0].replace(minute=prepare)
+    auto.tick()
+    before = auto.store.job(f'2026-09-21|SCAN|14:{cutoff}')
+    key = f'2026-09-21|TAIL|14:{cutoff}'
+    decision = now[0].replace(minute=cutoff)
+    for delta in (timedelta(), timedelta(seconds=19, microseconds=999999)):
+        now[0] = decision + delta
+        auto.tick()
+        assert auto.store.job(key) is None and not calls
+    restarted = OvernightAutomation(auto.service, auto.scanner)
+    now[0] = decision + timedelta(seconds=20)
+    restarted.tick()
+    auto.tick()
+    job = auto.store.job(key)
+    assert job['startedAt'] == job['quoteNotBefore'] == now[0].isoformat()
+    assert job['snapshotAt'] == before['snapshotAt'] and job['candidates'] == before['candidates']
+    assert len(calls) == 1 and calls[0].cutoff == decision.strftime('%H:%M')
+    assert len([s for s in scans if s.minute == prepare]) == 1
+
+
+def test_tail_waking_late_during_quote_delay_does_not_extend_the_deadline(flow):
+    auto, now, calls, _ = flow
+    auto.tick()
+    now[0] = now[0].replace(minute=30, second=15)
+    auto.tick()
+    now[0] = now[0].replace(minute=35, second=0)
+    auto.tick()
+    job = auto.store.job('2026-09-21|TAIL|14:30')
+    assert not calls and job['status'] == 'MISSED' and job['reasonCode'] == 'PREDICTION_WINDOW_EXPIRED'
 
 
 def test_automation_evaluates_wider_pool_and_keeps_every_frozen_result(flow):
@@ -57,7 +91,7 @@ def test_automation_evaluates_wider_pool_and_keeps_every_frozen_result(flow):
     auto.scanner.scan = scan
     auto.tick()
     assert limits == [18]
-    now[0] = now[0].replace(minute=30)
+    now[0] = now[0].replace(minute=30, second=20)
     auto.tick()
     job = auto.store.job('2026-09-21|TAIL|14:30')
     assert len(calls) == len(job['results']) == 18
@@ -71,7 +105,7 @@ def test_summary_keeps_latest_windows_per_mode_without_reading_diagnostics(flow,
     auto.store.claim('prior-holding', now[0], holding)
     auto.store.claim('prior-tail', now[0], {**holding, 'mode': 'TAIL_ENTRY'})
     auto.tick()
-    now[0] = now[0].replace(minute=30)
+    now[0] = now[0].replace(minute=30, second=20)
     auto.tick()
     monkeypatch.setattr(auto.service.store, 'coverage', lambda *_: pytest.fail('summary scanned minute history'))
     monkeypatch.setattr(auto.service, 'joint', SimpleNamespace(status=lambda *_: pytest.fail('summary loaded models')), raising=False)
@@ -163,7 +197,7 @@ def test_job_keeps_frozen_direction_even_when_report_leaves_recent_archive(flow)
     auto.service.generate = lambda *args, **kwargs: {'id': 'frozen', 'status': 'WATCH', 'evidenceKind': 'FORWARD',
         'warnings': [], 'closeDirection': direction}
     auto.tick()
-    now[0] = now[0].replace(minute=30)
+    now[0] = now[0].replace(minute=30, second=20)
     auto.tick()
     result = auto.store.job('2026-09-21|TAIL|14:30')['results'][0]
     assert result['direction']['upProbability'] == .61
@@ -319,7 +353,7 @@ def test_transient_feed_failure_reserves_last_scan_until_quotes_can_reach_decisi
     recovered = restarted.store.job(key)
     assert recovered['attempts'] == 3 and recovered['status'] == 'COMPLETED'
     assert recovered['snapshotAt'] == scheduled.isoformat() and len(scans) == 1
-    now[0] = now[0].replace(minute=cutoff)
+    now[0] = now[0].replace(minute=cutoff, second=20)
     restarted.tick()
     assert len(calls) == 1 and calls[0].cutoff == f'14:{cutoff}'
 
@@ -349,7 +383,7 @@ def test_one_failed_stock_does_not_block_the_remaining_candidates(flow):
         return generate(request, **kwargs)
     auto.service.generate = isolated
     auto.tick()
-    now[0] = now[0].replace(minute=30)
+    now[0] = now[0].replace(minute=30, second=20)
     auto.tick()
     job = auto.store.job('2026-09-21|TAIL|14:30')
     assert job['status'] == 'NO_PREDICTION'
@@ -513,7 +547,7 @@ def test_freezes_factor_comparison_with_the_job_even_if_pool_is_published_later(
     auto, now, _, _ = flow
     auto.factor_directory = tmp_path
     auto.tick()
-    now[0] = now[0].replace(minute=30)
+    now[0] = now[0].replace(minute=30, second=20)
     auto.tick()
     job = auto.store.job('2026-09-21|TAIL|14:30')
     assert job['quantFactors']['origin'] == 'FORWARD'
@@ -543,7 +577,7 @@ def test_equal_budget_pool_expansion_runs_new_symbol_and_compares_target_specifi
                             for t, r in [('OPEN', v), ('CLOSE', -v)]]}
     auto.service.generate = generate
     auto.tick()
-    now[0] = now[0].replace(minute=30)
+    now[0] = now[0].replace(minute=30, second=20)
     auto.tick()
     job = next(j for j in auto.status(summary=True)['jobs'] if j['phase'] == 'PREDICT')
     study = job['sourceStudy']
@@ -593,6 +627,9 @@ def test_refresh_keeps_original_cohort_but_skips_limit_and_missing_quotes(flow):
     for minute in (20, 28, 28, 29, 30, 30):
         now[0] = now[0].replace(minute=minute)
         auto.tick()
+    assert not calls
+    now[0] = now[0].replace(second=20)
+    auto.tick()
     job = auto.store.job('2026-09-21|TAIL|14:30')
     assert [req.instrument_code for req in calls] == ['600001.SH']
     assert len(job['results']) == len(job['candidates']) == 3

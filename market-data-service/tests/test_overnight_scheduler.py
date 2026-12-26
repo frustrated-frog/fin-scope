@@ -6,6 +6,17 @@ from threading import Event, Thread
 from test_overnight_automation import flow
 
 
+def test_scheduler_wakes_at_tail_quote_boundary_without_busy_waiting():
+    from finscope_market_data.overnight import automation
+
+    for minute in (30, 45):
+        at = datetime(2026, 12, 22, 14, minute, 12, 500000)
+        assert automation._poll_delay(at) == 7.5
+        assert automation._poll_delay(at.replace(second=20)) == automation.POLL_SECONDS
+    assert automation._poll_delay(datetime(2026, 12, 22, 9, 35)) == 3
+    assert automation._poll_delay(datetime(2026, 12, 22, 15, 0)) == automation.POLL_SECONDS
+
+
 def test_prediction_scheduler_does_not_wait_for_shared_executor(flow, monkeypatch):
     from finscope_market_data.overnight import automation
     auto, now, calls, scans = flow
@@ -28,7 +39,7 @@ def test_prediction_scheduler_does_not_wait_for_shared_executor(flow, monkeypatc
             await until(entered.is_set)
             task = asyncio.create_task(auto.run(stop))
             await until(lambda: auto.store.job('2026-11-11|SCAN|14:45') is not None)
-            now[0] = now[0].replace(minute=45)
+            now[0] = now[0].replace(minute=45, second=20)
             await until(lambda: bool(calls))
             assert calls[0].cutoff == '14:45' and not background.done()
             assert auto.store.get('heartbeat')['queueDelaySeconds'] is not None

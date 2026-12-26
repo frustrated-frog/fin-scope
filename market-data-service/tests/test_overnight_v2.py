@@ -83,7 +83,7 @@ def test_shadow_freezes_without_overwriting_incumbent_and_fails_independently(fl
     auto.service.generate = lambda *args, **kwargs: {'id': 'a', 'status': 'WATCH', 'evidenceKind': 'FORWARD',
         'warnings': [], 'closeDirection': {'target': TARGET, 'upProbability': .61}}
     auto.tick()
-    now[0] = now[0].replace(minute=30)
+    now[0] = now[0].replace(minute=30, second=20)
     auto.tick()
     first = auto.store.job('2026-09-21|TAIL|14:30')
     assert first['shadowStudy']['direction']['days'] == 0
