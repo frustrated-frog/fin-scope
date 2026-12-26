@@ -99,20 +99,27 @@ def account(path, tape, first, *, friction=1, delay=1):
                 marks[code] = 0
             else:
                 credited, bonus = cents(event["credited"]), event["bonus"]
-                if kind in ("BASIS_GAP", "MATCH", "HALT_CASH"):
+                if kind in ("BASIS_GAP", "MATCH", "HALT_CASH", "HALT_BONUS"):
                     terms = tape.actions[day, code]
                     require(all(t["verified"] and t["record"] == prior and t["ex"] == day for t in terms),
                             f"{day} {code} 分配日期")
                     entitlement = sum(Decimal(str(t["cash"])) * old[code] * 4 / 5 for t in terms)
                     stock = floor(old[code] * sum(t["shares"] for t in terms) + 1e-8)
                     require(cents(entitlement) == credited and stock == bonus, f"{day} {code} 分配金额")
-                    if kind == "HALT_CASH":
+                    if kind in ("HALT_CASH", "HALT_BONUS"):
                         quote = tape.bars[i, j]
                         require(not quote["close"] and not quote["opening"] and not quote["volume"]
                                 and not quote["previous"] and not quote["exit"] and old[code] > 0
-                                and all(t["cash"] > 0 and not t["shares"] and t["notice"] <= prior for t in terms),
-                                f"{day} {code} 停牌现金条件不符")
-                        net = Decimal(marks[code]) / 100 - sum(Decimal(str(t["cash"])) for t in terms)
+                                and all(t["notice"] <= prior for t in terms), f"{day} {code} 停牌分配条件不符")
+                        net = Decimal(marks[code]) / 100
+                        if kind == "HALT_CASH":
+                            require(all(t["cash"] > 0 and not t["shares"] for t in terms),
+                                    f"{day} {code} 停牌现金条件不符")
+                            net -= sum(Decimal(str(t["cash"])) for t in terms)
+                        else:
+                            require(bonus > 0 and all(not t["cash"] and t["shares"] > 0 for t in terms),
+                                    f"{day} {code} 停牌转增条件不符")
+                            net = net * old[code] / (old[code] + bonus)
                         require(cents(event["prior"]) == marks[code] and 0 < cents(net) == cents(event["reference"]),
                                 f"{day} {code} 停牌除息估值不符")
                         marks[code] = cents(net)

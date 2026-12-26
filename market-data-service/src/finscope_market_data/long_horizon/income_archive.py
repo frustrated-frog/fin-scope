@@ -18,6 +18,7 @@ def identity(root, prior=None):
                plan=sealed.digest(dict(rules=spec.RULES, spans=spec.SPANS, cases=replay.CASES)))
     if prior:
         key["reviewOf"] = prior["digest"]
+        key["reviewProtocol"] = "5afbf7e2"
     return key
 
 
