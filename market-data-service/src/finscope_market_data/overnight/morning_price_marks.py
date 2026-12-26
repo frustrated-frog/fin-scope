@@ -26,7 +26,7 @@ def snapshot(code, parents, first, last, source, requested, frozen):
     return {**value, 'fingerprint': digest(value)}
 
 
-def capture(store, clock, requested, fresh, cohorts):
+def capture(store, clock, requested, fresh, cohorts, *, price_key=key):
     """Reuse the settlement response without issuing requests or relying on a 09:35 forecast."""
     day = str(requested.date())
     start, end = opening_marks.bounds(day)
@@ -44,12 +44,12 @@ def capture(store, clock, requested, fresh, cohorts):
         first = [bar for bar in batch if bar.ended_at == datetime.fromisoformat(f'{day}T09:35')]
         if len(first) != 1 or first[0].amount <= 0:
             continue
-        store.freeze_window(key(day, code), clock, requested, end,
+        store.freeze_window(price_key(day, code), clock, requested, end,
                             lambda at: snapshot(code, parents[code], first[0], last, batch.source, requested, at))
 
 
-def _read(db, day, code, cut, parent, through, has_actions):
-    raw = db.execute('SELECT payload FROM overnight_automation_meta WHERE key=?', (key(day, code),)).fetchone()
+def read_mark(db, day, code, cut, parent, through, has_actions, *, price_key=key):
+    raw = db.execute('SELECT payload FROM overnight_automation_meta WHERE key=?', (price_key(day, code),)).fetchone()
     if not raw:
         return {'status': 'NO_MARK'}
     try:
@@ -145,7 +145,7 @@ def review(db, through, selected, parents):
         start, end = opening_marks.bounds(str(target))
         if through <= start:
             continue
-        price = _read(db, str(target), code, row['cutoff'], parent, through, has_actions)
+        price = read_mark(db, str(target), code, row['cutoff'], parent, through, has_actions)
         mark = dict(day=signal, targetDay=str(target), code=code, cutoff=row['cutoff'], **price,
                     base=row['base'], trial=row['trial'], tradeLabel=row['status'] == 'PAIRED')
         if price['status'] == 'NO_MARK' and through < end:

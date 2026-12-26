@@ -7,6 +7,7 @@ import logging
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
 from finscope_market_data.overnight import morning_pool, morning_price_marks, opening_activity_shift, opening_liquidity
+from finscope_market_data.overnight import morning_postclose_review as postclose
 from finscope_market_data.overnight import opening_location_forward as location
 from finscope_market_data.overnight import opening_resolution, opening_shape, opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_flat_history, opening_gap, opening_marks
@@ -453,8 +454,17 @@ class OpeningWindow:
         return {(row['reportId'], row['code'], cut): needs_mark[row['code']]
                 for cut, group in plan['groups'].items() for row in group['rows'] if row['code'] in needs_mark}
 
+    @staticmethod
+    def _add_mark_targets(db, targets, day, cohorts, price_key):
+        for cut, pool in cohorts.items():
+            for row in pool['rows']:
+                code = row['code']
+                if not db.execute('SELECT 1 FROM overnight_automation_meta WHERE key=?',
+                                  (price_key(day, code),)).fetchone():
+                    targets[row['reportId'], code, cut] = True
+
     def pending_exits(self, now):
-        """Both forecasts share each report's existing retry budget, even without a 09:35 quote."""
+        """All comparisons share each report's retry budget, even without a 09:35 quote."""
         day = str(now.date())
         due, end = opening_marks.bounds(day)
         if not due <= now < end:
@@ -466,12 +476,9 @@ class OpeningWindow:
             except (AttributeError, KeyError, TypeError, ValueError):
                 logger.warning('Invalid opening plan for %s', day, exc_info=True)
                 targets = {}
-            for cut, pool in morning_pool.price_cohorts(db, now).items():
-                for row in pool['rows']:
-                    code = row['code']
-                    if not db.execute('SELECT 1 FROM overnight_automation_meta WHERE key=?',
-                                      (morning_price_marks.key(day, code),)).fetchone():
-                        targets[row['reportId'], code, cut] = True
+            self._add_mark_targets(db, targets, day, morning_pool.price_cohorts(db, now), morning_price_marks.key)
+            extra = postclose.cohorts(db, self.service.store.path, now)
+            self._add_mark_targets(db, targets, day, extra, postclose.key)
             pending = []
             for (identifier, code, cut), needed in targets.items():
                 try:
@@ -493,13 +500,21 @@ class OpeningWindow:
             self._freeze_opening_marks(day, requested, end, fresh)
         except (AttributeError, KeyError, TypeError, ValueError):
             logger.warning('Invalid opening plan for %s', day, exc_info=True)
+        extra = {}
         try:
             with self.service.store.connect() as db:
                 db.execute('BEGIN')
                 cohorts = morning_pool.price_cohorts(db, requested)
+                extra = postclose.cohorts(db, self.service.store.path, requested)
             morning_price_marks.capture(self.store, self.service.clock, requested, fresh, cohorts)
         except Exception:
             logger.exception('Could not freeze the opening-to-ten price comparison on %s', day)
+        try:
+            if extra:
+                morning_price_marks.capture(self.store, self.service.clock, requested, fresh, extra,
+                                            price_key=postclose.key)
+        except Exception:
+            logger.exception('Could not freeze the post-close comparison on %s', day)
 
     def _freeze_opening_marks(self, day, requested, end, fresh):
         plan = self.store.get(plan_key(day))

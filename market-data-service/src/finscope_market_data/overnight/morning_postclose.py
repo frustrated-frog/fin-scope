@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from finscope_market_data.discovery.daily_matrix import local, number
 from finscope_market_data.forecast.trading_calendar import next_session, previous_session
 from finscope_market_data.overnight import continuation_evidence, direction_dataset, engine
-from finscope_market_data.overnight import morning_intraday_rank as rank, morning_pool, morning_scan_panel
+from finscope_market_data.overnight import morning_intraday_rank as rank, morning_pool
 from finscope_market_data.overnight import morning_price_marks, source_comparison, tail_calibration, v2_ranking
 from finscope_market_data.overnight.models import MinuteBar
 from finscope_market_data.overnight.return_distribution import digest
@@ -99,6 +99,9 @@ def _history(signal):
 
 
 def _profile(db, row, cost, dates, target, window):
+    # Only the offline reader needs the panel. Its scan runner imports the live automation schedule.
+    from finscope_market_data.overnight.morning_scan_panel import opening_move
+
     decision = datetime.fromisoformat(f"{dates[-1]}T{row['cutoff']}")
     record = db.execute('SELECT generated_at,payload,inputs FROM overnight_prediction WHERE id=?',
                         (row['reportId'],)).fetchone()
@@ -119,7 +122,7 @@ def _profile(db, row, cost, dates, target, window):
     x = direction_dataset.direction_features(grouped, dates[-1], row['cutoff'], row['code'])
     if x is None or continuation_evidence.vector(db, decision, row, cost) != x:
         raise ValueError('Cannot reproduce original tail features')
-    moves = [morning_scan_panel.opening_move(grouped.get(d, {})) for d in dates]
+    moves = [opening_move(grouped.get(d, {})) for d in dates]
     profile = rank.profile(x, moves)
     return dict(inputsId=report['inputFingerprint'], observations=sum(v is not None for v in moves),
                 profile=list(profile) if profile is not None else None)
