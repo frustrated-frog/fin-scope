@@ -10,8 +10,8 @@ import numpy as np
 from sklearn.linear_model import LogisticRegression
 
 from finscope_market_data.overnight import (
-    continuation_evidence, environment, loss_guard, morning_pool, return_distribution, scan_path, staged_forecast,
-    tail_calibration, tail_selection,
+    continuation_evidence, environment, loss_guard, morning_pool, morning_price_marks, return_distribution,
+    scan_path, staged_forecast, tail_calibration, tail_selection,
 )
 from finscope_market_data.overnight.engine import TARGETS
 from finscope_market_data.overnight.joint_learning import TREE_PARAMETERS, LOSS_THRESHOLD
@@ -240,6 +240,7 @@ def forward_study(store, decision, candidates, results, cost):
     if result.get('morningMove'):
         try:
             result['morningPool'] = morning_pool.freeze(result['morningMove'])
+            result['morningPriceVersion'] = morning_price_marks.VERSION
         except Exception as error:
             logger.exception('Morning probability comparison unavailable at %s', decision)
             result['morningPoolError'] = type(error).__name__

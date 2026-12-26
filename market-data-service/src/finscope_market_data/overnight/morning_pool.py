@@ -3,7 +3,7 @@ from collections import defaultdict
 from statistics import fmean
 
 from finscope_market_data.discovery.daily_matrix import number
-from finscope_market_data.overnight import opening_quota
+from finscope_market_data.overnight import morning_price_marks, opening_quota
 from finscope_market_data.overnight.opening_transfer_metrics import selection_effect
 from finscope_market_data.overnight.return_distribution import digest
 from finscope_market_data.overnight.tail_selection import CUTOFFS, MIN_PEERS, TARGET
@@ -142,10 +142,11 @@ def records(entry, probabilities_by_report):
         yield key, _record(issued, paired.get(identity), entry['cutoff'], window, p) if p is not None else None
 
 
-def _review(cost, entries):
+def _review(cost, entries, db, through):
     # First choose the last issued forecast for each code, even if its outcome or trial is missing.
     # An earlier successful observation must never fill a later gap.
     selected = {}
+    parents = {}
     by_cut = {cut: {} for cut in CUTOFFS}
     errors = 0
     for entry in sorted(entries, key=lambda e: (e['day'], e['cutoff'])):
@@ -156,13 +157,22 @@ def _review(cost, entries):
             trial = {(r['code'], r['reportId']): r['probability'] for r in study['morningPool']['rows']}
         elif 'morningPool' in study or study.get('morningPoolError'):
             errors += 1
+        parent = None
+        if verified and study.get('morningPriceVersion') == morning_price_marks.VERSION:
+            parent = study['morningPool']['fingerprint']
         for key, record in records(entry, trial):
             selected[key] = by_cut[cutoff][key] = record
-    return {'version': VERSION, 'costBps': cost, 'errors': errors, **comparison(selected),
-            'cutoffs': {k: comparison(v) for k, v in by_cut.items()}}
+            parents[key] = parent
+    result = {'version': VERSION, 'costBps': cost, 'errors': errors, **comparison(selected),
+              'cutoffs': {k: comparison(v) for k, v in by_cut.items()}}
+    if db is not None and through is not None:
+        prices = morning_price_marks.review(db, through, selected, parents)
+        if prices:
+            result['priceCheck'] = prices
+    return result
 
 
-def review(daily):
+def review(daily, *, db=None, through=None):
     """The normal review has already matched the parent and joined the first equal-entry settlements."""
     batches = defaultdict(list)
     for entry in daily:
@@ -170,5 +180,5 @@ def review(daily):
         if (entry['cutoff'] in CUTOFFS and window.get('morningId')
                 and entry['study'].get('origin') == 'FORWARD'):
             batches[window['costBps']].append(entry)
-    return [_review(cost, entries) for cost, entries in sorted(batches.items())
+    return [_review(cost, entries, db, through) for cost, entries in sorted(batches.items())
             if any('morningPool' in e['study'] or e['study'].get('morningPoolError') for e in entries)]

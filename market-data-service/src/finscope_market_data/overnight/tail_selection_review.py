@@ -495,7 +495,7 @@ def summarize(db, daily, through, replay):
     result = {'version': model.VERSION, 'target': model.TARGET, 'groups': groups, 'latest': latest,
               'holdoutStart': HOLDOUT_START, 'holdoutEnd': HOLDOUT_END}
     if not replay:
-        comparison = morning_pool.review(daily)
+        comparison = morning_pool.review(daily, db=db, through=through)
         if comparison:
             result['morningPoolByStock'] = comparison
     return result, accounts

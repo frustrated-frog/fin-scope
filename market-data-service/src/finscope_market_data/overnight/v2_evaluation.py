@@ -173,6 +173,7 @@ def frozen(db, through):
             value.pop('tailCalibration', None)
             value.pop('morningMove', None)
             value.pop('morningPool', None)
+            value.pop('morningPriceVersion', None)
             value.pop('lossGuard', None)
             value.pop('regime', None)
         staged = value.get('staged') or {}

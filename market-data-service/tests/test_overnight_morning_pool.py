@@ -180,6 +180,7 @@ def test_forward_job_stores_comparison_before_deadline_and_preserves_base_on_fai
     monkeypatch.setattr(v2_ranking.continuation_evidence, 'predict', predict)
     result = v2_ranking.forward_study(auto.service.store, now, [], [], 20)
     assert result['morningPool'] == study['morningPool']
+    assert result['morningPriceVersion'] == v2_ranking.morning_price_marks.VERSION
     result.update(origin='FORWARD', computedAt='2026-09-10T14:35:00')
     job = auto.store.claim(f'{DAY}|TAIL|14:30', now, {'phase': 'PREDICT', 'signalDate': DAY,
                                                       'cutoff': '14:30', 'mode': 'TAIL_ENTRY'})
@@ -187,6 +188,7 @@ def test_forward_job_stores_comparison_before_deadline_and_preserves_base_on_fai
     with auto.service.store.connect() as db:
         saved = v2_evaluation.frozen(db, now.replace(hour=17))[DAY, '14:30']
         assert 'morningMove' not in saved and 'morningPool' not in saved
+        assert 'morningPriceVersion' not in saved
 
     def fail(*args):
         raise ValueError('No trial')

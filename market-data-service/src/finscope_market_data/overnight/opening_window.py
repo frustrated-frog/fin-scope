@@ -6,7 +6,7 @@ import logging
 
 from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.overnight import opening_activity, opening_ceiling, opening_direction, opening_extremes
-from finscope_market_data.overnight import opening_activity_shift, opening_liquidity
+from finscope_market_data.overnight import morning_price_marks, opening_activity_shift, opening_liquidity
 from finscope_market_data.overnight import opening_location_forward as location
 from finscope_market_data.overnight import opening_resolution, opening_shape, opening_update as model
 from finscope_market_data.overnight import opening_flat, opening_flat_history, opening_gap, opening_marks
@@ -469,6 +469,13 @@ class OpeningWindow:
         start, end = opening_marks.bounds(day)
         if not start <= requested < end:
             return
+        self._freeze_opening_marks(day, requested, end, fresh)
+        try:
+            morning_price_marks.capture(self.store, self.service.clock, requested, fresh)
+        except Exception:
+            logger.exception('Could not freeze the opening-to-ten price comparison on %s', day)
+
+    def _freeze_opening_marks(self, day, requested, end, fresh):
         plan = self.store.get(plan_key(day))
         if not plan or not plan.get('priceMarkVersion') or not valid_plan(plan, day, requested):
             return
