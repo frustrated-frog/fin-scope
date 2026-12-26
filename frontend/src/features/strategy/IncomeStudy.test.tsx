@@ -4,6 +4,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { readAlphaReport } from './alphaReportRead';
 import { IncomeStudy } from './IncomeStudy';
 import { eras, incomeRules, peers, periods, validIncome, type Era, type IncomeReport } from './incomeReport';
+import { delays, keyFor, validOpeningStudy, type OpeningStress } from './incomeTimingReport';
 import type { Ready } from './longHorizonReport';
 
 vi.mock('./alphaReportRead', () => ({ readAlphaReport: vi.fn() }));
@@ -118,4 +119,63 @@ test('fetch the optional study only when deferred and reject a different source 
   expect(await screen.findByRole('table', { name: '分红与强度分段表现' })).toBeInTheDocument();
   expect(readAlphaReport).toHaveBeenLastCalledWith({ mode: 'longHorizonIncome' }, expect.any(AbortSignal));
   expect(readAlphaReport).toHaveBeenCalledTimes(2);
+});
+
+function appendix(data: IncomeReport): OpeningStress {
+  const parts = Object.fromEntries(eras.map(era => {
+    const { launches, dates } = data.parts[era];
+    const fund = periods[era].fund;
+    const summary = Object.fromEntries([1, 2].flatMap(cost => delays.map(delay => {
+      const net = cost === 2 && delay === 3 ? .00012 : 0;
+      const full = { ...launches[0].accounts.BALANCED.base, net, exposure: .92 };
+      return [keyFor(cost, delay), {
+        friction: cost, delay, full, leads: net > 0, count: launches.length - 1, losses: 0, minimum: 0, pending: 0,
+        unresolved: 0, gaps: { [fund]: net, '510300': net }, wins: { [fund]: 0, '510300': 0 },
+      }];
+    })));
+    const full = { net: 0, shared: 0, added: 0, omitted: 0 };
+    const annual = Object.fromEntries(dates.slice(1).map(d => [d.slice(0, 4), { ...full }]));
+    return [era, { summary, explained: 0, attribution: { full, annual, positive: [], negative: [] },
+      checks: { accounts: launches.length * 10, controls: launches.length * 3, fills: 40, priceChecks: 40,
+        accountDays: launches.reduce((s, r) => s + r.days, 0) * 10 } }];
+  }));
+  return { study: data.digest, digest: 'timing', parts: { past: parts.past, middle: parts.middle, latest: parts.latest } };
+}
+
+test('all opening delays use the same period and controls, and only the optional tab fails on bad evidence', async () => {
+  const user = userEvent.setup();
+  const data = fixture();
+  const stress = appendix(data);
+  expect(validOpeningStudy(data, stress)).toBe(true);
+  const changes: ((a: OpeningStress) => void)[] = [
+    a => { a.study = 'old'; },
+    a => { a.parts.middle.checks.controls--; },
+    a => { a.parts.latest.summary.cost1_day2.full.drawdown = -.1; },
+    a => { a.parts.latest.summary.cost1_day5.gaps['512890'] = -.1; },
+    a => { a.parts.past.attribution.annual['2014'].net = .3; },
+    a => { a.parts.middle.explained = 1; },
+    a => { delete a.parts.latest.summary.cost2_day4; },
+  ];
+  for (const alter of changes) {
+    const changed = structuredClone(stress);
+    alter(changed);
+    expect(validOpeningStudy(data, changed)).toBe(false);
+  }
+  const report = (openingStress?: OpeningStress) => ({ incomeStrength: { ...data, openingStress } } as Ready);
+  const { rerender } = render(<IncomeStudy report={report()} />);
+  await user.selectOptions(screen.getByLabelText('分红组合规则'), 'RAW');
+  await user.click(screen.getByRole('button', { name: '时点压力' }));
+  expect(screen.getByRole('status')).toHaveTextContent('暂无开盘');
+  rerender(<IncomeStudy report={report(stress)} />);
+  expect(screen.queryByLabelText('分红组合规则')).not.toBeInTheDocument();
+  const grid = screen.getByRole('table', { name: '双倍佣金与滑点开盘日对照' });
+  expect(within(grid).getAllByRole('row')).toHaveLength(6);
+  expect(within(grid).getByRole('cell', { name: '+0.012' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '2013–2019' }));
+  expect(screen.getByText(/风格 510880/)).toBeInTheDocument();
+  rerender(<IncomeStudy report={report({ ...stress, study: 'wrong' })} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('暂停展示该附件');
+  await user.click(screen.getByRole('button', { name: '三段表现' }));
+  expect(screen.getByLabelText('分红组合规则')).toHaveValue('RAW');
+  expect(screen.getByRole('table', { name: '分红与强度分段表现' })).toBeInTheDocument();
 });

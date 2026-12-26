@@ -3,10 +3,11 @@ import { readAlphaReport } from './alphaReportRead';
 import { CashLaunches } from './CashLaunches';
 import { ExperimentReturnChart } from './ExperimentReturnChart';
 import { IncomeEvidence, IncomeRisks } from './IncomeEvidence';
+import { IncomeTiming } from './IncomeTiming';
 import { conditions, eras, incomeRules, periods, validIncome, type Era, type IncomePart, type IncomeReport } from './incomeReport';
 import { money, pct, ratio, signed, tone, type Ready } from './longHorizonReport';
 
-const tabs = { overview: '三段表现', starts: '起点与成本', risk: '回撤与停牌', evidence: '归因与检验' };
+const tabs = { overview: '三段表现', starts: '起点与成本', timing: '时点压力', risk: '回撤与停牌', evidence: '归因与检验' };
 const formulas: Record<string, string> = {
   BALANCED: '持续分红、低下行与少跳涨、扣除市场后的价格强度各占三分之一。',
   INCOME: '仅保留持续分红和防御排名，各占一半。',
@@ -194,7 +195,7 @@ export function IncomeStudy({ report }: { report: Ready }) {
       <div className="lh-picker">
         <nav aria-label="分红研究区间">{eras.map(e => <button type="button" key={e} aria-pressed={e === era}
           onClick={() => switchEra(e)}>{periods[e].label}</button>)}</nav>
-        {tab !== 'starts' && <select aria-label="分红组合规则" value={rule} onChange={e => choose(e.target.value)}>
+        {tab !== 'starts' && tab !== 'timing' && <select aria-label="分红组合规则" value={rule} onChange={e => choose(e.target.value)}>
           {Object.entries(incomeRules).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>}
         <nav aria-label="分红研究明细">{Object.entries(tabs).map(([id, label]) =>
           <button type="button" key={id} aria-pressed={tab === id} onClick={() => open(id)}>{label}</button>)}</nav>
@@ -202,7 +203,7 @@ export function IncomeStudy({ report }: { report: Ready }) {
       {tab !== 'starts' && <div className="lh-line">
         <span>历史回测 · {full.start} 至 {full.end} · {full.days} 个交易日</span>
         <span>各 {money(data.cases.base.capital)} 元起步 · 收盘估值 · 基金 {fund} 与 510300</span>
-        <span>月末打分 · 次日开盘 · 收益差用百分点</span>
+        <span>{tab === 'timing' ? '三项等权 · 第 1 至 5 日开盘' : '月末打分 · 次日开盘'} · 收益差用百分点</span>
       </div>}
     </section>
     {tab === 'overview' && <>
@@ -214,6 +215,7 @@ export function IncomeStudy({ report }: { report: Ready }) {
     {tab === 'starts' && <CashLaunches key={era} initial={rule} initialKind="full"
       data={{ cases: data.cases, launches: part.launches, summary: part.summary.rolling }}
       quality={{ names: incomeRules, choose, earlyFund: fund }} />}
+    {tab === 'timing' && <IncomeTiming data={data} era={era} />}
     {tab === 'risk' && <IncomeRisks {...{ part, rule, fund }} />}
     {tab === 'evidence' && <IncomeEvidence {...{ data, era, rule }} />}
   </>;
