@@ -2,6 +2,7 @@ import { api, ApiError } from '../../shared/api/client';
 
 type ReportQuery =
   | { mode: 'longHorizon' }
+  | { mode: 'longHorizonIncome' }
   | { mode: 'alphaRegistry' }
   | { mode: 'alphaResearch'; date?: string; researchJob?: number }
   | { mode: 'minuteSources'; date?: string }

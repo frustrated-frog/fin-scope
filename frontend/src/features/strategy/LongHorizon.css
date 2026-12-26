@@ -138,6 +138,31 @@
 .lh-matrix thead th[aria-current=true] { color: var(--st-cyan); }
 .lh-matrix td:last-child { font-weight: 600; font-size: 11px; }
 .lh-matrix > p { color: var(--st-muted); font-size: 11px; }
+.lh-income-matrix tfoot th { padding-left: 6px; }
+.lh-income-matrix tfoot td { padding-right: 6px; }
+.lh-income-matrix tfoot tr:first-child > * { border-top: 1px solid var(--st-line); }
+.lh-income-matrix tbody tr:nth-child(5) > * { border-top: none; }
+.long-horizon .lh-income-matrix td button { font: 12px var(--st-mono); padding-right: 6px; }
+.long-horizon .lh-q-checks b.lh-warn { color: var(--st-warn); }
+.long-horizon .lh-panel header span.lh-warn { color: var(--st-warn); }
+.lh-income-gates {
+  display: grid;
+  grid-template-columns: 132px repeat(3, 1fr);
+  align-items: center;
+  border-top: 1px solid var(--st-line);
+  margin-top: 10px;
+  padding-top: 8px;
+}
+.lh-income-gates strong { padding-left: 6px; font-weight: 500; line-height: 1.6; }
+.long-horizon .lh-income-gates button {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  background: none;
+  border: 1px solid transparent;
+  padding: 5px 6px;
+}
+.long-horizon .lh-income-gates button[aria-pressed=true] { background: var(--st-accent-soft); }
 .lh-mode button { padding: 3px 6px; font-size: 11px; }
 .lh-kpis { display: grid; grid-template-columns: repeat(4, 1fr); margin-block: 1px 8px; }
 .lh-kpis > div { padding-left: 10px; border-left: 1px solid var(--st-line); }
@@ -182,8 +207,12 @@
   border-color: var(--st-line-glow);
   color: var(--st-ink);
 }
-@container (max-width: 1150px) {
+@container (max-width: 1250px) {
   .long-horizon .lh-top > nav button { padding-inline: 6px; }
+}
+@container (min-width: 985px) and (max-width: 1120px) {
+  .long-horizon .lh-top { column-gap: 6px; }
+  .long-horizon .lh-top > nav button { padding-inline: 3px; }
 }
 @container (max-width: 985px) {
   .lh-pair { grid-template-columns: minmax(0, 1fr); }

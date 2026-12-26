@@ -3,6 +3,7 @@ import { readAlphaReport } from './alphaReportRead';
 import type { EquityObservation } from './ExperimentReturnChart';
 import type { QualityGrowth } from './qualityGrowthReport';
 import type { EarlierReport } from './earlierReport';
+import type { IncomeReport } from './incomeReport';
 
 export type Phase = 'development' | 'holdout';
 type ArchivePoint = {
@@ -120,6 +121,7 @@ export type Ready = {
   earningsCheck?: EarningsCheck; earningsError?: string;
   qualityGrowth?: QualityGrowth; qualityError?: string;
   earlier?: EarlierReport; earlierError?: string;
+  incomeStrength?: IncomeReport; incomeError?: string; incomeDeferred?: boolean;
 };
 type Report = Ready | { status: 'NOT_RUN'; through: string; archive: PriorStudies };
 
@@ -246,7 +248,7 @@ export function useHorizonReport(snapshot?: Ready) {
   useEffect(() => {
     if (snapshot) {
       if (valid(snapshot, true)) {
-        setState({ report: snapshot });
+        setState({ report: { ...snapshot, incomeDeferred: false } });
       } else {
         setState({ error: '离线快照不完整。' });
       }

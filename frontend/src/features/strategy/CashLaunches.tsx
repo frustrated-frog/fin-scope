@@ -13,7 +13,7 @@ const cases: Record<string, string> = {
 const months = Array.from({ length: 12 }, (_, i) => i + 1);
 
 function reference(row: Launch, code: string, scenario: string) {
-  return code === 'EP_ONLY' ? row.accounts.EP_ONLY[scenario].net : row.references[code];
+  return row.accounts[code]?.[scenario]?.net ?? row.references[code];
 }
 
 function Scenarios({ launch, rule, code, scenario, choose }: {
@@ -46,7 +46,9 @@ export function CashLaunches({ data, initial, initialKind = 'holdout', quality }
   const [rule, select] = useState(Object.keys(options).includes(initial) ? initial : quality ? 'REPORT' : 'L4');
   const early = quality?.earlyFund;
   const comparisons = Object.fromEntries(Object.entries(refs).filter(([k]) => k in data.launches[0].references));
-  const references = quality && rule !== 'EP_ONLY' ? { EP_ONLY: '原组合 · 同一情景', ...comparisons } : comparisons;
+  const peer = 'BALANCED' in options ? 'BALANCED' : 'EP_ONLY';
+  const references = quality && rule !== peer && peer in data.launches[0].accounts ?
+    { [peer]: peer === 'BALANCED' ? '三项等权 · 同一情景' : '原组合 · 同一情景', ...comparisons } : comparisons;
   const [scenario, change] = useState('base');
   const [comparison, compare] = useState(early ?? (quality ? 'EP_ONLY' : '512890'));
   const code = comparison in references ? comparison : early ?? '512890';
@@ -135,7 +137,7 @@ export function CashLaunches({ data, initial, initialKind = 'holdout', quality }
             </tr>;
           })}</tbody>
         </table>
-        <p>完整自然年互不重叠。{early ? '按年从现金开始。全期账户跨年保持仓位，包含首个不足一年的区间。' :
+        <p>完整自然年互不重叠。{early ? '按年从现金开始。全期账户跨年保持仓位，首尾按实际交易日期计算。' :
           quality ? '近期从 ' + data.launches[1].start + ' 重新投入现金。原组合与质量成长按同一成本、本金和延迟对照。' :
           '全期和留出均算至 ' + data.launches[0].end + '。L1 加盈价比为事后拆分，两部分各占一半。'}</p>
       </section>
