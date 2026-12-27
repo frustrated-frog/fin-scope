@@ -116,11 +116,46 @@ test('shows the frozen half-hour interval only for its own stock and report', ()
     <SelectionReading board={board} reportId="r0" code="c0" /></>);
   const rows = within(screen.getByRole('table')).getAllByRole('row');
   expect(rows[1]).toHaveTextContent('样本c0');
-  expect(within(rows[1]).getByTitle('半小时增量中位数 +0.10%')).toHaveTextContent('上涨 52.1%');
+  expect(within(rows[1]).getByTitle('半小时增量中位数 +0.10%')).toHaveTextContent('判涨 · 52.10%');
   expect(rows[1]).toHaveTextContent('-2.40% 至 +2.80%');
   expect(rows[2]).toHaveTextContent('无匹配预测');
   expect(screen.getByText(/次日 10:00 高于开盘价/)).toHaveTextContent('中位数 +0.10%');
   expect(screen.queryByText(/81.2%/)).not.toBeInTheDocument();
+});
+
+test.each([
+  [.5004, '判涨', '50.04%'],
+  [.500001, '判涨', '略高于 50%'],
+  [.5, '判未涨', '50.00%'],
+  [.499999, '判未涨', '略低于 50%'],
+  [.4996, '判未涨', '49.96%'],
+] as const)('compares the unrounded morning probability %s in both views', (value, decision, text) => {
+  const { board, job } = fixture();
+  board.morning = { trainingDays: 185, calibrationDays: 35, rows: [
+    { code: 'c0', reportId: 'r0', probability: value, p10: -.012, median: 0, p90: .012 },
+  ] };
+  render(<><SelectionTable board={board} job={job} onSelect={() => undefined} />
+    <SelectionReading board={board} reportId="r0" code="c0" /></>);
+  const cell = screen.getByTitle('半小时增量中位数 0.00%');
+  expect(cell).toHaveTextContent(`${decision} · ${text}`);
+  expect(screen.getByText(/次日 10:00 高于开盘价/)).toHaveTextContent(`${text}，${decision}`);
+});
+
+test('reports the effective calibration end independently of the training package date', () => {
+  const { board, job } = fixture();
+  board.morning = {
+    trainingDays: 185, calibrationDays: 35, trainingThrough: '2026-10-26',
+    calibrationThrough: '2026-12-15', labelsThrough: '2026-12-17T15:00:00', rows: [],
+  };
+  const view = () => <SelectionTable board={board} job={job} onSelect={() => undefined} />;
+  const { rerender } = render(view());
+  expect(screen.getByText(/早盘半小时 ·/)).toHaveTextContent('有效校准至 2026-12-15');
+  expect(screen.getByText(/早盘半小时单独训练/)).toHaveTextContent('训练样本截至 2026-10-26');
+  expect(screen.getByText(/早盘半小时单独训练/)).toHaveTextContent('训练包标签截至 2026-12-17');
+  board.morning.calibrationThrough = undefined;
+  rerender(view());
+  expect(screen.queryByText(/有效校准至/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
 });
 
 test('the trial in stock details requires a matching forward snapshot, cutoff and report', () => {

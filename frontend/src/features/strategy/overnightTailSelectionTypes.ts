@@ -301,6 +301,9 @@ export interface SelectionBoard {
     fingerprint?: string;
     trainingDays: number;
     calibrationDays: number;
+    trainingThrough?: string;
+    calibrationThrough?: string;
+    labelsThrough?: string;
     rows: Array<{ code: string; reportId: string; probability: number; p10: number; median: number; p90: number }>;
   };
   calibration?: {
