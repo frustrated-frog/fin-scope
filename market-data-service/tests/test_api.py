@@ -705,6 +705,59 @@ def test_readiness_requires_writable_snapshot_store_and_a_provider(tmp_path: Pat
     assert unavailable.json()["checks"]["providers"] == "NO_PROVIDERS"
 
 
+@pytest.mark.parametrize("path,blocker,waiting", [
+    ("/v1/stocks/SH/600519/quote", "BEGIN", "COMMIT"),
+    ("/v1/stocks/SH/600519/daily-bars", "BEGIN EXCLUSIVE", "SELECT"),
+    ("/ready", "BEGIN IMMEDIATE", "BEGIN IMMEDIATE"),
+])
+async def test_sqlite_wait_does_not_block_health_or_archive(tmp_path, monkeypatch, path, blocker, waiting):
+    import asyncio
+    from contextlib import closing, contextmanager
+    import sqlite3
+
+    import httpx
+
+    store = SnapshotStore(tmp_path / "snapshots.db")
+    router = ProviderRouter([MultiCapabilityProvider()], store, ProviderHealthRegistry(), max_retries=0)
+    app = create_app(router, settings=Settings(data_dir=tmp_path))
+    connect = store._connect
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+
+    def trace(sql):
+        if sql.strip().startswith(waiting):
+            loop.call_soon_threadsafe(entered.set)
+
+    @contextmanager
+    def observed():
+        with connect() as db:
+            db.set_trace_callback(trace)
+            if waiting == "SELECT":
+                # An exclusive lock can block even preparing the read statement.
+                loop.call_soon_threadsafe(entered.set)
+            yield db
+
+    monkeypatch.setattr(store, "_connect", observed)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        with closing(sqlite3.connect(store.path)) as lock:
+            lock.execute(blocker)
+            lock.execute("SELECT count(*) FROM market_data_snapshot").fetchone()
+            pending = asyncio.create_task(api.get(path))
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                assert (await api.get("/health")).json()["status"] == "UP"
+                archive = await api.get("/v1/quant/stock-discoveries/2026-12-28/archive-summary")
+                assert archive.json() == {"status": "MISSING", "asOfDate": "2026-12-28"}
+                assert not pending.done()
+            finally:
+                lock.rollback()
+            response = await asyncio.wait_for(pending, 3)
+            assert response.status_code == 200
+            if path != "/ready":
+                assert "数据已获取，但本地快照保存失败" not in response.json()["warnings"]
+                assert store.load(DataCapability(response.json()["capability"]), StockSymbol(market="SH", code="600519"))
+
+
 def test_stock_data_endpoints_expose_normalized_rich_data(tmp_path: Path) -> None:
     api = client(tmp_path, [MultiCapabilityProvider()])
 

@@ -62,6 +62,9 @@ class ProviderRouter:
         self.provider_timeout_seconds = provider_timeout_seconds
         self._family_locks: dict[tuple[str, DataCapability], asyncio.Semaphore] = {}
         self._daily_bar_locks: dict[str, asyncio.Lock] = {}
+        self._snapshot_readers = asyncio.Semaphore(4)
+        self._snapshot_writer = asyncio.Lock()
+        self._saving: asyncio.Task[None] | None = None
         self._inflight: dict[str, asyncio.Task] = {}
         self._minute_waiters: dict[asyncio.Task, int] = {}
 
@@ -70,6 +73,8 @@ class ProviderRouter:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if self._saving is not None:
+            await asyncio.gather(self._saving, return_exceptions=True)
         closed: set[int] = set()
         for provider in self.providers:
             close = getattr(provider, "aclose", None)
@@ -141,15 +146,21 @@ class ProviderRouter:
         provider_family: str | None,
         **kwargs: Any,
     ) -> DataEnvelope[Any]:
+        async def fresh():
+            async with self._snapshot_readers:
+                return await asyncio.to_thread(
+                    self._fresh_daily_bar_snapshot, symbol, requested_limit, provider_family, kwargs.get("include_current")
+                )
+
         if not force_refresh:
-            cached = self._fresh_daily_bar_snapshot(symbol, requested_limit, provider_family, kwargs.get("include_current"))
+            cached = await fresh()
             if cached is not None:
                 return self._slice_daily_bars(cached, requested_limit)
 
         lock = self._daily_bar_locks.setdefault(symbol.cache_key, asyncio.Lock())
         async with lock:
             if not force_refresh:
-                cached = self._fresh_daily_bar_snapshot(symbol, requested_limit, provider_family, kwargs.get("include_current"))
+                cached = await fresh()
                 if cached is not None:
                     return self._slice_daily_bars(cached, requested_limit)
             result = await self._fetch_online(
@@ -286,10 +297,7 @@ class ProviderRouter:
                     )
                     if not provider_mode:
                         try:
-                            if scope:
-                                self.snapshots.save_scoped(envelope, scope, keep_newest=closed)
-                            else:
-                                self.snapshots.save(envelope)
+                            await self._save_snapshot(envelope, scope, closed)
                         except (sqlite3.Error, OSError):
                             envelope.warnings.append("数据已获取，但本地快照保存失败")
                     return envelope
@@ -319,8 +327,13 @@ class ProviderRouter:
                     )
                     break
 
-        stored = None if provider_mode else (self.snapshots.load_scoped(capability, symbol, scope)
-            if scope else self.snapshots.load(capability, symbol))
+        stored = None
+        if not provider_mode:
+            async with self._snapshot_readers:
+                if scope:
+                    stored = await asyncio.to_thread(self.snapshots.load_scoped, capability, symbol, scope)
+                else:
+                    stored = await asyncio.to_thread(self.snapshots.load, capability, symbol)
         if stored is not None and provider_family is not None and stored.source_family != provider_family.upper():
             stored = None
         if closed and stored is not None and stored.as_of is not None and stored.as_of > target:
@@ -360,6 +373,25 @@ class ProviderRouter:
             attempts=attempts,
             data=None,
         )
+
+    async def _save_snapshot(self, envelope: DataEnvelope[Any], scope: str, closed: bool) -> None:
+        # One SQLite writer per router. Bound the queue wait to one SQLite busy timeout.
+        async with asyncio.timeout(5):
+            await self._snapshot_writer.acquire()
+        if scope:
+            work = asyncio.to_thread(self.snapshots.save_scoped, envelope, scope, keep_newest=closed)
+        else:
+            work = asyncio.to_thread(self.snapshots.save, envelope)
+        self._saving = asyncio.create_task(work)
+        self._saving.add_done_callback(self._snapshot_saved)
+        # A cancelled request cannot interrupt sqlite3.commit. Keep the slot until it finishes.
+        await asyncio.shield(self._saving)
+
+    def _snapshot_saved(self, task: asyncio.Task[None]) -> None:
+        self._saving = None
+        self._snapshot_writer.release()
+        if not task.cancelled():
+            task.exception()  # Also retrieve failures when the requester has disconnected.
 
     async def _call_provider(self, provider, capability, symbol, deadline, kwargs, remaining_candidates):
         remaining = deadline - asyncio.get_running_loop().time()

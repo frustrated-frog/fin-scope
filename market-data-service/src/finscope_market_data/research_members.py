@@ -57,7 +57,7 @@ class ResearchMemberService:
         symbol = StockSymbol(market=market, code=code)
         if not is_closed_research_date(business_date, self.now()):
             return self._result(business_date, instrument_code, 'SKIPPED', 'NOT_CLOSED')
-        local = self._local(business_date, instrument_code, symbol)
+        local = await asyncio.to_thread(self._local, business_date, instrument_code, symbol)
         if local.status == 'READY':
             return local
         key = (business_date, instrument_code)
@@ -73,7 +73,7 @@ class ResearchMemberService:
         return (await asyncio.shield(task)).model_copy(deep=True)
 
     async def _run(self, business_date: date, instrument: str, symbol: StockSymbol) -> ResearchMemberResult:
-        local = self._local(business_date, instrument, symbol)
+        local = await asyncio.to_thread(self._local, business_date, instrument, symbol)
         try:
             # The deadline includes waiting for a concurrency slot and provider locks.
             result = await asyncio.wait_for(
@@ -91,16 +91,16 @@ class ResearchMemberService:
 
     async def _fetch(self, business_date: date, instrument: str, symbol: StockSymbol) -> ResearchMemberResult:
         async with self._semaphore:
-            local = self._local(business_date, instrument, symbol)
+            local = await asyncio.to_thread(self._local, business_date, instrument, symbol)
             if local.status == 'READY':
                 return local
-            history_count = self.router.snapshots.daily_bar_count(symbol)
+            history_count = await asyncio.to_thread(self.router.snapshots.daily_bar_count, symbol)
             limit = min(5000, max(250, history_count))
             envelope = await self.router.fetch(
                 DataCapability.DAILY_BARS, symbol, limit=limit, force_refresh=True,
                 minimum_history_count=history_count,
             )
-            result = self._local(business_date, instrument, symbol)
+            result = await asyncio.to_thread(self._local, business_date, instrument, symbol)
             if result.status != 'READY' and envelope.quality_status in (
                 QualityStatus.UNAVAILABLE, QualityStatus.STALE_FALLBACK,
             ):

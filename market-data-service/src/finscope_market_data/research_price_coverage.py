@@ -63,16 +63,20 @@ def gaps(root, store, end, today, limit):
     return candidates
 
 
+def _claim(root, code, today):
+    with closing(sqlite3.connect(root / DB_NAME, timeout=10)) as db, db:
+        claim = db.execute("""INSERT INTO price_backfill VALUES(?,?) ON CONFLICT(code) DO UPDATE SET
+                     attempted=excluded.attempted WHERE attempted<excluded.attempted""", (code, str(today)))
+        return claim.rowcount == 1
+
+
 async def batch(root, router, end, today, limit=24):
     store = router.snapshots
     codes = await asyncio.to_thread(gaps, root, store, end, today, limit)
     completed = 0
     for code in codes:
-        with closing(sqlite3.connect(root / DB_NAME, timeout=10)) as db, db:
-            claim = db.execute("""INSERT INTO price_backfill VALUES(?,?) ON CONFLICT(code) DO UPDATE SET
-                         attempted=excluded.attempted WHERE attempted<excluded.attempted""", (code, str(today)))
-            if claim.rowcount != 1:
-                continue
+        if not await asyncio.to_thread(_claim, root, code, today):
+            continue
         symbol = StockSymbol(market=stock_key(code)[:2],code=code)
         n = await asyncio.to_thread(store.daily_bar_count, symbol)
         result = await router.fetch(DataCapability.DAILY_BARS, symbol, limit=max(320,n),

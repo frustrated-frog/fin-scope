@@ -129,6 +129,67 @@ async def test_router_returns_primary_and_persists_last_good_snapshot(tmp_path: 
 
 
 @pytest.mark.asyncio
+async def test_cancelled_write_does_not_let_older_snapshot_overwrite_newer_one(tmp_path, monkeypatch):
+    from threading import Event
+
+    symbol = StockSymbol(market="SH", code="600519")
+    primary = FakeProvider("PRIMARY", "A", 10, [daily_bars(symbol, 3), daily_bars(symbol, 3, 5)])
+    primary.capabilities = {DataCapability.DAILY_BARS}
+    router = make_router(tmp_path, [primary])
+    save = router.snapshots.save
+    entered, release = Event(), Event()
+    completed = []
+
+    def save_in_order(envelope):
+        price = envelope.data[-1].close
+        if price == 103:
+            entered.set()
+            assert release.wait(5)
+        save(envelope)
+        completed.append(price)
+
+    monkeypatch.setattr(router.snapshots, "save", save_in_order)
+    first = asyncio.create_task(router.fetch(DataCapability.DAILY_BARS, symbol, force_refresh=True))
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        second = asyncio.create_task(router.fetch(DataCapability.DAILY_BARS, symbol, force_refresh=True))
+        async with asyncio.timeout(2):
+            while primary.calls != 2:
+                await asyncio.sleep(0)
+        assert not completed and not second.done()
+    finally:
+        release.set()
+    await asyncio.wait_for(second, 3)
+    assert completed == [103, 108]
+    assert router.snapshots.load(DataCapability.DAILY_BARS, symbol).data[-1].close == 108
+
+
+@pytest.mark.asyncio
+async def test_failed_snapshot_does_not_retry_provider_or_hold_write_slot(tmp_path, monkeypatch):
+    import sqlite3
+
+    symbol = StockSymbol(market="SH", code="600519")
+    primary = FakeProvider("PRIMARY", "A", 10, [quote(symbol, 51), quote(symbol, 52)])
+    router = make_router(tmp_path, [primary], max_retries=1)
+    save = router.snapshots.save
+
+    def busy(_):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(router.snapshots, "save", busy)
+    result = await router.fetch(DataCapability.QUOTE, symbol)
+    assert result.quality_status is QualityStatus.FRESH_PRIMARY
+    assert result.warnings == ["数据已获取，但本地快照保存失败"]
+    assert primary.calls == 1
+    monkeypatch.setattr(router.snapshots, "save", save)
+    await asyncio.wait_for(router.fetch(DataCapability.QUOTE, symbol), 2)
+    assert router.snapshots.load(DataCapability.QUOTE, symbol).data.price == 52
+
+
+@pytest.mark.asyncio
 async def test_router_switches_to_backup_provider(tmp_path: Path) -> None:
     symbol = StockSymbol(market="SH", code="600519")
     primary = FakeProvider("PRIMARY", "A", 10, [ProviderError("TIMEOUT", "timeout")])

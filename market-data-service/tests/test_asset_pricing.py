@@ -109,3 +109,32 @@ def test_coverage_queue_includes_former_members_and_skips_attempted(tmp_path):
     with closing(sqlite3.connect(tmp_path/DB_NAME)) as db, db:
         db.execute("INSERT INTO price_backfill VALUES('000001',?)",(str(today),))
     assert gaps(tmp_path,store,today,today,2) == ["600001"]
+
+
+async def test_concurrent_price_backfill_claims_only_fetch_once(tmp_path, monkeypatch):
+    import asyncio
+    import sqlite3
+    from contextlib import closing
+    from threading import get_ident
+    from unittest.mock import AsyncMock
+
+    from finscope_market_data import research_price_coverage as coverage
+    from finscope_market_data.research_archive import DB_NAME
+
+    with closing(sqlite3.connect(tmp_path / DB_NAME)) as db:
+        db.execute("CREATE TABLE price_backfill(code TEXT PRIMARY KEY, attempted TEXT)")
+    main = get_ident()
+    claim = coverage._claim
+
+    def checked(*args):
+        assert get_ident() != main
+        return claim(*args)
+
+    monkeypatch.setattr(coverage, "_claim", checked)
+    monkeypatch.setattr(coverage, "gaps", lambda *_: ["600001"])
+    router = SimpleNamespace(snapshots=SimpleNamespace(daily_bar_count=lambda _: 420),
+                             fetch=AsyncMock(return_value=SimpleNamespace(data=None)))
+    day = date(2026, 11, 27)
+    await asyncio.gather(*(coverage.batch(tmp_path, router, day, day) for _ in range(3)))
+    router.fetch.assert_awaited_once()
+    assert router.fetch.await_args.kwargs["minimum_history_count"] == 420

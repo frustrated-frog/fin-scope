@@ -350,7 +350,7 @@ def create_app(
     @application.get("/ready")
     async def readiness() -> JSONResponse:
         current = _router(application)
-        snapshot_ready, snapshot_status = current.snapshots.check_ready()
+        snapshot_ready, snapshot_status = await asyncio.to_thread(current.snapshots.check_ready)
         providers_ready = bool(current.providers)
         ready = snapshot_ready and providers_ready and worker_owner.role != "FAILED"
         return JSONResponse(
