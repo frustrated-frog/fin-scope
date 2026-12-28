@@ -4,7 +4,8 @@ from pathlib import Path
 
 from ..paper import cross_experiment_archive as sealed
 from . import earnings_evidence as ev, earnings_limits as limits, earnings_limits_audit as audit
-from . import earnings_limits_notices as notices, earnings_limits_replay as revision, earnings_limits_run as raw
+from . import earnings_limits_calendar as calendar, earnings_limits_notices as notices
+from . import earnings_limits_replay as revision, earnings_limits_run as raw
 from . import earnings_limits_stats as stats, earnings_public as base, earnings_signals as model
 from . import participation_archive as store
 
@@ -65,7 +66,7 @@ def derive(key, parent, source, report, updated, proof):
     return dict(**key, parts=parts, advance=False)
 
 
-def read(root, material, parent):
+def read(root, material, parent, *, with_calendar=True):
     path = limits.folder(root) / "summary.json"
     if path.parent.is_symlink() or path.is_symlink():
         raise ValueError("限制研究附件路径无效")
@@ -80,7 +81,15 @@ def read(root, material, parent):
     result = derive(key, parent, material[1], report, updated, proof["evidence"])
     if sealed.digest(result) != proof["digest"]:
         raise ValueError("限制研究汇总与逐笔重建摘要不符")
-    return dict(result, createdAt=saved["createdAt"], digest=saved["digest"])
+    item = dict(result, createdAt=saved["createdAt"], digest=saved["digest"])
+    if with_calendar:
+        try:
+            detail = calendar.read(root, parent, item)
+            if detail:
+                item["calendar"] = detail
+        except (KeyError, OSError, ValueError, TypeError, IndexError, ArithmeticError):
+            item["calendarError"] = "自然年归因未通过独立核对，已暂停显示。"
+    return item
 
 
 def run(root, *, check_only=False):
