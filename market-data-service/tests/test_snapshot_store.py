@@ -77,3 +77,67 @@ def test_research_read_only_does_not_create_or_migrate_database(tmp_path):
     assert store.daily_bar_revision() == 0
     with store._connect() as db, pytest.raises(sqlite3.OperationalError):
         db.execute("UPDATE daily_bar_revision SET revision=1")
+
+
+def _save_history(store, symbol, bars):
+    store.save(DataEnvelope[list[DailyBar]](
+        capability=DataCapability.DAILY_BARS, symbol=symbol, quality_status=QualityStatus.FRESH_PRIMARY,
+        source_code="TEST", source_family="TEST", retrieved_at=datetime(2026, 12, 28, 16), data=bars,
+    ))
+
+
+def test_panel_selects_dates_before_validation_and_keeps_duplicate_order(tmp_path):
+    store = SnapshotStore(tmp_path / "snapshots.db")
+    symbol = StockSymbol(market="SH", code="600001")
+    _save_history(store, symbol, [
+        _bar(symbol, "2026-12-28", 14, 1300), _bar(symbol, "2026-12-22", 9, 900),
+        _bar(symbol, "2026-12-24", 11, 1100), _bar(symbol, "2026-12-25", 13, 1200),
+        _bar(symbol, "2026-12-24", 12, 1250),
+    ])
+    day = "2026-12-25"
+    observed = store.load_daily_bar_panel(day, max_bars_per_symbol=3)
+    assert [bar.close for bar in observed[symbol.cache_key]] == [11, 12, 13]
+    projected, pairs = store.load_breadth_panel(day, include_pairs=True)
+    assert [bar.close for bar in projected[symbol.cache_key]] == [9, 11, 12, 13]
+    assert pairs == store.load_daily_bar_pairs(day)
+    assert [(before.close, after.close) for before, after in pairs] == [(11, 13)]
+    assert store.load_daily_bar_pairs("2026-12-26") == []
+    with store._connect() as db:
+        db.execute("UPDATE market_data_snapshot SET payload_json=json_set(payload_json, '$.data[3].close', NULL)")
+    warnings = []
+    filtered = store.load_daily_bar_panel(day, max_bars_per_symbol=2, warnings=warnings)
+    assert [bar.close for bar in filtered[symbol.cache_key]] == [11]
+    assert len(warnings) == 1 and "1条无效记录" in warnings[0]
+    assert store.load_daily_bar_panel(day, max_bars_per_symbol=0) == {}
+
+
+def test_live_wal_allows_commit_without_mixing_daily_histories(tmp_path):
+    path = tmp_path / "snapshots.db"
+    store = SnapshotStore(path)
+    reader = SnapshotStore(path, read_only=True)
+    assert not reader.enable_concurrent_reads()
+    with reader._connect() as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+    assert store.enable_concurrent_reads()
+    day = "2026-12-28"
+    symbols = [StockSymbol(market="SH", code=f"60000{i}") for i in range(3)]
+    for symbol in symbols:
+        _save_history(store, symbol, [_bar(symbol, day, 10, 100)])
+    revision = reader.daily_bar_revision()
+    scan = reader._latest_daily_rows(day, 1, None)
+    assert next(scan)[0] == symbols[0].cache_key
+    _save_history(store, symbols[-1], [_bar(symbols[-1], day, 15, 100)])
+    assert reader.daily_bar_revision() == revision + 1
+    assert [rows[0]["close"] for _, rows in scan] == [10, 10]
+    panel, pairs = reader.load_breadth_panel(day)
+    assert not pairs
+    assert panel[symbols[-1].cache_key][0].close == 15
+
+
+def test_panel_applies_symbol_limit_before_filtering_dates(tmp_path):
+    store = SnapshotStore(tmp_path / "snapshots.db")
+    for code, day in [("600001", "2026-12-28"), ("600002", "2026-12-25")]:
+        symbol = StockSymbol(market="SH", code=code)
+        _save_history(store, symbol, [_bar(symbol, day, 10, 100)])
+    assert store.load_daily_bar_panel("2026-12-25", max_symbols=1) == {}
+    assert list(store.load_daily_bar_panel("2026-12-25", max_symbols=2)) == ["SH:600002"]

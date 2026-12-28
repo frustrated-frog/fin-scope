@@ -133,7 +133,7 @@ class MarketBreadthService:
     def _fetch_historical(self, business_date: date) -> MarketBreadthSnapshot:
         if self._snapshot_store is None:
             raise RuntimeError("历史业务日没有同日期历史快照或本地日K样本")
-        pairs = self._snapshot_store.load_daily_bar_pairs(business_date.isoformat())
+        panel, pairs = self._snapshot_store.load_breadth_panel(business_date.isoformat(), include_pairs=True)
         rows = [
             (
                 round((current.close / previous.close - 1.0) * 100.0, 6),
@@ -181,7 +181,7 @@ class MarketBreadthService:
             volume_pressure=_volume_pressure(rows),
             warnings=warnings,
         )
-        self._attach_historical_internals(result, business_date, warnings)
+        self._attach_historical_internals(result, business_date, warnings, panel=panel)
         self._snapshot_store.save_market_breadth(result)
         return result
 
@@ -261,13 +261,14 @@ class MarketBreadthService:
         snapshot: MarketBreadthSnapshot,
         business_date: date,
         warnings: list[str],
+        *,
+        panel=None,
     ) -> None:
         if self._snapshot_store is None:
             warnings.append("本地全A日K面板不可用，趋势宽度与历史轨迹暂缺")
             return
-        panel = self._snapshot_store.load_daily_bar_panel(
-            business_date.isoformat()
-        )
+        if panel is None:
+            panel, _ = self._snapshot_store.load_breadth_panel(business_date.isoformat())
         history = _market_internal_history(panel)
         snapshot.history = history
         current = next(

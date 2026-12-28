@@ -202,6 +202,8 @@ def create_app(
         from .paper.cross_live import run as maintain_cross_section
         from .paper.opportunity_runtime import maintain as maintain_opportunities
 
+        if not await asyncio.to_thread(daily_store.enable_concurrent_reads):
+            logging.getLogger(__name__).warning("行情快照库未能启用 WAL，继续使用现有日志模式")
         await asyncio.to_thread(register_alpha_versions, config.data_dir)
         await asyncio.to_thread(enroll_allocation_studies, paper)
         personal = personal_jobs.isolated(paper)

@@ -1,16 +1,17 @@
 from __future__ import annotations
 
-from datetime import datetime
-from finscope_market_data.discovery.daily_matrix import local
+from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from datetime import datetime
 import json
 import sqlite3
 from math import isfinite
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
+from finscope_market_data.discovery.daily_matrix import local
 from finscope_market_data.models import (
     CapitalFlowData,
     CorporateActionsData,
@@ -37,6 +38,15 @@ PAYLOAD_MODELS: dict[DataCapability, Any] = {
     DataCapability.VALUATION_SNAPSHOT: StockValuationSnapshot,
     DataCapability.CORPORATE_ACTIONS: CorporateActionsData,
 }
+
+
+_DAILY_BARS = TypeAdapter(list[DailyBar])
+
+
+class _BreadthBar(NamedTuple):
+    trade_date: str
+    close: float
+    amount: float | None
 
 
 class SnapshotStore:
@@ -95,6 +105,18 @@ class SnapshotStore:
                     revision INTEGER NOT NULL, payload_json TEXT NOT NULL
                 );
             """)
+
+    def enable_concurrent_reads(self) -> bool:
+        """Use WAL for the local service. Merely opening an archive never changes its journal."""
+        if self.read_only:
+            return False
+        try:
+            with self._connect() as connection:
+                return connection.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower() == "wal"
+        except sqlite3.OperationalError as error:
+            if (getattr(error, "sqlite_errorcode", 0) & 255) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+            return False
 
     def daily_bar_revision(self) -> int:
         with self._connect() as connection:
@@ -280,6 +302,58 @@ class SnapshotStore:
                     prices[key] = history
         return prices
 
+    def _latest_daily_rows(
+        self, business_date: str, limit: int, max_symbols: int | None,
+    ) -> Iterator[tuple[str, list[dict]]]:
+        """One consistent cursor. Rank within each symbol before validating the selected bars."""
+        if limit <= 0:
+            return
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT symbol_key,payload_json FROM market_data_snapshot "
+                "WHERE capability=? ORDER BY symbol_key LIMIT ?",
+                (DataCapability.DAILY_BARS.value, -1 if max_symbols is None else min(max(max_symbols, 1), 10000)),
+            )
+            for symbol_key, payload in rows:
+                bars = json.loads(payload).get("data") or []
+                eligible = [bar for bar in bars if isinstance(bar, dict)
+                            and isinstance(bar.get("trade_date"), str) and bar["trade_date"] <= business_date]
+                eligible.sort(key=lambda bar: bar["trade_date"], reverse=True)
+                yield symbol_key, eligible[:limit]
+
+    def _daily_histories(
+        self, business_date: str, max_bars_per_symbol: int, max_symbols: int,
+        warnings: list[str] | None, pairs: list[tuple[DailyBar, DailyBar]] | None = None,
+    ) -> Iterator[tuple[str, list[DailyBar]]]:
+        invalid_count = 0
+        # Pair counts historically cover all symbols. Trend breadth caps its universe before date filtering.
+        limit = max_symbols if pairs is None else None
+        rows = self._latest_daily_rows(business_date, max_bars_per_symbol, limit)
+        for index, (symbol_key, selected) in enumerate(rows):
+            if not selected:
+                continue
+            if pairs is not None:
+                self._append_pair(selected, business_date, pairs)
+                if index >= max_symbols:
+                    continue
+            # Preserve both occurrences and their input order on duplicate dates.
+            selected.sort(key=lambda bar: bar["trade_date"])
+            try:
+                bars = _DAILY_BARS.validate_python(selected)
+            except ValidationError:
+                bars = []
+                for raw in selected:
+                    try:
+                        bars.append(DailyBar.model_validate(raw))
+                    except ValidationError:
+                        continue
+            history = [bar for bar in bars if isfinite(bar.open) and isfinite(bar.high)
+                       and isfinite(bar.low) and isfinite(bar.close) and isfinite(bar.volume)]
+            invalid_count += len(selected) - len(history)
+            yield symbol_key, history
+        if invalid_count and warnings is not None:
+            warnings.append(f"本地日线包含{invalid_count}条无效记录，已跳过；相关收益窗口按缺失处理。")
+
     def load_daily_bar_panel(
         self,
         business_date: str,
@@ -287,99 +361,30 @@ class SnapshotStore:
         max_symbols: int = 10000,
         warnings: list[str] | None = None,
     ) -> dict[str, list[DailyBar]]:
-        with self._connect() as connection:
-            rows = connection.execute(
-                """
-                WITH snapshots AS (
-                    SELECT symbol_key, payload_json
-                    FROM market_data_snapshot
-                    WHERE capability=?
-                    ORDER BY symbol_key
-                    LIMIT ?
-                ), bars AS (
-                    SELECT symbol_key,
-                           json_extract(bar.value, '$.trade_date') AS trade_date,
-                           bar.value AS bar_json
-                    FROM snapshots,
-                         json_each(payload_json, '$.data') AS bar
-                    WHERE json_extract(bar.value, '$.trade_date')<=?
-                ), ranked AS (
-                    SELECT symbol_key, trade_date, bar_json,
-                           row_number() OVER (
-                               PARTITION BY symbol_key ORDER BY trade_date DESC
-                           ) AS position
-                    FROM bars
-                )
-                SELECT symbol_key, bar_json
-                FROM ranked
-                WHERE position<=?
-                ORDER BY symbol_key, trade_date
-                """,
-                (
-                    DataCapability.DAILY_BARS.value,
-                    min(max(max_symbols, 1), 10000),
-                    business_date,
-                    max_bars_per_symbol,
-                ),
-            ).fetchall()
-        panel: dict[str, list[DailyBar]] = {}
-        invalid_count = 0
-        for symbol_key, bar_json in rows:
-            symbol_bars = panel.setdefault(symbol_key, [])
-            try:
-                bar = DailyBar.model_validate_json(bar_json)
-            except ValidationError:
-                invalid_count += 1
-                continue
-            if not all(isfinite(value) for value in (
-                bar.open, bar.high, bar.low, bar.close, bar.volume
-            )):
-                invalid_count += 1
-                continue
-            symbol_bars.append(bar)
-        if invalid_count and warnings is not None:
-            warnings.append(f"本地日线包含{invalid_count}条无效记录，已跳过；相关收益窗口按缺失处理。")
-        return panel
+        return dict(self._daily_histories(business_date, max_bars_per_symbol, max_symbols, warnings))
 
-    def load_daily_bar_pairs(
-        self,
-        business_date: str,
-    ) -> list[tuple[DailyBar, DailyBar]]:
-        with self._connect() as connection:
-            rows = connection.execute(
-                """
-                WITH bars AS (
-                    SELECT symbol_key,
-                           json_extract(bar.value, '$.trade_date') AS trade_date,
-                           bar.value AS bar_json
-                    FROM market_data_snapshot,
-                         json_each(payload_json, '$.data') AS bar
-                    WHERE capability=?
-                      AND json_extract(bar.value, '$.trade_date')<=?
-                ), ranked AS (
-                    SELECT symbol_key, trade_date, bar_json,
-                           row_number() OVER (
-                               PARTITION BY symbol_key ORDER BY trade_date DESC
-                           ) AS position
-                    FROM bars
-                )
-                SELECT previous.bar_json, current.bar_json
-                FROM ranked AS current
-                JOIN ranked AS previous
-                  ON previous.symbol_key=current.symbol_key
-                 AND previous.position=2
-                WHERE current.position=1 AND current.trade_date=?
-                ORDER BY current.symbol_key
-                """,
-                (DataCapability.DAILY_BARS.value, business_date, business_date),
-            ).fetchall()
-        return [
-            (
-                DailyBar.model_validate_json(row[0]),
-                DailyBar.model_validate_json(row[1]),
-            )
-            for row in rows
-        ]
+    def load_breadth_panel(
+        self, business_date: str, *, include_pairs: bool = False,
+    ) -> tuple[dict[str, list[_BreadthBar]], list[tuple[DailyBar, DailyBar]]]:
+        """Historical pairs and the trend panel must come from the same read snapshot."""
+        pairs = []
+        # Only the breadth inputs survive each iteration, not millions of full OHLCV models.
+        panel = {
+            key: [_BreadthBar(bar.trade_date, bar.close, bar.amount) for bar in history]
+            for key, history in self._daily_histories(business_date, 320, 10000, None, pairs if include_pairs else None)
+        }
+        return panel, pairs
+
+    def load_daily_bar_pairs(self, business_date: str) -> list[tuple[DailyBar, DailyBar]]:
+        pairs = []
+        for _, selected in self._latest_daily_rows(business_date, 2, None):
+            self._append_pair(selected, business_date, pairs)
+        return pairs
+
+    @staticmethod
+    def _append_pair(selected, business_date, pairs):
+        if len(selected) >= 2 and selected[0]["trade_date"] == business_date:
+            pairs.append((DailyBar.model_validate(selected[1]), DailyBar.model_validate(selected[0])))
 
     def check_ready(self) -> tuple[bool, str]:
         try:
