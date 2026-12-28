@@ -1,6 +1,8 @@
 package com.finscope.service.quant.discovery;
 
+import com.finscope.common.enums.quant.StockDiscoveryArchiveStatus;
 import com.finscope.dao.quant.StockDiscoveryRepository;
+import com.finscope.domain.quant.discovery.StockDiscoveryArchiveSummary;
 import com.finscope.domain.quant.discovery.StockDiscoveryEventPublisher;
 import com.finscope.domain.quant.discovery.StockDiscoveryReport;
 import com.finscope.domain.quant.discovery.StockDiscoveryRequestedEvent;
@@ -18,6 +20,7 @@ import java.util.Optional;
 import java.util.concurrent.Executor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -25,9 +28,39 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class StockDiscoveryServiceTest {
+    @Test
+    void comparesArchivePolicyAndBudgetWithoutChangingTheFailedRun() {
+        StockDiscoveryRepository repository = mock(StockDiscoveryRepository.class);
+        PythonStockDiscoveryClient client = mock(PythonStockDiscoveryClient.class);
+        StockDiscoveryService service = service(repository, mock(StockDiscoveryEventPublisher.class), client);
+        StockDiscoveryRun failed = run("FAILED");
+        when(repository.findById(7L)).thenReturn(Optional.of(failed));
+        StockDiscoveryArchiveSummary archive = new StockDiscoveryArchiveSummary();
+        archive.setStatus(StockDiscoveryArchiveStatus.AVAILABLE);
+        archive.setAsOfDate(failed.getBusinessDate().toString());
+        archive.setPolicyVersion(failed.getPolicyVersion());
+        archive.setBudget(failed.getBudget());
+        archive.setFinalCount(0);
+        when(client.archiveSummary(failed.getBusinessDate())).thenReturn(archive);
+
+        assertEquals(0, service.archiveSummary(7L).getFinalCount());
+        archive.setBudget(250000d);
+        StockDiscoveryArchiveSummary differentBudget = service.archiveSummary(7L);
+        assertEquals(StockDiscoveryArchiveStatus.MISMATCH, differentBudget.getStatus());
+        assertNull(differentBudget.getFinalCount());
+        archive.setBudget(failed.getBudget());
+        archive.setPolicyVersion("old-policy");
+        assertEquals(StockDiscoveryArchiveStatus.MISMATCH, service.archiveSummary(7L).getStatus());
+        assertEquals("FAILED", failed.getStatus());
+        verify(repository, org.mockito.Mockito.times(3)).findById(7L);
+        verify(client, org.mockito.Mockito.times(3)).archiveSummary(failed.getBusinessDate());
+        verifyNoMoreInteractions(repository, client);
+    }
+
     @Test
     void doesNotRepublishActiveOrExhaustedRuns() {
         StockDiscoveryRepository repository = mock(StockDiscoveryRepository.class);

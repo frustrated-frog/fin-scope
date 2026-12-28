@@ -3,6 +3,7 @@ package com.finscope.web.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finscope.common.api.ApiResponse;
+import com.finscope.domain.quant.discovery.StockDiscoveryArchiveSummary;
 import com.finscope.domain.quant.discovery.StockDiscoveryRun;
 import com.finscope.domain.quant.discovery.StockDiscoveryAccuracyReport;
 import com.finscope.service.quant.discovery.StockDiscoveryOutcomeService;
@@ -50,6 +51,11 @@ public class StockDiscoveryController {
     @GetMapping("/runs/{id}")
     public ApiResponse<Object> detail(@PathVariable Long id) {
         return ApiResponses.success(view(service.detail(id)));
+    }
+
+    @GetMapping("/runs/{id}/archive-summary")
+    public ApiResponse<StockDiscoveryArchiveSummary> archiveSummary(@PathVariable Long id) {
+        return ApiResponses.success(service.archiveSummary(id));
     }
 
     @GetMapping("/accuracy")

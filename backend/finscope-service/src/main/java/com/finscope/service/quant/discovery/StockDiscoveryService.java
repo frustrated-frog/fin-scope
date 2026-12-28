@@ -1,6 +1,8 @@
 package com.finscope.service.quant.discovery;
 
+import com.finscope.common.enums.quant.StockDiscoveryArchiveStatus;
 import com.finscope.dao.quant.StockDiscoveryRepository;
+import com.finscope.domain.quant.discovery.StockDiscoveryArchiveSummary;
 import com.finscope.domain.quant.discovery.StockDiscoveryEventPublisher;
 import com.finscope.domain.quant.discovery.StockDiscoveryReport;
 import com.finscope.domain.quant.discovery.StockDiscoveryRequestedEvent;
@@ -131,6 +133,20 @@ public class StockDiscoveryService {
     public StockDiscoveryRun detail(Long id) {
         return repository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("股票发现批次不存在"));
+    }
+
+    public StockDiscoveryArchiveSummary archiveSummary(Long id) {
+        StockDiscoveryRun run = detail(id);
+        StockDiscoveryArchiveSummary summary = client.archiveSummary(run.getBusinessDate());
+        if (summary.getStatus() == StockDiscoveryArchiveStatus.AVAILABLE
+                && (!summary.getPolicyVersion().equals(run.getPolicyVersion())
+                || Double.compare(summary.getBudget(), run.getBudget()) != 0)) {
+            StockDiscoveryArchiveSummary mismatch = new StockDiscoveryArchiveSummary();
+            mismatch.setStatus(StockDiscoveryArchiveStatus.MISMATCH);
+            mismatch.setAsOfDate(run.getBusinessDate().toString());
+            return mismatch;
+        }
+        return summary;
     }
 
     private StockDiscoveryRequestedEvent event(StockDiscoveryRun run) {

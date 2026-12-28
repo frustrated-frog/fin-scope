@@ -1,5 +1,7 @@
 package com.finscope.web.controller;
 
+import com.finscope.common.enums.quant.StockDiscoveryArchiveStatus;
+import com.finscope.domain.quant.discovery.StockDiscoveryArchiveSummary;
 import com.finscope.domain.quant.discovery.StockDiscoveryRun;
 import com.finscope.domain.quant.discovery.StockDiscoveryAccuracyReport;
 import com.finscope.service.quant.discovery.StockDiscoveryOutcomeService;
@@ -41,6 +43,24 @@ class StockDiscoveryControllerTest {
     @BeforeEach
     void verifiedSchedule() {
         when(calendar.nextScheduledAt(org.mockito.ArgumentMatchers.any())).thenReturn("2026-10-08T15:30+08:00");
+    }
+
+    @Test
+    void returnsDatedArchiveSummaryWithoutCandidateLists() throws Exception {
+        StockDiscoveryArchiveSummary summary = new StockDiscoveryArchiveSummary();
+        summary.setStatus(StockDiscoveryArchiveStatus.AVAILABLE);
+        summary.setAsOfDate("2026-12-28");
+        summary.setQuantifiedCount(316);
+        summary.setDeepReviewCount(15);
+        summary.setFinalCount(0);
+        when(service.archiveSummary(8L)).thenReturn(summary);
+        mvc.perform(get("/api/quant/stock-discoveries/runs/8/archive-summary"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("AVAILABLE"))
+                .andExpect(jsonPath("$.data.asOfDate").value("2026-12-28"))
+                .andExpect(jsonPath("$.data.quantifiedCount").value(316))
+                .andExpect(jsonPath("$.data.finalCount").value(0))
+                .andExpect(jsonPath("$.data.candidates").doesNotExist());
     }
 
     @Test

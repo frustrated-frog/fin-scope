@@ -1,5 +1,7 @@
 package com.finscope.rpc.quant;
 
+import com.finscope.common.enums.quant.StockDiscoveryArchiveStatus;
+import com.finscope.domain.quant.discovery.StockDiscoveryArchiveSummary;
 import com.finscope.domain.quant.discovery.StockDiscoveryReport;
 import com.finscope.rpc.marketintel.FinanceHttpClient;
 import com.finscope.rpc.marketintel.FinanceHttpResponse;
@@ -9,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.net.URI;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -17,6 +20,45 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class PythonStockDiscoveryClientTest {
+    @Test
+    void readsOnlyTheDatedArchiveSummaryAndRejectsMismatchedOrIncompleteEvidence() {
+        String available = """
+                {"status":"AVAILABLE","asOfDate":"2026-12-28","retrievedAt":"2026-12-28T18:23:33.427353",
+                 "policyVersion":"v1","budget":6000,"quantifiedCount":316,"deepReviewCount":15,"finalCount":0}
+                """;
+        AtomicReference<String> body = new AtomicReference<>(available);
+        FinanceHttpClient http = (code, uri, headers) -> {
+            assertEquals("http://localhost:8000/v1/quant/stock-discoveries/2026-12-28/archive-summary", uri.toString());
+            return new FinanceHttpResponse(200, body.get(), Instant.now(), "hash");
+        };
+        PythonStockDiscoveryClient client = new PythonStockDiscoveryClient("http://localhost:8000/", http, 900000);
+        LocalDate day = LocalDate.of(2026, 12, 28);
+        StockDiscoveryArchiveSummary summary = client.archiveSummary(day);
+        assertEquals(StockDiscoveryArchiveStatus.AVAILABLE, summary.getStatus());
+        assertEquals(316, summary.getQuantifiedCount());
+        assertEquals(15, summary.getDeepReviewCount());
+        assertEquals(0, summary.getFinalCount());
+        body.set("{\"status\":\"MISSING\",\"asOfDate\":\"2026-12-28\"}");
+        assertEquals(StockDiscoveryArchiveStatus.MISSING, client.archiveSummary(day).getStatus());
+
+        for (String invalid : List.of(available.replace("12-28", "12-25"),
+                available.replace("AVAILABLE", "MISSING"), available.replace("AVAILABLE", "UNKNOWN"),
+                available.replace("316", "14"), available.replace("316", "316.5"),
+                available.replace("18:23:33", "invalid"), available.replace(",\"finalCount\":0", ""))) {
+            body.set(invalid);
+            assertEquals("SCHEMA_DRIFT", assertThrows(ProviderContractException.class,
+                    () -> client.archiveSummary(day)).getErrorType());
+        }
+    }
+
+    @Test
+    void distinguishesUnavailableArchiveFromAMissingFile() {
+        FinanceHttpClient http = (code, uri, headers) -> new FinanceHttpResponse(503, "", Instant.now(), "hash");
+        PythonStockDiscoveryClient client = new PythonStockDiscoveryClient("http://localhost:8000", http, 900000);
+        assertEquals("UPSTREAM_ERROR", assertThrows(ProviderContractException.class,
+                () -> client.archiveSummary(LocalDate.of(2026, 12, 28))).getErrorType());
+    }
+
     @Test
     void acceptsLargeBoundedDiscoveryReportWithoutRaisingOtherResponseLimits() throws Exception {
         var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress(0), 0);

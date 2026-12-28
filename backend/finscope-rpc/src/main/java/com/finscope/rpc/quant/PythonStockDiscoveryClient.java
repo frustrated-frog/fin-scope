@@ -1,7 +1,11 @@
 package com.finscope.rpc.quant;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.finscope.common.enums.quant.StockDiscoveryArchiveStatus;
+import com.finscope.domain.quant.discovery.StockDiscoveryArchiveSummary;
 import com.finscope.domain.quant.discovery.StockDiscoveryReport;
 import com.finscope.rpc.marketintel.FinanceHttpClient;
 import com.finscope.rpc.marketintel.FinanceHttpResponse;
@@ -12,6 +16,8 @@ import org.springframework.stereotype.Component;
 import javax.annotation.Resource;
 import java.net.URI;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -21,6 +27,7 @@ import java.util.Set;
 @Component
 public class PythonStockDiscoveryClient {
     private static final int MAX_REPORT_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_SUMMARY_BYTES = 4096;
     private static final String CLIENT_CODE = "PYTHON_STOCK_DISCOVERY";
     @Value("${finscope.python-market-data.base-url:http://127.0.0.1:8000}")
     private String baseUrl;
@@ -66,6 +73,59 @@ public class PythonStockDiscoveryClient {
         } catch (Exception error) {
             throw contract("SCHEMA_DRIFT", "Python 股票发现响应不符合契约", false, error);
         }
+    }
+
+    public StockDiscoveryArchiveSummary archiveSummary(LocalDate businessDate) {
+        if (businessDate == null) {
+            throw contract("INVALID_REQUEST", "股票发现存档缺少交易日", false, null);
+        }
+        URI uri = URI.create(trim(baseUrl) + "/v1/quant/stock-discoveries/" + businessDate + "/archive-summary");
+        FinanceHttpResponse response;
+        try {
+            response = http.get(CLIENT_CODE, uri, Collections.emptyMap(), MAX_SUMMARY_BYTES);
+        } catch (ProviderContractException error) {
+            throw error;
+        } catch (Exception error) {
+            throw contract("UPSTREAM_ERROR", "股票发现存档暂不可读", true, error);
+        }
+        if (response.getStatus() != 200 || response.getBody() == null) {
+            throw contract("UPSTREAM_ERROR", "股票发现存档暂不可读", true, null);
+        }
+        try {
+            StockDiscoveryArchiveSummary summary = json.readerFor(StockDiscoveryArchiveSummary.class)
+                    .without(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+                    .with(DeserializationFeature.FAIL_ON_NUMBERS_FOR_ENUMS)
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readValue(response.getBody());
+            validateArchive(summary, businessDate);
+            return summary;
+        } catch (JsonProcessingException | DateTimeParseException error) {
+            throw contract("SCHEMA_DRIFT", "股票发现存档响应不符合契约", false, error);
+        }
+    }
+
+    private void validateArchive(StockDiscoveryArchiveSummary summary, LocalDate businessDate) {
+        if (summary == null || !businessDate.toString().equals(summary.getAsOfDate())
+                || summary.getStatus() == null || summary.getStatus() == StockDiscoveryArchiveStatus.MISMATCH) {
+            throw contract("SCHEMA_DRIFT", "股票发现存档的日期或状态无效", false, null);
+        }
+        if (summary.getStatus() != StockDiscoveryArchiveStatus.AVAILABLE) {
+            if (summary.getQuantifiedCount() != null || summary.getDeepReviewCount() != null
+                    || summary.getFinalCount() != null || summary.getRetrievedAt() != null
+                    || summary.getPolicyVersion() != null || summary.getBudget() != null) {
+                throw contract("SCHEMA_DRIFT", "缺失或损坏的股票发现存档不能提供统计", false, null);
+            }
+            return;
+        }
+        if (summary.getRetrievedAt() == null || summary.getPolicyVersion() == null || summary.getPolicyVersion().isBlank()
+                || summary.getBudget() == null || !Double.isFinite(summary.getBudget()) || summary.getBudget() <= 0
+                || summary.getQuantifiedCount() == null || summary.getDeepReviewCount() == null
+                || summary.getFinalCount() == null || summary.getFinalCount() < 0
+                || summary.getDeepReviewCount() < summary.getFinalCount()
+                || summary.getQuantifiedCount() < summary.getDeepReviewCount()) {
+            throw contract("SCHEMA_DRIFT", "股票发现存档条件或人数无效", false, null);
+        }
+        DateTimeFormatter.ISO_DATE_TIME.parse(summary.getRetrievedAt());
     }
 
     private void validate(StockDiscoveryReport report, String policyVersion) {
