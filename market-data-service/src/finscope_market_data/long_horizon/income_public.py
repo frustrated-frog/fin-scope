@@ -5,7 +5,7 @@ from math import isclose
 from ..paper import cross_experiment_archive as sealed
 from . import cash_notices, early_archive, early_repair, income_archive, income_audit
 from . import income_liquidity, income_notices, income_protocol as spec, income_timing_report
-from . import protocol, quality_review, replay, results
+from . import participation_public, protocol, quality_review, replay, results
 
 
 def source(root, prior, current, funds):
@@ -116,6 +116,15 @@ def attach_timing(root, current):
         current["timingError"] = "开盘压力的原始账本、时点或归因未通过核对，仅保留原研究。"
 
 
+def attach_participation(root, current):
+    try:
+        appendix = participation_public.read(root, current)
+        if appendix:
+            current["participation"] = appendix
+    except (KeyError, OSError, ValueError, TypeError, IndexError, ArithmeticError, EOFError):
+        current["participationError"] = "行情参与的账本、收益归因或权益核对不一致，保留原分红强度研究。"
+
+
 def public(root, funds):
     if not available(root):
         return None
@@ -130,6 +139,7 @@ def public(root, funds):
     current["auditDigest"] = audit["digest"]
     current["liquidityDigest"] = stress["digest"]
     attach_timing(root, current)
+    attach_participation(root, current)
     current["cases"] = {k: dict(capital=c, friction=f, delay=d) for k, (c, f, d) in replay.CASES.items()}
     for name, part in current["parts"].items():
         evidence = audit["result"][name]
