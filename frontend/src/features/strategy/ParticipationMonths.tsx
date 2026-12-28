@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ParticipationEffects } from './ParticipationEffects';
+import { ParticipationRibbon } from './ParticipationRibbon';
 import { pct, signed, tone } from './longHorizonReport';
 import { rules, stateOf, states, type Month, type ParticipationPart, type State } from './participationReport';
 
@@ -11,34 +12,12 @@ function worst(rows: Month[]) {
 }
 
 function Timeline({ rows, selected, choose }: { rows: Month[]; selected: Month; choose: (m: Month) => void }) {
-  const scale = Math.max(.0001, ...rows.map(r => Math.abs(gap(r))));
-  return <div className="lh-month-ribbon" role="group" aria-label="按月份查看换股减仓相对原组的收益差">
-    {rows.map((r, i) => {
-      const value = gap(r);
-      const height = Math.abs(value) / scale * 46;
-      const label = r.end.slice(0, 7) + ' ' + states[stateOf(r)] + ' ' + signed(value) + ' 个百分点';
-      return <button type="button" key={r.end} title={label} aria-label={label}
-        aria-pressed={selected === r} data-matched={stateOf(selected) === stateOf(r)}
-        onClick={() => choose(r)} tabIndex={selected === r ? 0 : -1} onKeyDown={e => {
-          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') {
-            return;
-          }
-          e.preventDefault();
-          const next = i + (e.key === 'ArrowLeft' ? -1 : 1);
-          if (rows[next]) {
-            choose(rows[next]);
-            const node = e.currentTarget.parentElement?.children[next];
-            if (node instanceof HTMLButtonElement) {
-              node.focus();
-            }
-          }
-        }}>
-        <i className={tone(value)} style={{ height: height + '%', top: (value > 0 ? 50 - height : 50) + '%' }} />
-        {(i === 0 || (r.end.slice(5, 7) === '01' && i > 3 && i < rows.length - 3)) &&
-          <small>{r.end.slice(0, 4)}</small>}
-      </button>;
-    })}
-  </div>;
+  const bars = rows.map(r => ({
+    date: r.end, value: gap(r), matched: stateOf(selected) === stateOf(r),
+    label: r.end.slice(0, 7) + ' ' + states[stateOf(r)] + ' ' + signed(gap(r)) + ' 个百分点',
+  }));
+  return <ParticipationRibbon label="按月份查看换股减仓相对原组的收益差" bars={bars}
+    selected={rows.indexOf(selected)} choose={i => choose(rows[i])} />;
 }
 
 function Matrix({ part, selected, choose }: {

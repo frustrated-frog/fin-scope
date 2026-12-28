@@ -83,7 +83,7 @@ function validPeriods(p: ParticipationPart, source: IncomePart, era: Era) {
         const b = positions.get(r?.end)!;
         return r?.start === dates[a + 1] && b > a && dates[b].slice(0, 7) === r.start.slice(0, 7) &&
           dates[b + 1]?.slice(0, 7) !== r.end.slice(0, 7) && Number.isFinite(r.market60) &&
-          keys.every(k => Number.isFinite(r.nets?.[k])) && validEffects(r, fund) &&
+          keys.every(k => Number.isFinite(r.nets?.[k]) && r.nets[k] > -1) && validEffects(r, fund) &&
           [...refs, 'BALANCED'].every(k => same(r.nets[k], source.nav[k][b] / source.nav[k][a] - 1));
       })) {
     return false;

@@ -311,6 +311,37 @@ test('monthly participation keeps the regime, keyboard cursor, yearly attributio
   expect(screen.queryByRole('table', { name: /收益差归因/ })).toBeNull();
 });
 
+test('omitting a period keeps comparison, interval and remaining months in sync', async () => {
+  const user = userEvent.setup();
+  const data = fixture();
+  data.participation = participationFixture(data);
+  render(<IncomeStudy report={{ incomeStrength: data } as Ready} />);
+  const click = (name: string) => user.click(screen.getByRole('button', { name }));
+  await click('行情参与');
+  await click('时段依赖');
+  const picker = () => screen.getByLabelText('选择剔除时段');
+  const bars = () => within(screen.getByRole('group', { name: '剔除各时段后的累计差' })).getAllByRole('button');
+  expect(bars()).toHaveLength(48);
+  await user.click(bars()[3]);
+  await user.keyboard('{ArrowRight}');
+  expect(picker()).toHaveValue('2022-05');
+  expect(bars()[4]).toHaveFocus();
+  await click('换股＋减仓 比 原三项等权');
+  await click('自然年');
+  expect(bars()).toHaveLength(5);
+  await user.selectOptions(picker(), '2026-01');
+  const detail = screen.getByRole('table', { name: '剔除前后两边各自的累计净收益' });
+  expect(detail).toHaveTextContent('换股＋减仓');
+  expect(detail).toHaveTextContent('仅剔除段11');
+  expect(detail).toHaveTextContent('剩余48');
+  await click('单月');
+  expect(bars()).toHaveLength(59);
+  await click('2013–2019');
+  expect(bars()).toHaveLength(63);
+  expect(picker()).toHaveValue('2013-02');
+  expect(screen.getByRole('button', { name: '原三项等权 比 510880' })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('the desk restores the shared research tab and period while leaving the outer route intact', async () => {
   const old = window.location.href;
   try {

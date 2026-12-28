@@ -4,10 +4,11 @@ import { eras, periods, type Era } from './incomeReport';
 import { money, pct, ratio, signed, tone } from './longHorizonReport';
 import { conditions, rules, scenarios, type Participation, type ParticipationPart } from './participationReport';
 import { ParticipationMonths } from './ParticipationMonths';
+import { ParticipationSensitivity } from './ParticipationSensitivity';
 import './ParticipationStudy.css';
 
 const overview = {
-  months: '涨跌归因', accounts: '六组回测', evidence: '验收与检验',
+  months: '涨跌归因', accounts: '六组回测', sensitivity: '时段依赖', evidence: '验收与检验',
 };
 type View = keyof typeof overview;
 type Props = { part: ParticipationPart; fund: string };
@@ -123,6 +124,7 @@ export function ParticipationStudy({ data, era }: { data: Participation; era: Er
     </section>
     {view === 'months' && <ParticipationMonths key={era} {...{ part, fund, start, end }} />}
     {view === 'accounts' && <Accounts {...{ part, fund }} />}
+    {view === 'sensitivity' && <ParticipationSensitivity key={era} months={part.months} fund={fund} />}
     {view === 'evidence' && <Tests {...{ data, era }} />}
   </>;
 }
