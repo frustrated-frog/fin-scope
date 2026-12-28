@@ -56,6 +56,24 @@ def unloaded(monkeypatch):
     trading_calendar.previous_session.cache_clear()
 
 
+def test_each_calendar_day_matches_published_sessions_and_both_gap_endpoints(unloaded):
+    first = date(2026, 1, 1)
+    days = [first + timedelta(days=i) for i in range(365)]
+    sessions = [date.fromisoformat(item["date"]) for item in payload()["item"]]
+    expected = set(zip(sessions, sessions[1:]))
+    trading_calendar.extend_verified_year(2026, [(a, b) for _, a, b, _ in RANGES])
+    for i, day in enumerate(days):
+        following = next((d for d in sessions if d > day), None)
+        previous = next((d for d in reversed(sessions) if d < day), first - timedelta(days=1))
+        assert trading_calendar.next_session(day) == following
+        assert trading_calendar.previous_session(day) == previous
+        for outcome in days[i:i + 16]:
+            assert trading_calendar.consecutive_observed_sessions(day, outcome) == ((day, outcome) in expected)
+    assert not trading_calendar.consecutive_observed_sessions(LAST, date(2027, 1, 1))
+    assert trading_calendar.consecutive_observed_sessions(date(2024, 5, 17), date(2024, 5, 20))
+    assert not trading_calendar.consecutive_observed_sessions(date(2024, 5, 17), date(2024, 5, 21))
+
+
 async def test_check_both_sources_persist_then_recheck_offline_without_cached_unknown(
     tmp_path, monkeypatch, unloaded
 ):

@@ -26,13 +26,17 @@ def extend_verified_year(year, closures):
     previous_session.cache_clear()
 
 
+def _closed(value: date) -> bool:
+    """Check published closures only. Callers decide whether an unknown year is eligible."""
+    month_day = f"{value.month:02d}-{value.day:02d}"
+    return any(start <= month_day <= end for start, end in _CLOSURES.get(value.year, ()))
+
+
 @lru_cache(maxsize=4096)
 def next_session(after: date) -> date | None:
     current = after + timedelta(days=1)
     while current.year in _CLOSURES:
-        month_day = f'{current.month:02d}-{current.day:02d}'
-        closed = any(start <= month_day <= end for start, end in _CLOSURES[current.year])
-        if current.weekday() < 5 and not closed:
+        if current.weekday() < 5 and not _closed(current):
             return current
         current += timedelta(days=1)
     return None
@@ -43,9 +47,7 @@ def previous_session(before: date) -> date | None:
     """Last exchange session strictly before the supplied date; unknown years fail closed."""
     current = before - timedelta(days=1)
     while current.year in _CLOSURES:
-        month_day = f'{current.month:02d}-{current.day:02d}'
-        closed = any(start <= month_day <= end for start, end in _CLOSURES[current.year])
-        if current.weekday() < 5 and not closed:
+        if current.weekday() < 5 and not _closed(current):
             return current
         current -= timedelta(days=1)
     return None
@@ -60,10 +62,8 @@ def consecutive_observed_sessions(signal: date, outcome: date) -> bool:
     """
     if outcome <= signal or outcome.year > verified_through() or signal.weekday() >= 5 or outcome.weekday() >= 5:
         return False
-    for value in (signal, outcome):
-        if value.year in _CLOSURES and any(
-                start <= value.strftime('%m-%d') <= end for start, end in _CLOSURES[value.year]):
-            return False
+    if _closed(signal) or _closed(outcome):
+        return False
     expected = next_session(signal)
     if expected is not None:
         return expected == outcome
