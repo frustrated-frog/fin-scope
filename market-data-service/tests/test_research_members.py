@@ -127,22 +127,24 @@ async def test_wrong_symbol_and_success_without_persistence_not_ready(store):
 
 
 async def test_shorter_provider_response_keeps_existing_history(store):
+    from datetime import timedelta
     from test_router import FakeProvider, daily_bars
     from finscope_market_data.router import ProviderRouter
     from finscope_market_data.health import ProviderHealthRegistry
     symbol = StockSymbol(market='SH', code='600001')
     save(store, missing=True)
     envelope = store.load(DataCapability.DAILY_BARS, symbol)
-    envelope.data = daily_bars(symbol, 420)
+    envelope.data = daily_bars(symbol, 420, end=TODAY - timedelta(days=1))
     store.save(envelope)
     provider = FakeProvider('SHORT', 'SHORT', 1, [daily_bars(symbol, 250)])
     provider.capabilities = {DataCapability.DAILY_BARS}
-    router = ProviderRouter([provider], store, ProviderHealthRegistry(), max_retries=0)
+    router = ProviderRouter([provider], store, ProviderHealthRegistry(), max_retries=0, now_provider=lambda: NOW)
     from finscope_market_data.research_members import ResearchMemberService
     result = await ResearchMemberService(router, now=lambda: NOW).ensure(TODAY, '600001.SH')
     assert result.status != 'READY'
     assert len(store.load(DataCapability.DAILY_BARS, symbol).data) == 420
-    assert provider.requests[0]['limit'] == 420
+    # Preserve all 420 bars, plus room for new sessions from Aug 20 through Sep 11.
+    assert provider.requests[0]['limit'] == 420 + 22
 
 
 async def test_malformed_local_bar_does_not_crash_endpoint(store):

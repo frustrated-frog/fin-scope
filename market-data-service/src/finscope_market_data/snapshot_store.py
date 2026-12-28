@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import date, datetime
 import json
 import sqlite3
 from math import isfinite
@@ -41,6 +41,39 @@ PAYLOAD_MODELS: dict[DataCapability, Any] = {
 
 
 _DAILY_BARS = TypeAdapter(list[DailyBar])
+DAILY_HISTORY_LIMIT = 5000
+
+
+def _retains_history(raw: str, bars: list[DailyBar]) -> bool:
+    """A replacement must be one coherent price series, never a splice of adjustment vintages."""
+    try:
+        previous = json.loads(raw)["data"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    if not isinstance(previous, list):
+        return False
+    if not previous:
+        return True
+    incoming = {bar.trade_date: bar for bar in bars}
+    if len(incoming) != len(bars) or len(bars) < len(previous):
+        return False
+    # At the provider's hard limit, allow rolling off the oldest dates only.
+    floor = min(incoming) if len(bars) == DAILY_HISTORY_LIMIT else ""
+    for prior in previous:
+        if not isinstance(prior, dict) or not isinstance(prior.get("trade_date"), str):
+            return False
+        day = prior.get("trade_date")
+        if day < floor or not prior.get("is_complete", True):
+            continue
+        bar = incoming.get(day)
+        if not bar or not bar.is_complete:
+            return False
+        if prior.get("adjustment") == "QFQ" and bar.adjustment != "QFQ":
+            return False
+        amount = prior.get("amount")
+        if isinstance(amount, (float, int)) and amount > 0 and not (bar.amount and isfinite(bar.amount) and bar.amount > 0):
+            return False
+    return True
 
 
 def snapshot_busy(error: sqlite3.OperationalError) -> bool:
@@ -151,9 +184,20 @@ class SnapshotStore:
                 "(SELECT business_date FROM daily_research_cache ORDER BY business_date DESC LIMIT 20)"
             )
 
-    def save(self, envelope: DataEnvelope[Any]) -> None:
+    def save(self, envelope: DataEnvelope[Any]) -> bool:
+        key = envelope.capability.value, envelope.symbol.cache_key
+        payload = envelope.model_dump_json()
         with self._connect() as connection:
-            connection.execute(
+            # Limit-bearing online refreshes share a canonical history. Explicit imports replace the dataset.
+            if envelope.capability is DataCapability.DAILY_BARS and envelope.coverage_limit is not None:
+                # Recheck under the same write lock, including when different processes fetched concurrently.
+                connection.execute("BEGIN IMMEDIATE")
+                prior = connection.execute(
+                    "SELECT payload_json FROM market_data_snapshot WHERE capability=? AND symbol_key=?", key,
+                ).fetchone()
+                if prior and not _retains_history(prior[0], envelope.data or []):
+                    return False
+            saved = connection.execute(
                 """
                 INSERT INTO market_data_snapshot(capability, symbol_key, payload_json, updated_at)
                 VALUES (?, ?, ?, CURRENT_TIMESTAMP)
@@ -161,12 +205,9 @@ class SnapshotStore:
                     payload_json=excluded.payload_json,
                     updated_at=CURRENT_TIMESTAMP
                 """,
-                (
-                    envelope.capability.value,
-                    envelope.symbol.cache_key,
-                    envelope.model_dump_json(),
-                ),
+                (*key, payload),
             )
+            return saved.rowcount == 1
 
     def load(
         self,
@@ -248,14 +289,30 @@ class SnapshotStore:
             return None
 
     def daily_bar_count(self, symbol: StockSymbol) -> int:
-        # Count the persisted array even if an individual bar cannot be parsed.
+        return self._daily_window(symbol)[0]
+
+    def daily_refresh_limit(self, symbol: StockSymbol, target: date) -> int:
+        """Retain the stored date range as new sessions arrive, up to the online history limit."""
+        count, requested, last = self._daily_window(symbol)
+        try:
+            # Calendar days upper-bound the additional bars even after a long break.
+            added = max(0, (target - date.fromisoformat(last)).days)
+        except (TypeError, ValueError):
+            added = 0
+        return min(DAILY_HISTORY_LIMIT, max(requested, count + added))
+
+    def _daily_window(self, symbol: StockSymbol) -> tuple[int, int, str | None]:
+        # Read coverage even if an individual price cannot be parsed and needs a forced repair.
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT json_array_length(CASE WHEN json_valid(payload_json) THEN payload_json "
-                "ELSE '{}' END, '$.data') FROM market_data_snapshot WHERE capability=? AND symbol_key=?",
+                """SELECT json_array_length(payload_json, '$.data'), json_extract(payload_json, '$.coverage_limit'),
+                          json_extract(payload_json, '$.data[#-1].trade_date')
+                   FROM market_data_snapshot WHERE capability=? AND symbol_key=? AND json_valid(payload_json)""",
                 (DataCapability.DAILY_BARS.value, symbol.cache_key),
             ).fetchone()
-        return (row[0] or 0) if row else 0
+        if not row:
+            return 0, 0, None
+        return row[0] or 0, row[1] if isinstance(row[1], int) else 0, row[2]
 
     def daily_bar_symbols(self) -> list[str]:
         with self._connect() as connection:

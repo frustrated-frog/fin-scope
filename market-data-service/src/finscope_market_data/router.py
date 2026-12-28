@@ -29,7 +29,7 @@ from finscope_market_data.providers.base import (
     NoInstrumentData,
     ProviderError,
 )
-from finscope_market_data.snapshot_store import SnapshotStore, snapshot_busy
+from finscope_market_data.snapshot_store import DAILY_HISTORY_LIMIT, SnapshotStore, snapshot_busy
 
 
 class _MissingClose(NoInstrumentData):
@@ -64,7 +64,7 @@ class ProviderRouter:
         self._daily_bar_locks: dict[str, asyncio.Lock] = {}
         self._snapshot_readers = asyncio.Semaphore(4)
         self._snapshot_writer = asyncio.Lock()
-        self._saving: asyncio.Task[None] | None = None
+        self._saving: asyncio.Task[bool | None] | None = None
         self._inflight: dict[str, asyncio.Task] = {}
         self._minute_waiters: dict[asyncio.Task, int] = {}
 
@@ -97,7 +97,7 @@ class ProviderRouter:
         **kwargs: Any,
     ) -> DataEnvelope[Any]:
         if capability is DataCapability.DAILY_BARS and not provider_mode:
-            requested_limit = min(max(int(kwargs.pop("limit", 250)), 1), 5000)
+            requested_limit = min(max(int(kwargs.pop("limit", 250)), 1), DAILY_HISTORY_LIMIT)
             force_refresh = bool(kwargs.pop("force_refresh", False))
             return await self._fetch_daily_bars(
                 symbol,
@@ -173,12 +173,26 @@ class ProviderRouter:
                 cached = await fresh()
                 if cached is not None:
                     return self._slice_daily_bars(cached, requested_limit)
+            limit = max(250, requested_limit)
+            if not busy:
+                include = kwargs.get("include_current")
+                current = symbol.is_market_pulse_index if include is None else include
+                now = self._now()
+                target = now.astimezone(ZoneInfo("Asia/Shanghai")).date() if current else self._expected_daily_bar_date(now)
+                try:
+                    async with self._snapshot_readers:
+                        window = await asyncio.to_thread(self.snapshots.daily_refresh_limit, symbol, target)
+                    limit = max(limit, window)
+                except sqlite3.OperationalError as error:
+                    if not snapshot_busy(error):
+                        raise
+                    busy = True
             result = await self._fetch_online(
                 DataCapability.DAILY_BARS,
                 symbol,
                 provider_family=provider_family,
                 snapshot_unreadable=busy,
-                limit=max(250, requested_limit),
+                limit=limit,
                 **kwargs,
             )
             return self._slice_daily_bars(result, requested_limit)
@@ -406,9 +420,11 @@ class ProviderRouter:
         self._saving = asyncio.create_task(work)
         self._saving.add_done_callback(self._snapshot_saved)
         # A cancelled request cannot interrupt sqlite3.commit. Keep the slot until it finishes.
-        await asyncio.shield(self._saving)
+        saved = await asyncio.shield(self._saving)
+        if saved is False and envelope.capability is DataCapability.DAILY_BARS:
+            envelope.warnings.append("在线日线未完整覆盖已存交易日或原有复权、成交额数据，已保留原快照")
 
-    def _snapshot_saved(self, task: asyncio.Task[None]) -> None:
+    def _snapshot_saved(self, task: asyncio.Task[bool | None]) -> None:
         self._saving = None
         self._snapshot_writer.release()
         if not task.cancelled():

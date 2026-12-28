@@ -645,6 +645,116 @@ async def test_daily_bars_force_refresh_replaces_the_cached_snapshot(tmp_path: P
     assert stored.data[-1].close == refreshed.data[-1].close
 
 
+@pytest.mark.parametrize("forced", [False, True])
+async def test_short_daily_request_extends_history_across_weekend_without_splicing_prices(tmp_path, forced):
+    symbol = StockSymbol(market="SH", code="601318")
+    friday, monday = date(2026, 12, 25), date(2026, 12, 28)
+    old = daily_bars(symbol, 620, end=friday)
+    # The new series changes the adjustment basis for older rows and adds Monday only.
+    whole = daily_bars(symbol, 620, 3, end=friday) + daily_bars(symbol, 1, end=monday)
+    provider = FakeProvider("PRIMARY", "A", 10, [old, whole])
+    provider.capabilities = {DataCapability.DAILY_BARS}
+    router = make_router(tmp_path, [provider])
+    now = datetime(2026, 12, 25, 10, tzinfo=UTC)
+    router._now_provider = lambda: now
+    await router.fetch(DataCapability.DAILY_BARS, symbol, limit=620)
+    now += timedelta(days=3)
+    result = await router.fetch(DataCapability.DAILY_BARS, symbol, limit=30, force_refresh=forced)
+    assert provider.requests == [{"limit": 620}, {"limit": 623}]
+    assert result.data == whole[-30:] and not result.warnings
+    assert router.snapshots.load(DataCapability.DAILY_BARS, symbol).data == whole
+    assert (await router.fetch(DataCapability.DAILY_BARS, symbol, limit=610)).data == whole[-610:]
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("regression", ["short", "shift", "gap", "duplicate", "partial", "adjustment", "amount"])
+async def test_weak_online_result_cannot_replace_complete_research_history(tmp_path, regression):
+    symbol = StockSymbol(market="SZ", code="002131")
+    now = datetime(2026, 12, 28, 10, tzinfo=UTC)
+    old = [bar.model_copy(update={"adjustment": "QFQ", "amount": 800.})
+           for bar in daily_bars(symbol, 420, end=now.date() - timedelta(days=1))]
+    new = [*old, old[-1].model_copy(update={"trade_date": now.date().isoformat()})]
+    if regression == "short":
+        new = new[-250:]
+    elif regression == "shift":
+        new = new[1:]
+    elif regression == "gap":
+        new.pop(3)
+    elif regression == "duplicate":
+        new[7] = new[6]
+    else:
+        change = {"partial": {"is_complete": False}, "adjustment": {"adjustment": "NONE"}, "amount": {"amount": None}}
+        new[4] = old[4].model_copy(update=change[regression])
+    provider = FakeProvider("PRIMARY", "A", 10, [old, new])
+    provider.capabilities = {DataCapability.DAILY_BARS}
+    router = make_router(tmp_path, [provider])
+    router._now_provider = lambda: now
+    await router.fetch(DataCapability.DAILY_BARS, symbol, limit=420)
+    rev = router.snapshots.daily_bar_revision()
+    result = await router.fetch(DataCapability.DAILY_BARS, symbol, limit=10, force_refresh=True)
+    assert result.data == new[-10:] and any("保留原快照" in w for w in result.warnings)
+    assert result.attempts[-1].success and provider.calls == 2
+    assert router.snapshots.daily_bar_revision() == rev
+    assert router.snapshots.load(DataCapability.DAILY_BARS, symbol).data == old
+
+
+async def test_daily_writer_checks_other_process_expansion_after_provider_started(tmp_path):
+    symbol = StockSymbol(market="SH", code="600001")
+    old = daily_bars(symbol, 620)
+    provider = FakeProvider("PRIMARY", "A", 10, [old[-250:]])
+    provider.capabilities = {DataCapability.DAILY_BARS}
+    router = make_router(tmp_path, [provider])
+    other = SnapshotStore(router.snapshots.path)
+    fetch = provider.fetch
+
+    async def fetch_after_long_request(*args, **kwargs):
+        other.save(DataEnvelope(capability=DataCapability.DAILY_BARS, symbol=symbol,
+                                quality_status=QualityStatus.FRESH_PRIMARY, coverage_limit=620,
+                                data=old, retrieved_at=datetime.now(UTC)))
+        return await fetch(*args, **kwargs)
+
+    provider.fetch = fetch_after_long_request
+    result = await router.fetch(DataCapability.DAILY_BARS, symbol, limit=40, force_refresh=True)
+    assert provider.requests == [{"limit": 250}]
+    assert len(result.data) == 40 and "保留原快照" in result.warnings[-1]
+    assert other.daily_bar_count(symbol) == 620 and other.daily_bar_revision() == 1
+
+
+async def test_busy_forced_daily_refresh_cannot_skip_the_storage_guard(tmp_path, monkeypatch):
+    import sqlite3
+    from unittest.mock import Mock
+
+    symbol = StockSymbol(market="SH", code="601318")
+    provider = FakeProvider("PRIMARY", "A", 10, [daily_bars(symbol, 10)])
+    provider.capabilities = {DataCapability.DAILY_BARS}
+    router = make_router(tmp_path, [provider])
+    busy = sqlite3.OperationalError("busy")
+    busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+    save = Mock()
+    monkeypatch.setattr(router.snapshots, "daily_refresh_limit", Mock(side_effect=busy))
+    monkeypatch.setattr(router.snapshots, "save", save)
+    result = await router.fetch(DataCapability.DAILY_BARS, symbol, limit=2, force_refresh=True)
+    assert len(result.data) == 2 and "无法核对历史长度" in result.warnings[0]
+    save.assert_not_called()
+
+
+def test_online_daily_limit_rolls_off_only_the_earliest_history_at_the_hard_cap(tmp_path):
+    from finscope_market_data.snapshot_store import DAILY_HISTORY_LIMIT
+
+    symbol = StockSymbol(market="SH", code="601318")
+    today = date(2026, 12, 28)
+    bars = daily_bars(symbol, DAILY_HISTORY_LIMIT + 2, end=today)
+    store = SnapshotStore(tmp_path / "snapshots.db")
+    snapshot = DataEnvelope(capability=DataCapability.DAILY_BARS, symbol=symbol, quality_status=QualityStatus.FRESH_PRIMARY,
+                            coverage_limit=DAILY_HISTORY_LIMIT, data=bars[:-2], retrieved_at=datetime.now(UTC))
+    assert store.save(snapshot)
+    assert store.daily_refresh_limit(symbol, today) == DAILY_HISTORY_LIMIT
+    assert not store.save(snapshot.model_copy(update={"data": [*bars[1:5], *bars[6:]]}))
+    assert store.save(snapshot.model_copy(update={"data": bars[2:]}))
+    assert store.load(DataCapability.DAILY_BARS, symbol).data == bars[2:]
+    assert store.daily_bar_revision() == 2
+
+
 @pytest.mark.asyncio
 async def test_concurrent_daily_bar_cache_misses_share_one_provider_request(tmp_path: Path) -> None:
     symbol = StockSymbol(market="SH", code="600519")
