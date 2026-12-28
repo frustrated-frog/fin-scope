@@ -4,6 +4,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { readAlphaReport } from './alphaReportRead';
 import { EarningsStudy } from './EarningsStudy';
 import { earningsCsv, limitsCsv } from './earningsCsv';
+import { validCalendar, type LimitCalendar } from './earningsLimitCalendar';
 import { arms, limits, testPairs, variants, type Edition, type LimitStudy } from './earningsLimitReport';
 import { validLimits } from './earningsLimitsValidation';
 import {
@@ -280,4 +281,66 @@ test('export covers both historical periods and all notice variants with both re
   expect(rows[1]).toContain('原始账本,现金重启,25 万 · 标准,不加限制');
   expect(rows[6640]).toContain('余数进一,连续持有,100 万 · 标准,两项同时,D_BOTH,B_BOTH');
   expect(rows[6640]).toContain('37.0000000000,51.0000000000,51.0000000000,是,');
+});
+
+function calendarFixture() {
+  const data = limitsFixture();
+  const study = data.limitsStudy;
+  const pairs = limits.flatMap(({ main, base }) => [main + '-' + base, main + '-BALANCED']);
+  function years(era: Era) {
+    const p = data.parts[era];
+    const labels = [...new Set(p.months.map(m => m.end.slice(0, 4)))];
+    return labels.map((label, i) => {
+      const months = p.months.filter(m => m.end.startsWith(label));
+      return {
+        start: months[0].start, end: months[months.length - 1].end, days: i ? 220 : p.days - (labels.length - 1) * 220,
+        cases: map(scenarios, () => ({ cents: map(arms, () => 0), pairs: map(pairs, () => ({
+          count: 0, positive: 0, negative: 0, gains: [], losses: [],
+        })) })),
+      };
+    });
+  }
+  const calendar = { version: 'matched-limits-calendar-v1', digest, parent: study.digest,
+    parts: map(eras, k => map(variants(k as Era), () => years(k as Era))) } as unknown as LimitCalendar;
+  const board = study.parts.latest.boards.whole!;
+  board.full.D_BOTH.base.net = .0005;
+  board.interaction.DUAL = .0005;
+  const book = calendar.parts.latest.whole![4].cases.base;
+  book.cents.D_BOTH = 12500;
+  for (const key of ['BALANCED', 'B_BOTH']) {
+    book.pairs['D_BOTH-' + key] = { count: 1, positive: 12500, negative: 0,
+      gains: [['600000', 10000, -2500]], losses: [] };
+  }
+  study.calendar = calendar;
+  return { data, study, calendar };
+}
+
+test('the end year, peer, stock attribution and original balances share a selection', async () => {
+  const { data, study, calendar } = calendarFixture();
+  expect(validCalendar(data, study, calendar)).toBe(true);
+  const user = userEvent.setup();
+  render(<EarningsStudy report={report(data)} />);
+  await user.click(screen.getByRole('button', { name: '限制对照' }));
+  const table = within(screen.getByRole('table', { name: '自然年逐股贡献明细' }));
+  expect(table.getByText('600000')).toBeInTheDocument();
+  expect(table.getByText('+125.00')).toBeInTheDocument();
+  expect(table.getByText('-25.00')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '2024' }));
+  expect(screen.getByLabelText('限制对照年度')).toHaveValue('24');
+  expect(screen.getByText('当年逐股损益没有差异。')).toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText('限制对照年度'), '47');
+  expect(screen.getByRole('button', { name: '2026*' })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(screen.getByRole('button', { name: '同条件原组' }));
+  expect(screen.getByLabelText('限制年度比较基准')).toHaveValue('matched');
+});
+
+test('a mismatched calendar is isolated without hiding the earlier evidence', () => {
+  const { data, study, calendar } = calendarFixture();
+  const book = calendar.parts.latest.whole![4].cases.base;
+  book.pairs['D_BOTH-BALANCED'].positive += 1;
+  expect(validCalendar(data, study, calendar)).toBe(false);
+  expect(validLimits(data, study)).toBe(true);
+  book.pairs['D_BOTH-BALANCED'].positive -= 1;
+  book.cents.D_BOTH -= 1;
+  expect(validCalendar(data, study, calendar)).toBe(false);
 });

@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { EarningsLimitChecks } from './EarningsLimitChecks';
+import { EarningsLimitYears } from './EarningsLimitYears';
 import { ParticipationRibbon } from './ParticipationRibbon';
 import { earningsDownload } from './earningsCsv';
 import {
   comparators, editions, limits, variants, yearlyPairs,
-  type Comparator, type Condition, type Edition, type Selection,
+  type Comparator, type Condition, type Edition, type LimitStudy, type Selection,
 } from './earningsLimitReport';
 import { validLimits } from './earningsLimitsValidation';
 import { modeList, modes, type EarningsReport, type Era, type Mode, type Scenario } from './earningsReport';
@@ -43,12 +44,12 @@ function Matrix({ board, scenario, condition, choose }: Selection & { choose: (r
   </section>;
 }
 
-function Years(props: Selection) {
-  const { p, condition } = props;
-  const [mode, chooseMode] = useState<Mode>('cash');
-  const [peer, choosePeer] = useState<Comparator>('original');
+function Years(props: Selection & {
+  mode: Mode; chooseMode: (m: Mode) => void; peer: Comparator; choosePeer: (k: Comparator) => void;
+  i: number; choose: (n: number) => void;
+}) {
+  const { p, condition, mode, chooseMode, peer, choosePeer, i, choose } = props;
   const n = p.windows.length;
-  const [i, choose] = useState(n - 1);
   const { main, base, original, gaps } = yearlyPairs(props, mode);
   const values = gaps[peer];
   const bars = values.map((v, j) => ({
@@ -93,6 +94,26 @@ function Years(props: Selection) {
   </section>;
 }
 
+function Timeline({ data, study, selection }: { data: EarningsReport; study: LimitStudy; selection: Selection }) {
+  const [mode, chooseMode] = useState<Mode>('cash');
+  const [peer, choosePeer] = useState<Comparator>('original');
+  const { windows } = selection.p;
+  const [index, setIndex] = useState(windows.length - 1);
+  const [year, setYear] = useState(windows[index].end.slice(0, 4));
+  function select(value: string, indices: number[]) {
+    setYear(value);
+    if (indices.length && !indices.includes(index)) {
+      setIndex(indices[indices.length - 1]);
+    }
+  }
+  return <>
+    <Years {...selection} mode={mode} chooseMode={chooseMode} peer={peer} choosePeer={choosePeer}
+      i={index} choose={i => select(windows[i].end.slice(0, 4), [i])} />
+    <EarningsLimitYears data={data} study={study} selection={selection} year={year} select={select}
+      mode={mode} peer={peer} choosePeer={choosePeer} />
+  </>;
+}
+
 export function EarningsLimits({ data, era, scenario }: { data: EarningsReport; era: Era; scenario: Scenario }) {
   const [condition, choose] = useState<Condition>(limits[3]);
   const [version, setVersion] = useState<Edition>('whole');
@@ -118,7 +139,7 @@ export function EarningsLimits({ data, era, scenario }: { data: EarningsReport; 
     </div>
     <div className="eb-grid">
       <Matrix {...selection} choose={choose} />
-      <Years {...selection} key={era} />
+      <Timeline data={data} study={study} selection={selection} key={era} />
       <EarningsLimitChecks {...selection} />
     </div>
   </>;

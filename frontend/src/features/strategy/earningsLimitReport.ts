@@ -45,6 +45,8 @@ export type LimitPart = {
 export type LimitStudy = {
   version: string; plan: string; review: string; parent: string; digest: string; replay: string; revision: string;
   family: number; advance: boolean; parts: Record<Era, LimitPart>;
+  calendar?: import('./earningsLimitCalendar').LimitCalendar;
+  calendarError?: string;
 };
 export type Selection = {
   p: Part; era: Era; series: LimitPart; condition: Condition; scenario: Scenario; board: Board; edition: Edition;
