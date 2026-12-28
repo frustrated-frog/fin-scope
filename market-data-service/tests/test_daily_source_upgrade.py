@@ -1,6 +1,7 @@
 from datetime import date
 import asyncio
 import json
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -55,6 +56,100 @@ async def test_factor_requests_coalesce_and_cache_with_eviction():
         assert calls == 1
         await adjustment.factors(StockSymbol(market='SZ', code='000001'))
         assert len(adjustment._cache) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keep_waiter", [False, True])
+async def test_shared_factor_timeout_after_cancellation_is_observed_and_can_retry(caplog, keep_waiter):
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def respond(*args, **kwargs):
+        started.set()
+        await release.wait()
+        raise ProviderError("TIMEOUT", "unpublished provider message")
+
+    http = AsyncMock()
+    http.get_text.side_effect = respond
+    service = DailyAdjustmentService(http)
+    cancelled = asyncio.create_task(service.factors(SYMBOL))
+    await started.wait()
+    remaining = asyncio.create_task(service.factors(SYMBOL))
+    await asyncio.sleep(0)
+    cancelled.cancel()
+    if not keep_waiter:
+        remaining.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    if not keep_waiter:
+        with pytest.raises(asyncio.CancelledError):
+            await remaining
+    finished = asyncio.Event()
+    service._inflight[SYMBOL.cache_key].add_done_callback(lambda _: finished.set())
+    release.set()
+    await finished.wait()
+    if keep_waiter:
+        with pytest.raises(ProviderError, match="unpublished provider message"):
+            await remaining
+    assert http.get_text.await_count == 1
+    assert not service._inflight and not service._cache and not service._waiters
+    assert caplog.text.count("复权系数请求在调用方退出后失败") == (0 if keep_waiter else 1)
+    if not keep_waiter:
+        assert "TIMEOUT" in caplog.text and SYMBOL.cache_key in caplog.text
+    assert "unpublished provider message" not in caplog.text
+    http.get_text.side_effect = None
+    http.get_text.return_value = 'var sh600519qfq={"data":[{"d":"2026-10-12","f":"1"}]}'
+    assert await service.factors(SYMBOL) == [(date(2026, 10, 12), 1.)]
+    assert http.get_text.await_count == 2
+    await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_next_provider_can_reuse_a_factor_request_after_original_waiter_times_out():
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def respond(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return 'var sh600519qfq={"data":[{"d":"2026-10-12","f":"1.25"}]}'
+
+    http = AsyncMock()
+    http.get_text.side_effect = respond
+    service = DailyAdjustmentService(http)
+    first = asyncio.create_task(service.factors(SYMBOL))
+    await started.wait()
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    second = asyncio.create_task(service.factors(SYMBOL))
+    await asyncio.sleep(0)
+    release.set()
+    expected = [(date(2026, 10, 12), 1.25)]
+    assert await second == expected
+    assert await service.factors(SYMBOL) == expected
+    assert not service._inflight and not service._waiters
+    assert http.get_text.await_count == 1
+    await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_closing_pending_factor_download_does_not_log_a_source_failure(caplog):
+    started = asyncio.Event()
+
+    async def blocked(*args, **kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    http = AsyncMock()
+    http.get_text.side_effect = blocked
+    service = DailyAdjustmentService(http)
+    waiting = asyncio.create_task(service.factors(SYMBOL))
+    await started.wait()
+    await service.aclose()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    assert not service._inflight and not service._cache and not service._waiters
+    assert "复权系数请求在调用方退出后失败" not in caplog.text
+    http.aclose.assert_awaited_once()
 
 
 @pytest.mark.asyncio

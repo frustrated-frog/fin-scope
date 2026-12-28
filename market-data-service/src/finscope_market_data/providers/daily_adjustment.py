@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import asyncio
 from bisect import bisect_right
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from datetime import date
 import json
+import logging
 import math
 import re
 from time import monotonic
@@ -13,6 +14,8 @@ from time import monotonic
 from finscope_market_data.models import DailyBar, StockSymbol
 from finscope_market_data.providers.base import ProviderError
 from finscope_market_data.providers.http import ProviderHttpClient
+
+LOG = logging.getLogger(__name__)
 
 
 class DailyAdjustmentService:
@@ -25,6 +28,7 @@ class DailyAdjustmentService:
         self.clock = clock
         self._cache = OrderedDict()
         self._inflight = {}
+        self._waiters = Counter()
 
     async def factors(self, symbol: StockSymbol):
         key = symbol.cache_key
@@ -36,8 +40,25 @@ class DailyAdjustmentService:
         if task is None:
             task = asyncio.create_task(self._load(symbol))
             self._inflight[key] = task
-            task.add_done_callback(lambda done: self._inflight.pop(key, None))
-        return await asyncio.shield(task)
+            task.add_done_callback(lambda done: self._finish(key, done))
+        self._waiters[task] += 1
+        try:
+            return await asyncio.shield(task)
+        finally:
+            self._waiters[task] -= 1
+            if not self._waiters[task]:
+                del self._waiters[task]
+
+    def _finish(self, key, task):
+        if self._inflight.get(key) is task:
+            del self._inflight[key]
+        if task.cancelled():
+            return
+        # A shared fetch outlives individual timeouts. Active callers still receive the original exception.
+        error = task.exception()
+        if error is not None and task not in self._waiters:
+            kind = error.error_type if isinstance(error, ProviderError) else type(error).__name__
+            LOG.warning("复权系数请求在调用方退出后失败，证券 %s，错误类型 %s", key, kind)
 
     async def _load(self, symbol):
         raw = await self.http.get_text(self.source,
