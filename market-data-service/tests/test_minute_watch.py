@@ -2,7 +2,7 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from test_minute_freshness import A, END, account
 
 from finscope_market_data.paper import lab as module
-from finscope_market_data.paper import minute_execution, minute_poll, minute_watch
+from finscope_market_data.paper import minute_continuity, minute_execution, minute_poll, minute_watch
 from finscope_market_data.paper.engine import SHANGHAI, advance
 
 FRIDAY = "2026-12-25"
@@ -151,6 +151,69 @@ def test_fault_is_sanitized_saved_and_retried_without_a_failed_pass(lab, monkeyp
         db.execute("UPDATE paper_minute_checkpoint SET report=x'01' WHERE day=?", (MONDAY,))
     assert read(lab, retry)["status"] == "UNREADABLE"
     assert read(lab, retry)["report"] is None
+
+
+@pytest.mark.parametrize(("last", "when", "close", "sleep_ms"), [
+    ("13:53:32", "15:14:08", "15:00", 4_800_000),
+    ("11:23:32", "11:36:00", "11:30", 0),
+])
+def test_closing_clock_is_a_reading_not_a_poll_or_a_recovered_decision(lab, monkeypatch, last, when, close, sleep_ms):
+    run(lab, at(MONDAY, "09:31"))
+    previous, now = at(MONDAY, last), at(MONDAY, when)
+    ns = int((now - previous).total_seconds()) * 10**9
+    sample = Mock(side_effect=[(300, 200), (300 + ns, 200 + ns - sleep_ms * 10**6)])
+    monkeypatch.setattr(minute_continuity, "_sample", sample)
+    assert lab.poll_clock.measure(previous) is None
+    baseline = lab.poll_clock.previous
+    with lab.db() as db:
+        minute_poll.start(db, previous)
+        minute_poll.stage(db, previous, previous, "COMPLETE")
+    run(lab, now)
+    state = read(lab, now, MONDAY)
+    report = state["report"]
+    assert report["through"] == close and report["result"] == "REVIEW"
+    assert report["closingClock"] == state["checks"][-1]["closingClock"] == {
+        "lastPollAt": previous.isoformat(), "capturedAt": now.isoformat(), "suspendedMs": sleep_ms}
+    assert report["windows"][-1]["gap"] == {"at": at(MONDAY, close).isoformat(),
+                                           "polls": 0, "previous": previous.isoformat()}
+    assert report["polls"]["runs"] == 1 and report["totals"]["missing"] == len(report["windows"])
+    assert report["totals"]["points"] == 0 and lab.poll_clock.previous == baseline
+    assert read(lab, now, MONDAY) == state
+    assert sample.call_count == 2
+    if close == "11:30":
+        later = at(MONDAY, "13:10")
+        run(lab, later)
+        afternoon = read(lab, later, MONDAY)
+        assert afternoon["checks"][0]["closingClock"] == report["closingClock"]
+        assert "closingClock" not in afternoon["report"]
+    with lab.db() as db:
+        assert db.execute("SELECT count(*) FROM paper_minute_poll").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM paper_minute_elapsed").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM paper_point").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("case", ["restart", "unsupported", "clock_jump", "lunch", "mismatch", "polled", "history"])
+def test_closing_clock_requires_same_process_session_and_persisted_poll(lab, monkeypatch, case):
+    previous = at(MONDAY, {"lunch": "11:23", "polled": "15:01"}.get(case, "13:53"))
+    now = at(MONDAY, "15:14")
+    if case != "history":
+        run(lab, at(MONDAY, "09:31"))
+    ns = int((now - previous).total_seconds()) * 10**9
+    sample = Mock(side_effect=[(0, 0), None if case == "unsupported" else
+                               (ns + (10**10 if case == "clock_jump" else 0), ns // 2)])
+    monkeypatch.setattr(minute_continuity, "_sample", sample)
+    if case != "restart":
+        lab.poll_clock.measure(previous)
+    recorded = previous + timedelta(seconds=1) if case == "mismatch" else previous
+    with lab.db() as db:
+        minute_poll.start(db, recorded)
+        minute_poll.stage(db, recorded, recorded, "COMPLETE")
+    run(lab, now)
+    state = read(lab, now, MONDAY)
+    assert state["status"] == "CURRENT"
+    assert "closingClock" not in state["report"] and "closingClock" not in state["checks"][-1]
+    if case == "history":
+        assert sample.call_count == 1
 
 
 def test_outstanding_poll_completed_after_close_updates_the_same_checkpoint(lab):

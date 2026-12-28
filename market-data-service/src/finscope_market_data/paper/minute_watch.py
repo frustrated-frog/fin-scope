@@ -102,6 +102,7 @@ def _summary(report):
             "cached": totals["cached"], "archived": totals["archived"], "points": totals["points"],
             "partial": totals["partial"], "expired": report["deadlines"]["expired"],
             "late": report["deadlines"]["late"], "reconciled": report["polls"]["reconciled"],
+            **({"closingClock": report["closingClock"]} if "closingClock" in report else {}),
             "polls": report["polls"]["runs"], "firstIssue": next(
                 (r["at"] for r in report["findings"] if r["at"] and not r["incomplete"]), None)}
 
@@ -175,9 +176,18 @@ def check(lab, clock):
             # Acquire the snapshot before sampling its clock. A poll may have just committed.
             db.execute("SELECT activated FROM paper_minute_watch WHERE id=1").fetchone()
             captured = clock().astimezone(SHANGHAI)
+            elapsed = None
+            if (target.through in ("11:30", "15:00") and target.day == captured.date().isoformat()
+                    and target.due > activated):
+                elapsed = lab.poll_clock.at_check(captured)
             snapshot = minute_evidence.capture(db, target.day, target.through, captured)
             revision = _revision(db, target)
         report = minute_execution.evaluate(snapshot)
+        # A resume after the last trading window has no subsequent poll. Only attach a clock
+        # reading if the same real poll is the gap boundary in the captured DB snapshot.
+        gap = report["windows"][-1].get("gap") if elapsed and report["windows"] else None
+        if elapsed and gap and not gap.get("next") and not gap["polls"] and gap.get("previous") == elapsed[1]:
+            report["closingClock"] = {"lastPollAt": elapsed[1], "capturedAt": elapsed[0], "suspendedMs": elapsed[2]}
         _save(lab, target, activated, captured, clock().astimezone(SHANGHAI), report, revision)
     except Exception as error:
         _failed(lab, target, now, error)

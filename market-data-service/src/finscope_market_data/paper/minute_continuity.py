@@ -40,6 +40,15 @@ class PollClock:
         prior = self.previous
         current = _sample()
         self.previous = (now, *current) if current else None
+        return self._delta(prior, current, now)
+
+    def at_check(self, now):
+        """Observe the interval to a checkpoint without moving the last actual poll."""
+        prior = self.previous
+        return self._delta(prior, _sample(), now) if prior else None
+
+    @staticmethod
+    def _delta(prior, current, now):
         if not current or not prior or _session(prior[0]) != _session(now):
             return None
         elapsed = (current[0] - prior[1]) / 1e9
