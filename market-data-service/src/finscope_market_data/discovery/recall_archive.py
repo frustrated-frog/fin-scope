@@ -11,20 +11,49 @@ from finscope_market_data.discovery.recall import evaluate_recall
 from finscope_market_data.discovery.evidence_io import freeze_json, freeze_text
 from finscope_market_data.discovery.trading_scope import TradingScopePolicy
 
+_PAGE_SIZE = 32
+
 
 def load_outcome_inputs(path: Path, signal_date: str, as_of: str):
+    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        # Older archives have no daily revision. data_version is comparable on this connection only.
+        versioned = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_bar_revision'").fetchone()
+        revision_sql = 'SELECT revision FROM daily_bar_revision WHERE id=1' if versioned else 'PRAGMA data_version'
+        for _ in range(2):
+            inputs = _read_revision(db, revision_sql, signal_date, as_of)
+            if inputs is not None:
+                return inputs
+    raise RuntimeError('复核期间日线多次更新，未保存跨版本的漏选评测')
+
+
+def _read_revision(db, revision_sql, signal_date, as_of):
     histories, calendar = {}, []
-    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as connection, connection:
-        connection.execute('BEGIN')
-        for key, payload in connection.execute("SELECT symbol_key,payload_json FROM market_data_snapshot WHERE capability='DAILY_BARS'"):
+    revision, cursor = None, ''
+    scope = TradingScopePolicy()
+    while True:
+        # Keep the version and page in one snapshot. Release the read lock before parsing JSON.
+        with db:
+            db.execute('BEGIN')
+            current = db.execute(revision_sql).fetchone()
+            if not current or current[0] is None:
+                raise RuntimeError('日线版本缺失，无法核对漏选评测输入')
+            if revision is not None and current != revision:
+                return None
+            revision = current
+            page = db.execute("""SELECT symbol_key,payload_json FROM market_data_snapshot
+                WHERE capability='DAILY_BARS' AND symbol_key>? ORDER BY symbol_key LIMIT ?""",
+                (cursor, _PAGE_SIZE)).fetchall()
+        for key, payload in page:
             rows = json.loads(payload).get('data') or []
             if key == 'SH:000300':
                 calendar = [x['trade_date'] for x in rows if x['trade_date'] <= as_of]
             code = key.split(':')[-1]
-            decision = TradingScopePolicy().classify(code)
+            decision = scope.classify(code)
             if decision.allowed and key.split(':')[0] == decision.market:
                 histories[code] = [x for x in rows if signal_date <= x['trade_date'] <= as_of]
-    return {'histories': histories, 'calendar': calendar}
+        if len(page) < _PAGE_SIZE:
+            return {'histories': histories, 'calendar': calendar}
+        cursor = page[-1][0]
 
 
 class DiscoveryRecallArchive:
