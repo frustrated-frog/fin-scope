@@ -30,11 +30,11 @@ def frames(tape, history, name, data, expected):
     return {i: model.section(s, data) for i, s in original.items()}
 
 
-def launch(tape, samples, name, start, end):
+def launch(tape, samples, name, start, end, *, rules=model.RULES):
     account = income_review.RevisedAccount if name == "middle" else participation_notices.CashReview
     columns = {code: i for i, code in enumerate(tape.codes)}
     return early_accounts.launch(tape, samples, columns, tape.days.index(start), tape.days.index(end),
-                                 model.RULES, account_type=account)
+                                 rules, account_type=account)
 
 
 def prefix(root, raw, prior, name, data, source, full, signals, day):
