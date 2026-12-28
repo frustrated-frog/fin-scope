@@ -6,6 +6,7 @@ import asyncio
 import logging
 from .research_archive import maintain as maintain_research_archive
 from .research_price_coverage import maintain as maintain_research_prices
+from .worker_owner import WorkerOwner, WorkerTasks
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from typing import Any, Literal
@@ -187,6 +188,53 @@ def create_app(
                      decision_url=config.paper_decision_url,
                      index_store=SnapshotStore(config.data_dir / "market-data-snapshots.db"))
 
+    worker_owner = WorkerOwner(config.data_dir)
+
+    @asynccontextmanager
+    async def background(application: FastAPI):
+        from .paper import personal_jobs, personal_portfolio
+        from .paper.alpha_daily import maintain as maintain_alpha
+        from .paper.alpha_pair import maintain as maintain_pair
+        from .paper.alpha_registry import bootstrap as register_alpha_versions
+        from .paper.alpha_research_accounts import maintain as maintain_research_accounts
+        from .paper.continuous_comparison import enroll as enroll_allocation_studies
+        from .paper.cross_live import run as maintain_cross_section
+        from .paper.opportunity_runtime import maintain as maintain_opportunities
+
+        await asyncio.to_thread(register_alpha_versions, config.data_dir)
+        await asyncio.to_thread(enroll_allocation_studies, paper)
+        personal = personal_jobs.isolated(paper)
+        context_capture = OvernightContextCapture(
+            automation, application.state.router, config.data_dir / "stock-discovery-constituents.json",
+            config.data_dir / "quant" / "industry-membership-history.json", market_loader=tencent_market.fetch,
+        )
+        async with WorkerTasks() as tasks:
+            stop = tasks.stop
+            if refresh_calendar and config.fuyao_api_key.strip():
+                tasks.start(calendar_update.maintain(config.data_dir, application.state.market_dumps.api, stop), cancel=True)
+            tasks.start(maintain_research_archive(config.data_dir, stop, paper.index_store), cancel=True)
+            tasks.start(maintain_research_prices(config.data_dir, application.state.router, stop), cancel=True)
+            tasks.start(maintain_research_accounts(config.data_dir, paper, stop))
+            tasks.start(maintain_opportunities(config.data_dir, paper, stop), cancel=True)
+            tasks.start(maintain_pair(config.data_dir, paper, stop))
+            tasks.start(maintain_alpha(config.data_dir, application.state.router, stop, paper))
+            tasks.start(paper.datasets.run(stop))
+            tasks.start(personal.jobs.run(stop))
+            tasks.start(personal_jobs.automatic(personal, stop))
+            tasks.start(maintain_cross_section(personal, stop, review=personal_portfolio.evening))
+            tasks.start(paper.jobs.run(stop))
+            tasks.start(paper.run(stop))
+            tasks.start(maintain_cross_section(paper, stop))
+            tasks.start(capture.run(stop))
+            tasks.start(automation.run(stop))
+            tasks.start(history_backfill.run(stop))
+            tasks.start(joint_worker.run(stop))
+            tasks.start(OvernightValidationWorker(automation, overnight.joint).run(stop))
+            tasks.start(context_capture.run(stop))
+            tasks.start(OvernightActionVerification(automation, BaostockActionProvider()).run(stop))
+            tasks.start(OvernightIndexHistory(automation, application.state.router).run(stop))
+            yield
+
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         now = automation.clock()
@@ -249,79 +297,12 @@ def create_app(
                     ),
                 )
             )
-        capture_stop = asyncio.Event()
-        calendar_task = None
         if refresh_calendar:
             calendar_update.restore(config.data_dir)
-            if config.fuyao_api_key.strip():
-                calendar_task = asyncio.create_task(
-                    calendar_update.maintain(config.data_dir, application.state.market_dumps.api, capture_stop)
-                )
-        research_task = asyncio.create_task(maintain_research_archive(config.data_dir, capture_stop, paper.index_store))
-        price_task = asyncio.create_task(maintain_research_prices(config.data_dir, application.state.router, capture_stop))
-        from .paper.alpha_daily import maintain as maintain_alpha
-        from .paper.cross_live import run as maintain_cross_section
-        from .paper.alpha_pair import maintain as maintain_pair
-        from .paper.alpha_registry import bootstrap as register_alpha_versions
-        from .paper.alpha_research_accounts import maintain as maintain_research_accounts
-        await asyncio.to_thread(register_alpha_versions, config.data_dir)
-        from .paper.continuous_comparison import enroll as enroll_allocation_studies
-        await asyncio.to_thread(enroll_allocation_studies, paper)
-        research_accounts_task = asyncio.create_task(maintain_research_accounts(config.data_dir, paper, capture_stop))
-        from .paper.opportunity_runtime import maintain as maintain_opportunities
-        opportunity_task=asyncio.create_task(maintain_opportunities(config.data_dir,paper,capture_stop))
-        pair_task=asyncio.create_task(maintain_pair(config.data_dir,paper,capture_stop))
-        alpha_task = asyncio.create_task(maintain_alpha(config.data_dir, application.state.router, capture_stop, paper))
-        dataset_task = asyncio.create_task(paper.datasets.run(capture_stop))
-        from .paper import personal_jobs, personal_portfolio
-        personal = personal_jobs.isolated(paper)
-        personal_tasks = [
-            asyncio.create_task(personal.jobs.run(capture_stop)),
-            asyncio.create_task(personal_jobs.automatic(personal, capture_stop)),
-            asyncio.create_task(maintain_cross_section(personal, capture_stop, review=personal_portfolio.evening)),
-        ]
-        coding_task = asyncio.create_task(paper.jobs.run(capture_stop))
-        paper_task = asyncio.create_task(paper.run(capture_stop))
-        cross_task = asyncio.create_task(maintain_cross_section(paper, capture_stop))
-        capture_task = asyncio.create_task(capture.run(capture_stop))
-        automation_task = asyncio.create_task(automation.run(capture_stop))
-        history_task = asyncio.create_task(history_backfill.run(capture_stop))
-        joint_task = asyncio.create_task(joint_worker.run(capture_stop))
-        validation_task = asyncio.create_task(OvernightValidationWorker(automation, overnight.joint).run(capture_stop))
-        context_capture = OvernightContextCapture(automation, application.state.router,
-            config.data_dir / 'stock-discovery-constituents.json', config.data_dir / 'quant' / 'industry-membership-history.json',
-            market_loader=tencent_market.fetch)
-        context_task = asyncio.create_task(context_capture.run(capture_stop))
-        action_task = asyncio.create_task(OvernightActionVerification(automation, BaostockActionProvider()).run(capture_stop))
-        index_history_task = asyncio.create_task(OvernightIndexHistory(automation, application.state.router).run(capture_stop))
         try:
-            yield
+            async with worker_owner.manage(lambda: background(application)):
+                yield
         finally:
-            capture_stop.set()
-            if calendar_task:
-                calendar_task.cancel()
-                await asyncio.gather(calendar_task, return_exceptions=True)
-            research_task.cancel()
-            price_task.cancel()
-            await asyncio.gather(research_task, price_task, return_exceptions=True)
-            opportunity_task.cancel()
-            await asyncio.gather(opportunity_task,return_exceptions=True)
-            await research_accounts_task
-            await pair_task
-            await alpha_task
-            await dataset_task
-            await coding_task
-            await asyncio.gather(*personal_tasks)
-            await paper_task
-            await cross_task
-            await capture_task
-            await automation_task
-            await history_task
-            await validation_task
-            await joint_task
-            await context_task
-            await action_task
-            await index_history_task
             close_errors: list[Exception] = []
             close_discovery = getattr(application.state.discovery, "close", None)
             if callable(close_discovery):
@@ -371,9 +352,10 @@ def create_app(
         current = _router(application)
         snapshot_ready, snapshot_status = current.snapshots.check_ready()
         providers_ready = bool(current.providers)
-        ready = snapshot_ready and providers_ready
+        ready = snapshot_ready and providers_ready and worker_owner.role != "FAILED"
         return JSONResponse(
             status_code=200 if ready else 503,
+            headers={"X-FinScope-Workers": worker_owner.role},
             content={
                 "status": "READY" if ready else "NOT_READY",
                 "checks": {
