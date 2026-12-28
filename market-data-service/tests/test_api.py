@@ -619,6 +619,66 @@ def test_tonghuashun_sector_endpoint_returns_versioned_contract(tmp_path: Path) 
     }
 
 
+async def test_breadth_shares_only_inflight_scans_and_survives_client_cancellation(tmp_path):
+    import asyncio
+    from threading import Event
+
+    import httpx
+
+    entered, release = Event(), Event()
+    calls = []
+    day = date(2026, 8, 21)
+
+    class SlowBreadth(FakeBreadthService):
+        def fetch(self, business_date):
+            calls.append(business_date)
+            if business_date == day:
+                entered.set()
+                assert release.wait(5)
+            return super().fetch(business_date)
+
+    app = create_app(breadth=SlowBreadth(), settings=Settings(data_dir=tmp_path))
+    path = "/v1/markets/CN-A/breadth"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        first = asyncio.create_task(api.get(path))
+        try:
+            assert await asyncio.to_thread(entered.wait, 2)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            second = asyncio.create_task(api.get(path + "?business_date=2026-08-21"))
+            other = await asyncio.wait_for(api.get(path + "?business_date=2026-08-20"), 2)
+            assert other.json()["business_date"] == "2026-08-20"
+            assert not second.done()
+        finally:
+            release.set()
+        assert (await second).json()["business_date"] == str(day)
+        assert calls.count(day) == 1
+        assert (await api.get(path)).status_code == 200
+        assert calls.count(day) == 2
+
+
+def test_busy_breadth_is_retryable_and_does_not_retain_failed_scan(tmp_path):
+    import sqlite3
+
+    class BusyOnce(FakeBreadthService):
+        busy = True
+
+        def fetch(self, business_date):
+            if self.busy:
+                self.busy = False
+                error = sqlite3.OperationalError("private database path")
+                error.sqlite_errorcode = sqlite3.SQLITE_LOCKED_SHAREDCACHE
+                raise error
+            return super().fetch(business_date)
+
+    api = TestClient(create_app(breadth=BusyOnce(), settings=Settings(data_dir=tmp_path)))
+    first = api.get("/v1/markets/CN-A/breadth")
+    assert first.status_code == 503
+    assert "繁忙" in first.text and "private" not in first.text
+    assert api.get("/v1/markets/CN-A/breadth").status_code == 200
+
+
 def test_market_breadth_endpoint_returns_versioned_contract(tmp_path: Path) -> None:
     router = ProviderRouter(
         providers=[MultiCapabilityProvider()],

@@ -146,6 +146,90 @@ def test_limit_pool_failure_keeps_breadth_and_marks_partial_quality() -> None:
     assert len(result.warnings) == 2
 
 
+def _online(store, spot):
+    return MarketBreadthService(
+        eastmoney_loader=spot,
+        sina_loader=lambda: pd.DataFrame(),
+        limit_up_loader=lambda _: pd.DataFrame(),
+        limit_down_loader=lambda _: pd.DataFrame(),
+        now_provider=lambda: datetime(2026, 8, 21, 15, 20),
+        today_provider=lambda: date(2026, 8, 21),
+        calendar_loader=lambda: pd.DataFrame([{"trade_date": "2026-08-21"}]),
+        snapshot_store=store,
+    )
+
+
+def test_reuses_only_same_day_same_revision_indicators_and_refreshes_spot(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from test_snapshot_store import _bar, _save_history
+
+    store = SnapshotStore(tmp_path / "snapshots.db")
+    day = date(2026, 8, 21)
+    symbol = StockSymbol(market="SH", code="600001")
+
+    def update(close):
+        _save_history(store, symbol, [_bar(symbol, "2026-08-20", 10, 100), _bar(symbol, str(day), close, 200)])
+
+    changes = iter([1, -2, 3])
+    service = _online(store, lambda: pd.DataFrame([{"代码": "600001", "最新价": 10, "涨跌幅": next(changes)}]))
+    scan = Mock(wraps=store.load_breadth_panel)
+    monkeypatch.setattr(store, "load_breadth_panel", scan)
+    update(11)
+    first = service.fetch(day)
+    assert first.history[-1].advance_count == 1
+    first.history[-1].advance_count = 0
+    second = service.fetch(day)
+    assert second.history[-1].advance_count == 1
+    assert first.advance_count == 1 and second.decline_count == 1
+    assert scan.call_count == 1
+    update(9)
+    third = service.fetch(day)
+    assert third.history[-1].decline_count == 1 and third.advance_count == 1
+    assert scan.call_count == 2
+
+
+def test_revision_change_during_scan_prevents_caching_earlier_result(tmp_path, monkeypatch):
+    from test_snapshot_store import _bar, _save_history
+
+    store = SnapshotStore(tmp_path / "snapshots.db")
+    service = _online(store, lambda: pd.DataFrame([{"代码": "600001", "最新价": 10, "涨跌幅": 1}]))
+    day = date(2026, 8, 21)
+    original = store.load_breadth_panel
+    symbol = StockSymbol(market="SH", code="600001")
+
+    def scan(*args):
+        result = original(*args)
+        _save_history(store, symbol, [_bar(symbol, "2026-08-20", 10, 100), _bar(symbol, str(day), 12, 200)])
+        return result
+
+    monkeypatch.setattr(store, "load_breadth_panel", scan)
+    assert not service.fetch(day).history
+    assert service._last_internals is None
+    monkeypatch.setattr(store, "load_breadth_panel", original)
+    assert service.fetch(day).history[-1].advance_count == 1
+
+
+def test_busy_breadth_write_does_not_replace_fresh_result_with_stale_cache(tmp_path, monkeypatch):
+    import sqlite3
+
+    store = SnapshotStore(tmp_path / "snapshots.db")
+    day = date(2026, 8, 21)
+    changes = iter([1, -2])
+    service = _online(store, lambda: pd.DataFrame([{"代码": "600001", "最新价": 10, "涨跌幅": next(changes)}]))
+    assert service.fetch(day).advance_count == 1
+
+    def busy(_):
+        error = sqlite3.OperationalError("busy")
+        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        raise error
+
+    monkeypatch.setattr(store, "save_market_breadth", busy)
+    result = service.fetch(day)
+    assert result.quality_status == "FRESH_PRIMARY" and result.decline_count == 1
+    assert "未保存" in result.warnings[-1]
+    assert store.load_market_breadth(str(day)).advance_count == 1
+
+
 def test_same_business_date_snapshot_is_used_when_online_sources_fail(tmp_path) -> None:
     store = SnapshotStore(tmp_path / "snapshots.db")
     online = MarketBreadthService(

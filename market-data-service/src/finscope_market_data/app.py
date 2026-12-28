@@ -4,6 +4,7 @@ from finscope_market_data.forecast.joint_snapshot import JointSnapshotStore
 
 import asyncio
 import logging
+import sqlite3
 from .research_archive import maintain as maintain_research_archive
 from .research_price_coverage import maintain as maintain_research_prices
 from .worker_owner import WorkerOwner, WorkerTasks
@@ -95,7 +96,7 @@ from finscope_market_data.router import ProviderRouter
 from finscope_market_data.settings import Settings
 from finscope_market_data.sectors import TonghuashunSectorService
 from finscope_market_data.sector_history import TonghuashunSectorHistoryService
-from finscope_market_data.snapshot_store import SnapshotStore
+from finscope_market_data.snapshot_store import SnapshotStore, snapshot_busy
 from finscope_market_data.daily_research import DailyResearchService
 from finscope_market_data.research_members import ResearchMemberService
 from finscope_market_data.paper.lab import PaperLab
@@ -453,6 +454,14 @@ def create_app(
         result = await asyncio.to_thread(service.fetch, business_date)
         return JSONResponse(content=result.model_dump(mode="json"))
 
+    breadth_requests: dict[date, asyncio.Task] = {}
+
+    async def fetch_breadth(day: date):
+        try:
+            return await asyncio.to_thread(application.state.breadth.fetch, day)
+        finally:
+            breadth_requests.pop(day, None)
+
     @application.get("/v1/markets/CN-A/breadth")
     async def market_breadth(
         business_date: date | None = Query(default=None),
@@ -462,10 +471,18 @@ def create_app(
             requested = await asyncio.to_thread(
                 application.state.breadth.latest_trade_date
             )
-        result = await asyncio.to_thread(
-            application.state.breadth.fetch,
-            requested,
-        )
+        task = breadth_requests.get(requested)
+        if task is None:
+            task = asyncio.create_task(fetch_breadth(requested))
+            breadth_requests[requested] = task
+            # A disconnected client may leave the shared scan with no remaining waiter.
+            task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+        try:
+            result = await asyncio.shield(task)
+        except sqlite3.OperationalError as error:
+            if not snapshot_busy(error):
+                raise
+            raise HTTPException(status_code=503, detail="本地行情快照库繁忙，请稍后重试") from error
         return JSONResponse(
             status_code=200,
             content=jsonable_encoder(result.model_dump(mode="json")),

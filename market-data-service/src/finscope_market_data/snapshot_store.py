@@ -43,6 +43,10 @@ PAYLOAD_MODELS: dict[DataCapability, Any] = {
 _DAILY_BARS = TypeAdapter(list[DailyBar])
 
 
+def snapshot_busy(error: sqlite3.OperationalError) -> bool:
+    return (getattr(error, "sqlite_errorcode", 0) & 255) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
 class _BreadthBar(NamedTuple):
     trade_date: str
     close: float
@@ -114,7 +118,7 @@ class SnapshotStore:
             with self._connect() as connection:
                 return connection.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower() == "wal"
         except sqlite3.OperationalError as error:
-            if (getattr(error, "sqlite_errorcode", 0) & 255) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            if not snapshot_busy(error):
                 raise
             return False
 

@@ -190,6 +190,61 @@ async def test_failed_snapshot_does_not_retry_provider_or_hold_write_slot(tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_daily_cache_busy_uses_online_without_overwriting_unread_history(tmp_path, monkeypatch):
+    import sqlite3
+    from unittest.mock import Mock
+
+    symbol = StockSymbol(market="SH", code="600519")
+    primary = FakeProvider("PRIMARY", "A", 10, [daily_bars(symbol, 2)])
+    primary.capabilities = {DataCapability.DAILY_BARS}
+    router = make_router(tmp_path, [primary])
+    busy = sqlite3.OperationalError("busy")
+    busy.sqlite_errorcode = sqlite3.SQLITE_BUSY_SNAPSHOT
+    read, save = Mock(side_effect=busy), Mock()
+    monkeypatch.setattr(router.snapshots, "load", read)
+    monkeypatch.setattr(router.snapshots, "save", save)
+    result = await router.fetch(DataCapability.DAILY_BARS, symbol)
+    assert result.quality_status is QualityStatus.FRESH_PRIMARY
+    assert len(result.data) == 2 and "未覆盖" in result.warnings[0]
+    assert primary.calls == 1
+    read.assert_called_once()
+    save.assert_not_called()
+
+
+@pytest.mark.parametrize("capability", [DataCapability.QUOTE, DataCapability.DAILY_BARS, DataCapability.MINUTE_BARS])
+async def test_busy_fallback_is_not_reported_as_absent_or_provider_fault(tmp_path, monkeypatch, capability):
+    import sqlite3
+
+    symbol = StockSymbol(market="SH", code="600519")
+    router = make_router(tmp_path, [])
+
+    def locked(*args):
+        error = sqlite3.OperationalError("locked")
+        error.sqlite_errorcode = sqlite3.SQLITE_LOCKED
+        raise error
+
+    monkeypatch.setattr(router.snapshots, "load", locked)
+    monkeypatch.setattr(router.snapshots, "load_scoped", locked)
+    result = await router.fetch(capability, symbol)
+    assert result.quality_status is QualityStatus.UNAVAILABLE
+    assert result.data is None and not result.attempts
+    assert "繁忙" in result.warnings[0] and "不存在" not in result.warnings[0]
+
+
+async def test_missing_snapshot_schema_is_not_treated_as_lock_contention(tmp_path, monkeypatch):
+    import sqlite3
+
+    router = make_router(tmp_path, [])
+
+    def broken(*args):
+        raise sqlite3.OperationalError("no such table")
+
+    monkeypatch.setattr(router.snapshots, "load", broken)
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        await router.fetch(DataCapability.DAILY_BARS, StockSymbol(market="SH", code="600519"))
+
+
+@pytest.mark.asyncio
 async def test_router_switches_to_backup_provider(tmp_path: Path) -> None:
     symbol = StockSymbol(market="SH", code="600519")
     primary = FakeProvider("PRIMARY", "A", 10, [ProviderError("TIMEOUT", "timeout")])

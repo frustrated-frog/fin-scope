@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import sqlite3
 import statistics
 from collections import deque
 from collections.abc import Callable
 from datetime import date, datetime
-from typing import Any
+from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
 from finscope_market_data.models import (
@@ -17,12 +18,19 @@ from finscope_market_data.models import (
     MarketVolumePressure,
     QualityStatus,
 )
-from finscope_market_data.snapshot_store import SnapshotStore
+from finscope_market_data.snapshot_store import SnapshotStore, snapshot_busy
 
 
 FrameLoader = Callable[[], Any]
 PoolLoader = Callable[[str], Any]
 CalendarLoader = Callable[[], Any]
+
+
+class _DailyInternals(NamedTuple):
+    day: date
+    revision: int
+    history: list[MarketInternalHistoryPoint]
+    counts: dict[int, int]
 
 
 class MarketBreadthService:
@@ -49,6 +57,17 @@ class MarketBreadthService:
         self._calendar_loader = calendar_loader or self._load_calendar
         self._tdx_loader = tdx_loader
         self._tencent_loader = tencent_loader
+        self._last_internals: _DailyInternals | None = None
+
+    def _persist(self, result: MarketBreadthSnapshot) -> MarketBreadthSnapshot:
+        if self._snapshot_store is not None:
+            try:
+                self._snapshot_store.save_market_breadth(result)
+            except sqlite3.OperationalError as error:
+                if not snapshot_busy(error):
+                    raise
+                result.warnings.append("本地行情快照库繁忙，未保存本次市场宽度结果")
+        return result
 
     def fetch(self, business_date: date) -> MarketBreadthSnapshot:
         today = self._today_provider()
@@ -63,11 +82,12 @@ class MarketBreadthService:
                 return frozen
             try:
                 result = self._fetch_official(business_date)
-                if self._snapshot_store is not None:
-                    self._snapshot_store.save_market_breadth(result)
-                return result
+            except sqlite3.Error:
+                raise
             except Exception as error:
                 official_warning = "通达信盘后包暂不可用，继续使用在线来源：" + _message(error)
+            else:
+                return self._persist(result)
         latest_trade_date = self.latest_trade_date()
         if business_date != latest_trade_date:
             if frozen is not None:
@@ -81,9 +101,8 @@ class MarketBreadthService:
             result = self._fetch_online(business_date)
             if official_warning:
                 result.warnings.append(official_warning)
-            if self._snapshot_store is not None:
-                self._snapshot_store.save_market_breadth(result)
-            return result
+        except sqlite3.Error:
+            raise
         except Exception as online_error:
             cached = (
                 None
@@ -103,6 +122,8 @@ class MarketBreadthService:
                     ],
                 }
             )
+
+        return self._persist(result)
 
     def _fetch_official(self, business_date: date) -> MarketBreadthSnapshot:
         records = self._tdx_loader(business_date)
@@ -182,8 +203,7 @@ class MarketBreadthService:
             warnings=warnings,
         )
         self._attach_historical_internals(result, business_date, warnings, panel=panel)
-        self._snapshot_store.save_market_breadth(result)
-        return result
+        return self._persist(result)
 
     def _fetch_online(self, business_date: date) -> MarketBreadthSnapshot:
         warnings: list[str] = []
@@ -197,12 +217,16 @@ class MarketBreadthService:
                     source_family = "TENCENT"
                     quality = QualityStatus.PARTIAL_FRESH if frame.attrs.get("partial") else QualityStatus.FRESH_PRIMARY
                     return self._online_result(business_date, rows, source_code, source_family, quality, warnings)
+                except sqlite3.Error:
+                    raise
                 except Exception as error:
                     warnings.append("腾讯批量行情暂不可用，尝试东方财富：" + _message(error))
             rows = self._normalize(self._eastmoney_loader(), "EASTMONEY")
             source_code = "AKSHARE_EASTMONEY_A_SPOT"
             source_family = "EASTMONEY"
             quality = QualityStatus.FRESH_FALLBACK if self._tencent_loader is not None else QualityStatus.FRESH_PRIMARY
+        except sqlite3.Error:
+            raise
         except Exception as primary_error:
             warnings.append(f"东方财富全A行情不可用，已切换新浪：{_message(primary_error)}")
             rows = self._normalize(self._sina_loader(), "SINA")
@@ -256,6 +280,22 @@ class MarketBreadthService:
         self._attach_historical_internals(result, business_date, warnings)
         return result
 
+    def _daily_internals(self, day: date, panel) -> _DailyInternals:
+        # Cache only compact indicators. Spot prices and limit-up/down pools always come from this request.
+        use_cache = panel is None
+        revision = self._snapshot_store.daily_bar_revision() if use_cache else -1
+        if use_cache:
+            cached = self._last_internals
+            if cached is not None and cached.day == day and cached.revision == revision:
+                return cached
+            panel, _ = self._snapshot_store.load_breadth_panel(day.isoformat())
+        history = _market_internal_history(panel)
+        counts = {window: _trend_valid_count(panel, day, window) for window in (20, 60, 120, 250)}
+        result = _DailyInternals(day, revision, history, counts)
+        if use_cache and self._snapshot_store.daily_bar_revision() == revision:
+            self._last_internals = result
+        return result
+
     def _attach_historical_internals(
         self,
         snapshot: MarketBreadthSnapshot,
@@ -267,10 +307,9 @@ class MarketBreadthService:
         if self._snapshot_store is None:
             warnings.append("本地全A日K面板不可用，趋势宽度与历史轨迹暂缺")
             return
-        if panel is None:
-            panel, _ = self._snapshot_store.load_breadth_panel(business_date.isoformat())
-        history = _market_internal_history(panel)
-        snapshot.history = history
+        internals = self._daily_internals(business_date, panel)
+        history = internals.history
+        snapshot.history = [point.model_copy(deep=True) for point in history]
         current = next(
             (
                 point
@@ -284,24 +323,24 @@ class MarketBreadthService:
             return
         snapshot.trend_breadth = MarketTrendBreadth(
             ma20_ratio=current.ma20_ratio,
-            ma20_valid_count=_trend_valid_count(panel, business_date, 20),
+            ma20_valid_count=internals.counts[20],
             ma60_ratio=current.ma60_ratio,
-            ma60_valid_count=_trend_valid_count(panel, business_date, 60),
+            ma60_valid_count=internals.counts[60],
             ma120_ratio=current.ma120_ratio,
-            ma120_valid_count=_trend_valid_count(panel, business_date, 120),
+            ma120_valid_count=internals.counts[120],
             ma250_ratio=current.ma250_ratio,
-            ma250_valid_count=_trend_valid_count(panel, business_date, 250),
+            ma250_valid_count=internals.counts[250],
         )
         snapshot.new_high_low = MarketNewHighLow(
             high20_count=current.new_high20_count,
             low20_count=current.new_low20_count,
-            valid20_count=_trend_valid_count(panel, business_date, 20),
+            valid20_count=internals.counts[20],
             high60_count=current.new_high60_count,
             low60_count=current.new_low60_count,
-            valid60_count=_trend_valid_count(panel, business_date, 60),
+            valid60_count=internals.counts[60],
             high250_count=current.new_high250_count,
             low250_count=current.new_low250_count,
-            valid250_count=_trend_valid_count(panel, business_date, 250),
+            valid250_count=internals.counts[250],
         )
         snapshot.net_advances = current.net_advances
         snapshot.advance_decline_line = current.advance_decline_line

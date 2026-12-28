@@ -29,7 +29,7 @@ from finscope_market_data.providers.base import (
     NoInstrumentData,
     ProviderError,
 )
-from finscope_market_data.snapshot_store import SnapshotStore
+from finscope_market_data.snapshot_store import SnapshotStore, snapshot_busy
 
 
 class _MissingClose(NoInstrumentData):
@@ -146,11 +146,21 @@ class ProviderRouter:
         provider_family: str | None,
         **kwargs: Any,
     ) -> DataEnvelope[Any]:
+        busy = False
+
         async def fresh():
-            async with self._snapshot_readers:
-                return await asyncio.to_thread(
-                    self._fresh_daily_bar_snapshot, symbol, requested_limit, provider_family, kwargs.get("include_current")
-                )
+            nonlocal busy
+            try:
+                async with self._snapshot_readers:
+                    return await asyncio.to_thread(
+                        self._fresh_daily_bar_snapshot, symbol, requested_limit, provider_family,
+                        kwargs.get("include_current"),
+                    )
+            except sqlite3.OperationalError as error:
+                if not snapshot_busy(error):
+                    raise
+                busy = True
+                return None
 
         if not force_refresh:
             cached = await fresh()
@@ -159,7 +169,7 @@ class ProviderRouter:
 
         lock = self._daily_bar_locks.setdefault(symbol.cache_key, asyncio.Lock())
         async with lock:
-            if not force_refresh:
+            if not force_refresh and not busy:
                 cached = await fresh()
                 if cached is not None:
                     return self._slice_daily_bars(cached, requested_limit)
@@ -167,6 +177,7 @@ class ProviderRouter:
                 DataCapability.DAILY_BARS,
                 symbol,
                 provider_family=provider_family,
+                snapshot_unreadable=busy,
                 limit=max(250, requested_limit),
                 **kwargs,
             )
@@ -179,6 +190,7 @@ class ProviderRouter:
         *,
         provider_mode: bool = False,
         provider_family: str | None = None,
+        snapshot_unreadable: bool = False,
         **kwargs: Any,
     ) -> DataEnvelope[Any]:
         minimum_history_count = int(kwargs.pop("minimum_history_count", 0))
@@ -295,7 +307,9 @@ class ProviderRouter:
                         ),
                         data=data,
                     )
-                    if not provider_mode:
+                    if snapshot_unreadable:
+                        envelope.warnings.append("本地快照库繁忙，无法核对历史长度，本次在线结果未覆盖原快照")
+                    elif not provider_mode:
                         try:
                             await self._save_snapshot(envelope, scope, closed)
                         except (sqlite3.Error, OSError):
@@ -328,12 +342,17 @@ class ProviderRouter:
                     break
 
         stored = None
-        if not provider_mode:
-            async with self._snapshot_readers:
-                if scope:
-                    stored = await asyncio.to_thread(self.snapshots.load_scoped, capability, symbol, scope)
-                else:
-                    stored = await asyncio.to_thread(self.snapshots.load, capability, symbol)
+        if not provider_mode and not snapshot_unreadable:
+            try:
+                async with self._snapshot_readers:
+                    if scope:
+                        stored = await asyncio.to_thread(self.snapshots.load_scoped, capability, symbol, scope)
+                    else:
+                        stored = await asyncio.to_thread(self.snapshots.load, capability, symbol)
+            except sqlite3.OperationalError as error:
+                if not snapshot_busy(error):
+                    raise
+                snapshot_unreadable = True
         if stored is not None and provider_family is not None and stored.source_family != provider_family.upper():
             stored = None
         if closed and stored is not None and stored.as_of is not None and stored.as_of > target:
@@ -364,6 +383,8 @@ class ProviderRouter:
             if not candidates
             else "在线数据源均不可用，且不存在历史快照"
         )
+        if snapshot_unreadable:
+            warning = "在线行情不可用，本地快照库繁忙，暂时无法核对历史快照"
         return DataEnvelope[Any](
             capability=capability,
             symbol=symbol,
