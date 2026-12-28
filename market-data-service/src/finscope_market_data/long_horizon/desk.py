@@ -164,7 +164,7 @@ def report(path, through=END, *, prior=False, inline_income=True):
             except (KeyError, OSError, ValueError, TypeError):
                 record["startsError"] = "多起点账户未通过核验，已保留其他复验结果"
         if through == END and not prior and "cashStarts" in record:
-            from . import early_public, earnings_check, forward, income_public
+            from . import early_public, earnings_check, forward, forward_preflight, income_public
             add_quality(path.parent, record)
             try:
                 if inline_income:
@@ -191,7 +191,7 @@ def report(path, through=END, *, prior=False, inline_income=True):
             try:
                 status = forward.report(path.parent, record["cashStarts"])
                 if status:
-                    record["forward"] = status
+                    record["forward"] = forward_preflight.preview(path.parent, status)
             except (KeyError, OSError, ValueError, TypeError, IndexError):
                 record["forwardError"] = "前向登记、交易日历或留样核验失败，未计入前向样本"
     return dict(status="READY" if record else "NOT_RUN", through=str(through), archive=archive(path),
