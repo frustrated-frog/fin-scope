@@ -1,4 +1,5 @@
 import type { OpeningStress } from './incomeTimingReport';
+import type { Participation } from './participationReport';
 import type { CashStarts, Launch } from './longHorizonReport';
 import type { QualityGrowth } from './qualityGrowthReport';
 
@@ -44,6 +45,7 @@ export type IncomeReport = {
   version: string; digest: string; reviewOf: string; primary: string; auditDigest: string; liquidityDigest: string;
   cases: CashStarts['cases']; parts: Record<Era, IncomePart>;
   openingStress?: OpeningStress; timingError?: string;
+  participation?: Participation; participationError?: string;
 };
 const rules = Object.keys(incomeRules);
 const scenarios = ['base', 'delay', 'friction', 'smaller', 'larger'];

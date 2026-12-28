@@ -394,7 +394,7 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       }
     }
     if (pane !== 'longHorizon') {
-      for (const key of ['horizonRule', 'horizonPeriod', 'horizonView']) {
+      for (const key of ['horizonRule', 'horizonPeriod', 'horizonView', 'incomeView', 'incomeEra']) {
         url.searchParams.delete(key);
       }
     }

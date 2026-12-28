@@ -2,9 +2,13 @@ import { useMemo, useState } from 'react';
 import { eras, incomeRules, periods, type Era, type IncomeReport } from './incomeReport';
 import { annualSummary, annualWindows, targetExcess, type AnnualWindow, type StartingMode } from './annualWindowReturns';
 import { pct, signed, tone } from './longHorizonReport';
+import { ParticipationEffects } from './ParticipationEffects';
+import type { Participation } from './participationReport';
 import './IncomeWindows.css';
 
-type Selection = { data: IncomeReport; era: Era; rule: string; switchEra: (key: Era) => void };
+type Selection = {
+  data: IncomeReport; era: Era; rule: string; switchEra: (key: Era) => void; participation?: Participation;
+};
 const modes = { carry: '连续持仓', cash: '空仓重启' };
 
 function Bars({ rows, mode, selected, pick }: {
@@ -57,7 +61,7 @@ function Detail({ row, mode, fund }: { row: AnnualWindow; mode: StartingMode; fu
   </section>;
 }
 
-export function IncomeWindows({ data, era, rule, switchEra }: Selection) {
+export function IncomeWindows({ data, era, rule, switchEra, participation }: Selection) {
   const [mode, change] = useState<StartingMode>('carry');
   const [start, setStart] = useState('');
   const groups = useMemo(() => eras.map(key => {
@@ -111,5 +115,8 @@ export function IncomeWindows({ data, era, rule, switchEra }: Selection) {
       <Bars {...{ rows, mode, selected, pick }} />
     </section>
     <Detail row={rows[selected]} mode={mode} fund={periods[era].fund} />
+    {rule === 'BALANCED' && participation && <ParticipationEffects
+      sample={participation.parts[era].windows[selected][mode]} fund={periods[era].fund}
+      title={modes[mode] + '归因 · ' + rows[selected].start + ' 至 ' + rows[selected].end} />}
   </>;
 }

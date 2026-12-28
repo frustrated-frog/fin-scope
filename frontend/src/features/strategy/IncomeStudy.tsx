@@ -5,11 +5,13 @@ import { ExperimentReturnChart } from './ExperimentReturnChart';
 import { IncomeEvidence, IncomeRisks } from './IncomeEvidence';
 import { IncomeTiming } from './IncomeTiming';
 import { IncomeWindows } from './IncomeWindows';
+import { ParticipationStudy } from './ParticipationStudy';
+import { validParticipation } from './participationReport';
 import { conditions, eras, incomeRules, periods, validIncome, type Era, type IncomePart, type IncomeReport } from './incomeReport';
 import { money, pct, ratio, signed, tone, type Ready } from './longHorizonReport';
 
 const tabs = {
-  overview: '三段表现', windows: '滚动一年', starts: '起点与成本',
+  overview: '三段表现', windows: '滚动一年', participation: '行情参与', starts: '起点与成本',
   timing: '时点压力', risk: '回撤与停牌', evidence: '归因与检验',
 };
 const formulas: Record<string, string> = {
@@ -177,11 +179,30 @@ function useIncome(report: Ready) {
 }
 
 export function IncomeStudy({ report }: { report: Ready }) {
-  const [era, switchEra] = useState<Era>('latest');
+  const [era, setEra] = useState<Era>(() => {
+    const value = new URLSearchParams(window.location.search).get('incomeEra');
+    return eras.find(k => k === value) ?? 'latest';
+  });
   const [rule, choose] = useState('BALANCED');
-  const [tab, open] = useState('overview');
+  const [tab, setTab] = useState(() => {
+    const view = new URLSearchParams(window.location.search).get('incomeView');
+    return view && Object.keys(tabs).includes(view) ? view : 'overview';
+  });
+  const navigate = (view: string, next: Era) => {
+    if (report.incomeDeferred) {
+      const url = new URL(window.location.href);
+      url.searchParams.set('incomeView', view);
+      url.searchParams.set('incomeEra', next);
+      window.history.replaceState(window.history.state, '', url);
+    }
+    setTab(view);
+    setEra(next);
+  };
+  const switchEra = (next: Era) => navigate(tab, next);
   const { data, error, loading } = useIncome(report);
   const valid = useMemo(() => data && validIncome(data), [data]);
+  const participation = useMemo(() => valid && data && validParticipation(data) ? data.participation : undefined,
+    [data, valid]);
   if (loading) {
     return <p role="status">正在核对三段行情、独立账本及估值诊断…</p>;
   }
@@ -199,15 +220,16 @@ export function IncomeStudy({ report }: { report: Ready }) {
       <div className="lh-picker">
         <nav aria-label="分红研究区间">{eras.map(e => <button type="button" key={e} aria-pressed={e === era}
           onClick={() => switchEra(e)}>{periods[e].label}</button>)}</nav>
-        {tab !== 'starts' && tab !== 'timing' && <select aria-label="分红组合规则" value={rule} onChange={e => choose(e.target.value)}>
+        {tab !== 'starts' && tab !== 'timing' && tab !== 'participation' &&
+          <select aria-label="分红组合规则" value={rule} onChange={e => choose(e.target.value)}>
           {Object.entries(incomeRules).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>}
         <nav aria-label="分红研究明细">{Object.entries(tabs).map(([id, label]) =>
-          <button type="button" key={id} aria-pressed={tab === id} onClick={() => open(id)}>{label}</button>)}</nav>
+          <button type="button" key={id} aria-pressed={tab === id} onClick={() => navigate(id, era)}>{label}</button>)}</nav>
       </div>
       {tab !== 'starts' && <div className="lh-line">
         <span>历史回测 · {full.start} 至 {full.end} · {full.days} 个交易日</span>
-        <span>各 {money(data.cases.base.capital)} 元起步 · 收盘估值 · 基金 {fund} 与 510300</span>
-        <span>{tab === 'timing' ? '三项等权 · 第 1 至 5 日开盘' : '月末打分 · 次日开盘'} · 收益差用百分点</span>
+        <span>标准账 {money(data.cases.base.capital)} 元起步 · 收盘估值 · 基金 {fund} 与 510300</span>
+        <span>{tab === 'timing' ? '三项等权 · 第 1 至 5 日开盘' : '月末打分 · 标准账次日开盘'} · 收益差用百分点</span>
       </div>}
     </section>
     {tab === 'overview' && <>
@@ -219,7 +241,11 @@ export function IncomeStudy({ report }: { report: Ready }) {
     {tab === 'starts' && <CashLaunches key={era} initial={rule} initialKind="full"
       data={{ cases: data.cases, launches: part.launches, summary: part.summary.rolling }}
       quality={{ names: incomeRules, choose, earlyFund: fund }} />}
-    {tab === 'windows' && <IncomeWindows {...{ data, era, rule, switchEra }} />}
+    {tab === 'windows' && <IncomeWindows {...{ data, era, rule, switchEra, participation }} />}
+    {tab === 'participation' && (participation ? <ParticipationStudy data={participation} era={era} />
+      : data.participationError || data.participation
+        ? <p role="alert">{data.participationError ?? '行情参与的月份、归因或账户核对失败，原分红研究仍可查看。'}</p>
+        : <p role="status">此截止日还没有经过核对的行情参与研究。</p>)}
     {tab === 'timing' && <IncomeTiming data={data} era={era} />}
     {tab === 'risk' && <IncomeRisks {...{ part, rule, fund }} />}
     {tab === 'evidence' && <IncomeEvidence {...{ data, era, rule }} />}

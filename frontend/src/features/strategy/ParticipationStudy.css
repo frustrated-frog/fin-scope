@@ -1,0 +1,97 @@
+.lh-participation-pair {
+  display: grid;
+  grid-template-columns: minmax(340px, 4fr) minmax(510px, 6fr);
+  gap: var(--st-gap, 10px);
+}
+.lh-part-header .lh-picker { justify-content: flex-start; }
+.lh-part-header .lh-picker strong { margin-left: auto; font-size: 12px; font-weight: 550; }
+.lh-state-matrix table { table-layout: fixed; margin-top: 5px; }
+.lh-state-matrix th:first-child { width: 70px; padding-left: 0; }
+.lh-state-matrix th:not(:first-child) { text-align: center; }
+.lh-state-matrix th small { display: block; margin-top: 3px; font-family: var(--st-mono); }
+.lh-state-matrix tbody td { padding: 3px; }
+.long-horizon .lh-state-matrix td button {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 12px 9px;
+  background: var(--st-panel-2);
+  border-color: transparent;
+}
+.lh-state-matrix td button[aria-pressed=true] {
+  background: var(--st-accent-soft);
+  border-color: var(--st-accent);
+}
+.lh-state-matrix button strong, .lh-state-matrix .lh-line b { font: 600 15px var(--st-mono); }
+.lh-state-matrix td small { font-family: system-ui, sans-serif; }
+.lh-month-ribbon {
+  height: 90px;
+  position: relative;
+  display: flex;
+  gap: 1px;
+  margin: 9px 0 22px;
+  background: var(--st-bg);
+  isolation: isolate;
+}
+.lh-month-ribbon::before {
+  position: absolute;
+  content: "";
+  inset: 50% 0 auto;
+  border-top: 1px solid var(--st-line-strong);
+  z-index: -1;
+}
+.long-horizon .lh-month-detail .lh-month-ribbon button {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.long-horizon .lh-month-detail .lh-month-ribbon button[aria-pressed=true] {
+  background: var(--st-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
+}
+.lh-month-ribbon button i {
+  position: absolute;
+  inset-inline: 15%;
+  min-height: 1px;
+  background: currentColor;
+  opacity: .27;
+}
+.lh-month-ribbon button:is([data-matched=true], :hover, :focus-visible) i { opacity: 1; }
+.lh-month-ribbon button small {
+  position: absolute;
+  left: 0;
+  bottom: -17px;
+  font-family: var(--st-mono);
+}
+.lh-month-detail tbody tr:first-child,
+.lh-part-table tr[data-main=true] { background: var(--st-accent-soft); }
+.lh-style-note { display: flex; gap: 5px 14px; align-items: baseline; flex-wrap: wrap; }
+.lh-style-note span { color: var(--st-ink-soft); }
+.lh-style-note b { color: var(--st-ink); font: 600 13px var(--st-mono); }
+.lh-attribution-scroll { overflow-x: auto; }
+.lh-panel.lh-attribution td { position: relative; height: 38px; padding-bottom: 10px; }
+.lh-attribution td i { position: absolute; height: 3px; bottom: 5px; background: currentColor; }
+.lh-attribution td:has(i)::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  height: 7px;
+  border-left: 1px solid var(--st-line-strong);
+}
+.lh-attribution tr > :last-child { border-left: 1px solid var(--st-line); font-weight: 600; }
+.lh-gate-list { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.lh-gate-list span { color: var(--st-warn); }
+@container (max-width: 998px) {
+  .lh-participation-pair { grid-template-columns: 1fr; }
+  .long-horizon .lh-state-matrix td button { padding-block: 8px; justify-content: center; gap: 18px; }
+  .lh-part-table { overflow-x: auto; }
+}
+@container (min-width: 999px) and (max-width: 1110px) {
+  .long-horizon .lh-state-matrix td button { padding-inline: 5px; }
+}

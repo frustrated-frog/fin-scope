@@ -7,6 +7,7 @@ import { IncomeStudy } from './IncomeStudy';
 import { eras, incomeRules, peers, periods, validIncome, type Era, type IncomeReport } from './incomeReport';
 import { delays, keyFor, validOpeningStudy, type OpeningStress } from './incomeTimingReport';
 import type { Ready } from './longHorizonReport';
+import { legs, rules as switchRules, validParticipation, type Participation } from './participationReport';
 
 vi.mock('./alphaReportRead', () => ({ readAlphaReport: vi.fn() }));
 beforeEach(() => vi.mocked(readAlphaReport).mockReset());
@@ -229,4 +230,134 @@ test('rolling years keep the chosen window across starting modes and only displa
   expect(chooser).toHaveValue(data.parts.past.launches[1].start);
   await user.click(screen.getByRole('button', { name: '最近满一年' }));
   expect(chooser).toHaveValue(data.parts.past.launches[63].start);
+});
+
+function participationFixture(data: IncomeReport): Participation {
+  function part(era: Era) {
+    const { fund, months: n } = periods[era];
+    const { dates, launches } = data.parts[era];
+    const refs = [fund, '000300', '510300'];
+    const names = Object.keys(switchRules);
+    const all = Object.fromEntries([...names, ...refs].map(k => [k, 0]));
+    const effects = Object.fromEntries(Object.keys(legs).map(k => [k, 0]));
+    const flat = { nets: all, effects: { ADAPT: effects, BALANCED: effects } };
+    const months = Array.from({ length: n }, (_, i) => ({
+      ...flat, start: dates[i + 1], end: i === n - 1 && era !== 'latest' ? periods[era].end : dates[i + 1],
+      market60: i % 2 === 0 ? 0 : -.01,
+    }));
+    const windows = launches.slice(1).map(row => ({ start: row.start, end: row.end, cash: flat, carry: flat }));
+    const outcome = { net: 0, exposure: .9, drawdown: -.1, costRate: .025, pending: 0, fills: 100 };
+    const full = Object.fromEntries(names.map(k => [k, Object.fromEntries(scenarios.map(s =>
+      [s, { ...outcome, net: k === 'ADAPT' && s === 'friction' ? -.1234 : 0 }]))]));
+    const stats = { count: windows.length, wins: all, goals: 0, losses: 0, worst: 0 };
+    const cell = (count: number) => ({ count, means: count ? all : {}, wins: all, lagWithStyle: 0 });
+    const peers = [...names.filter(k => k !== 'ADAPT'), '510300', fund];
+    const test = { months: n, iterations: 10000, block: 3, mean: 0, lower: 0, upper: 0, p: null, adjusted: null };
+    return {
+      full, months, windows, references: all, effects: { ADAPT: { effects }, BALANCED: { effects } },
+      risk: { ADAPT: { pending: 0, longGaps: 0 } },
+      checks: { accounts: launches.length * 30, controls: launches.length * 5, fills: 99, priceChecks: 99 },
+      regimes: { up: cell(0), down: cell(n), strongUp: cell(0), weakUp: cell(0),
+        strongDown: cell(Math.ceil(n / 2)), weakDown: cell(Math.floor(n / 2)) },
+      exposure: { strong: { days: 15, beta: all }, weak: { days: 14, beta: all } },
+      gates: { up: false, down: true, drawdown: false, data: true, majority: false, base: false,
+        delay: false, friction: false, significant: false },
+      tests: Object.fromEntries(peers.map(k => [k, test])),
+      annual: Object.fromEntries(names.map(k => [k, { carry: stats, cash: stats }])),
+      linked: { start: months[0].start, end: months[n - 1].end, original: 0, candidate: 0,
+        effects: { strongUp: 0, weakUp: 0, strongDown: 0, weakDown: 0 } },
+    };
+  }
+  return {
+    version: 'participation-v1', digest: 'summary', audit: 'prefixes', replay: 'books', study: data.digest,
+    parts: Object.fromEntries(eras.map(k => [k, part(k)])),
+    notices: { digest: 'supplement', rights: {}, affected: 25, ordersChanged: 18,
+      full: { credited: 116, before: { net: .1 }, after: { net: .09 } } },
+  } as unknown as Participation;
+}
+
+test('monthly participation keeps the regime, keyboard cursor, yearly attribution and scenarios aligned', async () => {
+  const data = fixture();
+  data.participation = participationFixture(data);
+  const user = userEvent.setup();
+  render(<IncomeStudy report={{ incomeStrength: data } as Ready} />);
+  const click = (name: string) => user.click(screen.getByRole('button', { name }));
+  await click('行情参与');
+  const selector = screen.getByRole('combobox', { name: '查看完整月份' });
+  expect(selector.querySelectorAll('option')).toHaveLength(59);
+  expect(screen.getByRole('button', { name: '强后上涨 0 个月' })).toBeDisabled();
+  expect(screen.getByLabelText('上涨月与红利风格对照')).toHaveTextContent('指数未涨的 59 个月');
+  await click('弱后未涨 29 个月');
+  const bars = within(screen.getByRole('group', { name: /按月份查看/ })).getAllByRole('button');
+  expect(bars[1]).toHaveAttribute('aria-pressed', 'true');
+  await user.click(bars[1]);
+  await user.keyboard('{ArrowRight}');
+  expect(bars[2]).toHaveFocus();
+  expect(selector).toHaveValue(data.participation.parts.latest.months[2].end);
+  await click('全期归因');
+  expect(screen.getByRole('heading', { name: '2022-01-04 至 2026-12-25' })).toBeVisible();
+  await click('2013–2019');
+  expect(screen.getByRole('combobox', { name: '查看完整月份' }).querySelectorAll('option')).toHaveLength(74);
+  await click('六组回测');
+  await click('双倍摩擦');
+  expect(screen.getByRole('table', { name: '换股与仓位的六组独立回测' })).toHaveTextContent('-12.34%');
+  await click('验收与检验');
+  expect(screen.getByText(/统一 Holm 校正后显著 0 \/ 21 项/)).toBeVisible();
+  await click('滚动一年');
+  await click('最低差');
+  await click('空仓重启');
+  expect(screen.getByRole('heading', { name: /空仓重启归因 · 2013-02-01/ })).toBeVisible();
+  await user.selectOptions(screen.getByRole('combobox', { name: '分红组合规则' }), 'QUIET');
+  expect(screen.queryByRole('table', { name: /收益差归因/ })).toBeNull();
+});
+
+test('the desk restores the shared research tab and period while leaving the outer route intact', async () => {
+  const old = window.location.href;
+  try {
+    const data = fixture();
+    data.participation = participationFixture(data);
+    const user = userEvent.setup();
+    window.history.replaceState(null, '', '?quantTab=longHorizon&incomeView=participation&incomeEra=middle');
+    const report = { incomeDeferred: true, through: '2026-12-25', digest: 'current', styleFunds: { digest: 'fund' } } as Ready;
+    vi.mocked(readAlphaReport).mockResolvedValueOnce({
+      status: 'READY', through: report.through, baseline: report.digest, styles: 'fund', incomeStrength: data,
+    });
+    render(<IncomeStudy report={report} />);
+    expect(await screen.findByRole('button', { name: '行情参与' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '2019–2021' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: '2022–2026' }));
+    await user.click(screen.getByRole('button', { name: '滚动一年' }));
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get('quantTab')).toBe('longHorizon');
+    expect(params.get('incomeEra')).toBe('latest');
+    expect(params.get('incomeView')).toBe('windows');
+  } finally {
+    window.history.replaceState(null, '', old);
+  }
+});
+
+test('an untrusted participation attachment cannot change or hide the original study', async () => {
+  const data = fixture();
+  data.participation = participationFixture(data);
+  expect(validParticipation(data)).toBe(true);
+  for (const change of [
+    (v: Participation) => { v.study = 'another'; },
+    (v: Participation) => { v.parts.latest.months.pop(); },
+    (v: Participation) => { v.parts.middle.windows[0].carry.effects.ADAPT.cash = .03; },
+    (v: Participation) => { v.parts.past.linked.effects.strongUp = -.1; },
+    (v: Participation) => { v.parts.latest.tests.BALANCED.months++; },
+    (v: Participation) => { v.parts.latest.gates.significant = true; },
+    (v: Participation) => { v.parts.latest.annual.CUT.cash.goals = 3; },
+  ]) {
+    const attachment = structuredClone(data.participation);
+    change(attachment);
+    expect(validParticipation({ ...data, participation: attachment })).toBe(false);
+  }
+  data.participation.study = 'different';
+  const user = userEvent.setup();
+  render(<IncomeStudy report={{ incomeStrength: data } as Ready} />);
+  await user.click(screen.getByRole('button', { name: '行情参与' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('原分红研究仍可查看');
+  await user.click(screen.getByRole('button', { name: '三段表现' }));
+  expect(screen.getByRole('table', { name: '分红与强度分段表现' })).toBeVisible();
 });
