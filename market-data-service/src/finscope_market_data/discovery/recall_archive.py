@@ -4,14 +4,19 @@ from __future__ import annotations
 import hashlib
 import json
 from contextlib import closing
+from datetime import date, datetime
+from math import isfinite
 from pathlib import Path
+import re
 import sqlite3
 
 from finscope_market_data.discovery.recall import evaluate_recall
 from finscope_market_data.discovery.evidence_io import freeze_json, freeze_text
+from finscope_market_data.discovery.schemas import DiscoveryReport
 from finscope_market_data.discovery.trading_scope import TradingScopePolicy
 
 _PAGE_SIZE = 32
+_MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
 
 
 def load_outcome_inputs(path: Path, signal_date: str, as_of: str):
@@ -88,3 +93,47 @@ class DiscoveryRecallArchive:
             results.append({key: value for key, value in result.items()
                             if key not in {'observations', 'missing_codes'}})
         return results
+
+
+def load_archive_summary(directory: Path, day: date) -> dict:
+    """Inspect the first report for this date, without serving candidates or running discovery."""
+    as_of = day.isoformat()
+    try:
+        with (directory / f'{as_of}.json').open('rb') as stream:
+            raw = stream.read(_MAX_ARCHIVE_BYTES + 1)
+    except FileNotFoundError:
+        return {'status': 'MISSING', 'asOfDate': as_of}
+    invalid = {'status': 'INVALID', 'asOfDate': as_of}
+    if len(raw) > _MAX_ARCHIVE_BYTES:
+        return invalid
+    try:
+        report = DiscoveryReport.model_validate_json(raw, strict=True)
+        datetime.fromisoformat(report.retrieved_at)
+    except ValueError:
+        return invalid
+    if ('schema_version' not in report.model_fields_set or report.schema_version != '1.0.0'
+            or report.as_of_date != as_of or 'T' not in report.retrieved_at
+            or not re.fullmatch(r'[0-9a-f]{64}', report.data_fingerprint)
+            or not re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}', report.policy_version)
+            or not isfinite(report.budget) or report.budget <= 0 or not _consistent_funnel(report)):
+        return invalid
+    return {'status': 'AVAILABLE', 'asOfDate': as_of, 'retrievedAt': report.retrieved_at,
+            'policyVersion': report.policy_version, 'budget': report.budget,
+            'quantifiedCount': report.funnel.quantified_count, 'deepReviewCount': len(report.deep_evidence),
+            'finalCount': len(report.final_candidates)}
+
+
+def _consistent_funnel(report: DiscoveryReport) -> bool:
+    funnel = report.funnel
+    required = {'constituent_count', 'admitted_count', 'quantified_count', 'deep_review_count', 'final_count'}
+    if not required <= funnel.model_fields_set:
+        return False
+    admitted = {row.code for row in report.candidates if row.admitted}
+    ranked = {row.code for row in report.candidates if row.lightweight_rank is not None}
+    deep = {row.code for row in report.deep_evidence}
+    final = {row.code for row in report.final_candidates}
+    return (len({row.code for row in report.candidates}) == len(report.candidates) == funnel.constituent_count
+            and len(admitted) == funnel.admitted_count == funnel.quantified_count
+            and admitted == ranked and final <= deep <= admitted
+            and len(deep) == len(report.deep_evidence) == funnel.deep_review_count
+            and len(final) == len(report.final_candidates) == funnel.final_count)

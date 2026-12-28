@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+import json
 from pathlib import Path
 from typing import Any
 
@@ -518,6 +519,51 @@ def test_stock_discovery_endpoint_returns_versioned_report(tmp_path: Path) -> No
     assert response.status_code == 200
     assert response.json()["schema_version"] == "1.0.0"
     assert response.json()["budget"] == 5000
+
+
+def test_archived_discovery_is_read_only_and_never_returns_candidates(tmp_path: Path, monkeypatch) -> None:
+    api = TestClient(create_app(discovery=FakeDiscoveryService(), settings=Settings(data_dir=tmp_path)))
+    url = "/v1/quant/stock-discoveries/2026-08-14/archive-summary"
+    directory = tmp_path / "discovery-research"
+    expected = {"asOfDate": "2026-08-14"}
+    assert api.get(url).json() == {**expected, "status": "MISSING"}
+    assert not directory.exists()
+    assert api.get(url.replace("2026-08-14", "2026-02-30")).status_code == 422
+    report = api.post("/v1/quant/stock-discoveries", json={"budget": 5000}).json()
+    report["warnings"] = ["private diagnostic"]
+    report["candidates"] = [{"code": "600001", "market": "SH", "name": "private name",
+                             "price": 12, "lot_cost": 1200, "budget_eligible": True,
+                             "admitted": True, "lightweight_rank": 1}]
+    report["funnel"].update(constituent_count=1, admitted_count=1, quantified_count=1)
+    directory.mkdir()
+    path = directory / "2026-08-14.json"
+    raw = json.dumps(report)
+    path.write_text(raw)
+    result = api.get(url)
+    assert result.status_code == 200 and "no-store" in result.headers["Cache-Control"]
+    assert result.json() == {**expected, "status": "AVAILABLE", "budget": 5000,
+                             "policyVersion": report["policy_version"], "retrievedAt": report["retrieved_at"],
+                             "quantifiedCount": 1, "deepReviewCount": 0, "finalCount": 0}
+    assert path.read_text() == raw and list(directory.iterdir()) == [path]
+    for incorrect in (
+        {"as_of_date": "2026-08-13"}, {"retrieved_at": "invalid"}, {"data_fingerprint": ""},
+        {"funnel": {}}, {"funnel": {**report["funnel"], "deep_review_count": 1}},
+        {"candidates": [*report["candidates"], *report["candidates"]]},
+    ):
+        path.write_text(json.dumps({**report, **incorrect}))
+        assert api.get(url).json() == {**expected, "status": "INVALID"}
+    path.write_text("{")
+    assert api.get(url).json() == {**expected, "status": "INVALID"}
+    monkeypatch.setattr("finscope_market_data.discovery.recall_archive._MAX_ARCHIVE_BYTES", 128)
+    path.write_text(raw)
+    assert api.get(url).json() == {**expected, "status": "INVALID"}
+
+    def unreadable(*args):
+        raise OSError("private file path")
+
+    monkeypatch.setattr("finscope_market_data.app.load_archive_summary", unreadable)
+    unavailable = api.get(url)
+    assert unavailable.status_code == 503 and "private" not in unavailable.text
 
 
 def test_stock_discovery_evaluation_endpoint_returns_typed_empty_report(

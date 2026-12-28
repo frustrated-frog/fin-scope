@@ -43,7 +43,7 @@ from finscope_market_data.providers import baostock_session
 from finscope_market_data.providers.baostock_actions import BaostockActionProvider
 from finscope_market_data.providers.baostock_minutes import BaostockMinuteHistoryProvider
 from finscope_market_data.discovery.event_provider import MarketEventProvider
-from finscope_market_data.discovery.recall_archive import DiscoveryRecallArchive
+from finscope_market_data.discovery.recall_archive import DiscoveryRecallArchive, load_archive_summary
 from finscope_market_data.discovery.providers import TonghuashunHotSectorProvider
 from finscope_market_data.discovery.trading_scope import TradingScopePolicy
 from finscope_market_data.discovery.schemas import (
@@ -171,6 +171,7 @@ def create_app(
                                                  universe_loader=tdx_packages.active_symbols)
     joint_store = JointSnapshotStore(config.data_dir / "quant" / "next-session-joint.json")
     daily_store = SnapshotStore(config.data_dir / "market-data-snapshots.db")
+    discovery_directory = config.data_dir / "discovery-research"
     overnight = OvernightService(OvernightStore(config.data_dir / "overnight-research.db"), OvernightMinuteProvider(),
         daily_inputs=OvernightDailyInputs(daily_store, [config.data_dir / "tdx-daily-packages", config.data_dir / "paper-cross-daily-packages"]))
 
@@ -259,8 +260,7 @@ def create_app(
                 )
             application.state.discovery = StockDiscoveryService(
                 event_provider=MarketEventProvider(config.data_dir / "discovery-events"),
-                recall_archive=DiscoveryRecallArchive(config.data_dir / "discovery-research",
-                    application.state.router.snapshots.path),
+                recall_archive=DiscoveryRecallArchive(discovery_directory, application.state.router.snapshots.path),
                 providers=[
                     TonghuashunHotSectorProvider(),
                 ],
@@ -619,6 +619,14 @@ def create_app(
             status_code=200,
             content=jsonable_encoder(result.model_dump(mode="json")),
         )
+
+    @application.get("/v1/quant/stock-discoveries/{business_date}/archive-summary")
+    def stock_discovery_archive(business_date: date) -> JSONResponse:
+        try:
+            summary = load_archive_summary(discovery_directory, business_date)
+        except OSError as error:
+            raise HTTPException(status_code=503, detail="股票发现存档暂时不可读") from error
+        return JSONResponse(content=summary, headers={"Cache-Control": "no-store, private"})
 
     @application.post("/v1/quant/stock-discovery-evaluations")
     async def stock_discovery_evaluation(
