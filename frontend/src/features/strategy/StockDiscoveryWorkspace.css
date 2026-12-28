@@ -8,6 +8,14 @@
 .discovery-batch-date span, .discovery-batch-date small { font-size: 11px; color: var(--muted); }
 .discovery-freshness { display: grid; gap: 3px; margin-bottom: 8px; color: var(--muted); font-size: 11px; line-height: 1.7; }
 .discovery-freshness strong { font-weight: 500; color: var(--ink); }
+.discovery-batch-issue { display: grid; gap: 6px; padding: 10px 12px; margin-bottom: 10px; border-left: 3px solid var(--warning, #d89b62); background: color-mix(in srgb, var(--warning, #d89b62) 7%, transparent); color: var(--ink); font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.discovery-batch-issue p { margin: 0; overflow-wrap: anywhere; }
+.discovery-batch-status, .discovery-archive-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; }
+.discovery-batch-status strong, .discovery-batch-status > time { font-size: 13px; font-weight: 600; }
+.discovery-batch-issue time { font-family: ui-monospace, monospace; }
+.discovery-batch-status .discovery-next-run { margin-left: auto; color: var(--muted); }
+.discovery-archive-line { padding-top: 6px; border-top: 1px solid var(--line); color: var(--muted); }
+.discovery-archive-line b { font: 600 13px ui-monospace, monospace; color: var(--ink); }
 .discovery-view-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 18px; border-bottom: 1px solid var(--line); }
 .discovery-view-nav button { padding: 14px 18px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); text-align: left; cursor: pointer; font-family: inherit; font-weight: 600; font-size: 15px; }
 .discovery-view-nav button > span { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; font-weight: 400; }

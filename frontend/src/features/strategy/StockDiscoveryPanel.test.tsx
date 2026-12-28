@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { apiResponse } from '../../test/apiEnvelope';
 import { StockDiscoveryPanel } from './StockDiscoveryPanel';
+import { StockDiscoveryFailure } from './StockDiscoveryFailure';
 
 const marketContext = {
   businessDate: '2026-08-21', transitionCode: 'REPAIR_EXPANSION' as const,
@@ -134,10 +135,107 @@ test('shows delivered transport separately from a failed business calculation', 
 
   render(<StockDiscoveryPanel addToast={vi.fn()} setMessage={vi.fn()} />);
 
-  expect(await screen.findByText('任务已送达，业务计算失败')).toBeInTheDocument();
+  expect(await screen.findByText('正式任务失败')).toBeInTheDocument();
+  expect(screen.getByText('任务已送达')).toBeInTheDocument();
   expect(screen.getByText('所有热门板块数据源不可用')).toBeInTheDocument();
   expect(screen.getByText(/系统会自动重试/)).toBeInTheDocument();
-  expect(screen.getByText(/下次自动调度：2026-08-17T15:30:00\+08:00/)).toBeInTheDocument();
+  expect(screen.getByText('2026-08-17 15:30（上海时间）')).toHaveAttribute('datetime', '2026-08-17T15:30:00+08:00');
+});
+
+const failedBatch = {
+  status: 'FAILED', businessStatus: 'FAILED', deliveryStatus: 'DELIVERED' as const,
+  runId: 7, businessDate: '2026-12-28', attemptCount: 3, retryPending: false,
+  errorMessage: '执行超过恢复时限', nextScheduledAt: '2026-12-29T15:30+08:00'
+};
+const archive = {
+  status: 'AVAILABLE', asOfDate: '2026-12-28', retrievedAt: '2026-12-28T18:23:33.427353',
+  policyVersion: 'v1', budget: 6000, quantifiedCount: 316, deepReviewCount: 15, finalCount: 0
+};
+const priorReport = {
+  as_of_date: '2026-12-25', retrieved_at: '2026-12-25T19:20:58', quality_status: 'FRESH_PRIMARY',
+  budget: 6000, warnings: [], candidates: [], deep_evidence: [], final_candidates: [], sectors: [],
+  funnel: { constituent_count: 0, admitted_count: 0, quantified_count: 0, deep_review_count: 0, final_count: 0 }
+};
+
+test('keeps the prior successful date and a failed task separate from its zero-selection archive', async () => {
+  const setMessage = vi.fn();
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    requests.push(path);
+    if (path.endsWith('/status')) {
+      return apiResponse(failedBatch);
+    }
+    if (path.endsWith('/latest')) {
+      return apiResponse({ report: priorReport });
+    }
+    if (path.endsWith('/runs/7/archive-summary')) {
+      return apiResponse(archive);
+    }
+    return apiResponse({ positions: [] });
+  }));
+  render(<StockDiscoveryPanel addToast={vi.fn()} setMessage={setMessage} />);
+  const notice = await screen.findByRole('region', { name: '最新批次执行记录' });
+  expect(await within(notice).findByText('316')).toBeVisible();
+  expect(notice).toHaveTextContent('已尝试 3 次');
+  expect(notice).toHaveTextContent('本批次不再自动重试');
+  expect(notice).toHaveTextContent('执行超过恢复时限');
+  expect(notice).toHaveTextContent('存档入选 0 只');
+  expect(notice).toHaveTextContent('仅供核对，未计入正式结果');
+  expect(screen.getByText(/当前展示 2026-12-25 的已完成研究/)).toBeVisible();
+  expect(screen.queryByText('主数据源新鲜')).not.toBeInTheDocument();
+  expect(setMessage).toHaveBeenCalledWith('最新任务失败，已完成报告 2026-12-25');
+  await userEvent.click(screen.getByRole('button', { name: /研究诊断/ }));
+  expect(within(notice).getByText('316')).toBeVisible();
+  expect(requests.filter(path => path.endsWith('/archive-summary'))).toHaveLength(1);
+});
+
+test.each([
+  [{ ...archive, status: 'MISSING' }, '尚未找到当日研究存档'],
+  [{ ...archive, status: 'INVALID' }, '存档内容未通过校验'],
+  [{ ...archive, status: 'MISMATCH' }, '未引用数量'],
+  [{ ...archive, asOfDate: '2026-12-25' }, '未引用数量'],
+  [{ ...archive, deepReviewCount: 317 }, '无法确认数量'],
+  [{ ...archive, finalCount: undefined }, '无法确认数量']
+] as const)('does not turn missing or mismatched archive data into zero (%s)', async (value, expected) => {
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse(value)));
+  render(<StockDiscoveryFailure status={failedBatch} />);
+  expect(await screen.findByText(new RegExp(expected))).toBeVisible();
+  expect(screen.queryByText(/存档入选/)).not.toBeInTheDocument();
+});
+
+test('a temporary status outage does not hide the last report or its training warning', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith('/status')) {
+      throw new Error('offline');
+    }
+    if (String(input).endsWith('/latest')) {
+      return apiResponse({ report: { ...priorReport, discovery_audit: { training_pool_status: 'BUSY' } } });
+    }
+    return apiResponse({ positions: [] });
+  }));
+  render(<StockDiscoveryPanel addToast={vi.fn()} setMessage={vi.fn()} />);
+  expect(await screen.findByText(/最新任务状态暂时无法读取/)).toBeVisible();
+  expect(screen.getByText(/未使用联合训练，保留原选股排序/)).toBeVisible();
+  expect(screen.getByText(/当前展示 2026-12-25/)).toBeVisible();
+});
+
+test('a missing archive can arrive on a later poll and a new run drops the old counts', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(apiResponse({ status: 'MISSING', asOfDate: '2026-12-28' }))
+    .mockResolvedValueOnce(apiResponse(archive))
+    .mockRejectedValueOnce(new Error('offline'));
+  vi.stubGlobal('fetch', fetch);
+  const { rerender } = render(<StockDiscoveryFailure status={failedBatch} />);
+  expect(await screen.findByText(/尚未找到当日研究存档/)).toBeVisible();
+  rerender(<StockDiscoveryFailure status={{ ...failedBatch }} />);
+  expect(await screen.findByText('316')).toBeVisible();
+  rerender(<StockDiscoveryFailure status={{ ...failedBatch }} />);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  rerender(<StockDiscoveryFailure status={{ ...failedBatch, businessDate: '2026-12-29', runId: 8 }} />);
+  expect(await screen.findByText(/研究存档暂时无法读取/)).toBeVisible();
+  expect(screen.queryByText('316')).not.toBeInTheDocument();
+  expect(fetch.mock.calls[2][0]).toBe('/api/quant/stock-discoveries/runs/8/archive-summary');
 });
 test('keeps historical review accessible when the current discovery batch is unavailable', async () => {
   const requests: string[] = [];

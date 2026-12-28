@@ -541,7 +541,7 @@ export interface StockDiscoveryReport {
   stable_candidates?: StockDiscoveryEvidence[];
   strength_watchlist?: Array<{ code: string; name: string; sources: string[];
     admitted: boolean; rejection_reasons: string[]; assessment: StrengthAssessment }>;
-  discovery_audit?: { event_count: number; event_deep_count: number;
+  discovery_audit?: { training_pool_status?: 'BUSY'; event_count: number; event_deep_count: number;
     sector_seats: Record<string, number>; misses: Array<{ code: string; name: string; reasons: string[] }>;
     scan: { status: string; event_count?: number; truncated_count?: number;
       source_counts?: Record<string, number>; warnings?: string[] } };
@@ -568,11 +568,17 @@ export interface StockDiscoveryStatus {
   businessStatus: string;
   deliveryStatus: 'PENDING' | 'DELIVERED';
   retryPending: boolean;
+  attemptCount?: number;
   runId?: number;
   businessDate?: string;
   errorMessage?: string;
   nextScheduledAt: string;
 }
+
+export type StockDiscoveryArchiveSummary =
+  | { status: 'AVAILABLE'; asOfDate: string; retrievedAt: string; policyVersion: string; budget: number;
+      quantifiedCount: number; deepReviewCount: number; finalCount: number }
+  | { status: 'MISSING' | 'INVALID' | 'MISMATCH'; asOfDate: string };
 
 export interface StockDiscoveryAccuracyReport {
   schemaVersion: 'stock-discovery-evaluation-v1';

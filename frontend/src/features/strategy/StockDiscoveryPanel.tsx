@@ -11,6 +11,7 @@ import {
   RiskReturnMap
 } from './StockDiscoveryVisuals';
 import { StockDiscoveryAccuracyPanel } from './StockDiscoveryAccuracyPanel';
+import { StockDiscoveryFailure } from './StockDiscoveryFailure';
 import './StockDiscoveryMarketContext.css';
 import { DirectionEvidence, NextSessionForecast, NextSessionOutcomeHistory } from './NextSessionForecast';
 import { DirectionResearchComparison } from './DirectionResearchComparison';
@@ -93,8 +94,8 @@ export function StockDiscoveryPanel({ addToast, setMessage, onOpenResearch, mark
   const [pool, setPool] = useState<'strength' | 'trend'>('strength');
   const [reviewHorizon, setReviewHorizon] = useState<'next' | 'five'>('next');
   const [latest, setLatest] = useState<StockDiscoveryLatest>();
-  const [runningStatus, setRunningStatus] = useState('EMPTY');
   const [statusDetail, setStatusDetail] = useState<StockDiscoveryStatus>();
+  const [statusFailed, setStatusFailed] = useState(false);
   const [failed, setFailed] = useState(false);
   const [accuracy, setAccuracy] = useState<StockDiscoveryAccuracyReport>();
   const [accuracyFailed, setAccuracyFailed] = useState(false);
@@ -102,16 +103,32 @@ export function StockDiscoveryPanel({ addToast, setMessage, onOpenResearch, mark
 
   useEffect(() => {
     let cancelled = false;
+    let loading = false;
     const load = async () => {
+      if (loading) {
+        return;
+      }
+      loading = true;
       try {
-        const [value, status] = await Promise.all([
+        const [latestResult, statusResult] = await Promise.allSettled([
           api<StockDiscoveryLatest>('/api/quant/stock-discoveries/latest'),
           api<StockDiscoveryStatus>('/api/quant/stock-discoveries/status')
         ]);
-        if (!cancelled) {
-          setLatest(value); setRunningStatus(status.status); setStatusDetail(status); setFailed(false);
-          setMessage(value && 'report' in value ? `股票发现已同步至 ${value.report.as_of_date}` : '等待首份自动股票发现结果');
+        if (cancelled) {
+          return;
         }
+        const status = statusResult.status === 'fulfilled' ? statusResult.value : undefined;
+        setStatusDetail(status);
+        setStatusFailed(statusResult.status === 'rejected');
+        if (latestResult.status === 'rejected') {
+          throw latestResult.reason;
+        }
+        const value = latestResult.value;
+        setLatest(value);
+        setFailed(false);
+        const shown = value && 'report' in value ? `已完成报告 ${value.report.as_of_date}` : '等待首份成功报告';
+        const problem = (status?.businessStatus ?? status?.status) === 'FAILED';
+        setMessage(problem ? `最新任务失败，${shown}` : !status ? `最新任务状态未知，${shown}` : shown);
         try {
           const accuracyValue = await api<StockDiscoveryAccuracyReport>('/api/quant/stock-discoveries/accuracy');
           if (!cancelled) { setAccuracy(accuracyValue); setAccuracyFailed(false); }
@@ -125,7 +142,13 @@ export function StockDiscoveryPanel({ addToast, setMessage, onOpenResearch, mark
           if (!cancelled) setHeldCodes(new Set());
         }
       } catch (error) {
-        if (!cancelled) { setFailed(true); addToast(error instanceof Error ? error.message : '股票发现结果加载失败', 'error'); }
+        if (!cancelled) {
+          setFailed(true);
+          setMessage('股票发现报告读取失败');
+          addToast(error instanceof Error ? error.message : '股票发现结果加载失败', 'error');
+        }
+      } finally {
+        loading = false;
       }
     };
     void load();
@@ -163,17 +186,25 @@ export function StockDiscoveryPanel({ addToast, setMessage, onOpenResearch, mark
       : <section className="discovery-accuracy-unavailable" data-failed={accuracyFailed || undefined}><span>FORWARD OUTCOME</span><strong>{accuracyFailed ? '真实结果评测暂时不可用' : '正在读取真实预测结果'}</strong><p>{accuracyFailed ? '当天选股结果不受影响；系统会继续独立结算到期样本，下次轮询自动恢复。' : '这里会展示冻结预测到期后的命中率、概率校准和模型赛马。'}</p></section>}
   </section>;
 
-  const heading = <header className="discovery-workspace-heading"><div><h3>股票发现</h3><p>收盘研究名单用于后续观察；尾盘买入请使用“尾盘与盘后”策略。</p></div><div className="discovery-batch-date"><span>{runningStatus === 'RUNNING' ? '新批次计算中 · 当前展示' : '研究日期'}</span><strong>{report?.as_of_date ?? '等待首份结果'}</strong><small>{report ? report.quality_status === 'FRESH_PRIMARY' ? '主数据源新鲜' : '备用源结果，请核对覆盖' : '收盘后自动研究'}</small></div></header>;
+  const runningStatus = statusDetail?.businessStatus ?? statusDetail?.status ?? 'EMPTY';
+  const issue = statusDetail && runningStatus === 'FAILED'
+    ? <StockDiscoveryFailure status={statusDetail} /> : null;
+  const heading = <header className="discovery-workspace-heading">
+    <div><h3>股票发现</h3><p>收盘研究名单用于后续观察。尾盘策略的执行情况见“尾盘与盘后”。</p></div>
+    <div className="discovery-batch-date">
+      <span>{report ? '当前展示的成功报告' : '研究日期'}</span>
+      <strong>{report?.as_of_date ?? '等待首份结果'}</strong>
+      <small>{report ? report.quality_status === 'FRESH_PRIMARY' ? '生成时使用主数据源' : '请核对生成时的数据覆盖' : '收盘后自动研究'}</small>
+    </div>
+  </header>;
+  const statusNotice = statusFailed && <strong role="status">最新任务状态暂时无法读取，下次更新时再核对。</strong>;
   if (!report) {
-    const businessFailed = statusDetail?.businessStatus === 'FAILED';
-    const delivered = statusDetail?.deliveryStatus === 'DELIVERED';
     return <section className="stock-discovery discovery-workspace">
-      {heading}{navigation}
-      {view === 'review' ? review : <section className="discovery-empty-state" data-failed={businessFailed || undefined}>
-        <h3>{failed ? '暂时无法读取发现结果' : businessFailed ? (delivered ? '任务已送达，业务计算失败' : '任务等待重新投递') : '第一份收盘研究正在路上'}</h3>
-        <p>{businessFailed ? statusDetail?.errorMessage ?? '股票发现业务计算暂未完成' : '系统在交易日收盘后扫描热门行业和强势事件，分别展示研究名单与严格合格结果。'}</p>
-        <div><i data-status={runningStatus} /><b>{runningStatus === 'RUNNING' ? '后台正在深度预测' : businessFailed && statusDetail?.retryPending ? '系统会自动重试；热点雷达不受本次失败影响' : '每天 15:30 自动执行，启动时自动补跑'}</b></div>
-        {businessFailed && statusDetail?.nextScheduledAt ? <small>下次自动调度：{statusDetail.nextScheduledAt}</small> : null}
+      {heading}{statusNotice}{issue}{navigation}
+      {view === 'review' ? review : <section className="discovery-empty-state" data-failed={!!issue || failed || undefined}>
+        <h3>{failed ? '暂时无法读取发现结果' : issue ? '暂无可展示的成功报告' : '等待首份收盘研究'}</h3>
+        <p>系统在交易日收盘后扫描热门行业和强势事件，分别展示研究名单与严格合格结果。</p>
+        {!issue && <div><i data-status={runningStatus} /><b>{runningStatus === 'RUNNING' ? '后台正在深度预测' : '交易日收盘后自动执行'}</b></div>}
       </section>}
       {view === 'candidates' && marketContext && <details className="discovery-context-disclosure"><summary>市场背景 · {marketContext.transitionLabel}</summary><StockDiscoveryMarketContextPanel context={marketContext} /></details>}
     </section>;
@@ -182,11 +213,15 @@ export function StockDiscoveryPanel({ addToast, setMessage, onOpenResearch, mark
   const activePool = report.strength_watchlist === undefined ? 'trend' : pool;
   return <section className="stock-discovery discovery-workspace">
     {heading}
+    {issue}
     <div className="discovery-freshness" aria-label="研究结果日期">
-      <span>当前展示 {report.as_of_date} 的已完成研究 · 生成于 {report.retrieved_at}。</span>
+      <span>当前展示 {report.as_of_date} 的已完成研究 · {report.retrieved_at ? `生成于 ${report.retrieved_at.replace('T', ' ').slice(0, 19)}` : '未记录生成时间'}。</span>
+      {statusNotice}
       {failed && <strong role="status">最新结果读取失败，当前保留上次成功读取的名单。</strong>}
-      {statusDetail?.businessDate && (statusDetail.businessDate > report.as_of_date || runningStatus === 'RUNNING') &&
-        <strong>最新任务日期 {statusDetail.businessDate}，{runningStatus === 'RUNNING' ? '正在计算' : '尚未产生新的成功结果'}；当前名单仍属于上述日期。</strong>}
+      {report.discovery_audit?.training_pool_status === 'BUSY' &&
+        <strong role="status">这份报告生成时日线库繁忙，未使用联合训练，保留原选股排序。</strong>}
+      {!issue && statusDetail?.businessDate && (statusDetail.businessDate > report.as_of_date || runningStatus === 'RUNNING') &&
+        <strong>最新任务日期 {statusDetail.businessDate}，{runningStatus === 'RUNNING' ? '正在计算' : '等待同步报告'}。</strong>}
     </div>
     {navigation}
     {view === 'candidates' && <section className="discovery-candidates-view" aria-label="候选股票内容">
