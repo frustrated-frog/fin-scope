@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import date, datetime, timedelta
+from threading import get_ident
+from unittest.mock import Mock
 
 import pytest
 
@@ -20,7 +23,10 @@ from finscope_market_data.discovery.constituents import (
     ConstituentSnapshotStore,
 )
 from finscope_market_data.models import DailyBar, StockSymbol
+from finscope_market_data.forecast.joint_snapshot import JointSnapshotStore
 from finscope_market_data.forecast.panel import PanelArtifactStore
+from finscope_market_data.forecast.peer_context import research_context
+from finscope_market_data.snapshot_store import SnapshotStore
 
 
 class FakeProvider:
@@ -252,6 +258,46 @@ async def test_star_and_beijing_members_never_request_market_data() -> None:
     assert report.funnel.scope_excluded_count == 2
     assert report.funnel.star_market_excluded_count == 1
     assert report.funnel.beijing_market_excluded_count == 1
+
+
+@pytest.mark.asyncio
+async def test_busy_training_pool_falls_back_without_loading_or_caching_a_joint_model(tmp_path, monkeypatch):
+    store = Mock(spec=SnapshotStore)
+    busy = sqlite3.OperationalError("busy")
+    busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+    store.daily_bar_symbols.side_effect = [busy, busy, busy, []]
+    joint = JointSnapshotStore(tmp_path / "model.json")
+    load = Mock(wraps=joint.load)
+    monkeypatch.setattr(joint, "load", load)
+    monkeypatch.setattr("finscope_market_data.forecast.training_universe.sleep", lambda _: None)
+    loop_thread = get_ident()
+    peers = []
+
+    def context(*args, **kwargs):
+        peers.append((kwargs["store"], get_ident()))
+        return research_context(*args, **kwargs)
+
+    monkeypatch.setattr("finscope_market_data.discovery.service.research_context", context)
+    service = StockDiscoveryService([FakeProvider()], FakeMarket(), joint_store=joint, training_store=store)
+    request = DiscoveryRequest()
+    report = await service.discover(request)
+    assert report.discovery_audit["training_pool_status"] == "BUSY"
+    assert any("跳过联合训练" in message for message in report.warnings)
+    assert report.joint_training is None and not joint.path.exists()
+    assert not service._completed_discoveries
+    assert report.funnel.deep_review_count == 1
+    assert report.candidates[0].lightweight_rank == 1
+    assert store.daily_bar_symbols.call_count == 3
+    load.assert_not_called()
+
+    recovered = await service.discover(request)
+    assert "training_pool_status" not in recovered.discovery_audit
+    assert service._completed_discoveries
+    assert [peer for peer, _ in peers] == [None, store]
+    assert all(thread != loop_thread for _, thread in peers)
+    load.assert_called_once()
+    assert await service.discover(request) == recovered
+    assert store.daily_bar_symbols.call_count == 4
 
 
 @pytest.mark.asyncio

@@ -36,7 +36,7 @@ from finscope_market_data.discovery.schemas import (
 from finscope_market_data.forecast.service import build_forecast
 from finscope_market_data.forecast.joint_dataset import build_joint_dataset, history_fingerprint
 from finscope_market_data.forecast.joint_snapshot import JointSnapshotStore
-from finscope_market_data.forecast.training_universe import load_training_universe
+from finscope_market_data.forecast.training_universe import TrainingUniverseBusy, load_training_universe
 from finscope_market_data.forecast.industry_features import load_industry_memberships
 from finscope_market_data.snapshot_store import SnapshotStore
 from finscope_market_data.forecast.joint_training import MODEL_VERSION as JOINT_MODEL_VERSION, train_joint_snapshot, METHOD_FROZEN_THROUGH
@@ -176,10 +176,14 @@ class StockDiscoveryService:
         # Retrieve failures even if all HTTP waiters have disconnected.
         if task.exception() is not None:
             return
+        report = task.result()
+        if isinstance(report, DiscoveryReport) and report.discovery_audit.get('training_pool_status') == 'BUSY':
+            # Current waiters can use the baseline. A later request must be able to train again.
+            return
         if len(self._completed_discoveries) >= 8:
             oldest = min(self._completed_discoveries, key=lambda value: self._completed_discoveries[value][0])
             del self._completed_discoveries[oldest]
-        self._completed_discoveries[key] = (time.monotonic(), task.result())
+        self._completed_discoveries[key] = (time.monotonic(), report)
 
     async def _discover_once(self, request: DiscoveryRequest) -> DiscoveryReport:
         started = time.monotonic()
@@ -212,11 +216,17 @@ class StockDiscoveryService:
             if candidate.code in event_sources:
                 candidate.factors['event_active'] = 1.
         candidates = enrich_context_factors(candidates, sectors)
-        joint_snapshot = await asyncio.to_thread(
-            self._train_joint_snapshot,
-            {candidate.code: bars_by_code[candidate.code] for candidate in candidates if candidate.admitted},
-            request.business_date, market_bars, warnings,
-        )
+        training_busy = False
+        try:
+            joint_snapshot = await asyncio.to_thread(
+                self._train_joint_snapshot,
+                {candidate.code: bars_by_code[candidate.code] for candidate in candidates if candidate.admitted},
+                request.business_date, market_bars, warnings,
+            )
+        except TrainingUniverseBusy:
+            training_busy = True
+            joint_snapshot = None
+            warnings.append('联合训练日线库持续繁忙，本次跳过联合训练，保留原选股排序，同行数据仅使用本次已取得的日线')
         panel_artifact = await asyncio.to_thread(
             self._train_panel_artifact,
             bars_by_code,
@@ -238,6 +248,7 @@ class StockDiscoveryService:
             panel_artifact,
             market_bars,
             joint_snapshot,
+            peer_store=None if training_busy else self.training_store,
         )
         stable_codes = {item.code for item in deep_targets if item.research_lane == 'STABLE_TREND'}
         stable = rank_relative_candidates([item for item in deep if item.code in stable_codes], request.final_limit)
@@ -280,8 +291,11 @@ class StockDiscoveryService:
         fingerprint = hashlib.sha256(
             json.dumps(fingerprint_payload, sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest()
+        audit = discovery_audit(candidates, deep_targets, deep, scan)
+        if training_busy:
+            audit['training_pool_status'] = 'BUSY'
         report = DiscoveryReport(
-            discovery_audit=discovery_audit(candidates, deep_targets, deep, scan),
+            discovery_audit=audit,
             strength_watchlist=strength_watchlist,
             stable_candidates=stable,
             joint_training=joint_snapshot['evidence'] if joint_snapshot else None,
@@ -757,6 +771,8 @@ class StockDiscoveryService:
         panel_artifact: PanelArtifact | None = None,
         market_bars: Sequence[DailyBar] = (),
         joint_snapshot: dict | None = None,
+        *,
+        peer_store: SnapshotStore | None,
     ) -> list[DeepCandidateEvidence]:
         semaphore = asyncio.Semaphore(self.deep_concurrency)
 
@@ -764,6 +780,12 @@ class StockDiscoveryService:
             try:
                 async with semaphore:
                     if self._uses_default_forecast_builder:
+                        context = await asyncio.to_thread(
+                            research_context, bars_by_code[candidate.code], market_bars=market_bars,
+                            store=peer_store, histories=bars_by_code,
+                            membership_path=self.constituent_snapshots.path if self.constituent_snapshots else None,
+                            history_path=self.joint_store.path.parent / 'industry-membership-history.json' if self.joint_store else None,
+                        )
                         payload = await asyncio.to_thread(
                             _forecast,
                             candidate,
@@ -772,10 +794,7 @@ class StockDiscoveryService:
                             panel_artifact,
                             market_bars,
                             joint_snapshot,
-                            research_context(bars_by_code[candidate.code], market_bars=market_bars,
-                                store=self.training_store, histories=bars_by_code,
-                                membership_path=self.constituent_snapshots.path if self.constituent_snapshots else None,
-                                history_path=self.joint_store.path.parent / 'industry-membership-history.json' if self.joint_store else None),
+                            context,
                         )
                     else:
                         payload = await asyncio.to_thread(
