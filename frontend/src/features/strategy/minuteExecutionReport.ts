@@ -9,7 +9,9 @@ import type { SourceAudit } from './MinuteSources';
 type Result = DayCheck['result'];
 type Session = Result | 'HISTORY' | 'RUNNING' | 'CHECK_GAP' | 'COVERAGE_GAP';
 type Origin = 'HISTORY' | 'CATCH_UP' | 'ON_TIME';
+type ClosingClock = { lastPollAt: string; capturedAt: string; suspendedMs: number };
 type Check = {
+  closingClock?: ClosingClock;
   day: string; through: string; checkedAt: string; firstCheckedAt: string; origin: Origin; result: Result;
   accounts: number; due: number; missing: number; points: number; cached: number; partial: number; archived: number;
   late: number; expired: number; polls: number; reconciled: number; firstIssue: string | null;
@@ -37,6 +39,7 @@ type Recovery = {
   priorOrders?: (Omit<Signal, 'action'> & { code: string })[];
 };
 export type ExecutionReport = {
+  closingClock?: ClosingClock;
   day: string; through: string; closed: boolean; result: Result; session?: Session; totals: Summary;
   orders?: OrderReport; reconstructed?: boolean;
   accounts: (Summary & { python: boolean; id: number })[];

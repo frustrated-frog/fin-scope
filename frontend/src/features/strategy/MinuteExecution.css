@@ -98,6 +98,18 @@
   font: 600 15px/1.4 var(--st-mono);
   margin: 4px 0 0;
 }
+.me-watch .me-interruptions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  border-bottom: 1px solid var(--st-line);
+  padding: 8px 12px;
+  max-height: 116px;
+  overflow-y: auto;
+}
+.me-interruptions b { color: var(--st-warn); font-weight: 500; }
+.me-interruptions button { white-space: nowrap; }
 .me-watch .me-legend {
   padding: 9px 12px;
   color: var(--st-muted);

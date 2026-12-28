@@ -77,8 +77,8 @@ function Deadlines({ report, at, book }: { report: ExecutionReport; at: string; 
   </div>)}</>;
 }
 
-export function WindowEvidence({ report, selected, book, findings, check, orders, showOrders, openCheck }: {
-  report: ExecutionReport; selected: ExecutionWindow; book: number; findings: Finding[];
+export function WindowEvidence({ report, selected, book, findings, check, clockNote, orders, showOrders, openCheck }: {
+  report: ExecutionReport; selected: ExecutionWindow; book: number; findings: Finding[]; clockNote: string;
   check?: ExecutionStatus['checks'][number];
   orders: OrderSelection; showOrders: () => void; openCheck?: () => void;
 }) {
@@ -97,7 +97,7 @@ export function WindowEvidence({ report, selected, book, findings, check, orders
       <a href={sourceLink(report.day, at)}>逐轮行情 ↗</a>
     </header>
     {gap && <p>前一轮 {gap.previous ? time(gap.previous) : '无记录'} · 后一轮 {gap.next ? time(gap.next) : '尚无记录'}
-      {' · '}{gap.suspendedMs == null ? '缺休眠计时，停顿原因未确认' : '两轮之间实测休眠 ' + (gap.suspendedMs / 1000).toFixed(1) + ' 秒'}</p>}
+      {' · '}{clockNote}</p>}
     {sharedFull && <p>共享行情首次取齐 {time(sharedFull.at)} · {sharedFull.count} 只
       {sharedFull.verified ? ' · 逐股已核实' : ' · 仅数量取齐，逐股来源缺证'}</p>}
     <div className="me-flags">

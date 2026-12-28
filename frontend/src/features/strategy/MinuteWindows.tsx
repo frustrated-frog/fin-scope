@@ -1,17 +1,35 @@
 import { useState } from 'react';
 import { MinuteExecutionDetails, WindowEvidence, type DetailView } from './MinuteExecutionDetails';
+import { gapClockNote, interruptionRanges, windowCounts } from './minuteInterruptions';
 import { isOrderScope, orderSelection } from './minuteOrderTrace';
 import {
-  checkTimeline, count, origins, ratio, sessionText, stamp, timingText, tradingPeriods, verdict,
-  type CheckTiming, type ExecutionReport, type ExecutionStatus, type ExecutionWindow,
+  checkTimeline, count, origins, ratio, sessionText, stamp, time, timingText, tradingPeriods, verdict,
+  type CheckTiming, type ExecutionReport, type ExecutionStatus,
 } from './minuteExecutionReport';
 
-function counts(slot: ExecutionWindow, book: number) {
-  const due = book ? slot.due.filter(id => id === book) : slot.due;
-  const points = book ? slot.points.filter(id => id === book) : slot.points;
-  const recorded = due.filter(id => points.includes(id)).length;
-  const archived = book ? Number(slot.archived.includes(book)) : slot.archived.length;
-  return { due: due.length, points: points.length, recorded, archived };
+const interruptionNames = { NO_POLL: '无行情轮询', MISSED: '缺单独检查', CATCH_UP: '补验' };
+
+function Interruptions({ report, book, checks, timing, select }: {
+  report: ExecutionReport; book: number; checks: ExecutionStatus['checks'];
+  timing: Map<string, CheckTiming>; select: (at: string) => void;
+}) {
+  const ranges = interruptionRanges(report.windows, book, timing);
+  if (!ranges.length) {
+    return null;
+  }
+  return <div className="me-interruptions" role="group" aria-label="轮询和验收缺口">
+    <strong>定位缺口</strong>
+    {ranges.map(({ kind, first, last, slots, missing }) => {
+      const saved = kind === 'CATCH_UP' && checks.find(c => c.through === first)?.firstCheckedAt;
+      return <button type="button" key={kind + first} title={'定位至 ' + first + ' 收线明细'} onClick={() => select(first)}>
+        <b>{interruptionNames[kind]}</b> {first}{first !== last && '–' + last}
+        {slots > 1 && ' · ' + slots + ' 个时点'}
+        {kind === 'NO_POLL' && ' · 缺账 ' + count(missing) + ' 次'}
+        {saved && ' · ' + (slots > 1 ? '首笔 ' : '')
+          + (saved.startsWith(report.day + 'T') ? time(saved) : stamp(saved)) + ' 记录'}
+      </button>;
+    })}
+  </div>;
 }
 
 function level(value: number, base: number) {
@@ -41,7 +59,7 @@ function Tracks({ report, book, active, select, issues, timing, fixed }: {
           const hint = fixed ? ' 不在所选检查范围内' : ' 尚无到期报告';
           return <span key={at} className="me-cell" title={at + hint}>{axis}<i /><i /><i />{live && <i />}</span>;
         }
-        const qty = counts(slot, book);
+        const qty = windowCounts(slot, book);
         const filled = level(qty.recorded, qty.due);
         const quote = slot.best ? level(slot.best.current, slot.best.requested)
           : slot.polls || !slot.due.length ? 'none' : 'absent';
@@ -171,6 +189,7 @@ export function MinuteWindows({ report, state, onAccount, selectDay, through, op
         <div><dt>输入不全 · 次</dt><dd>{totals.archived ? count(totals.partial) : '无凭证'}</dd></div>
         <div><dt>逐股核实 / 轮询 · 轮</dt><dd>{report.polls.runs ? ratio(report.polls.reconciled, report.polls.runs) : '缺轮询'}</dd></div>
       </dl>
+      <Interruptions report={report} book={id} checks={state.checks} timing={timing} select={select} />
       <div className="me-legend">
         <strong>{scope} · 五分钟收线</strong>
         <span><i data-level="met" />齐全</span><span><i data-level="some" />{gaps.length ? '部分 / 补验' : '部分'}</span>
@@ -182,6 +201,7 @@ export function MinuteWindows({ report, state, onAccount, selectDay, through, op
       </div>
       <Tracks report={report} book={id} active={selected.at} select={select} issues={issues} timing={timing} fixed={!!through} />
       <WindowEvidence report={report} selected={selected} book={id} findings={findings.filter(f => f.at === selected.at)}
+        clockNote={gapClockNote(state, report, selected)}
         openCheck={selected.at === through ? undefined : () => openCheck(selected.at)}
         orders={orders} showOrders={() => change('related')} check={state.checks.find(c => c.through === selected.at)} />
     </section>

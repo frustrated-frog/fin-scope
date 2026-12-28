@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 import * as client from '../../shared/api/client';
 import { MinuteExecution } from './MinuteExecution';
+import { gapClockNote, interruptionRanges } from './minuteInterruptions';
 import { tradingPeriods, type ExecutionReport, type ExecutionStatus } from './minuteExecutionReport';
 
 const day = '2026-12-28';
@@ -353,6 +354,98 @@ it('通过账本核对但有补验时，账户页不能报全天通过', async (
   expect(await screen.findByText('缺按时检查')).toBeVisible();
   expect(screen.getByText('按时检查 46 / 48 个窗口')).toBeVisible();
   expect(screen.queryByText('全天通过')).toBeNull();
+});
+
+function interrupted() {
+  const data = status();
+  const report = data.report!;
+  const closes = tradingPeriods.flat();
+  Object.assign(report, { through: '15:00', closed: true, session: 'REVIEW', findings: [] });
+  report.windows = closes.map(clock => clock < '13:55' ? { ...report.windows[1], at: clock }
+    : { ...report.windows[1], at: clock, points: [], archived: [], best: null, sharedFull: null,
+        polls: 0, tracked: 0, reconciled: 0, gap: { previous: at('13:53:32.950393') } });
+  const saved = at('15:14:08.922937');
+  data.asOf = at('15:15:00');
+  data.checks = closes.filter(t => t <= '13:45').map(through => ({ ...data.checks[1], through }));
+  data.checks.push({ ...data.checks[1], through: '15:00', origin: 'CATCH_UP', checkedAt: saved, firstCheckedAt: saved });
+  return data;
+}
+
+it('分别定位无轮询、缺独立验收与补验，缺账按所选账户计算，保持原检查记录', async () => {
+  const data = interrupted();
+  const api = vi.spyOn(client, 'api').mockResolvedValue(data);
+  render(<MinuteExecution {...props} />);
+  const runs = within(await screen.findByRole('group', { name: '轮询和验收缺口' }));
+  expect(runs.getAllByRole('button')).toHaveLength(3);
+  fireEvent.click(runs.getByRole('button', { name: '无行情轮询 13:55–15:00 · 14 个时点 · 缺账 28 次' }));
+  expect(screen.getByLabelText('13:55 收线明细')).toHaveTextContent('缺休眠计时，停顿原因未确认');
+  expect(window.location.search).toContain('acceptAt=13%3A55');
+  fireEvent.change(screen.getByLabelText('验收账户'), { target: { value: '91' } });
+  expect(runs.getByRole('button', { name: /无行情轮询.*缺账 14 次/ })).toBeVisible();
+  fireEvent.click(runs.getByRole('button', { name: '缺单独检查 13:50–14:55 · 14 个时点' }));
+  expect(screen.getByLabelText('13:50 收线明细')).toHaveTextContent('1 轮 · 留存 1 轮');
+  expect(window.location.search).toContain('acceptBook=91');
+  expect(window.location.search).toContain('acceptAt=13%3A50');
+  fireEvent.click(runs.getByRole('button', { name: '补验 15:00 · 15:14:08 记录' }));
+  expect(screen.getByLabelText('15:00 收线明细')).toHaveTextContent('无轮询记录');
+  expect(screen.getByRole('button', { name: '查看 15:00 检查存档' })).toBeVisible();
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+it('不能跨午休、无样本和缺失的时点合并，已入账的账户不重复计入缺账', () => {
+  const slot = interrupted().report!.windows[47];
+  const windows = ['11:25', '11:30', '13:05', '13:10', '13:15', '13:25'].map(t =>
+    ({ ...slot, at: t, points: t === '11:25' ? [1] : [], due: t === '13:10' ? [91] : [1, 91] }));
+  const ranges = interruptionRanges(windows, 1, new Map());
+  expect(ranges.map(r => [r.first, r.last, r.missing])).toEqual([
+    ['11:25', '11:30', 1], ['13:05', '13:05', 1], ['13:15', '13:15', 1], ['13:25', '13:25', 1],
+  ]);
+  expect(interruptionRanges(windows, 0, new Map()).map(r => r.missing)).toEqual([3, 5, 2]);
+});
+
+it('收盘实测只展示整段时长，零休眠与缺少计时区分，优先使用真实后续轮询', () => {
+  const data = interrupted();
+  const report = data.report!;
+  const slot = report.windows[34];
+  const last = data.checks[data.checks.length - 1];
+  const note = () => gapClockNote(data, report, slot);
+  last.closingClock = { lastPollAt: slot.gap!.previous!, capturedAt: at('15:14:08.923'), suspendedMs: 0 };
+  last.checkedAt = at('15:14:09');
+  expect(note()).toContain('至 15:14:08 验收采样，实测休眠共 0 秒（含休市时段，无法按收线拆分）');
+  last.closingClock.suspendedMs = 4_800_000;
+  expect(note()).toContain('实测休眠共 4800 秒');
+  slot.gap!.next = at('14:00:16');
+  expect(note()).toContain('缺休眠计时');
+  slot.gap!.suspendedMs = 25_145;
+  expect(note()).toBe('两轮之间实测休眠 25.145 秒');
+});
+
+it('下午报告利用上午独立检查记录，不能挪用收盘计时或在历史复核中显示', () => {
+  const data = interrupted();
+  const report = data.report!;
+  const slot = report.windows[23];
+  const morning = data.checks[23];
+  Object.assign(slot, { polls: 0, gap: { previous: at('11:26:44') } });
+  morning.checkedAt = at('11:35:11');
+  morning.closingClock = { lastPollAt: slot.gap!.previous!, capturedAt: at('11:35:10'), suspendedMs: 30_000 };
+  report.closingClock = { lastPollAt: at('13:53:32'), capturedAt: at('15:14:08'), suspendedMs: 3_000_000 };
+  expect(gapClockNote(data, report, slot)).toContain('至 11:35:10 验收采样，实测休眠共 30 秒');
+  morning.origin = 'HISTORY';
+  expect(gapClockNote(data, report, slot)).toContain('缺休眠计时');
+});
+
+it.each([
+  { suspendedMs: -1 }, { suspendedMs: 5_000_000 }, { suspendedMs: NaN }, { suspendedMs: 1.1 },
+  { capturedAt: at('15:04:59') }, { capturedAt: at('15:14:11') }, { capturedAt: 'invalid' },
+  { capturedAt: previous + 'T15:14:06+08:00' }, { lastPollAt: at('13:53:31') },
+])('计时与轮询、时间或存档边界矛盾时保留未知 %o', fields => {
+  const data = interrupted();
+  const report = data.report!;
+  const slot = report.windows[34];
+  data.checks[data.checks.length - 1].closingClock = {
+    lastPollAt: slot.gap!.previous!, capturedAt: at('15:14:07'), suspendedMs: 800, ...fields,
+  };
+  expect(gapClockNote(data, report, slot)).toContain('缺休眠计时');
 });
 
 it('漏验、补验可逐窗跳转，切换到无缺账的账户后仍显示自动验收缺口', async () => {
