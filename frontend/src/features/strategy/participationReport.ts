@@ -1,4 +1,5 @@
 import type { StartingMode } from './annualWindowReturns';
+import type { AnnualRisk } from './annualRiskReport';
 import { eras, periods, type Era, type IncomePart, type IncomeReport } from './incomeReport';
 import type { Outcome } from './longHorizonReport';
 
@@ -46,6 +47,7 @@ export type ParticipationPart = {
   risk: Record<string, Values>;
 };
 export type Participation = {
+  annualRisk?: AnnualRisk; annualRiskError?: string;
   digest: string; study: string; version: string; replay: string; audit: string; parts: Record<Era, ParticipationPart>;
   notices: { digest: string; rights: Values; affected: number; ordersChanged: number;
     full: { credited: number; before: Outcome; after: Outcome } };

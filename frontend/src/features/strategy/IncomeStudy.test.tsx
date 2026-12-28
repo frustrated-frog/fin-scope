@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { readAlphaReport } from './alphaReportRead';
 import { annualSummary, annualWindows } from './annualWindowReturns';
+import { compareRisk, validAnnualRisk, type AnnualRisk } from './annualRiskReport';
 import { IncomeStudy } from './IncomeStudy';
 import { eras, incomeRules, peers, periods, validIncome, type Era, type IncomeReport } from './incomeReport';
 import { delays, keyFor, validOpeningStudy, type OpeningStress } from './incomeTimingReport';
@@ -309,6 +310,92 @@ test('monthly participation keeps the regime, keyboard cursor, yearly attributio
   expect(screen.getByRole('heading', { name: /空仓重启归因 · 2013-02-01/ })).toBeVisible();
   await user.selectOptions(screen.getByRole('combobox', { name: '分红组合规则' }), 'QUIET');
   expect(screen.queryByRole('table', { name: /收益差归因/ })).toBeNull();
+});
+
+function riskFixture(data: Participation): AnnualRisk {
+  const parts = Object.fromEntries(eras.map(era => {
+    const n = data.parts[era].windows.length;
+    const group = () => Object.fromEntries(Object.keys(switchRules).map(key => [key, {
+      net: Array(n).fill(0), drawdown: Array(n).fill(key === 'BALANCED' ? 0 : -.06), flagged: Array(n).fill(0),
+    }]));
+    return [era, Object.fromEntries(scenarios.map(c => [c, { carry: group(), cash: group() }]))];
+  }));
+  return { digest: 'annual-risk', replay: data.replay, version: 'participation-risk-v1', parts } as AnnualRisk;
+}
+
+test('annual drawdown keeps each account paired by date and separates ties, flags and losses', () => {
+  const result = compareRisk({
+    BALANCED: { net: [.1, .2, -.1, .08], drawdown: [-.15, -.1, -.2, -.2], flagged: [0, 0, 1, 0] },
+    STATIC: { net: [.1, .22, -.07, .15], drawdown: [-.12, -.1, -.15, -.1], flagged: [1, 0, 1, 0] },
+  }, 'STATIC');
+  expect(result).toMatchObject({ count: 4, losses: 1, protectedCount: 3, higher: 3, both: 2, flagged: 2 });
+  expect(result.gaps[2]).toMatchObject({ losing: true, pending: true });
+  expect(result.medianReturn).toBeCloseTo(.125);
+  expect(result.medianDrawdown).toBeCloseTo(-.11);
+});
+
+test('annual risk selection sticks across mode, stress and comparison switches', async () => {
+  const data = fixture();
+  const addon = participationFixture(data);
+  data.participation = addon;
+  addon.annualRisk = riskFixture(addon);
+  const stress = addon.annualRisk.parts.latest.delay;
+  stress.cash.STATIC.net[4] = -.045;
+  stress.cash.STATIC.flagged[4] = 1;
+  stress.cash.ADAPT.net[4] = .12;
+  stress.carry.STATIC.net[4] = -.03;
+  expect(validAnnualRisk(addon, data, addon.annualRisk)).toBe(true);
+  const user = userEvent.setup();
+  render(<IncomeStudy report={{ incomeStrength: data } as Ready} />);
+  const click = (name: string) => user.click(screen.getByRole('button', { name }));
+  await click('行情参与');
+  await click('年度回撤');
+  const picker = screen.getByLabelText('年度回撤窗口起点');
+  const chart = screen.getByRole('group', { name: '各年度窗口相对原组的差额' });
+  const detail = screen.getByRole('table', { name: '所选年度回撤和收益对照' });
+  expect(screen.getByLabelText('三段配对窗口的回撤代价')).toHaveTextContent('0 / 133');
+  await user.click(within(chart).getAllByRole('button')[3]);
+  await user.keyboard('{ArrowRight}');
+  await click('延后一天');
+  expect(detail).toHaveTextContent('-3.00%');
+  await click('空仓重启');
+  expect(detail).toHaveTextContent('-4.50%');
+  expect(detail).toHaveTextContent('待核');
+  await click('换股＋减仓');
+  await click('收益差');
+  expect(detail).toHaveTextContent('+12.00%');
+  expect(picker).toHaveValue(data.parts.latest.launches[5].start);
+  await click('最高值');
+  expect(picker).toHaveValue(data.parts.latest.launches[5].start);
+  await click('2013–2019');
+  expect(within(chart).getAllByRole('button')).toHaveLength(63);
+  expect(picker).toHaveValue(data.parts.past.launches[63].start);
+  expect(screen.getByRole('button', { name: '空仓重启' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a stale or mismatched annual risk series never hides the original attribution', async () => {
+  const data = fixture();
+  const addon = participationFixture(data);
+  expect(validAnnualRisk(addon, data, riskFixture(addon))).toBe(true);
+  for (const alter of [
+    (r: AnnualRisk) => { r.replay = 'stale'; },
+    (r: AnnualRisk) => { r.parts.middle.base.carry.CUT.net[1] = .02; },
+    (r: AnnualRisk) => { r.parts.past.delay.cash.BALANCED.net[2] = .1; },
+    (r: AnnualRisk) => { r.parts.past.smaller.carry.STATIC.drawdown[4] = -.5; },
+    (r: AnnualRisk) => { r.parts.latest.larger.cash.ADAPT.flagged[0] = 1; },
+    (r: AnnualRisk) => { r.parts.latest.larger.cash.ADAPT.flagged.pop(); },
+  ]) {
+    addon.annualRisk = riskFixture(addon);
+    alter(addon.annualRisk);
+    expect(validAnnualRisk(addon, data, addon.annualRisk)).toBe(false);
+  }
+  data.participation = addon;
+  const user = userEvent.setup();
+  render(<IncomeStudy report={{ incomeStrength: data } as Ready} />);
+  await user.click(screen.getByRole('button', { name: '行情参与' }));
+  expect(screen.getByLabelText('上涨月与红利风格对照')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '年度回撤' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('年度收益与回撤核对失败');
 });
 
 test('omitting a period keeps comparison, interval and remaining months in sync', async () => {

@@ -1,14 +1,16 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { validAnnualRisk } from './annualRiskReport';
 import type { StartingMode } from './annualWindowReturns';
-import { eras, periods, type Era } from './incomeReport';
+import { eras, periods, type Era, type IncomeReport } from './incomeReport';
 import { money, pct, ratio, signed, tone } from './longHorizonReport';
 import { conditions, rules, scenarios, type Participation, type ParticipationPart } from './participationReport';
 import { ParticipationMonths } from './ParticipationMonths';
+import { ParticipationRisk } from './ParticipationRisk';
 import { ParticipationSensitivity } from './ParticipationSensitivity';
 import './ParticipationStudy.css';
 
 const overview = {
-  months: '涨跌归因', accounts: '六组回测', sensitivity: '时段依赖', evidence: '验收与检验',
+  months: '涨跌归因', accounts: '六组回测', risk: '年度回撤', sensitivity: '时段依赖', evidence: '验收与检验',
 };
 type View = keyof typeof overview;
 type Props = { part: ParticipationPart; fund: string };
@@ -107,8 +109,10 @@ function Tests({ data, era }: { data: Participation; era: Era }) {
   </>;
 }
 
-export function ParticipationStudy({ data, era }: { data: Participation; era: Era }) {
+export function ParticipationStudy({ data, era, report }: { data: Participation; era: Era; report: IncomeReport }) {
   const [view, setView] = useState<View>('months');
+  const risk = useMemo(() => !data.annualRiskError && data.annualRisk && validAnnualRisk(data, report, data.annualRisk)
+    ? data.annualRisk : undefined, [data, report]);
   const part = data.parts[era];
   const { fund, start, end } = periods[era];
   const passed = eras.filter(k => Object.values(data.parts[k].gates).every(Boolean)).length;
@@ -124,6 +128,10 @@ export function ParticipationStudy({ data, era }: { data: Participation; era: Er
     </section>
     {view === 'months' && <ParticipationMonths key={era} {...{ part, fund, start, end }} />}
     {view === 'accounts' && <Accounts {...{ part, fund }} />}
+    {view === 'risk' && (risk ? <ParticipationRisk {...{ data, risk, era }} /> :
+      data.annualRiskError || data.annualRisk
+        ? <p role="alert">年度收益与回撤核对失败，其余行情参与研究保留。</p>
+        : <p role="status">该快照尚未附上年度风险核对。</p>)}
     {view === 'sensitivity' && <ParticipationSensitivity key={era} months={part.months} fund={fund} />}
     {view === 'evidence' && <Tests {...{ data, era }} />}
   </>;

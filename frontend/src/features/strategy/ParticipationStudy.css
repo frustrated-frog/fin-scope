@@ -87,8 +87,10 @@
 .lh-attribution tr > :last-child { border-left: 1px solid var(--st-line); font-weight: 600; }
 .lh-gate-list { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .lh-gate-list span { color: var(--st-warn); }
+.lh-annual-risk .lh-picker { gap: 8px; justify-content: flex-start; }
+.long-horizon .lh-annual-risk .lh-picker select { width: auto; appearance: auto; background-image: none; }
 @container (max-width: 998px) {
-  .lh-participation-pair, .lh-pair.lh-omission { grid-template-columns: 1fr; }
+  .lh-participation-pair, .lh-pair.lh-omission, .lh-pair.lh-annual-risk { grid-template-columns: 1fr; }
   .long-horizon .lh-state-matrix td button { padding-block: 8px; justify-content: center; gap: 18px; }
   .lh-part-table { overflow-x: auto; }
 }

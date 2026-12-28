@@ -242,7 +242,7 @@ export function IncomeStudy({ report }: { report: Ready }) {
       data={{ cases: data.cases, launches: part.launches, summary: part.summary.rolling }}
       quality={{ names: incomeRules, choose, earlyFund: fund }} />}
     {tab === 'windows' && <IncomeWindows {...{ data, era, rule, switchEra, participation }} />}
-    {tab === 'participation' && (participation ? <ParticipationStudy data={participation} era={era} />
+    {tab === 'participation' && (participation ? <ParticipationStudy data={participation} report={data} era={era} />
       : data.participationError || data.participation
         ? <p role="alert">{data.participationError ?? '行情参与的月份、归因或账户核对失败，原分红研究仍可查看。'}</p>
         : <p role="status">此截止日还没有经过核对的行情参与研究。</p>)}
