@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ForwardInputs } from './ForwardInputs';
 import {
   money, pct, ratio, signed, tone, type CashStarts, type EarningsCheck, type EarningsInterval,
   type ForwardReview, type ForwardStatus, type Ready,
@@ -108,6 +109,7 @@ export function ForwardEvidence({ data }: { data: ForwardStatus }) {
       <p>冻结后由现金起步。主候选为 L1 加盈价比，次候选为 L4，主要对照为 512890。漏记或事后修改输入，累计结果只作回放。首 18 个完整月统一检验，不启动账户。</p>
     </section>
     {latest && <Recent latest={latest} />}
+    <ForwardInputs data={data} />
   </>;
 }
 

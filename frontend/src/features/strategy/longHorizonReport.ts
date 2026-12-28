@@ -4,6 +4,7 @@ import type { EquityObservation } from './ExperimentReturnChart';
 import type { QualityGrowth } from './qualityGrowthReport';
 import type { EarlierReport } from './earlierReport';
 import type { IncomeReport } from './incomeReport';
+import type { Preflight } from './forwardPreflightReport';
 
 export type Phase = 'development' | 'holdout';
 type ArchivePoint = {
@@ -108,6 +109,7 @@ export type ForwardReview = {
   firstReview: Record<string, Rule['test']> | null;
 };
 export type ForwardStatus = {
+  preflight?: Preflight; preflightError?: string;
   registered: string; digest: string; captured: number; missed: string[];
   rules: { primary: string; secondary: string; target: string; minMonths: number; start: string };
   upcoming: { day: string; start: string; cutoff: string } | null; latest: ForwardReview | null;

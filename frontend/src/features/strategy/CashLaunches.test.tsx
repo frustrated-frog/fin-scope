@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { CandidateValidation, ForwardEvidence } from './CandidateValidation';
 import { CashLaunches } from './CashLaunches';
+import type { Preflight } from './forwardPreflightReport';
 import type { CashStarts, EarningsCheck, ForwardStatus, Launch } from './longHorizonReport';
 
 function sample(): CashStarts {
@@ -90,6 +91,64 @@ test('separates the prospective clock from the historical period and links both 
   rerender(<CandidateValidation report={report} open={open} />);
   expect(screen.getByRole('alert')).toHaveTextContent('多起点账本不符');
   expect(screen.queryByRole('table', { name: '盈价比权重与缺失敏感性' })).not.toBeInTheDocument();
+});
+
+function preview(): Preflight {
+  const dates = ['11-30', '12-01', '12-02', '12-03', '12-04', '12-07', '12-08', '12-09', '12-10', '12-11',
+    '12-14', '12-15', '12-16', '12-17', '12-18', '12-21', '12-22', '12-23', '12-24', '12-25', '12-28'];
+  const session = sampleForward().upcoming!;
+  return {
+    version: 'forward-preflight-v1', registration: 'valid', checkedAt: '2026-12-28T10:59:33.728790+08:00',
+    first: '2026-10-08', day: session.day,
+    quotes: { archived: 55, waiting: ['2026-12-28', '2026-12-29', '2026-12-30', session.day],
+      missing: ['2026-10-09'], cached: ['2026-10-12'], invalid: [] },
+    valuation: { day: session.day, cutoff: session.cutoff, state: 'WAIT_CLOSE', source: null, rows: 0, fetched: null },
+    recent: dates.slice(0, 20).map((d, i) => ({
+      day: '2026-' + d, cutoff: '2026-' + dates[i + 1] + 'T09:15:00+08:00', rows: 5224,
+      state: i === 0 ? 'LATE' : 'ON_TIME', fetched: '2026-' + dates[i || 1] + 'T16:30:00+08:00',
+    })),
+  };
+}
+
+test('an import timing preview cannot count as a forward receipt or a completed month', async () => {
+  const user = userEvent.setup();
+  const data = sampleForward();
+  data.preflight = preview();
+  render(<ForwardEvidence data={data} />);
+  const panel = screen.getByRole('region', { name: '下次留样输入检查' });
+  expect(screen.getByText('0 / 18')).toBeInTheDocument();
+  expect(panel).toHaveTextContent('55 / 61');
+  expect(panel).toHaveTextContent('等待收盘');
+  expect(panel).toHaveTextContent('缺少日包 2026-10-09');
+  expect(panel).toHaveTextContent('待归档 2026-10-12');
+  await user.click(within(panel).getByText(/最近 20 个已收盘交易日中 19 个按时入库/));
+  const table = within(panel).getByRole('table');
+  expect(within(table).getAllByRole('row')).toHaveLength(21);
+  expect(within(table).getByRole('row', { name: /2026-11-30/ })).toHaveTextContent('超过期限');
+});
+
+test('a malformed input snapshot is isolated from the original forward view', () => {
+  const data = sampleForward();
+  const { rerender } = render(<ForwardEvidence data={data} />);
+  for (const corrupt of [
+    (p: Preflight) => { p.registration = 'other'; },
+    (p: Preflight) => { p.quotes.archived = 61; },
+    (p: Preflight) => { p.quotes.cached = p.quotes.missing; },
+    (p: Preflight) => { p.recent[0].state = 'ON_TIME'; },
+    (p: Preflight) => { p.recent[1].rows = 3499; },
+    (p: Preflight) => { p.checkedAt = p.valuation.cutoff; },
+    (p: Preflight) => { p.recent.pop(); },
+    (p: Preflight) => { p.valuation.source = 'archive'; },
+  ]) {
+    const value = preview();
+    corrupt(value);
+    rerender(<ForwardEvidence data={{ ...data, preflight: value }} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('输入检查暂不可用');
+    expect(screen.queryByLabelText('下次留样输入检查')).toBeNull();
+    expect(screen.getByText('0 / 18')).toBeInTheDocument();
+  }
+  rerender(<ForwardEvidence data={{ ...data, preflightError: 'source' }} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('前向登记与留样记录保留');
 });
 
 test('a missing pre-open score invalidates the whole path and cannot be displayed as verified', () => {
