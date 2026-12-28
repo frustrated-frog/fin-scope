@@ -3,7 +3,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from finscope_market_data.long_horizon import earnings_issues, earnings_limits_notices as notices, execution
+from finscope_market_data.long_horizon import earnings_issues, earnings_limits_check as check
+from finscope_market_data.long_horizon import earnings_limits_notices as notices, execution
 from finscope_market_data.long_horizon import ledger, market, quality_accounts, replay, verify
 
 
@@ -129,3 +130,36 @@ def test_unsupported_exchange_and_unregistered_lots_are_rejected():
     pos.add(notices.DELIST, 200, 2450.)
     with pytest.raises(ValueError, match="登记日"):
         account._exchange(notices.SWAP, {}, {})
+
+
+def test_audit_separates_missing_cash_and_stock_from_a_write_down_after_the_endpoint():
+    tape = sample()
+    old = launch(tape)
+    new = launch(notices.apply(tape, "whole"))
+    counts, detail = check.compare(old, new, "whole")
+    assert counts == {"changed": 1, "conflicts": 1, "deliveries": 1, "losses": 0}
+    assert detail["creditCents"] == 10654 and detail["issued"] == 568
+    assert detail["sales"][0]["quantity"] == 668
+    with pytest.raises(ValueError, match="换入股数"):
+        check.compare(old, new, "extra")
+    new["curve"][0]["cash"] += 1
+    with pytest.raises(ValueError, match="生效前"):
+        check.compare(old, new, "whole")
+
+
+def test_unchanged_controls_are_checked_beyond_summary_metrics():
+    book = dict(curve=[dict(day="2025-05-20", cash=100)], orders=[])
+    assert check.compare(book, book, "whole") == ({"unchanged": 1}, {})
+    with pytest.raises(ValueError, match="发生变化"):
+        check.compare(book, dict(book, orders=[dict(kind="BUY")]), "whole")
+
+
+def test_unrelated_write_down_and_incorrect_cash_are_not_silently_explained():
+    tape = sample()
+    old, new = launch(tape), launch(notices.apply(tape, "whole"))
+    next(e for e in new["orders"] if e["kind"] == "MATCH")["credited"] += .01
+    with pytest.raises(ValueError, match="应收"):
+        check.compare(old, new, "whole")
+    old["orders"].append(dict(day="2026-10-29", kind="WRITE_DOWN", code="601995", loss=3013))
+    with pytest.raises(ValueError, match="减记"):
+        check.exposure(old)
