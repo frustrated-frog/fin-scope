@@ -3,7 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { readAlphaReport } from './alphaReportRead';
 import { EarningsStudy } from './EarningsStudy';
-import { earningsCsv } from './earningsCsv';
+import { earningsCsv, limitsCsv } from './earningsCsv';
+import { arms, limits, testPairs, variants, type Edition, type LimitStudy } from './earningsLimitReport';
+import { validLimits } from './earningsLimitsValidation';
 import {
   eras, gateList, modeList, peers, refs, rules, scenarios, tests, type EarningsReport, type Era,
 } from './earningsReport';
@@ -75,6 +77,45 @@ const report = (data?: EarningsReport) => ({
   status: 'READY', digest: 'original', through: '2026-12-25', styleFunds: { digest: 'style' },
   earningsBreadth: data, earningsBreadthDeferred: !data,
 }) as Ready;
+
+function limitsFixture() {
+  const data = fixture();
+  function part(era: Era) {
+    const p = data.parts[era];
+    const count = p.windows.length;
+    const n = 40 * (count + 1);
+    const seats = { size: 20 * p.months.length, peak: 3, rising: 20 * p.months.length,
+      largest: p.months.length * 3, missing: 0, months: p.months.length };
+    const risk = { pending: 0, conflicts: 0, exchanges: 0, rights: 0, writeDowns: 0, longGaps: 0, endStale: 0, basisGaps: 0 };
+    function board(edition: Edition) {
+      const changed = edition === 'raw' ? { controls: n / 4 } :
+        { changed: 78, unchanged: n - 78, conflicts: 52, deliveries: 30, losses: 20 };
+      return {
+        full: map(arms, () => map(scenarios, () => ({ ...p.full.DUAL.base }))),
+        paths: map(scenarios, () => map(modeList, () => map(arms, () => ({
+          net: Array(count).fill(0), drawdown: Array(count).fill(0), flagged: Array(count).fill(0),
+        })))),
+        checks: { accounts: n, fills: 1000, priceChecks: 1000, ...changed },
+        seats: map(arms, () => ({ ...seats })), risk: map(arms, () => ({ ...risk })),
+        annual: map(modeList, () => map(arms, () => ({ ...p.annual.cash }))),
+        interaction: { DUAL: 0, BALANCED: 0 },
+        details: edition === 'raw' ? [] : limits.slice(2).flatMap(({ main }) => scenarios.map(c => ({
+          rule: main, case: c, surrendered: 1300, issued: edition === 'whole' ? 568 : 569,
+          writtenDown: true, carriedCents: 1697800, sales: [],
+        }))),
+      };
+    }
+    return {
+      tests: testPairs.map(([left, right]) => ({ ...p.tests.BALANCED, left, right })),
+      prefixes: p.prefixes.map(row => ({ ...row, paths: 40 })),
+      boards: map(variants(era), k => board(k as Edition)),
+    };
+  }
+  const study = { version: 'matched-limits-summary-v1', plan: '9b46e61c', review: '691166d1',
+    parent: data.digest, revision: digest, digest, replay: digest, family: 40, advance: false,
+    parts: map(eras, k => part(k as Era)) } as unknown as LimitStudy;
+  return Object.assign(data, { limitsStudy: study });
+}
 
 test('yearly controls keep the same scenario and rule, use both starting modes and reset the end date', async () => {
   const user = userEvent.setup();
@@ -172,4 +213,71 @@ test('export covers seven thousand windows with precise baseline and raw flags',
   expect(rows[1]).toContain('50.0000000000,是,');
   expect(rows[1]).toContain(',是,否,222222222222');
   expect(rows[7000]).toContain('连续持有,100 万 · 标准,主组再加成交,PLUS');
+});
+
+test('matched restrictions keep annual selection linked across books, show both references and isolate dates', async () => {
+  const data = limitsFixture();
+  const versions = data.limitsStudy.parts.latest.boards;
+  versions.whole!.paths.delay.cash.D_BOTH.net[47] = .12;
+  versions.whole!.paths.delay.cash.B_BOTH.net[47] = .05;
+  versions.whole!.paths.delay.carry.D_BOTH.net[47] = .07;
+  versions.extra!.paths.delay.carry.D_BOTH.net[47] = .071;
+  const user = userEvent.setup();
+  render(<EarningsStudy report={report(data)} />);
+  await user.click(screen.getByRole('button', { name: '限制对照' }));
+  expect(screen.getByText(/换入中金公司 568 股/)).toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText('盈利交易情景'), 'delay');
+  expect(screen.getByText('+12.00 个百分点')).toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText('限制年度比较基准'), 'matched');
+  expect(screen.getByText('+7.00 个百分点')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '连续持有' }));
+  await user.click(screen.getByRole('button', { name: '公告修订 · 余数进一' }));
+  expect(screen.getByText('+7.10 个百分点')).toBeInTheDocument();
+  expect(screen.getByText(/换入中金公司 569 股/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '行业上限' }));
+  expect(screen.getByText('0.00 个百分点')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '2019–2021' }));
+  expect(screen.queryByLabelText('限制对照记账口径')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('限制对照年度')).toHaveValue('21');
+  expect(screen.getByLabelText('盈利交易情景')).toHaveValue('delay');
+});
+
+test('a damaged appendix is kept out of the view while the primary remains available', async () => {
+  const data = limitsFixture();
+  data.limitsStudy.parts.latest.boards.whole!.details[0].issued = 569;
+  const user = userEvent.setup();
+  render(<EarningsStudy report={report(data)} />);
+  await user.click(screen.getByRole('button', { name: '限制对照' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('限制对照的账本');
+  await user.click(screen.getByRole('button', { name: '收益与回撤' }));
+  expect(screen.getByLabelText('十组规则全期收益')).toBeInTheDocument();
+});
+
+test('all 40 slots are checked, original controls and paired annual summaries cannot drift', () => {
+  const data = limitsFixture();
+  const item = data.limitsStudy;
+  const row = item.parts.middle.tests[1];
+  row.p = .001;
+  row.adjusted = .04;
+  expect(validLimits(data, item)).toBe(true);
+  row.adjusted = .018;
+  expect(validLimits(data, item)).toBe(false);
+  row.adjusted = .04;
+  item.parts.middle.boards.raw.paths.base.cash.D_RISE.net[1] = .15;
+  expect(validLimits(data, item)).toBe(false);
+  item.parts.middle.boards.raw.paths.base.cash.D_RISE.net[1] = 0;
+  item.parts.latest.boards.whole!.full.BALANCED.friction.net = .001;
+  expect(validLimits(data, item)).toBe(false);
+});
+
+test('export covers both historical periods and all notice variants with both reference spreads', () => {
+  const data = limitsFixture();
+  const last = data.limitsStudy.parts.latest.boards.extra!.paths.larger.carry;
+  last.D_BOTH.net[47] = .51;
+  last.B_BOTH.net[47] = .14;
+  const rows = limitsCsv(data, data.limitsStudy).trimEnd().split('\r\n');
+  expect(rows).toHaveLength(6641);
+  expect(rows[1]).toContain('原始账本,现金重启,25 万 · 标准,不加限制');
+  expect(rows[6640]).toContain('余数进一,连续持有,100 万 · 标准,两项同时,D_BOTH,B_BOTH');
+  expect(rows[6640]).toContain('37.0000000000,51.0000000000,51.0000000000,是,');
 });

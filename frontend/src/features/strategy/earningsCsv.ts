@@ -1,4 +1,5 @@
 import { cases, eras, modeList, modes, names, rules, scenarios, type EarningsReport } from './earningsReport';
+import { editions, limits, variants, type LimitStudy } from './earningsLimitReport';
 
 const percent = (v: number) => (v * 100).toFixed(10);
 
@@ -33,10 +34,45 @@ export function earningsCsv(report: EarningsReport) {
   return '\ufeff' + rows.join('\r\n') + '\r\n';
 }
 
-export function earningsDownload(data: EarningsReport) {
+export function limitsCsv(data: EarningsReport, study: LimitStudy) {
+  const rows = [['区间起点', '区间终点', '年度开始', '年度结束', '核算口径', '账户方式', '交易情景', '限制',
+    '主组代码', '同条件原组代码', '主组净收益（%）', '主组最大回撤（%）', '同条件原组收益（%）',
+    '同条件原组最大回撤（%）', '未限制原组收益（%）', '未限制原组最大回撤（%）', '沪深300价格指数（%）',
+    '主组较同条件原组（百分点）', '主组较未限制原组（百分点）', '主组较沪深300（百分点）', '达到50点',
+    '主组待核', '同条件原组待核', '未限制原组待核', '研究摘要'].join(',')];
+  for (const era of eras) {
+    const p = data.parts[era];
+    for (const edition of variants(era)) {
+      const board = study.parts[era].boards[edition]!;
+      for (const mode of modeList) {
+        for (const scenario of scenarios) {
+          const group = board.paths[scenario][mode];
+          for (const { name, base, main } of limits) {
+            const d = group[main];
+            const b = group[base];
+            const prior = group.BALANCED;
+            p.windows.forEach((w, i) => {
+              const net = d.net[i];
+              const index = w.references['000300'];
+              rows.push([p.start, p.end, w.start, w.end, editions[edition], modes[mode], cases[scenario], name,
+                main, base, percent(net), percent(d.drawdown[i]), percent(b.net[i]), percent(b.drawdown[i]),
+                percent(prior.net[i]), percent(prior.drawdown[i]), percent(index), percent(net - b.net[i]),
+                percent(net - prior.net[i]), percent(net - index), net - index >= .5 ? '是' : '否',
+                ...[d, b, prior].map(s => s.flagged[i] ? '是' : '否'), study.digest.slice(0, 12)].join(','));
+            });
+          }
+        }
+      }
+    }
+  }
+  return '\ufeff' + rows.join('\r\n') + '\r\n';
+}
+
+export function earningsDownload(data: EarningsReport, study?: LimitStudy) {
   const link = document.createElement('a');
-  link.download = '盈利扩散年度明细-' + data.parts.latest.end + '.csv';
-  link.href = URL.createObjectURL(new Blob([earningsCsv(data)], { type: 'text/csv;charset=utf-8' }));
+  link.download = (study ? '限制对照年度明细-' : '盈利扩散年度明细-') + data.parts.latest.end + '.csv';
+  const content = study ? limitsCsv(data, study) : earningsCsv(data);
+  link.href = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
   try {
     link.click();
   } finally {

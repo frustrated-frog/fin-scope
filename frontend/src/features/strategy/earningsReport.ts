@@ -65,7 +65,7 @@ type Difference = { code: string; cents: number };
 type Pair = {
   left: Rule; right: Rule; count: number; cents: number; gain: Difference[]; loss: Difference[];
 };
-type Test = {
+export type Test = {
   months: number; block: number; iterations: number; mean: number; lower: number; upper: number;
   p: number | null; adjusted: number | null;
 };
@@ -85,14 +85,19 @@ export type Part = {
 export type EarningsReport = {
   version: string; plan: string; parent: string; study: string; digest: string; ledger: string; seats: string;
   family: number; primary: string; advance: boolean; createdAt: string; parts: Record<Era, Part>;
+  limitsStudy?: import('./earningsLimitReport').LimitStudy;
+  limitsError?: string;
 };
 
 export function yearly(part: Part, rule: Rule, scenario: Scenario, mode: Mode) {
   const series = part.paths[scenario][mode];
-  const row = series[rule];
+  return annualRows(part, series[rule], series.BALANCED);
+}
+
+export function annualRows(part: Part, row: WindowSeries, original: WindowSeries) {
   const nets = row.net;
   const spreads = (key: Peer) => nets.map((n, i) =>
-    n - (key === 'BALANCED' ? series.BALANCED.net[i] : part.windows[i].references[key]));
+    n - (key === 'BALANCED' ? original.net[i] : part.windows[i].references[key]));
   const differences = spreads('000300');
   const wins = Object.fromEntries(peers.map(k => [k, spreads(k).filter(n => n > 0).length])) as Record<Peer, number>;
   const summary: Annual = {

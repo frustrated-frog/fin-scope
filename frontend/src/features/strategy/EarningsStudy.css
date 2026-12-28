@@ -6,6 +6,10 @@
 }
 .eb-grid { grid-template-columns: minmax(490px, 1.03fr) minmax(450px, 1fr); }
 .eb-study .lh-picker > span { margin-left: auto; }
+.eb-study .eb-limit-picker { gap: 10px; }
+.eb-study .eb-limit-picker > button { margin-left: auto; }
+.eb-study .eb-limit-picker > span { margin-left: 0; color: var(--st-ink-soft); }
+.eb-study .eb-limit-picker > strong { font-size: 13px; color: var(--st-ink); }
 .eb-study .lh-picker nav + nav { padding-left: 10px; border-left: 1px solid var(--st-line); }
 .eb-controls, .eb-caption {
   display: flex;
