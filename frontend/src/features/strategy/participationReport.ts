@@ -27,7 +27,7 @@ type Values = Record<string, number>;
 type Dates = { start: string; end: string };
 export type Sample = { nets: Values; effects: Record<string, Values> };
 export type Month = Dates & Sample & { market60: number };
-type Stats = { count: number; means: Values; wins: Values; lagWithStyle: number };
+type Stats = { count: number; means: Values; wins: Values; lagWithStyle: number; interaction: number | null };
 type Test = { months: number; iterations: number; block: number; mean: number; lower: number; upper: number;
   p: number | null; adjusted: number | null };
 type Year = { count: number; losses: number; wins: Values; goals: number; worst: number; best: number };
@@ -63,6 +63,24 @@ export function stateOf(row: Month): State {
 const same = (x: number, y: number) => Number.isFinite(x) && Math.abs(x - y) < 1e-8;
 const focus = ['BALANCED', 'ADAPT'];
 const keys = Object.keys(rules);
+
+function differences({ BALANCED, UP_BETA, CUT, ADAPT }: Values) {
+  const stock = UP_BETA - BALANCED;
+  const budget = CUT - BALANCED;
+  const both = ADAPT - BALANCED;
+  return { stock, budget, interaction: both - stock - budget, both, vsStock: ADAPT - UP_BETA, vsBudget: ADAPT - CUT };
+}
+
+export function monthlyDifferences({ months, regimes }: ParticipationPart) {
+  const means = Object.fromEntries(['BALANCED', 'UP_BETA', 'CUT', 'ADAPT'].map(key =>
+    [key, months.reduce((sum, m) => sum + m.nets[key], 0) / months.length]));
+  const labels = { up: '指数上涨', down: '指数未涨', ...states };
+  const groups = (Object.keys(labels) as (keyof typeof labels)[]).map(key => {
+    const group = regimes[key];
+    return { label: labels[key], count: group.count, effects: group.count ? differences(group.means) : null };
+  });
+  return [{ label: '全部完整月', count: months.length, effects: differences(means) }, ...groups];
+}
 
 function validEffects({ nets, effects }: Sample, fund: string) {
   return focus.every(k => {
@@ -153,6 +171,10 @@ function validBreakdown(p: ParticipationPart, fund: string) {
     const rows = months.filter(r => k === 'up' ? r.nets['000300'] > 0 :
       k === 'down' ? r.nets['000300'] <= 0 : stateOf(r) === k);
     const g = regimes[k];
+    if (rows.length ? g.interaction === null || !same(g.interaction, differences(g.means).interaction)
+      : g.interaction !== null) {
+      return false;
+    }
     if (g.count !== rows.length || rows.length && ![...keys, '000300', fund, '510300'].every(rule =>
       same(g.means[rule], rows.reduce((s, m) => s + m.nets[rule], 0) / rows.length))) {
       return false;

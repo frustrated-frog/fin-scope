@@ -9,7 +9,7 @@ import { IncomeStudy } from './IncomeStudy';
 import { eras, incomeRules, peers, periods, validIncome, type Era, type IncomeReport } from './incomeReport';
 import { delays, keyFor, validOpeningStudy, type OpeningStress } from './incomeTimingReport';
 import type { Ready } from './longHorizonReport';
-import { legs, rules as switchRules, validParticipation, type Participation } from './participationReport';
+import { legs, monthlyDifferences, rules as switchRules, validParticipation, type Participation } from './participationReport';
 
 vi.mock('./alphaReportRead', () => ({ readAlphaReport: vi.fn() }));
 beforeEach(() => vi.mocked(readAlphaReport).mockReset());
@@ -252,7 +252,8 @@ function participationFixture(data: IncomeReport): Participation {
     const full = Object.fromEntries(names.map(k => [k, Object.fromEntries(scenarios.map(s =>
       [s, { ...outcome, net: k === 'ADAPT' && s === 'friction' ? -.1234 : 0 }]))]));
     const stats = { count: windows.length, wins: all, goals: 0, losses: 0, worst: 0 };
-    const cell = (count: number) => ({ count, means: count ? all : {}, wins: all, lagWithStyle: 0 });
+    const cell = (count: number) => ({ count, means: count ? all : {}, wins: all, lagWithStyle: 0,
+      interaction: count ? 0 : null });
     const peers = [...names.filter(k => k !== 'ADAPT'), '510300', fund];
     const test = { months: n, iterations: 10000, block: 3, mean: 0, lower: 0, upper: 0, p: null, adjusted: null };
     return {
@@ -303,6 +304,17 @@ test('monthly participation keeps the regime, keyboard cursor, yearly attributio
   await click('六组回测');
   await click('双倍摩擦');
   expect(screen.getByRole('table', { name: '换股与仓位的六组独立回测' })).toHaveTextContent('-12.34%');
+  await click('空仓重启');
+  await click('换股与减仓拆分');
+  const split = screen.getByRole('table', { name: '换股与减仓对月均净收益差的影响' });
+  expect(split).toHaveTextContent('指数上涨0无样本');
+  expect(split).toHaveTextContent('全部完整月74');
+  expect(screen.queryByRole('button', { name: '空仓重启' })).toBeNull();
+  await click('2019–2021');
+  expect(split).toHaveTextContent('全部完整月33');
+  await click('涨跌月与滚动一年');
+  expect(screen.getByRole('button', { name: '空仓重启' })).toHaveAttribute('aria-pressed', 'true');
+  await click('2013–2019');
   await click('验收与检验');
   expect(screen.getByText(/统一 Holm 校正后显著 0 \/ 21 项/)).toBeVisible();
   await click('滚动一年');
@@ -311,6 +323,23 @@ test('monthly participation keeps the regime, keyboard cursor, yearly attributio
   expect(screen.getByRole('heading', { name: /空仓重启归因 · 2013-02-01/ })).toBeVisible();
   await user.selectOptions(screen.getByRole('combobox', { name: '分红组合规则' }), 'QUIET');
   expect(screen.queryByRole('table', { name: /收益差归因/ })).toBeNull();
+});
+
+test('joint monthly effect uses arithmetic returns and compares each intervention to the same book', () => {
+  const part = participationFixture(fixture()).parts.middle;
+  part.months = [
+    { ...part.months[0], nets: { BALANCED: .01, UP_BETA: .03, CUT: .02, ADAPT: .09 } },
+    { ...part.months[1], nets: { BALANCED: -.05, UP_BETA: -.07, CUT: -.04, ADAPT: -.09 } },
+  ];
+  const [all, up] = monthlyDifferences(part);
+  expect(all.count).toBe(2);
+  expect(all.effects?.stock).toBeCloseTo(0, 12);
+  expect(all.effects?.budget).toBeCloseTo(.01, 12);
+  expect(all.effects?.interaction).toBeCloseTo(.01, 12);
+  expect(all.effects?.both).toBeCloseTo(.02, 12);
+  expect(all.effects?.vsStock).toBeCloseTo(.02, 12);
+  expect(all.effects?.vsBudget).toBeCloseTo(.01, 12);
+  expect(up.effects).toBeNull();
 });
 
 function riskFixture(data: Participation): AnnualRisk {
@@ -509,6 +538,8 @@ test('an untrusted participation attachment cannot change or hide the original s
     (v: Participation) => { v.study = 'another'; },
     (v: Participation) => { v.parts.latest.months.pop(); },
     (v: Participation) => { v.parts.middle.windows[0].carry.effects.ADAPT.cash = .03; },
+    (v: Participation) => { v.parts.middle.regimes.weakDown.interaction = -.003; },
+    (v: Participation) => { v.parts.past.regimes.up.interaction = 0; },
     (v: Participation) => { v.parts.past.linked.effects.strongUp = -.1; },
     (v: Participation) => { v.parts.latest.tests.BALANCED.months++; },
     (v: Participation) => { v.parts.latest.gates.significant = true; },
