@@ -3,6 +3,7 @@ import { api } from '../../shared/api/client';
 import { TerminalSeries } from './TerminalSeries';
 import { OpeningDecisions, OpeningEffects, type LotDecision } from './OpeningEffects';
 import { RevisionEvidence } from './RevisionEvidence';
+import { ReviewBasisEvidence } from './ReviewBasisEvidence';
 import { StrategyValidation, type Validation } from './StrategyValidation';
 import './TradeReview.css';
 
@@ -326,6 +327,8 @@ export function TradeReview({ job, phase, onPhase, validation, suspensions, sour
     </div>
     {validation?.openingStudy && source === 'minute' && <OpeningEffects study={validation.openingStudy} phase={phase} />}
     {validation?.revision && source === 'minute' && <RevisionEvidence data={validation.revision} phase={phase} />}
+    {validation?.reviewBasis && source === 'minute' &&
+      <ReviewBasisEvidence key={job} data={validation.reviewBasis} phase={phase} />}
     {validation && (source === 'forward' || phase === 'holdout') &&
       <StrategyValidation data={validation} live={source === 'forward'} />}
     {source === 'minute' && suspensions && Object.keys(suspensions).length > 0 &&

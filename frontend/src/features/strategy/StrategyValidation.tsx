@@ -1,5 +1,6 @@
 import type { OpeningStudy } from './OpeningEffects';
 import type { Revision } from './RevisionEvidence';
+import type { ReviewBasis } from './ReviewBasisEvidence';
 import { DatedSignalEvidence, type SignalEvidence } from './DatedSignalEvidence';
 
 type Block = { start: string; end: string; days: number; net: number; control: number; benchmark: number };
@@ -15,6 +16,7 @@ export type Validation = {
   eventDays?: number;
   latest?: FrozenPlan;
   revision?: Revision;
+  reviewBasis?: ReviewBasis;
   openingStudy?: OpeningStudy;
   complete?: number;
   screened?: number;
@@ -25,7 +27,7 @@ export type Validation = {
 const explanation = {
   migration: '比较同一批股票的两个三日资金流窗口。历史数据为事后补取，行业相对强弱无法追踪同一笔资金的去向。',
   contracts: '按当时已采集的订单消息筛选。决策日涨跌可包含发布前的波动，合同金额不能直接视为利润。',
-  inflow: '历史资金流为事后补取，取决策日前三个连续交易日。模拟使用独立留存的资金流。',
+  inflow: '历史资金流为事后补取，输入覆盖决策日前三个连续交易日。具体使用天数见策略规则。模拟资金流独立留存。',
   rotation: '行业按当时可得的名单划分，以成交额扩张衡量交易活跃度，不能直接推断资金净流向。',
   reversal: '排除近期披露及已知营收、净利润负增长，仍可能遇到报表以外的突发利空。',
 };

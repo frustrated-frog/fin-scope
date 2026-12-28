@@ -69,6 +69,43 @@ it('首个收盘直接核对未计费用与滑点的盈亏及成本', async () =
   expect(screen.queryByRole('slider')).toBeNull();
 });
 
+it('仅在历史五分钟复盘展示归因证据，逐段核对观察值并保留全期价格', async () => {
+  request.mockResolvedValue(data);
+  const price = { raw: [10, 11], adjusted: [8.333333, 9.166667], rebased: [9, 9.9], factor: 1.2, anchorFactor: 1.08 };
+  const reviewBasis = {
+    format: 'REVIEW_BASIS_V1', source: 'SINA_QFQ_FACTOR', digest: 'a'.repeat(64), codes: ['600001'],
+    anchor: '2026-12-14', retrievedAt: '2026-12-28T12:10:10+08:00',
+    prices: { '2026-03-25/600001': price, '2026-03-24/600001': price },
+    changes: { 'development/controlReview': [{ original: [null, 0.1, 0.2], replay: [null, 0.10000001, 0.19999999] }] },
+  };
+  const validation = { mechanism: 'inflow' as const, reviewBasis, blocks: [], forward: { days: 0, windows: [] } };
+  const props = { job: 47, onPhase: vi.fn(), validation };
+  const { rerender } = render(<TradeReview {...props} phase="holdout" />);
+  await screen.findByText('样本甲 600001');
+  expect(screen.getByText('留出段观察值无变化')).toBeVisible();
+  expect(screen.queryByLabelText('全期归因复权价格')).toBeNull();
+  fireEvent.click(screen.getByText('查看全期复权明细'));
+  const table = screen.getByLabelText('全期归因复权价格');
+  expect(table.querySelector('tbody th')).toHaveTextContent('2026-03-24');
+  expect(table).toHaveTextContent('9.000000 / 9.900000');
+  expect(screen.getByText(reviewBasis.digest)).toBeVisible();
+  rerender(<TradeReview {...props} phase="development" />);
+  expect(screen.getByText('开发段重算观察值 · 策略 0 项 · 对照 2 项')).toBeVisible();
+  fireEvent.click(screen.getByText('收起复权明细'));
+  expect(screen.queryByText(reviewBasis.digest)).toBeNull();
+  rerender(<TradeReview {...props} validation={{ ...validation, reviewBasis: { ...reviewBasis, digest: '无效' } }}
+    phase="development" />);
+  expect(screen.getByText(/归因复权证据缺失/)).toBeVisible();
+  const broken = { ...reviewBasis, prices: { '2026-03-25/600001': { ...price, raw: [10] } } };
+  rerender(<TradeReview {...props} validation={{ ...validation, reviewBasis: broken }} phase="holdout" />);
+  expect(screen.queryByText('留出段观察值无变化')).toBeNull();
+  expect(screen.getByText(/归因复权证据缺失/)).toBeVisible();
+  rerender(<TradeReview {...props} phase="development" />);
+  fireEvent.click(screen.getByText('模拟账本'));
+  expect(screen.queryByLabelText('事后归因复权核验')).toBeNull();
+  await screen.findByText('样本甲 600001');
+});
+
 it('按冻结研究切换留出分段与真实模拟窗口，开发段不混入留出结果', async () => {
   request.mockResolvedValue(data);
   const validation = {
