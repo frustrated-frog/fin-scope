@@ -56,6 +56,7 @@ export function ExperimentReturnChart({
   base,
   controlLabel,
   benchmarkLabel,
+  selection,
   multiYear
 }: {
   points: EquityObservation[];
@@ -64,12 +65,14 @@ export function ExperimentReturnChart({
   base?: ComparisonCurve;
   controlLabel?: string;
   benchmarkLabel?: string;
+  selection?: { index: number; first?: number; choose: (index: number) => void };
   multiYear?: boolean;
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const gradient = useId();
   const [width, setWidth] = useState(640);
-  const [cursor, inspect] = useState<number>();
+  const [localCursor, inspect] = useState<number>();
+  const cursor = selection?.index ?? localCursor;
   const [hovering, setHovering] = useState(false);
 
   useEffect(() => {
@@ -145,17 +148,27 @@ export function ExperimentReturnChart({
     return <p>暂无可绘制的净值记录。</p>;
   }
 
-  const index = Math.min(cursor ?? last, last);
+  const first = Math.min(last, Math.max(0, selection?.first ?? 0));
+  const index = Math.max(first, Math.min(cursor ?? last, last));
   const stamp = points[index].at.slice(0, 16).replace('T', ' ');
   const cursorX = plot.x(index);
   const cursorXPct = (cursorX / width) * 100;
   const flipLeft = cursorXPct > 58;
 
+  function selectPoint(point: number) {
+    const next = Math.max(first, Math.min(last, point));
+    if (selection) {
+      selection.choose(next);
+    } else {
+      inspect(next);
+    }
+  }
+
   function inspectPointer(event: React.PointerEvent<SVGSVGElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     const position = ((event.clientX - rect.left) * width) / rect.width;
     setHovering(true);
-    inspect(Math.max(0, Math.min(last, Math.round(((position - left) / Math.max(1, right - left)) * last))));
+    selectPoint(Math.round(((position - left) / Math.max(1, right - left)) * last));
   }
 
   return (
@@ -294,11 +307,11 @@ export function ExperimentReturnChart({
         className="return-cursor"
         aria-label="查看历史时点收益"
         type="range"
-        min="0"
+        min={first}
         max={last}
         value={index}
         aria-valuetext={`${stamp} ${lines.map((l) => `${l.label} ${l.values[index] != null ? fmt(l.values[index]!) : '缺数'}`).join('，')}`}
-        onChange={(e) => inspect(Number(e.target.value))}
+        onChange={(e) => selectPoint(Number(e.target.value))}
       />
     </figure>
   );

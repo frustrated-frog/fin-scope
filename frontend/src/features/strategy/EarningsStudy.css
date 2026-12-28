@@ -1,0 +1,59 @@
+.eb-study, .eb-grid {
+  display: grid;
+  min-width: 0;
+  gap: var(--st-gap, 10px);
+  grid-template-columns: minmax(0, 1fr);
+}
+.eb-grid { grid-template-columns: minmax(490px, 1.03fr) minmax(450px, 1fr); }
+.eb-study .lh-picker > span { margin-left: auto; }
+.eb-study .lh-picker nav + nav { padding-left: 10px; border-left: 1px solid var(--st-line); }
+.eb-controls, .eb-caption {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  color: var(--st-ink-soft);
+  margin-top: 9px;
+}
+.eb-caption { justify-content: space-between; }
+.eb-caption label { display: inline-flex; align-items: center; gap: 8px; }
+.eb-study :is(.eb-controls, .eb-caption, .eb-months) b { font: 600 12px var(--st-mono); }
+.long-horizon .eb-study select {
+  appearance: auto;
+  flex: none;
+  width: auto;
+  background-image: none;
+  padding-right: 6px;
+  color: var(--st-ink);
+}
+.eb-study .eb-ok, .eb-study th[aria-current=true] { color: var(--st-cyan); }
+.eb-study .lh-panel h5 { font-size: 12px; margin: 12px 0 4px; }
+.eb-study .lh-panel > small { display: block; line-height: 1.6; padding-top: 6px; }
+.eb-study .lh-q-table th button { padding: 3px 2px; min-height: 23px; }
+.eb-study th button[aria-pressed=true] { color: var(--st-cyan); font-weight: 600; }
+.eb-study .lh-panel tr[data-main=true] { background: var(--st-accent-soft); }
+.eb-study .lh-month-ribbon { height: 112px; }
+.eb-study .eb-windows table { margin-top: 6px; }
+.eb-study .eb-months { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 8px; margin-top: 10px; }
+.eb-study .eb-months button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 30px;
+}
+.eb-study .eb-months button[aria-pressed=true] { border-color: var(--st-accent); background: var(--st-accent-soft); }
+.eb-study .eb-sources > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--st-line-soft);
+  padding: 8px 0;
+}
+.eb-sources dt { color: var(--st-ink-soft); }
+.eb-sources dd { font: 12px var(--st-mono); }
+@container (max-width: 959px) {
+  .eb-study .eb-grid { grid-template-columns: minmax(0, 1fr); }
+}

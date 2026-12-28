@@ -173,6 +173,7 @@
 .lh-chart .return-plot figcaption { font-size: 13px; }
 .lh-chart .return-key { font-size: 11px; gap: 3px 10px; margin: 5px 0; }
 .lh-chart .return-plot svg { height: auto; min-height: 176px; }
+.long-horizon .return-stage svg text { fill: var(--st-muted); font: 11px var(--st-mono); }
 .lh-scroll { overflow: auto; max-height: 52vh; }
 .lh-scroll thead th { position: sticky; top: 0; background: var(--st-panel-2); z-index: 1; }
 .lh-prior .lh-picker { margin-block: 10px; }
@@ -216,6 +217,7 @@
 }
 @container (min-width: 985px) and (max-width: 1120px) {
   .long-horizon .lh-top { column-gap: 6px; }
+  .long-horizon .lh-top h3 small { display: block; margin-left: 0; }
   .long-horizon .lh-top > nav button { padding-inline: 3px; }
 }
 @container (max-width: 985px) {

@@ -4,6 +4,7 @@ import type { EquityObservation } from './ExperimentReturnChart';
 import type { QualityGrowth } from './qualityGrowthReport';
 import type { EarlierReport } from './earlierReport';
 import type { IncomeReport } from './incomeReport';
+import type { EarningsReport } from './earningsReport';
 import type { Preflight } from './forwardPreflightReport';
 
 export type Phase = 'development' | 'holdout';
@@ -124,6 +125,7 @@ export type Ready = {
   qualityGrowth?: QualityGrowth; qualityError?: string;
   earlier?: EarlierReport; earlierError?: string;
   incomeStrength?: IncomeReport; incomeError?: string; incomeDeferred?: boolean;
+  earningsBreadth?: EarningsReport; earningsBreadthError?: string; earningsBreadthDeferred?: boolean;
 };
 type Report = Ready | { status: 'NOT_RUN'; through: string; archive: PriorStudies };
 
@@ -250,7 +252,7 @@ export function useHorizonReport(snapshot?: Ready) {
   useEffect(() => {
     if (snapshot) {
       if (valid(snapshot, true)) {
-        setState({ report: { ...snapshot, incomeDeferred: false } });
+        setState({ report: { ...snapshot, incomeDeferred: false, earningsBreadthDeferred: false } });
       } else {
         setState({ error: '离线快照不完整。' });
       }
