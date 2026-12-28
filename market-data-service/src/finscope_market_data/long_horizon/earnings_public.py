@@ -106,11 +106,8 @@ def available(root):
     return path.is_file()
 
 
-def read(root, funds=None):
-    if not available(root):
-        return None
+def primary(root, material):
     path = archive.folder(root) / "summary.json"
-    material = load(root, funds)
     saved = store.read_file(path, material[0], 1)
     if not saved:
         raise ValueError("盈利研究汇总缺失")
@@ -118,6 +115,22 @@ def read(root, funds=None):
     if proof(result) != saved["result"]:
         raise ValueError("盈利研究判断或复核内容与归档不一致")
     return dict(result, createdAt=saved["createdAt"], digest=saved["digest"])
+
+
+def read(root, funds=None):
+    if not available(root):
+        return None
+    material = load(root, funds)
+    item = primary(root, material)
+    # The optional descendant depends on this primary proof; it cannot alter the original decision.
+    from . import earnings_limits_public
+    try:
+        limits = earnings_limits_public.read(root, material, item)
+        if limits:
+            item["limitsStudy"] = limits
+    except (KeyError, OSError, ValueError, TypeError, IndexError, ArithmeticError):
+        item["limitsError"] = "行业与盈利限制对照未通过档案核验，已单独暂停显示。"
+    return item
 
 
 def report(root):

@@ -71,13 +71,13 @@ def periods(name, source, data, review, seats):
     return rows
 
 
-def windows(source, data, carry, months):
+def windows(source, data, carry, months, *, rule_keys=model.RULES):
     ranges = [dict(start=r["start"], end=r["end"], references={k: r["references"][k] for k in REFS})
               for r in source["launches"][1:]]
     paths = {}
     for case in replay.CASES:
         cash = {}
-        for key in model.RULES:
+        for key in rule_keys:
             rows = [risk.expected(t["accounts"][key][case]) for t in data["trials"][1:]]
             cash[key] = {k: [row[k] for row in rows] for k in ("net", "drawdown", "flagged")}
         paths[case] = dict(cash=cash, carry=carry[case])
@@ -88,7 +88,7 @@ def windows(source, data, carry, months):
         block = full_months[i:i+12]
         if window["start"] != block[0]["start"] or window["end"] != block[-1]["end"]:
             raise ValueError("年度窗口与完整月份错位")
-        for k in (*model.RULES, *REFS):
+        for k in (*rule_keys, *REFS):
             net = prod(1 + m["nets"][k] for m in block) - 1
             actual = window["references"][k] if k in REFS else carry["base"][k]["net"][i]
             if not isclose(net, actual, rel_tol=0, abs_tol=1e-10):

@@ -49,11 +49,11 @@ def accounts(books, trial, dates, tape, columns, boundaries=()):
     return items
 
 
-def paths(books, windows):
+def paths(books, windows, *, rule_keys=model.RULES):
     result = {}
     for case in replay.CASES:
         result[case] = {}
-        for rule in model.RULES:
+        for rule in rule_keys:
             rows = [risk.point(books[rule][case], a, b) for _, a, b in windows]
             result[case][rule] = {k: [r[k] for r in rows] for k in ("net", "drawdown", "flagged")}
     return result
