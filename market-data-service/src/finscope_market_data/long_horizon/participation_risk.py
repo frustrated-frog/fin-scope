@@ -63,14 +63,14 @@ def part(directory, name, source, study):
     return output
 
 
-def validate(name, source, study, data):
+def validate(name, source, study, data, *, rule_keys=rules.RULES, original=rules.ORIGINAL):
     dates, trials = source["dates"], study["trials"]
     windows = spec.windows(name, dates)[1:]
     if set(data) != set(replay.CASES) or len(windows) != len(trials) - 1:
         raise ValueError("缺少年度情景或独立起点")
-    nav = source["nav"][rules.ORIGINAL]
+    nav = source["nav"][original]
     for case, group in data.items():
-        if set(group) != set(rules.RULES):
+        if set(group) != set(rule_keys):
             raise ValueError("年度规则集合有变化")
         for key, series in group.items():
             if (set(series) != {"net", "drawdown", "flagged"}
@@ -83,7 +83,7 @@ def validate(name, source, study, data):
                         or type(dd) not in (int, float) or not full["drawdown"] <= dd <= min(net, 0)
                         or type(flag) is not int or flag not in (0, 1)):
                     raise ValueError("年度回撤、收益或待核标记异常")
-                if key == rules.ORIGINAL and case == "base":
+                if key == original and case == "base":
                     if net != statistics.change(nav, a, b) or dd != statistics.drawdown(nav[a:b+1]):
                         raise ValueError("年度原组和分红强度基准账不符")
                 if not a and expected(trials[i+1]["accounts"][key][case]) != dict(net=net, drawdown=dd, flagged=flag):
