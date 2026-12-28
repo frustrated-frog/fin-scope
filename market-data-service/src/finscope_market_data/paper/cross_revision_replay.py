@@ -6,7 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from ..snapshot_store import SnapshotStore
-from . import cross_job, cross_mechanism_study, cross_revision
+from . import cross_job, cross_mechanism_study, cross_review_basis, cross_revision
 from .alpha_daily import save
 from .cross_panel import CrossPanel
 from .cross_protocol import DynamicProgram
@@ -43,7 +43,7 @@ def archive_gaps(root, request, gaps):
     return path
 
 
-def evaluate(lab, job, *, record_gaps=False):
+def evaluate(lab, job, *, record_gaps=False, review_basis=None):
     with lab.db() as db:
         request = source(db, job)
     candidate = DynamicProgram.model_validate(request["programs"][0])
@@ -63,6 +63,8 @@ def evaluate(lab, job, *, record_gaps=False):
                revisionOf={"job": base["job"], "through": base["through"], "trigger": request["revisionTrigger"],
                            "comparison": request["direction"]["comparison"]})
     try:
+        if review_basis is not None:
+            cross_review_basis.reconcile(root, panel, parent, row, request, review_basis)
         cross_revision.audit(parent, row, request)
     except cross_revision.IncompleteRevision as error:
         if record_gaps:
@@ -71,10 +73,13 @@ def evaluate(lab, job, *, record_gaps=False):
         raise
     change = validation["revision"]["comparison"]["holdout"]
     drift = sum(len(v) for v in validation.get("adjustedReviewChanges", {}).values())
+    basis = validation.get("reviewBasis")
+    note = (f"事后观察按 {basis['anchor']} 的复权基准重算，原交易归因逐项一致。" if basis
+            else f"事后复权涨跌幅有 {drift} 组细微差异。")
     row.update(tierReasons=["独立复验已使用的区间，仅归档历史，不开模拟账户"],
                review=f"失败任务 #{job} 的冻结版本与原研究 #{base['job']} 对照。"
                       f"留出段目标差异 {change['changed']} 日，扣费收益差 {change['net']*100:+.4f} 个百分点。"
-                      f"原主策略委托和净值复现，事后复权涨跌幅有 {drift} 组细微差异。区间已复用。")
+                      f"原主策略委托和净值复现，{note}区间已复用。")
     return request, {"asOf": request["researchDate"], "image": image,
                      "funding": {candidate.family: request["funding"]}, "studies": {candidate.family: row}}
 
@@ -82,6 +87,16 @@ def evaluate(lab, job, *, record_gaps=False):
 def register(lab, request, result):
     job = request["replayOf"]
     key = f"verified-replay:{job}:{request['failedDigest']}"
+    study = result["studies"].get(request["programs"][0]["family"], {})
+    if "reviewBasis" in study.get("validation", {}):
+        # Re-read quotes before acquiring the write lock. Both frozen jobs are checked again inside it.
+        with lab.db() as db:
+            parent = cross_revision.parent_record(db, request["dynamicParent"]["job"])
+            if source(db, job) != request or not parent or parent[2] != request["mechanismRevision"]:
+                raise ValueError("原任务或原研究在复验期间发生变化")
+        root = lab.path.parent
+        panel = CrossPanel(root, lab.index_store, request["researchStart"], request["researchDate"])
+        cross_review_basis.verify_evidence(root, panel, parent[1], study, request)
     with lab.db() as db:
         lab.jobs.schema(db)
         db.execute("BEGIN IMMEDIATE")
@@ -111,15 +126,22 @@ def main():
     parser.add_argument("--job", type=int, required=True)
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--register", action="store_true", help="同时登记为只读历史研究")
+    basis = parser.add_mutually_exclusive_group()
+    basis.add_argument("--capture-review-basis", action="store_true", help="补查并冻结事后归因差异涉及的复权系数")
+    basis.add_argument("--review-basis", metavar="SHA256", help="用已冻结的系数复算事后观察")
     args = parser.parse_args()
     lab = PaperLab(args.data_dir / "paper-trading.db", None,
                    index_store=SnapshotStore(args.data_dir / "market-data-snapshots.db", read_only=True))
     try:
-        request, result = evaluate(lab, args.job, record_gaps=True)
-    except cross_revision.IncompleteRevision as error:
+        ref = cross_review_basis.CAPTURE if args.capture_review_basis else args.review_basis
+        request, result = evaluate(lab, args.job, record_gaps=True, review_basis=ref)
+    except (cross_revision.IncompleteRevision, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(cross_mechanism_study.archive(args.data_dir, request, result))
-    print(next(iter(result["studies"].values()))["review"])
+    study = next(iter(result["studies"].values()))
+    print(study["review"])
+    if evidence := study["validation"].get("reviewBasis"):
+        print("复权核验摘要", evidence["digest"])
     if args.register:
         print("研究编号", register(lab, request, result))
 
