@@ -6,6 +6,7 @@ import sqlite3
 import httpx
 import pytest
 
+from finscope_market_data import router as routing
 from finscope_market_data.health import ProviderHealthRegistry
 from finscope_market_data.models import (DataCapability, DataEnvelope, FinancialReportMeta,
     FinancialStatementsData, FinancialStatement, FinancialStatementType, FinancialStatementValue,
@@ -155,21 +156,92 @@ async def test_simultaneous_quotes_share_one_request_but_not_mutable_response(tm
     assert 'caller mutation' not in second.warnings
 
 
+class BudgetClock:
+    """Drive provider timeouts without depending on the host scheduling a task within 40 ms."""
+
+    def __init__(self, wake_delay):
+        self.elapsed = 0.
+        self.wake_delay = wake_delay
+        self.windows = []
+        self.delays = []
+
+    def __getattr__(self, key):
+        return getattr(asyncio, key)
+
+    def get_running_loop(self):
+        return self
+
+    def time(self):
+        return self.elapsed
+
+    async def sleep(self, delay):
+        self.delays.append(delay)
+        self.elapsed += delay + self.wake_delay
+
+    async def wait_for(self, call, timeout):
+        self.windows.append(timeout)
+        task = asyncio.create_task(call)
+        await asyncio.sleep(0)
+        if task.done():
+            return task.result()
+        self.elapsed += timeout
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        raise TimeoutError
+
+
 @pytest.mark.asyncio
-async def test_hanging_primary_does_not_consume_backup_time_budget(tmp_path):
+@pytest.mark.parametrize("retries,first_failure,delay,wake_delay,windows,delays", [
+    (0, False, .15, 0, [.04, .04], []),
+    (1, False, .15, 0, [.04, .04], []),
+    (1, False, .005, 0, [.04, .04], []),
+    (1, True, .15, 0, [.04, .065], []),
+    (1, True, .005, 0, [.04, .02, .04], [.005]),
+    pytest.param(1, True, .005, .025, [.04, .035], [.005], id="retry-woke-after-primary-deadline"),
+])
+async def test_hanging_primary_does_not_consume_backup_time_budget(
+        tmp_path, monkeypatch, retries, first_failure, delay, wake_delay, windows, delays):
+    clock = BudgetClock(wake_delay)
+    monkeypatch.setattr(routing, "asyncio", clock)
+    cancelled = asyncio.Event()
+
     class Source:
-        provider_code='S';provider_family='S';priority=1
-        def supports(self,*args): return True
-        async def fetch(self,*args,**kwargs): await asyncio.Event().wait()
+        provider_code, provider_family, priority = "S", "S", 1
+        calls = 0
+
+        def supports(self, *args):
+            return True
+
+        async def fetch(self, *args, **kwargs):
+            self.calls += 1
+            if first_failure and self.calls == 1:
+                clock.elapsed += .015
+                raise ProviderError("BUSY", "busy", True)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
     class Backup(Source):
-        provider_code='B';provider_family='B';priority=2
-        async def fetch(self,capability,symbol,**kwargs):
-            await asyncio.sleep(0.01)
-            return StockQuote(symbol=symbol,price=10,observed_at=datetime.now(UTC))
-    router=ProviderRouter([Source(),Backup()],SnapshotStore(tmp_path/'a.db'),ProviderHealthRegistry(),
-                          request_budget_seconds=0.08,provider_timeout_seconds=2,max_retries=0)
-    result=await router.fetch(DataCapability.QUOTE,SYMBOL)
-    assert result.source_code == 'B'
+        provider_code, provider_family, priority = "B", "B", 2
+
+        async def fetch(self, capability, symbol, **kwargs):
+            clock.elapsed += .01
+            return StockQuote(symbol=symbol, price=10, observed_at=datetime.now(UTC))
+
+    source = Source()
+    router = ProviderRouter([source, Backup()], SnapshotStore(tmp_path / "a.db"), ProviderHealthRegistry(),
+                            request_budget_seconds=.08, provider_timeout_seconds=2, max_retries=retries,
+                            retry_delay_seconds=delay)
+    result = await router.fetch(DataCapability.QUOTE, SYMBOL)
+    assert result.source_code == "B" and result.quality_status == "FRESH_FALLBACK"
+    assert clock.windows == pytest.approx(windows) and clock.delays == delays
+    retry_count = len(windows) - 2
+    assert source.calls == 1 + retry_count
+    assert cancelled.is_set() == (not first_failure or bool(retry_count))
+    assert result.attempts[0].retry_count == retry_count
+    assert result.attempts[0].error_type == ("TIMEOUT" if cancelled.is_set() else "BUSY")
+    assert clock.elapsed <= .08
 
 
 def test_partial_daily_cache_expires_at_close_and_asof_is_not_future(tmp_path):

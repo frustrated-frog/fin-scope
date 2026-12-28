@@ -213,7 +213,8 @@ class ProviderRouter:
             DataCapability.QUOTE: 8, DataCapability.CAPITAL_FLOW: 12,
             DataCapability.MINUTE_BARS: 12, DataCapability.PROFILE: 15,
         }.get(capability, self.request_budget_seconds))
-        deadline = asyncio.get_running_loop().time() + budget
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + budget
         scope = self._request_scope(capability, kwargs)
         target = kwargs.get("required_close") if capability is DataCapability.MINUTE_BARS else None
         closed = target is not None
@@ -238,7 +239,8 @@ class ProviderRouter:
         primary_code = supported[0].provider_code if supported else None
         attempts: list[ProviderAttempt] = []
         for index, provider in enumerate(candidates):
-            if asyncio.get_running_loop().time() >= deadline:
+            provider_start = clock()
+            if provider_start >= deadline:
                 break
             if closed and not provider_mode and not self.health.is_available(provider, capability):
                 attempts.append(ProviderAttempt(
@@ -246,12 +248,13 @@ class ProviderRouter:
                     success=False, duration_ms=0, error_type="CIRCUIT_OPEN", error_message="此入口正在冷却",
                 ))
                 continue
+            # All attempts and backoff share one slice. Unused time passes to subsequent providers.
+            provider_deadline = provider_start + (deadline - provider_start) / (len(candidates) - index)
             started = perf_counter()
             retry_count = 0
             while True:
                 try:
-                    data = await self._call_provider(provider, capability, symbol, deadline, kwargs,
-                                                     len(candidates) - index)
+                    data = await self._call_provider(provider, capability, symbol, provider_deadline, kwargs)
                     if closed:
                         data = self._closed_minutes(data, symbol, target, int(kwargs.get("frequency", 5)))
                     if data is None or data == []:
@@ -333,11 +336,15 @@ class ProviderRouter:
                     if closed:
                         error = self._minute_error(error)
                     retryable = not isinstance(error, ProviderError) or error.retryable
-                    if not provider_mode and retryable and retry_count < min(self.max_retries, getattr(provider, "max_retries", self.max_retries)) and asyncio.get_running_loop().time() < deadline:
-                        retry_count += 1
-                        if self.retry_delay_seconds:
-                            await asyncio.sleep(self.retry_delay_seconds * retry_count)
-                        continue
+                    retry_limit = min(self.max_retries, getattr(provider, "max_retries", self.max_retries))
+                    delay = self.retry_delay_seconds * (retry_count + 1)
+                    if (not provider_mode and retryable and retry_count < retry_limit
+                            and clock() + delay < provider_deadline):
+                        if delay:
+                            await asyncio.sleep(delay)
+                        if clock() < provider_deadline:
+                            retry_count += 1
+                            continue
                     local_timeout = closed and error.error_type in ("LOCAL_QUEUE_TIMEOUT", "REQUEST_BUDGET_EXCEEDED")
                     if not provider_mode and not local_timeout and not isinstance(error, NoInstrumentData):
                         self.health.record_failure(provider, capability, error)
@@ -430,10 +437,10 @@ class ProviderRouter:
         if not task.cancelled():
             task.exception()  # Also retrieve failures when the requester has disconnected.
 
-    async def _call_provider(self, provider, capability, symbol, deadline, kwargs, remaining_candidates):
+    async def _call_provider(self, provider, capability, symbol, deadline, kwargs):
         remaining = deadline - asyncio.get_running_loop().time()
         if remaining <= 0:
-            raise ProviderError("REQUEST_BUDGET_EXCEEDED", "数据请求总时间预算已耗尽", False)
+            raise ProviderError("REQUEST_BUDGET_EXCEEDED", "本次请求分给当前数据源的时间已耗尽", False)
         entered = False
 
         async def call():
@@ -442,8 +449,7 @@ class ProviderRouter:
             async with gate:
                 entered = True
                 return await provider.fetch(capability, symbol, **kwargs)
-        timeout = min(remaining / max(remaining_candidates, 1),
-                      getattr(provider, "timeout_seconds", self.provider_timeout_seconds))
+        timeout = min(remaining, getattr(provider, "timeout_seconds", self.provider_timeout_seconds))
         try:
             return await asyncio.wait_for(call(), timeout)
         except TimeoutError as error:
