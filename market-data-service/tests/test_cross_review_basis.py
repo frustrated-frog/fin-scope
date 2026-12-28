@@ -2,7 +2,7 @@
 from copy import deepcopy
 from datetime import date, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -87,6 +87,48 @@ def test_both_accounts_use_independent_raw_prices_and_exact_archive_check(tmp_pa
     assert fresh == row
     for changes in evidence["changes"].values():
         assert changes == sorted(changes, key=lambda d: (d["section"], d["index"], d["field"]))
+
+
+def test_registration_reads_only_traded_symbols_in_both_arms_and_samples(trial):
+    _, _, row = trial
+    request = dict(REQUEST, researchStart=DAYS[0], researchDate=DAYS[-1])
+    row["execution"]["development"]["controlReview"]["trades"].append({"code": "300101"})
+    row["execution"]["holdout"]["tradeReview"]["trades"].append({"code": "000021"})
+    row["execution"]["holdout"]["controlReview"]["trades"].append({"code": "688002"})
+    store = Mock()
+    store.research_prices.return_value = {
+        "SH:" + CODE: {DAYS[0]: (7.2, 7.3, "QFQ", 121, 888), DAYS[1]: (7., 8., "NONE", 11, 77),
+                       DAYS[2]: (7., 7., "QFQ", 0, 0)},
+    }
+    panel = basis.review_quotes(store, row, request)
+    store.research_prices.assert_called_once_with(
+        {"SH:" + CODE, "SZ:300101", "SZ:000021", "SH:688002"}, DAYS[0], DAYS[-1])
+    assert (panel.opening(DAYS[0], CODE), panel.close(DAYS[0], CODE)) == (7.2, 7.3)
+    for day in DAYS[1:]:
+        assert panel.opening(day, CODE) is None and panel.close(day, CODE) is None
+    row["execution"]["holdout"]["controlReview"]["trades"].append({"code": "688002.SZ"})
+    with pytest.raises(ValueError, match="无效证券"):
+        basis.review_quotes(store, row, request)
+    assert store.research_prices.call_count == 1
+
+
+def test_registration_detects_quote_change_outside_the_rebased_symbol(tmp_path, trial):
+    panel, parent, row = trial
+    basis.reconcile(tmp_path, panel, parent, row, REQUEST, basis.CAPTURE)
+    request = dict(REQUEST, researchStart=DAYS[0], researchDate=DAYS[-1])
+    store = Mock()
+    store.research_prices.return_value = {
+        "SH:" + CODE: {day: (panel.opening(day, CODE), panel.close(day, CODE), "QFQ", 1000, 7500) for day in DAYS},
+    }
+    # This candidate-only trade also needs reconstruction, despite not occurring in the receipt.
+    other = dict(code="300001", start=DAYS[2], end=DAYS[5], fees=5., net=1.)
+    obs = row["execution"]["holdout"]["tradeReview"]
+    assert not cross_trade_path.observations([other], DAYS, panel, {})
+    obs["trades"].append(other)
+    with pytest.raises(ValueError, match="事后观察"):
+        basis.verify_evidence(tmp_path, basis.review_quotes(store, row, request), parent, row, request)
+    store.research_prices.return_value["SZ:300001"] = store.research_prices.return_value["SH:" + CODE]
+    basis.verify_evidence(tmp_path, basis.review_quotes(store, row, request), parent, row, request)
 
 
 @pytest.mark.parametrize("tamper", ["price", "change", "observation", "removed"])

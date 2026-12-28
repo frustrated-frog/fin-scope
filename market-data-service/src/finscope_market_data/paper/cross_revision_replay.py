@@ -95,7 +95,7 @@ def register(lab, request, result):
             if source(db, job) != request or not parent or parent[2] != request["mechanismRevision"]:
                 raise ValueError("原任务或原研究在复验期间发生变化")
         root = lab.path.parent
-        panel = CrossPanel(root, lab.index_store, request["researchStart"], request["researchDate"])
+        panel = cross_review_basis.review_quotes(lab.index_store, study, request)
         cross_review_basis.verify_evidence(root, panel, parent[1], study, request)
     with lab.db() as db:
         lab.jobs.schema(db)

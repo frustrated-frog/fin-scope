@@ -13,6 +13,7 @@ from ..providers.tdx_package import TdxDailyPackageService
 from ..research_panel import stock_key
 from . import cross_flow_snapshot, cross_revision, cross_trade_path
 from .alpha_daily import save
+from .cross_panel import CrossQuotes
 from .engine import SHANGHAI
 
 FORMAT = "REVIEW_BASIS_V1"
@@ -187,6 +188,20 @@ def reconcile(root, panel, parent, row, request, ref):
     row["validation"]["reviewBasis"] = dict(format=FORMAT, digest=digest, source=basis["source"],
                                              retrievedAt=basis["retrievedAt"], anchor=prices.anchor,
                                              codes=codes, prices=prices.evidence, changes=changes)
+
+
+def review_quotes(store, row, request):
+    """Only trades feed the ex-post baskets. Include both accounts, even the unaffected symbols."""
+    keys = set()
+    for phase in cross_revision.PHASES:
+        sample = row["execution"][phase]
+        for side in ("tradeReview", "controlReview"):
+            for trade in sample[side]["trades"]:
+                code = trade["code"]
+                if not isinstance(code, str) or not (key := stock_key(code)):
+                    raise ValueError("归因记录含无效证券代码")
+                keys.add(key)
+    return CrossQuotes(store, keys, request["researchStart"], request["researchDate"])
 
 
 def verify_evidence(root, panel, parent, row, request):

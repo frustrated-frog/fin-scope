@@ -8,7 +8,22 @@ from ..research_panel import stock_key, valid_bar
 from ..risk_factors import BENCHMARK
 
 
-class CrossPanel:
+class CrossQuotes:
+    """Completed adjusted quotes shared by stock selection and observation-only checks."""
+
+    def __init__(self, store, keys, first, end):
+        self.prices = store.research_prices(keys, first, end)
+
+    def opening(self, day, code):
+        bar = self.prices.get(stock_key(code), {}).get(day)
+        return bar[0] if valid_bar(bar, False) else None
+
+    def close(self, day, code):
+        bar = self.prices.get(stock_key(code), {}).get(day)
+        return bar[1] if valid_bar(bar, False) else None
+
+
+class CrossPanel(CrossQuotes):
     def __init__(self, root, store, first, end, *, close_prices=None):
         self.facts = FinancialHistory(root, first, end)
         self.members = {}
@@ -20,7 +35,7 @@ class CrossPanel:
                 }
         keys = set().union(*self.members.values())
         warmup = str(date.fromisoformat(first) - timedelta(days=120))
-        self.prices = store.research_prices(keys | {BENCHMARK}, warmup, end)
+        super().__init__(store, keys | {BENCHMARK}, warmup, end)
         if close_prices:
             for key, bars in close_prices.items():
                 if key in keys:
@@ -51,14 +66,6 @@ class CrossPanel:
                 row["earnings_yoy"] = available(filing["profit"])
             result[key[3:]] = row
         return result
-
-    def opening(self, day, code):
-        bar = self.prices.get(stock_key(code), {}).get(day)
-        return bar[0] if valid_bar(bar, False) else None
-
-    def close(self, day, code):
-        bar = self.prices.get(stock_key(code), {}).get(day)
-        return bar[1] if valid_bar(bar, False) else None
 
 
 def available(value):
