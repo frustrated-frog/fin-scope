@@ -4,7 +4,8 @@ from statistics import fmean
 
 from . import income_protocol as spec, participation as rules, participation_archive as store
 from . import participation_attribution, participation_audit, participation_evidence as evidence
-from . import participation_review, participation_summary as summary, quality_archive, replay, statistics
+from . import participation_review, participation_risk, participation_summary as summary, quality_archive, replay
+from . import statistics
 
 
 def near(x, y):
@@ -124,5 +125,12 @@ def read(root, current):
     for name, part in parts.items():
         validate_part(name, current["parts"][name], study["result"][name], part)
         part["linked"] = evidence.linked(part["months"])
-    return dict(version=store.VERSION, digest=item["digest"], study=current["digest"], replay=study["digest"],
-                audit=audit["digest"], notices=cash_review(root, study), parts=parts)
+    report = dict(version=store.VERSION, digest=item["digest"], study=current["digest"], replay=study["digest"],
+                  audit=audit["digest"], notices=cash_review(root, study), parts=parts)
+    try:
+        risk = participation_risk.public(root, current, study, parts)
+        if risk:
+            report["annualRisk"] = risk
+    except (KeyError, OSError, ValueError, TypeError, IndexError, ArithmeticError, AttributeError):
+        report["annualRiskError"] = "年度风险核对未通过，其余行情参与研究保留"
+    return report
