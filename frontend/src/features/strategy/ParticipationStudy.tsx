@@ -128,7 +128,7 @@ export function ParticipationStudy({ data, era, report }: { data: Participation;
     </section>
     {view === 'months' && <ParticipationMonths key={era} {...{ part, fund, start, end }} />}
     {view === 'accounts' && <Accounts {...{ part, fund }} />}
-    {view === 'risk' && (risk ? <ParticipationRisk {...{ data, risk, era }} /> :
+    {view === 'risk' && (risk ? <ParticipationRisk {...{ data, risk, era, report }} /> :
       data.annualRiskError || data.annualRisk
         ? <p role="alert">年度收益与回撤核对失败，其余行情参与研究保留。</p>
         : <p role="status">该快照尚未附上年度风险核对。</p>)}

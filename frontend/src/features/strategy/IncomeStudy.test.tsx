@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { readAlphaReport } from './alphaReportRead';
+import { annualRiskCsv } from './annualRiskCsv';
 import { annualSummary, annualWindows } from './annualWindowReturns';
 import { compareRisk, validAnnualRisk, type AnnualRisk } from './annualRiskReport';
 import { IncomeStudy } from './IncomeStudy';
@@ -270,7 +271,7 @@ function participationFixture(data: IncomeReport): Participation {
     };
   }
   return {
-    version: 'participation-v1', digest: 'summary', audit: 'prefixes', replay: 'books', study: data.digest,
+    version: 'participation-v1', digest: 'summary', audit: 'prefixes', replay: 'a'.repeat(64), study: data.digest,
     parts: Object.fromEntries(eras.map(k => [k, part(k)])),
     notices: { digest: 'supplement', rights: {}, affected: 25, ordersChanged: 18,
       full: { credited: 116, before: { net: .1 }, after: { net: .09 } } },
@@ -320,8 +321,51 @@ function riskFixture(data: Participation): AnnualRisk {
     }]));
     return [era, Object.fromEntries(scenarios.map(c => [c, { carry: group(), cash: group() }]))];
   }));
-  return { digest: 'annual-risk', replay: data.replay, version: 'participation-risk-v1', parts } as AnnualRisk;
+  return { digest: 'b'.repeat(64), replay: data.replay, version: 'participation-risk-v1', parts } as AnnualRisk;
 }
+
+test('annual risk CSV covers all account pairs and keeps the parent, benchmark, flags and downside separate', () => {
+  const report = fixture();
+  const data = participationFixture(report);
+  const risk = riskFixture(data);
+  report.cases.smaller.capital = 100000;
+  const group = risk.parts.latest.smaller.carry;
+  group.STATIC.net[3] = -.03;
+  group.BALANCED.net[3] = -.07;
+  group.BALANCED.drawdown[3] = -.09;
+  group.BALANCED.flagged[3] = 1;
+  group.ADAPT.net[3] = .5;
+  expect(validAnnualRisk(data, report, risk)).toBe(true);
+  const csv = annualRiskCsv({ report, data, risk });
+  expect(csv.startsWith('\ufeff区间,窗口开始,窗口结束')).toBe(true);
+  const [header, ...rows] = csv.trim().split('\r\n').map(line => line.split(','));
+  expect(header).toHaveLength(27);
+  expect(rows).toHaveLength(7980);
+  expect(rows.every(row => row.length === header.length)).toBe(true);
+  expect(new Set(rows.map(row => row.slice(0, 5).concat(row[7]).join('|'))).size).toBe(rows.length);
+  expect(rows[0][17]).toBe('510880');
+  const target = data.parts.latest.windows[3];
+  const sample = rows.filter(r => r[1] === target.start && r[3] === '连续持仓' && r[4] === '10万元');
+  expect(sample).toHaveLength(6);
+  expect(sample.find(r => r[7] === 'STATIC')).toEqual([
+    '2022–2026', target.start, target.end, '连续持仓', '10万元', '100000', '固定目标仓位71.25%', 'STATIC',
+    ...[-3, -6, -7, -9, 4, 3, 0, -3, 0].map(v => v.toFixed(10)), '512890', '0.0000000000', '-3.0000000000',
+    '否', '是', '是', '是', '否', 'aaaaaaaaaaaa', 'bbbbbbbbbbbb',
+  ]);
+  expect(sample.find(r => r[7] === 'ADAPT')?.[24]).toBe('是');
+  expect(sample.find(r => r[7] === 'BALANCED')?.slice(22, 24)).toEqual(['原组', '原组']);
+});
+
+test('annual risk rejects non-numeric principal and unexpected text in exported fields', () => {
+  const report = fixture();
+  const data = participationFixture(report);
+  const risk = riskFixture(data);
+  report.cases.larger.capital = Infinity;
+  expect(validAnnualRisk(data, report, risk)).toBe(false);
+  report.cases.larger.capital = 1000000;
+  data.parts.middle.windows[3].start = '2020-01-02,=1+1';
+  expect(validAnnualRisk(data, report, risk)).toBe(false);
+});
 
 test('annual drawdown keeps each account paired by date and separates ties, flags and losses', () => {
   const result = compareRisk({
@@ -353,6 +397,7 @@ test('annual risk selection sticks across mode, stress and comparison switches',
   const picker = screen.getByLabelText('年度回撤窗口起点');
   const chart = screen.getByRole('group', { name: '各年度窗口相对原组的差额' });
   const detail = screen.getByRole('table', { name: '所选年度回撤和收益对照' });
+  expect(screen.getByRole('button', { name: '导出全部 7,980 条 CSV' })).toBeEnabled();
   expect(screen.getByLabelText('三段配对窗口的回撤代价')).toHaveTextContent('0 / 133');
   await user.click(within(chart).getAllByRole('button')[3]);
   await user.keyboard('{ArrowRight}');
@@ -379,6 +424,7 @@ test('a stale or mismatched annual risk series never hides the original attribut
   expect(validAnnualRisk(addon, data, riskFixture(addon))).toBe(true);
   for (const alter of [
     (r: AnnualRisk) => { r.replay = 'stale'; },
+    (r: AnnualRisk) => { r.digest = '=1+1'; },
     (r: AnnualRisk) => { r.parts.middle.base.carry.CUT.net[1] = .02; },
     (r: AnnualRisk) => { r.parts.past.delay.cash.BALANCED.net[2] = .1; },
     (r: AnnualRisk) => { r.parts.past.smaller.carry.STATIC.drawdown[4] = -.5; },
@@ -396,6 +442,7 @@ test('a stale or mismatched annual risk series never hides the original attribut
   expect(screen.getByLabelText('上涨月与红利风格对照')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '年度回撤' }));
   expect(screen.getByRole('alert')).toHaveTextContent('年度收益与回撤核对失败');
+  expect(screen.queryByRole('button', { name: /导出全部/ })).toBeNull();
 });
 
 test('omitting a period keeps comparison, interval and remaining months in sync', async () => {

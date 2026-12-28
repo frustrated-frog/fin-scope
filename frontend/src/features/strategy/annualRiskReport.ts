@@ -9,17 +9,24 @@ export type AnnualRisk = {
   parts: Record<Era, Record<string, Record<StartingMode, RiskGroup>>>;
 };
 
+export const riskModes = { carry: '连续持仓', cash: '空仓重启' };
 const same = (a: number, b: number) => Number.isFinite(a) && Math.abs(a - b) < 1e-10;
 const fields = ['net', 'drawdown', 'flagged'] as const;
+const digest = (value: string) => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+const date = (value: string) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 
 export function validAnnualRisk(data: Participation, report: IncomeReport, risk: AnnualRisk) {
-  if (risk.version !== 'participation-risk-v1' || !risk.digest || risk.replay !== data.replay ||
-      data.study !== report.digest) {
+  if (risk.version !== 'participation-risk-v1' || !digest(risk.digest) || !digest(risk.replay) ||
+      risk.replay !== data.replay || data.study !== report.digest || !Object.keys(scenarios).every(c =>
+        Number.isFinite(report.cases[c]?.capital) && report.cases[c].capital > 0)) {
     return false;
   }
   return eras.every(era => {
     const { windows, full } = data.parts[era];
     const { launches } = report.parts[era];
+    if (!windows.every(w => date(w.start) && date(w.end))) {
+      return false;
+    }
     return Object.keys(scenarios).every(c => {
       const item = risk.parts?.[era]?.[c];
       return Object.keys(rules).every(key => {
@@ -52,16 +59,23 @@ function median(values: number[]) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid] + sorted[mid - 1]) / 2;
 }
 
-export function compareRisk(group: RiskGroup, key: string) {
+export function riskGap(group: RiskGroup, key: string, i: number) {
   const base = group.BALANCED;
   const path = group[key];
-  const gaps = path.net.map((net, i) => ({
-    profit: net - base.net[i], protection: path.drawdown[i] - base.drawdown[i],
-    pending: Boolean(path.flagged[i] || base.flagged[i]), losing: net < 0,
-  }));
+  const profit = path.net[i] - base.net[i];
+  const protection = path.drawdown[i] - base.drawdown[i];
+  return {
+    profit, protection, improved: profit > 0 && protection > 0,
+    pending: Boolean(path.flagged[i] || base.flagged[i]), losing: path.net[i] < 0,
+  };
+}
+
+export function compareRisk(group: RiskGroup, key: string) {
+  const path = group[key];
+  const gaps = path.net.map((_, i) => riskGap(group, key, i));
   const protectedCount = gaps.filter(d => d.protection > 0).length;
   const higher = gaps.filter(d => d.profit > 0).length;
-  const both = gaps.filter(d => d.protection > 0 && d.profit > 0).length;
+  const both = gaps.filter(d => d.improved).length;
   const flagged = gaps.filter(d => d.pending).length;
   return {
     gaps, count: gaps.length, protectedCount, higher, both, flagged,
@@ -75,8 +89,8 @@ export function combinedRisk(risk: AnnualRisk, caseId: string, mode: StartingMod
   const clean = gaps.filter(d => !d.pending);
   const summary = (rows: typeof gaps) => ({
     count: rows.length, protectedCount: rows.filter(r => r.protection > 0).length,
-    both: rows.filter(r => r.protection > 0 && r.profit > 0).length,
-    stillLosing: rows.filter(r => r.protection > 0 && r.profit > 0 && r.losing).length,
+    both: rows.filter(r => r.improved).length,
+    stillLosing: rows.filter(r => r.improved && r.losing).length,
   });
   return { all: summary(gaps), clean: summary(clean) };
 }

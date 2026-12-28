@@ -1,18 +1,18 @@
 import { useMemo, useState } from 'react';
+import { downloadAnnualRisk } from './annualRiskCsv';
 import type { StartingMode } from './annualWindowReturns';
-import { combinedRisk, compareRisk, type AnnualRisk } from './annualRiskReport';
-import { periods, type Era } from './incomeReport';
+import { combinedRisk, compareRisk, riskModes as modes, type AnnualRisk } from './annualRiskReport';
+import { periods, type Era, type IncomeReport } from './incomeReport';
 import { pct, signed, tone } from './longHorizonReport';
 import { ParticipationRibbon } from './ParticipationRibbon';
 import { rules, scenarios, type Participation } from './participationReport';
 
-const modes = { carry: '连续持仓', cash: '空仓重启' };
 const metrics = { protection: '回撤改善', profit: '收益差' };
 const original = 'BALANCED';
 type Metric = keyof typeof metrics;
-type Props = { data: Participation; risk: AnnualRisk; era: Era };
+type Props = { data: Participation; risk: AnnualRisk; era: Era; report: IncomeReport };
 
-export function ParticipationRisk({ data, risk, era }: Props) {
+export function ParticipationRisk({ data, risk, era, report }: Props) {
   const [cost, setCost] = useState('base');
   const [mode, setMode] = useState<StartingMode>('carry');
   const [rule, setRule] = useState('STATIC');
@@ -30,7 +30,8 @@ export function ParticipationRisk({ data, risk, era }: Props) {
   const selected = found < 0 ? windows.length - 1 : found;
   const row = windows[selected];
   const gap = gaps[selected];
-  const improved = gap.profit > 0 && gap.protection > 0;
+  const { improved } = gap;
+  const count = all.count * Object.keys(rules).length * Object.keys(modes).length * Object.keys(scenarios).length;
   const fund = periods[era].fund;
   const bars = windows.map((w, i) => ({
     date: w.start, value: values[i], matched: !gaps[i].pending,
@@ -48,6 +49,8 @@ export function ParticipationRisk({ data, risk, era }: Props) {
           {(Object.keys(modes) as StartingMode[]).map(k =>
             <button key={k} type="button" aria-pressed={mode === k} onClick={() => setMode(k)}>{modes[k]}</button>)}
         </div>
+        <button type="button" title="导出三段历史的全部规则、交易情景和起步方式"
+          onClick={() => downloadAnnualRisk({ data, risk, report })}>导出全部 {count.toLocaleString('zh-CN')} 条 CSV</button>
       </header>
       <table aria-label="六组年度收益与最大回撤的配对比较">
         <thead><tr><th>选择对照</th><th>收益中位</th><th>亏损次数</th><th>回撤中位</th><th>最深回撤</th>
