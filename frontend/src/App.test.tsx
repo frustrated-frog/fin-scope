@@ -437,6 +437,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
@@ -447,7 +448,8 @@ test('renders the FinScope workspace shell and dashboard', async () => {
   expect(await screen.findByRole('heading', { name: '今天的研究脉冲' })).toBeInTheDocument();
 });
 
-test('opens the full Agent workspace from the primary navigation', async () => {
+test('opens the Agent setup from the primary navigation when no endpoint is configured', async () => {
+  vi.stubEnv('VITE_WEAVRIA_AGENT_URL', '');
   render(<App />);
 
   await userEvent.click(screen.getByRole('button', { name: 'Agent' }));

@@ -157,6 +157,7 @@ def test_same_business_date_snapshot_is_used_when_online_sources_fail(tmp_path) 
         limit_down_loader=lambda _: pd.DataFrame(),
         now_provider=lambda: datetime(2026, 8, 21, 15, 20),
         today_provider=lambda: date(2026, 8, 21),
+        calendar_loader=lambda: pd.DataFrame([{"trade_date": "2026-08-21"}]),
         snapshot_store=store,
     )
     online.fetch(date(2026, 8, 21))
@@ -171,6 +172,7 @@ def test_same_business_date_snapshot_is_used_when_online_sources_fail(tmp_path) 
         limit_down_loader=lambda _: pd.DataFrame(),
         now_provider=lambda: datetime(2026, 8, 21, 15, 25),
         today_provider=lambda: date(2026, 8, 21),
+        calendar_loader=lambda: pd.DataFrame([{"trade_date": "2026-08-21"}]),
         snapshot_store=store,
     ).fetch(date(2026, 8, 21))
 
@@ -190,6 +192,7 @@ def test_closed_business_date_uses_exact_snapshot_without_online_retry(tmp_path)
         limit_down_loader=lambda _: pd.DataFrame(),
         now_provider=lambda: datetime(2026, 8, 21, 15, 20),
         today_provider=lambda: date(2026, 8, 21),
+        calendar_loader=lambda: pd.DataFrame([{"trade_date": "2026-08-21"}]),
         snapshot_store=store,
     ).fetch(date(2026, 8, 21))
     calls = 0
@@ -205,6 +208,7 @@ def test_closed_business_date_uses_exact_snapshot_without_online_retry(tmp_path)
         limit_up_loader=lambda _: pd.DataFrame(),
         limit_down_loader=lambda _: pd.DataFrame(),
         today_provider=lambda: date(2026, 8, 23),
+        calendar_loader=lambda: pd.DataFrame([{"trade_date": "2026-08-21"}]),
         snapshot_store=store,
     ).fetch(date(2026, 8, 21))
 
