@@ -43,6 +43,12 @@ def holdings(orders, day):
     positions = Counter()
     for event in orders:
         if event["day"] <= day:
+            if event["kind"] == "EXCHANGE":
+                if positions[event["code"]] != event["surrendered"]:
+                    raise ValueError("换股前持仓与交出数量不符")
+                positions[event["code"]] = 0
+                positions[event["target"]] += event["issued"]
+                continue
             qty = event.get("filled", 0)
             positions[event["code"]] += (qty if event["kind"] == "BUY" else -qty) + event.get("bonus", 0)
     if any(n < 0 for n in positions.values()):

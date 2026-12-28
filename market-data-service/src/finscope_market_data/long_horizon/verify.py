@@ -54,6 +54,23 @@ def transaction(event, prior, bar, volume, sellable, *, friction=1):
     return -sign * gross - fee
 
 
+def exchange(event, term, shares, marks, pnl, registered):
+    """Independently reconstruct delivery with integer arithmetic and registered inventory."""
+    source, target = event["code"], event["target"]
+    size = shares[source]
+    require(term and term.target == target and size == registered == event["surrendered"] and size > 0,
+            "换股登记数量或代码不符")
+    offset = term.denominator - 1 if term.extra else 0
+    assigned = (size * term.numerator + offset) // term.denominator
+    value = size * marks[source]
+    require(assigned == event["issued"] and assigned > 0 and value == cents(event["carried"]) and value > 0,
+            "换股股数或转入账面值不符")
+    shares[source] = 0
+    shares[target] += assigned
+    pnl[source] += value
+    pnl[target] -= value
+
+
 def account(path, tape, first, *, friction=1, delay=1, on_mark=None):
     """Rebuild balances in integer cents using yesterday's inventory and the original quotes."""
     require(friction in (1, 2) and type(delay) is int and 1 <= delay <= 5, "未知交易压力情景")
@@ -69,10 +86,14 @@ def account(path, tape, first, *, friction=1, delay=1, on_mark=None):
                 "同一信号重复选股")
         targets[selection["day"]] = set(selection["targets"])
     checks = Counter()
+    exchanges = getattr(tape, "exchanges", ())
+    registered = {}
     for i, (row, reported) in enumerate(zip(path["curve"], path["contributions"], strict=True), first + 1):
         day, prior = tape.days[i], tape.days[i - 1]
         require(row["day"] == day, f"{day} 账本日期错位")
         old = shares.copy()
+        due = {s.source: s for s in exchanges if s.listing == day and registered.get(s)}
+        require(len(due) == row.get("exchanges", 0), f"{day} 换股次数不符")
         pnl = Counter({code: -qty * marks[code] for code, qty in old.items()})
         fees = fills = 0
         for event in orders.pop(day, ()):
@@ -94,6 +115,10 @@ def account(path, tape, first, *, friction=1, delay=1, on_mark=None):
                 fees += cents(event["fee"])
                 fills += int(event["filled"] > 0)
                 checks["orders"] += 1
+            elif kind == "EXCHANGE":
+                term = due.pop(code, None)
+                exchange(event, term, shares, marks, pnl, registered.get(term))
+                checks["exchanges"] += 1
             elif kind == "WRITE_DOWN":
                 require(cents(event["loss"]) == shares[code] * marks[code], f"{day} {code} 减记金额")
                 marks[code] = 0
@@ -129,6 +154,12 @@ def account(path, tape, first, *, friction=1, delay=1, on_mark=None):
                 receivable += credited
                 pnl[code] += credited
                 checks["actions"] += 1
+        require(not due, f"{day} 遗漏换股")
+        for term in exchanges:
+            if term.record == day:
+                registered[term] = shares[term.source]
+            if term.record < day < term.listing:
+                require(shares[term.source] == registered.get(term, 0), f"{day} 登记后换股数量变动")
         shares = +shares
         market_value = 0
         stale = {}

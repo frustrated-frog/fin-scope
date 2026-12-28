@@ -17,6 +17,25 @@ _INDEX, _ETF = "000300", "510300"
 
 
 @dataclass(frozen=True)
+class StockExchange:
+    """A suspended share converted to a listed share, with a separately modelled remainder."""
+    source: str
+    target: str
+    record: str
+    notice: str
+    listing: str
+    numerator: int
+    denominator: int
+    extra: bool
+
+    def __post_init__(self):
+        if (self.source == self.target or not self.record < self.listing or self.notice >= self.listing
+                or any(type(n) is not int or n <= 0 for n in (self.numerator, self.denominator))
+                or type(self.extra) is not bool):
+            raise ValueError("换股代码、登记日、公告日、上市日或比例不符")
+
+
+@dataclass(frozen=True)
 class Tape:
     days: tuple[str, ...]
     codes: tuple[str, ...]
@@ -26,6 +45,7 @@ class Tape:
     actions: dict
     valuations: dict
     sources: dict
+    exchanges: tuple[StockExchange, ...] = ()
 
     def coverage(self):
         present = self.bars["close"] > 0
