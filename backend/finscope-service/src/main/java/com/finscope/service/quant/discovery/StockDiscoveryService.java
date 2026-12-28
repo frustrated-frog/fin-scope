@@ -11,17 +11,24 @@ import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
 
 import javax.annotation.Resource;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 
 @Slf4j
 @Service
 public class StockDiscoveryService {
     public static final String POLICY_VERSION = "stock-discovery-v8-calibration-audit";
+    private static final Duration MINIMUM_LEASE = Duration.ofMinutes(30);
+    private static final Duration RESPONSE_MARGIN = Duration.ofMinutes(1);
+    // Only local lease metadata. The database still owns the claim and all terminal transitions.
+    private final Map<String, Long> localAttemptStarts = new ConcurrentHashMap<>();
     @Value("${finscope.stock-discovery.max-attempts:3}")
     private int maxAttempts = 3;
     @Value("${finscope.python-market-data.discovery-timeout-ms:900000}")
@@ -63,9 +70,17 @@ public class StockDiscoveryService {
             return;
         }
         String attemptToken = UUID.randomUUID().toString();
-        if (!repository.tryMarkRunning(event.getRunId(), attemptToken)) {
-            return;
+        localAttemptStarts.put(attemptToken, System.nanoTime());
+        try {
+            if (repository.tryMarkRunning(event.getRunId(), attemptToken)) {
+                executeClaimed(event, attemptToken);
+            }
+        } finally {
+            localAttemptStarts.remove(attemptToken);
         }
+    }
+
+    private void executeClaimed(StockDiscoveryRequestedEvent event, String attemptToken) {
         try {
             StockDiscoveryReport report = client.discover(
                     LocalDate.parse(event.getBusinessDate()), event.getBudget(), event.getPolicyVersion());
@@ -81,10 +96,21 @@ public class StockDiscoveryService {
     }
 
     public void recoverExpiredRuns() {
-        LocalDateTime now = LocalDateTime.now();
-        // Keep the lease longer than the HTTP budget, including connection/response handling.
-        long leaseMillis = Math.max(30 * 60 * 1000L, discoveryTimeoutMs + 60 * 1000L);
-        int expired = repository.expireRunningBefore(now.minusNanos(leaseMillis * 1_000_000L), now, 100);
+        recoverExpiredRuns(LocalDateTime.now(), System.nanoTime());
+    }
+
+    void recoverExpiredRuns(LocalDateTime now, long monotonicNow) {
+        Duration lease = Duration.ofMillis(discoveryTimeoutMs).plus(RESPONSE_MARGIN);
+        if (lease.compareTo(MINIMUM_LEASE) < 0) {
+            lease = MINIMUM_LEASE;
+        }
+        // A wall-clock jump can age a row while this JVM is still waiting for the same attempt.
+        long leaseNanos = lease.toNanos();
+        List<String> protectedAttempts = localAttemptStarts.entrySet().stream()
+                .filter(entry -> monotonicNow - entry.getValue() < leaseNanos)
+                .map(Map.Entry::getKey)
+                .toList();
+        int expired = repository.expireRunningBefore(now.minus(lease), now, 100, protectedAttempts);
         if (expired > 0) {
             log.warn("股票发现超时执行已回收，count={}", expired);
         }

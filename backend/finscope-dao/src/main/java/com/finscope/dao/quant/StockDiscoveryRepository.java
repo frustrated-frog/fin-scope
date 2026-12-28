@@ -101,14 +101,17 @@ public class StockDiscoveryRepository {
     }
 
     /** Expire only bounded, overdue attempts; a late worker loses its write token. */
-    public int expireRunningBefore(LocalDateTime cutoff, LocalDateTime now, int limit) {
+    public int expireRunningBefore(LocalDateTime cutoff, LocalDateTime now, int limit,
+                                   List<String> protectedAttempts) {
         int bounded = Math.max(1, Math.min(limit, 100));
         return jdbcTemplate.update("UPDATE stock_discovery_run SET status='FAILED',attempt_token=NULL,"
                         + "completed_at=?,error_message=? WHERE status='RUNNING' AND id IN ("
-                        + "SELECT id FROM stock_discovery_run WHERE status='RUNNING' "
-                        + "AND datetime(COALESCE(started_at,created_at))<datetime(?) ORDER BY id LIMIT ?)",
+                        + "SELECT r.id FROM stock_discovery_run r WHERE r.status='RUNNING' "
+                        + "AND datetime(COALESCE(r.started_at,r.created_at))<datetime(?) "
+                        + "AND NOT EXISTS (SELECT 1 FROM json_each(?) live WHERE live.value=r.attempt_token) "
+                        + "ORDER BY r.id LIMIT ?)",
                 TimeUtil.text(now), "执行超过恢复时限，已结束本次等待；远端结果未知，迟到结果不会覆盖新执行",
-                TimeUtil.text(cutoff), bounded);
+                TimeUtil.text(cutoff), json(protectedAttempts), bounded);
     }
 
     public void fail(Long id, String attemptToken, String message) {

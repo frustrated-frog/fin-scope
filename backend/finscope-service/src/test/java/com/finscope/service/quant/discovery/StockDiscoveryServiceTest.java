@@ -7,10 +7,13 @@ import com.finscope.domain.quant.discovery.StockDiscoveryRequestedEvent;
 import com.finscope.domain.quant.discovery.StockDiscoveryRun;
 import com.finscope.rpc.quant.PythonStockDiscoveryClient;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Executor;
 
@@ -52,8 +55,42 @@ class StockDiscoveryServiceTest {
         service.recoverExpiredRuns();
         var cutoff = org.mockito.ArgumentCaptor.forClass(LocalDateTime.class);
         var now = org.mockito.ArgumentCaptor.forClass(LocalDateTime.class);
-        verify(repository).expireRunningBefore(cutoff.capture(), now.capture(), eq(100));
+        verify(repository).expireRunningBefore(cutoff.capture(), now.capture(), eq(100), eq(List.of()));
         assertEquals(3660, java.time.Duration.between(cutoff.getValue(), now.getValue()).getSeconds());
+    }
+
+    @Test
+    void wallClockJumpProtectsOnlyTheCurrentAttemptWithinItsElapsedTimeBudget() {
+        StockDiscoveryRepository repository = mock(StockDiscoveryRepository.class);
+        PythonStockDiscoveryClient client = mock(PythonStockDiscoveryClient.class);
+        StockDiscoveryService service = service(repository, mock(StockDiscoveryEventPublisher.class), client);
+        StockDiscoveryRun run = run("CREATED");
+        when(repository.findById(7L)).thenReturn(Optional.of(run));
+        when(repository.tryMarkRunning(eq(7L), anyString())).thenReturn(true);
+        StockDiscoveryRequestedEvent event = new StockDiscoveryRequestedEvent();
+        event.setRunId(7L);
+        event.setBusinessDate(run.getBusinessDate().toString());
+        event.setBudget(run.getBudget());
+        event.setPolicyVersion(run.getPolicyVersion());
+        StockDiscoveryReport report = new StockDiscoveryReport();
+        report.setAsOfDate(event.getBusinessDate());
+        LocalDateTime resumed = LocalDateTime.now().plusHours(2);
+        when(client.discover(any(), any(Double.class), any())).thenAnswer(invocation -> {
+            long elapsed = System.nanoTime();
+            service.recoverExpiredRuns(resumed, elapsed);
+            service.recoverExpiredRuns(resumed.plusMinutes(31), elapsed + Duration.ofMinutes(31).toNanos());
+            return report;
+        });
+
+        service.execute(event);
+        service.recoverExpiredRuns(resumed.plusMinutes(32), System.nanoTime());
+
+        ArgumentCaptor<String> token = ArgumentCaptor.forClass(String.class);
+        verify(repository).tryMarkRunning(eq(7L), token.capture());
+        verify(repository).expireRunningBefore(resumed.minusMinutes(30), resumed, 100, List.of(token.getValue()));
+        verify(repository).expireRunningBefore(resumed.plusMinutes(1), resumed.plusMinutes(31), 100, List.of());
+        verify(repository).complete(7L, token.getValue(), report);
+        verify(repository).expireRunningBefore(resumed.plusMinutes(2), resumed.plusMinutes(32), 100, List.of());
     }
 
     @Test
@@ -178,6 +215,8 @@ class StockDiscoveryServiceTest {
 
         assertThrows(IllegalStateException.class, () -> service.execute(event));
         verify(repository).fail(eq(7L), anyString(), eq("provider timeout"));
+        service.recoverExpiredRuns();
+        verify(repository).expireRunningBefore(any(), any(), eq(100), eq(List.of()));
     }
 
     @Test
@@ -200,6 +239,8 @@ class StockDiscoveryServiceTest {
         verify(client, never()).discover(any(), any(Double.class), any());
         verify(repository, never()).complete(any(), anyString(), any());
         verify(repository, never()).fail(any(), anyString(), anyString());
+        service.recoverExpiredRuns();
+        verify(repository).expireRunningBefore(any(), any(), eq(100), eq(List.of()));
     }
 
     private StockDiscoveryService service(StockDiscoveryRepository repository,

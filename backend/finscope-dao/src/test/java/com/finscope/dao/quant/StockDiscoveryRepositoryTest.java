@@ -118,7 +118,8 @@ class StockDiscoveryRepositoryTest {
         JdbcTemplate jdbc = (JdbcTemplate) ReflectionTestUtils.getField(repository, "jdbcTemplate");
         jdbc.update("UPDATE stock_discovery_run SET started_at='2000-01-01 00:00:00' WHERE id=?", run.getId());
         assertFalse(repository.tryMarkRunning(run.getId(), "attempt-new"));
-        assertEquals(1, repository.expireRunningBefore(LocalDateTime.now().minusMinutes(30), LocalDateTime.now(), 100));
+        assertEquals(1, repository.expireRunningBefore(
+                LocalDateTime.now().minusMinutes(30), LocalDateTime.now(), 100, List.of()));
         assertTrue(repository.tryMarkRunning(run.getId(), "attempt-new"));
 
         assertThrows(IllegalStateException.class,
@@ -127,6 +128,36 @@ class StockDiscoveryRepositoryTest {
 
         repository.complete(run.getId(), "attempt-new", report());
         assertEquals("SUCCEEDED", repository.findById(run.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void protectsOnlyTheMatchingLocalAttemptBeforeApplyingTheRecoveryLimit() {
+        StockDiscoveryRun local = repository.createIfAbsent("local", LocalDate.of(2026, 9, 1),
+                6000d, "v1", "RECOVERY");
+        StockDiscoveryRun orphan = repository.createIfAbsent("orphan", LocalDate.of(2026, 9, 2),
+                6000d, "v1", "RECOVERY");
+        StockDiscoveryRun legacy = repository.createIfAbsent("legacy", LocalDate.of(2026, 9, 3),
+                6000d, "v1", "RECOVERY");
+        assertTrue(repository.tryMarkRunning(local.getId(), "active"));
+        assertTrue(repository.tryMarkRunning(orphan.getId(), "other"));
+        assertTrue(repository.tryMarkRunning(legacy.getId(), "legacy"));
+        JdbcTemplate jdbc = (JdbcTemplate) ReflectionTestUtils.getField(repository, "jdbcTemplate");
+        jdbc.update("UPDATE stock_discovery_run SET attempt_token=NULL WHERE id=?", legacy.getId());
+        LocalDateTime now = LocalDateTime.now().plusHours(2);
+        LocalDateTime cutoff = now.minusMinutes(30);
+
+        assertEquals(1, repository.expireRunningBefore(cutoff, now, 1, List.of("active")));
+        assertEquals("RUNNING", repository.findById(local.getId()).orElseThrow().getStatus());
+        assertEquals("FAILED", repository.findById(orphan.getId()).orElseThrow().getStatus());
+        assertEquals("RUNNING", repository.findById(legacy.getId()).orElseThrow().getStatus());
+        assertEquals(1, repository.expireRunningBefore(cutoff, now, 1, List.of("active")));
+        assertEquals("FAILED", repository.findById(legacy.getId()).orElseThrow().getStatus());
+
+        assertTrue(repository.tryMarkRunning(orphan.getId(), "replacement"));
+        assertEquals(1, repository.expireRunningBefore(cutoff, now, 1, List.of("active", "other")));
+        assertEquals("FAILED", repository.findById(orphan.getId()).orElseThrow().getStatus());
+        repository.complete(local.getId(), "active", report());
+        assertEquals("SUCCEEDED", repository.findById(local.getId()).orElseThrow().getStatus());
     }
 
     @Test
@@ -141,8 +172,8 @@ class StockDiscoveryRepositoryTest {
         jdbc.update("UPDATE stock_discovery_run SET started_at=NULL,created_at='2000-01-01T00:00:00' WHERE id=?", stale.getId());
         LocalDateTime now = LocalDateTime.now();
 
-        assertEquals(1, repository.expireRunningBefore(now.minusMinutes(30), now, 100));
-        assertEquals(0, repository.expireRunningBefore(now.minusMinutes(30), now, 100));
+        assertEquals(1, repository.expireRunningBefore(now.minusMinutes(30), now, 100, List.of()));
+        assertEquals(0, repository.expireRunningBefore(now.minusMinutes(30), now, 100, List.of()));
         assertEquals("RUNNING", repository.findById(active.getId()).orElseThrow().getStatus());
         assertEquals("FAILED", repository.findById(stale.getId()).orElseThrow().getStatus());
         assertTrue(repository.tryMarkRunning(stale.getId(), "second"));
