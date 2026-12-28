@@ -1056,12 +1056,14 @@ class PaperLab:
             try:
                 if query.checkThrough is not None and query.mode != "minuteExecution":
                     raise ValueError("指定检查时点仅用于盘中自动验收")
-                if query.mode in ("longHorizon", "longHorizonIncome"):
-                    from ..long_horizon import desk, income_public
+                if query.mode in ("longHorizon", "longHorizonIncome", "longHorizonEarnings"):
+                    from ..long_horizon import desk, earnings_public, income_public
                     if query.version != 1 or query.model_fields_set - {"version", "mode"}:
                         raise ValueError("长周期选股仅支持已封存的第一版研究")
                     if query.mode == "longHorizonIncome":
                         return income_public.report(self.path.parent)
+                    if query.mode == "longHorizonEarnings":
+                        return earnings_public.report(self.path.parent)
                     return desk.report(self.path, inline_income=False)
                 if query.mode == "minuteExecution":
                     if query.version != 1:

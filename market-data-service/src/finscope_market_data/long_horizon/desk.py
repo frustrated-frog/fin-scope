@@ -164,8 +164,17 @@ def report(path, through=END, *, prior=False, inline_income=True):
             except (KeyError, OSError, ValueError, TypeError):
                 record["startsError"] = "多起点账户未通过核验，已保留其他复验结果"
         if through == END and not prior and "cashStarts" in record:
-            from . import early_public, earnings_check, forward, forward_preflight, income_public
+            from . import early_public, earnings_check, earnings_public, forward, forward_preflight, income_public
             add_quality(path.parent, record)
+            try:
+                if inline_income:
+                    breadth = earnings_public.read(path.parent, record["styleFunds"])
+                    if breadth:
+                        record["earningsBreadth"] = breadth
+                elif earnings_public.available(path.parent):
+                    record["earningsBreadthDeferred"] = True
+            except (KeyError, OSError, ValueError, TypeError, IndexError, ArithmeticError):
+                record["earningsBreadthError"] = "盈利扩散的原始数据或证据核验失败，其他研究仍可查阅"
             try:
                 if inline_income:
                     income = income_public.public(path.parent, record["styleFunds"])
