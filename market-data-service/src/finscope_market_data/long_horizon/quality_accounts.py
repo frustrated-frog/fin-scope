@@ -35,17 +35,27 @@ def results(paths, tape, start, end):
     return accounts, evidence, checks
 
 
-def launch(tape, samples, columns, start, end, *, rules=quality_scores.RULES, account_type=None):
-    if start not in samples or not 0 < start < end < len(tape.days):
-        raise ValueError("独立现金账户必须有起始信号和后续交易日")
+def accounts(rules, account_type=None):
     if not rules or len(set(rules)) != len(rules):
         raise ValueError("账户比较需要独立规则")
     groups = {key: {case: replay.Portfolio(key, case) for case in replay.CASES} for key in rules}
+    for group in groups.values():
+        for path in group.values():
+            if account_type is not None:
+                path.account = account_type(path.capital, friction=replay.CASES[path.case][1])
+            path.account.audit = True
+    return groups
+
+
+def advance(groups, tape, samples, columns, start, end):
+    """Trade on (start, end]. A carried book must already be valued at the opening signal close."""
+    if start not in samples or not 0 < start < end < len(tape.days):
+        raise ValueError("现金账户必须有起始信号和后续交易日")
     paths = [path for group in groups.values() for path in group.values()]
     for path in paths:
-        if account_type is not None:
-            path.account = account_type(path.capital, friction=replay.CASES[path.case][1])
-        path.account.audit = True
+        curve = path.account.curve
+        if curve and (curve[-1]["day"] != tape.days[start] or path.orders):
+            raise ValueError("连续账户的收盘日期或未处理委托不符")
     for i in range(start, end + 1):
         if i > start:
             for path in paths:
@@ -63,4 +73,9 @@ def launch(tape, samples, columns, start, end, *, rules=quality_scores.RULES, ac
             targets = sample.choose(key, group["base"].account.positions)
             for path in group.values():
                 path.schedule(i, tape.days[i], targets, sample.prices, weight, weight * .25)
+
+
+def launch(tape, samples, columns, start, end, *, rules=quality_scores.RULES, account_type=None):
+    groups = accounts(rules, account_type)
+    advance(groups, tape, samples, columns, start, end)
     return results(groups, tape, start, end)

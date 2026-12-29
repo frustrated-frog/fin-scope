@@ -68,3 +68,20 @@ def test_empty_restart_and_calendar_gaps_cannot_silently_reuse_positions():
         quality_accounts.launch(tape, frames, columns, second, end)
     with pytest.raises(ValueError, match="对应月末"):
         quality_accounts.launch(tape, frames, columns, start, end)
+
+
+def test_two_chained_spans_reproduce_uninterrupted_batched_books_without_reset():
+    tape, frames, columns, start, end = sample()
+    split = sorted(frames)[1]
+    expected = quality_accounts.launch(tape, frames, columns, start, end)
+    groups = quality_accounts.accounts(quality_scores.RULES)
+    quality_accounts.advance(groups, tape, frames, columns, start, split)
+    with pytest.raises(ValueError, match="收盘日期"):
+        quality_accounts.advance(groups, tape, frames, columns, start, end)
+    base = groups["REPORT"]["base"]
+    base.orders[split + 1] = ()
+    with pytest.raises(ValueError, match="未处理委托"):
+        quality_accounts.advance(groups, tape, frames, columns, split, end)
+    base.orders.clear()
+    quality_accounts.advance(groups, tape, frames, columns, split, end)
+    assert quality_accounts.results(groups, tape, start, end) == expected
