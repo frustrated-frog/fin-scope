@@ -6,6 +6,7 @@ from typing import Sequence
 
 from finscope_market_data.forecast.features import ForecastSample
 from finscope_market_data.forecast.logistic import RegularizedLogisticModel
+from finscope_market_data.forecast.qualification import predict_many
 
 
 @dataclass(frozen=True)
@@ -53,27 +54,29 @@ def validate_walk_forward(
         ordered[:initial_training_size], model_code
     )
     observations: list[WalkForwardObservation] = []
-    model: RegularizedLogisticModel | None = None
-    matured_count = 0
+    matured_count = positives = 0
+    probabilities = ()
     refit_every = retraining_interval(model_code)
-    for candidate in ordered:
+    for index, candidate in enumerate(ordered):
         while (
             matured_count < len(ordered)
             and ordered[matured_count].exit_date < candidate.signal_date
         ):
+            positives += ordered[matured_count].positive
             matured_count += 1
         if matured_count < initial_training_size:
             continue
-        matured = ordered[:matured_count]
-        if model is None or len(observations) % refit_every == 0:
-            model = _fit_model(model_code, matured)
-        baseline = sum(sample.positive for sample in matured) / len(matured)
+        offset = len(observations) % refit_every
+        if offset == 0:
+            model = _fit_model(model_code, ordered[:matured_count])
+            rows = [item.features for item in ordered[index:index + refit_every]]
+            probabilities = predict_many(model, rows)
         observations.append(
             WalkForwardObservation(
                 signal_date=candidate.signal_date,
-                training_through=matured[-1].exit_date,
-                probability=model.predict(candidate.features),
-                baseline_probability=baseline,
+                training_through=ordered[matured_count - 1].exit_date,
+                probability=probabilities[offset],
+                baseline_probability=positives / matured_count,
                 actual_return=candidate.net_return,
             )
         )
@@ -134,7 +137,7 @@ def _in_sample_metrics(
     if not samples:
         return 0.0, 0.0
     model = _fit_model(model_code, samples)
-    probabilities = [model.predict(item.features) for item in samples]
+    probabilities = predict_many(model, [item.features for item in samples])
     accuracy = sum(
         (probability >= 0.5) == sample.positive
         for probability, sample in zip(probabilities, samples)

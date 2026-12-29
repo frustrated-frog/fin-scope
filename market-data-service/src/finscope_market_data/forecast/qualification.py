@@ -13,6 +13,19 @@ class ProbabilityModel(Protocol):
     def predict(self, features: Sequence[float]) -> float: ...
 
 
+def predict_many(model: ProbabilityModel, rows: Sequence[Sequence[float]]) -> tuple[float, ...]:
+    """A model receives feature rows only, in the original sample order."""
+    if not rows:
+        return ()
+    batch = getattr(model, "predict_many", None)
+    if batch is None:
+        return tuple(model.predict(row) for row in rows)
+    values = batch(rows)
+    if len(values) != len(rows):
+        raise ValueError("批量预测行数与样本不一致")
+    return values
+
+
 @dataclass(frozen=True)
 class SplitSlice:
     start_date: str
@@ -155,10 +168,10 @@ def qualify_model(
         if isinstance(model, RegularizedLogisticModel)
         else RegularizedLogisticModel.fit(training)
     )
-    calibration_raw = tuple(model.predict(item.features) for item in calibration_anchors)
+    calibration_raw = predict_many(model, [item.features for item in calibration_anchors])
     calibration_labels = tuple(item.positive for item in calibration_anchors)
     calibration = PlattCalibrator.fit(calibration_raw, calibration_labels)
-    locked_raw = tuple(model.predict(item.features) for item in locked_anchors)
+    locked_raw = predict_many(model, [item.features for item in locked_anchors])
     locked_calibrated = tuple(calibration.calibrate(value) for value in locked_raw)
     locked_labels = tuple(item.positive for item in locked_anchors)
     baseline = sum(item.positive for item in training) / len(training)

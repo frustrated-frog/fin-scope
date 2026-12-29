@@ -3,17 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import statistics
-from typing import Any, Protocol, Sequence
+from typing import Any, Sequence
 
 from sklearn.ensemble import HistGradientBoostingClassifier
 
 from finscope_market_data.forecast.features import ForecastSample
 from finscope_market_data.forecast.logistic import RegularizedLogisticModel
-from finscope_market_data.forecast.qualification import evaluate_probability_metrics
-
-
-class ProbabilityModel(Protocol):
-    def predict(self, features: Sequence[float]) -> float: ...
+from finscope_market_data.forecast.qualification import ProbabilityModel, evaluate_probability_metrics, predict_many
 
 
 @dataclass(frozen=True)
@@ -134,10 +130,13 @@ class HistogramGradientBoostingModel:
         return cls(estimator, positive_index, constant)
 
     def predict(self, features: Sequence[float]) -> float:
+        return self.predict_many([features])[0]
+
+    def predict_many(self, rows: Sequence[Sequence[float]]) -> tuple[float, ...]:
         if self.estimator is None or self.positive_class_index is None:
-            return self.constant_probability
-        probabilities = self.estimator.predict_proba([list(features)])[0]
-        return _bounded(probabilities[self.positive_class_index])
+            return (self.constant_probability,) * len(rows)
+        probabilities = self.estimator.predict_proba(rows)
+        return tuple(_bounded(row[self.positive_class_index]) for row in probabilities)
 
 
 @dataclass(frozen=True)
@@ -166,6 +165,7 @@ class ConstrainedStackingModel:
             "HISTOGRAM_GB",
             "REGIME_LOGISTIC",
         )
+        rows = [item.features for item in validation]
         labels = [item.positive for item in validation]
         baseline = sum(item.positive for item in training) / len(training)
         baseline_brier = sum(
@@ -175,8 +175,8 @@ class ConstrainedStackingModel:
         for code in model_codes:
             model = _fit_base_model(code, training)
             brier = sum(
-                (model.predict(item.features) - float(item.positive)) ** 2
-                for item in validation
+                (probability - float(label)) ** 2
+                for probability, label in zip(predict_many(model, rows), labels, strict=True)
             ) / len(validation)
             validation_scores.append(max(1e-6, baseline_brier - brier))
         weights = _capped_normalized_weights(validation_scores, cap=0.60)
@@ -190,6 +190,17 @@ class ConstrainedStackingModel:
             model.predict(features) * weight
             for _, model, weight in self.weighted_models
         ))
+
+    def predict_many(self, rows: Sequence[Sequence[float]]) -> tuple[float, ...]:
+        return self.component_predictions(rows)["STACKED"]
+
+    def component_predictions(self, rows: Sequence[Sequence[float]]) -> dict[str, tuple[float, ...]]:
+        result = {code: predict_many(model, rows) for code, model, _ in self.weighted_models}
+        result["STACKED"] = tuple(
+            _bounded(sum(result[code][i] * weight for code, _, weight in self.weighted_models))
+            for i in range(len(rows))
+        )
+        return result
 
 
 @dataclass(frozen=True)
@@ -294,16 +305,21 @@ def run_model_competition(
         ("STACKED", "受约束时序集成"),
         ("RULE_BASELINE", "确定性动量规则"),
     )
+    metrics = {code: [] for code, _ in candidates}
+    for training, validation in folds:
+        # The stack refits its components on exactly this fold after the inner weight check.
+        stack = ConstrainedStackingModel.fit(training)
+        rows = [item.features for item in validation]
+        predictions = stack.component_predictions(rows)
+        predictions["RULE_BASELINE"] = predict_many(RuleBaselineModel(), rows)
+        labels = [item.positive for item in validation]
+        baseline = sum(item.positive for item in training) / len(training)
+        for code, values in predictions.items():
+            metrics[code].append(evaluate_probability_metrics(values, labels, baseline))
+
     scored: list[tuple[float, str, str, tuple[object, ...]]] = []
     for code, name in candidates:
-        fold_metrics: list[object] = []
-        for training, validation in folds:
-            model = fit_model(code, training)
-            probabilities = [model.predict(item.features) for item in validation]
-            baseline = sum(item.positive for item in training) / len(training)
-            fold_metrics.append(evaluate_probability_metrics(
-                probabilities, [item.positive for item in validation], baseline
-            ))
+        fold_metrics = metrics[code]
         brier_std = statistics.pstdev(
             item.brier_score for item in fold_metrics
         )

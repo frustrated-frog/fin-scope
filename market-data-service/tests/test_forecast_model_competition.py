@@ -102,3 +102,61 @@ def test_constrained_stacking_weights_are_non_negative_bounded_and_normalized() 
     assert sum(weights) == pytest.approx(1.0)
     assert all(0 <= weight <= 0.60 for weight in weights)
     assert 0.01 <= model.predict(samples(1)[0].features) <= 0.99
+
+
+def test_outer_fold_component_probabilities_match_separate_fits_and_scalar_calls():
+    from finscope_market_data.forecast.model_competition import fit_model
+    from finscope_market_data.forecast.qualification import predict_many
+
+    history = samples(220)
+    training = history[:180]
+    rows = [item.features for item in history[190:]]
+    stack = ConstrainedStackingModel.fit(training)
+    estimates = stack.component_predictions(rows)
+    for code, _, _ in stack.weighted_models:
+        independent = fit_model(code, training)
+        assert estimates[code] == tuple(independent.predict(row) for row in rows)
+    assert estimates["STACKED"] == tuple(stack.predict(row) for row in rows)
+    assert predict_many(stack, rows) == estimates["STACKED"]
+
+
+def test_histogram_handles_empty_or_single_class_rows_and_rejects_truncated_outputs():
+    from types import SimpleNamespace
+    from finscope_market_data.forecast.model_competition import fit_model
+    from finscope_market_data.forecast.qualification import predict_many
+
+    model = fit_model("HISTOGRAM_GB", samples(1) * 120)
+    rows = [item.features for item in samples(2)]
+    assert predict_many(model, []) == ()
+    assert predict_many(model, rows) == (.01, .01)
+    with pytest.raises(ValueError, match="行数"):
+        predict_many(SimpleNamespace(predict_many=lambda data: (.7,)), rows)
+
+
+def test_walk_batches_stop_at_refits_and_keep_each_daily_matured_baseline(monkeypatch):
+    from finscope_market_data.forecast import walk_forward
+
+    history = samples(500)
+    fits, batches = [], []
+
+    class Fitted:
+        def __init__(self, training):
+            self.last = training[-1].exit_date
+            fits.append(self.last)
+
+        def predict_many(self, rows):
+            batches.append(len(rows))
+            return tuple(.5 + row[0] / 4 for row in rows)
+
+    monkeypatch.setattr(walk_forward, "_fit_model", lambda code, training: Fitted(training))
+    report = walk_forward.validate_walk_forward(history, model_code="HISTOGRAM_GB")
+    count = len(report.observations)
+    assert batches == [300, 60, 60, 60, count - 180]
+    signals = {item.signal_date: item for item in history}
+    for i, result in enumerate(report.observations):
+        matured = [s for s in history if s.exit_date < result.signal_date]
+        if i % 60 == 0:
+            assert fits[1 + i // 60] == matured[-1].exit_date
+        assert fits[1 + i // 60] < result.signal_date
+        assert result.probability == .5 + signals[result.signal_date].features[0] / 4
+        assert result.baseline_probability == sum(s.positive for s in matured) / len(matured)

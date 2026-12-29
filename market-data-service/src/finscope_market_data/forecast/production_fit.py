@@ -4,8 +4,9 @@ from typing import Sequence
 
 from finscope_market_data.forecast.calibration import CalibrationResult, PlattCalibrator
 from finscope_market_data.forecast.features import ForecastSample
-from finscope_market_data.forecast.model_competition import fit_model
 from finscope_market_data.forecast.logistic import RegularizedLogisticModel
+from finscope_market_data.forecast.model_competition import fit_model
+from finscope_market_data.forecast.qualification import predict_many
 
 
 def recent_split(samples: Sequence[ForecastSample], *, cutoff: str, horizon_days: int):
@@ -44,7 +45,7 @@ def fit_production_model(samples: Sequence[ForecastSample], *, cutoff: str,
                          horizon_days: int, model_code: str) -> ProductionFit:
     training, calibration = recent_split(samples, cutoff=cutoff, horizon_days=horizon_days)
     model = fit_model(model_code, training)
-    raw = tuple(model.predict(item.features) for item in calibration)
+    raw = predict_many(model, [item.features for item in calibration])
     labels = tuple(item.positive for item in calibration)
     calibrator = PlattCalibrator.fit(raw, labels)
     explanation = model if isinstance(model, RegularizedLogisticModel) else RegularizedLogisticModel.fit(training)
