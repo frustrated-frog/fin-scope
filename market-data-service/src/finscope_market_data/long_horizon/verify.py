@@ -12,6 +12,7 @@ from .protocol import CANDIDATES, CAPITAL, END, FIRST_SIGNAL, MATCHES
 from .signals import LABELS
 
 PREFIXES = (date(2022, 12, 30), date(2023, 12, 29), date(2024, 12, 31))
+ONE = Decimal("1")
 
 
 def require(ok, reason):
@@ -20,7 +21,13 @@ def require(ok, reason):
 
 
 def cents(value):
-    return int((Decimal(str(value)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    # Ordinary prices and booked amounts often land exactly on an integer cent.
+    # Keep fractional cents, half-cent ties and large values on the decimal path.
+    if isinstance(value, float):
+        scaled = float(value) * 100
+        if abs(scaled) < 1e12 and scaled.is_integer():
+            return int(scaled)
+    return int((Decimal(str(value)) * 100).quantize(ONE, rounding=ROUND_HALF_UP))
 
 
 def transaction(event, prior, bar, volume, sellable, *, friction=1):

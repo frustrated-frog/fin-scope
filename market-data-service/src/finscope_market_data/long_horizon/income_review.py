@@ -75,10 +75,12 @@ def check_limits(books, restored):
 
 class RevisedAccount(income_execution.HistoricalAccount):
     def _distribution(self, today, prior, code, pos, bar, terms, stats, changes):
-        key = today, code
         reference = float(bar["previous"])
-        if (not terms and bar["close"] > 0 and income_notices.RIGHTS.get(key)
-                == (verify.cents(pos.mark), verify.cents(reference))):
+        if not terms and pos.mark == reference and not bar["ex"] and code not in self.adjusted_marks:
+            return
+        key = today, code
+        rights = income_notices.RIGHTS.get(key)
+        if rights and not terms and bar["close"] > 0 and rights == (verify.cents(pos.mark), verify.cents(reference)):
             stats["RIGHTS_DECLINED"] += 1
             self.events.append(dict(day=today, code=code, kind="RIGHTS_DECLINED", prior=pos.mark,
                                     reference=reference, credited=0., bonus=0))

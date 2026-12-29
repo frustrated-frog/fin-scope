@@ -99,7 +99,8 @@ class ReviewedAccount(early_accounts.EarlyAccount):
             kind = None
             if expected and not terms and reference == expected == pos.mark:
                 kind = "RESUMED"
-            if not terms and RIGHTS.get((today, code)) == (round(pos.mark * 100), round(reference * 100)):
+            rights = RIGHTS.get((today, code))
+            if rights and not terms and rights == (round(pos.mark * 100), round(reference * 100)):
                 kind = "RIGHTS_DECLINED"
             if kind:
                 stats[kind] += 1

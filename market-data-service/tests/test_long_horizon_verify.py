@@ -1,12 +1,25 @@
 from copy import deepcopy
 from dataclasses import replace
 from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
 
 import numpy as np
 import pytest
 
 from finscope_market_data.long_horizon import analysis, market, protocol, replay, results, verify
 from test_long_horizon_replay import fixture_tape
+
+
+def test_fast_cents_preserves_decimal_rounding_for_prices_pnl_and_half_cent_ties():
+    samples = [0., 0, -0., .285, 1.005, -1.005, 42.055, 12.34, -.29, Decimal("100.005"),
+               1e10, 1e15, np.float32(1.005), np.float64(-10.015)]
+    values = np.random.default_rng(620).integers(-10**9, 10**9, 2000)
+    for amounts in (values / 100, values / 100 + .005, values / 10_000):
+        samples.extend(amounts)
+        samples.extend(amounts.tolist())
+    for value in samples:
+        expected = int((Decimal(str(value)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        assert verify.cents(value) == expected
 
 
 def quotes():
