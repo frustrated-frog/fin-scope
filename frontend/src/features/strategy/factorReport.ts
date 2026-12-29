@@ -1,4 +1,9 @@
 export const groups = {
+  RISK_PATH: {
+    title: '隔夜强度与波动预算',
+    method: '原分红组合占 75%，前 11 个月隔夜强度占 25%。沪深 300 近 20 日年化波动超过 18% 时按比例降低下月目标仓位。',
+    rules: ['RISK_PATH', 'BALANCED', 'OVERNIGHT', 'RISK_BASE', 'FIXED', 'LAG_RISK'],
+  },
   DURABLE: {
     title: '持续盈利与估值',
     method: '原组合占一半，另两项等权考察低估值和五次财务截面的盈利水平。',
@@ -11,6 +16,7 @@ export const groups = {
   },
 };
 export const names: Record<string, string> = {
+  RISK_PATH: '隔夜强势降仓', RISK_BASE: '原组合同比降仓', FIXED: '隔夜固定 75% 倍率', LAG_RISK: '隔夜再滞后一月',
   BALANCED: '原分红组合', DURABLE: '持续盈利与估值', ELIGIBLE: '仅限估值有效池', VALUE: '仅加低估值',
   QUALITY: '仅加盈利', LATE: '估值再滞后一月', UNBUFFERED: '取消优先留仓',
   NO_BANK: '主组去银行', BASE_NO_BANK: '原组去银行', STEADY_PATH: '跑赢频率与过滤', COMMON: '仅限行情有效池',
@@ -22,8 +28,15 @@ export const modes = { cash: '空仓重启', carry: '连续持有' };
 export const criteria: Record<string, string> = {
   positive: '净收益为正', beatsBase: '跑赢原组合', beatsFunds: '跑赢两只基金', drawdown: '回撤增加不超过 3 点',
   friction: '摩擦加倍仍胜原组', delay: '延迟成交仍胜原组', nonbank: '去银行后仍胜原组', paired: '正月均差且校正 p < 0.05',
-  reconciled: '无待核对账本', rolling: '重启和连续均过半胜原组',
+  reconciled: '无待核对账本', rolling: '重启和连续均过半胜原组', stressDrawdown: '停牌折价后回撤达标',
+  beatsRiskBase: '胜同仓位原组合', beatsFixed: '胜固定倍率隔夜组',
 };
+
+export function gateKeys(primary: FactorStudy['primary']) {
+  const extra = primary === 'RISK_PATH' ? ['stressDrawdown', 'beatsRiskBase', 'beatsFixed'] :
+    [primary === 'DURABLE' ? 'nonbank' : 'rolling'];
+  return ['positive', 'beatsBase', 'beatsFunds', 'drawdown', 'friction', 'delay', 'paired', 'reconciled', ...extra];
+}
 
 export type Mode = keyof typeof modes;
 export type Era = keyof typeof eras;
@@ -45,6 +58,8 @@ export type Part = Range & {
   gates: Record<string, boolean>; tests: Test[]; checks: { accounts: number; fills: number; priceChecks: number };
   pending: Record<string, number>; prefixes: number; staleMonths?: number;
   seats?: Record<string, { bank: number; slots: number }>;
+  risk?: { months: number; reduced: number; average: number; minimum: number; peak: number; day: string; required: number };
+  stress?: Record<string, { days: number; peak: number; drawdown: number }>;
 };
 export type FactorStudy = {
   primary: keyof typeof groups; base: 'BALANCED'; digest: string; plan: string; family: number;
@@ -69,7 +84,31 @@ function validAnnual(p: Part, rule: string, mode: Mode) {
     a.flagged === rows.filter(r => r[mode][rule].flagged).length && [a.low, a.median, a.high, a.best].every(finite);
 }
 
+function validRisk(p: Part, era: Era) {
+  const { risk, stress, gates, metrics } = p;
+  if (!risk || !stress || risk.required !== (era === 'past' ? .05 : -.03)) {
+    return false;
+  }
+  const enough = (a: number, b: number) => a >= b + risk.required - 1e-12;
+  const net = metrics.RISK_PATH.base.net;
+  return risk.months === counts[era] + (era === 'latest' ? 12 : 11) &&
+    Number.isInteger(risk.reduced) && risk.reduced >= 0 && risk.reduced <= risk.months &&
+    risk.minimum > 0 && risk.average >= risk.minimum && risk.average <= 1 &&
+    finite(risk.peak) && risk.peak >= 0 && near(risk.minimum, .18 / Math.max(.18, risk.peak)) &&
+    /^\d{4}-\d{2}-\d{2}$/.test(risk.day) && risk.day < p.end &&
+    gates.drawdown === enough(metrics.RISK_PATH.base.drawdown, metrics.OVERNIGHT.base.drawdown) &&
+    gates.stressDrawdown === enough(stress.RISK_PATH.drawdown, stress.OVERNIGHT.drawdown) &&
+    gates.beatsFixed === (net > metrics.FIXED.base.net) && gates.beatsRiskBase === (net > metrics.RISK_BASE.base.net) &&
+    groups.RISK_PATH.rules.every(k => {
+      const s = stress[k];
+      return Number.isInteger(s.days) && s.days >= 0 && s.peak >= 0 && s.peak <= 1 &&
+        s.drawdown >= -1 && s.drawdown <= 0 && (s.days > 0 || (s.peak === 0 && near(s.drawdown, metrics[k].base.drawdown)));
+    });
+}
+
 function validPart(p: Part, era: Era, data: FactorStudy) {
+  const gates = gateKeys(data.primary);
+  const budget = data.primary === 'RISK_PATH';
   const rules = groups[data.primary].rules;
   const refs = ['000300', '510300', era === 'past' ? '510880' : '512890'];
   const t = p.tests[0];
@@ -77,9 +116,10 @@ function validPart(p: Part, era: Era, data: FactorStudy) {
   return p.windows.length === counts[era] && p.checks.accounts === (counts[era] + 1) * 5 * rules.length &&
     p.checks.fills === p.checks.priceChecks && p.years[0].start === p.start && p.years[p.years.length - 1].end === p.end &&
     refs.every(k => near(total(k), p.refs[k])) && t.left === data.primary && t.right === data.base &&
-    t.months === counts[era] + 11 && p.tests.length === 9 &&
+    t.months === counts[era] + 11 && p.tests.length === (budget ? 7 : 9) &&
     [t.mean, t.lower, t.upper, t.adjusted].every(v => v === null || finite(v)) &&
-    Object.keys(p.gates).length === 9 && Object.entries(p.gates).every(([k, v]) => criteria[k] && typeof v === 'boolean') &&
+    Object.keys(p.gates).length === gates.length && gates.every(k => typeof p.gates[k] === 'boolean') &&
+    (budget ? validRisk(p, era) : !p.risk && !p.stress) &&
     rules.every(rule => {
       const variants = p.metrics[rule];
       const attr = p.attribution[rule];
@@ -97,7 +137,7 @@ export function validStudy(data: FactorStudy, through: string) {
   try {
     const keys: Era[] = data.primary === 'DURABLE' ? ['middle', 'latest'] : ['past', 'middle', 'latest'];
     return data.base === 'BALANCED' && data.parts.latest?.end === through && Object.keys(data.parts).length === keys.length &&
-      /^[a-f0-9]{64}$/.test(data.digest) && data.family === 9 * keys.length &&
+      /^[a-f0-9]{64}$/.test(data.digest) && data.family === (data.primary === 'RISK_PATH' ? 21 : 9 * keys.length) &&
       keys.every(k => validPart(data.parts[k]!, k, data)) &&
       data.passed === keys.every(k => Object.values(data.parts[k]!.gates).every(Boolean));
   } catch {

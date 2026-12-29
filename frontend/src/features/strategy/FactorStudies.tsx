@@ -69,18 +69,24 @@ function Compare({ data, part, rule, choose }: Choice & { data: FactorStudy; cho
       })}</tbody>
     </table>
     <p>成本含费用与滑点，按初始本金计算。原组等权衡量下行风险、连续分红和市场调整强度。</p>
+    {part.risk && <p>动态仓位组在 {part.risk.months} 次月末信号中降仓 {part.risk.reduced} 次，
+      平均目标仓位 {(part.risk.average * 95).toFixed(1)}%，最低 {(part.risk.minimum * 95).toFixed(1)}%
+      （{part.risk.day} 指数年化波动 {(part.risk.peak * 100).toFixed(1)}%）。固定组目标 71.25%。</p>}
   </section>;
 }
 
 function Checks({ data, part }: { data: FactorStudy; part: Part }) {
   const test = part.tests[0];
   const gates = Object.entries(part.gates);
+  const limit = part.risk?.required;
+  const labels = limit == null ? criteria : { ...criteria, drawdown:
+    limit > 0 ? '较隔夜组回撤改善至少 5 点' : '较隔夜组回撤加深不超 3 点' };
   const pending = Object.values(part.pending).reduce((a, b) => a + b, 0);
   return <section className="lh-panel factor-checks">
     <header><h4>主组验收 · {names[data.primary]}</h4>
       <span>本段通过 {gates.filter(([, v]) => v).length} / {gates.length} 项</span></header>
     <dl className="lh-q-checks">{gates.map(([key, pass]) =>
-      <div key={key}><dt>{criteria[key]}</dt><dd className={pass ? 'factor-pass' : 'lh-warn'}>{pass ? '通过' : '未过'}</dd></div>)}</dl>
+      <div key={key}><dt>{labels[key]}</dt><dd className={pass ? 'factor-pass' : 'lh-warn'}>{pass ? '通过' : '未过'}</dd></div>)}</dl>
     <p>主组减原组，{test.months} 个完整月。
       {test.mean === null || test.lower === null || test.upper === null ? '样本不足。' :
         <>月均差 <b className={tone(test.mean)}>{signed(test.mean, 3)} 点</b>，
@@ -110,6 +116,7 @@ function Years({ part, rule }: Choice) {
 }
 
 function Stress({ part, rule }: Choice) {
+  const stress = part.stress?.[rule];
   return <section className="lh-panel">
     <header><h4>成交与资金压力 · {names[rule]}</h4><span>相同情景下比较</span></header>
     <table aria-label="成交与资金压力">
@@ -123,6 +130,8 @@ function Stress({ part, rule }: Choice) {
       })}</tbody>
     </table>
     <p>每组使用自己的标准账户产生月末目标，分别按现金、整手、停牌和涨跌停约束撮合。</p>
+    {stress && <p>标准账户有 {stress.days} 天持有缺少成交价的股票，最高占净值 {(stress.peak * 100).toFixed(2)}%。
+      这部分市值折价 20% 后最大回撤 <b className={tone(stress.drawdown)}>{pct(stress.drawdown)}</b>，只调整估值。</p>}
   </section>;
 }
 

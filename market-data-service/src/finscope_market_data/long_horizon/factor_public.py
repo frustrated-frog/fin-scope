@@ -8,6 +8,7 @@ from . import archive, protocol, results, style_funds
 BASELINE = "3783d2034f3ce20b112fbc8c30abe8858fef839d7109a53357174add2e2060aa"
 STYLES = "986b02475aca995dd5461b60a72fcf24c3c4f19f3ea543fe9a628be1684f0264"
 STUDIES = {
+    "overnight-budget-v1": ("隔夜强度与波动预算", "3aa5e8b4588df28b3749729c1de3191518f9f463f71888a3b60e198607209c08"),
     "steady-path-v1": ("跑赢频率与隔夜风险", "972fcad0f30cec90c2b759db88550115ecabd7de382c9966cef6b3c1a76adab4"),
     "durable-value-v1": ("持续盈利与估值", "e560766d980c2fdf0dd4c0fa818cbed1456fe57d3b36170d2c3d1df20f05e587"),
 }

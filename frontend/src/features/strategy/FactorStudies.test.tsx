@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { readAlphaReport } from './alphaReportRead';
 import { FactorStudies } from './FactorStudies';
 import { LongHorizon } from './LongHorizon';
-import { cases, criteria, groups, validStudy, type Era, type FactorStudy, type Part } from './factorReport';
+import { cases, gateKeys, groups, validStudy, type Era, type FactorStudy, type Part } from './factorReport';
 import type { Ready } from './longHorizonReport';
 
 vi.mock('./alphaReportRead', () => ({ readAlphaReport: vi.fn() }));
@@ -32,17 +32,23 @@ function part(era: Era, primary: FactorStudy['primary']): Part {
     metrics: map(rules, k => map(Object.keys(cases), () => ({ net: nets[k], drawdown: -.2, pending: 0, fills: 10,
       exposure: .9, basisGaps: 0, costRate: .02 })) as Part['metrics'][string]),
     pending: map(rules, () => 0), attribution: map(rules, () => ({ gains: [['000001', 200]], losses: [['000002', -40]] })),
-    gates: map(Object.keys(criteria).filter(k => k !== (primary === 'DURABLE' ? 'rolling' : 'nonbank')), k => k !== 'paired'),
+    gates: map(gateKeys(primary), k => k !== 'paired' &&
+      !(primary === 'RISK_PATH' && era === 'past' && ['drawdown', 'stressDrawdown'].includes(k))),
+    ...(primary === 'RISK_PATH' && {
+      risk: { months: n + (era === 'latest' ? 12 : 11), reduced: 2, average: .98, minimum: .5,
+        peak: .36, day: start, required: era === 'past' ? .05 : -.03 },
+      stress: map(rules, () => ({ peak: 0, days: 0, drawdown: -.2 })),
+    }),
     annual: map(rules, k => ({ cash: stat(nets[k], k === primary), carry: stat(k === primary ? .18 : .1, k === primary) })),
-    tests: Array.from({ length: 9 }, () => ({ left: primary, right: 'BALANCED', months: n + 11,
+    tests: Array.from({ length: primary === 'RISK_PATH' ? 7 : 9 }, () => ({ left: primary, right: 'BALANCED', months: n + 11,
       mean: .001, adjusted: .8, lower: -.02, upper: .02 })),
     checks: { accounts: (n + 1) * 5 * rules.length, fills: 10, priceChecks: 10 }, prefixes: 4,
   };
 }
 
 function study(primary: FactorStudy['primary'] = 'DURABLE'): FactorStudy {
-  const past = primary === 'STEADY_PATH';
-  return { primary, base: 'BALANCED', plan: '12345678', passed: false, family: past ? 27 : 18,
+  const past = primary !== 'DURABLE';
+  return { primary, base: 'BALANCED', plan: '12345678', passed: false, family: primary === 'RISK_PATH' ? 21 : past ? 27 : 18,
     digest: (past ? 'a' : 'b').repeat(64), parts: { ...(past && { past: part('past', primary) }),
       middle: part('middle', primary), latest: part('latest', primary) } };
 }
@@ -134,4 +140,26 @@ test('missing local summaries do not cause execution or network requests', () =>
   render(<FactorStudies report={{ through } as Ready} />);
   expect(screen.getByRole('status')).toHaveTextContent('没有封存');
   expect(readAlphaReport).not.toHaveBeenCalled();
+});
+
+test('exposure and haircut thresholds bind to the original overnight control', async () => {
+  const data = study('RISK_PATH');
+  expect(validStudy(data, through)).toBe(true);
+  const p = data.parts.past!;
+  p.gates.drawdown = true;
+  expect(validStudy(data, through)).toBe(false);
+  p.gates.drawdown = false;
+  p.risk!.minimum = .75;
+  expect(validStudy(data, through)).toBe(false);
+  p.risk!.minimum = .5;
+  p.stress!.FIXED.drawdown = -.7;
+  expect(validStudy(data, through)).toBe(false);
+  p.stress!.FIXED = { days: 5, peak: .06, drawdown: -.23 };
+  render(<FactorStudies report={inline(data)} />);
+  expect(screen.getByText(/60 次月末信号中降仓 2 次/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '2013–2019' }));
+  fireEvent.click(screen.getByRole('button', { name: '隔夜固定 75% 倍率' }));
+  expect(screen.getByText(/标准账户有 5 天/)).toHaveTextContent('-23.00%');
+  expect(screen.getByText('较隔夜组回撤改善至少 5 点')).toBeInTheDocument();
+  expect(screen.getByText(/21 项 Holm/)).toBeInTheDocument();
 });
