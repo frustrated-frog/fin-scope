@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from finscope_market_data.long_horizon import durable as model, earnings_inputs, signals
+from finscope_market_data.long_horizon import durable_study as study
 
 
 def inputs():
@@ -75,3 +76,31 @@ def test_matched_bank_exclusions_and_buffer_do_not_mutate_baseline():
         assert len(targets) == 20
     assert sample.audit == model.section(original, data.through(day)).audit
     assert list(original.scores) == [model.BASE]
+
+
+def test_sector_audit_excludes_unknown_industry_and_same_name_banks_from_matched_arms():
+    codes, data, day = inputs()
+    frame = SimpleNamespace(codes=codes, returns=np.random.default_rng(24).normal(size=(60, len(codes))))
+    original = SimpleNamespace(frame=frame, scores={model.BASE: np.ones(len(codes))},
+                               prices=dict.fromkeys(codes, 10.), audit=dict(day=day, scoreDigest="sample"))
+    sample = model.section(original, data)
+    books = {k: {"base": {"selections": [dict(day=day, targets=sample.choose(k, {}))]}} for k in model.RULES}
+    result = study.exposures(books, {0: sample})
+    assert result[model.MAIN][0]["bank"] == 1
+    assert result["NO_BANK"][0]["bank"] == result["BASE_NO_BANK"][0]["unknown"] == 0
+    books["NO_BANK"]["base"]["selections"][0]["targets"][0] = str(codes[0])
+    with pytest.raises(ValueError, match="候选范围"):
+        study.exposures(books, {0: sample})
+
+
+def test_replay_refuses_modified_inputs_before_loading_prices(tmp_path, monkeypatch):
+    monkeypatch.setattr(study.store, "parent", lambda root: {})
+    monkeypatch.setattr(model, "load", lambda root, parent: (None, "changed"))
+    with pytest.raises(ValueError, match="月末估值"):
+        study.run(tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_replay_requires_registered_periods():
+    with pytest.raises(ValueError, match="缺少区间"):
+        study.validate(None, {}, {"latest": {}})
