@@ -42,6 +42,7 @@
 ):not(:where(
   [data-flow-surface], .glass-workspace *, .agent-message,
   .strategy-mode-shell *, .mp-hud-station *, .ic-workbench *, .fd *, .major-events *, .settings-center *,
+  .financials-page *, .market-intel-page *,
   [role="dialog"], [role="dialog"] *, [aria-modal="true"] *,
   [class*="-drawer"], [class*="-drawer"] *, [class*="-modal"], [class*="-modal"] *,
   [class*="-overlay"], [class*="-overlay"] *,

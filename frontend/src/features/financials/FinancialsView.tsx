@@ -6,6 +6,7 @@ import { FinancialStatementTable } from './FinancialStatementTable';
 import { GlobalCompanySearch } from './GlobalCompanySearch';
 import { ResearchReportAnalysisPanel } from './ResearchReportAnalysisPanel';
 import { ValuationPanel } from './ValuationPanel';
+import './FinancialsTheme.css';
 import {
   defaultReportPeriod,
   formatMetric,

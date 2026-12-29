@@ -24,6 +24,7 @@ import {
   MarketIntelRefreshRun
 } from './marketIntelTypes';
 import { QuantResearchEntryIntent } from '../strategy/quantTypes';
+import './MarketIntelTheme.css';
 
 const POLL_DELAY_MS = 650;
 const AGENT_MAX_POLL_ATTEMPTS = 185;

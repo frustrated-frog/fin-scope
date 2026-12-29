@@ -1,0 +1,218 @@
+/* ============================================================================
+   FinScope Market Intel (资金行为) — Starlight Glass Capital Flow Terminal
+   Harmonizes hero controls, core capital KPIs, evidence tape, rule/evaluation
+   cards, Agent interpretation, Dragon-Tiger table, and intraday replay.
+   ============================================================================ */
+
+.market-intel-page {
+  --mi-panel: linear-gradient(180deg, rgba(18, 30, 46, 0.56) 0%, rgba(12, 21, 33, 0.48) 100%);
+  --mi-panel-soft: rgba(12, 21, 33, 0.38);
+  --mi-inset: rgba(10, 18, 29, 0.46);
+  --mi-control: rgba(14, 24, 38, 0.64);
+  --mi-hover: rgba(99, 220, 206, 0.085);
+  --mi-line: rgba(145, 188, 226, 0.16);
+  --mi-line-soft: rgba(145, 188, 226, 0.09);
+  --mi-line-strong: rgba(145, 188, 226, 0.28);
+  --mi-shadow: 0 14px 36px rgba(3, 9, 20, 0.22), inset 0 1px 0 rgba(215, 236, 255, 0.10);
+
+  --mi-ink: #eef5fc;
+  --mi-ink-soft: #c7d7e7;
+  --mi-muted: #93abc2;
+  --mi-faint: #738ba2;
+
+  --mi-cyan: #63dcce;
+  --mi-cyan-soft: rgba(99, 220, 206, 0.14);
+  --mi-blue: #6ec1f8;
+  --mi-blue-soft: rgba(110, 193, 248, 0.14);
+  --mi-amber: #f5b84c;
+  --mi-in: #ff8581;
+  --mi-out: #59d3ac;
+  --mi-mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
+
+  display: grid;
+  gap: 12px;
+  color: var(--mi-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-shell[data-theme="light"] .market-intel-page {
+  --mi-panel: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(244, 248, 252, 0.80) 100%);
+  --mi-panel-soft: rgba(244, 248, 252, 0.66);
+  --mi-inset: rgba(235, 242, 249, 0.64);
+  --mi-control: rgba(255, 255, 255, 0.92);
+  --mi-hover: rgba(0, 118, 111, 0.07);
+  --mi-line: rgba(30, 64, 104, 0.15);
+  --mi-line-soft: rgba(30, 64, 104, 0.09);
+  --mi-line-strong: rgba(30, 64, 104, 0.28);
+  --mi-shadow: 0 10px 26px rgba(16, 36, 62, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+
+  --mi-ink: #0f1d2b;
+  --mi-ink-soft: #2c4156;
+  --mi-muted: #52687e;
+  --mi-faint: #6c8297;
+
+  --mi-cyan: #00766f;
+  --mi-cyan-soft: rgba(0, 118, 111, 0.11);
+  --mi-blue: #1d63b8;
+  --mi-blue-soft: rgba(29, 99, 184, 0.11);
+  --mi-amber: #a86612;
+  --mi-in: #c93b3b;
+  --mi-out: #13845c;
+}
+
+/* Unified Glass Shells */
+.market-intel-page :is(
+  .market-intel-hero,
+  .market-intel-metrics,
+  .market-intel-ledger,
+  .market-intel-rule,
+  .market-intel-evaluation,
+  .market-intel-agent,
+  .dragon-tiger-panel,
+  .market-intel-first-run,
+  .capital-research-bridge
+) {
+  border: 1px solid var(--mi-line);
+  border-radius: 12px;
+  background: var(--mi-panel);
+  backdrop-filter: blur(12px) saturate(125%);
+  -webkit-backdrop-filter: blur(12px) saturate(125%);
+  box-shadow: var(--mi-shadow);
+  color: var(--mi-ink);
+}
+
+.market-intel-page .market-intel-hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 46% 120% at 8% 0%, rgba(99, 220, 206, 0.11), transparent 60%),
+    var(--mi-panel);
+}
+
+.market-intel-page .market-intel-hero::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 16px;
+  width: 180px;
+  height: 2px;
+  background: linear-gradient(90deg, var(--mi-cyan), var(--mi-blue), transparent);
+}
+
+.market-intel-page .market-intel-kicker {
+  color: var(--mi-cyan);
+  font-family: var(--mi-mono);
+  letter-spacing: 0.08em;
+}
+
+.market-intel-page .market-intel-controls select {
+  border-color: var(--mi-line);
+  border-radius: 8px;
+  background: var(--mi-control);
+  color: var(--mi-ink);
+}
+
+/* Mode Segmented Switch */
+.market-intel-page .capital-replay-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  padding: 4px;
+  border: 1px solid var(--mi-line);
+  border-radius: 10px;
+  background: var(--mi-panel);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.market-intel-page .capital-replay-nav button {
+  padding: 6px 16px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--mi-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.market-intel-page .capital-replay-nav button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--mi-cyan) 44%, var(--mi-line));
+  background: var(--mi-cyan-soft);
+  color: var(--mi-cyan);
+  font-weight: 700;
+}
+
+/* Core Capital Metric Grid */
+.market-intel-page .market-intel-metric-grid {
+  border-color: var(--mi-line-soft);
+  background: var(--mi-line-soft);
+  border-radius: 10px;
+}
+
+.market-intel-page .market-intel-metric-grid > div {
+  background: var(--mi-inset);
+}
+
+.market-intel-page .market-intel-metric-grid dd {
+  font-family: var(--mi-mono);
+  font-weight: 700;
+  color: var(--mi-ink);
+}
+
+.market-intel-page .market-intel-metric-grid > div.flow-in dd,
+.market-intel-page .market-intel-flow.in {
+  color: var(--mi-in);
+}
+
+.market-intel-page .market-intel-metric-grid > div.flow-out dd,
+.market-intel-page .market-intel-flow.out {
+  color: var(--mi-out);
+}
+
+/* Evidence Tape & Inner Cards */
+.market-intel-page .market-intel-evidence-row {
+  border-bottom-color: var(--mi-line-soft);
+}
+
+.market-intel-page .market-intel-evidence-row:hover {
+  background: var(--mi-hover);
+}
+
+.market-intel-page .market-intel-evidence-row :is(time, strong, .market-intel-flow) {
+  font-family: var(--mi-mono);
+}
+
+.market-intel-page .market-intel-amount-track {
+  background: var(--mi-inset);
+}
+
+.market-intel-page .market-intel-agent-observations > article,
+.market-intel-page .market-intel-hypothesis,
+.market-intel-page .market-intel-evaluation-row,
+.market-intel-page .market-intel-evaluation-stats > div {
+  border-color: var(--mi-line-soft);
+  background: var(--mi-inset);
+}
+
+.market-intel-page .market-intel-evaluation-stats {
+  background: var(--mi-line-soft);
+}
+
+/* Dragon-Tiger Table Polish */
+.market-intel-page .dragon-tiger-panel table {
+  font-variant-numeric: tabular-nums;
+}
+
+.market-intel-page .dragon-tiger-panel thead th {
+  background: var(--mi-inset);
+  color: var(--mi-muted);
+  border-bottom: 1px solid var(--mi-line);
+}
+
+.market-intel-page .dragon-tiger-panel tbody td {
+  border-bottom: 1px solid var(--mi-line-soft);
+  font-family: var(--mi-mono);
+}
