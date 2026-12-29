@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { readAlphaReport } from './alphaReportRead';
 import { FactorStudies } from './FactorStudies';
+import { LongHorizon } from './LongHorizon';
 import { cases, criteria, groups, validStudy, type Era, type FactorStudy, type Part } from './factorReport';
 import type { Ready } from './longHorizonReport';
 
@@ -106,6 +107,27 @@ test('deferred requests must match both parents and are cancelled on exit', asyn
   expect(await screen.findByText('主组验收 · 持续盈利与估值')).toBeInTheDocument();
   view.unmount();
   expect(vi.mocked(readAlphaReport).mock.calls[1][1].aborted).toBe(true);
+});
+
+test('a direct visit checks only the factor archive, supports retry and loads other pages on demand', async () => {
+  const read = vi.mocked(readAlphaReport);
+  read.mockResolvedValueOnce({ ...inline(study()), status: 'READY' });
+  read.mockResolvedValueOnce({ ...inline(study()), baseline: 'a'.repeat(64), styles: 'b'.repeat(64), status: 'READY' });
+  read.mockResolvedValueOnce({ status: 'NOT_RUN', through, archive: { rows: [], summary: { holdout: { count: 0 } } } });
+  const original = window.location.href;
+  try {
+    render(<LongHorizon initialView="factors" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('不一致');
+    fireEvent.click(screen.getByRole('button', { name: '重新读取' }));
+    expect(await screen.findByText('主组验收 · 持续盈利与估值')).toBeInTheDocument();
+    expect(read.mock.calls.map(([q]) => q.mode)).toEqual(['longHorizonFactors', 'longHorizonFactors']);
+    fireEvent.click(screen.getByRole('button', { name: '策略对照' }));
+    expect(read.mock.calls[2][0].mode).toBe('longHorizon');
+    expect(read.mock.calls[1][1].aborted).toBe(true);
+    await screen.findByText(/完整回放尚未封存/);
+  } finally {
+    window.history.replaceState(null, '', original);
+  }
 });
 
 test('missing local summaries do not cause execution or network requests', () => {

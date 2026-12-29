@@ -7,13 +7,13 @@ import { money, pct, signed, tone, type Ready } from './longHorizonReport';
 import './FactorStudies.css';
 
 type Response = { status: string; through: string; baseline: string; styles: string; factorStudies?: FactorCatalog };
-type State = { source?: Ready; data?: FactorCatalog; error?: string; loading?: boolean };
+type State = { source?: Ready; through?: string; data?: FactorCatalog; error?: string; loading?: boolean };
 type Choice = { part: Part; rule: string };
 const fund = (p: Part) => '510880' in p.refs ? '510880' : '512890';
 
-function useFactors(report: Ready): State {
-  const [state, update] = useState<State>({});
-  const deferred = report.factorDeferred && !report.factorStudies;
+function useFactors(report?: Ready): State {
+  const [state, update] = useState<State>({ loading: true });
+  const deferred = !report || (report.factorDeferred && !report.factorStudies);
   useEffect(() => {
     if (!deferred) {
       return;
@@ -27,11 +27,17 @@ function useFactors(report: Ready): State {
       if (request.signal.aborted) {
         return;
       }
-      if (result.status !== 'READY' || result.baseline !== report.digest || !report.styleFunds ||
-          result.styles !== report.styleFunds.digest || result.through !== report.through || !result.factorStudies) {
+      if (!report && result.status === 'NOT_RUN') {
+        update({});
+        return;
+      }
+      const matches = report ? result.baseline === report.digest && report.styleFunds &&
+        result.styles === report.styleFunds.digest && result.through === report.through :
+        [result.baseline, result.styles].every(hash => /^[a-f0-9]{64}$/.test(hash));
+      if (result.status !== 'READY' || !matches || !result.factorStudies || !result.through) {
         throw new Error('因子实验与当前研究或基金参照不一致，请重新读取。');
       }
-      update({ source: report, data: result.factorStudies });
+      update({ source: report, through: result.through, data: result.factorStudies });
     }).catch(error => {
       if (!request.signal.aborted) {
         update({ source: report, error: error instanceof Error ? error.message : '因子实验暂时无法读取。' });
@@ -43,7 +49,7 @@ function useFactors(report: Ready): State {
     };
   }, [deferred, report]);
   return deferred ? (state.source === report ? state : { loading: true }) :
-    { data: report.factorStudies, error: report.factorError };
+    { data: report.factorStudies, through: report.through, error: report.factorError };
 }
 
 function Compare({ data, part, rule, choose }: Choice & { data: FactorStudy; choose: (rule: string) => void }) {
@@ -201,14 +207,14 @@ function Catalog({ data, through }: { data: FactorCatalog; through: string }) {
   </div>;
 }
 
-export function FactorStudies({ report }: { report: Ready }) {
-  const { loading, data, error } = useFactors(report);
+export function FactorStudies({ report }: { report?: Ready }) {
+  const { loading, data, error, through } = useFactors(report);
   if (loading) {
     return <p role="status">正在核对因子实验摘要…</p>;
   }
   if (error) {
     return <p role="alert">{error}</p>;
   }
-  return data ? <Catalog data={data} through={report.through} /> :
+  return data && through ? <Catalog data={data} through={through} /> :
     <p role="status">本次快照没有封存的因子实验，其他研究仍可查阅。</p>;
 }

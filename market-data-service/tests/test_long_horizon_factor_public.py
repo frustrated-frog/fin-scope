@@ -31,10 +31,21 @@ def test_only_sealed_summaries_no_commands_or_creation(tmp_path, monkeypatch):
         for change in (dict(version=2), dict(action="SWITCH"), dict(date="2026-12-25"), dict(capital=10000)):
             assert client.post(ROUTE, json=dict(QUERY, **change)).status_code == 422
         install(tmp_path, monkeypatch)
+        assert client.post(ROUTE, json=QUERY).status_code == 422
+        original = dict(digest=public.BASELINE)
+        styles = dict(digest="old")
+        monkeypatch.setattr(public.results, "read", lambda root: original)
+        monkeypatch.setattr(public.style_funds, "read", lambda root, end, record: styles)
+        assert client.post(ROUTE, json=QUERY).status_code == 422
+        styles["digest"] = public.STYLES
         result = client.post(ROUTE, json=QUERY).json()
         assert result["status"] == "READY" and result["through"] == str(protocol.END)
         assert (result["baseline"], result["styles"]) == (public.BASELINE, public.STYLES)
         assert result["factorStudies"]["studies"][0]["parts"]["latest"] == {"years": [{"net": .1}]}
+        original["digest"] = "replaced"
+        assert client.post(ROUTE, json=QUERY).status_code == 422
+        monkeypatch.setattr(public.results, "read", lambda root: {}["missing"])
+        assert client.post(ROUTE, json=QUERY).status_code == 422
 
 
 def test_online_defers_without_opening_evidence_and_offline_binds_both_parents(tmp_path, monkeypatch):

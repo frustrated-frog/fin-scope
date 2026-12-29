@@ -1073,7 +1073,7 @@ class PaperLab:
                         raise ValueError("长周期选股仅支持已封存的第一版研究")
                     if query.mode == "longHorizonFactors":
                         from ..long_horizon import factor_public
-                        return Response(factor_public.payload(self.path.parent), media_type="application/json")
+                        return Response(factor_public.payload(self.path.parent, direct=True), media_type="application/json")
                     from ..long_horizon import desk, earnings_public, income_public
                     if query.mode == "longHorizonIncome":
                         return income_public.report(self.path.parent)

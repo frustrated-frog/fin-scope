@@ -248,10 +248,14 @@ function valid(report: Report, offline = false) {
     (!report.cashStarts || validLaunches(report, report.cashStarts));
 }
 
-export function useHorizonReport(snapshot?: Ready) {
+export function useHorizonReport(snapshot?: Ready, factors = false) {
   const [version, refresh] = useState(0);
   const [state, setState] = useState<{ report?: Report; error?: string }>({});
+  const direct = factors && !snapshot && !state.report;
   useEffect(() => {
+    if (direct) {
+      return;
+    }
     if (snapshot) {
       if (valid(snapshot, true)) {
         setState({ report: { ...snapshot, incomeDeferred: false, earningsBreadthDeferred: false, factorDeferred: false } });
@@ -282,6 +286,6 @@ export function useHorizonReport(snapshot?: Ready) {
       request.abort();
       window.clearTimeout(timer);
     };
-  }, [version, snapshot]);
-  return { ...state, reload: () => refresh(n => n + 1) };
+  }, [version, snapshot, direct]);
+  return { report: state.report, error: direct ? undefined : state.error, direct, version, reload: () => refresh(n => n + 1) };
 }

@@ -188,8 +188,8 @@ function Review({ report, selection, choose }: { report: Ready; selection: Selec
 }
 
 export function LongHorizon({ snapshot, initialView }: { snapshot?: Ready; initialView?: string }) {
-  const { report, reload, error } = useHorizonReport(snapshot);
   const [selection, select] = useState(() => initial(snapshot, initialView));
+  const { report, reload, error, direct, version } = useHorizonReport(snapshot, selection.view === 'factors');
   function choose(change: Partial<Selection>) {
     const next = { ...selection, ...change };
     const url = new URL(window.location.href);
@@ -212,7 +212,7 @@ export function LongHorizon({ snapshot, initialView }: { snapshot?: Ready; initi
           aria-pressed={(report?.status === 'NOT_RUN' ? 'archive' : selection.view) === id}
           disabled={report?.status === 'NOT_RUN' && id !== 'archive'}>{title}</button>)}</nav>
       {snapshot ? <small>离线快照 · {snapshot.through}</small> :
-        <button type="button" onClick={reload} disabled={!error && !report}>重新读取</button>}
+        <button type="button" onClick={reload} disabled={!direct && !error && !report}>重新读取</button>}
     </header>
     {error && <p role="alert">{error}</p>}
     {report?.status === 'READY' && report.study.version === 'cn-long-v1' &&
@@ -221,7 +221,8 @@ export function LongHorizon({ snapshot, initialView }: { snapshot?: Ready; initi
     {report?.status === 'READY' && report.styleError && <p role="alert">{report.styleError}</p>}
     {report?.status === 'READY' && report.startsError && <p role="alert">{report.startsError}</p>}
     {report?.status === 'READY' && report.qualityError && <p role="alert">{report.qualityError}</p>}
-    {!error && !report && <p role="status">正在核验研究档案与每日账本…</p>}
+    {direct && <FactorStudies key={version} />}
+    {!direct && !error && !report && <p role="status">正在核验研究档案与每日账本…</p>}
     {report?.status === 'NOT_RUN' && <p role="status">截至 {report.through} 的完整回放尚未封存，先展示原研究记录。资料不齐时不计算跨年收益。</p>}
     {report && (selection.view === 'archive' || report.status === 'NOT_RUN'
       ? <PriorReview data={report.archive} /> : <Review report={report} selection={selection} choose={choose} />)}

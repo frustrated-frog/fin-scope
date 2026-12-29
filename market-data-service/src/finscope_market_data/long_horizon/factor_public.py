@@ -3,7 +3,7 @@ from functools import lru_cache
 import json
 
 from ..paper import cross_experiment_archive as sealed
-from . import archive, protocol
+from . import archive, protocol, results, style_funds
 
 BASELINE = "3783d2034f3ce20b112fbc8c30abe8858fef839d7109a53357174add2e2060aa"
 STYLES = "986b02475aca995dd5461b60a72fcf24c3c4f19f3ea543fe9a628be1684f0264"
@@ -57,9 +57,25 @@ def render(inputs):
     return json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
 
 
-def payload(root):
-    return render(tuple((label, digest, snapshot(root / archive.FOLDER / version / "summary.json"))
-                        for version, (label, digest) in STUDIES.items()))
+def payload(root, *, direct=False):
+    inputs = tuple((label, digest, snapshot(root / archive.FOLDER / version / "summary.json"))
+                   for version, (label, digest) in STUDIES.items())
+    if direct and any(raw is not None for _, _, raw in inputs):
+        verify_parents(root)
+    return render(inputs)
+
+
+def verify_parents(root):
+    """A direct visit checks the original ledger and both ETF anchors, without unrelated studies."""
+    try:
+        original = results.read(root)
+        if original and original["digest"] == BASELINE:
+            styles = style_funds.read(root, protocol.END, original)
+            if styles and styles["digest"] == STYLES:
+                return
+    except (OSError, ValueError, KeyError, IndexError, TypeError, ArithmeticError, RecursionError) as exc:
+        raise ValueError("原始账本或基金参照未通过核验") from exc
+    raise ValueError("缺少配套的原始账本或基金参照")
 
 
 def attach(root, record, inline):
