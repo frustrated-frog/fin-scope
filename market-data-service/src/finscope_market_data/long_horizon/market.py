@@ -8,6 +8,7 @@ import numpy as np
 
 from ..forecast import calendar_update
 from ..providers.tdx_package import TdxDailyPackageService
+from ..research_archive import MIN_RECENT_VALUES
 from . import archive
 from .protocol import dates, signals
 
@@ -149,7 +150,7 @@ def valuations(root, days):
     columns, hashes = {}, {}
     for day in signals(days):
         result = archive.valuation_rows(root / archive.FOLDER / archive.DB_NAME, day)
-        if not result or len(result[0]) < 3500:
+        if not result or len(result[0]) < MIN_RECENT_VALUES:
             raise ValueError(f"{day} 月末估值不足")
         rows, _ = result
         hashes[day] = archive.fingerprint(archive.canonical(rows))

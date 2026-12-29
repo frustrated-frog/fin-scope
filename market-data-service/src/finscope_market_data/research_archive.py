@@ -13,6 +13,7 @@ from .providers.http import ProviderHttpClient
 from .providers.research_history import STATEMENTS, partition
 
 DB_NAME = "financial-research.db"
+MIN_RECENT_VALUES = 3500
 LOG = logging.getLogger(__name__)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS partition_log(kind TEXT, day TEXT, fetched TEXT NOT NULL, n INTEGER,
@@ -75,38 +76,63 @@ def quarter_ends(end, start=None):
     return periods if start else periods[:5]
 
 
-async def sync(root, start, end, *, filings_only=False):
-    path = root / DB_NAME
-    root.mkdir(parents=True, exist_ok=True)
+def partition_log(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as db:
         db.executescript(SCHEMA)
-        done = {(k, d): f for k, d, f in db.execute("SELECT kind,day,fetched FROM partition_log")}
-    now = datetime.now(ZONE).replace(tzinfo=None)
+        return {(k, d): f for k, d, f in db.execute("SELECT kind,day,fetched FROM partition_log")}
+
+
+async def sync(root, start, end, *, filings_only=False, min_values=0):
+    path = root / DB_NAME
+    done = await asyncio.to_thread(partition_log, path)
+    today = str(datetime.now(ZONE).date())
     sessions = []
     day = None if filings_only else previous_session(end + timedelta(days=1))
     while day and day >= start:
         sessions.append(day)
         day = previous_session(day)
-    work = [("filing", d) for d in quarter_ends(end, start if filings_only else None)] + [("valuation", d) for d in sessions]
+    # Close-sensitive data first, before rechecking any old quarterly announcements.
+    work = [("valuation", d) for d in sessions[:1]]
+    work.extend(("filing", d) for d in quarter_ends(end, start if filings_only else None))
+    work.extend(("valuation", d) for d in sessions[1:])
     # Four single quarters also need the preceding cumulative quarter and opening asset balance.
     statement_start = start if filings_only else end - timedelta(days=2 * 366)
     work.extend((kind, d) for d in quarter_ends(end, statement_start) for kind in STATEMENTS)
+    pending = []
+    for kind, as_of in work:
+        last = done.get((kind, str(as_of)))
+        if not last or (kind != "valuation" and last[:10] < today):
+            pending.append((kind, as_of))
+    if not pending:
+        return []
     http = ProviderHttpClient(timeout_seconds=15, minimum_interval_seconds=.12)
     failures = []
     try:
-        for kind, as_of in work:
-            last = done.get((kind, str(as_of)))
-            if last and (kind == "valuation" or last[:10] >= str(now.date())):
-                continue
+        for kind, as_of in pending:
             try:
                 rows = await partition(http, kind, as_of)
+                if kind == "valuation" and len(rows) < min_values:
+                    raise ValueError("盘后估值覆盖不足，保留重试机会")
                 await asyncio.to_thread(save, path, kind, str(as_of), rows, datetime.now(ZONE).replace(tzinfo=None).isoformat())
-            except (ValueError, KeyError, OSError, RuntimeError, sqlite3.Error) as exc:
+            except (ValueError, TypeError, KeyError, OSError, RuntimeError, sqlite3.Error) as exc:
                 LOG.warning("Historical %s %s unavailable: %s", kind, as_of, str(exc)[:140])
                 failures.append((kind, as_of))
     finally:
         await http.aclose()
     return failures
+
+
+def refresh_delay(started, finished, failed):
+    """Keep the normal cadence but never sleep through the 18:00 trading-day cutoff."""
+    delay = 3600 if failed else 3 * 3600
+    gate = started.replace(hour=18, minute=0, second=0, microsecond=0)
+    if started >= gate:
+        gate += timedelta(days=1)
+    remaining = (gate - finished).total_seconds()
+    if remaining < delay and previous_session(gate.date() + timedelta(days=1)) == gate.date():
+        return max(1, remaining)
+    return delay
 
 
 async def maintain(root, stop, store=None):
@@ -121,14 +147,15 @@ async def maintain(root, stop, store=None):
         end = now.date() if now.hour >= 18 else now.date() - timedelta(days=1)
         try:
             first = end - timedelta(days=183)
-            failures = await sync(root, first, end)
+            failures = await sync(root, first, end, min_values=MIN_RECENT_VALUES)
             if store is not None and not stop.is_set():
                 from .factor_library import refresh
                 await asyncio.to_thread(refresh, root, store, first, end, now)
-            delay = 3600 if failures else 3 * 3600
+            failed = bool(failures)
         except (OSError, RuntimeError, sqlite3.Error, ValueError) as exc:
             LOG.warning("Research history import interrupted: %s", str(exc)[:140])
-            delay = 3600
+            failed = True
+        delay = refresh_delay(now, datetime.now(ZONE), failed)
 
 
 if __name__ == "__main__":

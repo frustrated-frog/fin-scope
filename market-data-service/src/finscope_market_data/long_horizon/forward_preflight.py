@@ -9,11 +9,11 @@ import sqlite3
 from ..forecast import calendar_update
 from ..forecast.trading_calendar import next_session
 from ..providers.base import ProviderError
+from ..research_archive import MIN_RECENT_VALUES
 from . import archive, forward, forward_inputs as inputs, market, starts
 
 VERSION = "forward-preflight-v1"
 RECENT = 20
-MIN_VALUES = 3500  # Same coverage check as market.valuations.
 INVALID = (ValueError, OSError, TypeError, KeyError, IndexError, OverflowError, sqlite3.Error, ProviderError)
 
 
@@ -63,7 +63,7 @@ def valuation(day, entry, at):
         result["fetched"] = fetched.astimezone(archive.ZONE).isoformat()
     except (TypeError, ValueError, OverflowError):
         return dict(result, state="INVALID")
-    if expected != rows or rows < MIN_VALUES or fetched > at or fetched < opening:
+    if expected != rows or rows < MIN_RECENT_VALUES or fetched > at or fetched < opening:
         return dict(result, state="INVALID")
     return dict(result, state="ON_TIME" if fetched < cutoff else "LATE")
 
