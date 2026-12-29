@@ -1,6 +1,5 @@
 """Sealed early-period evidence with no dependency on a forward portfolio or on network access."""
 from datetime import datetime
-from hashlib import file_digest
 
 from ..paper import cross_experiment_archive as sealed
 from . import archive, early_evidence as evidence, early_protocol as spec, early_repair, early_sources
@@ -20,11 +19,7 @@ def identity(prices, prior=None):
     return key
 
 
-def fingerprint(path, limit):
-    if not path.is_file() or path.is_symlink() or path.stat().st_size > limit * 1024**2:
-        raise ValueError("跨期资料缺失或过大")
-    with path.open("rb") as data:
-        return file_digest(data, "sha256").hexdigest()
+fingerprint = archive.file_proof
 
 
 def sources(root):

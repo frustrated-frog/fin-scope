@@ -1,14 +1,16 @@
 """Explicit, bounded imports to an independent cache. A replay never downloads or repairs data."""
 import argparse
 import asyncio
-from contextlib import closing
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import logging
 import os
 from pathlib import Path
 import sqlite3
+from stat import S_ISREG
 from tempfile import NamedTemporaryFile
 import time
 
@@ -22,6 +24,44 @@ from .protocol import END, dates, signals
 
 LOG = logging.getLogger(__name__)
 FOLDER = "long-horizon"
+_READ_HASHES = ContextVar("horizon_read_hashes", default=None)
+
+
+@contextmanager
+def verified_files():
+    """Share digests only between the original and revised proof checks of one synchronous read."""
+    token = _READ_HASHES.set({})
+    try:
+        yield
+    finally:
+        _READ_HASHES.reset(token)
+
+
+def _stamp(stat):
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def file_proof(path, limit_mb):
+    try:
+        stat = path.lstat()
+    except FileNotFoundError:
+        raise ValueError("研究资料缺失") from None
+    if not S_ISREG(stat.st_mode) or stat.st_size > limit_mb * 1024**2:
+        raise ValueError("研究资料类型或大小异常")
+    cache = _READ_HASHES.get()
+    stamp = _stamp(stat)
+    key = (path, stamp)
+    if cache is not None and key in cache:
+        return cache[key]
+    with path.open("rb") as stream:
+        if _stamp(os.fstat(stream.fileno())) != stamp:
+            raise ValueError("读取期间研究资料发生变化")
+        digest = file_digest(stream, "sha256").hexdigest()
+        if _stamp(path.lstat()) != stamp:
+            raise ValueError("读取期间研究资料发生变化")
+    if cache is not None:
+        cache[key] = digest
+    return digest
 
 
 def canonical(value):

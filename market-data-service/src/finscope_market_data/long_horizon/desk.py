@@ -11,6 +11,7 @@ from statistics import median
 from threading import Lock
 
 from . import results
+from .archive import verified_files
 from .protocol import END
 
 _LIMIT = 200
@@ -204,6 +205,7 @@ def add_quality(root, record):
         current["diagnosticError"] = "部分缺数、换股或压力证据与已核验账本不符，仅显示通过核对的结果"
 
 
+@verified_files()
 def report(path, through=END, *, prior=False, inline_income=True, section=None):
     """An explicit desk page reads only its own large attachments. Full exports keep all proofs."""
     if section not in (None, "overview", "quality", "earlier", "archive") or section and inline_income:

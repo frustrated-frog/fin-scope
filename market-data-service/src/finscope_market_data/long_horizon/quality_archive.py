@@ -1,5 +1,4 @@
 """Verify all referenced inputs and books, then expose the compact historical comparison."""
-from collections import Counter
 from datetime import datetime
 import gzip
 import json
@@ -77,7 +76,7 @@ def check_sources(root, sources, days):
         raise ValueError("质量成长输入日期不完整")
     for item in sources:
         path = quality_inputs.location(root, item["kind"], item["day"])
-        if archive.fingerprint(checked(path, 4)) != item["fileDigest"]:
+        if archive.file_proof(path, 4) != item["fileDigest"]:
             raise ValueError("归档财报或历史估值发生变化")
 
 
@@ -86,20 +85,24 @@ def check_rows(root, rows, checks, *, revised=False):
 
 
 def check_books(directory, rows, checks, rules):
-    totals = Counter()
+    expected = set(rules)
+    cases = set(replay.CASES)
+    width = len(expected) * len(cases)
+    days = fills = 0
     for row in rows:
+        days += row["days"]
         proof_bytes(directory, row["proof"])
-        if set(row["accounts"]) != set(rules):
+        if set(row["accounts"]) != expected:
             raise ValueError("质量成长规则不完整")
         for group in row["accounts"].values():
-            if set(group) != set(replay.CASES):
+            if set(group) != cases:
                 raise ValueError("质量成长情景不完整")
             for item in group.values():
                 if (not -1 <= item["drawdown"] <= 0 or not isfinite(item["net"]) or item["net"] <= -1
                         or min(item["pending"], item["fills"], item["costRate"], item["basisGaps"]) < 0):
                     raise ValueError("质量成长账户指标无效")
-                totals.update(accounts=1, accountDays=row["days"], fills=item["fills"])
-    if any(checks[k] != v for k, v in totals.items()):
+                fills += item["fills"]
+    if checks["accounts"] != len(rows) * width or checks["accountDays"] != days * width or checks["fills"] != fills:
         raise ValueError("质量成交与日账核对数量不符")
 
 

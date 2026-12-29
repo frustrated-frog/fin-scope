@@ -1,5 +1,6 @@
 """Calendar and hypotheses fixed by 7eca0f1f. No changes to the live or forward calendars."""
 from datetime import date, timedelta
+from functools import lru_cache
 
 from . import archive
 
@@ -31,15 +32,20 @@ def folder(root):
     return root / archive.FOLDER / VERSION
 
 
-def sessions():
-    day = FIRST
+@lru_cache(maxsize=1)
+def _sessions(day, last, holidays):
+    closed = dict(holidays)
     dates = []
-    while day <= LAST:
+    while day <= last:
         code = 100 * day.month + day.day
-        if day.weekday() < 5 and not any(a <= code <= b for a, b in CLOSURES[day.year]):
+        if day.weekday() < 5 and not any(a <= code <= b for a, b in closed[day.year]):
             dates.append(str(day))
         day += timedelta(days=1)
-    return dates
+    return tuple(dates)
+
+
+def sessions():
+    return list(_sessions(FIRST, LAST, tuple(CLOSURES.items())))
 
 
 def months():

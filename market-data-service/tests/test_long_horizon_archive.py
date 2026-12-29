@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from finscope_market_data.long_horizon import archive, forward_preflight, market, price_cache, protocol
+from finscope_market_data.long_horizon import archive, early_archive, early_protocol, forward_preflight
+from finscope_market_data.long_horizon import market, price_cache, protocol, quality_archive
 from finscope_market_data.overnight import opening_scan_replay
 from finscope_market_data.providers.base import ProviderError
 from finscope_market_data.providers.research_distributions import distributions
@@ -240,3 +241,83 @@ def test_matrix_never_masks_invalid_source_or_corrupted_cache(tmp_path, matrix, 
         body.symlink_to(path)
     with pytest.raises(ValueError):
         market.prices(tmp_path, days)
+
+
+def test_shared_proof_is_limited_to_one_read_including_exception_cleanup(tmp_path, monkeypatch):
+    path = tmp_path / "income"
+    path.write_bytes(b"abc")
+    calls = []
+    digest = archive.file_digest
+
+    def counted(stream, algorithm):
+        calls.append(stream.name)
+        return digest(stream, algorithm)
+
+    inputs = quality_archive.quality_inputs
+    monkeypatch.setattr(archive, "file_digest", counted)
+    monkeypatch.setattr(inputs, "needed", lambda days: [("income", "2023-06-30")])
+    monkeypatch.setattr(inputs, "location", lambda *args: path)
+    sources = [dict(kind="income", day="2023-06-30", fileDigest=archive.fingerprint(b"abc"))]
+    with pytest.raises(ValueError, match="发生变化"), archive.verified_files():
+        assert early_archive.fingerprint(path, 1) == sources[0]["fileDigest"]
+        quality_archive.check_sources(tmp_path, sources, [])
+        with pytest.raises(ValueError, match="大小"):
+            archive.file_proof(path, 0)
+        assert len(calls) == 1
+        replacement = tmp_path / "replacement"
+        replacement.write_bytes(b"xyz")
+        replacement.replace(path)
+        quality_archive.check_sources(tmp_path, sources, [])
+    assert len(calls) == 2
+    assert archive.file_proof(path, 1) == archive.fingerprint(b"xyz")
+    with archive.verified_files():
+        assert archive.file_proof(path, 1) == archive.fingerprint(b"xyz")
+        path.rename(replacement)
+        path.symlink_to(replacement)
+        with pytest.raises(ValueError, match="类型"):
+            archive.file_proof(path, 1)
+    assert len(calls) == 4
+
+
+def test_replaced_file_during_hash_is_never_cached(tmp_path, monkeypatch):
+    path = tmp_path / "income"
+    path.write_bytes(b"abc")
+    digest = archive.file_digest
+
+    def changed(stream, algorithm):
+        result = digest(stream, algorithm)
+        other = tmp_path / "replacement"
+        other.write_bytes(b"xyz")
+        other.replace(path)
+        return result
+
+    with archive.verified_files():
+        with monkeypatch.context() as patch:
+            patch.setattr(archive, "file_digest", changed)
+            with pytest.raises(ValueError, match="读取期间"):
+                archive.file_proof(path, 1)
+        assert archive.file_proof(path, 1) == archive.fingerprint(b"xyz")
+
+
+def test_early_calendar_copy_and_holiday_key(monkeypatch):
+    days = early_protocol.sessions()
+    first = days.pop(0)
+    assert early_protocol.sessions()[0] == first == "2017-10-09"
+    monkeypatch.setitem(early_protocol.CLOSURES, 2017, ((1009, 1009),))
+    assert early_protocol.sessions() == days
+
+
+@pytest.mark.parametrize("field", ["accounts", "accountDays", "fills"])
+def test_account_checks_include_all_rules_cases_and_individual_start_lengths(tmp_path, monkeypatch, field):
+    monkeypatch.setattr(quality_archive, "proof_bytes", lambda *args: b"book")
+    rules = ("a", "b")
+    cases = quality_archive.replay.CASES
+    item = dict(drawdown=-.1, net=.1, pending=0, fills=3, costRate=0, basisGaps=0)
+    accounts = {name: dict.fromkeys(cases, item) for name in rules}
+    rows = [dict(days=days, proof="test", accounts=accounts) for days in (5, 7)]
+    width = len(rules) * len(cases)
+    checks = dict(accounts=2 * width, accountDays=12 * width, fills=6 * width)
+    quality_archive.check_books(tmp_path, rows, checks, rules)
+    checks[field] -= 1
+    with pytest.raises(ValueError, match="核对数量"):
+        quality_archive.check_books(tmp_path, rows, checks, rules)
