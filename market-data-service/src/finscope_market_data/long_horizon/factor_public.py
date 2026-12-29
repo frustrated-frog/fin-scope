@@ -10,6 +10,7 @@ STYLES = "986b02475aca995dd5461b60a72fcf24c3c4f19f3ea543fe9a628be1684f0264"
 BUDGET = "overnight-budget-v1"
 CARRY = "8ae268b31692b7f079bfbd44ce428cad8483d46509772f8814f83aad872395b6"
 REINVESTED = "d68946ed95db1d4e23166382233b1d5bbbae22598366836fb7cd2fc37e9900b4"
+REVIEW = "e8d4b82d3ae31c584c5d32e0cfa7a89bd6fb06d3788f1d6e4902b510641dfe64"
 STUDIES = {
     BUDGET: ("隔夜强度与波动预算", "3aa5e8b4588df28b3749729c1de3191518f9f463f71888a3b60e198607209c08"),
     "steady-path-v1": ("跑赢频率与隔夜风险", "972fcad0f30cec90c2b759db88550115ecabd7de382c9966cef6b3c1a76adab4"),
@@ -34,15 +35,30 @@ def snapshot(path):
         return b""
 
 
-def decode(raw, expected):
+def checked(raw, expected):
     item = json.loads(raw)
     if not isinstance(item, dict) or item.pop("digest", None) != expected or sealed.digest(item) != expected:
         raise ValueError("研究摘要与已核验版本不一致")
+    return item
+
+
+def decode(raw, expected):
+    item = checked(raw, expected)
     return dict(**item["result"], **item["identity"], digest=expected)
 
 
+def attach_review(result, raw):
+    item = checked(raw, REVIEW)
+    policies = [p for p in ("continuous", "reinvested") if p in result]
+    if item["identity"]["haircut"] != .2 or any(
+            item["identity"][p] != result[p]["study"] or p not in item["result"] for p in policies):
+        raise ValueError("逐年归因与对应账户的估值口径不符")
+    for policy in policies:
+        result[policy]["review"] = dict(digest=REVIEW, rules=item["result"][policy])
+
+
 @lru_cache(maxsize=1)
-def render(inputs, carry, reinvested):
+def render(inputs, carry, reinvested, review):
     """The cache key contains the exact bytes read on this request, including corrupt replacements."""
     studies, errors = [], []
     for version, label, digest, raw in inputs:
@@ -64,6 +80,11 @@ def render(inputs, carry, reinvested):
             except (KeyError, TypeError, ValueError, ArithmeticError, RecursionError):
                 name = "股息再投资" if "continuous" in result else "一次入金"
                 errors.append(f"{name}的摘要未通过校验，已保留其他结果。")
+            if "continuous" in result and review is not None:
+                try:
+                    attach_review(result, review)
+                except (KeyError, TypeError, ValueError, ArithmeticError, RecursionError):
+                    errors.append("逐年归因和缺价压力未通过校验，已保留原账户。")
     data = dict(status="NOT_RUN", through=str(protocol.END))
     if studies or errors:
         data.update(status="READY", baseline=BASELINE, styles=STYLES, factorStudies=dict(studies=studies, errors=errors))
@@ -79,7 +100,8 @@ def payload(root, *, direct=False):
     carry = snapshot(folder / "overnight-carry-v1" / "summary.json") if any(
         version == BUDGET and raw for version, _, _, raw in inputs) else None
     reinvested = snapshot(folder / "overnight-payments-v1" / "summary.json") if carry else None
-    return render(inputs, carry, reinvested)
+    review = snapshot(folder / "carry-review-v1" / "summary.json") if carry else None
+    return render(inputs, carry, reinvested, review)
 
 
 def verify_parents(root):

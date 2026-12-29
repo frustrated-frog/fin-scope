@@ -152,3 +152,35 @@ def test_payment_summary_requires_the_unmodified_original_and_only_fails_locally
     pay.write_bytes(raw)
     base.write_text("null")
     assert "reinvested" not in data()["studies"][0] and "一次入金" in data()["errors"][0]
+
+
+def test_year_review_only_attaches_to_matching_books_and_disables_alone_on_change(tmp_path, monkeypatch):
+    install(tmp_path, monkeypatch, public.BUDGET)
+
+    def publish(version, key, identity, result):
+        path = tmp_path / archive.FOLDER / version / "summary.json"
+        path.parent.mkdir(exist_ok=True)
+        item = dict(identity=identity, result=result)
+        digest = public.sealed.digest(item)
+        path.write_text(json.dumps(dict(item, digest=digest)))
+        monkeypatch.setattr(public, key, digest)
+        return path
+
+    def data():
+        return json.loads(public.payload(tmp_path))["factorStudies"]
+
+    publish("overnight-carry-v1", "CARRY", dict(study="old"), dict(days=3375))
+    publish("overnight-payments-v1", "REINVESTED", dict(study="paid"), dict(days=3375))
+    scope = dict(continuous="old", reinvested="paid", haircut=.2)
+    contents = dict(continuous={"rule": 1}, reinvested={"rule": 2})
+    path = publish("carry-review-v1", "REVIEW", scope, contents)
+    study = data()["studies"][0]
+    assert study["continuous"]["review"]["rules"] == contents["continuous"]
+    assert study["reinvested"]["review"]["rules"] == contents["reinvested"]
+    path.write_bytes(path.read_bytes().replace(b'"rule": 2', b'"rule": 3'))
+    assert "逐年" in data()["errors"][0] and "review" not in data()["studies"][0]["reinvested"]
+    for change in [dict(haircut=.3), dict(continuous="paid"), dict(reinvested="old")]:
+        publish("carry-review-v1", "REVIEW", dict(scope, **change), contents)
+        study = data()["studies"][0]
+        for key in contents:
+            assert study[key]["days"] == 3375 and "review" not in study[key]
