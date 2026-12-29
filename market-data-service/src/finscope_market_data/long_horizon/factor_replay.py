@@ -14,6 +14,7 @@ class Section:
     pools: dict
     audit: dict
     sectors: dict | None = None
+    weights: dict | None = None
 
     @property
     def prices(self):
@@ -37,7 +38,7 @@ def era(name):
     return "middle" if name == "past" else name
 
 
-def trials(root, directory, name, tape, samples, source, rules, check_only):
+def trials(root, directory, name, tape, samples, source, rules, check_only, *, inspect=None):
     restored = {(r["day"], r["code"]): r for r in tape.sources.get("restored", [])}
     original = income_archive.folder(root, revised=True)
     rows, checks = [], Counter()
@@ -46,8 +47,11 @@ def trials(root, directory, name, tape, samples, source, rules, check_only):
         participation_study.check_control(original, row, books, metrics)
         checks.update(counts)
         checks.update(controls=len(replay.CASES), dualLimits=income_review.check_limits(books, restored))
+        details = inspect(name, len(rows), tape, books, metrics) if inspect else None
         proof = quality_archive.save_in(directory, books, check_only=check_only)
         rows.append(dict(proof=proof, source=row["proof"], days=row["days"], accounts=metrics))
+        if details:
+            rows[-1]["review"] = details
         del books
         if len(rows) == 1 or len(rows) % 10 == 0 or len(rows) == len(source["launches"]):
             print(name, len(rows), "起点", checks["accounts"], "本账", checks["fills"], "笔成交", flush=True)

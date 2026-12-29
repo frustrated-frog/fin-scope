@@ -1,7 +1,7 @@
 """Cash-only launches, including full order and position proofs for every stress book."""
 from collections import Counter
 
-from . import analysis, quality_scores, replay, verify
+from . import analysis, quality_scores, replay, signals, verify
 
 
 def reconcile(data, case, tape, start, end):
@@ -55,8 +55,12 @@ def launch(tape, samples, columns, start, end, *, rules=quality_scores.RULES, ac
         sample = samples.get(i)
         if not sample or sample.audit["day"] != tape.days[i]:
             raise ValueError("缺少对应月末质量成长信号")
+        weights = getattr(sample, "weights", None)
         for key, group in groups.items():
+            weight = weights[key] if weights is not None else signals.WEIGHT
+            if not 0 < weight <= signals.WEIGHT:
+                raise ValueError("研究权重无效或超过原始单只上限")
             targets = sample.choose(key, group["base"].account.positions)
             for path in group.values():
-                path.schedule(i, tape.days[i], targets, sample.prices)
+                path.schedule(i, tape.days[i], targets, sample.prices, weight, weight * .25)
     return results(groups, tape, start, end)

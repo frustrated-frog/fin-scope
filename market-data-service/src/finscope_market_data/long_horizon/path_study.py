@@ -52,16 +52,16 @@ def inputs(name, tape, data, source, *, truncated=False):
     return execution, samples
 
 
-def prefix(root, name, raw, prior, source, full, audit, day):
+def prefix(root, name, raw, prior, source, full, audit, day, rules, adjust):
     short, _ = early_audit.truncate(raw, {}, day)
     tape, data = prepare(root, name, short, prior)
     execution, samples = inputs(name, tape, data, source, truncated=True)
-    return runner.prefix(name, execution, samples, model.RULES, day, full, audit)
+    if adjust:
+        samples = adjust(tape, samples, data[1])
+    return runner.prefix(name, execution, samples, rules, day, full, audit)
 
 
-def run(root, *, check_only=False):
-    start = perf_counter()
-    parent = store.parent(root)
+def replay_parts(root, directory, parent, start, *, check_only, rules=model.RULES, adjust=None, inspect=None):
     parts, prior = {}, (None, None)
     for names, load in [(("past", "middle"), income_market.history), (("latest",), income_market.latest)]:
         raw, _ = load(root)
@@ -69,18 +69,28 @@ def run(root, *, check_only=False):
         for name in names:
             source = parent["parts"][name]
             execution, samples = inputs(name, tape, data, source)
-            parts[name] = runner.trials(root, folder(root), name, execution, samples, source, model.RULES, check_only)
+            if adjust:
+                samples = adjust(tape, samples, data[1])
+            parts[name] = runner.trials(root, directory, name, execution, samples, source, rules, check_only, inspect=inspect)
             del execution, samples
         del tape
         for name in names:
             part = parts[name]
-            full = store.unpack(folder(root), part["trials"][0]["proof"])
-            part["prefixes"] = [prefix(root, name, raw, prior, parent["parts"][name], full, part["signals"], day)
+            full = store.unpack(directory, part["trials"][0]["proof"])
+            part["prefixes"] = [prefix(root, name, raw, prior, parent["parts"][name], full, part["signals"], day,
+                                       rules, adjust)
                                 for day in income_audit.CUTOFFS[name]]
             del full
             print(name, "含截断核对", part["checks"], round(perf_counter() - start, 2), "秒", flush=True)
         prior = data
         del raw
+    return parts
+
+
+def run(root, *, check_only=False):
+    start = perf_counter()
+    parent = store.parent(root)
+    parts = replay_parts(root, folder(root), parent, start, check_only=check_only)
     validate(root, parent, parts)
     item = store.finish(folder(root) / "report.json", identity(parent), parts, check_only)
     print(item["digest"], round(perf_counter() - start, 2), "秒")
