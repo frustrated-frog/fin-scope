@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from finscope_market_data.long_horizon import factor_replay as runner, income_audit, path_study
+from finscope_market_data.long_horizon import factor_replay as runner, income_audit, path_report, path_study
 
 
 def test_wrong_sources_or_changed_scores_rejected_before_first_new_order(monkeypatch):
@@ -30,6 +30,25 @@ def test_rollover_uses_original_fee_schedule_and_only_registered_eras():
     assert runner.era("latest") == "latest"
     with pytest.raises(ValueError, match="登记"):
         runner.era("future")
+
+
+def test_both_launch_modes_must_win_strictly_more_than_half_the_windows():
+    stats = dict(cash=dict(count=48, winBase=24), carry=dict(count=48, winBase=25))
+    part = dict(annual=dict(STEADY_PATH=stats))
+    assert not path_report.rolling(part)["rolling"]
+    stats["cash"]["winBase"] += 1
+    assert path_report.rolling(part)["rolling"]
+    stats["carry"]["winBase"] -= 1
+    assert not path_report.rolling(part)["rolling"]
+
+
+def test_all_registered_contrasts_use_the_correct_era_fund():
+    pairs = {k: path_report.pairs(k) for k in path_study.spec.SPANS}
+    assert sum(map(len, pairs.values())) == path_report.FAMILY == 27
+    for name, rows in pairs.items():
+        assert rows[0] == ("STEADY_PATH", "BALANCED")
+        assert rows[-1][1] == ("510880" if name == "past" else "512890")
+        assert len(set(rows)) == 9
 
 
 def test_verifier_binds_all_trials_controls_and_every_prefix(tmp_path, monkeypatch):

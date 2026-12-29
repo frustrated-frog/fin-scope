@@ -9,6 +9,7 @@ import { QualityGrowthStudy } from './QualityGrowthStudy';
 import { EarlierStudy } from './EarlierStudy';
 import { IncomeStudy } from './IncomeStudy';
 import { EarningsStudy } from './EarningsStudy';
+import { FactorStudies } from './FactorStudies';
 import {
   money, pct, phases, points, ratio, recipes, signed, states, tone, useHorizonReport,
   type Evaluation, type Period, type Ready, type Rule, type Study,
@@ -17,15 +18,15 @@ import './LongHorizon.css';
 
 type Selection = { rule: string; period: string; view: string; launch?: 'full' | 'holdout' };
 type SetSelection = (change: Partial<Selection>) => void;
-const pages = [['compare', '策略对照'], ['income', '分红强度'], ['earnings', '盈利扩散'],
+const pages = [['compare', '策略对照'], ['factors', '因子实验'], ['income', '分红强度'], ['earnings', '盈利扩散'],
   ['earlier', '跨期复验'], ['quality', '质量成长'],
   ['validation', '候选核验'], ['styles', '风格对照'],
   ['starts', '不同起点'], ['execution', '成交与压力测试'],
   ['review', '收益来源与复核'], ['archive', '原研究复盘'], ['notes', '资料与规则']];
 
-function initial(snapshot?: Ready): Selection {
+function initial(snapshot?: Ready, initialView?: string): Selection {
   const url = new URLSearchParams(window.location.search);
-  const view = url.get('horizonView') ||
+  const view = url.get('horizonView') || initialView ||
     (snapshot?.incomeStrength ? 'income' : snapshot?.earlier ? 'earlier' : snapshot?.qualityGrowth ? 'quality' :
       snapshot?.earningsCheck ? 'validation' : 'compare');
   const launch = url.get('horizonLaunch');
@@ -159,6 +160,9 @@ function Review({ report, selection, choose }: { report: Ready; selection: Selec
   if (selection.view === 'earnings') {
     return <EarningsStudy report={report} />;
   }
+  if (selection.view === 'factors') {
+    return <FactorStudies report={report} />;
+  }
   if (selection.view === 'validation') {
     return <CandidateValidation report={report} initialKind={selection.launch}
       open={(key, launch) => choose({ view: 'starts', rule: key, launch })} />;
@@ -183,9 +187,9 @@ function Review({ report, selection, choose }: { report: Ready; selection: Selec
   </>;
 }
 
-export function LongHorizon({ snapshot }: { snapshot?: Ready }) {
+export function LongHorizon({ snapshot, initialView }: { snapshot?: Ready; initialView?: string }) {
   const { report, reload, error } = useHorizonReport(snapshot);
-  const [selection, select] = useState(() => initial(snapshot));
+  const [selection, select] = useState(() => initial(snapshot, initialView));
   function choose(change: Partial<Selection>) {
     const next = { ...selection, ...change };
     const url = new URL(window.location.href);

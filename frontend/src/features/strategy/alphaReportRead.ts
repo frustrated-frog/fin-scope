@@ -4,6 +4,7 @@ type ReportQuery =
   | { mode: 'longHorizon' }
   | { mode: 'longHorizonIncome' }
   | { mode: 'longHorizonEarnings' }
+  | { mode: 'longHorizonFactors' }
   | { mode: 'alphaRegistry' }
   | { mode: 'alphaResearch'; date?: string; researchJob?: number }
   | { mode: 'minuteSources'; date?: string }

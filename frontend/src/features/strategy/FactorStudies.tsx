@@ -1,0 +1,214 @@
+import { useEffect, useMemo, useState } from 'react';
+import { readAlphaReport } from './alphaReportRead';
+import { cases, criteria, eras, groups, names, validStudy,
+  type Era, type FactorCatalog, type FactorStudy, type Mode, type Part, type Scenario } from './factorReport';
+import { FactorRolling } from './FactorRolling';
+import { money, pct, signed, tone, type Ready } from './longHorizonReport';
+import './FactorStudies.css';
+
+type Response = { status: string; through: string; baseline: string; styles: string; factorStudies?: FactorCatalog };
+type State = { source?: Ready; data?: FactorCatalog; error?: string; loading?: boolean };
+type Choice = { part: Part; rule: string };
+const fund = (p: Part) => '510880' in p.refs ? '510880' : '512890';
+
+function useFactors(report: Ready): State {
+  const [state, update] = useState<State>({});
+  const deferred = report.factorDeferred && !report.factorStudies;
+  useEffect(() => {
+    if (!deferred) {
+      return;
+    }
+    const request = new AbortController();
+    const timer = window.setTimeout(() => {
+      request.abort();
+      update({ source: report, error: '因子实验读取超时，请重新读取。' });
+    }, 15000);
+    readAlphaReport<Response>({ mode: 'longHorizonFactors' }, request.signal).then(result => {
+      if (request.signal.aborted) {
+        return;
+      }
+      if (result.status !== 'READY' || result.baseline !== report.digest || !report.styleFunds ||
+          result.styles !== report.styleFunds.digest || result.through !== report.through || !result.factorStudies) {
+        throw new Error('因子实验与当前研究或基金参照不一致，请重新读取。');
+      }
+      update({ source: report, data: result.factorStudies });
+    }).catch(error => {
+      if (!request.signal.aborted) {
+        update({ source: report, error: error instanceof Error ? error.message : '因子实验暂时无法读取。' });
+      }
+    }).finally(() => window.clearTimeout(timer));
+    return () => {
+      request.abort();
+      window.clearTimeout(timer);
+    };
+  }, [deferred, report]);
+  return deferred ? (state.source === report ? state : { loading: true }) :
+    { data: report.factorStudies, error: report.factorError };
+}
+
+function Compare({ data, part, rule, choose }: Choice & { data: FactorStudy; choose: (rule: string) => void }) {
+  return <section className="lh-panel lh-q-table factor-groups">
+    <header><h4>同一起点的扣费表现</h4><span>点选组别查看年度与归因</span></header>
+    <table aria-label="实验组收益与回撤">
+      <thead><tr><th>实验组</th><th>净收益</th><th>最大回撤</th><th>成本占比</th><th>成交笔数</th></tr></thead>
+      <tbody>{groups[data.primary].rules.map(k => {
+        const m = part.metrics[k].base;
+        return <tr data-active={k === rule} key={k}>
+          <th scope="row"><button type="button" aria-pressed={k === rule} onClick={() => choose(k)}>
+            {names[k]}{k === data.primary && <small> 主组</small>}</button></th>
+          <td className={tone(m.net)}>{pct(m.net)}</td>
+          <td className={tone(m.drawdown)}>{pct(m.drawdown)}</td>
+          <td>{(100 * m.costRate).toFixed(2)}%</td><td>{money(m.fills)}</td>
+        </tr>;
+      })}</tbody>
+    </table>
+    <p>成本含费用与滑点，按初始本金计算。原组等权衡量下行风险、连续分红和市场调整强度。</p>
+  </section>;
+}
+
+function Checks({ data, part }: { data: FactorStudy; part: Part }) {
+  const test = part.tests[0];
+  const gates = Object.entries(part.gates);
+  const pending = Object.values(part.pending).reduce((a, b) => a + b, 0);
+  return <section className="lh-panel factor-checks">
+    <header><h4>主组验收 · {names[data.primary]}</h4>
+      <span>本段通过 {gates.filter(([, v]) => v).length} / {gates.length} 项</span></header>
+    <dl className="lh-q-checks">{gates.map(([key, pass]) =>
+      <div key={key}><dt>{criteria[key]}</dt><dd className={pass ? 'factor-pass' : 'lh-warn'}>{pass ? '通过' : '未过'}</dd></div>)}</dl>
+    <p>主组减原组，{test.months} 个完整月。
+      {test.mean === null || test.lower === null || test.upper === null ? '样本不足。' :
+        <>月均差 <b className={tone(test.mean)}>{signed(test.mean, 3)} 点</b>，
+          95% 区间 [{signed(test.lower, 3)}, {signed(test.upper, 3)}] 点。</>}
+      {data.family} 项 Holm 校正后 p {test.adjusted === null ? '无法估计' : test.adjusted.toFixed(4)}。
+      区间按三个月分块重采样 10,000 次，历史已反复使用。</p>
+    <p>{money(part.checks.accounts)} 本独立账 · {money(part.checks.fills)} 笔成交 · {part.prefixes} 次截断复算
+      {pending > 0 && <span className="lh-warn"> · {money(pending)} 本含停牌或权益标记</span>}</p>
+    {(part.staleMonths ?? 0) > 0 && <p className="lh-warn">{part.staleMonths} 个信号月的行业名单已超过 18 个月，去银行结果仅供参考。</p>}
+  </section>;
+}
+
+function Years({ part, rule }: Choice) {
+  const keys = [rule, 'BALANCED', '000300', '510300', fund(part)];
+  return <section className="lh-panel">
+    <header><h4>逐年净收益 · {names[rule]}</h4><span>首尾不足整年按实际期间计</span></header>
+    <table aria-label="逐年净收益">
+      <thead><tr><th>期间</th><th>所选组</th><th>原组</th><th>沪深 300</th><th>510300</th><th>{fund(part)}</th></tr></thead>
+      <tbody>{part.years.map(y => <tr key={y.start}>
+        <th scope="row" title={y.start + ' 至 ' + y.end}>{y.start.slice(0, 4)}{!y.complete && <small>
+          {y.start.slice(5, 7) === '01' ? ' 至 ' + y.end.slice(5) : ' 自 ' + y.start.slice(5)}</small>}</th>
+        {keys.map((k, i) => <td key={i} className={tone(y.nets[k])}>{pct(y.nets[k])}</td>)}
+      </tr>)}</tbody>
+    </table>
+    <p>基金采用历史参考序列，未扣买卖基金的费用。沪深 300 为价格指数。</p>
+  </section>;
+}
+
+function Stress({ part, rule }: Choice) {
+  return <section className="lh-panel">
+    <header><h4>成交与资金压力 · {names[rule]}</h4><span>相同情景下比较</span></header>
+    <table aria-label="成交与资金压力">
+      <thead><tr><th>独立情景</th><th>净收益</th><th>原组</th><th>差额 / 点</th><th>回撤</th><th>成交笔数</th></tr></thead>
+      <tbody>{(Object.keys(cases) as Scenario[]).map(k => {
+        const m = part.metrics[rule][k];
+        const base = part.metrics.BALANCED[k].net;
+        return <tr key={k}><th scope="row">{cases[k]}</th><td className={tone(m.net)}>{pct(m.net)}</td>
+          <td className={tone(base)}>{pct(base)}</td><td className={tone(m.net - base)}>{signed(m.net - base)}</td>
+          <td className={tone(m.drawdown)}>{pct(m.drawdown)}</td><td>{money(m.fills)}</td></tr>;
+      })}</tbody>
+    </table>
+    <p>每组使用自己的标准账户产生月末目标，分别按现金、整手、停牌和涨跌停约束撮合。</p>
+  </section>;
+}
+
+function Attribution({ part, rule }: Choice) {
+  const { gains, losses } = part.attribution[rule];
+  const seats = part.seats?.[rule];
+  const m = part.metrics[rule].base;
+  return <section className="lh-panel">
+    <header><h4>单股损益贡献 · {names[rule]}</h4><span>标准账户 · 元</span></header>
+    <div className="factor-pnl">{[gains, losses].map((rows, i) =>
+      <table key={i} aria-label={i ? '亏损贡献' : '盈利贡献'}>
+        <thead><tr><th>证券</th><th>{i ? '亏损最多' : '盈利最多'}</th></tr></thead>
+        <tbody>{rows.map(([code, v]) => <tr key={code}><td>{code}</td>
+          <td className={tone(v)}>{v > 0 ? '+' : ''}{money(v)}</td></tr>)}</tbody>
+      </table>)}</div>
+    <p>平均仓位 {(m.exposure * 100).toFixed(2)}%{seats && <> · 银行平均 {seats.bank.toFixed(2)} / {seats.slots} 席</>}
+      {m.basisGaps > 0 && <> · {m.basisGaps} 笔分配与除权参考价有差异</>}
+      {m.pending > 0 && <span className="lh-warn"> · 本组标准账有待核标记</span>}</p>
+  </section>;
+}
+
+function Experiment({ data }: { data: FactorStudy }) {
+  const [era, select] = useState<Era>('latest');
+  const [rule, choose] = useState<string>(data.primary);
+  const [mode, change] = useState<Mode>('cash');
+  const p = data.parts[era]!;
+  const m = p.metrics[rule].base;
+  const spread = m.net - p.metrics.BALANCED.base.net;
+  const group = groups[data.primary];
+  return <>
+    <section className="lh-level">
+      <div className="lh-picker">
+        <h4>{names[rule]}</h4>
+        <nav aria-label="因子实验区间">{(Object.keys(eras) as Era[]).filter(k => data.parts[k]).map(k =>
+          <button key={k} type="button" aria-pressed={k === era} onClick={() => select(k)}>{eras[k]}</button>)}</nav>
+        <span>{p.start} 至 {p.end} · 收盘估值</span>
+        <small>25 万元 · 月末选股 · 次日开盘</small>
+      </div>
+      <div className="factor-summary">
+        <span>净收益 <b className={tone(m.net)}>{pct(m.net)}</b></span>
+        <span>较原组合 <b className={tone(spread)}>{signed(spread)} 点</b></span>
+        <span>最大回撤 <b className={tone(m.drawdown)}>{pct(m.drawdown)}</b></span>
+        {['000300', '510300', fund(p)].map(k =>
+          <span key={k}>{k === '000300' ? '沪深 300' : k} <b className={tone(p.refs[k])}>{pct(p.refs[k])}</b></span>)}
+      </div>
+    </section>
+    <div className="lh-pair factor-pair">
+      <Compare data={data} part={p} rule={rule} choose={choose} />
+      <FactorRolling key={era} part={p} rule={rule} mode={mode} onMode={change} />
+      <Years part={p} rule={rule} />
+      <Stress part={p} rule={rule} />
+      <Checks data={data} part={p} />
+      <Attribution part={p} rule={rule} />
+    </div>
+    <div className="lh-line factor-note">
+      <span>主组规则 · {group.method}</span>
+      <span>登记 {data.plan} · 摘要 <code title={data.digest}>{data.digest.slice(0, 12)}</code></span>
+    </div>
+  </>;
+}
+
+function Catalog({ data, through }: { data: FactorCatalog; through: string }) {
+  const [chosen, select] = useState<string>();
+  const studies = useMemo(() => Array.isArray(data.studies)
+    ? data.studies.filter(s => validStudy(s, through)) : [], [data, through]);
+  const current = studies.find(s => s.primary === chosen) ?? studies[0];
+  return <div className="factor-studies">
+    {Array.isArray(data.errors) && data.errors.map(message => <p role="alert" key={message}>{message}</p>)}
+    {studies.length !== data.studies?.length && <p role="alert">部分实验的收益、期间或核对结果不一致，已停止展示。</p>}
+    {current ? <>
+      <div className="factor-switch">
+        <nav aria-label="选择因子实验">{studies.map(s =>
+          <button key={s.primary} type="button" aria-pressed={s === current} onClick={() => select(s.primary)}>
+            {groups[s.primary].title}</button>)}</nav>
+        <span className={current.passed ? 'factor-pass' : 'lh-warn'}>
+          {current.passed ? '主组满足新数据观察条件' : '主组未通过全部区间 · 保留原组合'}
+        </span>
+        <small>历史研究 · 未接入实盘</small>
+      </div>
+      <Experiment key={current.digest} data={current} />
+    </> : <p role="status">暂无通过资料核对的因子实验。</p>}
+  </div>;
+}
+
+export function FactorStudies({ report }: { report: Ready }) {
+  const { loading, data, error } = useFactors(report);
+  if (loading) {
+    return <p role="status">正在核对因子实验摘要…</p>;
+  }
+  if (error) {
+    return <p role="alert">{error}</p>;
+  }
+  return data ? <Catalog data={data} through={report.through} /> :
+    <p role="status">本次快照没有封存的因子实验，其他研究仍可查阅。</p>;
+}
