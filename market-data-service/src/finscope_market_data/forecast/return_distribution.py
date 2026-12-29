@@ -93,20 +93,16 @@ def forecast_return_distribution(
         )
 
     models = tuple(_fit_quantile(development, quantile) for quantile in QUANTILES)
-    calibration_predictions = tuple(
-        _ordered_predictions(models, item.features) for item in calibration
-    )
+    calibration_predictions = _ordered_predictions(models, [item.features for item in calibration])
     residuals = sorted(
         max(lower - item.net_return, item.net_return - upper, 0.0)
-        for item, (lower, _, upper) in zip(calibration, calibration_predictions)
+        for item, (lower, _, upper) in zip(calibration, calibration_predictions, strict=True)
     )
     radius = _finite_sample_quantile(residuals, 1.0 - MIS_COVERAGE_RATE)
-    locked_predictions = tuple(
-        _ordered_predictions(models, item.features) for item in locked
-    )
+    locked_predictions = _ordered_predictions(models, [item.features for item in locked])
     covered = sum(
         lower - radius <= item.net_return <= upper + radius
-        for item, (lower, _, upper) in zip(locked, locked_predictions)
+        for item, (lower, _, upper) in zip(locked, locked_predictions, strict=True)
     )
     interval_widths = [
         upper - lower + 2.0 * radius
@@ -117,7 +113,7 @@ def forecast_return_distribution(
         for item, predictions in zip(locked, locked_predictions)
         for prediction, quantile in zip(predictions, QUANTILES)
     ) / (len(locked) * len(QUANTILES))
-    raw_lower, raw_median, raw_upper = _ordered_predictions(models, features)
+    raw_lower, raw_median, raw_upper = _ordered_predictions(models, [features])[0]
     historical_radius = radius
     production = {}
     try:
@@ -134,10 +130,12 @@ def forecast_return_distribution(
             gate_training, gate_calibration = recent_split(ordered, cutoff=before, horizon_days=horizon_days)
             gate_models, gate_radius = _recent_models(gate_training, gate_calibration, horizon_days)
             old_errors, new_errors, old_scores, new_scores = [], [], [], []
-            for item in validation:
-                old_lower, old_median, old_upper = _ordered_predictions(models, item.features)
+            incumbent = locked_predictions[::horizon_days][-30:]
+            candidate = _ordered_predictions(gate_models, [item.features for item in validation])
+            for item, old, new in zip(validation, incumbent, candidate, strict=True):
+                old_lower, old_median, old_upper = old
                 item_scale = _return_scale(item.features, horizon_days)
-                new_lower, new_median, new_upper = (value * item_scale for value in _ordered_predictions(gate_models, item.features))
+                new_lower, new_median, new_upper = (value * item_scale for value in new)
                 old_errors.append(abs(old_median - item.net_return))
                 new_errors.append(abs(new_median - item.net_return))
                 old_scores.append(_interval_score(old_lower - historical_radius, old_upper + historical_radius, item.net_return))
@@ -148,7 +146,7 @@ def forecast_return_distribution(
                 and sum(new_scores) < sum(old_scores)
             )
         if passed:
-            raw_lower, raw_median, raw_upper = (value * scale for value in _ordered_predictions(serving_models, features))
+            raw_lower, raw_median, raw_upper = (value * scale for value in _ordered_predictions(serving_models, [features])[0])
             radius = serving_radius * scale
         production = dict(production_applied=passed, production_training_through=training[-1].exit_date,
                           production_calibration_through=recent_calibration[-1].exit_date, production_scale=scale,
@@ -185,8 +183,8 @@ def _recent_models(training, calibration, horizon_days):
     scaled = tuple(replace(item, net_return=item.net_return / _return_scale(item.features, horizon_days)) for item in training)
     models = tuple(_fit_quantile(scaled, quantile) for quantile in QUANTILES)
     residuals = []
-    for item in calibration:
-        lower, _, upper = _ordered_predictions(models, item.features)
+    predictions = _ordered_predictions(models, [item.features for item in calibration])
+    for item, (lower, _, upper) in zip(calibration, predictions, strict=True):
         actual = item.net_return / _return_scale(item.features, horizon_days)
         residuals.append(max(lower - actual, actual - upper, 0.0))
     return models, _finite_sample_quantile(sorted(residuals), 1.0 - MIS_COVERAGE_RATE)
@@ -227,10 +225,11 @@ def _fit_quantile(
 
 def _ordered_predictions(
     models: Sequence[HistGradientBoostingRegressor],
-    features: Sequence[float],
-) -> tuple[float, float, float]:
-    values = sorted(float(model.predict([list(features)])[0]) for model in models)
-    return values[0], values[1], values[2]
+    rows: Sequence[Sequence[float]],
+) -> list[list[float]]:
+    """Predict each fitted quantile once per split and resolve crossings inside each row."""
+    columns = [model.predict(rows) for model in models]
+    return [sorted(map(float, row)) for row in zip(*columns, strict=True)]
 
 
 def _finite_sample_quantile(values: Sequence[float], probability: float) -> float:

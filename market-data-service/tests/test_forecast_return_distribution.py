@@ -101,9 +101,53 @@ def test_recent_distribution_cannot_replace_baseline_without_beating_zero_return
     monkeypatch.setattr(f'{module}._fit_quantile', lambda *args: 'baseline')
     monkeypatch.setattr(f'{module}._recent_models', lambda *args: (('candidate',), 0.))
     monkeypatch.setattr(f'{module}._ordered_predictions',
-        lambda models, features: (-.1, .02, .1) if models[0] == 'candidate' else (-1., .03, 1.))
+        lambda models, rows: [(-.1, .02, .1) if models[0] == 'candidate' else (-1., .03, 1.)] * len(rows))
     history = [replace(row, net_return=0.) for row in _samples(800)]
     result = forecast_return_distribution(history, current_features=(.2, .1, .4), horizon_days=5)
     # Candidate improves both incumbent MAE and interval score, but the zero forecast is perfect.
     assert result.production_applied is False
     assert result.p50 == .03
+
+
+def test_quantiles_are_sorted_by_sample_and_never_repeated_for_locked_comparison(monkeypatch):
+    from finscope_market_data.forecast import return_distribution as distribution
+
+    calls = []
+
+    class Quantile:
+        def __init__(self, q):
+            self.q = q
+
+        def predict(self, rows):
+            calls.append((self.q, len(rows)))
+            return [(self.q - .5) * row[0] for row in rows]
+
+    models = [Quantile(q) for q in distribution.QUANTILES]
+    assert distribution._ordered_predictions(models, [(2.,), (-1.,)]) == [[-.8, 0., .8], [-.4, 0., .4]]
+    calls.clear()
+    monkeypatch.setattr(distribution, "_fit_quantile", lambda training, q: Quantile(q))
+    result = forecast_return_distribution(_samples(800), current_features=(.2, .1, .4), horizon_days=5)
+    assert result.status == "AVAILABLE" and not result.production_applied
+    for q in distribution.QUANTILES:
+        sizes = [count for quantile, count in calls if quantile == q]
+        assert sizes[:3] == [result.calibration_count, result.locked_count, 1]
+        assert len(sizes) == 6 and sizes[-1] == 30
+
+
+def test_independent_candidate_selection_keeps_the_matching_locked_rows(monkeypatch):
+    from dataclasses import replace
+    from finscope_market_data.forecast import return_distribution as distribution
+
+    class Baseline:
+        def predict(self, rows):
+            return [row[0] * .5 for row in rows]
+
+    class Candidate:
+        def predict(self, rows):
+            return [row[0] for row in rows]
+
+    monkeypatch.setattr(distribution, "_fit_quantile", lambda *args: Baseline())
+    monkeypatch.setattr(distribution, "_recent_models", lambda *args: ([Candidate()] * 3, 0.))
+    history = [replace(row, net_return=row.features[0]) for row in _samples(800)]
+    result = forecast_return_distribution(history, current_features=(.2, .1, .4), horizon_days=5)
+    assert result.production_applied and result.p10 == result.p50 == result.p90 == .2
