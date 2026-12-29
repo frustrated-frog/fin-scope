@@ -3,10 +3,11 @@ import argparse
 from pathlib import Path
 from statistics import mean
 
-from . import durable as model, durable_study as study, factor_evidence as evidence, participation_archive as store
+from . import durable as model, durable_study as study, factor_evidence as evidence, factor_public
+from . import participation_archive as store
 
 SOURCE = "6e91729bab99345271f53993e45b3e029fa43988c1631a54851bcaa227fa2622"
-SUMMARY = "e560766d980c2fdf0dd4c0fa818cbed1456fe57d3b36170d2c3d1df20f05e587"
+SUMMARY = factor_public.STUDIES[model.VERSION][1]
 PAIRS = tuple((model.MAIN, k) for k in (model.BASE, "ELIGIBLE", "VALUE", "QUALITY", "LATE", "UNBUFFERED",
                                         "510300", "512890")) + (("NO_BANK", "BASE_NO_BANK"),)
 FAMILY = len(PAIRS) * len(model.SPANS)
@@ -43,6 +44,8 @@ def run(root, *, check_only=False):
     study.validate(root, parent, original["result"])
     result = report(root, parent, original["result"])
     item = store.finish(study.folder(root) / "summary.json", KEY, result, check_only)
+    if check_only and item["digest"] != SUMMARY:
+        raise ValueError("持续盈利复算与展示版本不一致")
     print(item["digest"], result["passed"])
     for name, part in result["parts"].items():
         print(name, part["tests"][0], part["gates"])

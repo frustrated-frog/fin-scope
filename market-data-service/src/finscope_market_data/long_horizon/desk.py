@@ -164,7 +164,8 @@ def report(path, through=END, *, prior=False, inline_income=True):
             except (KeyError, OSError, ValueError, TypeError):
                 record["startsError"] = "多起点账户未通过核验，已保留其他复验结果"
         if through == END and not prior and "cashStarts" in record:
-            from . import early_public, earnings_check, earnings_public, forward, forward_preflight, income_public
+            from . import early_public, earnings_check, earnings_public, factor_public, forward, forward_preflight, income_public
+            factor_public.attach(path.parent, record, inline_income)
             add_quality(path.parent, record)
             try:
                 if inline_income:

@@ -10,7 +10,7 @@ import logging
 import sqlite3
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, model_validator
 
 from finscope_market_data.models import DataCapability, MinutePriceBar, StockSymbol
@@ -1068,10 +1068,13 @@ class PaperLab:
             try:
                 if query.checkThrough is not None and query.mode != "minuteExecution":
                     raise ValueError("指定检查时点仅用于盘中自动验收")
-                if query.mode in ("longHorizon", "longHorizonIncome", "longHorizonEarnings"):
-                    from ..long_horizon import desk, earnings_public, income_public
+                if query.mode in ("longHorizon", "longHorizonIncome", "longHorizonEarnings", "longHorizonFactors"):
                     if query.version != 1 or query.model_fields_set - {"version", "mode"}:
                         raise ValueError("长周期选股仅支持已封存的第一版研究")
+                    if query.mode == "longHorizonFactors":
+                        from ..long_horizon import factor_public
+                        return Response(factor_public.payload(self.path.parent), media_type="application/json")
+                    from ..long_horizon import desk, earnings_public, income_public
                     if query.mode == "longHorizonIncome":
                         return income_public.report(self.path.parent)
                     if query.mode == "longHorizonEarnings":

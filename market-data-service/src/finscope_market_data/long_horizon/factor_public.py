@@ -1,0 +1,76 @@
+"""Serve only pinned offline summaries. No trading inputs or replay code in the request path."""
+from functools import lru_cache
+import json
+
+from ..paper import cross_experiment_archive as sealed
+from . import archive, protocol
+
+BASELINE = "3783d2034f3ce20b112fbc8c30abe8858fef839d7109a53357174add2e2060aa"
+STYLES = "986b02475aca995dd5461b60a72fcf24c3c4f19f3ea543fe9a628be1684f0264"
+STUDIES = {
+    "durable-value-v1": ("持续盈利与估值", "e560766d980c2fdf0dd4c0fa818cbed1456fe57d3b36170d2c3d1df20f05e587"),
+}
+LIMIT = 1024**2
+
+
+def snapshot(path):
+    """Missing, unreadable and readable are distinct. Bound both I/O and the response cache."""
+    try:
+        if path.parent.is_symlink() or path.is_symlink():
+            return b""
+        if not path.exists():
+            return None
+        if not path.is_file() or path.stat().st_size > LIMIT:
+            return b""
+        with path.open("rb") as stream:
+            raw = stream.read(LIMIT + 1)
+        return raw if len(raw) <= LIMIT else b""
+    except OSError:
+        return b""
+
+
+def decode(raw, expected):
+    item = json.loads(raw)
+    if not isinstance(item, dict) or item.pop("digest", None) != expected or sealed.digest(item) != expected:
+        raise ValueError("研究摘要与已核验版本不一致")
+    return dict(**item["result"], **item["identity"], digest=expected)
+
+
+@lru_cache(maxsize=1)
+def render(inputs):
+    """The cache key contains the exact bytes read on this request, including corrupt replacements."""
+    studies, errors = [], []
+    for label, digest, raw in inputs:
+        if raw is None:
+            continue
+        try:
+            result = decode(raw, digest)
+            for part in result["parts"].values():
+                del part["months"]
+            studies.append(result)
+        except (KeyError, TypeError, ValueError, ArithmeticError, RecursionError):
+            errors.append(f"{label}的摘要未通过校验，已停用该实验展示。")
+    data = dict(status="NOT_RUN", through=str(protocol.END))
+    if studies or errors:
+        data.update(status="READY", baseline=BASELINE, styles=STYLES, factorStudies=dict(studies=studies, errors=errors))
+    return json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+
+def payload(root):
+    return render(tuple((label, digest, snapshot(root / archive.FOLDER / version / "summary.json"))
+                        for version, (label, digest) in STUDIES.items()))
+
+
+def attach(root, record, inline):
+    try:
+        paths = (root / archive.FOLDER / version / "summary.json" for version in STUDIES)
+        if not any(p.parent.is_symlink() or p.is_symlink() or p.exists() for p in paths):
+            return
+        if record.get("digest") != BASELINE or record.get("styleFunds", {}).get("digest") != STYLES:
+            raise ValueError("原始账本或基金参照与已验证版本不一致")
+        if inline:
+            record["factorStudies"] = json.loads(payload(root))["factorStudies"]
+        else:
+            record["factorDeferred"] = True
+    except (KeyError, OSError, ValueError, TypeError):
+        record["factorError"] = "因子实验与当前研究或基金参照不匹配，已保留其他研究。"

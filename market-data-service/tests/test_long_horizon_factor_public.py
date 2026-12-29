@@ -1,0 +1,87 @@
+import json
+import os
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from finscope_market_data.long_horizon import archive, factor_public as public, protocol
+from finscope_market_data.paper.lab import PaperLab
+
+ROUTE = "/v1/paper/versions/desk-studies"
+QUERY = dict(mode="longHorizonFactors", version=1)
+
+
+def install(root, monkeypatch, version="durable-value-v1"):
+    path = root / archive.FOLDER / version / "summary.json"
+    path.parent.mkdir(parents=True)
+    result = dict(primary="DURABLE", parts={"latest": dict(months=[{}], years=[{"net": .1}])})
+    item = dict(identity=dict(version=version), result=result)
+    digest = public.sealed.digest(item)
+    path.write_text(json.dumps(dict(item, digest=digest)))
+    monkeypatch.setitem(public.STUDIES, version, ("持续盈利", digest))
+    return path
+
+
+def test_only_sealed_summaries_no_commands_or_creation(tmp_path, monkeypatch):
+    app = FastAPI()
+    app.include_router(PaperLab(tmp_path / "paper.db", None).routes())
+    with TestClient(app) as client:
+        assert client.post(ROUTE, json=QUERY).json() == dict(status="NOT_RUN", through=str(protocol.END))
+        assert not (tmp_path / archive.FOLDER).exists()
+        for change in (dict(version=2), dict(action="SWITCH"), dict(date="2026-12-25"), dict(capital=10000)):
+            assert client.post(ROUTE, json=dict(QUERY, **change)).status_code == 422
+        install(tmp_path, monkeypatch)
+        result = client.post(ROUTE, json=QUERY).json()
+        assert result["status"] == "READY" and result["through"] == str(protocol.END)
+        assert (result["baseline"], result["styles"]) == (public.BASELINE, public.STYLES)
+        assert result["factorStudies"]["studies"][0]["parts"]["latest"] == {"years": [{"net": .1}]}
+
+
+def test_online_defers_without_opening_evidence_and_offline_binds_both_parents(tmp_path, monkeypatch):
+    install(tmp_path, monkeypatch)
+    record = dict(digest=public.BASELINE, styleFunds=dict(digest=public.STYLES))
+    with monkeypatch.context() as scope:
+        scope.setattr(public, "payload", lambda root: 1 / 0)
+        online = record.copy()
+        public.attach(tmp_path, online, False)
+        assert online == dict(record, factorDeferred=True)
+    for wrong in (dict(record, digest="other"), dict(record, styleFunds={})):
+        public.attach(tmp_path, wrong, True)
+        assert "factorStudies" not in wrong and "factorError" in wrong
+    public.attach(tmp_path, record, True)
+    assert record["factorStudies"] == json.loads(public.payload(tmp_path))["factorStudies"]
+
+
+def test_same_length_and_timestamp_replacement_cannot_hit_cache_or_hide_other_results(tmp_path, monkeypatch):
+    path = install(tmp_path, monkeypatch)
+    install(tmp_path, monkeypatch, "other")
+    original = public.payload(tmp_path)
+    assert public.payload(tmp_path) is original
+    stamp = path.stat()
+    path.write_bytes(path.read_bytes().replace(b"0.1", b"0.9"))
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    data = json.loads(public.payload(tmp_path))["factorStudies"]
+    assert len(data["studies"]) == len(data["errors"]) == 1
+    assert "持续盈利" in data["errors"][0] and str(tmp_path) not in data["errors"][0]
+    path.unlink()
+    assert not json.loads(public.payload(tmp_path))["factorStudies"]["errors"]
+
+
+def test_linked_experiment_is_never_opened(tmp_path, monkeypatch):
+    path = install(tmp_path, monkeypatch)
+    moved = tmp_path / "other"
+    path.parent.rename(moved)
+    path.parent.symlink_to(moved, target_is_directory=True)
+    result = json.loads(public.payload(tmp_path))["factorStudies"]
+    assert result["errors"] and not result["studies"]
+
+
+def test_large_invalid_or_resealed_study_never_leaves_a_stale_result(tmp_path, monkeypatch):
+    path = install(tmp_path, monkeypatch)
+    item = json.loads(path.read_bytes())
+    item["result"]["passed"] = True
+    del item["digest"]
+    for raw in (b"z" * (public.LIMIT + 1), b"", b"[]", json.dumps(dict(item, digest=public.sealed.digest(item))).encode()):
+        path.write_bytes(raw)
+        data = json.loads(public.payload(tmp_path))["factorStudies"]
+        assert data["errors"] and not data["studies"]
