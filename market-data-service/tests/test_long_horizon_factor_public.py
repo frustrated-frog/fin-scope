@@ -96,3 +96,30 @@ def test_large_invalid_or_resealed_study_never_leaves_a_stale_result(tmp_path, m
         path.write_bytes(raw)
         data = json.loads(public.payload(tmp_path))["factorStudies"]
         assert data["errors"] and not data["studies"]
+
+
+def test_continuous_needs_its_own_seal_and_a_valid_matching_experiment(tmp_path, monkeypatch):
+    version = "overnight-carry-v1"
+    path = tmp_path / archive.FOLDER / version / "summary.json"
+    path.parent.mkdir(parents=True)
+    item = dict(identity=dict(version=version), result=dict(days=3375))
+    digest = public.sealed.digest(item)
+    path.write_text(json.dumps(dict(item, digest=digest)))
+    monkeypatch.setattr(public, "CARRY", digest)
+    assert json.loads(public.payload(tmp_path))["status"] == "NOT_RUN"
+    install(tmp_path, monkeypatch)
+    parent = install(tmp_path, monkeypatch, public.BUDGET)
+    before = public.payload(tmp_path)
+    budget, other = json.loads(before)["factorStudies"]["studies"]
+    assert budget["continuous"] == dict(version=version, days=3375, digest=digest)
+    assert "continuous" not in other
+    stamp = path.stat()
+    path.write_bytes(path.read_bytes().replace(b"3375", b"3376"))
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    damaged = json.loads(public.payload(tmp_path))["factorStudies"]
+    assert len(damaged["errors"]) == 1 and len(damaged["studies"]) == 2
+    assert "continuous" not in damaged["studies"][0]
+    path.write_text(json.dumps(dict(item, digest=digest)))
+    parent.write_text("{}")
+    damaged = json.loads(public.payload(tmp_path))["factorStudies"]
+    assert damaged["studies"] == [other] and len(damaged["errors"]) == 1

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
+import { validCarry, type CarryReport } from './carryReport';
 import { readAlphaReport } from './alphaReportRead';
 import { FactorStudies } from './FactorStudies';
 import { LongHorizon } from './LongHorizon';
@@ -162,4 +163,65 @@ test('exposure and haircut thresholds bind to the original overnight control', a
   expect(screen.getByText(/标准账户有 5 天/)).toHaveTextContent('-23.00%');
   expect(screen.getByText('较隔夜组回撤改善至少 5 点')).toBeInTheDocument();
   expect(screen.getByText(/21 项 Holm/)).toBeInTheDocument();
+});
+
+function flatAccount(): CarryReport {
+  const dates = Array.from({ length: 168 }, (_, i) => new Date(Date.UTC(2013, i + 1, 0)).toISOString().slice(0, 10));
+  dates[167] = through;
+  const start = '2013-02-01';
+  const rules = groups.RISK_PATH.rules;
+  const refs = ['000300', '510300', '510880'];
+  const keys = [...rules, ...refs];
+  const profile = { net: 0, drawdown: 0, annualized: 0, high: dates[0], low: dates[0], recovery: dates[0] };
+  return {
+    digest: 'f'.repeat(64), plan: '87654321', primary: 'RISK_PATH', tested: 'OVERNIGHT', family: 3,
+    dates, start, end: through, days: 3375, funds: map(refs, () => profile), nav: map(keys, () => dates.map(() => 1)),
+    years: Array.from({ length: 14 }, (_, i) => ({
+      start: i ? String(2013 + i) + '-01-01' : start, end: dates[11 + i * 12], complete: i > 0 && i < 13,
+      nets: map(keys, () => 0),
+    })),
+    attribution: map(rules, () => ({ gains: [], losses: [] })),
+    metrics: map(rules, () => map(Object.keys(cases), k => {
+      const capital = k === 'smaller' ? 100000 : k === 'larger' ? 1000000 : 250000;
+      return { ...profile, capital, equity: capital, cash: capital - 1000, receivable: 1000,
+        withoutReceivable: -1000 / capital, longGaps: 0, staleDays: 0, pending: 0, fills: 1, exposure: 0, basisGaps: 0, costRate: 0 };
+    }) as CarryReport['metrics'][string]),
+    windows: map(keys, () => [12, 36, 60].map(months => ({ start, end: dates[months], months,
+      count: 167 - months, positive: 0, beats: 0, goals: months === 12 ? 0 : null, median: 0, worst: 0 }))),
+    tests: map(['BALANCED', '510300', '510880'], () => ({ months: 166, lower: -.01, upper: .01, adjusted: .8, mean: 0 })),
+    checks: { accounts: 30, accountDays: 101250, fills: 30, priceChecks: 30 },
+  };
+}
+
+test('one deposit, selected group, reference, cash and segmented starts stay distinct', () => {
+  const data = { ...study('RISK_PATH'), continuous: flatAccount() };
+  render(<FactorStudies report={inline(data)} />);
+  expect(screen.getByText('一次入金 · 隔夜强势降仓')).toBeInTheDocument();
+  expect(screen.getByRole('table', { name: '期末权益与应收' })).toHaveTextContent('-0.40%');
+  fireEvent.click(screen.getByRole('button', { name: '偏好隔夜强势' }));
+  expect(screen.getByText('连续持有风险 · 偏好隔夜强势')).toBeInTheDocument();
+  expect(screen.getByText('单股损益贡献 · 偏好隔夜强势')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '2022–2026' }));
+  expect(screen.getByText(/分段重新入金/)).toBeInTheDocument();
+  expect(screen.queryByText(/期末资金/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '全期一次入金' }));
+  expect(screen.getByText('一次入金 · 偏好隔夜强势')).toBeInTheDocument();
+  expect(readAlphaReport).not.toHaveBeenCalled();
+});
+
+test('bad continuous totals, dates, prices or holding windows only disable that extension', () => {
+  const c = flatAccount();
+  expect(validCarry(c, through)).toBe(true);
+  expect(validCarry(c, '2026-12-24')).toBe(false);
+  c.nav.BALANCED[36] = 1.5;
+  expect(validCarry(c, through)).toBe(false);
+  c.nav.BALANCED[36] = 1;
+  c.windows.OVERNIGHT[0].goals = 1;
+  expect(validCarry(c, through)).toBe(false);
+  c.windows.OVERNIGHT[0].goals = 0;
+  c.metrics.RISK_PATH.base.receivable -= 1;
+  render(<FactorStudies report={inline({ ...study('RISK_PATH'), continuous: c })} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('已保留分段结果');
+  expect(screen.getByText('主组验收 · 隔夜强势降仓')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '全期一次入金' })).toBeNull();
 });

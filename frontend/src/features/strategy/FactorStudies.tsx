@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { CarryChart, CarryRisk, CarryTests } from './CarryRisk';
+import { validCarry, type CarryReport } from './carryReport';
 import { readAlphaReport } from './alphaReportRead';
 import { cases, criteria, eras, groups, names, validStudy,
   type Era, type FactorCatalog, type FactorStudy, type Mode, type Part, type Scenario } from './factorReport';
@@ -8,8 +10,9 @@ import './FactorStudies.css';
 
 type Response = { status: string; through: string; baseline: string; styles: string; factorStudies?: FactorCatalog };
 type State = { source?: Ready; through?: string; data?: FactorCatalog; error?: string; loading?: boolean };
-type Choice = { part: Part; rule: string };
-const fund = (p: Part) => '510880' in p.refs ? '510880' : '512890';
+type Detail = Pick<Part, 'metrics' | 'years' | 'seats' | 'stress' | 'attribution' | 'risk'>;
+type Choice = { part: Detail; rule: string };
+const fund = (p: Detail) => '510880' in p.years[0].nets ? '510880' : '512890';
 
 function useFactors(report?: Ready): State {
   const [state, update] = useState<State>({ loading: true });
@@ -52,23 +55,37 @@ function useFactors(report?: Ready): State {
     { data: report.factorStudies, through: report.through, error: report.factorError };
 }
 
-function Compare({ data, part, rule, choose }: Choice & { data: FactorStudy; choose: (rule: string) => void }) {
+function Compare({ data, part, rule, choose, carry }: Choice & {
+  data: FactorStudy; choose: (rule: string) => void; carry?: CarryReport;
+}) {
+  const latest = carry?.years[carry.years.length - 1];
   return <section className="lh-panel lh-q-table factor-groups">
     <header><h4>同一起点的扣费表现</h4><span>点选组别查看年度与归因</span></header>
     <table aria-label="实验组收益与回撤">
-      <thead><tr><th>实验组</th><th>净收益</th><th>最大回撤</th><th>成本占比</th><th>成交笔数</th></tr></thead>
+      <thead><tr><th>实验组</th><th>净收益</th>{carry && <th>复合年化</th>}<th>最大回撤</th>
+        {latest ? <th>{latest.end.slice(0, 4)} 至 {latest.end.slice(5)}</th> : <><th>成本占比</th><th>成交笔数</th></>}</tr></thead>
       <tbody>{groups[data.primary].rules.map(k => {
         const m = part.metrics[k].base;
         return <tr data-active={k === rule} key={k}>
           <th scope="row"><button type="button" aria-pressed={k === rule} onClick={() => choose(k)}>
             {names[k]}{k === data.primary && <small> 主组</small>}</button></th>
           <td className={tone(m.net)}>{pct(m.net)}</td>
+          {carry && <td className={tone(carry.metrics[k].base.annualized)}>{pct(carry.metrics[k].base.annualized)}</td>}
           <td className={tone(m.drawdown)}>{pct(m.drawdown)}</td>
-          <td>{(100 * m.costRate).toFixed(2)}%</td><td>{money(m.fills)}</td>
+          {latest ? <td className={tone(latest.nets[k])}>{pct(latest.nets[k])}</td> :
+            <><td>{(100 * m.costRate).toFixed(2)}%</td><td>{money(m.fills)}</td></>}
         </tr>;
       })}</tbody>
+      {carry && latest && <tbody className="factor-funds">{['000300', '510300', '510880'].map(k => {
+        const m = carry.funds[k];
+        return <tr key={k}><th scope="row">{k === '000300' ? '沪深 300' : k} <small>参照</small></th>
+          {[m.net, m.annualized, m.drawdown, latest.nets[k]].map((v, i) =>
+            <td className={tone(v)} key={i}>{pct(v)}</td>)}
+        </tr>;
+      })}</tbody>}
     </table>
-    <p>成本含费用与滑点，按初始本金计算。原组等权衡量下行风险、连续分红和市场调整强度。</p>
+    <p>{carry ? '全期延续持股、现金和应收。年化按实际天数复合折算，年内收益截至 ' + carry.end + '。' :
+      '成本含费用与滑点，按初始本金计算。'}原组等权衡量下行风险、连续分红和市场调整强度。</p>
     {part.risk && <p>动态仓位组在 {part.risk.months} 次月末信号中降仓 {part.risk.reduced} 次，
       平均目标仓位 {(part.risk.average * 95).toFixed(1)}%，最低 {(part.risk.minimum * 95).toFixed(1)}%
       （{part.risk.day} 指数年化波动 {(part.risk.peak * 100).toFixed(1)}%）。固定组目标 71.25%。</p>}
@@ -115,7 +132,7 @@ function Years({ part, rule }: Choice) {
   </section>;
 }
 
-function Stress({ part, rule }: Choice) {
+function Stress({ part, rule, carry }: Choice & { carry?: CarryReport }) {
   const stress = part.stress?.[rule];
   return <section className="lh-panel">
     <header><h4>成交与资金压力 · {names[rule]}</h4><span>相同情景下比较</span></header>
@@ -130,6 +147,19 @@ function Stress({ part, rule }: Choice) {
       })}</tbody>
     </table>
     <p>每组使用自己的标准账户产生月末目标，分别按现金、整手、停牌和涨跌停约束撮合。</p>
+    {carry && <>
+      <header><h4>资金使用 · {names[rule]}</h4><span>成本按初始本金计算</span></header>
+      <table aria-label="各情景的仓位与成本">
+        <thead><tr><th>独立情景</th><th>平均仓位</th><th>累计成本</th><th>复合年化</th><th>回到前高</th></tr></thead>
+        <tbody>{(Object.keys(cases) as Scenario[]).map(k => {
+          const m = carry.metrics[rule][k];
+          return <tr key={k}><th scope="row">{cases[k]}</th>
+            <td>{(100 * m.exposure).toFixed(2)}%</td><td>{(100 * m.costRate).toFixed(2)}%</td>
+            <td className={tone(m.annualized)}>{pct(m.annualized)}</td><td>{m.recovery ?? '未恢复'}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </>}
     {stress && <p>标准账户有 {stress.days} 天持有缺少成交价的股票，最高占净值 {(stress.peak * 100).toFixed(2)}%。
       这部分市值折价 20% 后最大回撤 <b className={tone(stress.drawdown)}>{pct(stress.drawdown)}</b>，只调整估值。</p>}
   </section>;
@@ -154,41 +184,56 @@ function Attribution({ part, rule }: Choice) {
 }
 
 function Experiment({ data }: { data: FactorStudy }) {
-  const [era, select] = useState<Era>('latest');
+  const continuous = useMemo(() => data.primary === 'RISK_PATH' && data.continuous &&
+    validCarry(data.continuous, data.parts.latest!.end) ? data.continuous : undefined, [data]);
+  const [era, select] = useState<Era | 'all'>(continuous ? 'all' : 'latest');
   const [rule, choose] = useState<string>(data.primary);
   const [mode, change] = useState<Mode>('cash');
-  const p = data.parts[era]!;
+  const carry = era === 'all' ? continuous : undefined;
+  const part = data.parts[era === 'all' ? 'latest' : era]!;
+  const p = carry ?? part;
+  const report = carry ?? data;
   const m = p.metrics[rule].base;
   const spread = m.net - p.metrics.BALANCED.base.net;
   const group = groups[data.primary];
   return <>
+    {data.continuous && !continuous && <p role="alert">一次入金的资金、期间或持有结果不一致，已保留分段结果。</p>}
     <section className="lh-level">
       <div className="lh-picker">
         <h4>{names[rule]}</h4>
-        <nav aria-label="因子实验区间">{(Object.keys(eras) as Era[]).filter(k => data.parts[k]).map(k =>
-          <button key={k} type="button" aria-pressed={k === era} onClick={() => select(k)}>{eras[k]}</button>)}</nav>
+        <nav aria-label="因子实验区间">
+          {continuous && <button type="button" aria-pressed={era === 'all'} onClick={() => select('all')}>全期一次入金</button>}
+          {(Object.keys(eras) as Era[]).filter(k => data.parts[k]).map(k =>
+            <button key={k} type="button" aria-pressed={k === era} onClick={() => select(k)}>{eras[k]}</button>)}
+        </nav>
         <span>{p.start} 至 {p.end} · 收盘估值</span>
-        <small>25 万元 · 月末选股 · 次日开盘</small>
+        <small>25 万元 · {carry ? money(carry.days) + ' 个交易日' : '分段重新入金'} · 月末选股 · 次日开盘</small>
       </div>
       <div className="factor-summary">
         <span>净收益 <b className={tone(m.net)}>{pct(m.net)}</b></span>
-        <span>较原组合 <b className={tone(spread)}>{signed(spread)} 点</b></span>
+        {carry ? <span>复合年化 <b className={tone(carry.metrics[rule].base.annualized)}>{pct(carry.metrics[rule].base.annualized)}</b></span> :
+          <span>较原组合 <b className={tone(spread)}>{signed(spread)} 点</b></span>}
         <span>最大回撤 <b className={tone(m.drawdown)}>{pct(m.drawdown)}</b></span>
-        {['000300', '510300', fund(p)].map(k =>
-          <span key={k}>{k === '000300' ? '沪深 300' : k} <b className={tone(p.refs[k])}>{pct(p.refs[k])}</b></span>)}
+        {['000300', '510300', fund(p)].map(k => {
+          const value = carry ? carry.funds[k].net : part.refs[k];
+          return <span key={k}>{k === '000300' ? '沪深 300' : k} 累计 <b className={tone(value)}>{pct(value)}</b></span>;
+        })}
       </div>
     </section>
     <div className="lh-pair factor-pair">
-      <Compare data={data} part={p} rule={rule} choose={choose} />
-      <FactorRolling key={era} part={p} rule={rule} mode={mode} onMode={change} />
+      <Compare data={data} part={p} rule={rule} choose={choose} carry={carry} />
+      {carry ? <>
+        <CarryChart data={carry} rule={rule} />
+        <CarryRisk data={carry} rule={rule} />
+      </> : <FactorRolling key={era} part={part} rule={rule} mode={mode} onMode={change} />}
       <Years part={p} rule={rule} />
-      <Stress part={p} rule={rule} />
-      <Checks data={data} part={p} />
+      <Stress part={p} rule={rule} carry={carry} />
+      {carry ? <CarryTests data={carry} /> : <Checks data={data} part={part} />}
       <Attribution part={p} rule={rule} />
     </div>
     <div className="lh-line factor-note">
       <span>主组规则 · {group.method}</span>
-      <span>登记 {data.plan} · 摘要 <code title={data.digest}>{data.digest.slice(0, 12)}</code></span>
+      <span>登记 {report.plan} · 摘要 <code title={report.digest}>{report.digest.slice(0, 12)}</code></span>
     </div>
   </>;
 }

@@ -1,3 +1,5 @@
+import type { CarryReport } from './carryReport';
+
 export const groups = {
   RISK_PATH: {
     title: '隔夜强度与波动预算',
@@ -63,12 +65,12 @@ export type Part = Range & {
 };
 export type FactorStudy = {
   primary: keyof typeof groups; base: 'BALANCED'; digest: string; plan: string; family: number;
-  passed: boolean; parts: Partial<Record<Era, Part>>;
+  passed: boolean; parts: Partial<Record<Era, Part>>; continuous?: CarryReport;
 };
 export type FactorCatalog = { studies: FactorStudy[]; errors: string[] };
 const counts = { past: 63, middle: 22, latest: 48 };
 const finite = Number.isFinite;
-const near = (a: number, b: number) => Math.abs(a - b) < 1e-8;
+export const near = (a: number, b: number) => Math.abs(a - b) < 1e-8;
 
 function validAnnual(p: Part, rule: string, mode: Mode) {
   const a = p.annual[rule][mode];
@@ -106,6 +108,19 @@ function validRisk(p: Part, era: Era) {
     });
 }
 
+export function validMetrics(p: Pick<Part, 'metrics' | 'years' | 'attribution'>, rule: string) {
+  const variants = p.metrics[rule];
+  const attr = p.attribution[rule];
+  const total = p.years.reduce((v, y) => v * (1 + y.nets[rule]), 1) - 1;
+  return near(total, variants.base.net) &&
+    [attr.gains, attr.losses].every(rows => rows.every(([code, value]) => /^\d{6}$/.test(code) && finite(value))) &&
+    (Object.keys(cases) as Scenario[]).every(k => {
+      const m = variants[k];
+      return [m.net, m.drawdown, m.costRate, m.fills, m.exposure, m.pending, m.basisGaps].every(finite) &&
+        m.drawdown <= 0 && m.costRate >= 0 && m.fills >= 0 && m.exposure >= 0 && m.exposure <= 1;
+    });
+}
+
 function validPart(p: Part, era: Era, data: FactorStudy) {
   const gates = gateKeys(data.primary);
   const budget = data.primary === 'RISK_PATH';
@@ -120,17 +135,7 @@ function validPart(p: Part, era: Era, data: FactorStudy) {
     [t.mean, t.lower, t.upper, t.adjusted].every(v => v === null || finite(v)) &&
     Object.keys(p.gates).length === gates.length && gates.every(k => typeof p.gates[k] === 'boolean') &&
     (budget ? validRisk(p, era) : !p.risk && !p.stress) &&
-    rules.every(rule => {
-      const variants = p.metrics[rule];
-      const attr = p.attribution[rule];
-      return near(total(rule), variants.base.net) && validAnnual(p, rule, 'cash') && validAnnual(p, rule, 'carry') &&
-        [attr.gains, attr.losses].every(rows => rows.every(([code, value]) => /^\d{6}$/.test(code) && finite(value))) &&
-        (Object.keys(cases) as Scenario[]).every(k => {
-          const m = variants[k];
-          return [m.net, m.drawdown, m.costRate, m.fills, m.exposure, m.pending, m.basisGaps].every(finite) &&
-            m.drawdown <= 0 && m.costRate >= 0 && m.fills >= 0 && m.exposure >= 0 && m.exposure <= 1;
-        });
-    });
+    rules.every(rule => validMetrics(p, rule) && validAnnual(p, rule, 'cash') && validAnnual(p, rule, 'carry'));
 }
 
 export function validStudy(data: FactorStudy, through: string) {

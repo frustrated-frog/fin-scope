@@ -25,6 +25,8 @@
 .factor-pair .lh-panel table { white-space: nowrap; }
 .factor-pair .factor-groups tbody th { padding-block: 2px; }
 .factor-pair .factor-groups th button { min-height: 24px; }
+.factor-pair .factor-funds { border-top: 2px solid var(--st-line); }
+.factor-pair .lh-panel p + header { margin-top: 9px; }
 .factor-pair .factor-groups th small { font-size: 10px; color: var(--st-ink-soft); }
 .factor-pair .lh-line b { color: var(--st-ink); }
 .factor-pair .lh-line b.lh-up { color: var(--st-up); }

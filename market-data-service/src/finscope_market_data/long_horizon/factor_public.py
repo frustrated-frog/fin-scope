@@ -7,8 +7,10 @@ from . import archive, protocol, results, style_funds
 
 BASELINE = "3783d2034f3ce20b112fbc8c30abe8858fef839d7109a53357174add2e2060aa"
 STYLES = "986b02475aca995dd5461b60a72fcf24c3c4f19f3ea543fe9a628be1684f0264"
+BUDGET = "overnight-budget-v1"
+CARRY = "8ae268b31692b7f079bfbd44ce428cad8483d46509772f8814f83aad872395b6"
 STUDIES = {
-    "overnight-budget-v1": ("隔夜强度与波动预算", "3aa5e8b4588df28b3749729c1de3191518f9f463f71888a3b60e198607209c08"),
+    BUDGET: ("隔夜强度与波动预算", "3aa5e8b4588df28b3749729c1de3191518f9f463f71888a3b60e198607209c08"),
     "steady-path-v1": ("跑赢频率与隔夜风险", "972fcad0f30cec90c2b759db88550115ecabd7de382c9966cef6b3c1a76adab4"),
     "durable-value-v1": ("持续盈利与估值", "e560766d980c2fdf0dd4c0fa818cbed1456fe57d3b36170d2c3d1df20f05e587"),
 }
@@ -39,10 +41,10 @@ def decode(raw, expected):
 
 
 @lru_cache(maxsize=1)
-def render(inputs):
+def render(inputs, carry):
     """The cache key contains the exact bytes read on this request, including corrupt replacements."""
     studies, errors = [], []
-    for label, digest, raw in inputs:
+    for version, label, digest, raw in inputs:
         if raw is None:
             continue
         try:
@@ -52,6 +54,12 @@ def render(inputs):
             studies.append(result)
         except (KeyError, TypeError, ValueError, ArithmeticError, RecursionError):
             errors.append(f"{label}的摘要未通过校验，已停用该实验展示。")
+            continue
+        if version == BUDGET and carry is not None:
+            try:
+                result["continuous"] = decode(carry, CARRY)
+            except (KeyError, TypeError, ValueError, ArithmeticError, RecursionError):
+                errors.append("一次入金的摘要未通过校验，已保留分段结果。")
     data = dict(status="NOT_RUN", through=str(protocol.END))
     if studies or errors:
         data.update(status="READY", baseline=BASELINE, styles=STYLES, factorStudies=dict(studies=studies, errors=errors))
@@ -59,11 +67,14 @@ def render(inputs):
 
 
 def payload(root, *, direct=False):
-    inputs = tuple((label, digest, snapshot(root / archive.FOLDER / version / "summary.json"))
+    folder = root / archive.FOLDER
+    inputs = tuple((version, label, digest, snapshot(folder / version / "summary.json"))
                    for version, (label, digest) in STUDIES.items())
-    if direct and any(raw is not None for _, _, raw in inputs):
+    if direct and any(raw is not None for *_, raw in inputs):
         verify_parents(root)
-    return render(inputs)
+    carry = snapshot(folder / "overnight-carry-v1" / "summary.json") if any(
+        version == BUDGET and raw for version, _, _, raw in inputs) else None
+    return render(inputs, carry)
 
 
 def verify_parents(root):
