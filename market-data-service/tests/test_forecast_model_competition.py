@@ -160,3 +160,18 @@ def test_walk_batches_stop_at_refits_and_keep_each_daily_matured_baseline(monkey
         assert fits[1 + i // 60] < result.signal_date
         assert result.probability == .5 + signals[result.signal_date].features[0] / 4
         assert result.baseline_probability == sum(s.positive for s in matured) / len(matured)
+
+
+def test_stump_partitions_skip_duplicate_and_empty_splits_and_keep_tie_order():
+    from dataclasses import replace
+    from finscope_market_data.forecast.model_competition import BoostedStumpModel, _stump_splits
+
+    data = [replace(s, features=(float(i >= 6),) * 2 + (3.,), net_return=.01 if i >= 6 else -.01)
+            for i, s in enumerate(samples(12))]
+    assert [(d, threshold, n) for d, threshold, _, _, n in _stump_splits(data)] == [(0, 0., 6), (1, 0., 6)]
+    model = BoostedStumpModel.fit(data)
+    assert len(model.stumps) == 12 and all(d == 0 for d, *_ in model.stumps)
+    assert model.stumps[0] == (0, 0., -.125, .125)
+    assert BoostedStumpModel.fit(data[:6]).stumps == ()
+    with pytest.raises(ValueError, match="有限"):
+        BoostedStumpModel.fit([replace(data[0], features=(math.nan,))])

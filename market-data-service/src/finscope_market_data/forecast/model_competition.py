@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import compress
 import math
 import statistics
 from typing import Any, Sequence
@@ -47,6 +48,20 @@ class CompetitionFoldAudit:
     validation_end_date: str
 
 
+def _stump_splits(samples):
+    """The cut points stay fixed while the residuals change over boosting rounds."""
+    for dimension, column in enumerate(zip(*(item.features for item in samples), strict=True)):
+        if not all(map(math.isfinite, column)):
+            raise ValueError("树桩模型的训练特征必须为有限数值")
+        ordered = sorted(column)
+        thresholds = (ordered[round((len(ordered) - 1) * q)] for q in (.25, .5, .75))
+        for threshold in dict.fromkeys(thresholds):
+            left = tuple(value <= threshold for value in column)
+            size = left.count(True)
+            if 0 < size < len(column):
+                yield dimension, threshold, left, tuple(not v for v in left), size
+
+
 @dataclass(frozen=True)
 class BoostedStumpModel:
     baseline: float
@@ -57,25 +72,19 @@ class BoostedStumpModel:
         baseline = _bounded(sum(item.positive for item in samples) / len(samples))
         residuals = [float(item.positive) - baseline for item in samples]
         stumps: list[tuple[int, float, float, float]] = []
+        splits = tuple(_stump_splits(samples))
         for _ in range(12):
             best: tuple[float, int, float, float, float] | None = None
-            for dimension in range(len(samples[0].features)):
-                values = sorted(item.features[dimension] for item in samples)
-                for fraction in (0.25, 0.5, 0.75):
-                    threshold = values[round((len(values) - 1) * fraction)]
-                    left = [residual for sample, residual in zip(samples, residuals) if sample.features[dimension] <= threshold]
-                    right = [residual for sample, residual in zip(samples, residuals) if sample.features[dimension] > threshold]
-                    if not left or not right:
-                        continue
-                    left_value = sum(left) / len(left)
-                    right_value = sum(right) / len(right)
-                    error = sum(
-                        (residual - (left_value if sample.features[dimension] <= threshold else right_value)) ** 2
-                        for sample, residual in zip(samples, residuals)
-                    )
-                    candidate = (error, dimension, threshold, left_value, right_value)
-                    if best is None or candidate < best:
-                        best = candidate
+            for dimension, threshold, left, right, size in splits:
+                left_value = sum(compress(residuals, left)) / size
+                right_value = sum(compress(residuals, right)) / (len(samples) - size)
+                error = sum(
+                    (residual - (left_value if on_left else right_value)) ** 2
+                    for residual, on_left in zip(residuals, left)
+                )
+                candidate = (error, dimension, threshold, left_value, right_value)
+                if best is None or candidate < best:
+                    best = candidate
             if best is None:
                 break
             _, dimension, threshold, left_value, right_value = best
