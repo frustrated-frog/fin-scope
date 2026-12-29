@@ -14,6 +14,11 @@ FIRST_CLOSE = "2026-12-31T15:00:00"
 JAN = date(2027, 1, 29)
 
 
+def test_registered_forward_v2_uses_the_exact_pre_signal_method():
+    # Includes all of signals.py, execution.py and ledger.py. Isolate new studies from this method.
+    assert inputs.method() == "3a53f713a45b2ce9a04e9cc06dac1c5b2d473b2ea7b7e21482408a7e56c3da96"
+
+
 def local(clock):
     return datetime.fromisoformat(clock).replace(tzinfo=archive.ZONE)
 

@@ -28,6 +28,11 @@ class StockExchange:
     denominator: int
     extra: bool
 
+    @property
+    def code(self):
+        """The frozen ledger indexes the source quote before delivering the new shares."""
+        return self.source
+
     def __post_init__(self):
         if (self.source == self.target or not self.record < self.listing or self.notice >= self.listing
                 or any(type(n) is not int or n <= 0 for n in (self.numerator, self.denominator))

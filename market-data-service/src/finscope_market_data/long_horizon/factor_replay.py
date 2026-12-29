@@ -3,8 +3,8 @@ from collections import Counter
 from dataclasses import dataclass
 
 from ..paper import cross_experiment_archive as sealed
-from . import earnings_study, income_archive, income_audit, income_protocol as spec, income_review, income_scores
-from . import participation_study, quality_archive, quality_prefix, quality_scores, replay, signals
+from . import constrained, earnings_study, income_archive, income_audit, income_protocol as spec, income_review
+from . import income_scores, participation_study, quality_archive, quality_prefix, quality_scores, replay
 
 
 @dataclass(frozen=True)
@@ -20,8 +20,8 @@ class Section:
         return self.original.prices
 
     def choose(self, rule, held):
-        return signals.ranks(self.original.frame, self.scores[rule], held, eligible=self.pools.get(rule),
-                             buffered=rule != "UNBUFFERED")
+        return constrained.ranks(self.original.frame, self.scores[rule], held, eligible=self.pools.get(rule),
+                                 buffered=rule != "UNBUFFERED")
 
 
 def frames(tape, series, name, expected, section, data):

@@ -5,7 +5,7 @@ import pytest
 
 from finscope_market_data.long_horizon import earnings_issues, earnings_limits_check as check
 from finscope_market_data.long_horizon import earnings_limits_notices as notices, execution
-from finscope_market_data.long_horizon import ledger, market, quality_accounts, replay, verify
+from finscope_market_data.long_horizon import ledger, market, participation_notices, quality_accounts, replay, verify
 
 
 def sample():
@@ -35,7 +35,7 @@ def launch(tape, size=1300):
     days = tape.days
     columns = {c: i for i, c in enumerate(tape.codes)}
     portfolio = replay.Portfolio("test")
-    account = portfolio.account
+    account = portfolio.account = participation_notices.CashReview(portfolio.capital)
     portfolio.selections = [dict(day=days[0], targets=list(tape.codes)), dict(day=days[-2], targets=[cash])]
     orders = [execution.Order(days[0], c, qty, True) for c, qty in ((cash, 100), (old, size), (new, 100))]
     account.step(tape, columns, 1, orders)
@@ -125,7 +125,7 @@ def test_unsupported_exchange_and_unregistered_lots_are_rejected():
         replace(notices.SWAP, denominator=0)
     with pytest.raises(ValueError):
         replace(notices.SWAP, notice="2026-10-30")
-    account = ledger.Account(10000)
+    account = participation_notices.CashReview(10000)
     pos = account.positions[notices.SWAP.source] = ledger.Position(mark=13.06, missing=1)
     pos.add(notices.DELIST, 200, 2450.)
     with pytest.raises(ValueError, match="登记日"):

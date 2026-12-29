@@ -1,9 +1,10 @@
 """Post-replay notice audit. Terms and issuer links are recorded in the 2026-12-28 review."""
 from collections import Counter
 from decimal import Decimal
+from itertools import chain
 
 from ..paper.engine import money
-from . import analysis, early_review, ledger
+from . import analysis, early_review, ledger, market
 from .verify import cents
 
 # Record day, issue price (cents), entitlement per million shares. The archived reference
@@ -78,7 +79,43 @@ def validate_tape(tape):
 
 
 class CashReview(ledger.Account):
-    """Only the halted distribution changes. All executions and marks use the original modern engine."""
+    """Apply reviewed distributions and exchanges without altering the frozen forward ledger."""
+
+    def step(self, tape, columns, i, orders):
+        # The ledger distributes first, then consumes this iterator before any market orders.
+        swaps = getattr(tape, "exchanges", ())
+        if swaps:
+            today = tape.days[i]
+            deliveries = (s for s in swaps if s.listing == today and s.source in self.positions)
+            orders = chain(deliveries, orders)
+        super().step(tape, columns, i, orders)
+
+    def _execute(self, today, order, bar, previous_volume, stats, changes):
+        if isinstance(order, market.StockExchange):
+            self._exchange(order, stats, changes)
+            return
+        super()._execute(today, order, bar, previous_volume, stats, changes)
+
+    def _exchange(self, terms, stats, changes):
+        source, target = terms.source, terms.target
+        pos = self.positions[source]
+        if (pos.mark <= 0 or not pos.missing or pos.exiting
+                or any(day > terms.record for day, _ in pos.lots)):
+            raise ValueError("换股需要冻结且尚未减记的登记日持仓")
+        whole, remainder = divmod(pos.quantity * terms.numerator, terms.denominator)
+        issued = whole + int(bool(remainder) and terms.extra)
+        if not issued:
+            raise ValueError("换股后无整股，不能自行折现")
+        # Carry the frozen value across codes. Only the change to the recipient's close is P&L.
+        carried = money(pos.quantity * pos.mark)
+        changes[source] += carried
+        changes[target] -= carried
+        self.positions.setdefault(target, ledger.Position()).add(terms.listing, issued, pos.cost)
+        del self.positions[source]
+        stats["exchanges"] += 1
+        if self.audit:
+            self.events.append(dict(day=terms.listing, code=source, kind="EXCHANGE", target=target,
+                                    surrendered=pos.quantity, issued=issued, carried=carried))
 
     def _distribution(self, today, prior, code, pos, bar, terms, stats, changes):
         if code == HALT and today == EX:

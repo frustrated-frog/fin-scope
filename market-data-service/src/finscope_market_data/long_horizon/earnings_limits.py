@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from ..paper import cross_experiment_archive as sealed
 from . import earnings_archive as archive, earnings_audit, earnings_signals as model, earnings_study as study
-from . import quality_scores, replay, signals
+from . import constrained, quality_scores, replay, signals
 
 VERSION = "matched-limits-v1"
 B, D = model.BASE, model.PRIMARY
@@ -40,9 +40,9 @@ class Restricted:
 
     def choose(self, rule, held):
         base, capped, profitable = POLICY[rule]
-        return signals.ranks(self.original.frame, self.original.scores[base], held,
-                             eligible=self.rising if profitable else None,
-                             group_limit=(self.groups, CAP) if capped else None)
+        return constrained.ranks(self.original.frame, self.original.scores[base], held,
+                                 eligible=self.rising if profitable else None,
+                                 group_limit=(self.groups, CAP) if capped else None)
 
     def describe(self, targets, rule):
         _, capped, profitable = POLICY[rule]

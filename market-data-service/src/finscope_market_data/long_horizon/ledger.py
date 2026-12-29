@@ -124,27 +124,6 @@ class Account:
                                     planned=order.quantity, filled=quantity, price=price, opening=quote.opening,
                                     fee=charge, gross=gross, reason=reason))
 
-    def _exchange(self, terms, stats, changes):
-        source, target = terms.source, terms.target
-        pos = self.positions[source]
-        if (pos.mark <= 0 or not pos.missing or pos.exiting
-                or any(day > terms.record for day, _ in pos.lots)):
-            raise ValueError("换股需要冻结且尚未减记的登记日持仓")
-        whole, remainder = divmod(pos.quantity * terms.numerator, terms.denominator)
-        issued = whole + int(bool(remainder) and terms.extra)
-        if not issued:
-            raise ValueError("换股后无整股，不能自行折现")
-        # Carry the frozen value across codes. Only the change to the recipient's close is P&L.
-        carried = money(pos.quantity * pos.mark)
-        changes[source] += carried
-        changes[target] -= carried
-        self.positions.setdefault(target, Position()).add(terms.listing, issued, pos.cost)
-        del self.positions[source]
-        stats["exchanges"] += 1
-        if self.audit:
-            self.events.append(dict(day=terms.listing, code=source, kind="EXCHANGE", target=target,
-                                    surrendered=pos.quantity, issued=issued, carried=carried))
-
     def _mark(self, today, code, pos, bar, stats):
         present = bar["close"] > 0
         pos.absent = 0 if present else pos.absent + 1
@@ -170,9 +149,6 @@ class Account:
             changes[code] -= pos.mark * pos.quantity
             terms = tape.actions.get((today, code))
             self._distribution(today, prior, code, pos, bars[columns[code]], terms, stats, changes)
-        for swap in getattr(tape, "exchanges", ()):
-            if swap.listing == today and swap.source in self.positions:
-                self._exchange(swap, stats, changes)
         for order in orders:
             j = columns[order.code]
             self._execute(today, order, bars[j], previous["volume"][j], stats, changes)

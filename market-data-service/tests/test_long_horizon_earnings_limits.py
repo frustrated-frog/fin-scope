@@ -3,7 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from finscope_market_data.long_horizon import earnings_inputs as inputs, earnings_limits as study
+from finscope_market_data.long_horizon import constrained, earnings_inputs as inputs, earnings_limits as study
 from finscope_market_data.long_horizon import earnings_limits_run as run, quality_archive, quality_scores, signals
 
 
@@ -73,11 +73,11 @@ def test_correlation_rejection_does_not_spend_a_sector_slot():
     frame = item.frame
     frame.returns[:, 1:3] = frame.returns[:, :1]
     groups = ("a", "b", "c", "c", "d", "e", "f", "g")
-    chosen = signals.ranks(frame, item.scores["BALANCED"], {}, group_limit=(groups, 1))
+    chosen = constrained.ranks(frame, item.scores["BALANCED"], {}, group_limit=(groups, 1))
     assert list(chosen[:3]) == ["000000", "000001", "000003"]
     for invalid in ((groups, 0), (groups[:-1], 1), (groups, True)):
         with pytest.raises(ValueError, match="分组"):
-            signals.ranks(frame, item.scores["BALANCED"], {}, group_limit=invalid)
+            constrained.ranks(frame, item.scores["BALANCED"], {}, group_limit=invalid)
 
 
 def test_controls_require_both_untouched_groups_with_same_dates_and_selection(tmp_path):
