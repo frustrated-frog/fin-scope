@@ -231,7 +231,7 @@ def latest(db, revision, through):
     return {account: (day, verdict) for account, day, verdict in records}
 
 
-def reviews(db, revision, store, now):
+def reviews(db, revision, store, now, *, accounts=None):
     through = cutoff(now)
     rows = db.execute("""SELECT a.id,a.started,t.job,c.id peer,c.started peerStarted,
         json_extract(a.book,'$.personalProfile.capital') capital,
@@ -251,6 +251,8 @@ def reviews(db, revision, store, now):
     cache, result = {}, []
     prior = latest(db, revision, through)
     for row in rows:
+        if accounts is not None and row["id"] not in accounts:
+            continue
         try:
             if not through:
                 raise ValueError("交易日历尚未覆盖")
@@ -265,26 +267,41 @@ def reviews(db, revision, store, now):
     return result
 
 
-def record(lab, now):
+def pending_reviews(db, store, now, through):
     from .personal_profile import current
+
+    revision, _ = current(db)
+    pending = {row[0] for row in db.execute("""SELECT a.id FROM paper_account a JOIN paper_point p ON p.id=a.id
+        LEFT JOIN paper_simulation_tier t ON t.version=a.id
+        WHERE json_extract(a.book,'$.profileRevision')=? AND a.lifecycle='RUNNING' AND coalesce(t.control,0)=0
+          AND p.at=? AND NOT EXISTS (SELECT 1 FROM personal_review WHERE account=a.id AND day=?)""",
+        (revision, through + "T15:00:00+08:00", through))}
+    if not pending:
+        return []
+    result = reviews(db, revision, store, now, accounts=pending)
+    return [(r["id"], through, revision, r["verdict"], json.dumps(r, ensure_ascii=False, allow_nan=False), now.isoformat())
+            for r in result if r.get("end") == through]
+
+
+def record(lab, now):
     through = cutoff(now)
     if not through:
         return
     with lab.db() as db:
         lab.jobs.schema(db)
-        db.execute("BEGIN")
-        revision, _ = current(db)
-        pending = db.execute("""SELECT 1 FROM paper_account a JOIN paper_point p ON p.id=a.id
-            LEFT JOIN paper_simulation_tier t ON t.version=a.id
-            WHERE json_extract(a.book,'$.profileRevision')=? AND a.lifecycle='RUNNING' AND coalesce(t.control,0)=0
-              AND p.at=? AND NOT EXISTS (SELECT 1 FROM personal_review WHERE account=a.id AND day=?) LIMIT 1""",
-            (revision, through + "T15:00:00+08:00", through)).fetchone()
-        if not pending:
-            return
-        result = reviews(db, revision, lab.index_store, now)
-        db.executemany("INSERT OR IGNORE INTO personal_review VALUES(?,?,?,?,?,?)", [
-            (r["id"], through, revision, r["verdict"], json.dumps(r, ensure_ascii=False, allow_nan=False), now.isoformat())
-            for r in result if r.get("end") == through])
+        # Release the read snapshot before requesting a writer. Rebuild once on a concurrent commit.
+        for _ in range(2):
+            db.execute("BEGIN")
+            version = db.execute("PRAGMA data_version").fetchone()[0]
+            rows = pending_reviews(db, lab.index_store, now, through)
+            if not rows:
+                return
+            db.commit()
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("PRAGMA data_version").fetchone()[0] == version:
+                db.executemany("INSERT OR IGNORE INTO personal_review VALUES(?,?,?,?,?,?)", rows)
+                return
+            db.rollback()
 
 
 DIRECTIONS = {

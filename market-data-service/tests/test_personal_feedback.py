@@ -8,7 +8,7 @@ from finscope_market_data.forecast.trading_calendar import previous_session
 from finscope_market_data.paper import cross_live, personal_feedback as feedback, personal_jobs, personal_portfolio
 from finscope_market_data.paper.engine import new_book
 from finscope_market_data.paper.lab import PaperLab
-from finscope_market_data.paper.personal_profile import Profile
+from finscope_market_data.paper.personal_profile import Profile, current
 
 NOW = datetime.fromisoformat("2026-12-15T20:00:00+08:00")
 DATES = [NOW.date()]
@@ -289,3 +289,56 @@ def test_incomplete_forward_evidence_never_becomes_zero_pnl(tmp_path, update):
         assert db.execute(update).rowcount
     row = view(lab)
     assert row["verdict"] == "INCOMPLETE" and row["reason"] and "experiment" not in row
+
+
+def test_pending_incomplete_book_does_not_rewrite_an_existing_review(tmp_path, monkeypatch):
+    lab = fixture(tmp_path, 1)
+    feedback.record(lab, NOW)
+    with lab.db() as writer:
+        writer.execute("INSERT INTO paper_version VALUES(3,'3','{}','{}',?)", (DAYS[-2],))
+        writer.execute("""INSERT INTO paper_account(id,started,book,status)
+            SELECT 3,started,json_set(book,'$.members',json('[1]')),status FROM paper_account WHERE id=1""")
+        writer.execute("""INSERT INTO paper_point SELECT 3,at,json_set(point,'$.stale',json('["600001"]'))
+            FROM paper_point WHERE id=1 AND at LIKE '%T15:%'""")
+        writer.commit()
+        before = list(map(tuple, writer.execute("SELECT * FROM personal_review")))
+        writer.execute("BEGIN IMMEDIATE")
+        visited = []
+        analyze = feedback.analyze
+
+        def observe(db, store, row, through, cache):
+            visited.append(row["id"])
+            return analyze(db, store, row, through, cache)
+
+        monkeypatch.setattr(feedback, "analyze", observe)
+        feedback.record(lab, NOW)
+        assert visited == [3]
+        assert list(map(tuple, writer.execute("SELECT * FROM personal_review"))) == before
+
+
+@pytest.mark.parametrize("updates,invalidated", [(1, False), (1, True), (2, False)])
+def test_recheck_snapshot_after_concurrent_settlement(tmp_path, monkeypatch, updates, invalidated):
+    lab = fixture(tmp_path, 1)
+    with lab.db() as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        current(writer)
+        analyze = feedback.analyze
+        calls = []
+
+        def settle(db, store, row, through, cache):
+            calls.append(row["id"])
+            if len(calls) <= updates:
+                writer.execute("UPDATE paper_account SET revision=revision+1 WHERE id=1")
+                if invalidated:
+                    writer.execute("DELETE FROM paper_point WHERE id=2")
+                writer.commit()
+            return analyze(db, store, row, through, cache)
+
+        monkeypatch.setattr(feedback, "analyze", settle)
+        feedback.record(lab, NOW)
+        assert calls == [1, 1]
+        saved = writer.execute("SELECT count(*) FROM personal_review").fetchone()[0]
+        assert saved == int(not invalidated and updates == 1)
+        if updates == 2:
+            feedback.record(lab, NOW)
+            assert writer.execute("SELECT count(*) FROM personal_review").fetchone()[0] == 1
