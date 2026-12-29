@@ -1,9 +1,25 @@
-import type { CarryReport } from './carryReport';
+import type { CarryReport, Reinvested } from './carryReport';
 import { ExperimentReturnChart } from './ExperimentReturnChart';
 import { names } from './factorReport';
 import { money, pct, signed, tone } from './longHorizonReport';
 
 type Choice = { data: CarryReport; rule: string };
+
+export function CarryPolicy({ data, rule, paid, active, select }: Choice & {
+  paid: Reinvested; active: boolean; select: (value: boolean) => void;
+}) {
+  const before = data.metrics[rule].base;
+  const after = paid.metrics[rule].base;
+  const difference = after.annualized - before.annualized;
+  return <div className="lh-line factor-policy">
+    <nav aria-label="股息处理">
+      <button type="button" aria-pressed={!active} onClick={() => select(false)}>只计应收</button>
+      <button type="button" aria-pressed={active} onClick={() => select(true)}>确认派发后再投</button>
+    </nav>
+    <span>再投后年化变化 <b className={tone(difference)}>{signed(difference)} 点</b></span>
+    <span>独立核对通过 {paid.payments.confirmed} / {paid.payments.events} 个事件，{paid.payments.later} 个晚于除息日派发</span>
+  </div>;
+}
 
 export function CarryChart({ data, rule }: Choice) {
   const { dates, nav } = data;
@@ -19,8 +35,9 @@ export function CarryChart({ data, rule }: Choice) {
   </section>;
 }
 
-export function CarryRisk({ data, rule }: Choice) {
+export function CarryRisk({ data, rule, paid }: Choice & { paid?: Reinvested }) {
   const m = data.metrics[rule].base;
+  const receipts = paid?.metrics[rule].base;
   const rows = data.windows[rule];
   return <>
     <section className="lh-panel">
@@ -43,7 +60,9 @@ export function CarryRisk({ data, rule }: Choice) {
         <tbody><tr><td>{money(m.equity)}</td><td>{money(m.cash)}</td><td>{money(m.receivable)}</td>
           <td className={tone(m.withoutReceivable)}>{pct(m.withoutReceivable)}</td></tr></tbody>
       </table>
-      <p>分红到账日期不完整，预扣后的应收计入权益，全期不可用于买入。剔除应收仅调整期末估值。</p>
+      {receipts ? <p>累计 {receipts.confirmed} / {receipts.credits} 笔股息在派发日收盘后转入现金，
+        合计 <strong>{money(receipts.settled)} 元</strong>。按税前金额八折计，其余仍为应收。再投后有 {receipts.changed} 个月的目标列表变化。</p> :
+        <p>分红到账日期不完整，预扣后的应收计入权益，全期不可用于买入。剔除应收仅调整期末估值。</p>}
       <p>持仓中有 {m.staleDays} 天出现缺价，{m.longGaps} 条长期缺价记录。
         {money(data.checks.accounts)} 本账共核对 {money(data.checks.priceChecks)} 笔成交。</p>
     </section>

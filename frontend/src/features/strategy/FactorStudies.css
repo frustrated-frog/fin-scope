@@ -76,6 +76,8 @@
 .factor-pnl { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 .factor-checks .lh-q-checks { grid-template-columns: 1fr 1fr; }
 .factor-checks .lh-q-checks dd { margin-left: 6px; white-space: nowrap; }
+.factor-studies .factor-policy { justify-content: flex-start; gap: 8px 18px; margin-top: 8px; }
+.factor-policy b { font-family: var(--st-mono); }
 .factor-note { padding: 0 0 8px; }
 @container (min-width: 1180px) {
   .factor-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }

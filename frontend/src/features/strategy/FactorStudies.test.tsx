@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { validCarry, type CarryReport } from './carryReport';
+import { validCarry, validReinvestment, type CarryReport, type Reinvested } from './carryReport';
 import { readAlphaReport } from './alphaReportRead';
 import { FactorStudies } from './FactorStudies';
 import { LongHorizon } from './LongHorizon';
@@ -224,4 +224,36 @@ test('bad continuous totals, dates, prices or holding windows only disable that 
   expect(screen.getByRole('alert')).toHaveTextContent('已保留分段结果');
   expect(screen.getByText('主组验收 · 隔夜强势降仓')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '全期一次入金' })).toBeNull();
+});
+
+test('payment view keeps its own cash totals, switches back and isolates altered transfers', () => {
+  const continuous = flatAccount();
+  const paid = flatAccount() as Reinvested;
+  paid.digest = 'a'.repeat(64);
+  paid.payments = { events: 510, confirmed: 467, later: 29, reasons: { confirmed: 467, missing: 43 } };
+  Object.assign(paid.checks, { settledCents: 300000, payments: 30 });
+  for (const group of Object.values(paid.metrics)) {
+    for (const m of Object.values(group)) {
+      Object.assign(m, { credits: 2, confirmed: 1, changed: 2, newEvents: 0, settled: 100,
+        receivable: 900, cash: m.capital - 900, withoutReceivable: -900 / m.capital });
+    }
+  }
+  expect(validReinvestment(continuous, paid)).toBe(true);
+  const data = { ...study('RISK_PATH'), continuous, reinvested: paid };
+  const ui = render(<FactorStudies report={inline(data)} />);
+  const account = () => screen.getByRole('table', { name: '期末权益与应收' });
+  expect(account()).toHaveTextContent('-0.40%');
+  fireEvent.click(screen.getByRole('button', { name: '确认派发后再投' }));
+  expect(account()).toHaveTextContent('-0.36%');
+  expect(screen.getByText(/笔股息在派发日/)).toHaveTextContent('100 元');
+  fireEvent.click(screen.getByRole('button', { name: '只计应收' }));
+  expect(account()).toHaveTextContent('-0.40%');
+  paid.metrics.OVERNIGHT.base.settled += .01;
+  expect(validReinvestment(continuous, paid)).toBe(false);
+  ui.unmount();
+  render(<FactorStudies report={inline({ ...data, reinvested: { ...paid } })} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('派发金额');
+  expect(screen.queryByRole('button', { name: '确认派发后再投' })).toBeNull();
+  expect(account()).toHaveTextContent('-0.40%');
+  expect(readAlphaReport).not.toHaveBeenCalled();
 });

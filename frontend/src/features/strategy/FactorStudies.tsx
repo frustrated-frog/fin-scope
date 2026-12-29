@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CarryChart, CarryRisk, CarryTests } from './CarryRisk';
-import { validCarry, type CarryReport } from './carryReport';
+import { CarryChart, CarryPolicy, CarryRisk, CarryTests } from './CarryRisk';
+import { validCarry, validReinvestment, type CarryReport } from './carryReport';
 import { readAlphaReport } from './alphaReportRead';
 import { cases, criteria, eras, groups, names, validStudy,
   type Era, type FactorCatalog, type FactorStudy, type Mode, type Part, type Scenario } from './factorReport';
@@ -186,10 +186,14 @@ function Attribution({ part, rule }: Choice) {
 function Experiment({ data }: { data: FactorStudy }) {
   const continuous = useMemo(() => data.primary === 'RISK_PATH' && data.continuous &&
     validCarry(data.continuous, data.parts.latest!.end) ? data.continuous : undefined, [data]);
+  const paid = useMemo(() => continuous && data.reinvested && validReinvestment(continuous, data.reinvested)
+    ? data.reinvested : undefined, [continuous, data.reinvested]);
+  const [reinvest, setReinvest] = useState(false);
   const [era, select] = useState<Era | 'all'>(continuous ? 'all' : 'latest');
   const [rule, choose] = useState<string>(data.primary);
   const [mode, change] = useState<Mode>('cash');
-  const carry = era === 'all' ? continuous : undefined;
+  const active = era === 'all' && reinvest ? paid : undefined;
+  const carry = active ?? (era === 'all' ? continuous : undefined);
   const part = data.parts[era === 'all' ? 'latest' : era]!;
   const p = carry ?? part;
   const report = carry ?? data;
@@ -198,6 +202,7 @@ function Experiment({ data }: { data: FactorStudy }) {
   const group = groups[data.primary];
   return <>
     {data.continuous && !continuous && <p role="alert">一次入金的资金、期间或持有结果不一致，已保留分段结果。</p>}
+    {continuous && data.reinvested && !paid && <p role="alert">派发金额或参照不一致，仅展示原始账户。</p>}
     <section className="lh-level">
       <div className="lh-picker">
         <h4>{names[rule]}</h4>
@@ -209,6 +214,8 @@ function Experiment({ data }: { data: FactorStudy }) {
         <span>{p.start} 至 {p.end} · 收盘估值</span>
         <small>25 万元 · {carry ? money(carry.days) + ' 个交易日' : '分段重新入金'} · 月末选股 · 次日开盘</small>
       </div>
+      {era === 'all' && continuous && paid && <CarryPolicy data={continuous} rule={rule} paid={paid}
+        active={Boolean(active)} select={setReinvest} />}
       <div className="factor-summary">
         <span>净收益 <b className={tone(m.net)}>{pct(m.net)}</b></span>
         {carry ? <span>复合年化 <b className={tone(carry.metrics[rule].base.annualized)}>{pct(carry.metrics[rule].base.annualized)}</b></span> :
@@ -224,7 +231,7 @@ function Experiment({ data }: { data: FactorStudy }) {
       <Compare data={data} part={p} rule={rule} choose={choose} carry={carry} />
       {carry ? <>
         <CarryChart data={carry} rule={rule} />
-        <CarryRisk data={carry} rule={rule} />
+        <CarryRisk data={carry} rule={rule} paid={active} />
       </> : <FactorRolling key={era} part={part} rule={rule} mode={mode} onMode={change} />}
       <Years part={p} rule={rule} />
       <Stress part={p} rule={rule} carry={carry} />

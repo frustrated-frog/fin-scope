@@ -123,3 +123,32 @@ def test_continuous_needs_its_own_seal_and_a_valid_matching_experiment(tmp_path,
     parent.write_text("{}")
     damaged = json.loads(public.payload(tmp_path))["factorStudies"]
     assert damaged["studies"] == [other] and len(damaged["errors"]) == 1
+
+
+def test_payment_summary_requires_the_unmodified_original_and_only_fails_locally(tmp_path, monkeypatch):
+    install(tmp_path, monkeypatch, public.BUDGET)
+    folder = tmp_path / archive.FOLDER
+
+    def add(version, key):
+        path = folder / version / "summary.json"
+        path.parent.mkdir()
+        item = dict(identity=dict(version=version), result=dict(days=3375))
+        digest = public.sealed.digest(item)
+        path.write_text(json.dumps(dict(item, digest=digest)))
+        monkeypatch.setattr(public, key, digest)
+        return path
+
+    def data():
+        return json.loads(public.payload(tmp_path))["factorStudies"]
+
+    pay = add("overnight-payments-v1", "REINVESTED")
+    assert "reinvested" not in data()["studies"][0]
+    base = add("overnight-carry-v1", "CARRY")
+    assert data()["studies"][0]["reinvested"]["days"] == 3375
+    raw = pay.read_bytes()
+    pay.write_bytes(raw.replace(b"3375", b"3374"))
+    assert "reinvested" not in data()["studies"][0] and data()["studies"][0]["continuous"]["days"] == 3375
+    assert "再投资" in data()["errors"][0]
+    pay.write_bytes(raw)
+    base.write_text("null")
+    assert "reinvested" not in data()["studies"][0] and "一次入金" in data()["errors"][0]

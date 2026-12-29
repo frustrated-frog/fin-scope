@@ -9,6 +9,7 @@ BASELINE = "3783d2034f3ce20b112fbc8c30abe8858fef839d7109a53357174add2e2060aa"
 STYLES = "986b02475aca995dd5461b60a72fcf24c3c4f19f3ea543fe9a628be1684f0264"
 BUDGET = "overnight-budget-v1"
 CARRY = "8ae268b31692b7f079bfbd44ce428cad8483d46509772f8814f83aad872395b6"
+REINVESTED = "d68946ed95db1d4e23166382233b1d5bbbae22598366836fb7cd2fc37e9900b4"
 STUDIES = {
     BUDGET: ("隔夜强度与波动预算", "3aa5e8b4588df28b3749729c1de3191518f9f463f71888a3b60e198607209c08"),
     "steady-path-v1": ("跑赢频率与隔夜风险", "972fcad0f30cec90c2b759db88550115ecabd7de382c9966cef6b3c1a76adab4"),
@@ -41,7 +42,7 @@ def decode(raw, expected):
 
 
 @lru_cache(maxsize=1)
-def render(inputs, carry):
+def render(inputs, carry, reinvested):
     """The cache key contains the exact bytes read on this request, including corrupt replacements."""
     studies, errors = [], []
     for version, label, digest, raw in inputs:
@@ -58,8 +59,11 @@ def render(inputs, carry):
         if version == BUDGET and carry is not None:
             try:
                 result["continuous"] = decode(carry, CARRY)
+                if reinvested is not None:
+                    result["reinvested"] = decode(reinvested, REINVESTED)
             except (KeyError, TypeError, ValueError, ArithmeticError, RecursionError):
-                errors.append("一次入金的摘要未通过校验，已保留分段结果。")
+                name = "股息再投资" if "continuous" in result else "一次入金"
+                errors.append(f"{name}的摘要未通过校验，已保留其他结果。")
     data = dict(status="NOT_RUN", through=str(protocol.END))
     if studies or errors:
         data.update(status="READY", baseline=BASELINE, styles=STYLES, factorStudies=dict(studies=studies, errors=errors))
@@ -74,7 +78,8 @@ def payload(root, *, direct=False):
         verify_parents(root)
     carry = snapshot(folder / "overnight-carry-v1" / "summary.json") if any(
         version == BUDGET and raw for version, _, _, raw in inputs) else None
-    return render(inputs, carry)
+    reinvested = snapshot(folder / "overnight-payments-v1" / "summary.json") if carry else None
+    return render(inputs, carry, reinvested)
 
 
 def verify_parents(root):

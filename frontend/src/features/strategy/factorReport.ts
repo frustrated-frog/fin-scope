@@ -1,4 +1,4 @@
-import type { CarryReport } from './carryReport';
+import type { CarryReport, Reinvested } from './carryReport';
 
 export const groups = {
   RISK_PATH: {
@@ -65,7 +65,7 @@ export type Part = Range & {
 };
 export type FactorStudy = {
   primary: keyof typeof groups; base: 'BALANCED'; digest: string; plan: string; family: number;
-  passed: boolean; parts: Partial<Record<Era, Part>>; continuous?: CarryReport;
+  passed: boolean; parts: Partial<Record<Era, Part>>; continuous?: CarryReport; reinvested?: Reinvested;
 };
 export type FactorCatalog = { studies: FactorStudy[]; errors: string[] };
 const counts = { past: 63, middle: 22, latest: 48 };

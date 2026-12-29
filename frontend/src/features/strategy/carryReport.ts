@@ -19,6 +19,13 @@ export type CarryReport = Pick<Part, 'years' | 'attribution' | 'start' | 'end'> 
   tests: Record<string, { months: number; mean: number; lower: number; upper: number; adjusted: number }>;
 };
 
+type Receipt = { settled: number; credits: number; confirmed: number; changed: number; newEvents: number };
+export type Reinvested = CarryReport & {
+  payments: { events: number; confirmed: number; later: number; reasons: Record<string, number> };
+  metrics: Record<string, Record<Scenario, Account & Receipt>>;
+  checks: { payments: number; settledCents: number };
+};
+
 function validWindows(r: CarryReport, key: string) {
   const values = r.nav[key];
   const index = r.nav['000300'];
@@ -80,6 +87,39 @@ export function validCarry(r: CarryReport, through: string) {
         return t.months === 166 && [t.mean, t.lower, t.upper, t.adjusted].every(Number.isFinite) &&
           t.adjusted >= 0 && t.adjusted <= 1 && t.lower <= t.upper;
       });
+  } catch {
+    return false;
+  }
+}
+
+export function validReinvestment(base: CarryReport, r: Reinvested) {
+  if (!validCarry(r, base.end)) {
+    return false;
+  }
+  try {
+    const scope = r.payments;
+    const counts = Object.values(scope.reasons);
+    if (scope.events !== 510 || scope.confirmed !== scope.reasons.confirmed || !Number.isInteger(scope.later) ||
+        scope.later < 0 || scope.later > scope.confirmed || scope.confirmed <= 0 ||
+        counts.some(n => !Number.isInteger(n) || n < 0) || counts.reduce((a, b) => a + b) !== scope.events ||
+        r.dates.some((d, i) => d !== base.dates[i]) || r.digest === base.digest ||
+        ['000300', '510300', '510880'].some(k => r.nav[k].some((x, i) => !near(x, base.nav[k][i])))) {
+      return false;
+    }
+    let cents = 0, n = 0;
+    for (const rule of groups.RISK_PATH.rules) {
+      for (const scenario of Object.keys(cases) as Scenario[]) {
+        const m = r.metrics[rule][scenario];
+        if (![m.credits, m.confirmed, m.changed, m.newEvents].every(x => Number.isInteger(x) && x >= 0) ||
+            m.confirmed + m.newEvents > m.credits || m.confirmed > scope.confirmed || m.changed > 167 ||
+            !Number.isFinite(m.settled) || m.settled < 0 || (m.settled > 0) !== (m.confirmed > 0)) {
+          return false;
+        }
+        cents += Math.round(m.settled * 100);
+        n += m.confirmed;
+      }
+    }
+    return n === r.checks.payments && cents === r.checks.settledCents;
   } catch {
     return false;
   }
