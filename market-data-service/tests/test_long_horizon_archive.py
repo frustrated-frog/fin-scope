@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from finscope_market_data.long_horizon import archive, market, protocol
+from finscope_market_data.long_horizon import archive, market, price_cache, protocol
 from finscope_market_data.overnight import opening_scan_replay
 from finscope_market_data.providers.base import ProviderError
 from finscope_market_data.providers.research_distributions import distributions
@@ -154,3 +154,54 @@ def test_dense_price_columns_stay_sorted_across_an_exit_new_listing_and_daily_re
     assert bars["close"].tolist() == [[20., 0., 10.], [21., 0., 11.], [22., 30., 0.]]
     assert list(hashes) == days and len(set(hashes.values())) == len(days)
     assert passive.tolist() == [10., 10., 10.]
+
+
+@pytest.fixture
+def matrix(tmp_path, monkeypatch):
+    days = ("2022-01-04", "2022-01-05")
+    batches = tmp_path / archive.FOLDER / "batches"
+    batches.mkdir(parents=True)
+    calls = []
+    for day in days:
+        (batches / (day.replace("-", "") + ".zip")).write_text(day)
+
+    def decode(raw, day):
+        calls.append(day)
+        quotes = np.zeros(1, dtype=market._BAR)
+        quotes["close"] = 10 + days.index(day)
+        ref = SimpleNamespace(close=10., previous_close=10.)
+        return ["600001"], quotes, ref, ref
+
+    monkeypatch.setattr(market, "decode", decode)
+    price_cache.build(tmp_path, days)
+    return days, calls, price_cache.paths(tmp_path, days)[0]
+
+
+def test_replay_verifies_packages_without_decoding_again_and_isolates_prefix(tmp_path, matrix):
+    days, calls, _ = matrix
+    codes, bars, index, passive, packages = market.prices(tmp_path, days)
+    assert calls == list(days) and codes == ("600001",) and not bars.flags.writeable
+    assert bars["close"].ravel().tolist() == [10, 11] and list(packages) == list(days)
+    assert index.tolist() == passive.tolist() == [10, 10]
+    assert market.prices(tmp_path, days[:1])[1].shape == (1, 1) and calls[-1] == days[0]
+    price_cache.build(tmp_path, days, verify=True)
+    assert calls == [*days, days[0], *days]
+
+
+@pytest.mark.parametrize("damage", ["raw", "bars", "truncate", "metadata", "symlink"])
+def test_matrix_never_masks_invalid_source_or_corrupted_cache(tmp_path, matrix, damage):
+    days, _, path = matrix
+    body = path.with_suffix(".bin")
+    if damage == "raw":
+        (tmp_path / archive.FOLDER / "batches" / "20220104.zip").write_text("changed")
+    elif damage == "bars":
+        body.write_bytes(b"x" * body.stat().st_size)
+    elif damage == "truncate":
+        body.write_bytes(b"")
+    elif damage == "metadata":
+        path.write_text("{}")
+    else:
+        body.unlink()
+        body.symlink_to(path)
+    with pytest.raises(ValueError):
+        market.prices(tmp_path, days)

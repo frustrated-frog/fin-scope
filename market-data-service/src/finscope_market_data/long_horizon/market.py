@@ -84,6 +84,13 @@ def decode(content, day):
 
 
 def prices(root, days):
+    from . import price_cache
+
+    cached = price_cache.read(root, days)
+    return cached if cached is not None else decode_prices(root, days)
+
+
+def decode_prices(root, days):
     hashes, chunks, benchmark, passive = {}, deque(), [], []
     identifiers = {}
     for day in days:
