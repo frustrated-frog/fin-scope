@@ -143,3 +143,17 @@ test('generates a missing archive reading only on click and reuses it after reop
   expect(await screen.findByText('基于归档正文的解释')).toBeVisible();
   expect(vi.mocked(api).mock.calls.filter(([url, init]) => url === path && init?.method === 'POST')).toHaveLength(1);
 });
+
+test('supports keyword search and month jump index', async () => {
+  render(<MajorEventView addToast={vi.fn()} />);
+  expect(await screen.findByLabelText('月份快速导航')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /2026\.08/ })).toBeInTheDocument();
+
+  const search = screen.getByRole('searchbox', { name: '搜索大事记' });
+  await userEvent.type(search, '铜价');
+  expect(screen.getByRole('heading', { name: '铜价与库存同步上行' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: '美联储释放降息信号' })).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole('button', { name: '清空搜索' }));
+  expect(screen.getByRole('heading', { name: '美联储释放降息信号' })).toBeInTheDocument();
+});
