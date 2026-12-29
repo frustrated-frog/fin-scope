@@ -1,7 +1,9 @@
 import { api, ApiError } from '../../shared/api/client';
 
+export type HorizonSection = 'overview' | 'earlier' | 'quality' | 'archive';
+
 type ReportQuery =
-  | { mode: 'longHorizon' }
+  | { mode: 'longHorizon'; horizonSection: HorizonSection }
   | { mode: 'longHorizonIncome' }
   | { mode: 'longHorizonEarnings' }
   | { mode: 'longHorizonFactors' }

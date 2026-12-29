@@ -78,6 +78,7 @@ class StudyQuery(BaseModel):
     compareDate: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     checkThrough: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    horizonSection: Literal["overview", "quality", "earlier", "archive"] | None = None
 
 
     def industry_limit(self, sector):

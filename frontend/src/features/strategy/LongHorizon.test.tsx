@@ -193,3 +193,32 @@ test('unresolved and duplicate paths stay in the archive and cannot increase con
   expect(within(table).getAllByRole('row')).toHaveLength(2);
   expect(within(table).getByText(/路径2/)).toBeInTheDocument();
 });
+
+test('overview requests no job archive and method pages require the selected section', async () => {
+  const pages: string[] = [];
+  const mock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const { horizonSection } = JSON.parse(init!.body as string);
+    pages.push(horizonSection);
+    const data = sample();
+    return apiResponse({ ...data, archive: horizonSection === 'archive' ? data.archive : undefined,
+      horizonSection: horizonSection === 'quality' ? 'earlier' : horizonSection });
+  });
+  vi.stubGlobal('fetch', mock);
+  const user = userEvent.setup();
+  render(<LongHorizon />);
+  await screen.findByRole('slider');
+  await user.click(screen.getByRole('button', { name: '原研究复盘' }));
+  expect(await screen.findByRole('table', { name: '原研究收益明细' })).toHaveTextContent('旧研究甲');
+  await user.click(screen.getByRole('button', { name: '质量成长' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('不一致');
+  expect(screen.queryByRole('table', { name: '原研究收益明细' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: '策略对照' }));
+  await screen.findByRole('slider');
+  expect(pages).toEqual(['overview', 'archive', 'quality', 'overview']);
+});
+
+test('an archive page never treats missing results as an empty list', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse({ ...sample(), horizonSection: 'archive', archive: undefined })));
+  render(<LongHorizon initialView="archive" />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('不一致');
+});

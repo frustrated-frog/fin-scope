@@ -189,7 +189,7 @@ function Review({ report, selection, choose }: { report: Ready; selection: Selec
 
 export function LongHorizon({ snapshot, initialView }: { snapshot?: Ready; initialView?: string }) {
   const [selection, select] = useState(() => initial(snapshot, initialView));
-  const { report, reload, error, direct, version } = useHorizonReport(snapshot, selection.view === 'factors');
+  const { report, reload, error, direct, version } = useHorizonReport(snapshot, selection.view);
   function choose(change: Partial<Selection>) {
     const next = { ...selection, ...change };
     const url = new URL(window.location.href);
@@ -225,6 +225,6 @@ export function LongHorizon({ snapshot, initialView }: { snapshot?: Ready; initi
     {!direct && !error && !report && <p role="status">正在核验研究档案与每日账本…</p>}
     {report?.status === 'NOT_RUN' && <p role="status">截至 {report.through} 的完整回放尚未封存，先展示原研究记录。资料不齐时不计算跨年收益。</p>}
     {report && (selection.view === 'archive' || report.status === 'NOT_RUN'
-      ? <PriorReview data={report.archive} /> : <Review report={report} selection={selection} choose={choose} />)}
+      ? report.archive && <PriorReview data={report.archive} /> : <Review report={report} selection={selection} choose={choose} />)}
   </section>;
 }

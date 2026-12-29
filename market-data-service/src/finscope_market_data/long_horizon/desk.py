@@ -204,7 +204,10 @@ def add_quality(root, record):
         current["diagnosticError"] = "部分缺数、换股或压力证据与已核验账本不符，仅显示通过核对的结果"
 
 
-def report(path, through=END, *, prior=False, inline_income=True):
+def report(path, through=END, *, prior=False, inline_income=True, section=None):
+    """An explicit desk page reads only its own large attachments. Full exports keep all proofs."""
+    if section not in (None, "overview", "quality", "earlier", "archive") or section and inline_income:
+        raise ValueError("未知跨年检验分页或与离线导出冲突")
     record = results.read(path.parent, through, prior=prior)
     if not record and not prior:
         record = results.read(path.parent, through, prior=True)
@@ -236,7 +239,8 @@ def report(path, through=END, *, prior=False, inline_income=True):
         if through == END and not prior and "cashStarts" in record:
             from . import early_public, earnings_check, earnings_public, factor_public, forward, forward_preflight, income_public
             factor_public.attach(path.parent, record, inline_income)
-            add_quality(path.parent, record)
+            if section in (None, "quality"):
+                add_quality(path.parent, record)
             try:
                 if inline_income:
                     breadth = earnings_public.read(path.parent, record["styleFunds"])
@@ -257,7 +261,7 @@ def report(path, through=END, *, prior=False, inline_income=True):
             except (KeyError, OSError, ValueError, TypeError, IndexError, ArithmeticError):
                 record["incomeError"] = "派现强度的行情、账本或估值复核不一致，其他研究仍可查阅"
             try:
-                earlier = early_public.public(path.parent)
+                earlier = early_public.public(path.parent) if section in (None, "earlier") else None
                 if earlier:
                     record["earlier"] = earlier
             except (KeyError, OSError, ValueError, TypeError, IndexError):
@@ -274,8 +278,12 @@ def report(path, through=END, *, prior=False, inline_income=True):
                     record["forward"] = forward_preflight.preview(path.parent, status)
             except (KeyError, OSError, ValueError, TypeError, IndexError):
                 record["forwardError"] = "前向登记、交易日历或留样核验失败，未计入前向样本"
-    return dict(status="READY" if record else "NOT_RUN", through=str(through), archive=archive(path),
-                **(record or {}))
+    response = dict(status="READY" if record else "NOT_RUN", through=str(through), **(record or {}))
+    if section:
+        response["horizonSection"] = section
+    if not record or section in (None, "archive"):
+        response["archive"] = archive(path)
+    return response
 
 
 if __name__ == "__main__":

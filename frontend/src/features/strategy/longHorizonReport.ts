@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { readAlphaReport } from './alphaReportRead';
+import { readAlphaReport, type HorizonSection } from './alphaReportRead';
 import type { EquityObservation } from './ExperimentReturnChart';
 import type { QualityGrowth } from './qualityGrowthReport';
 import type { EarlierReport } from './earlierReport';
@@ -119,7 +119,7 @@ export type ForwardStatus = {
   upcoming: { day: string; start: string; cutoff: string } | null; latest: ForwardReview | null;
 };
 export type Ready = {
-  status: 'READY'; through: string; study: Study; archive: PriorStudies; createdAt: string; digest: string; proof: string;
+  status: 'READY'; through: string; study: Study; archive?: PriorStudies; createdAt: string; digest: string; proof: string;
   supplement?: Supplement; supplementError?: string;
   styleFunds?: StyleFunds; styleError?: string;
   cashStarts?: CashStarts; startsError?: string;
@@ -131,7 +131,7 @@ export type Ready = {
   earningsBreadth?: EarningsReport; earningsBreadthError?: string; earningsBreadthDeferred?: boolean;
   factorStudies?: FactorCatalog; factorError?: string; factorDeferred?: boolean;
 };
-type Report = Ready | { status: 'NOT_RUN'; through: string; archive: PriorStudies };
+type Report = (Ready | { status: 'NOT_RUN'; through: string; archive: PriorStudies }) & { horizonSection?: HorizonSection };
 
 export const phases: Record<string, string> = {
   full: '全期', development: '开发段', validation: '验证段', holdout: '留出段',
@@ -222,8 +222,12 @@ function validLaunches(report: Ready, starts: CashStarts) {
     });
 }
 
-function valid(report: Report, offline = false) {
-  if (!report?.archive?.summary?.holdout || !Array.isArray(report.archive.rows)) {
+function valid(report: Report, offline = false, section?: HorizonSection) {
+  if (!report || (report.horizonSection && report.horizonSection !== section)) {
+    return false;
+  }
+  const needsArchive = !report.horizonSection || section === 'archive' || report.status === 'NOT_RUN';
+  if (needsArchive && (!report.archive?.summary?.holdout || !Array.isArray(report.archive.rows))) {
     return false;
   }
   if (report.status === 'NOT_RUN') {
@@ -250,10 +254,12 @@ function valid(report: Report, offline = false) {
     (!report.cashStarts || validLaunches(report, report.cashStarts));
 }
 
-export function useHorizonReport(snapshot?: Ready, factors = false) {
+export function useHorizonReport(snapshot: Ready | undefined, view: string) {
   const [version, refresh] = useState(0);
-  const [state, setState] = useState<{ report?: Report; error?: string }>({});
-  const direct = factors && !snapshot && !state.report;
+  const [state, setState] = useState<{ section?: HorizonSection; report?: Report; error?: string }>({});
+  const direct = view === 'factors' && !snapshot;
+  const section = snapshot || direct ? undefined :
+    view === 'quality' || view === 'earlier' || view === 'archive' ? view : 'overview';
   useEffect(() => {
     if (direct) {
       return;
@@ -266,28 +272,32 @@ export function useHorizonReport(snapshot?: Ready, factors = false) {
       }
       return;
     }
+    if (!section) {
+      return;
+    }
     const request = new AbortController();
-    setState({});
+    setState({ section });
     const timer = window.setTimeout(() => {
       request.abort();
-      setState({ error: '读取超时，请检查行情服务后重试。' });
+      setState({ section, error: '读取超时，请检查行情服务后重试。' });
     }, 20000);
-    readAlphaReport<Report>({ mode: 'longHorizon' }, request.signal).then(report => {
+    readAlphaReport<Report>({ mode: 'longHorizon', horizonSection: section }, request.signal).then(report => {
       if (!request.signal.aborted) {
-        if (!valid(report)) {
+        if (!valid(report, false, section)) {
           throw new Error('研究结果与净值日期不一致，已停止展示。');
         }
-        setState({ report });
+        setState({ section, report });
       }
     }).catch(error => {
       if (!request.signal.aborted) {
-        setState({ error: error instanceof Error ? error.message : '无法读取跨年检验结果。' });
+        setState({ section, error: error instanceof Error ? error.message : '无法读取跨年检验结果。' });
       }
     }).finally(() => window.clearTimeout(timer));
     return () => {
       request.abort();
       window.clearTimeout(timer);
     };
-  }, [version, snapshot, direct]);
-  return { report: state.report, error: direct ? undefined : state.error, direct, version, reload: () => refresh(n => n + 1) };
+  }, [version, snapshot, direct, section]);
+  const current = !direct && state.section === section ? state : {};
+  return { ...current, direct, version, reload: () => refresh(n => n + 1) };
 }

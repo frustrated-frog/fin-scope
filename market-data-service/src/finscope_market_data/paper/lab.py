@@ -11,6 +11,7 @@ import sqlite3
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
 from finscope_market_data.models import DataCapability, MinutePriceBar, StockSymbol
@@ -1068,8 +1069,10 @@ class PaperLab:
             try:
                 if query.checkThrough is not None and query.mode != "minuteExecution":
                     raise ValueError("指定检查时点仅用于盘中自动验收")
+                if "horizonSection" in query.model_fields_set and (query.mode != "longHorizon" or not query.horizonSection):
+                    raise ValueError("分页仅限已登记的跨年研究栏目")
                 if query.mode in ("longHorizon", "longHorizonIncome", "longHorizonEarnings", "longHorizonFactors"):
-                    if query.version != 1 or query.model_fields_set - {"version", "mode"}:
+                    if query.version != 1 or query.model_fields_set - {"version", "mode", "horizonSection"}:
                         raise ValueError("长周期选股仅支持已封存的第一版研究")
                     if query.mode == "longHorizonFactors":
                         from ..long_horizon import factor_public
@@ -1079,7 +1082,7 @@ class PaperLab:
                         return income_public.report(self.path.parent)
                     if query.mode == "longHorizonEarnings":
                         return earnings_public.report(self.path.parent)
-                    return desk.report(self.path, inline_income=False)
+                    return JSONResponse(desk.report(self.path, inline_income=False, section=query.horizonSection))
                 if query.mode == "minuteExecution":
                     if query.version != 1:
                         raise ValueError("盘中自动验收为普通模拟全账户报告")

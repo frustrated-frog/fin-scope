@@ -146,3 +146,39 @@ def test_curve_key_rejects_missing_and_mismatched_closes_without_dropping_old_ro
     for curve in ([], [[str(i), 1] for i in range(5)], [["2026-01-05", float("nan")]] * 5,
                   [[f"2026-01-0{i}", 1.03] for i in range(5, 10)]):
         assert desk.curve_key(dict(original, curve=curve), 0.) is None
+
+
+def test_online_page_skips_unrelated_evidence_and_old_callers_keep_complete_result(tmp_path, monkeypatch):
+    from finscope_market_data.long_horizon import early_public, earnings_check, forward, notice_review, starts
+
+    lab = PaperLab(tmp_path / "paper.db", None)
+    app = FastAPI()
+    app.include_router(lab.routes())
+    with TestClient(app) as client:
+        overview = dict(QUERY, horizonSection="overview")
+        empty = client.post(ROUTE, json=overview).json()
+        assert empty["status"] == "NOT_RUN" and empty["archive"]["rows"] == []
+        for bad in (dict(QUERY, horizonSection=None), dict(QUERY, horizonSection="invalid"),
+                    dict(overview, date="2026-12-25"), dict(overview, mode="longHorizonFactors"),
+                    dict(overview, mode="minuteSources")):
+            assert client.post(ROUTE, json=bad).status_code == 422
+        calls = []
+        monkeypatch.setattr(results, "read", lambda *a, **kw: dict(digest="base", study={"dates": []}))
+        monkeypatch.setattr(style_funds, "read", lambda *a, **kw: dict(digest="styles"))
+        monkeypatch.setattr(notice_review, "public", lambda *a: {})
+        monkeypatch.setattr(starts, "read", lambda *a, **k: {"launches": []})
+        monkeypatch.setattr(earnings_check, "read", lambda *a: None)
+        monkeypatch.setattr(forward, "report", lambda *a: None)
+        monkeypatch.setattr(desk, "archive", lambda path: calls.append("archive") or {"rows": []})
+        monkeypatch.setattr(desk, "add_quality", lambda root, record: calls.append("quality"))
+        monkeypatch.setattr(early_public, "public", lambda root: calls.append("earlier") or {"valid": True})
+        for page in ("overview", "quality", "earlier", "archive"):
+            calls.clear()
+            data = client.post(ROUTE, json=dict(overview, horizonSection=page)).json()
+            assert data["horizonSection"] == page and data["digest"] == "base"
+            assert ("archive" in data) == (page == "archive")
+            assert calls == ([] if page == "overview" else [page])
+        calls.clear()
+        full = client.post(ROUTE, json=QUERY).json()
+        assert "horizonSection" not in full and full["earlier"]["valid"]
+        assert set(calls) == {"quality", "earlier", "archive"}
