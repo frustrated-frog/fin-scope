@@ -587,7 +587,14 @@ export default function App() {
       )}
       {view === 'evidence' && <EvidenceView evidenceItems={evidenceItems} events={events} onOpenNews={() => setView('news')} />}
       {view === 'agents' && <AgentRunsView agentRuns={agentRuns} />}
-      {view === 'settings' && <SettingsView setMessage={setMessage} />}
+      {view === 'settings' && (
+        <SettingsView
+          setMessage={setMessage}
+          theme={theme}
+          onToggleTheme={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))}
+          onNavigate={setView}
+        />
+      )}
       {view === 'watchlist' && <WatchlistView addToast={addToast} setMessage={setMessage}
         initialTarget={watchlistTarget} onTargetConsumed={() => setWatchlistTarget(undefined)}
         onOpenIndustryChain={(stockCode) => { setIndustryChainStockCode(stockCode); setView('industryChain'); }} />}

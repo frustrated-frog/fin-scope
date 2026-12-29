@@ -1,0 +1,394 @@
+/* ============================================================================
+   FinScope Settings (本地设置) — Starlight Glass Workbench Control Center
+   ============================================================================ */
+
+.settings-center {
+  --sc-panel: linear-gradient(180deg, rgba(18, 30, 46, 0.56) 0%, rgba(12, 21, 33, 0.48) 100%);
+  --sc-inset: rgba(10, 18, 29, 0.44);
+  --sc-control: rgba(14, 24, 38, 0.64);
+  --sc-line: rgba(145, 188, 226, 0.16);
+  --sc-line-soft: rgba(145, 188, 226, 0.09);
+  --sc-shadow: 0 14px 36px rgba(3, 9, 20, 0.22), inset 0 1px 0 rgba(215, 236, 255, 0.10);
+
+  --sc-ink: #eef5fc;
+  --sc-ink-soft: #c7d7e7;
+  --sc-muted: #93abc2;
+  --sc-faint: #738ba2;
+
+  --sc-cyan: #63dcce;
+  --sc-blue: #6ec1f8;
+  --sc-ok: #59d3ac;
+  --sc-warn: #f5b84c;
+  --sc-danger: #ff8581;
+  --sc-mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
+
+  display: grid;
+  gap: 12px;
+  color: var(--sc-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-shell[data-theme="light"] .settings-center {
+  --sc-panel: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(244, 248, 252, 0.78) 100%);
+  --sc-inset: rgba(235, 242, 249, 0.64);
+  --sc-control: rgba(255, 255, 255, 0.90);
+  --sc-line: rgba(30, 64, 104, 0.15);
+  --sc-line-soft: rgba(30, 64, 104, 0.09);
+  --sc-shadow: 0 10px 26px rgba(16, 36, 62, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+
+  --sc-ink: #0f1d2b;
+  --sc-ink-soft: #2c4156;
+  --sc-muted: #52687e;
+  --sc-faint: #6c8297;
+
+  --sc-cyan: #00766f;
+  --sc-blue: #1d63b8;
+  --sc-ok: #13845c;
+  --sc-warn: #a86612;
+  --sc-danger: #c93b3b;
+}
+
+.settings-hero,
+.settings-health-card,
+.settings-panel {
+  border: 1px solid var(--sc-line);
+  border-radius: 12px;
+  background: var(--sc-panel);
+  backdrop-filter: blur(12px) saturate(125%);
+  -webkit-backdrop-filter: blur(12px) saturate(125%);
+  box-shadow: var(--sc-shadow);
+}
+
+.settings-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 20px 24px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 42% 110% at 8% 0%, rgba(99, 220, 206, 0.10), transparent 60%),
+    var(--sc-panel);
+}
+
+.settings-hero::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 18px;
+  width: 180px;
+  height: 2px;
+  background: linear-gradient(90deg, var(--sc-cyan), var(--sc-blue), transparent);
+}
+
+.settings-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sc-cyan);
+  font: 700 11px/1 var(--sc-mono);
+  letter-spacing: 0.1em;
+}
+
+.settings-kicker i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sc-cyan);
+  box-shadow: 0 0 8px var(--sc-cyan);
+}
+
+.settings-hero h3 {
+  margin: 6px 0 4px;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--sc-ink);
+}
+
+.settings-hero p {
+  margin: 0;
+  color: var(--sc-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.settings-action {
+  padding: 6px 12px;
+  border: 1px solid var(--sc-line);
+  border-radius: 8px;
+  background: var(--sc-control);
+  color: var(--sc-ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.settings-action:hover {
+  border-color: var(--sc-cyan);
+  background: color-mix(in srgb, var(--sc-cyan) 12%, var(--sc-control));
+  color: var(--sc-cyan);
+}
+
+/* Health Grid */
+.settings-health-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.settings-health-card {
+  display: grid;
+  gap: 6px;
+  padding: 15px 18px;
+}
+
+.settings-health-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sc-muted);
+  font-weight: 600;
+}
+
+.settings-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--sc-line-soft);
+  border-radius: 999px;
+  background: var(--sc-inset);
+  font: 600 11px/1.2 var(--sc-mono);
+  color: var(--sc-ink-soft);
+}
+
+.settings-status-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sc-faint);
+}
+
+.settings-health-card.is-online .settings-status-pill {
+  border-color: color-mix(in srgb, var(--sc-ok) 40%, transparent);
+  background: color-mix(in srgb, var(--sc-ok) 14%, transparent);
+  color: var(--sc-ok);
+}
+
+.settings-health-card.is-online .settings-status-pill i {
+  background: var(--sc-ok);
+  box-shadow: 0 0 8px var(--sc-ok);
+}
+
+.settings-health-card.is-offline .settings-status-pill {
+  border-color: color-mix(in srgb, var(--sc-danger) 40%, transparent);
+  background: color-mix(in srgb, var(--sc-danger) 14%, transparent);
+  color: var(--sc-danger);
+}
+
+.settings-health-card.is-offline .settings-status-pill i {
+  background: var(--sc-danger);
+}
+
+.settings-health-card.is-unconfigured .settings-status-pill,
+.settings-health-card.is-checking .settings-status-pill {
+  border-color: color-mix(in srgb, var(--sc-warn) 38%, transparent);
+  background: color-mix(in srgb, var(--sc-warn) 12%, transparent);
+  color: var(--sc-warn);
+}
+
+.settings-health-card.is-unconfigured .settings-status-pill i,
+.settings-health-card.is-checking .settings-status-pill i {
+  background: var(--sc-warn);
+}
+
+.settings-health-card strong {
+  font: 700 22px/1.15 var(--sc-mono);
+  color: var(--sc-ink);
+}
+
+.settings-health-card small {
+  color: var(--sc-faint);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* Main Control Deck */
+.settings-deck {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.settings-panel {
+  overflow: hidden;
+}
+
+.settings-panel > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--sc-line-soft);
+  background: linear-gradient(180deg, rgba(165, 208, 248, 0.06) 0%, transparent 100%);
+}
+
+.settings-panel > header h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--sc-ink);
+}
+
+.settings-panel > header span {
+  font: 500 11px/1 var(--sc-mono);
+  color: var(--sc-faint);
+}
+
+.settings-panel-body {
+  display: grid;
+  gap: 14px;
+  padding: 16px 18px 18px;
+}
+
+.settings-muted {
+  margin: 0;
+  color: var(--sc-muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.settings-muted code,
+.settings-export-history code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--sc-inset);
+  color: var(--sc-cyan);
+  font: 500 11.5px/1.4 var(--sc-mono);
+}
+
+.settings-btn-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-export-history {
+  padding-top: 12px;
+  border-top: 1px solid var(--sc-line-soft);
+}
+
+.settings-export-history h5 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--sc-muted);
+}
+
+.settings-export-history ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-export-history li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--sc-line-soft);
+  border-radius: 7px;
+  background: var(--sc-inset);
+  font-size: 11.5px;
+}
+
+.settings-export-history time {
+  font: 500 11px/1 var(--sc-mono);
+  color: var(--sc-faint);
+  white-space: nowrap;
+}
+
+.settings-pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--sc-line-soft);
+}
+
+.settings-pref-row:last-of-type {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.settings-pref-row strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--sc-ink);
+}
+
+.settings-pref-row small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--sc-faint);
+  line-height: 1.45;
+}
+
+.settings-pref-row select {
+  min-width: 196px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--sc-line);
+  border-radius: 8px;
+  background: var(--sc-control);
+  color: var(--sc-ink);
+  font-size: 12px;
+}
+
+.settings-quick-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sc-line-soft);
+  font-size: 12px;
+  color: var(--sc-faint);
+}
+
+.settings-quick-links button {
+  padding: 4px 10px;
+  border: 1px solid var(--sc-line-soft);
+  border-radius: 6px;
+  background: var(--sc-inset);
+  color: var(--sc-blue);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-quick-links button:hover {
+  border-color: var(--sc-blue);
+}
+
+@media (max-width: 1040px) {
+  .settings-health-grid,
+  .settings-deck {
+    grid-template-columns: 1fr;
+  }
+}
