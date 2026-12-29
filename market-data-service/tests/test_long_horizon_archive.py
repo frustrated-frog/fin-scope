@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from finscope_market_data.long_horizon import archive, market, price_cache, protocol
+from finscope_market_data.long_horizon import archive, forward_preflight, market, price_cache, protocol
 from finscope_market_data.overnight import opening_scan_replay
 from finscope_market_data.providers.base import ProviderError
 from finscope_market_data.providers.research_distributions import distributions
@@ -60,6 +60,41 @@ def test_daily_import_reuses_paper_copy_without_downloading_or_replacing_it(tmp_
     assert not path.samefile(original)
     with pytest.raises(ValueError, match="20220105"):
         market.prices(tmp_path, ["2022-01-05"])
+
+
+@pytest.mark.parametrize("pools", [("tdx-daily-packages",), ("alpha-equity-packages",),
+                                  ("tdx-daily-packages", "alpha-equity-packages")])
+def test_local_fallback_is_dated_and_shared_with_read_only_preflight(tmp_path, monkeypatch, pools):
+    day = "2026-12-29"
+    for pool in pools:
+        archive.publish(tmp_path / pool / "20261229.zip", b"same")
+    calls = []
+    monkeypatch.setattr(archive.TdxDailyPackageService, "parse_research_session",
+                        lambda raw, when: calls.append((raw, str(when))))
+    assert forward_preflight.quote_state(tmp_path, day) == "cached"
+    assert not (tmp_path / archive.FOLDER).exists() and not calls
+    archive.quotes(tmp_path, [day, day], None)
+    assert calls == [(b"same", day)]
+    assert forward_preflight.quote_state(tmp_path, day) == "archived"
+    with pytest.raises(ValueError, match="仅复用"):
+        archive.quotes(tmp_path, ["2026-12-30"], None)
+
+
+def test_conflicting_fallback_and_invalid_or_linked_cache_cannot_be_published(tmp_path):
+    day, name = "2026-12-29", "20261229.zip"
+    first = tmp_path / "tdx-daily-packages" / name
+    second = tmp_path / "alpha-equity-packages" / name
+    archive.publish(first, b"one")
+    archive.publish(second, b"two")
+    with pytest.raises(ValueError, match="不一致"):
+        archive.quotes(tmp_path, [day], None)
+    second.write_bytes(b"")
+    assert forward_preflight.quote_state(tmp_path, day) == "invalid"
+    second.unlink()
+    second.symlink_to(first)
+    with pytest.raises(ValueError, match="禁止链接"):
+        archive.quotes(tmp_path, [day], None)
+    assert not (tmp_path / archive.FOLDER).exists()
 
 
 async def test_valuation_replay_checks_partition_count_and_ignores_unavailable_future(tmp_path):

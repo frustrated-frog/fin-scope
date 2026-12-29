@@ -52,23 +52,46 @@ def publish(path, content):
 
 
 def read_package(path):
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > TdxDailyPackageService.max_download_bytes:
+    if (path.is_symlink() or not path.is_file()
+            or not 0 < path.stat().st_size <= TdxDailyPackageService.max_download_bytes):
         raise ValueError(f"缺少有效盘后包 {path.name}")
     return path.read_bytes()
+
+
+def package_locations(root, name):
+    """Prefer sealed history, then the original paper cache. Compare alternate TDX copies on import."""
+    found = []
+    for pool in (root / FOLDER / "batches", root / "paper-cross-daily-packages",
+                 root / "tdx-daily-packages", root / "alpha-equity-packages"):
+        path = pool / name
+        if pool.is_symlink() or path.is_symlink():
+            raise ValueError(f"禁止链接到外部行情 {name}")
+        if not path.exists():
+            continue
+        if not path.is_file() or not 0 < path.stat().st_size <= TdxDailyPackageService.max_download_bytes:
+            raise ValueError(f"缺少有效盘后包 {name}")
+        if pool == root / FOLDER / "batches":
+            return "archived", (path,)
+        if pool.name == "paper-cross-daily-packages":
+            return "cached", (path,)
+        found.append(path)
+    return ("cached" if found else "missing"), tuple(found)
 
 
 def quotes(root, days, source):
     for day in days:
         name = day.replace("-", "") + ".zip"
         destination = root / FOLDER / "batches" / name
-        if destination.is_file() and not destination.is_symlink():
+        state, paths = package_locations(root, name)
+        if state == "archived":
             continue
-        if destination.is_symlink():
-            raise ValueError(f"禁止链接到外部行情 {name}")
-        existing = root / "paper-cross-daily-packages" / name
         when = date.fromisoformat(day)
-        if existing.is_file():
-            content = read_package(existing)
+        if paths:
+            content = read_package(paths[0])
+            if any(read_package(path) != content for path in paths[1:]):
+                raise ValueError(f"本地盘后包副本不一致 {name}")
+        elif source is None:
+            raise ValueError(f"仅复用本地文件，缺少盘后包 {name}")
         else:
             content = source.download(when)
             time.sleep(.6)

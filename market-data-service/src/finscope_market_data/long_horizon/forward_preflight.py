@@ -19,16 +19,10 @@ INVALID = (ValueError, OSError, TypeError, KeyError, IndexError, OverflowError, 
 
 def quote_state(root, day):
     name = day.replace("-", "") + ".zip"
-    pools = (("archived", root / archive.FOLDER / "batches"), ("cached", root / "paper-cross-daily-packages"))
-    for key, folder in pools:
-        path = folder / name
-        if folder.is_symlink() or path.is_symlink():
-            return "invalid"
-        if path.exists():
-            if not path.is_file() or not 0 < path.stat().st_size <= archive.TdxDailyPackageService.max_download_bytes:
-                return "invalid"
-            return key
-    return "missing"
+    try:
+        return archive.package_locations(root, name)[0]
+    except (OSError, ValueError):
+        return "invalid"
 
 
 def valuation_log(path, days):
