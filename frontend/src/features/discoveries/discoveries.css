@@ -6,8 +6,7 @@
 
 .fd {
   --fd-panel:
-    radial-gradient(ellipse 64% 88% at 4% 0%, rgba(113, 185, 255, 0.07), transparent 56%),
-    linear-gradient(150deg, rgba(22, 36, 54, 0.56) 0%, rgba(13, 22, 34, 0.44) 60%, rgba(18, 30, 46, 0.52) 100%);
+    linear-gradient(180deg, rgba(16, 27, 42, 0.50) 0%, rgba(13, 22, 34, 0.48) 100%);
   --fd-panel-solid: rgba(16, 27, 41, 0.92);
   --fd-head-wash: linear-gradient(180deg, rgba(165, 208, 248, 0.06) 0%, rgba(165, 208, 248, 0.01) 100%);
   --fd-bg: rgba(10, 18, 29, 0.42);
@@ -45,8 +44,7 @@
 
 .app-shell[data-theme="light"] .fd {
   --fd-panel:
-    radial-gradient(ellipse 64% 88% at 4% 0%, rgba(33, 104, 171, 0.06), transparent 56%),
-    linear-gradient(152deg, rgba(255, 255, 255, 0.84) 0%, rgba(244, 248, 252, 0.76) 100%);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.82) 0%, rgba(244, 248, 252, 0.78) 100%);
   --fd-panel-solid: rgba(255, 255, 255, 0.96);
   --fd-head-wash: linear-gradient(180deg, rgba(255, 255, 255, 0.56) 0%, rgba(240, 246, 252, 0.16) 100%);
   --fd-bg: rgba(235, 242, 249, 0.56);
@@ -372,6 +370,12 @@
   padding: 20px clamp(18px, 2.2vw, 34px) 28px;
 }
 
+.fd-detail {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
 .fd-detail header {
   font-size: 12px;
   margin-bottom: 8px;
@@ -447,12 +451,75 @@
   background: var(--fd-bg);
 }
 
+.fd-field-stage {
+  position: relative;
+}
+
 .fd-field svg {
   width: 100%;
   height: 164px;
   overflow: visible;
   display: block;
   cursor: crosshair;
+}
+
+.fd-tooltip {
+  position: absolute;
+  top: 8px;
+  z-index: 5;
+  min-width: 148px;
+  padding: 8px 10px;
+  border: 1px solid var(--fd-line-strong);
+  border-radius: 8px;
+  background: rgba(11, 19, 30, 0.90);
+  backdrop-filter: blur(12px) saturate(130%);
+  -webkit-backdrop-filter: blur(12px) saturate(130%);
+  box-shadow: 0 12px 26px rgba(2, 7, 16, 0.42), inset 0 1px 0 rgba(215, 236, 255, 0.12);
+  font: 500 11px/1.45 var(--fd-numeral);
+  color: var(--fd-dim);
+  pointer-events: none;
+}
+
+.app-shell[data-theme="light"] .fd-tooltip {
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 10px 24px rgba(16, 36, 62, 0.14);
+}
+
+.fd-tooltip time {
+  display: block;
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--fd-line-soft);
+  color: var(--fd-ink);
+  font-weight: 700;
+}
+
+.fd-tooltip > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fd-tooltip span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fd-ink-soft);
+  white-space: nowrap;
+}
+
+.fd-tooltip span i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.fd-tooltip b {
+  color: var(--fd-ink);
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .fd-axis,

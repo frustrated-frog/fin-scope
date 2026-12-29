@@ -45,19 +45,56 @@ const MarketLiveView = lazy(() => import('./features/market-live/MarketLiveView'
 const AGENT_RUN_REFRESH_INTERVAL_MS = 3000;
 const RESEARCH_RUN_REFRESH_INTERVAL_MS = 750;
 const RESEARCH_ACTIVE_STATUSES = new Set(['RUNNING']);
+const VALID_VIEWS = new Set<View>([
+  'dashboard', 'briefs', 'research', 'news', 'marketLive', 'discoveries',
+  'investmentObservation', 'agent', 'majorEvents', 'globalMarkets',
+  'marketPulse', 'watchlist', 'marketIntel', 'industryChain', 'financials',
+  'strategy', 'agents', 'settings', 'evidence'
+]);
+const STRATEGY_QUERY_KEYS = [
+  'quantTab', 'study', 'factorDesk', 'dailyExperiment', 'dailyFrom', 'factorFrom',
+  'account', 'alphaAccount', 'a03Pair', 'strategyBasket', 'capitalLab',
+  'financialStatistics', 'quantStudy', 'quantCenter', 'pfView', 'record'
+];
+
+export function resolveInitialView(search = window.location.search, hash = window.location.hash): View {
+  const params = new URLSearchParams(search);
+  const direct = params.get('view') ?? params.get('agentView');
+  if (direct && VALID_VIEWS.has(direct as View)) {
+    return direct as View;
+  }
+  if (STRATEGY_QUERY_KEYS.some((key) => params.has(key)) || hash === '#quant-learning') {
+    return 'strategy';
+  }
+  if (params.has('reactionEvent') || params.has('reactionSample')) {
+    return 'investmentObservation';
+  }
+  try {
+    const saved = window.localStorage.getItem('finscope.defaultView');
+    if (saved && VALID_VIEWS.has(saved as View)) {
+      return saved as View;
+    }
+  } catch {
+    // Ignore storage access errors and fall back to dashboard.
+  }
+  return 'dashboard';
+}
+
+function readSavedTheme(): 'light' | 'dark' {
+  try {
+    return window.localStorage.getItem('finscope.theme') === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
 
 function isResearchRunActive(status?: string) {
   return Boolean(status && RESEARCH_ACTIVE_STATUSES.has(status));
 }
 
 export default function App() {
-  const [view, setView] = useState<View>(() => (
-    ['marketLive', 'discoveries', 'marketIntel', 'financials', 'globalMarkets', 'strategy'].includes(new URLSearchParams(window.location.search).get('agentView') ?? '')
-      ? new URLSearchParams(window.location.search).get('agentView') as View :
-    new URLSearchParams(window.location.search).has('reactionEvent') || new URLSearchParams(window.location.search).has('reactionSample')
-      ? 'investmentObservation' : 'dashboard'
-  ));
-  const [theme, setTheme] = useState<'light' | 'dark'>('dark');
+  const [view, setView] = useState<View>(() => resolveInitialView());
+  const [theme, setTheme] = useState<'light' | 'dark'>(readSavedTheme);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [marketRefreshRevision, setMarketRefreshRevision] = useState(0);
   const [pulseEntry, setPulseEntry] = useState<{ sector: string; date?: string }>();
@@ -85,6 +122,14 @@ export default function App() {
   const [dashboardRadarEventId, setDashboardRadarEventId] = useState<string | number | null>(null);
   const [newsStockSearch, setNewsStockSearch] = useState('');
   const [industryChainStockCode, setIndustryChainStockCode] = useState<string>();
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('finscope.theme', theme);
+    } catch {
+      // Ignore storage failures.
+    }
+  }, [theme]);
 
   useEffect(() => {
     if (view !== 'news') {

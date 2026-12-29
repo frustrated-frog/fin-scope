@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 // @ts-expect-error Vitest runs in Node, while the app intentionally avoids shipping Node types.
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import App from './App';
+import App, { resolveInitialView } from './App';
 import { AgentRunsView } from './features/agents/AgentRunsView';
 import { mockApiResponse } from './test/apiEnvelope';
 
@@ -657,4 +657,17 @@ test('renders dashboard data while an unrelated startup request is pending', asy
   render(<App />);
 
   expect(await screen.findByText('央行宣布下调存款准备金率')).toBeInTheDocument();
+});
+
+test('resolves deep links for strategy tabs, direct view params, and saved default view', () => {
+  window.localStorage.clear();
+  expect(resolveInitialView('?quantTab=experiments&record=paper-9', '')).toBe('strategy');
+  expect(resolveInitialView('', '#quant-learning')).toBe('strategy');
+  expect(resolveInitialView('?view=majorEvents', '')).toBe('majorEvents');
+  expect(resolveInitialView('?agentView=financials&report=12', '')).toBe('financials');
+  expect(resolveInitialView('?reactionEvent=evt-1', '')).toBe('investmentObservation');
+  window.localStorage.setItem('finscope.defaultView', 'globalMarkets');
+  expect(resolveInitialView('', '')).toBe('globalMarkets');
+  window.localStorage.clear();
+  expect(resolveInitialView('', '')).toBe('dashboard');
 });

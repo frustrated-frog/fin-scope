@@ -537,6 +537,10 @@
   background: var(--ml-bg);
 }
 
+.ml-plot-stage {
+  position: relative;
+}
+
 .ml-plot svg {
   display: block;
   height: clamp(130px, 20dvh, 230px);
@@ -544,6 +548,52 @@
   font-family: var(--ml-mono);
   cursor: crosshair;
 }
+
+.ml-tooltip {
+  position: absolute;
+  top: 8px;
+  z-index: 5;
+  min-width: 138px;
+  padding: 7px 10px;
+  border: 1px solid var(--ml-edge-strong);
+  border-radius: 8px;
+  background: rgba(10, 18, 29, 0.90);
+  backdrop-filter: blur(12px) saturate(130%);
+  -webkit-backdrop-filter: blur(12px) saturate(130%);
+  box-shadow: 0 10px 24px rgba(2, 7, 16, 0.42), inset 0 1px 0 rgba(215, 236, 255, 0.12);
+  font: 500 11px/1.45 var(--ml-mono);
+  color: var(--ml-dim);
+  pointer-events: none;
+}
+
+.app-shell[data-theme="light"] .ml-tooltip {
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 8px 22px rgba(16, 36, 62, 0.14);
+}
+
+.ml-tooltip time {
+  display: block;
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--ml-edge-soft);
+  color: var(--ml-ink);
+  font-weight: 700;
+}
+
+.ml-tooltip > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ml-tooltip b {
+  color: var(--ml-ink);
+  font-weight: 700;
+}
+
+.ml-tooltip b.up { color: var(--ml-up); }
+.ml-tooltip b.down { color: var(--ml-down); }
 
 .ml-quotes {
   height: 26px;
