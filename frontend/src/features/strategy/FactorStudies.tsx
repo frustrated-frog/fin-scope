@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { CarryAnnual, CarryLiquidity, Contributions } from './CarryAnnual';
 import { CarryChart, CarryPolicy, CarryRisk, CarryTests } from './CarryRisk';
-import { validCarry, validReinvestment, type CarryReport } from './carryReport';
+import { annualReview, validCarry, validReinvestment, type CarryReport } from './carryReport';
 import { readAlphaReport } from './alphaReportRead';
 import { cases, criteria, eras, groups, names, validStudy,
   type Era, type FactorCatalog, type FactorStudy, type Mode, type Part, type Scenario } from './factorReport';
@@ -116,17 +117,21 @@ function Checks({ data, part }: { data: FactorStudy; part: Part }) {
   </section>;
 }
 
-function Years({ part, rule }: Choice) {
+function Years({ part, rule, year, pick }: Choice & { year: number; pick?: (i: number) => void }) {
   const keys = [rule, 'BALANCED', '000300', '510300', fund(part)];
-  return <section className="lh-panel">
-    <header><h4>逐年净收益 · {names[rule]}</h4><span>首尾不足整年按实际期间计</span></header>
+  return <section className={pick ? 'lh-panel lh-q-table factor-groups' : 'lh-panel'}>
+    <header><h4>逐年净收益 · {names[rule]}</h4><span>{pick ? '点选年份查看复盘与缺价压力' : '首尾不足整年按实际期间计'}</span></header>
     <table aria-label="逐年净收益">
       <thead><tr><th>期间</th><th>所选组</th><th>原组</th><th>沪深 300</th><th>510300</th><th>{fund(part)}</th></tr></thead>
-      <tbody>{part.years.map(y => <tr key={y.start}>
-        <th scope="row" title={y.start + ' 至 ' + y.end}>{y.start.slice(0, 4)}{!y.complete && <small>
-          {y.start.slice(5, 7) === '01' ? ' 至 ' + y.end.slice(5) : ' 自 ' + y.start.slice(5)}</small>}</th>
-        {keys.map((k, i) => <td key={i} className={tone(y.nets[k])}>{pct(y.nets[k])}</td>)}
-      </tr>)}</tbody>
+      <tbody>{part.years.map((y, index) => {
+        const label = <>{y.start.slice(0, 4)}{!y.complete && <small>
+          {y.start.slice(5, 7) === '01' ? ' 至 ' + y.end.slice(5) : ' 自 ' + y.start.slice(5)}</small>}</>;
+        return <tr key={y.start} data-active={!!pick && index === year}>
+          <th scope="row" title={y.start + ' 至 ' + y.end}>{pick ?
+            <button type="button" aria-pressed={index === year} onClick={() => pick(index)}>{label}</button> : label}</th>
+          {keys.map((k, i) => <td key={i} className={tone(y.nets[k])}>{pct(y.nets[k])}</td>)}
+        </tr>;
+      })}</tbody>
     </table>
     <p>基金采用历史参考序列，未扣买卖基金的费用。沪深 300 为价格指数。</p>
   </section>;
@@ -171,12 +176,7 @@ function Attribution({ part, rule }: Choice) {
   const m = part.metrics[rule].base;
   return <section className="lh-panel">
     <header><h4>单股损益贡献 · {names[rule]}</h4><span>标准账户 · 元</span></header>
-    <div className="factor-pnl">{[gains, losses].map((rows, i) =>
-      <table key={i} aria-label={i ? '亏损贡献' : '盈利贡献'}>
-        <thead><tr><th>证券</th><th>{i ? '亏损最多' : '盈利最多'}</th></tr></thead>
-        <tbody>{rows.map(([code, v]) => <tr key={code}><td>{code}</td>
-          <td className={tone(v)}>{v > 0 ? '+' : ''}{money(v)}</td></tr>)}</tbody>
-      </table>)}</div>
+    <Contributions gains={gains} losses={losses} />
     <p>平均仓位 {(m.exposure * 100).toFixed(2)}%{seats && <> · 银行平均 {seats.bank.toFixed(2)} / {seats.slots} 席</>}
       {m.basisGaps > 0 && <> · {m.basisGaps} 笔分配与除权参考价有差异</>}
       {m.pending > 0 && <span className="lh-warn"> · 本组标准账有待核标记</span>}</p>
@@ -189,12 +189,14 @@ function Experiment({ data }: { data: FactorStudy }) {
   const paid = useMemo(() => continuous && data.reinvested && validReinvestment(continuous, data.reinvested)
     ? data.reinvested : undefined, [continuous, data.reinvested]);
   const [reinvest, setReinvest] = useState(false);
+  const [year, pick] = useState((continuous?.years.length ?? 1) - 1);
   const [era, select] = useState<Era | 'all'>(continuous ? 'all' : 'latest');
   const [rule, choose] = useState<string>(data.primary);
   const [mode, change] = useState<Mode>('cash');
   const active = era === 'all' && reinvest ? paid : undefined;
   const carry = active ?? (era === 'all' ? continuous : undefined);
   const part = data.parts[era === 'all' ? 'latest' : era]!;
+  const review = useMemo(() => carry && annualReview(carry, rule), [carry, rule]);
   const p = carry ?? part;
   const report = carry ?? data;
   const m = p.metrics[rule].base;
@@ -203,6 +205,7 @@ function Experiment({ data }: { data: FactorStudy }) {
   return <>
     {data.continuous && !continuous && <p role="alert">一次入金的资金、期间或持有结果不一致，已保留分段结果。</p>}
     {continuous && data.reinvested && !paid && <p role="alert">派发金额或参照不一致，仅展示原始账户。</p>}
+    {carry?.review && !review && <p role="alert">逐年损益或缺价合计与原账不一致，已保留全期结果。</p>}
     <section className="lh-level">
       <div className="lh-picker">
         <h4>{names[rule]}</h4>
@@ -233,8 +236,10 @@ function Experiment({ data }: { data: FactorStudy }) {
         <CarryChart data={carry} rule={rule} />
         <CarryRisk data={carry} rule={rule} paid={active} />
       </> : <FactorRolling key={era} part={part} rule={rule} mode={mode} onMode={change} />}
-      <Years part={p} rule={rule} />
+      <Years part={p} rule={rule} year={year} pick={review ? pick : undefined} />
+      {carry && review && <CarryAnnual data={carry} review={review} year={year} rule={rule} />}
       <Stress part={p} rule={rule} carry={carry} />
+      {review && <CarryLiquidity review={review} year={year} rule={rule} />}
       {carry ? <CarryTests data={carry} /> : <Checks data={data} part={part} />}
       <Attribution part={p} rule={rule} />
     </div>

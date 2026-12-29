@@ -11,11 +11,21 @@ type WindowStats = {
   months: number; count: number; positive: number; beats: number; median: number; worst: number;
   start: string; end: string; goals: number | null;
 };
+type MarkRisk = {
+  staleDays: number; longGaps: number; peak: number; peakDay: string | null;
+  drawdown: number; haircutDrawdown: number; zeroDrawdown: number;
+};
+type AnnualReview = MarkRisk & Part['attribution'][string] & {
+  start: string; end: string; opening: number; closing: number; exposure: number; costs: number;
+};
+export type RuleReview = MarkRisk & { years: AnnualReview[] };
+
 export type CarryReport = Pick<Part, 'years' | 'attribution' | 'start' | 'end'> & {
   digest: string; plan: string; days: number; primary: string; tested: string; family: number;
   dates: string[]; nav: Record<string, number[]>; funds: Record<string, Profile>;
   metrics: Record<string, Record<Scenario, Account>>; windows: Record<string, WindowStats[]>;
   checks: Part['checks'] & { accountDays: number };
+  review?: { digest: string; rules: Record<string, RuleReview> };
   tests: Record<string, { months: number; mean: number; lower: number; upper: number; adjusted: number }>;
 };
 
@@ -122,5 +132,44 @@ export function validReinvestment(base: CarryReport, r: Reinvested) {
     return n === r.checks.payments && cents === r.checks.settledCents;
   } catch {
     return false;
+  }
+}
+
+function validMarks(m: MarkRisk, start: string, end: string) {
+  return [m.staleDays, m.longGaps].every(n => Number.isInteger(n) && n >= 0) &&
+    [m.drawdown, m.haircutDrawdown, m.zeroDrawdown].every(v => Number.isFinite(v) && v >= -1 && v <= 0) &&
+    Number.isFinite(m.peak) && m.peak >= 0 && m.peak <= 1 &&
+    (m.peak > 0 ? m.staleDays > 0 && !!m.peakDay && m.peakDay >= start && m.peakDay <= end : m.peakDay === null);
+}
+
+export function annualReview(data: CarryReport, rule: string) {
+  try {
+    const m = data.metrics[rule].base;
+    const review = data.review?.rules[rule];
+    if (!data.review || !review || !/^[a-f0-9]{64}$/.test(data.review.digest) || !validMarks(review, data.start, data.end) ||
+        review.staleDays !== m.staleDays || review.longGaps !== m.longGaps || !near(m.drawdown, review.drawdown) ||
+        review.years.length !== data.years.length) {
+      return;
+    }
+    let equity = m.capital, stale = 0, long = 0;
+    for (const [i, year] of review.years.entries()) {
+      const source = data.years[i];
+      if (source.start !== year.start || source.end !== year.end || !validMarks(year, source.start, source.end) ||
+          year.opening !== equity || year.closing <= 0 || !near(year.closing / equity - 1, source.nets[rule]) ||
+          !Number.isFinite(year.costs) || year.costs < 0 || !(year.exposure >= 0 && year.exposure <= 1) ||
+          ![year.gains, year.losses].every((rows, side) => rows.length <= 5 && rows.every(([code, v]) =>
+            /^\d{6}$/.test(code) && Number.isFinite(v) && (side ? v < 0 : v > 0)))) {
+        return;
+      }
+      equity = year.closing;
+      stale += year.staleDays;
+      long += year.longGaps;
+    }
+    if (equity === m.equity && stale === m.staleDays && long === m.longGaps &&
+        near(review.peak, Math.max(...review.years.map(y => y.peak)))) {
+      return review;
+    }
+  } catch {
+    return;
   }
 }

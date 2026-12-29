@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { validCarry, validReinvestment, type CarryReport, type Reinvested } from './carryReport';
+import { annualReview, validCarry, validReinvestment, type CarryReport, type Reinvested } from './carryReport';
 import { readAlphaReport } from './alphaReportRead';
 import { FactorStudies } from './FactorStudies';
 import { LongHorizon } from './LongHorizon';
@@ -256,4 +256,58 @@ test('payment view keeps its own cash totals, switches back and isolates altered
   expect(screen.queryByRole('button', { name: '确认派发后再投' })).toBeNull();
   expect(account()).toHaveTextContent('-0.40%');
   expect(readAlphaReport).not.toHaveBeenCalled();
+});
+
+function reviewedAccount() {
+  const data = flatAccount();
+  const mark = { staleDays: 0, longGaps: 0, peak: 0, peakDay: null, drawdown: 0, haircutDrawdown: 0, zeroDrawdown: 0 };
+  const rules = map(groups.RISK_PATH.rules, key => ({
+    ...mark,
+    years: data.years.map((y, i) => ({ ...mark, start: y.start, end: y.end, opening: 250000, closing: 250000,
+      costs: i + (key === 'OVERNIGHT' ? 100 : 0), exposure: .7, gains: [], losses: [] })),
+  }));
+  data.review = { digest: '2'.repeat(64), rules };
+  return data;
+}
+
+test('annual costs, attribution and stress follow shared year and rule, independent of the segmented view', () => {
+  const continuous = reviewedAccount();
+  const year = continuous.review!.rules.RISK_PATH.years[2];
+  const event = { staleDays: 1, peak: .1, peakDay: '2015-07-08', zeroDrawdown: -.11, haircutDrawdown: -.04 };
+  Object.assign(continuous.review!.rules.RISK_PATH, event);
+  Object.assign(year, event, { gains: [['600001', 72.1]], losses: [['600002', -72.1]] });
+  continuous.metrics.RISK_PATH.base.staleDays = 1;
+  render(<FactorStudies report={inline({ ...study('RISK_PATH'), continuous })} />);
+  const costs = () => within(screen.getByRole('table', { name: '年度损益和交易成本' }));
+  expect(costs().getByText('13')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '2015' }));
+  expect(costs().getByText('2')).toBeInTheDocument();
+  expect(screen.getByRole('table', { name: '年度亏损贡献' })).toHaveTextContent('600002-72.1');
+  expect(screen.getByRole('table', { name: '持仓缺价与估值压力' })).toHaveTextContent('10.00%2015-07-08');
+  expect(screen.getByRole('table', { name: '不同缺价估值下的最大回撤' })).toHaveTextContent('-4.00%-11.00%');
+  fireEvent.click(screen.getByRole('button', { name: '偏好隔夜强势' }));
+  expect(costs().getByText('102')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '2022–2026' }));
+  expect(screen.queryByRole('table', { name: '年度损益和交易成本' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '全期一次入金' }));
+  expect(screen.getByRole('button', { name: '2015' })).toHaveAttribute('aria-pressed', 'true');
+  expect(costs().getByText('102')).toBeInTheDocument();
+});
+
+test('altered opening wealth, annual dates, pressure or contributions disable just the affected review', () => {
+  const continuous = reviewedAccount();
+  const group = continuous.review!.rules.RISK_PATH;
+  expect(annualReview(continuous, 'RISK_PATH')).toBe(group);
+  const first = group.years[0];
+  for (const change of [{ opening: 250000.01 }, { closing: 249999.99 }, { end: '2023-01-01' },
+    { longGaps: 2 }, { peak: .1 }, { zeroDrawdown: -1.2 }, { losses: [['600002', 1]] }, { costs: NaN }]) {
+    Object.assign(group.years, { 0: { ...first, ...change } });
+    expect(annualReview(continuous, 'RISK_PATH')).toBeUndefined();
+  }
+  render(<FactorStudies report={inline({ ...study('RISK_PATH'), continuous })} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('逐年损益');
+  expect(screen.getByRole('table', { name: '逐年净收益' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '偏好隔夜强势' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('table', { name: '年度损益和交易成本' })).toBeInTheDocument();
 });
