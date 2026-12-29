@@ -80,6 +80,10 @@ def compact(tape, first, groups):
                     if "target" in event:
                         used.add(event["target"])
             used.update(path.account.positions)
+    return subset(tape, first, used)
+
+
+def subset(tape, first, used):
     indices = [j for j, c in enumerate(tape.codes) if c in used]
     if len(indices) != len(used):
         raise ValueError("审计行情缺少成交或持仓代码")
