@@ -510,10 +510,19 @@ class PaperLab:
                 with self.db() as db:
                     minute_poll.reconcile_closed(db, now)
             return
-        elapsed = None if hasattr(self, "source_path") else self.poll_clock.measure(now)
+        ordinary = not hasattr(self, "source_path")
         with self.db() as db:
-            rows = db.execute("""SELECT a.*,v.spec FROM paper_account a JOIN paper_version v ON a.id=v.id
-                WHERE lifecycle='RUNNING' AND json_extract(v.spec,'$.rule.crossCadence') IS NULL""").fetchall()
+            rows = db.execute("""SELECT a.*,v.spec,p.at AS posted FROM paper_account a
+                JOIN paper_version v ON a.id=v.id
+                LEFT JOIN paper_point p ON p.id=a.id AND p.at=? AND p.at=json_extract(a.book,'$.last')
+                WHERE a.lifecycle='RUNNING' AND json_extract(v.spec,'$.rule.crossCadence') IS NULL""",
+                              (expected.isoformat(),)).fetchall()
+            # A partial input can be posted. Continue until the quote batch itself is also verified.
+            if (ordinary and rows and all(row["posted"] for row in rows)
+                    and not db.execute("SELECT 1 FROM portfolio_account WHERE lifecycle='RUNNING' LIMIT 1").fetchone()
+                    and minute_sources.fully_covered(db, expected, now)):
+                return
+            elapsed = self.poll_clock.measure(now) if ordinary else None
             minute_poll.start(db, now)
             if elapsed:
                 db.execute("INSERT OR IGNORE INTO paper_minute_elapsed VALUES(?,?,?)", elapsed)
@@ -586,7 +595,6 @@ class PaperLab:
 
         budget = minute_poll.quote_budget(now, stamp())
         data, timed_out = await minute_poll.quote_batch(sorted(codes), fetch, timeout=budget, on_progress=received)
-        ordinary = not hasattr(self, "source_path")
         panel = decision_inputs.account_results(data, timed_out, expected) if ordinary and waiting else data
         dispatch(panel, final=True)
         latest = max(observed.values(), default=None)

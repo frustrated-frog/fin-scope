@@ -129,6 +129,42 @@ def decode_receipts(rows):
     return result
 
 
+def passed(batch, receipt):
+    """Reconcile fresh identities, not just the number of matching close labels."""
+    if (not receipt or receipt.get("version") != 2 or not batch["requested"]
+            or not isinstance(receipt.get("passed"), dict)):
+        return None
+    outcomes = receipt["outcomes"]
+    if sum(outcomes.values()) != batch["requested"]:
+        return None
+    matches = {}
+    for quality, route in ((QualityStatus.FRESH_PRIMARY, "primary"), (QualityStatus.FRESH_FALLBACK, "standby")):
+        codes = receipt["passed"].get(quality, ())
+        if (not isinstance(codes, (list, tuple)) or len(codes) != outcomes.get(quality, 0)
+                or len(codes) > receipt["routes"].get(route, {}).get("OK", 0)):
+            return None
+        for code in codes:
+            if not isinstance(code, str) or code in matches:
+                return None
+            matches[code] = quality
+    return matches if len(matches) == batch["current"] else None
+
+
+def fully_covered(db, close, now):
+    """A partial fill of the quote batch can still need a recovery poll after account settlement."""
+    at = close.isoformat()
+    row = db.execute("""SELECT p.started,p.requested,s.current_quotes AS current,r.payload
+        FROM paper_minute_poll p JOIN paper_minute_poll_stage s USING(started)
+        JOIN paper_minute_source_poll r USING(started)
+        WHERE p.started=(SELECT max(started) FROM paper_minute_poll WHERE started>=? AND started<?)
+        AND p.phase='COMPLETE' AND p.latest_bar=? AND p.timed_out=0 AND p.received=p.requested
+        AND s.phase='EVALUATING' AND s.current_quotes=p.requested""", (at, now.isoformat(), at)).fetchone()
+    if not row:
+        return False
+    receipt = decode_receipts([(row["started"], row["payload"])]).get(row["started"])
+    return passed(row, receipt) is not None
+
+
 def read(db, day):
     if not db.execute("""SELECT 1 FROM sqlite_master WHERE type='table'
                          AND name='paper_minute_source_poll'""").fetchone():

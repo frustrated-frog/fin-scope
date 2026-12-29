@@ -56,27 +56,6 @@ def due_days(db, versions, now, recorded):
     return sorted(days, reverse=True)
 
 
-def _passed(batch, receipt):
-    """Reconcile fresh identities, not just the number of matching close labels."""
-    if (not receipt or receipt.get("version") != 2 or not batch["requested"]
-            or not isinstance(receipt.get("passed"), dict)):
-        return None
-    outcomes = receipt["outcomes"]
-    if sum(outcomes.values()) != batch["requested"]:
-        return None
-    matches = {}
-    for quality, route in ((QualityStatus.FRESH_PRIMARY, "primary"), (QualityStatus.FRESH_FALLBACK, "standby")):
-        codes = receipt["passed"].get(quality, ())
-        if (not isinstance(codes, (list, tuple)) or len(codes) != outcomes.get(quality, 0)
-                or len(codes) > receipt["routes"].get(route, {}).get("OK", 0)):
-            return None
-        for code in codes:
-            if not isinstance(code, str) or code in matches:
-                return None
-            matches[code] = quality
-    return matches if len(matches) == batch["current"] else None
-
-
 def _bar_time(bar):
     return timestamp(bar[0]) if isinstance(bar, list) and bar else None
 
@@ -278,7 +257,7 @@ def review(db, day, now, audit, polls, receipts, books):
 
 def assess(day, now, audit, polls, receipts, accounts, *, include_coverage=False):
     """Use identical input and timing checks for manual inspection and the automatic read snapshot."""
-    passed = {b["started"]: _passed(b, receipts.get(b["started"])) for rows in polls.values() for b in rows}
+    passed = {b["started"]: minute_sources.passed(b, receipts.get(b["started"])) for rows in polls.values() for b in rows}
     checks = []
     for slot in audit["slots"]:
         end = datetime.fromisoformat(f'{day}T{slot["at"]}').replace(tzinfo=SHANGHAI)

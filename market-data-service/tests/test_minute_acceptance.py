@@ -279,6 +279,45 @@ async def test_fully_covered_book_can_commit_before_shared_poll_ends_and_incompl
     await router.aclose()
 
 
+@pytest.mark.parametrize("reason", ["settled", "point", "book", "portfolio", "next", "receipt", "new"])
+async def test_only_skip_fully_covered_and_posted_slots(tmp_path, monkeypatch, reason):
+    now = END + timedelta(seconds=35)
+    router, _ = routing(tmp_path, [TARGET])
+    lab = module.PaperLab(tmp_path / "paper.db", lambda: router)
+    account(lab, [A])
+    monkeypatch.setattr(module, "stamp", lambda: now)
+    await lab.tick()
+    with lab.db() as db:
+        assert db.execute("SELECT count(*) FROM paper_point").fetchone()[0] == 1
+        if reason == "point":
+            db.execute("DELETE FROM paper_point")
+        elif reason == "book":
+            db.execute("UPDATE paper_account SET book=json_set(book,'$.last',NULL)")
+        elif reason == "portfolio":
+            db.execute("INSERT INTO portfolio_account(id,state,lifecycle,started,status) VALUES(1,'{}','RUNNING','now','')")
+        elif reason == "receipt":
+            db.execute("UPDATE paper_minute_source_poll SET payload=json_remove(payload,'$.passed')")
+        elif reason == "new":
+            companion(db, lab, now)
+    now += INTERVAL if reason == "next" else timedelta(seconds=25)
+    started = []
+    monkeypatch.setattr(lab.poll_clock, "measure", lambda at: started.append(at))
+    requests = []
+
+    async def fetch(code, *, expected):
+        requests.append((code, expected))
+        return []
+
+    monkeypatch.setattr(lab, "bars", fetch)
+    await lab.tick()
+    skip = reason == "settled"
+    assert started == ([] if skip else [now])
+    assert requests == ([] if skip else [(A.code, END + INTERVAL if reason == "next" else END)])
+    with lab.db() as db:
+        assert db.execute("SELECT count(*) FROM paper_minute_poll").fetchone()[0] == (1 if skip else 2)
+    await router.aclose()
+
+
 async def test_account_recovery_requires_actual_codes_and_a_later_poll_not_equal_batch_size(tmp_path, monkeypatch):
     now = END + decision_inputs.RECOVERY_WAIT
 
