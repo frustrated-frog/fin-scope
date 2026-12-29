@@ -7,12 +7,62 @@ import pytest
 
 from finscope_market_data.paper import performance_ledger as ledger
 from finscope_market_data.paper.lab import PaperLab
+from finscope_market_data.paper import performance
 
 
 def tick(day, equity, cash, held, events=(), hour="15:00", rights=0):
     values = {"600001": held} if held else {}
     return dict(at=f"2026-11-{day}T{hour}:00+08:00", equity=equity, cash=cash, positionValues=values,
                 holdings={code: 10 for code in values}, receivable=rights, events=list(events), benchmark=123)
+
+
+def test_review_reconciles_legacy_closes_in_one_read_without_touching_observed_marks(books):
+    lab, bars = books
+    calls = []
+    lab.index_store.daily_history_as_of = lambda *args: calls.append(args) or bars
+    points = [tick(day, 1000, 1000, 0) for day in (23, 24, 25, 26)]
+    points[0].update(benchmarkSource="TDX_OFFICIAL_DAILY_PACKAGE", benchmark=1000)
+    points[2].update(benchmarkSource="MISSING", benchmark=None)
+    ledger.review_benchmarks(lab.index_store, {"crossIndexBase": 100}, 1000, points)
+    assert calls == [("SH:000300", "2026-11-26", 4)]
+    assert [p["benchmark"] for p in points] == [1000, 800, 880, None]
+    assert "recordedBenchmark" not in points[0]
+    assert points[1]["recordedBenchmark"] == 123 and points[2]["recordedBenchmark"] is None
+    assert points[3]["benchmarkSource"] == "MISSING"
+    assert performance.report(points, 1000, 0)["excess"] is None
+    assert performance.report(points[:-1], 1000, 0)["excess"] == pytest.approx(.12)
+
+
+def test_missing_anchor_never_restarts_benchmark_at_a_later_close(books):
+    from datetime import datetime
+    from finscope_market_data.paper import cross_live
+    from finscope_market_data.paper.engine import new_book
+
+    lab, bars = books
+    book = new_book(1000)
+    points = [cross_live.settle(book, {}, datetime(2026, 11, day, 15), 1000, index)
+              for day, index in [(23, None), (24, 80)]]
+    assert all(p["benchmark"] is None for p in points)
+    assert book["crossIndexBaseDay"] == "2026-11-23" and "crossIndexBase" not in book
+    bars[0].is_complete = False
+    ledger.review_benchmarks(lab.index_store, book, 1000, points)
+    assert all(p["benchmark"] is None for p in points)
+    bars[0].is_complete = True
+    ledger.review_benchmarks(lab.index_store, book, 1000, points)
+    assert [p["benchmark"] for p in points] == [1000, 800]
+
+
+def test_unavailable_index_storage_cannot_block_equity_or_carry_forward_a_level(books):
+    import sqlite3
+
+    def locked(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    lab, _ = books
+    lab.index_store.daily_history_as_of = locked
+    points = [tick(23, 1000, 1000, 0)]
+    ledger.review_benchmarks(lab.index_store, {"crossIndexBase": 100}, 1000, points)
+    assert points[0]["benchmark"] is None and points[0]["equity"] == 1000
 
 
 @pytest.fixture

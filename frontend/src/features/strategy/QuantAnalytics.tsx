@@ -51,7 +51,7 @@ export function BacktestOverview({history, capital, children}: {
     ['累计扣费收益', p ? pct(p.netReturn) : history.validationReturn != null ? pct(history.validationReturn) : '—'],
     ['日末最大回撤', p?.maxDrawdown!=null ? pct(-p.maxDrawdown) : '—'],
     ['年化夏普', p?.sharpe?.toFixed(2) ?? '—'],
-    ['超额收益', p ? (p.excess*100).toFixed(2)+' 个百分点' : '—'],
+    ['超额收益', p?.excess != null ? (p.excess*100).toFixed(2)+' 个百分点' : '—'],
     ['年化波动率', p?.dailyVol != null ? pct(p.dailyVol*Math.sqrt(252)) : '—'],
     ['累计交易费用', '¥ '+history.fees.toFixed(2)]
   ];

@@ -226,7 +226,7 @@ def test_flow_evening_supply_failure_is_neither_exit_nor_consumed_plan(tmp_path,
     stamp = datetime.fromisoformat("2026-12-14T18:00:00+08:00")
     with lab.db() as db:
         db.execute("UPDATE paper_account SET started=?", (stamp.isoformat(),))
-    monkeypatch.setattr(cross_live.alpha_forward_prices, "equity_closes", lambda *a: {})
+    monkeypatch.setattr(cross_live.alpha_forward_prices, "equity_session", lambda *a: ({}, None))
     monkeypatch.setattr(cross_live, "validation_additions", lambda *a: {})
     panel = SimpleNamespace(index={}, rows=lambda day: {"600001": {"avg_amount_20": 1e9}})
     monkeypatch.setattr(cross_live, "CrossPanel", lambda *a, **kw: panel)

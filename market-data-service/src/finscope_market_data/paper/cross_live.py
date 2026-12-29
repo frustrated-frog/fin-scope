@@ -10,9 +10,9 @@ from ..forecast.trading_calendar import next_session, previous_session
 from ..providers.baostock_suspensions import BaostockSuspensionProvider
 from ..providers.base import ProviderError
 from ..research_panel import stock_key
-from ..risk_factors import BENCHMARK
 from . import alpha_forward_prices, cross_allocation, cross_lot_retention, cross_targets, forward_attribution, research_rights
 from . import cross_contracts, cross_flows, cross_migration, cross_rights, personal_micro, personal_rights
+from . import performance_ledger
 from .alpha_daily import get
 from .cross_experiment_archive import digest as experiment_digest
 from .cross_universe import DatedSelection, UniverseScreen
@@ -240,7 +240,14 @@ def validation_additions(root, day):
     return out
 
 
-def settle(book, raw, end, capital, index):
+def anchor_index(book, day, index):
+    if book.get("crossIndexBase"):
+        return
+    if book.setdefault("crossIndexBaseDay", day) == day and index:
+        book["crossIndexBase"] = index
+
+
+def settle(book, raw, end, capital, index, source="DAILY_BARS"):
     if "crossTargets" in book:
         day = str(end.date())
         research_rights.capture(book, day)
@@ -254,13 +261,14 @@ def settle(book, raw, end, capital, index):
     values = {c: p["price"] * sum(q for _, q in p["lots"]) for c, p in book["positions"].items()}
     book["equity"] = money(book["cash"] + book.get("dividendReceivable", 0.) + sum(values.values()))
     book["stale"] = stale
-    if index:
-        book.setdefault("crossIndexBase", index)
-        book["crossBenchmark"] = money(capital * index / book["crossIndexBase"])
+    anchor_index(book, str(end.date()), index)
+    base = book.get("crossIndexBase")
+    book["crossBenchmark"] = money(capital * index / base) if index and base else None
     book["crossMarkDay"] = str(end.date())
     book["last"] = end.isoformat()
     point = dict(at=end.isoformat(), equity=book["equity"], cash=book["cash"],
-                benchmark=book.get("crossBenchmark", capital), scores={}, stale=stale, events=[],
+                benchmark=book["crossBenchmark"], benchmarkSource=source if book["crossBenchmark"] else "MISSING",
+                scores={}, stale=stale, events=[],
                 holdings={c: sum(q for _, q in p["lots"]) for c, p in book["positions"].items()},
                 reason="官方未复权收盘估值", unresolvedActions=research_rights.unresolved(book))
     if "crossTargets" in book:
@@ -522,9 +530,14 @@ def evening(paper, rows, stamp, *, refreshed=None):
     if not selected:
         return
     root = paper.path.parent
-    raw = alpha_forward_prices.equity_closes(root, as_of)
-    recent = paper.index_store.daily_history_as_of(BENCHMARK, as_of, 1)
-    benchmark = next((b.close for b in recent if b.trade_date == as_of and b.is_complete and b.close > 0), None)
+    raw, benchmark = alpha_forward_prices.equity_session(root, as_of)
+    source = "TDX_OFFICIAL_DAILY_PACKAGE" if benchmark else "DAILY_BARS"
+    missing = {b["crossIndexBaseDay"] for _, _, b, _ in selected
+               if b.get("crossIndexBaseDay") and not b.get("crossIndexBase")}
+    if not benchmark:
+        missing.add(as_of)
+    prices = performance_ledger.benchmark_prices(paper.index_store, sorted(missing))
+    benchmark = benchmark or prices.get(as_of)
     markets, panels, shortlists, statuses = {}, {}, {}, {}
     pending_signal_sets = {spec["rule"].get("crossSignalSet") for _, spec, book, due in selected if due or book["pending"]}
     if next_day is not None and pending_signal_sets:
@@ -540,6 +553,9 @@ def evening(paper, rows, stamp, *, refreshed=None):
     selected.sort(key=lambda item: FLOW_WINDOWS.get(item[1]["rule"].get("crossSignalSet"), 0))
     waiting = {}
     for row, spec, book, due in selected:
+        origin = book.get("crossIndexBaseDay")
+        if not book.get("crossIndexBase") and prices.get(origin):
+            book["crossIndexBase"] = prices[origin]
         point = None
         trial = book.get("costTrial")
         planned_day = book.get("crossPlan", {}).get("day")
@@ -549,7 +565,7 @@ def evening(paper, rows, stamp, *, refreshed=None):
                 and (not trial or as_of >= trial["firstDay"])):
             suspended = prospective_suspensions(paper, row["id"], book, raw, day, statuses)
             marks = raw | {c: SimpleNamespace(close=item["close"]) for c, item in suspended.items()} if suspended else raw
-            point = settle(book, marks, end, spec["capital"], benchmark)
+            point = settle(book, marks, end, spec["capital"], benchmark, source)
             if suspended:
                 point["suspensions"] = suspended
             if book.get("signalEvidence"):
@@ -594,8 +610,7 @@ def evening(paper, rows, stamp, *, refreshed=None):
                 book["flowCoverage"] = evidence["flowCoverage"]
         if due and has_market and not selection_error:
             # Start the benchmark at the preceding close even before the first marked portfolio day.
-            if benchmark:
-                book.setdefault("crossIndexBase", benchmark)
+            anchor_index(book, as_of, benchmark)
             with PythonStrategy(rule["code"], rule["image"]) as runtime:
                 runner = runtime
                 if "personalProfile" in book:

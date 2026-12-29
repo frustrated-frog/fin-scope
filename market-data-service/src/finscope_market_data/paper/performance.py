@@ -30,6 +30,7 @@ def report(points, capital, fees, costs=None):
     mean_equity = fmean(point["equity"] for point in observed.values())
     turnover = costs["notional"]/mean_equity if costs and mean_equity > 0 else None
     return dict(days=len(observed), closeDays=len(closes), asOf=last["at"], returnDays=len(returns), netReturn=last["equity"]/capital-1, turnover=turnover,
-                excess=(last["equity"]-last["benchmark"])/capital, maxDrawdown=max_drawdown if closes else None,
+                excess=(last["equity"]-last["benchmark"])/capital if last.get("benchmark") else None,
+                maxDrawdown=max_drawdown if closes else None,
                 feeRate=fees/capital, dailyVol=volatility,
                 sharpe=fmean(returns)*sqrt(252)/volatility if len(returns) >= 60 and volatility else None)

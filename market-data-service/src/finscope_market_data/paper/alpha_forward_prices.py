@@ -4,9 +4,11 @@ from types import SimpleNamespace
 
 from ..providers.base import ProviderError
 from ..providers.tdx_package import TdxDailyPackageService
+from ..risk_factors import BENCHMARK
 from .alpha_daily import get, save
 
 FIELDS = ("open", "high", "low", "close", "volume", "amount")
+INDEX_SYMBOL = tuple(BENCHMARK.split(":"))
 
 
 def compatible_bars(previous, current, prior_signal, observed, min_checks=100):
@@ -31,9 +33,23 @@ def compatible_bars(previous, current, prior_signal, observed, min_checks=100):
 
 
 def equity_closes(root, day):
-    provider = TdxDailyPackageService(root / "alpha-equity-packages", a_shares_only=True)
-    return {r.symbol.code: r for r in provider.fetch(date.fromisoformat(day))
-            if r.symbol.market.value in ("SH", "SZ") and r.volume > 0 and r.amount > 0}
+    return equity_session(root, day, with_index=False)[0]
+
+
+def equity_session(root, day, *, with_index=True):
+    """Read one dated package. Keep the Shanghai index out of the six-digit equity map."""
+    provider = TdxDailyPackageService(root / "alpha-equity-packages", a_shares_only=True,
+                                      extra_symbols=(INDEX_SYMBOL,) if with_index else ())
+    equities, index = {}, None
+    for record in provider.fetch(date.fromisoformat(day)):
+        if record.volume <= 0 or record.amount <= 0:
+            continue
+        market, code = record.symbol.market.value, record.symbol.code
+        if (market, code) == INDEX_SYMBOL:
+            index = round(record.close, 2)
+        elif market in ("SH", "SZ"):
+            equities[code] = record
+    return equities, index
 
 
 def extend_panel(root, panel, end):

@@ -3,7 +3,21 @@ import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { apiResponse } from '../../test/apiEnvelope';
 import { useState } from 'react';
-import { PaperLab, usePaperCatalog } from './PaperLab';
+import { PaperLab, PaperTrace, usePaperCatalog } from './PaperLab';
+
+test('benchmark gaps disconnect the line without resetting the scale or changing account equity', () => {
+  const points = [100, null, 101, 102].map((benchmark, i) => ({
+    at: '2026-12-' + (21 + i), equity: 100 + i, benchmark,
+    ...(i === 2 ? { recordedBenchmark: 100 } : {}),
+  }));
+  const { container } = render(<PaperTrace capital={100} points={points} benchmarkLabel="沪深 300"/>);
+  expect(screen.getByText('缺少基准收盘的日期留空')).toBeInTheDocument();
+  expect(screen.getByText('部分基准已按同日收盘复核')).toBeInTheDocument();
+  const path = container.querySelector('.quant-benchmark-path')?.getAttribute('d');
+  expect(path?.match(/[ML]/g)).toEqual(['M', 'M', 'L']);
+  expect(path).toMatch(/^M50,126/);
+  expect(container.querySelector('.quant-strategy-path')?.getAttribute('d')?.match(/[ML]/g)).toEqual(['M', 'L', 'L', 'L']);
+});
 
 test('research freezes the requested pool and leaves deployment to the user', async () => {
   const endpoint = '/api/quant/paper/versions';

@@ -146,11 +146,24 @@ def test_wrong_clock_or_duplicate_day_rejected():
             provider.trading_days({"item": items}, 2026)
 
 
-def test_last_known_day_settles_once_without_creating_a_fictitious_plan(tmp_path, monkeypatch):
-    store = SimpleNamespace(daily_history_as_of=lambda *_: [])
+@pytest.mark.parametrize("package_index,daily_index,source", [
+    (None, None, "MISSING"),
+    (None, 95, "DAILY_BARS"),
+    (95, None, "TDX_OFFICIAL_DAILY_PACKAGE"),
+])
+def test_last_known_day_settles_once_without_creating_a_fictitious_plan(
+        tmp_path, monkeypatch, package_index, daily_index, source):
+    def daily(*args):
+        assert package_index is None
+        if daily_index is None:
+            return [SimpleNamespace(trade_date="2026-12-30", is_complete=True, volume=1, close=100)]
+        return [SimpleNamespace(trade_date=str(LAST), is_complete=True, volume=1, close=daily_index)]
+
+    store = SimpleNamespace(daily_history_as_of=daily)
     lab = PaperLab(tmp_path / "test.db", None, index_store=store)
     stamp = datetime(2026, 12, 31, 18, 0, tzinfo=provider.SHANGHAI)
     book = new_book(10000)
+    book.update(crossIndexBase=100, crossBenchmark=10000)
     book["cash"] = 9000
     book["positions"] = {"600000": {"price": 10, "lots": [["2026-12-30", 100]], "cost": 1000}}
     book["crossTargets"] = {"600000": 0.2}
@@ -163,7 +176,7 @@ def test_last_known_day_settles_once_without_creating_a_fictitious_plan(tmp_path
             (json.dumps(book),),
         )
     monkeypatch.setattr(
-        cross_live.alpha_forward_prices, "equity_closes", lambda *_: {"600000": SimpleNamespace(close=11)}
+        cross_live.alpha_forward_prices, "equity_session", lambda *_: ({"600000": SimpleNamespace(close=11)}, package_index)
     )
     monkeypatch.setattr(cross_live, "validation_additions", lambda *_: pytest.fail("No signal until verified"))
     for _ in range(2):
@@ -177,3 +190,5 @@ def test_last_known_day_settles_once_without_creating_a_fictitious_plan(tmp_path
     with lab.db() as db:
         points = [json.loads(r[0]) for r in db.execute("SELECT point FROM paper_point")]
     assert len(points) == 1 and points[0]["events"][0]["action"] == "未成交"
+    assert points[0]["benchmark"] == current["crossBenchmark"] == (None if source == "MISSING" else 9500)
+    assert points[0]["benchmarkSource"] == source

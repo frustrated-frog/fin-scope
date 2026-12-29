@@ -19,7 +19,7 @@ export interface RebalancePlan {
   legs: Record<string, {weight:number; target:number; originalTarget?:number; actual?:number; remaining?:number; reason?:string; lastOutcome?:string; riskReason?:string}>;
 }
 export interface Performance {
-  days:number; closeDays?:number; asOf?:string; returnDays:number; netReturn:number; excess:number; maxDrawdown:number|null; feeRate:number;
+  days:number; closeDays?:number; asOf?:string; returnDays:number; netReturn:number; excess:number|null; maxDrawdown:number|null; feeRate:number;
   dailyVol:number | null; sharpe:number | null; turnover?:number | null;
 }
 const money = (v:number) => '¥ ' + v.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -30,7 +30,7 @@ export function PerformanceReport({value:p, costs}:{value:Performance; costs?:Ex
   return <details className="execution-report"><summary>绩效与交易成本 <small>{p.days} 个交易日</small></summary>
     <dl className="execution-metrics">
       <div><dt>扣费收益</dt><dd>{percent(p.netReturn)}</dd></div>
-      <div><dt>相对基准</dt><dd>{(p.excess*100).toFixed(2)} 个百分点</dd></div>
+      <div><dt>相对基准</dt><dd>{p.excess == null ? '基准收盘缺失' : (p.excess*100).toFixed(2)+' 个百分点'}</dd></div>
       <div><dt>日末最大回撤</dt><dd>{p.maxDrawdown==null?'—':percent(p.maxDrawdown)}</dd></div>
       <div><dt>费用 / 初始本金</dt><dd>{percent(p.feeRate)}</dd></div>
       {p.turnover != null && <div><dt>区间双边换手率</dt><dd>{percent(p.turnover)}</dd></div>}

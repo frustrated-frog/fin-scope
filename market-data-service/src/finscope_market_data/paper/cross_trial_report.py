@@ -112,7 +112,8 @@ def forward(db, versions, capital, *, personal=False):
         rows.append(dict(label=label, rule=str(version["id"]), reason=None, review=review,
                          confirmedEmpty={k: t for p in closes for k, t in p.get("confirmedEmpty", {}).items()},
                          start=closes[0]["at"][:10], end=closes[-1]["at"][:10],
-                         net=closes[-1]["equity"] / capital - 1, benchmark=closes[-1]["benchmark"] / capital - 1))
+                         net=closes[-1]["equity"] / capital - 1,
+                         benchmark=closes[-1]["benchmark"] / capital - 1 if closes[-1].get("benchmark") else None))
     return rows
 
 

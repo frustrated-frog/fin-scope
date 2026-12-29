@@ -421,7 +421,7 @@ class PaperLab:
                 (SELECT max(at) AS at FROM paper_point WHERE id=? GROUP BY substr(at,1,10)
                  ) d ON p.at=d.at WHERE p.id=? ORDER BY p.at""", (version,version))]
             cross_daily = getattr(spec.rule, "crossCadence", None)
-            daily = [{k:p[k] for k in ("at","equity","benchmark","control") if k in p} for p in closes
+            daily = [{k:p[k] for k in ("at","equity","benchmark","benchmarkSource","control") if k in p} for p in closes
                      if not cross_daily or p["at"][11:16] == "15:00"]
             prior = db.execute("SELECT point FROM paper_point WHERE id=? AND at<? ORDER BY at DESC LIMIT 1",
                                (version, selected)).fetchone()
@@ -439,6 +439,10 @@ class PaperLab:
                 SELECT event, at, seq, row_number() OVER (PARTITION BY code ORDER BY at DESC, seq DESC) AS recent
                 FROM paper_investment_event WHERE version=? AND at<?)
                 WHERE recent<=24 ORDER BY at DESC,seq DESC""", (version, selected+"Z"))]
+        opening = json.loads(prior[0]) if prior else None
+        if cross_daily and book:
+            performance_ledger.review_benchmarks(self.index_store, book, spec.capital,
+                                                 daily + points + ([opening] if opening else []))
         history["performance"] = performance.report(history.get("curve", []), spec.capital, history.get("fees", 0), history.get("costs"))
         if history.get("classicSnapshots"):
             try:
@@ -464,7 +468,7 @@ class PaperLab:
             codes.update(item["code"] for item in quality["cases"])
         return dict(executionQuality=quality, allocationObservation=observation, continuousComparison=continuous, alphaResearch=study, investmentJournal=journal, signalOutcomes=maturities, stockNames=self.name_lookup(codes) if self.name_lookup else {},
                     executionHealth=health,forwardEvidence=json.loads(evidence[0]) if evidence else None,history=history, days=days, day=selected, points=points, daily=daily, spec=spec.model_dump(),
-                    daySummary=self.day_summary(points, json.loads(prior[0]) if prior else None, spec.capital),
+                    daySummary=self.day_summary(points, opening, spec.capital),
                     forwardPerformance=performance.report(daily, spec.capital, book["fees"], book.get("executionCosts")) if book else None,
                     book=book, review=json.loads(row[0]) if row else None)
 

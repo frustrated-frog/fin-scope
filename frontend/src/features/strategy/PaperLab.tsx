@@ -111,7 +111,9 @@ export interface PaperVersion {
 interface Tick {
   at: string;
   equity: number;
-  benchmark: number;
+  benchmark: number | null;
+  benchmarkSource?: string;
+  recordedBenchmark?: number | null;
   control?: number;
 }
 interface Decision {
@@ -274,7 +276,7 @@ export function PaperTrace({
   }
   const values = [
     capital,
-    ...points.flatMap((p) => [p.equity, p.benchmark, p.control ?? p.equity]),
+    ...points.flatMap((p) => [p.equity, p.benchmark ?? p.equity, p.control ?? p.equity]),
   ];
   const low = Math.min(...values),
     high = Math.max(...values);
@@ -282,7 +284,10 @@ export function PaperTrace({
   const x = (i: number) => 50 + (538 * i) / Math.max(points.length - 1, 1);
   const line = (k: 'equity' | 'benchmark' | 'control') =>
     points
-      .map((p, i) => (i ? 'L' : 'M') + x(i) + ',' + y(p[k] ?? capital))
+      .map((p, i) => {
+        const value = p[k];
+        return value == null ? '' : (i && points[i - 1][k] != null ? 'L' : 'M') + x(i) + ',' + y(value);
+      })
       .join(' ');
   const last = points.length - 1;
   const index = Math.min(cursor ?? last,last);
@@ -292,6 +297,8 @@ export function PaperTrace({
       <div className="paper-chart-key">
         <span>策略净值</span>
         <span>{benchmarkLabel}</span>
+        {points.some(p => p.benchmark == null) && <small>缺少基准收盘的日期留空</small>}
+        {points.some(p => p.benchmark != null && 'recordedBenchmark' in p) && <small>部分基准已按同日收盘复核</small>}
         {points[0].control !== undefined && <span>{controlLabel}</span>}
       </div>
       <svg
@@ -350,7 +357,7 @@ export function PaperTrace({
             </rect>
           ))}
       </svg>
-      {!onDay && points.length>1 && <label className="qh-inspect"><span>{observation.at.slice(5,16).replace('T',' ')} · 策略 {(observation.equity/capital).toFixed(3)} · 基准 {(observation.benchmark/capital).toFixed(3)}</span>
+      {!onDay && points.length>1 && <label className="qh-inspect"><span>{observation.at.slice(5,16).replace('T',' ')} · 策略 {(observation.equity/capital).toFixed(3)} · 基准 {observation.benchmark == null ? '缺失' : (observation.benchmark/capital).toFixed(3)}</span>
         <input type="range" aria-label="逐时点查看回测净值" min="0" max={last} value={index} onChange={e=>setCursor(Number(e.target.value))}/></label>}
       <div className="paper-axis">
         <span>{points[0].at.slice(0, 16).replace('T', ' ')}</span>
@@ -877,6 +884,7 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                       <PaperTrace
                         points={detail?.daily ?? []}
                         capital={spec.capital}
+                        benchmarkLabel={detail?.daily.some(p => p.benchmarkSource) ? '沪深 300' : undefined}
                         controlLabel={detail?.history.model ? '因子等权对照' : undefined}
                         selected={detail?.day}
                         onDay={setDay}

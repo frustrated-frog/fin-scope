@@ -156,7 +156,7 @@ def test_weekend_opening_does_not_use_fridays_signal(experiment, monkeypatch):
     rows = cross_live.accounts(lab)
     assert len(rows) == 2
     monkeypatch.setattr(
-        cross_live.alpha_forward_prices, "equity_closes", lambda *_: pytest.fail("不可使用冻结前收盘")
+        cross_live.alpha_forward_prices, "equity_session", lambda *_: pytest.fail("不可使用冻结前收盘")
     )
     for stamp in ("2026-12-20T08:30:00+08:00", "2026-12-21T09:15:00+08:00"):
         cross_live.evening(lab, rows, datetime.fromisoformat(stamp))

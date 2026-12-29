@@ -3,29 +3,64 @@ from bisect import bisect_left
 from collections import defaultdict
 from datetime import date
 import json
+import logging
 from math import isfinite
+import sqlite3
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from ..forecast.trading_calendar import consecutive_observed_sessions
 from ..risk_factors import BENCHMARK
 from . import account_risk, attribution, forward_attribution, strategy_basket
 from .engine import money
 
+log = logging.getLogger(__name__)
 
-def benchmark_levels(store, days, opening):
-    if not store:
+
+def benchmark_prices(store, days):
+    """Accept exactly one complete, traded CSI 300 bar per requested day."""
+    if not store or not days:
         return {}
     span = (date.fromisoformat(days[-1]) - date.fromisoformat(days[0])).days
-    bars = store.daily_history_as_of(BENCHMARK, days[-1], span + 2)
+    try:
+        bars = store.daily_history_as_of(BENCHMARK, days[-1], span + 2)
+    except (sqlite3.OperationalError, ValidationError) as error:
+        log.warning("沪深 300 日线暂不可用，保留基准缺口 %s %s", days[-1], type(error).__name__)
+        return {}
     selected, prices = set(days), {}
     for bar in bars:
         d = bar.trade_date
         if d in selected:
             valid = bar.is_complete and bar.volume > 0 and isfinite(bar.close) and bar.close > 0
             prices[d] = bar.close if valid and d not in prices else None
-    base = prices.get(days[0])
+    return prices
+
+
+def benchmark_levels(store, days, opening):
+    prices = benchmark_prices(store, days)
+    base = prices.get(days[0]) if days else None
     return {d: money(opening * value / base) for d, value in prices.items() if value} if base else {}
+
+
+def review_benchmarks(store, book, capital, points):
+    """Reconcile legacy or missing closes in the response only. Never rewrite paper_point."""
+    pending = [p for p in points if p["at"][11:16] == "15:00"
+               and (not p.get("benchmarkSource") or p.get("benchmark") is None)]
+    base, origin = book.get("crossIndexBase"), book.get("crossIndexBaseDay")
+    if not pending or not (base or origin):
+        return
+    days = {p["at"][:10] for p in pending}
+    if not base:
+        days.add(origin)
+    prices = benchmark_prices(store, sorted(days))
+    base = base or prices.get(origin)
+    for point in pending:
+        price = prices.get(point["at"][:10])
+        value = money(capital * price / base) if price and base else None
+        if value != point.get("benchmark"):
+            point["recordedBenchmark"] = point.get("benchmark")
+        point.update(benchmark=value, benchmarkSource="DAILY_BARS_REVIEW" if value else "MISSING")
 
 
 def selected_days(closes, start, end):

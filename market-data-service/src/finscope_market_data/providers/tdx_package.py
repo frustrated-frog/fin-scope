@@ -54,8 +54,10 @@ class TdxDailyPackageService:
     max_expanded_bytes = 96 * 1024 * 1024
 
     def __init__(self, cache_dir, *, download=None, max_packages=7,
-                 max_cache_bytes=64 * 1024 * 1024, minimum_a_shares=1000, a_shares_only=False):
+                 max_cache_bytes=64 * 1024 * 1024, minimum_a_shares=1000, a_shares_only=False,
+                 extra_symbols=()):
         self.a_shares_only = a_shares_only
+        self.extra_symbols = frozenset(extra_symbols)
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.download = download or self._download
@@ -119,9 +121,12 @@ class TdxDailyPackageService:
         raise ProviderError('DIRECTORY_UNAVAILABLE', '近期官方盘后证券列表暂缺')
 
     def _checked_parse(self, content, business_date):
-        records = self.parse(content, business_date, a_shares_only=self.a_shares_only)
-        counts = {market: sum(record.is_a_share and record.symbol.market.value == market
-                             for record in records) for market in ('SH', 'SZ', 'BJ')}
+        records = self._parse(content, business_date, a_shares_only=self.a_shares_only,
+                              closes_only=False, extra_symbols=self.extra_symbols)
+        counts = {'SH': 0, 'SZ': 0, 'BJ': 0}
+        for record in records:
+            if record.is_a_share:
+                counts[record.symbol.market.value] += 1
         if sum(counts.values()) < self.minimum_a_shares or not counts['SH'] or not counts['SZ']:
             raise ProviderError('PARTIAL_PACKAGE', '通达信盘后包 A 股覆盖不足', False)
         if self.minimum_a_shares >= 1000 and (counts['SH'] < 500 or counts['SZ'] < 500):

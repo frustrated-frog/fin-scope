@@ -94,7 +94,7 @@ def test_forward_close_earns_dividend_after_open_sale_only_once(tmp_path, monkey
         row["book"] = json.dumps(settled)
 
     monkeypatch.setattr(cross_live, "next_session", lambda *_: None)
-    monkeypatch.setattr(cross_live.alpha_forward_prices, "equity_closes", lambda *_: {})
+    monkeypatch.setattr(cross_live.alpha_forward_prices, "equity_session", lambda *_: ({}, None))
     monkeypatch.setattr(cross_live, "write", capture)
     row = {"id": 1, "book": json.dumps(book), "spec": json.dumps(spec), "started": prior}
     for day in [sale, payment]:

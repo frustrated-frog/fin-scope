@@ -9,6 +9,28 @@ def bar(close=10, previous_close=10):
     return NS(open=close, low=close, high=close, close=close, previous_close=previous_close, volume=100, amount=1000)
 
 
+def test_equity_session_keeps_benchmark_separate_from_same_code_in_shenzhen(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from test_tdx_package import DAY, package
+    from finscope_market_data.paper.alpha_forward_prices import equity_session
+
+    calls = []
+    def fetch(self, day):
+        calls.append(day)
+        assert self.a_shares_only and self.extra_symbols == {("SH", "000300")}
+        self.minimum_a_shares = 1
+        with pytest.raises(ProviderError, match="覆盖不足"):
+            self._checked_parse(package(sh_code="000300"), day)
+        index, stock, bj = self._parse(package(sh_code="000300"), day, a_shares_only=True,
+                                       closes_only=False, extra_symbols=self.extra_symbols)
+        return [replace(stock, symbol=stock.symbol.model_copy(update={"code": "000300"})), index, bj]
+
+    monkeypatch.setattr(TdxDailyPackageService, "fetch", fetch)
+    stocks, index = equity_session(tmp_path, str(DAY))
+    assert calls == [DAY] and index == 11
+    assert list(stocks) == ["000300"] and stocks["000300"].close == 9
+
+
 def test_supplements_only_same_basis_and_no_dividend_or_split_or_native_override():
     before = dict(a=bar(), b=bar(), corp=bar(), adjusted=bar(), nodata=bar())
     current = dict(a=bar(), b=bar(), corp=bar(9, 9), adjusted=bar(), nodata=bar())
