@@ -1,10 +1,14 @@
 """Read-only comparison to the original execution archives, including failures and idle books."""
+from collections import OrderedDict
 from contextlib import closing
+from copy import deepcopy
+from hashlib import sha256
 from datetime import date
 import json
 from math import isfinite
 import sqlite3
 from statistics import median
+from threading import Lock
 
 from . import results
 from .protocol import END
@@ -73,11 +77,33 @@ def describe(rows):
                 medianFees=median(r["feeRate"] for r in rows) if rows else None)
 
 
+_EXTRACTS = OrderedDict()
+_EXTRACT_LOCK = Lock()
+
+
+def archived_rows(job, raw):
+    """SQLite still determines membership and content. Only small summaries survive the request."""
+    key = job, sha256(raw).digest()
+    with _EXTRACT_LOCK:
+        saved = _EXTRACTS.get(key)
+        if saved is not None:
+            _EXTRACTS.move_to_end(key)
+    if saved is not None:
+        return deepcopy(saved)
+    rows = extract(job, raw)
+    if len(rows) <= 32:
+        with _EXTRACT_LOCK:
+            _EXTRACTS[key] = deepcopy(rows)
+            if len(_EXTRACTS) > _LIMIT:
+                _EXTRACTS.popitem(last=False)
+    return rows
+
+
 def from_db(db):
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if not {"paper_job", "paper_walk_result"} <= tables:
         return [], 0, False
-    sql = """SELECT j.id,w.result FROM paper_job j LEFT JOIN paper_walk_result w ON w.job=j.id
+    sql = """SELECT j.id,CAST(w.result AS BLOB) FROM paper_job j LEFT JOIN paper_walk_result w ON w.job=j.id
         WHERE j.state='DONE' AND json_valid(j.request)
         AND json_extract(j.request,'$.crossSection')=1 AND json_extract(j.request,'$.dynamicUniverse')=1
         AND json_extract(j.request,'$.direction.pool')='MARKET_DAILY' ORDER BY j.id DESC LIMIT ?"""
@@ -86,8 +112,8 @@ def from_db(db):
         if n == _LIMIT:
             return rows, skipped, True
         try:
-            parsed = extract(job, raw) if raw else []
-        except (json.JSONDecodeError, TypeError):
+            parsed = archived_rows(job, raw) if raw else []
+        except (ValueError, TypeError, OverflowError, RecursionError):
             parsed = []
         if not parsed:
             skipped += 1

@@ -1,5 +1,6 @@
 """The two fixed historical periods share a single family of nine tests."""
 from collections import Counter
+from functools import lru_cache
 from math import isclose, isfinite
 
 from statsmodels.stats.multitest import multipletests
@@ -23,6 +24,12 @@ def starts(dates):
     return [("full", 0, points[-1]), *(("year", a, b) for a, b in zip(points, points[12:]))]
 
 
+@lru_cache(maxsize=8)
+def corrections(values):
+    """The nine ordered probabilities fully determine the Holm adjustment."""
+    return tuple(multipletests(values, method="holm")[1])
+
+
 def adjusted(parts):
     raw = {}
     for name, pairs in spec.TESTS.items():
@@ -39,8 +46,7 @@ def adjusted(parts):
                 raise ValueError("跨期月份、重采样设定或概率不符")
             raw[name, key] = p
     # A degenerate contrast is still reserved in the family and is not reported as significant.
-    values = [p if p is not None else 1. for p in raw.values()]
-    corrected = multipletests(values, method="holm")[1]
+    corrected = corrections(tuple(p if p is not None else 1. for p in raw.values()))
     return {k: float(v) if raw[k] is not None else None for k, v in zip(raw, corrected, strict=True)}
 
 

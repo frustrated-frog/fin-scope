@@ -90,3 +90,32 @@ def test_report_route_reads_only_the_registered_cutoff_and_detects_corruption(tm
         assert output["digest"] == saved["digest"]
         (results.location(tmp_path, protocol.END) / "report.json").write_text("broken")
         assert client.post(ROUTE, json=QUERY).status_code == 422
+
+
+def test_archive_reuses_only_identical_completed_rows_and_does_not_share_mutable_values(monkeypatch):
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE paper_job(id INTEGER PRIMARY KEY, request TEXT, state TEXT)")
+    db.execute("CREATE TABLE paper_walk_result(job INTEGER PRIMARY KEY, result TEXT)")
+    request = dict(crossSection=True, dynamicUniverse=True, direction={"pool": "MARKET_DAILY"})
+    db.execute("INSERT INTO paper_job VALUES(528,?,'DONE')", (json.dumps(request),))
+    example = json.dumps(dict(studies={"one": dict(name="cache test", execution=records())}))
+    db.execute("INSERT INTO paper_walk_result VALUES(528,?)", (example,))
+    decode, seen = desk.extract, []
+
+    def count(job, raw):
+        seen.append(job)
+        return decode(job, raw)
+
+    monkeypatch.setattr(desk, "extract", count)
+    first = desk.from_db(db)[0][0]
+    first["development"]["net"] = 99.
+    assert desk.from_db(db)[0][0]["development"]["net"] == -.1
+    assert seen == [528]
+    db.execute("UPDATE paper_walk_result SET result=?", (example.replace("cache test", "other test"),))
+    assert desk.from_db(db)[0][0]["name"] == "other test"
+    assert seen == [528, 528]
+    db.execute("UPDATE paper_walk_result SET result=?", (b'\xff',))
+    assert desk.from_db(db) == ([], 1, False)
+    db.execute("UPDATE paper_job SET state='WAITING_DATA'")
+    assert desk.from_db(db) == ([], 0, False)
+    db.close()
