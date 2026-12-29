@@ -119,3 +119,30 @@ def test_archive_reuses_only_identical_completed_rows_and_does_not_share_mutable
     db.execute("UPDATE paper_job SET state='WAITING_DATA'")
     assert desk.from_db(db) == ([], 0, False)
     db.close()
+
+
+def test_duplicate_wealth_missing_bars_idle_and_pending_are_not_additional_wins():
+    def side(job, *, net=.03, capital=10000, length=21, pending=0, targets=4, middle=1., corrupt=False):
+        series = [[f"2026-01-{day:02d}", middle if day == 2 else 1., job] for day in range(1, length + 1)]
+        series[-1][1] = 1 + net
+        if corrupt:
+            series[3][0] = series[2][0]
+        stock = dict(net=net, fills=2 if targets else 0, fees=5, unresolvedActionDays=pending, targets=targets)
+        window = dict(start=series[0][0], end=series[-1][0], curve=series, days=length, benchmark=.01,
+                      capital=capital, strategy=stock)
+        return dict(job=job, holdout=desk.side(window))
+
+    rows = [side(10, pending=1), side(9), side(8), side(7, middle=.95), side(6, capital=20000),
+            side(5, length=20, net=.01), side(4, targets=0, net=0), side(3, corrupt=True), side(2, net=-.01)]
+    assert desk.distinct(rows, "holdout") == dict(count=5, wins=3, longer=4, longerWins=3, noTargets=1)
+    assert rows[2]["holdout"]["sameAs"] == 9
+    assert [r["job"] for r in rows if r["holdout"]["distinct"]] == [9, 7, 6, 5, 2]
+    assert all("path" not in r["holdout"] for r in rows)
+
+
+def test_curve_key_rejects_missing_and_mismatched_closes_without_dropping_old_rows():
+    original = records()["holdout"]
+    assert desk.side(original)["targets"] is None
+    for curve in ([], [[str(i), 1] for i in range(5)], [["2026-01-05", float("nan")]] * 5,
+                  [[f"2026-01-0{i}", 1.03] for i in range(5, 10)]):
+        assert desk.curve_key(dict(original, curve=curve), 0.) is None

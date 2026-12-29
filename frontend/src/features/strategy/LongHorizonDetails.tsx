@@ -86,17 +86,34 @@ export function ExecutionReview({ row, rule, period, capital }: {
 }
 
 const filters = [['all', '全部'], ['loss', '净亏损'], ['below', '落后指数'], ['idle', '未成交'], ['pending', '有待核事项']];
+const distinctFilters = [['distinct', '去重后'], ['longer', '去重后超 20 日'], ['wins', '去重后盈利且跑赢']];
+
+function evidence(w: PriorStudies['rows'][number][Phase]) {
+  if (w.pending) {
+    return '待核';
+  }
+  if (!w.fills) {
+    return w.targets === 0 ? '无交易目标' : '未成交';
+  }
+  if (w.sameAs != null) {
+    return '同 #' + w.sameAs;
+  }
+  return w.distinct === false ? '曲线待核' : w.distinct ? '已计入' : '无标记';
+}
 
 export function PriorReview({ data }: { data: PriorStudies }) {
   const [phase, change] = useState<Phase>('holdout');
   const [filter, select] = useState('all');
   const [query, search] = useState('');
   const summary = data.summary[phase];
+  const sample = summary.distinct;
   const rows = data.rows.filter(r => {
     const point = r[phase];
     return (r.name + ' #' + r.job).toLowerCase().includes(query.trim().toLowerCase()) &&
       (filter === 'all' || (filter === 'loss' && point.net < 0) || (filter === 'idle' && !point.fills) ||
-        (filter === 'below' && point.net < point.benchmark) || (filter === 'pending' && point.pending));
+        (filter === 'below' && point.net < point.benchmark) || (filter === 'pending' && point.pending) ||
+        (point.distinct && (filter === 'distinct' || (filter === 'longer' && point.days > 20) ||
+          (filter === 'wins' && point.net > Math.max(0, point.benchmark)))));
   }).sort((a, b) => a[phase].net - b[phase].net || b.job - a.job);
   return <section className="lh-panel lh-prior">
     <header><h4>原全市场日频研究 · 按任务原本金</h4>
@@ -108,17 +125,19 @@ export function PriorReview({ data }: { data: PriorStudies }) {
     {summary.count > 0 ? <>
       <p className="lh-highlight">共 {summary.count} 组，净亏损 {summary.losses} 组。加回显性费用后仍亏损 {summary.lossesWithoutFees} 组。
         落后沪深 300 的有 {summary.belowIndex} 组，未成交 {summary.idle} 组。</p>
+      {sample && <p>有成交、无待核标记且净值可复核的不同路径共 <strong>{sample.count}</strong> 条，盈利且跑赢指数 {sample.wins} 条。
+        其中超过 20 个交易日的 {sample.longer} 条，盈利且跑赢 {sample.longerWins} 条。未成交组中有 {sample.noTargets} 组无交易目标。</p>}
       <p>只有 {summary.intervals} 组不同起止日期，{summary.short} 组不超过 20 个交易日，{summary.pending} 组有待核事项。
         区间重叠，不能当作独立试验。加回显性费用未重新撮合。</p>
       <div className="lh-picker">
-        <nav aria-label="筛选原研究">{filters.map(([key, title]) => <button key={key} type="button"
+        <nav aria-label="筛选原研究">{(sample ? filters.concat(distinctFilters) : filters).map(([key, title]) => <button key={key} type="button"
           aria-pressed={filter === key} onClick={() => select(key)}>{title}</button>)}</nav>
         <input type="search" aria-label="查找研究名称或编号" placeholder="研究名称或编号" value={query} onChange={e => search(e.target.value)} />
         <small>显示 {rows.length} 组 · 按净收益升序</small>
       </div>
       <div className="lh-scroll"><table aria-label="原研究收益明细">
         <thead><tr><th>研究编号与名称</th><th>起止日期</th><th>天数</th><th>本金 / 元</th><th>净收益</th><th>超指数 / 百分点</th>
-          <th>最大回撤</th><th>费用占比</th><th>成交</th><th>账务</th></tr></thead>
+          <th>最大回撤</th><th>费用占比</th><th>成交</th><th>{sample ? '复核结果' : '账务'}</th></tr></thead>
         <tbody>{rows.map(r => {
           const w = r[phase];
           return <tr key={r.job + '/' + r.family}>
@@ -126,12 +145,13 @@ export function PriorReview({ data }: { data: PriorStudies }) {
             <td>{w.days}</td><td>{money(w.capital)}</td><td className={tone(w.net)}>{pct(w.net)}</td>
             <td className={tone(w.net - w.benchmark)}>{signed(w.net - w.benchmark)}</td>
             <td className={w.drawdown == null ? undefined : tone(w.drawdown)}>{w.drawdown == null ? '未归档' : pct(w.drawdown)}</td>
-            <td>{ratio(w.feeRate)}</td><td>{w.fills} 笔</td><td>{w.pending ? '待核' : '无标记'}</td>
+            <td>{ratio(w.feeRate)}</td><td>{w.fills} 笔</td><td>{evidence(w)}</td>
           </tr>;
         })}</tbody>
       </table></div>
       {!rows.length && <p role="status">没有匹配的原研究，请调整筛选条件。</p>}
     </> : <p>没有带完整开发段和留出段的全市场日频执行档案。</p>}
+    {sample && <p>同本金、日期、逐日策略净值和区间基准收益完全一致时，去重统计仅计入编号最大的可核任务。全部记录仍保留。</p>}
     <p>最多读取最近 {data.jobLimit} 个已完成任务。{data.truncated && '更早记录未计入。'}因数据缺失或日期冲突排除 {data.skipped} 个任务。</p>
   </section>;
 }

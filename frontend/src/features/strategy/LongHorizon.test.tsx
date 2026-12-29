@@ -170,3 +170,26 @@ test('rejects a supplemental report bound to a different original', async () => 
   render(<LongHorizon />);
   expect(await screen.findByRole('alert')).toHaveTextContent('不一致');
 });
+
+test('unresolved and duplicate paths stay in the archive and cannot increase confirmed wins', async () => {
+  const data = sample();
+  const point = { ...data.archive.rows[0].holdout, distinct: true, pending: false, days: 21, net: -.1 };
+  const entries = [{ ...point }, { ...point, distinct: false, sameAs: 91 }, { ...point, net: .14, days: 20 },
+    { ...point, distinct: false, targets: 0, fills: 0, net: 0 }];
+  const summary = { ...data.archive.summary.holdout, count: 4, distinct: {
+    count: 2, wins: 1, longer: 1, longerWins: 0, noTargets: 1,
+  } };
+  const archive = { ...data.archive, summary: { holdout: summary, development: summary },
+    rows: entries.map((holdout, i) => ({ job: 91 - i, name: '路径' + i, family: 'ONE', development: holdout, holdout })) };
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse({ status: 'NOT_RUN', archive, through: data.through })));
+  render(<LongHorizon />);
+  const table = await screen.findByRole('table', { name: '原研究收益明细' });
+  expect(within(table).getByText('同 #91')).toBeInTheDocument();
+  expect(within(table).getByText('无交易目标')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '去重后超 20 日' }));
+  expect(within(table).getAllByRole('row')).toHaveLength(2);
+  expect(within(table).getByText(/路径0/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '去重后盈利且跑赢' }));
+  expect(within(table).getAllByRole('row')).toHaveLength(2);
+  expect(within(table).getByText(/路径2/)).toBeInTheDocument();
+});

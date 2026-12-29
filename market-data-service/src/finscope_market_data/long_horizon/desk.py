@@ -24,6 +24,23 @@ def number(value):
     return value
 
 
+def curve_key(window, net):
+    """Identify equal dated strategy wealth, ignoring any different comparison trades."""
+    curve = window.get("curve")
+    if not isinstance(curve, list) or not curve or len(curve) != window["days"]:
+        return None
+    try:
+        values = [(date.fromisoformat(r[0]).isoformat(), float(number(r[1]))) for r in curve]
+        if (values[0][0] != window["start"] or values[-1][0] != window["end"]
+                or any(a[0] >= b[0] for a, b in zip(values, values[1:]))
+                or any(v < 0 for _, v in values) or abs(values[-1][1] - 1 - net) > 1e-7):
+            return None
+        path = [float(window["capital"]), float(window["benchmark"]), values]
+        return sha256(json.dumps(path).encode()).hexdigest()
+    except (TypeError, IndexError, KeyError, OverflowError, ValueError):
+        return None
+
+
 def side(window):
     if not isinstance(window, dict) or not isinstance(window.get("strategy"), dict):
         raise ValueError("缺少分段执行")
@@ -34,7 +51,11 @@ def side(window):
     if (start > end or not 0 < days <= (end - start).days + 1 or capital <= 0 or fees < 0
             or type(fills) is not int or fills < 0):
         raise ValueError("无效执行窗口")
-    return dict(start=str(start), end=str(end), days=days, capital=capital, net=number(stock["net"]),
+    net = number(stock["net"])
+    targets = stock.get("targets")
+    return dict(start=str(start), end=str(end), days=days, capital=capital, net=net,
+                targets=targets if type(targets) is int and targets >= 0 else None,
+                path=curve_key(window, net) if fills else None,
                 fees=fees, feeRate=fees / capital, fills=fills, benchmark=number(window["benchmark"]),
                 control=number(control["net"]) if isinstance(control, dict) and control.get("net") is not None else None,
                 exposure=number(stock["meanExposure"]) if stock.get("meanExposure") is not None else None,
@@ -64,6 +85,29 @@ def extract(job, raw):
             rows.append(dict(job=job, family=key, name=str(study.get("name") or key)[:96], source=source, **phases))
             break
     return rows
+
+
+def distinct(rows, phase):
+    """Retain all attempts. For identical paths use the latest eligible job once."""
+    seen, selected = {}, []
+    for row in rows:
+        point = row[phase]
+        key = point.pop("path")
+        if not key or point["pending"]:
+            point["distinct"] = False
+        elif key in seen:
+            point.update(distinct=False, sameAs=seen[key])
+        else:
+            seen[key] = row["job"]
+            point["distinct"] = True
+            selected.append(point)
+    longer = [p for p in selected if p["days"] > 20]
+
+    def wins(points):
+        return sum(p["net"] > max(0, p["benchmark"]) for p in points)
+
+    return dict(count=len(selected), wins=wins(selected), longer=len(longer), longerWins=wins(longer),
+                noTargets=sum(not r[phase]["fills"] and r[phase]["targets"] == 0 for r in rows))
 
 
 def describe(rows):
@@ -127,7 +171,7 @@ def archive(path):
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
             db.execute("BEGIN")
             rows, skipped, truncated = from_db(db)
-    summary = {phase: describe([r[phase] for r in rows]) for phase in _PERIODS}
+    summary = {phase: dict(describe([r[phase] for r in rows]), distinct=distinct(rows, phase)) for phase in _PERIODS}
     return dict(rows=rows, summary=summary, skipped=skipped, truncated=truncated, jobLimit=_LIMIT)
 
 

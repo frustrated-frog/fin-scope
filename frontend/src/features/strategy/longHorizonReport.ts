@@ -12,8 +12,10 @@ export type Phase = 'development' | 'holdout';
 type ArchivePoint = {
   start: string; end: string; days: number; capital: number; net: number; benchmark: number; control: number | null;
   fees: number; feeRate: number; fills: number; pending: boolean; exposure: number | null; drawdown: number | null;
+  targets?: number | null; distinct?: boolean; sameAs?: number;
 };
 type ArchiveSummary = {
+  distinct?: { count: number; wins: number; longer: number; longerWins: number; noTargets: number };
   count: number; intervals: number; losses: number; idle: number; belowIndex: number; lossesWithoutFees: number;
   pending: number; short: number; medianDays: number | null; medianNet: number | null; medianFees: number | null;
 };
