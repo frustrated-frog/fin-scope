@@ -6,7 +6,7 @@ from time import perf_counter
 
 from ..paper import cross_experiment_archive as sealed
 from . import archive, durable as model, early_audit, earnings_limits_notices as notices, earnings_study as study
-from . import income_archive, income_audit, income_market, income_protocol, income_review, income_scores
+from . import factor_replay, income_archive, income_audit, income_market, income_protocol, income_review, income_scores
 from . import participation_archive as store, participation_study, quality_archive, quality_prefix, replay, signals
 
 PATHS = len(model.RULES) * len(replay.CASES)
@@ -50,7 +50,7 @@ def prepare(root, name, raw, prior, data, source, *, truncated=False):
         raise ValueError("持续盈利研究的基础行情或权益已变化")
     history = income_scores.history(tape, prior)
     expected = [r for r in source["signals"] if r["day"] < tape.days[-1]]
-    samples = model.frames(tape, history, name, data, expected)
+    samples = factor_replay.frames(tape, history, name, expected, model.section, data)
     # Notice corrections affect settlement only, never the dividend score.
     execution = notices.apply(tape, "whole") if name == "latest" else tape
     return execution, samples, history

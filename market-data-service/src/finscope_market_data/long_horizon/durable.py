@@ -1,11 +1,8 @@
 """Pre-registered profitable value test (803f7598). All inputs predate the monthly decision."""
-from dataclasses import dataclass
-
 import numpy as np
 
 from ..paper import cross_experiment_archive as sealed
-from . import archive, early_sources, earnings_industries, earnings_inputs, income_protocol, income_scores
-from . import quality_scores, signals
+from . import archive, early_sources, earnings_industries, earnings_inputs, factor_replay, income_protocol, signals
 
 VERSION = "durable-value-v1"
 MAIN = "DURABLE"
@@ -60,23 +57,6 @@ def factors(codes, data, day, lag):
     return v, q, frozenset(codes[eligible].tolist()), dict(dates=dates, eligible=count)
 
 
-@dataclass(frozen=True)
-class Section:
-    original: quality_scores.Section
-    scores: dict
-    pools: dict
-    sectors: dict
-    audit: dict
-
-    @property
-    def prices(self):
-        return self.original.prices
-
-    def choose(self, rule, held):
-        return signals.ranks(self.original.frame, self.scores[rule], held, eligible=self.pools.get(rule),
-                             buffered=rule != "UNBUFFERED")
-
-
 def section(original, data):
     codes, day = original.frame.codes, original.audit["day"]
     base = original.scores[BASE]
@@ -95,11 +75,4 @@ def section(original, data):
              sorted(valid), sorted(delayed), sorted(nonbank)]
     audit = dict(day=day, universe=len(codes), current=current, late=late, vintage=vintage,
                  stale=earnings_inputs.expired(day, vintage), scoreDigest=sealed.digest(proof))
-    return Section(original, scores, pools, sectors, audit)
-
-
-def frames(tape, history, name, data, expected):
-    samples = income_scores.frames(tape, history, name)
-    if [s.audit for s in samples.values()] != expected:
-        raise ValueError("持续盈利研究基础股票池或原组合评分与冻结档不符")
-    return {i: section(s, data) for i, s in samples.items()}
+    return factor_replay.Section(original, scores, pools, audit, sectors)
