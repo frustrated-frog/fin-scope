@@ -56,6 +56,7 @@ def validate_walk_forward(
     observations: list[WalkForwardObservation] = []
     matured_count = positives = 0
     probabilities = ()
+    training_through = ""
     refit_every = retraining_interval(model_code)
     for index, candidate in enumerate(ordered):
         while (
@@ -68,13 +69,15 @@ def validate_walk_forward(
             continue
         offset = len(observations) % refit_every
         if offset == 0:
-            model = _fit_model(model_code, ordered[:matured_count])
+            training = ordered[:matured_count]
+            model = _fit_model(model_code, training)
+            training_through = max(item.exit_date for item in training)
             rows = [item.features for item in ordered[index:index + refit_every]]
             probabilities = predict_many(model, rows)
         observations.append(
             WalkForwardObservation(
                 signal_date=candidate.signal_date,
-                training_through=ordered[matured_count - 1].exit_date,
+                training_through=training_through,
                 probability=probabilities[offset],
                 baseline_probability=positives / matured_count,
                 actual_return=candidate.net_return,

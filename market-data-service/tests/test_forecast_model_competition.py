@@ -157,7 +157,7 @@ def test_walk_batches_stop_at_refits_and_keep_each_daily_matured_baseline(monkey
         matured = [s for s in history if s.exit_date < result.signal_date]
         if i % 60 == 0:
             assert fits[1 + i // 60] == matured[-1].exit_date
-        assert fits[1 + i // 60] < result.signal_date
+        assert result.training_through == fits[1 + i // 60] < result.signal_date
         assert result.probability == .5 + signals[result.signal_date].features[0] / 4
         assert result.baseline_probability == sum(s.positive for s in matured) / len(matured)
 
