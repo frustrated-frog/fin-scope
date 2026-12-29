@@ -4,11 +4,11 @@ from collections import Counter
 from . import analysis, quality_scores, replay, signals, verify
 
 
-def reconcile(data, case, tape, start, end):
+def reconcile(data, case, tape, start, end, *, paydays=None):
     capital, friction, delay = replay.CASES[case]
     if data["capital"] != capital or len(data["curve"]) != end - start:
         raise ValueError("账户本金或期限与预设情景不符")
-    counts = verify.account(data, tape, start, friction=friction, delay=delay)
+    counts = verify.account(data, tape, start, friction=friction, delay=delay, paydays=paydays)
     counts["accounts"] += 1
     return counts
 
@@ -19,7 +19,7 @@ def record(path):
                 curve=book.curve, selections=path.selections)
 
 
-def results(paths, tape, start, end):
+def results(paths, tape, start, end, *, paydays=None):
     accounts, evidence, checks = {}, {}, Counter()
     for key, group in paths.items():
         accounts[key], evidence[key] = {}, {}
@@ -27,7 +27,7 @@ def results(paths, tape, start, end):
             data = record(path)
             if data["selections"] != group["base"].selections:
                 raise ValueError("同一规则不同情景须使用相同目标")
-            checks.update(reconcile(data, case, tape, start, end))
+            checks.update(reconcile(data, case, tape, start, end, paydays=paydays))
             metrics = analysis.performance(path, 0, end - start, analysis.wealth(path))
             metrics["basisGaps"] = analysis.totals(data["curve"])["basisGaps"]
             accounts[key][case] = metrics
@@ -47,7 +47,7 @@ def accounts(rules, account_type=None):
     return groups
 
 
-def advance(groups, tape, samples, columns, start, end):
+def advance(groups, tape, samples, columns, start, end, *, after_close=None):
     """Trade on (start, end]. A carried book must already be valued at the opening signal close."""
     if start not in samples or not 0 < start < end < len(tape.days):
         raise ValueError("现金账户必须有起始信号和后续交易日")
@@ -60,6 +60,8 @@ def advance(groups, tape, samples, columns, start, end):
         if i > start:
             for path in paths:
                 path.account.step(tape, columns, i, path.orders.pop(i, ()))
+                if after_close:
+                    after_close(path)
         if i == end or tape.days[i][:7] == tape.days[i + 1][:7]:
             continue
         sample = samples.get(i)

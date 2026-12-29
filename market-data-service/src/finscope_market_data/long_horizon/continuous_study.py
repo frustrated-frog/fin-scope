@@ -42,7 +42,7 @@ def check_control(root, groups, name, tape, samples, source, part):
     return trial["proof"]
 
 
-def run_segment(root, groups, name, parent, prior, tape, data):
+def run_segment(root, groups, name, parent, prior, tape, data, *, payments=None):
     source = parent["parts"][name]
     execution, samples = path_study.inputs(name, tape, data, source)
     samples = model.adjust(tape, samples, data[1])
@@ -50,8 +50,15 @@ def run_segment(root, groups, name, parent, prior, tape, data):
         raise ValueError(f"{name} 月末评分或仓位变化")
     start, end = (tape.days.index(d) for d in spec.SPANS[name][:2])
     columns = {code: j for j, code in enumerate(tape.codes)}
-    quality_accounts.advance(groups, execution, samples, columns, start, end)
-    proof = check_control(root, groups, name, execution, samples, source, prior)
+    control = groups
+    if payments is not None:
+        payments.register(execution, start, end)
+        if name == "past":
+            control = quality_accounts.accounts(model.RULES, income_review.RevisedAccount)
+            quality_accounts.advance(control, execution, samples, columns, start, end)
+    quality_accounts.advance(groups, execution, samples, columns, start, end,
+                             after_close=payments.after_close if payments is not None else None)
+    proof = check_control(root, control, name, execution, samples, source, prior)
     print(name, len(samples), "个月，现金对照与连续交易完成", flush=True)
     return execution, proof
 
@@ -60,13 +67,13 @@ def series(refs, start):
     return {k: refs[k][start:].copy() for k in audit.REFERENCES}
 
 
-def historical(root, groups, parent, prior):
+def historical(root, groups, parent, prior, payments):
     raw, refs = income_market.history(root)
     tape, data = path_study.prepare(root, "past", raw, (None, None))
     del raw
     controls, states = {}, {}
     for name in ("past", "middle"):
-        execution, controls[name] = run_segment(root, groups, name, parent, prior[name], tape, data)
+        execution, controls[name] = run_segment(root, groups, name, parent, prior[name], tape, data, payments=payments)
         end = spec.SPANS[name][1]
         states[end] = audit.state(groups, end)
     first = tape.days.index(spec.SPANS["past"][0])
@@ -75,8 +82,8 @@ def historical(root, groups, parent, prior):
     return first_half, series(refs, first), quotes, data, controls, states
 
 
-def verify_all(groups, tape):
-    metrics, books, checks = quality_accounts.results(groups, tape, 0, len(tape.days)-1)
+def verify_all(groups, tape, *, paydays=None):
+    metrics, books, checks = quality_accounts.results(groups, tape, 0, len(tape.days)-1, paydays=paydays)
     columns = {c: i for i, c in enumerate(tape.codes)}
     days = {d: i for i, d in enumerate(tape.days)}
     checks["priceChecks"] = sum(early_accounts.check_prices(book, tape, days, columns)
@@ -95,12 +102,11 @@ def reset(prior):
                    for case in replay.CASES} for rule in model.RULES}
 
 
-def run(root, *, check_only=False):
-    start_time = perf_counter()
+def simulate(root, *, payments=None):
     parent = store.parent(root)
     prior = original(root, parent)
     groups = quality_accounts.accounts(model.RULES, income_review.RevisedAccount)
-    left, refs, last, history, controls, states = historical(root, groups, parent, prior)
+    left, refs, last, history, controls, states = historical(root, groups, parent, prior, payments)
     raw, fresh = income_market.latest(root)
     tape, data = path_study.prepare(root, "latest", raw, history)
     del raw, history
@@ -109,21 +115,30 @@ def run(root, *, check_only=False):
     quotes = audit.closing(tape, first)
     if audit.transfer(groups, quotes, anchor) != states[anchor]:
         raise ValueError("跨期持仓与原始收盘不符")
-    execution, controls["latest"] = run_segment(root, groups, "latest", parent, prior["latest"], tape, data)
+    execution, controls["latest"] = run_segment(root, groups, "latest", parent, prior["latest"], tape, data,
+                                                payments=payments)
     right = audit.compact(execution, first, groups)
     refs = audit.references(refs, series(fresh, first))
     del tape, execution, data, fresh
     joined = audit.audit_tape(left, right, last, refs)
     del left, right
-    metrics, books, checks = verify_all(groups, joined)
+    metrics, books, checks = verify_all(groups, joined, paydays=payments.paydays if payments is not None else None)
     overlap = audit.check_join(last, quotes, books, joined.days[joined.days.index(anchor)+1])
-    directory = folder(root)
-    proofs = {k: quality_archive.save_in(directory, b, check_only=check_only) for k, b in books.items()}
     result = dict(metrics=metrics, checks=checks, controls=controls, handovers=states, overlap=overlap,
-                  proofs=proofs, dates=list(joined.days), refs={k: v.tolist() for k, v in refs.items()},
-                  reset=reset(prior))
-    item = store.finish(directory / "report.json", KEY, result, check_only)
-    print(item["digest"], checks, overlap, round(perf_counter() - start_time, 2), "秒")
+                  dates=list(joined.days), refs={k: v.tolist() for k, v in refs.items()}, reset=reset(prior))
+    return result, books
+
+
+def publish(directory, key, result, books, check_only):
+    proofs = {k: quality_archive.save_in(directory, b, check_only=check_only) for k, b in books.items()}
+    return store.finish(directory / "report.json", key, dict(result, proofs=proofs), check_only)
+
+
+def run(root, *, check_only=False):
+    start_time = perf_counter()
+    result, books = simulate(root)
+    item = publish(folder(root), KEY, result, books, check_only)
+    print(item["digest"], result["checks"], result["overlap"], round(perf_counter() - start_time, 2), "秒")
     return item
 
 

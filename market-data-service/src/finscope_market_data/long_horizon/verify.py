@@ -78,12 +78,13 @@ def exchange(event, term, shares, marks, pnl, registered):
     pnl[target] -= value
 
 
-def account(path, tape, first, *, friction=1, delay=1, on_mark=None):
+def account(path, tape, first, *, friction=1, delay=1, on_mark=None, paydays=None):
     """Rebuild balances in integer cents using yesterday's inventory and the original quotes."""
     require(friction in (1, 2) and type(delay) is int and 1 <= delay <= 5, "未知交易压力情景")
     columns = {code: i for i, code in enumerate(tape.codes)}
     cash = equity = cents(path["capital"])
     receivable = 0
+    payments, confirmed = Counter(), set()
     shares, marks = Counter(), Counter()
     orders, targets = defaultdict(list), {}
     for event in path["orders"]:
@@ -159,9 +160,22 @@ def account(path, tape, first, *, friction=1, delay=1, on_mark=None):
                     require(not credited and not bonus, f"{day} {code} 待核权益入账")
                 shares[code] += bonus
                 receivable += credited
+                if credited and paydays and (pay := paydays.get((day, code))):
+                    require(day <= pay and not bonus and (day, code) not in confirmed,
+                            f"{day} {code} 现金派发日、重复记录或分配类型错误")
+                    confirmed.add((day, code))
+                    payments[pay] += credited
+                    checks["payments"] += 1
                 pnl[code] += credited
                 checks["actions"] += 1
         require(not due, f"{day} 遗漏换股")
+        if payments or "settled" in row:
+            # The opening trades above must have enough cash before any payment due today.
+            paid = payments.pop(day, 0)
+            require(0 <= paid <= receivable and paid == cents(row.get("settled", 0)), f"{day} 股息派发不符")
+            receivable -= paid
+            cash += paid
+            checks["settledCents"] += paid
         for term in exchanges:
             if term.record == day:
                 registered[term] = shares[term.source]
@@ -190,6 +204,7 @@ def account(path, tape, first, *, friction=1, delay=1, on_mark=None):
             on_mark(row, equity, stale)
         checks["fills"] += fills
         checks["accountDays"] += 1
+    require(not payments, "存在未入账的已确认派息")
     require(not orders, "存在区间外委托")
     return checks
 
