@@ -4,6 +4,7 @@ import { FactorRiskPanel, type FactorModel } from './FactorRiskPanel';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../shared/api/client';
 import './FinancialStatistics.css';
+import './PortfolioRiskCommand.css';
 import { EconometricsPanel, type EconometricsResult } from './EconometricsPanel';
 import { PortfolioAllocation } from './PortfolioAllocation';
 
@@ -23,7 +24,8 @@ const stageName: Record<string, string> = {
 };
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
 type Scalar = number | null;
-const pct = (v: Scalar) => (v == null ? '—' : (v * 100).toFixed(2) + '%');
+const pct = (v: Scalar, signed = false) =>
+  v == null ? '—' : (signed && v > 0 ? '+' : '') + (v * 100).toFixed(2) + '%';
 const fmt = (v: Scalar) => (v == null ? '—' : v.toFixed(3));
 type Query = {
   asset: string;
@@ -74,11 +76,11 @@ type Result = {
   regimes: { label: string; n: number; mean: Scalar }[];
   marketStages: { stage: string; n: number; mean: number }[];
 };
-function Metric({ label, value, note }: { label: string; value: string; note?: string }) {
+function Metric({ label, value, note, sign }: { label: string; value: string; note?: string; sign?: number }) {
   return (
-    <div className="fs-metric">
+    <div className="fs-metric" data-sign={sign != null ? Math.sign(sign) : undefined}>
       <small>{label}</small>
-      <strong>{value}</strong>
+      <strong data-sign={sign != null ? Math.sign(sign) : undefined}>{value}</strong>
       {note && <span>{note}</span>}
     </div>
   );
@@ -308,10 +310,11 @@ function Findings({ r, q, names, accounts }: { r: Result; q: Query; names: Recor
           <div className="fs-metrics">
             <Metric
               label={names[q.asset] + ' · 样本内复合收益'}
-              value={pct(d.compound)}
+              value={pct(d.compound, true)}
               note={d.n + ' 个有效日收益连乘'}
+              sign={d.compound}
             />
-            <Metric label="日均算术收益" value={pct(d.mean)} note={'日均对数收益 ' + pct(d.logMean)} />
+            <Metric label="日均算术收益" value={pct(d.mean, true)} note={'日均对数收益 ' + pct(d.logMean, true)} sign={d.mean} />
             <Metric label="年化波动率" value={pct(d.volatility)} note="样本标准差 × √252" />
             <Metric
               label="两资产全期相关性"
@@ -327,7 +330,7 @@ function Findings({ r, q, names, accounts }: { r: Result; q: Query; names: Recor
             <section className="fs-box">
               <h4>收益分布与尾部</h4>
               <p>
-                5%、50%、95% 分位数分别为 <b>{d.percentiles.map(pct).join(' / ')}</b>。
+                5%、50%、95% 分位数分别为 <b>{d.percentiles.map((v) => pct(v)).join(' / ')}</b>。
               </p>
               <p>
                 偏度 {fmt(d.skew)} · 超额峰度 {fmt(d.excessKurtosis)}。负偏度表示样本左尾更长。
@@ -506,13 +509,16 @@ export function FinancialStatistics({ onBack, accounts = [] }: { onBack: () => v
     run({ ...form });
   }
   return (
-    <main className="fs-work">
-      <header>
-        <div>
-          <small>量化研究总览 / 金融研究</small>
-          <h2>金融统计与组合研究</h2>
+    <section className="fs-work" aria-label="金融统计与组合研究">
+      <header className="fs-masthead">
+        <div className="pr-heading-left">
+          <div className="pr-heading-row">
+            <span className="pr-kicker">QUANT STATISTICS</span>
+            <h2>金融统计与组合研究</h2>
+          </div>
+          <p className="pr-heading-sub">基于归档收盘序列检验收益分布、滚动相关性、市场状态与资产定价前沿</p>
         </div>
-        <button onClick={onBack}>返回研究总览</button>
+        <button type="button" className="fs-back" onClick={onBack}>返回研究总览</button>
       </header>
       <PortfolioAllocation
         key={'allocation-' + JSON.stringify(query)}
@@ -595,14 +601,18 @@ export function FinancialStatistics({ onBack, accounts = [] }: { onBack: () => v
       {form.asset === form.peer && <p role="status">请选择两种不同的资产。</p>}
       {membersError && <p>自选股列表暂时无法读取，仍可选择市场指数。</p>}
       {error ? (
-        <p role="alert">
-          {error} <button onClick={() => run({ ...query })}>重试</button>
-        </p>
+        <div className="pr-alert-card" role="alert">
+          <div className="pr-alert-copy">
+            <strong>统计计算失败</strong>
+            <small>{error}</small>
+          </div>
+          <button type="button" onClick={() => run({ ...query })}>重试</button>
+        </div>
       ) : record?.query === query ? (
         <Findings key={JSON.stringify(query)} q={query} r={record.result} names={names} accounts={accounts} />
       ) : (
-        <p role="status">正在对齐收盘数据并计算研究结果…</p>
+        <p className="pr-loading-card" role="status">正在对齐收盘数据并计算研究结果…</p>
       )}
-    </main>
+    </section>
   );
 }

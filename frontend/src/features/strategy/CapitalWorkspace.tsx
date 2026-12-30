@@ -4,6 +4,7 @@ import { api } from '../../shared/api/client';
 import { CapitalManagement, type CapitalRun } from './CapitalManagement';
 import { DeskStudy } from './DeskStudy';
 import { ManagedPortfolio } from './ManagedPortfolio';
+import './PortfolioRiskCommand.css';
 
 export function CapitalPreview({ body, member }: { body: string; member: (n: number) => string }) {
   const [reply, setReply] = useState<{
@@ -33,16 +34,20 @@ export function CapitalPreview({ body, member }: { body: string; member: (n: num
   }, [body, attempt]);
   if (reply?.body !== body) {
     return (
-      <p className="ds-note" role="status">
+      <p className="pr-loading-card" role="status">
         正在从成员策略的冻结行情重放资本配置…
       </p>
     );
   }
   if (!reply.data) {
     return (
-      <p className="ds-note" role="alert">
-        {reply.error}{' '}
+      <div className="pr-alert-card" role="alert">
+        <div className="pr-alert-copy">
+          <strong>资本配置预览暂未生成</strong>
+          <small>{reply.error}</small>
+        </div>
         <button
+          type="button"
           onClick={() => {
             setReply(undefined);
             retry((i) => i + 1);
@@ -50,7 +55,7 @@ export function CapitalPreview({ body, member }: { body: string; member: (n: num
         >
           重新读取预览
         </button>
-      </p>
+      </div>
     );
   }
   return (
@@ -103,10 +108,16 @@ export function CapitalWorkspace({
     : undefined;
   return (
     <section className="desk-study pf-desk cm-workspace">
-      <div className="cm-heading">
-        <h3>多策略资本管理</h3>
-      </div>
-      {error && <p role="alert">{error}</p>}
+      <header className="ds-heading">
+        <div className="pr-heading-left">
+          <div className="pr-heading-row">
+            <span className="pr-kicker">MULTI-STRATEGY CAPITAL</span>
+            <h3>多策略资本管理</h3>
+          </div>
+          <p className="pr-heading-sub">设定成员策略权重、风控预算与资本政策，预览冻结行情下的多策略资金调拨</p>
+        </div>
+      </header>
+      {error && <div className="pr-alert-card" role="alert"><div className="pr-alert-copy"><strong>策略列表读取异常</strong><small>{error}</small></div></div>}
       {first ? (
         <div className="pf-controls">
           <label>

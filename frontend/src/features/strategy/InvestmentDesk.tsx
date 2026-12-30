@@ -14,6 +14,7 @@ import { ReturnAttribution } from './ReturnAttribution';
 import type { ClassicRecord } from './ClassicStrategies';
 import type { PaperVersion } from './PaperLab';
 import { DeskStudy, studyTitles, type DeskMode } from './DeskStudy';
+import './PortfolioRiskCommand.css';
 
 export const investmentTitles = {
   signals: '信号与衰减',
@@ -171,10 +172,21 @@ export function InvestmentDesk({
   }, [path, needs, id, attempt]);
   const snap = data?.path === path ? data.value : undefined,
     name = (c: string) => snap?.stockNames?.[c] || '待补名称';
+  const kicker = mode === 'riskModel' ? 'FACTOR STRESS' : mode === 'signals' ? 'SIGNAL DECAY' : 'INVESTMENT DESK';
+  const subtitle =
+    mode === 'riskModel'
+      ? '风格因子暴露分解、协方差压力测试与历史/前向账本对比'
+      : '策略信号校准与历史/模拟调仓记录核验';
   return (
     <section className="desk-study">
       <header className="ds-heading">
-        <h3>{investmentTitles[mode]}</h3>
+        <div className="pr-heading-left">
+          <div className="pr-heading-row">
+            <span className="pr-kicker">{kicker}</span>
+            <h3>{investmentTitles[mode]}</h3>
+          </div>
+          <p className="pr-heading-sub">{subtitle}</p>
+        </div>
         <label>
           策略版本
           <select
@@ -216,11 +228,15 @@ export function InvestmentDesk({
           {needs &&
             !snap &&
             (data?.path === path && data.error ? (
-              <p role="alert">
-                {data.error} <button onClick={() => retry(attempt + 1)}>重试</button>
-              </p>
+              <div className="pr-alert-card" role="alert">
+                <div className="pr-alert-copy">
+                  <strong>版本记录读取失败</strong>
+                  <small>{data.error}</small>
+                </div>
+                <button type="button" onClick={() => retry(attempt + 1)}>重试</button>
+              </div>
             ) : (
-              <p role="status">正在读取版本记录…</p>
+              <p className="pr-loading-card" role="status">正在读取版本记录…</p>
             ))}
           {mode === 'signals' && snap && <Calibration key={id} study={snap.alphaResearch ?? {}} expanded />}
           {mode === 'opportunities' && snap && (

@@ -4,6 +4,7 @@ import { choices, type TradeOption, type OptionKey } from './AllocationReview';
 import { TerminalSeries } from './TerminalSeries';
 import type { PaperVersion } from './PaperLab';
 import './DeskStudy.css';
+import './PortfolioRiskCommand.css';
 
 export const studyTitles = {
   capacity: '策略投资容量',
@@ -663,14 +664,24 @@ export function DeskStudy({ mode, versions }: { mode: DeskMode; versions: PaperV
   const current = body === state?.body ? state : undefined,
     r = current?.report;
   const name = (c: string) => r?.stockNames[c] || '待补名称';
+  const modeKickers: Record<DeskMode, string> = {
+    allocation: 'DYNAMIC ALLOCATION',
+    capacity: 'CAPACITY LAB',
+    execution: 'EXECUTION COST',
+    master: 'CAPITAL REPLAY',
+    market: 'MARKET SLICE',
+  };
   return (
     <section className="desk-study">
       <header className="ds-heading">
-        <div>
-          <h3>{studyTitles[mode]}</h3>
-          <small>
-            {r ? r.first + ' — ' + r.last : '冻结历史行情'} · {mode === 'market' ? '历史研究池' : '独立情景回放'}
-          </small>
+        <div className="pr-heading-left">
+          <div className="pr-heading-row">
+            <span className="pr-kicker">{modeKickers[mode]}</span>
+            <h3>{studyTitles[mode]}</h3>
+          </div>
+          <p className="pr-heading-sub">
+            {r ? `${r.first} — ${r.last}` : '冻结历史行情'} · {mode === 'market' ? '历史研究池截面' : '独立情景回放与成本敏感度对比'}
+          </p>
         </div>
         <label>
           策略版本
@@ -787,13 +798,17 @@ export function DeskStudy({ mode, versions }: { mode: DeskMode; versions: PaperV
         </div>
       )}
       {!version ? (
-        <p>尚无可读取的经典策略版本。</p>
+        <p className="pr-loading-card">尚无可读取的经典策略版本。</p>
       ) : !current ? (
-        <p role="status">正在读取冻结行情并计算…</p>
+        <p className="pr-loading-card" role="status">正在读取冻结行情并计算…</p>
       ) : current.error ? (
-        <p role="alert">
-          {current.error} <button onClick={() => retry(attempt + 1)}>重试</button>
-        </p>
+        <div className="pr-alert-card" role="alert">
+          <div className="pr-alert-copy">
+            <strong>情景回放暂未生成</strong>
+            <small>{current.error}</small>
+          </div>
+          <button type="button" onClick={() => retry(attempt + 1)}>重试</button>
+        </div>
       ) : null}
       {r?.mode === 'allocation' && <AllocationStudy value={r.result} name={name} choose={setDay} />}
       {r?.mode === 'capacity' && <Capacity levels={r.result.levels} name={name} />}
