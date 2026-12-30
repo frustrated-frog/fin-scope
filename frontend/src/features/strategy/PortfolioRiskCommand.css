@@ -535,6 +535,7 @@
 }
 
 .strategy-mode-shell .desk-study details.pf-budgets {
+  flex: 0 0 auto;
   border: 1px solid var(--pr-line);
   border-radius: 10px;
   background: rgba(13, 22, 32, 0.72);
@@ -543,6 +544,7 @@
 }
 
 .strategy-mode-shell .desk-study details.pf-budgets[open] {
+  flex: 1 0 100%;
   width: 100%;
   padding: 10px 14px;
 }
@@ -653,6 +655,7 @@
 .strategy-mode-shell .sb-work .sb-performance {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
   gap: 10px;
   margin: 0;
   padding: 0;
@@ -661,12 +664,17 @@
 
 .strategy-mode-shell .sb-work .sb-performance > div {
   display: grid;
+  align-content: start;
   gap: 5px;
   padding: 12px 14px;
   border: 1px solid var(--pr-line-soft);
   border-top: 2px solid rgba(91, 224, 207, 0.45);
   border-radius: 10px;
   background: linear-gradient(155deg, rgba(20, 33, 46, 0.68), rgba(11, 19, 28, 0.84));
+}
+
+.strategy-mode-shell .sb-work .sb-performance :is(strong, b) {
+  font: 720 20px/1.2 var(--pr-mono);
 }
 
 .strategy-mode-shell .sb-work .sb-performance > div[data-sign="1"] {
