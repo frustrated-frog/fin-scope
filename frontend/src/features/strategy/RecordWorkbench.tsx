@@ -338,18 +338,20 @@ export function RecordWorkbench({ mode, records, selected, select, onOpen, onAcc
       (reference === undefined ? active?.paper?.comparisonId != null && r.paper?.id === active.paper.comparisonId : r.key === reference)
   );
 
-  // Request results for visible slice + active/base so quick filters work cleanly on loaded items
+  // Only return-based filters need ledgers beyond the current page.
+  const byReturn = isLab && quickFilter !== 'all';
   const roughPage = Math.floor(Math.max(0, textMatched.findIndex((r) => r.key === active?.key)) / pageSize);
   const prelimPage = Math.min(offset ?? roughPage, Math.max(0, Math.ceil(textMatched.length / pageSize) - 1));
-  const prelimVisible = textMatched.slice(prelimPage * pageSize, (prelimPage + 1) * pageSize);
+  const candidates = byReturn ? textMatched : textMatched.slice(prelimPage * pageSize, (prelimPage + 1) * pageSize);
   const requested = [
     ...new Map(
-      [...prelimVisible, ...(active ? [active] : []), ...(b && isLab ? [b] : [])].map((r) => [r.key, r])
+      [...candidates, ...(active ? [active] : []), ...(b && isLab ? [b] : [])].map((r) => [r.key, r])
     ).values()
   ];
   const { results, retry: retryResults } = useRecordResults(requested);
 
-  const matching = isLab && quickFilter !== 'all'
+  const filtering = byReturn && candidates.some(r => !r.alpha && results[r.key] === undefined);
+  const matching = byReturn
     ? textMatched.filter((r) => {
         const res = results[r.key];
         const data = typeof res === 'object' && res ? res : null;
@@ -394,7 +396,7 @@ export function RecordWorkbench({ mode, records, selected, select, onOpen, onAcc
         <header>
           <div className="rw-records-title">
             <h4>{isLab ? '回测成绩表' : '策略版本'}</h4>
-            <span className="rw-count-pill">{matching.length} 条</span>
+            <span className="rw-count-pill">{filtering ? '筛选中…' : matching.length + ' 条'}</span>
           </div>
           <div className="rw-tools">
             {isLab && (
@@ -530,7 +532,7 @@ export function RecordWorkbench({ mode, records, selected, select, onOpen, onAcc
             </tbody>
           </table>
         </div>
-        {!visible.length && (
+        {!visible.length && !filtering && (
           <p>{loading ? '正在读取版本…' : filter || quickFilter !== 'all' ? '没有匹配的研究记录。' : '暂无研究记录。'}</p>
         )}
         <footer>
