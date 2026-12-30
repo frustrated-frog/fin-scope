@@ -15,6 +15,10 @@ export function frequency(version?: PaperVersion) {
     ? { DAILY: '日频', WEEKLY: '周频', MONTHLY: '月频' }[rule.recipe.rebalance] : '';
 }
 
+export function listedBacktest(version: PaperVersion) {
+  return version.hasBacktest !== false && !version.backtestRemovedAt;
+}
+
 export function featured(versions: PaperVersion[]) {
   return versions.find(item => {
     const parent = versions.find(row => row.id === item.comparisonId);

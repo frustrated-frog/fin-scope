@@ -878,95 +878,9 @@
   gap: var(--st-gap);
 }
 
-.strategy-mode-shell .qd-focus-title {
-  padding: 12px 14px 6px;
-}
-
-.strategy-mode-shell .qd-focus-title h4 {
-  font-size: clamp(18px, 1.5vw, 22px);
-  font-weight: 660;
-  letter-spacing: -0.01em;
-}
-
-.strategy-mode-shell .qd-focus-title button {
-  padding: 4px 10px;
-  border-radius: 6px;
-  border: 1px solid rgba(88, 209, 227, 0.32);
-  background: rgba(88, 209, 227, 0.08);
-  color: var(--st-cyan);
-  font-size: 11.5px;
-  font-weight: 600;
-  transition: all 0.15s ease;
-}
-
-.strategy-mode-shell .qd-focus-title button:hover {
-  border-color: var(--st-cyan);
-  background: rgba(88, 209, 227, 0.16);
-}
-
-.strategy-mode-shell .qd-selectors {
-  padding: 4px 14px 10px;
-  gap: 10px 14px;
-  flex-wrap: wrap;
-}
-
-.strategy-mode-shell .qd-selectors label {
-  flex: 1 1 220px;
-  max-width: 100%;
-  min-width: 0;
-}
-
-.strategy-mode-shell .qd-selectors select {
-  flex: 1;
-  min-width: 0;
-  width: 100%;
-  max-width: 100%;
-  padding: 4px 8px;
-  height: 28px;
-}
-
-/* Crisp separation between scrollable account list and pinned latest execution footer */
-.strategy-mode-shell .qd-account-list {
-  max-height: 296px;
-  padding-bottom: 4px;
-}
-
-.strategy-mode-shell .qd-monitor .qd-event {
-  border-top: 1px solid var(--st-line);
-  background: linear-gradient(180deg, rgba(11, 20, 29, 0.78), rgba(14, 24, 34, 0.92));
-  padding: 10px 14px 12px;
-}
-
-.strategy-mode-shell .qd-monitor .qd-event:hover {
-  background: rgba(67, 143, 224, 0.12);
-}
-
-/* KPI Strip Refinement */
-.strategy-mode-shell .qd-figures {
-  margin: 0 14px;
-  padding: 10px 0;
-  border-block: 1px solid var(--st-line-soft);
-  background: linear-gradient(90deg, rgba(67, 143, 224, 0.04), transparent 55%);
-}
-
-.strategy-mode-shell .qd-figures dt {
-  font-size: 11px;
-  color: var(--st-muted);
-  letter-spacing: 0.02em;
-}
-
-.strategy-mode-shell .qd-figures dd {
-  margin-top: 4px;
-  font: 660 clamp(16px, 1.5vw, 23px)/1.2 var(--st-mono);
-}
-
-.strategy-mode-shell .qd-finding {
-  border-top: 1px solid var(--st-line-soft);
-  background: linear-gradient(90deg, rgba(67, 143, 224, 0.12), rgba(88, 209, 227, 0.03) 55%, transparent);
-}
-
-.strategy-mode-shell .qd-finding strong {
-  font: 680 18px/1.2 var(--st-mono);
+/* Overview (.quant-desk) styling is owned by QuantDesk.css */
+.strategy-mode-shell .quant-desk .qd-account-list {
+  max-height: none;
 }
 
 /* Quick Tool Tiles */
