@@ -341,7 +341,9 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
   const inLab = ['experiments', 'intraday', 'dailyResult', 'laboratory'].includes(pane);
   const primary = inLibrary ? 'catalog' : inLab ? 'experiments' : pane;
   const section = sections.find(item => item.pane === primary || item.children.some(([id]) => id === pane));
-  const gridBases=paperCatalog.rows.filter(v=>v.spec.rule.kind==='python' && v.spec.rule.recipe && v.spec.rule.executionVersion===2);
+  const gridBases = paperCatalog.rows
+    .filter(v => v.spec.rule.kind === 'python' && v.spec.rule.recipe && v.spec.rule.executionVersion === 2)
+    .sort((a, b) => Number(listedBacktest(b)) - Number(listedBacktest(a)));
   const historyVersions = paperCatalog.rows.filter(listedBacktest);
   const gridExperiment = gridBases.find(listedBacktest);
   const fallbackVersion = initialAnalysis === '收益归因' ? historyVersions.find(v=>v.comparisonId) ?? historyVersions[0] : gridExperiment;

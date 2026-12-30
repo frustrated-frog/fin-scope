@@ -3,6 +3,7 @@ import { api } from '../../shared/api/client';
 import { AccountPortfolioRisk } from './AccountPortfolioRisk';
 import type { PaperPoint, PaperVersion } from './PaperLab';
 import './PortfolioRiskDesk.css';
+import './PortfolioRiskCommand.css';
 
 interface Snapshot {
   day: string;
@@ -80,28 +81,33 @@ export function PortfolioRiskDesk({
   return (
     <section className="qt-terminal risk-desk">
       <header className="qt-controls">
-        <h4><i className="risk-scope-icon" aria-hidden="true" />账户持仓风险</h4>
-        <label>
-          <span>模拟账户</span>
-          <select
-            aria-label="风险分析账户"
-            title={account.spec.rule.name}
-            value={account.id}
-            onChange={(e) => {
-              setChosen(Number(e.target.value));
-              setDay('');
-            }}
-          >
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                #{a.id} · {a.spec.rule.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button onClick={() => open(account.id, selected)}>查看该日执行 ↗</button>
+        <div className="pr-desk-brand">
+          <span className="pr-kicker">PORTFOLIO RISK</span>
+          <h4><i className="risk-scope-icon" aria-hidden="true" />账户持仓风险</h4>
+        </div>
+        <div className="pr-desk-controls">
+          <label>
+            <span>模拟账户</span>
+            <select
+              aria-label="风险分析账户"
+              title={account.spec.rule.name}
+              value={account.id}
+              onChange={(e) => {
+                setChosen(Number(e.target.value));
+                setDay('');
+              }}
+            >
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  #{a.id} · {a.spec.rule.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" onClick={() => open(account.id, selected)}>查看该日执行 ↗</button>
+        </div>
       </header>
-      {notice && <p role="alert">{notice}</p>}
+      {notice && <div className="pr-alert-card" role="alert"><div className="pr-alert-copy"><strong>账户快照读取提示</strong><small>{notice}</small></div></div>}
       <AccountPortfolioRisk
         snapshot={data}
         key={account.id}

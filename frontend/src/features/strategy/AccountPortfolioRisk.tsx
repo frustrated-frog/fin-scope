@@ -528,6 +528,57 @@ export function AccountPortfolioRisk({
               全部持仓仅有 {risk.days} 个共同收益日，波动率和风险贡献至少需要 20 日。
             </p>
           )}
+          {terminal && (() => {
+            const vol = risk?.annualVol ?? null;
+            const beta = risk?.beta ?? null;
+            const topSector = report.industries.find((g) => g.industry && g.weight != null);
+            const worstShock = report.shocks.reduce<Shock | null>(
+              (worst, s) => (!worst || s.change < worst.change ? s : worst),
+              null,
+            );
+            const riskTone =
+              (vol != null && vol >= 0.3) || (beta != null && beta >= 1.35)
+                ? 'is-high'
+                : (vol != null && vol >= 0.2) || (beta != null && beta >= 1.1)
+                  ? 'is-warn'
+                  : '';
+            const riskLabel =
+              riskTone === 'is-high' ? '高波动暴露' : riskTone === 'is-warn' ? '中高波动' : '稳健可控';
+            return (
+              <div className={`pr-verdict-bar ${riskTone}`} aria-label="持仓风险诊断摘要">
+                <div className="pr-verdict-lead">
+                  <span className={`pr-kicker ${riskTone === 'is-high' ? 'is-up' : riskTone === 'is-warn' ? 'is-warn' : ''}`}>
+                    {riskLabel}
+                  </span>
+                  <strong>
+                    {report.holdings.length} 只持仓 · 仓位 {percent(report.exposure)}
+                  </strong>
+                </div>
+                <div className="pr-verdict-chips">
+                  {topSector && (
+                    <span className="pr-verdict-chip is-warn">
+                      主行业 <b>{topSector.industry} {percent(topSector.weight)}</b>
+                    </span>
+                  )}
+                  {risk?.strongestPair && (
+                    <span className={`pr-verdict-chip${Math.abs(risk.strongestPair.rho) >= 0.7 ? ' is-up' : ''}`}>
+                      最高相关 <b>{risk.strongestPair.rho.toFixed(2)}</b>
+                    </span>
+                  )}
+                  {risk?.var95 != null && (
+                    <span className="pr-verdict-chip">
+                      95% VaR <b>{percent(risk.var95, 2)}</b>
+                    </span>
+                  )}
+                  {worstShock && (
+                    <span className="pr-verdict-chip is-up">
+                      极端情景 <b>{percent(worstShock.change, 1)}</b>
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
           {terminal && <dl className="qt-metrics">{[['组合权益（元）',currency(report.equity)],['股票仓位',percent(report.exposure)],['年化波动',percent(risk?.annualVol??null)],['组合 Beta',risk?.beta?.toFixed(2)??'—'],['历史最大回撤',percent(report.drawdown.maximum)]].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
           {terminal ? <RiskGrid snapshot={snapshot} setDay={onDay} report={report} name={atName} focus={report.holdings.find(h=>h.code===picked)?.code ?? report.holdings[0]?.code ?? ''} select={setPicked} recipe={recipe} openDay={openDay}/> : tab === '持仓与行业' ? (
             <Positions report={report} name={name} />

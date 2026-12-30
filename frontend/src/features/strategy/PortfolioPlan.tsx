@@ -8,6 +8,7 @@ import { PortfolioIndustryLimits, type IndustryCaps } from './PortfolioIndustryL
 import { NumberField } from './PortfolioNumberField';
 import { ManagedPortfolio } from './ManagedPortfolio';
 import './PortfolioPlan.css';
+import './PortfolioRiskCommand.css';
 
 const endpoint = '/api/quant/paper/versions/desk-studies';
 const defaults = {
@@ -219,7 +220,13 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
   return (
     <section className="desk-study pf-desk">
       <header className="ds-heading">
-        <h3>组合方案</h3>
+        <div className="pr-heading-left">
+          <div className="pr-heading-row">
+            <span className="pr-kicker">PORTFOLIO BUILDER</span>
+            <h3>组合方案</h3>
+          </div>
+          <p className="pr-heading-sub">双策略资金切分、风险预算约束与收盘调仓情景推演</p>
+        </div>
         <small>{managing ? '收盘决策 · 模拟账户' : p ? p.at.slice(0, 16).replace('T', ' ') + ' 收盘情景' : '收盘情景'}</small>
       </header>
       <div className="pf-controls">
@@ -314,11 +321,15 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
             setView('build');
           }}/>
       ) : problem ? (
-        <p role="alert">
-          {problem} <button onClick={() => retry((i) => i + 1)}>重新计算</button>
-        </p>
+        <div className="pr-alert-card" role="alert">
+          <div className="pr-alert-copy">
+            <strong>组合方案暂未生成</strong>
+            <small>{problem}</small>
+          </div>
+          <button type="button" onClick={() => retry((i) => i + 1)}>重新计算</button>
+        </div>
       ) : !p ? (
-        <p role="status">正在合并持仓并比较配置…</p>
+        <p className="pr-loading-card" role="status">正在合并持仓并比较配置…</p>
       ) : (
         <>
           <KPIs

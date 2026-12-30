@@ -1,0 +1,604 @@
+/* ============================================================================
+   Portfolio & Risk Unified Starlight Glass Command Theme (All 8 Sub-Tabs)
+   ============================================================================ */
+
+.risk-desk,
+.pf-desk,
+.sb-work,
+.cs-work,
+.desk-study,
+.fs-work {
+  --pr-bg: #0d151d;
+  --pr-panel: rgba(20, 33, 46, 0.7);
+  --pr-panel-deep: rgba(13, 21, 29, 0.84);
+  --pr-inset: rgba(11, 19, 28, 0.62);
+  --pr-control: rgba(18, 30, 44, 0.88);
+  --pr-line: rgba(130, 178, 224, 0.22);
+  --pr-line-soft: rgba(130, 178, 224, 0.12);
+  --pr-ink: #eaf2fa;
+  --pr-ink-soft: #bfd0e1;
+  --pr-muted: #8ea6bd;
+  --pr-faint: #6c849c;
+  --pr-cyan: #5be0cf;
+  --pr-cyan-soft: rgba(91, 224, 207, 0.14);
+  --pr-blue: #438fe0;
+  --pr-blue-soft: rgba(67, 143, 224, 0.18);
+  --pr-warn: #f5b84c;
+  --pr-warn-soft: rgba(245, 184, 76, 0.16);
+  --pr-up: #f47174;
+  --pr-up-soft: rgba(244, 113, 116, 0.16);
+  --pr-down: #34c77b;
+  --pr-down-soft: rgba(52, 199, 123, 0.16);
+  --pr-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  color: var(--pr-ink);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+/* Shared Command Kicker & Hero Strip */
+.pr-kicker {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(91, 224, 207, 0.34);
+  background: var(--pr-cyan-soft);
+  color: var(--pr-cyan);
+  font: 700 10px/1.2 var(--pr-mono);
+  letter-spacing: 0.11em;
+  white-space: nowrap;
+}
+
+.pr-kicker.is-warn {
+  border-color: rgba(245, 184, 76, 0.42);
+  background: var(--pr-warn-soft);
+  color: var(--pr-warn);
+}
+
+.pr-kicker.is-up {
+  border-color: rgba(244, 113, 116, 0.42);
+  background: var(--pr-up-soft);
+  color: var(--pr-up);
+}
+
+.pr-verdict-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--pr-line);
+  border-left: 3px solid var(--pr-cyan);
+  border-radius: 10px;
+  background:
+    radial-gradient(ellipse 35% 120% at 0% 50%, rgba(91, 224, 207, 0.11), transparent 70%),
+    var(--pr-inset);
+}
+
+.pr-verdict-bar.is-high {
+  border-left-color: var(--pr-up);
+  background:
+    radial-gradient(ellipse 35% 120% at 0% 50%, rgba(244, 113, 116, 0.12), transparent 70%),
+    var(--pr-inset);
+}
+
+.pr-verdict-bar.is-warn {
+  border-left-color: var(--pr-warn);
+  background:
+    radial-gradient(ellipse 35% 120% at 0% 50%, rgba(245, 184, 76, 0.11), transparent 70%),
+    var(--pr-inset);
+}
+
+.pr-verdict-lead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pr-verdict-lead strong {
+  font-size: 13px;
+  font-weight: 680;
+  color: var(--pr-ink);
+}
+
+.pr-verdict-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.pr-verdict-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--pr-line-soft);
+  border-radius: 999px;
+  background: rgba(16, 27, 40, 0.72);
+  font: 500 11.5px/1.2 var(--pr-mono);
+  color: var(--pr-ink-soft);
+}
+
+.pr-verdict-chip b {
+  color: var(--pr-ink);
+  font-weight: 700;
+}
+
+.pr-verdict-chip.is-warn b {
+  color: var(--pr-warn);
+}
+
+.pr-verdict-chip.is-up b {
+  color: var(--pr-up);
+}
+
+/* Framed Starlight Glass Alert & Status Cards */
+.pr-alert-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 14px 16px;
+  border: 1px solid rgba(245, 184, 76, 0.36);
+  border-left: 3px solid var(--pr-warn);
+  border-radius: 11px;
+  background:
+    radial-gradient(ellipse 40% 100% at 0% 0%, rgba(245, 184, 76, 0.12), transparent 70%),
+    linear-gradient(155deg, rgba(24, 34, 46, 0.8), rgba(13, 21, 29, 0.88));
+  color: var(--pr-ink-soft);
+  font-size: 13px;
+}
+
+.pr-alert-card .pr-alert-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pr-alert-card strong {
+  color: var(--pr-warn);
+  font-size: 13px;
+  font-weight: 680;
+}
+
+.pr-alert-card small {
+  color: var(--pr-muted);
+  font-size: 12px;
+}
+
+.pr-alert-card button {
+  appearance: none;
+  cursor: pointer;
+  padding: 6px 14px;
+  border: 1px solid rgba(91, 224, 207, 0.42);
+  border-radius: 8px;
+  background: var(--pr-cyan-soft);
+  color: var(--pr-cyan);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.pr-alert-card button:hover {
+  background: rgba(91, 224, 207, 0.24);
+  color: #dcfffa;
+}
+
+.pr-loading-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--pr-line-soft);
+  border-radius: 11px;
+  background: var(--pr-panel);
+  backdrop-filter: blur(10px);
+  color: var(--pr-muted);
+  font-size: 13px;
+}
+
+.pr-loading-card::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pr-cyan);
+  box-shadow: 0 0 10px var(--pr-cyan);
+  flex: none;
+}
+
+/* ============================================================================
+   Tab 1: 持仓风险 (PortfolioRiskDesk & AccountPortfolioRisk)
+   ============================================================================ */
+
+.strategy-mode-shell .risk-desk {
+  display: grid;
+  gap: 12px;
+}
+
+.strategy-mode-shell .risk-desk > .qt-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 14px 18px;
+  border: 1px solid var(--pr-line);
+  border-radius: 13px;
+  background:
+    radial-gradient(ellipse 42% 120% at 4% 0%, rgba(91, 224, 207, 0.13), transparent 65%),
+    linear-gradient(155deg, rgba(20, 34, 48, 0.78), rgba(11, 19, 28, 0.88));
+  backdrop-filter: blur(12px) saturate(125%);
+  box-shadow: inset 0 1px 0 rgba(215, 236, 255, 0.1), 0 10px 24px rgba(4, 10, 18, 0.28);
+}
+
+.strategy-mode-shell .risk-desk .pr-desk-brand {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.strategy-mode-shell .risk-desk .pr-desk-brand h4 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 720;
+  color: var(--pr-ink);
+}
+
+.strategy-mode-shell .risk-desk .pr-desk-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.strategy-mode-shell .risk-desk > .qt-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--pr-muted);
+}
+
+.strategy-mode-shell .risk-desk > .qt-controls select {
+  padding: 6px 10px;
+  border: 1px solid var(--pr-line);
+  border-radius: 8px;
+  background: var(--pr-control);
+  color: var(--pr-ink);
+  font-size: 12.5px;
+  max-width: 340px;
+}
+
+.strategy-mode-shell .risk-desk > .qt-controls button {
+  padding: 6px 12px;
+  border: 1px solid rgba(91, 224, 207, 0.38);
+  border-radius: 8px;
+  background: var(--pr-cyan-soft);
+  color: var(--pr-cyan);
+  font-size: 12px;
+  font-weight: 640;
+  cursor: pointer;
+}
+
+.strategy-mode-shell .risk-desk > .qt-controls button:hover {
+  background: rgba(91, 224, 207, 0.24);
+  color: #dcfffa;
+}
+
+.strategy-mode-shell .risk-desk .arp {
+  padding: 16px 18px;
+  border: 1px solid var(--pr-line);
+  border-radius: 13px;
+  background: linear-gradient(155deg, rgba(20, 33, 46, 0.68), rgba(13, 21, 29, 0.84));
+  backdrop-filter: blur(12px) saturate(125%);
+  box-shadow: inset 0 1px 0 rgba(215, 236, 255, 0.08), 0 12px 28px rgba(4, 10, 18, 0.28);
+}
+
+.strategy-mode-shell .risk-desk .qt-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.strategy-mode-shell .risk-desk .qt-metrics > div {
+  display: grid;
+  gap: 5px;
+  padding: 12px 14px;
+  border: 1px solid var(--pr-line-soft);
+  border-top: 2px solid rgba(91, 224, 207, 0.45);
+  border-radius: 10px;
+  background: var(--pr-inset);
+}
+
+.strategy-mode-shell .risk-desk .qt-metrics > div:nth-child(3),
+.strategy-mode-shell .risk-desk .qt-metrics > div:nth-child(4),
+.strategy-mode-shell .risk-desk .qt-metrics > div:nth-child(5) {
+  border-top-color: rgba(245, 184, 76, 0.52);
+}
+
+.strategy-mode-shell .risk-desk .qt-metrics dt {
+  font-size: 11px;
+  color: var(--pr-muted);
+}
+
+.strategy-mode-shell .risk-desk .qt-metrics dd {
+  margin: 0;
+  font: 720 20px/1.2 var(--pr-mono);
+  color: var(--pr-ink);
+}
+
+.strategy-mode-shell .risk-desk .qt-metrics > div:first-child dd {
+  color: var(--pr-cyan);
+}
+
+.strategy-mode-shell .risk-desk .qt-pane,
+.strategy-mode-shell .risk-desk .arp-industries {
+  border: 1px solid var(--pr-line-soft);
+  border-radius: 11px;
+  background: rgba(11, 19, 28, 0.56);
+  padding: 14px 16px;
+}
+
+.strategy-mode-shell .risk-desk .qt-pane > header,
+.strategy-mode-shell .risk-desk .arp-line {
+  padding: 0 0 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--pr-line-soft);
+  background: transparent;
+}
+
+/* ============================================================================
+   Tab 2, 5, 6, 7: Unified DeskStudy / PortfolioPlan / CapitalWorkspace / FactorRisk
+   ============================================================================ */
+
+.strategy-mode-shell .desk-study {
+  display: grid;
+  gap: 12px;
+}
+
+.strategy-mode-shell .desk-study > .ds-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 14px 18px;
+  border: 1px solid var(--pr-line);
+  border-radius: 13px;
+  background:
+    radial-gradient(ellipse 42% 120% at 4% 0%, rgba(67, 143, 224, 0.14), transparent 65%),
+    linear-gradient(155deg, rgba(20, 34, 48, 0.78), rgba(11, 19, 28, 0.88));
+  backdrop-filter: blur(12px) saturate(125%);
+  box-shadow: inset 0 1px 0 rgba(215, 236, 255, 0.1), 0 10px 24px rgba(4, 10, 18, 0.28);
+}
+
+.strategy-mode-shell .desk-study > .ds-heading h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 740;
+  color: var(--pr-ink);
+}
+
+.strategy-mode-shell .desk-study .pr-heading-left {
+  display: grid;
+  gap: 5px;
+}
+
+.strategy-mode-shell .desk-study .pr-heading-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.strategy-mode-shell .desk-study .pr-heading-sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--pr-muted);
+}
+
+.strategy-mode-shell .desk-study .pf-controls,
+.strategy-mode-shell .desk-study .ds-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--pr-line-soft);
+  border-radius: 11px;
+  background: linear-gradient(155deg, rgba(20, 33, 46, 0.66), rgba(13, 21, 29, 0.82));
+  backdrop-filter: blur(10px);
+}
+
+.strategy-mode-shell .desk-study .pf-controls label,
+.strategy-mode-shell .desk-study .ds-controls label {
+  display: grid;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--pr-muted);
+}
+
+.strategy-mode-shell .desk-study :is(.pf-controls, .ds-controls, .pf-tools) :is(select, input) {
+  padding: 6px 10px;
+  min-height: 32px;
+  border: 1px solid var(--pr-line);
+  border-radius: 8px;
+  background: var(--pr-control);
+  color: var(--pr-ink);
+  font: 500 12.5px/1.2 inherit;
+}
+
+.strategy-mode-shell .desk-study .pf-nav {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  width: fit-content;
+  border: 1px solid var(--pr-line);
+  border-radius: 10px;
+  background: var(--pr-inset);
+}
+
+.strategy-mode-shell .desk-study .pf-nav button {
+  appearance: none;
+  cursor: pointer;
+  padding: 6px 14px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--pr-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: all 140ms ease;
+}
+
+.strategy-mode-shell .desk-study .pf-nav button:hover {
+  color: var(--pr-ink);
+  background: rgba(130, 178, 224, 0.1);
+}
+
+.strategy-mode-shell .desk-study .pf-nav button[aria-pressed="true"] {
+  border-color: rgba(67, 143, 224, 0.55);
+  background: var(--pr-blue-soft);
+  color: #ffffff;
+  font-weight: 680;
+  box-shadow: inset 0 1px 0 rgba(215, 236, 255, 0.16);
+}
+
+.strategy-mode-shell .desk-study .pf-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--pr-line-soft);
+  border-radius: 10px;
+  background: rgba(11, 19, 28, 0.58);
+}
+
+.strategy-mode-shell .desk-study .ds-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.strategy-mode-shell .desk-study .ds-kpis > div {
+  display: grid;
+  gap: 5px;
+  padding: 12px 14px;
+  border: 1px solid var(--pr-line-soft);
+  border-top: 2px solid rgba(91, 224, 207, 0.42);
+  border-radius: 10px;
+  background: linear-gradient(155deg, rgba(20, 33, 46, 0.68), rgba(11, 19, 28, 0.84));
+}
+
+.strategy-mode-shell .desk-study .ds-kpis dt {
+  font-size: 11px;
+  color: var(--pr-muted);
+}
+
+.strategy-mode-shell .desk-study .ds-kpis dd {
+  margin: 0;
+  font: 720 19px/1.2 var(--pr-mono);
+  color: var(--pr-ink);
+}
+
+.strategy-mode-shell .desk-study .ds-panel,
+.strategy-mode-shell .desk-study .frp {
+  border: 1px solid var(--pr-line);
+  border-radius: 12px;
+  background: linear-gradient(155deg, rgba(20, 33, 46, 0.7), rgba(13, 21, 29, 0.84));
+  backdrop-filter: blur(12px) saturate(125%);
+  box-shadow: inset 0 1px 0 rgba(215, 236, 255, 0.08), 0 10px 24px rgba(4, 10, 18, 0.24);
+  overflow: hidden;
+}
+
+.strategy-mode-shell .desk-study .ds-panel > header {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--pr-line-soft);
+  background: linear-gradient(180deg, rgba(165, 208, 248, 0.06), rgba(165, 208, 248, 0.01));
+}
+
+.strategy-mode-shell .desk-study details.ds-disclosure,
+.strategy-mode-shell .desk-study details.pf-budgets {
+  border: 1px solid var(--pr-line);
+  border-radius: 11px;
+  background: rgba(13, 22, 32, 0.72);
+  padding: 8px 14px;
+}
+
+.strategy-mode-shell .desk-study details > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 640;
+  color: var(--pr-ink);
+  padding: 4px 0;
+}
+
+/* ============================================================================
+   A-Share Polarity Unification Across All 8 Tabs
+   ============================================================================ */
+
+.strategy-mode-shell :is(.risk-desk, .pf-desk, .sb-work, .cs-work, .desk-study, .fs-work) [data-sign="1"],
+.strategy-mode-shell :is(.risk-desk, .pf-desk, .sb-work, .cs-work, .desk-study, .fs-work) .is-pos {
+  color: var(--pr-up) !important;
+}
+
+.strategy-mode-shell :is(.risk-desk, .pf-desk, .sb-work, .cs-work, .desk-study, .fs-work) [data-sign="-1"],
+.strategy-mode-shell :is(.risk-desk, .pf-desk, .sb-work, .cs-work, .desk-study, .fs-work) .is-neg {
+  color: var(--pr-down) !important;
+}
+
+/* ============================================================================
+   Light Theme Fallback
+   ============================================================================ */
+
+[data-theme="light"] :is(.risk-desk, .pf-desk, .sb-work, .cs-work, .desk-study, .fs-work) {
+  --pr-bg: #f4f7fa;
+  --pr-panel: rgba(255, 255, 255, 0.94);
+  --pr-panel-deep: rgba(244, 248, 252, 0.96);
+  --pr-inset: rgba(241, 246, 251, 0.92);
+  --pr-control: #ffffff;
+  --pr-line: rgba(17, 41, 66, 0.14);
+  --pr-line-soft: rgba(17, 41, 66, 0.09);
+  --pr-ink: #132332;
+  --pr-ink-soft: #31475c;
+  --pr-muted: #566e85;
+  --pr-faint: #758ca1;
+  --pr-cyan: #0a8a7e;
+  --pr-cyan-soft: rgba(10, 138, 126, 0.12);
+  --pr-blue: #1e6ec7;
+  --pr-blue-soft: rgba(30, 110, 199, 0.12);
+  --pr-warn: #b46a04;
+  --pr-warn-soft: rgba(180, 106, 4, 0.12);
+  --pr-up: #d1383c;
+  --pr-up-soft: rgba(209, 56, 60, 0.12);
+  --pr-down: #118c4f;
+  --pr-down-soft: rgba(17, 140, 79, 0.12);
+}
+
+[data-theme="light"] .strategy-mode-shell :is(.risk-desk > .qt-controls, .risk-desk .arp, .desk-study > .ds-heading, .desk-study .ds-panel, .desk-study .pf-controls, .desk-study .ds-controls) {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.96), rgba(244, 248, 252, 0.94));
+  box-shadow: 0 8px 20px rgba(15, 32, 50, 0.06);
+}
+
+@media (max-width: 1120px) {
+  .strategy-mode-shell .risk-desk .qt-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
