@@ -124,8 +124,10 @@ export function InvestmentDesk({
   );
   const version =
     versions.find((v) => v.id === selected) ??
-    versions.find((v) => v.spec.rule.kind === 'python' && v.spec.rule.recipe?.family.startsWith('AI_')) ??
-    versions[0];
+    (mode === 'riskModel'
+      ? versions[0]
+      : versions.find((v) => v.spec.rule.kind === 'python' && v.spec.rule.recipe?.family.startsWith('AI_')) ??
+        versions[0]);
   const id = version?.id;
   useEffect(() => {
     if (!id) {
