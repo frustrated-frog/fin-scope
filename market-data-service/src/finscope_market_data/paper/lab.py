@@ -129,6 +129,9 @@ class PaperLab:
               CREATE TABLE IF NOT EXISTS paper_version (
                 id INTEGER PRIMARY KEY, fingerprint TEXT UNIQUE NOT NULL, spec TEXT NOT NULL,
                 history TEXT NOT NULL, created TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS paper_backtest_removal (
+                version INTEGER PRIMARY KEY REFERENCES paper_version(id), fingerprint TEXT NOT NULL,
+                removed_at TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS paper_account (
                 id INTEGER PRIMARY KEY REFERENCES paper_version(id), started TEXT NOT NULL,
                 book TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL,
@@ -268,11 +271,12 @@ class PaperLab:
                 json_extract(v.history,'$.model.features') AS model_features,
                 json_extract(v.history,'$.model.formulas') AS model_formulas,
                 json_extract(v.history,'$.model.coefficients') AS model_weights,a.started,a.status,a.lifecycle,a.book,
-                t.job,t.tier,t.control FROM paper_version v LEFT JOIN paper_account a ON v.id=a.id
+                t.job,t.tier,t.control,r.removed_at FROM paper_version v LEFT JOIN paper_account a ON v.id=a.id
+                LEFT JOIN paper_backtest_removal r ON r.version=v.id AND r.fingerprint=v.fingerprint
                 LEFT JOIN paper_simulation_tier t ON t.version=v.id ORDER BY v.id DESC LIMIT 200""").fetchall()
         return [dict(id=r["id"], spec=json.loads(r["spec"]), comparisonId=r["comparison_id"],
                      **(dict(paperTier=r["tier"], researchJob=r["job"], isControl=bool(r["control"])) if r["tier"] else {}),
-                     hasBacktest=bool(r["historical_points"]),
+                     hasBacktest=bool(r["historical_points"]), backtestRemovedAt=r["removed_at"],
                      modelFeatures=json.loads(r["model_features"] or "[]"), modelFormulas=json.loads(r["model_formulas"] or "{}"),
                      modelWeights=json.loads(r["model_weights"] or "[]"), created=r["created"], started=r["started"],
                      status=r["status"], lifecycle=r["lifecycle"], book=json.loads(r["book"]) if r["book"] else None) for r in rows]

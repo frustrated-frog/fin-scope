@@ -3,7 +3,7 @@ import { lifecycleLabel, type PaperVersion } from './PaperLab';
 import { ExperimentReturnChart } from './ExperimentReturnChart';
 import { DayLesson, type ReadyLedger } from './PerformanceLedger';
 import { DeskAccounts, DeskMarkets } from './DeskMonitors';
-import { alignedLedgers, amount, featured, frequency, ledgerCurve, pct, type DeskPair } from './deskPerformance';
+import { alignedLedgers, amount, featured, frequency, ledgerCurve, listedBacktest, pct, type DeskPair } from './deskPerformance';
 import './QuantHome.css';
 import './QuantDesk.css';
 
@@ -64,7 +64,7 @@ export function QuantHome({ research, catalog, dailyCount, dailyStrategies, onBu
   const [selected, select] = useState<number>();
   const [baseChoice, selectBase] = useState<number>();
   const [revision, retry] = useState(0);
-  const backtests = catalog.rows.filter(v => v.hasBacktest !== false);
+  const backtests = catalog.rows.filter(listedBacktest);
   const version = backtests.find(v => v.id === selected) ?? featured(backtests);
   const baseVersion = backtests.find(v => v.id === (baseChoice ?? version?.comparisonId) && v.id !== version?.id);
   const accounts = catalog.rows.filter(v => lifecycleLabel(v) === '模拟中');

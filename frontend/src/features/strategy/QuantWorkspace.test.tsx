@@ -4,6 +4,39 @@ import { expect, test, vi } from 'vitest';
 import { apiResponse } from '../../test/apiEnvelope';
 import { QuantWorkspace } from './QuantWorkspace';
 
+test('removed experiments leave their strategies accessible without loading deleted comparisons', async () => {
+  const originalUrl = location.href;
+  window.history.replaceState(null, '', '?quantTab=experiments&record=paper-9');
+  const ledgers: string[] = [];
+  function version(id: number, name: string) {
+    return { id, hasBacktest: true, spec: { capital: 10000, source: '研究池', codes: [],
+      rule: { name, hypothesis: '降低换手', slots: 2, entry: 1, exit: 0, terms: [] } } };
+  }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path === '/api/quant/paper/versions') {
+      return apiResponse([{ ...version(9, '原对照'), backtestRemovedAt: '2026-12-30T21:00:00+08:00' },
+        { ...version(8, '在列实验'), comparisonId: 9 }]);
+    }
+    if (path.includes('performance-ledger')) {
+      ledgers.push(path);
+      return apiResponse({ state: 'INSUFFICIENT_CLOSES' });
+    }
+    return apiResponse([]);
+  }));
+  const view = render(<QuantWorkspace addToast={vi.fn()} setMessage={vi.fn()} />);
+  try {
+    expect(await screen.findByText('1 条')).toBeVisible();
+    expect(screen.queryByText('原对照')).toBeNull();
+    expect(ledgers.some(path => path.includes('/9/'))).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: '策略与因子' }));
+    expect(await screen.findByRole('button', { name: /#9.*原对照/ })).toBeVisible();
+  } finally {
+    view.unmount();
+    window.history.replaceState(null, '', originalUrl);
+  }
+});
+
 test('keeps dataset, agent confirmation and experiment actions explicit', async () => {
   const requests: string[] = [];
   let datasets: unknown[] = [];

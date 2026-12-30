@@ -61,6 +61,27 @@ def test_deployment_is_idempotent_and_starts_in_cash(tmp_path):
     assert lab.detail(1,"")["points"] == []
 
 
+def test_backtest_removal_is_reversible_and_preserves_version_and_account(tmp_path):
+    lab = PaperLab(tmp_path / "lab.db", None)
+    spec = Research(rule=RULE, pool="WATCHLIST", source="snapshot", capital=10000, codes=["600000"], origin="test")
+    history = '{"curve":[{"equity":10000},{"equity":9000}]}'
+    with lab.db() as db:
+        db.execute("INSERT INTO paper_version VALUES(1,'original',?,?,'now')", (spec.model_dump_json(), history))
+    lab.deploy(1)
+    before = lab.catalog()[0]
+    assert before["hasBacktest"] and before["backtestRemovedAt"] is None
+    with lab.db() as db:
+        db.execute("INSERT INTO paper_backtest_removal VALUES(1,'other',?)", (START.isoformat(),))
+    assert lab.catalog()[0] == before
+    with lab.db() as db:
+        db.execute("UPDATE paper_backtest_removal SET fingerprint='original' WHERE version=1")
+    assert lab.catalog()[0] == dict(before, backtestRemovedAt=START.isoformat())
+    with lab.db() as db:
+        assert db.execute("SELECT history FROM paper_version WHERE id=1").fetchone()[0] == history
+        db.execute("DELETE FROM paper_backtest_removal WHERE version=1")
+    assert lab.catalog()[0] == before
+
+
 def test_account_resolves_pending_target_names_before_any_trade(tmp_path):
     lab = PaperLab(tmp_path/"lab.db", lambda: None, name_lookup=lambda codes: {c: "目标股" for c in codes})
     spec = Research(rule=RULE, pool="COHORT", source="snapshot", capital=10000, codes=["600000"], origin="test")

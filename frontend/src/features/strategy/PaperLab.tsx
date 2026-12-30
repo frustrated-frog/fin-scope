@@ -96,6 +96,7 @@ export interface PaperVersion {
   researchJob?: number;
   isControl?: boolean;
   hasBacktest?: boolean;
+  backtestRemovedAt?: string | null;
   modelFeatures?:string[];
   modelFormulas?:Record<string,{formula:string;reason:string}>;
   modelWeights?:number[];
