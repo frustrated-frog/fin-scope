@@ -412,15 +412,17 @@ function Results({ report, definition }: { report: Report; definition: Definitio
       {last && (
         <>
           <div className="sb-performance">
-            <div>
+            <div data-sign={Math.sign(last.nav - 1)}>
               <small>组合扣费收益</small>
-              <strong>{pct(last.nav - 1, true)}</strong>
+              <strong data-sign={Math.sign(last.nav - 1)}>{pct(last.nav - 1, true)}</strong>
             </div>
-            <div>
+            <div data-sign={last.benchmark == null ? 0 : Math.sign(last.benchmark - 1)}>
               <small>沪深 300 同期</small>
-              <b>{last.benchmark == null ? '—' : pct(last.benchmark - 1, true)}</b>
+              <b data-sign={last.benchmark == null ? 0 : Math.sign(last.benchmark - 1)}>
+                {last.benchmark == null ? '—' : pct(last.benchmark - 1, true)}
+              </b>
             </div>
-            <div>
+            <div className="is-warn">
               <small>最大收盘回撤</small>
               <b>{report.common > 1 ? pct(report.drawdown?.change) : '—'}</b>
             </div>

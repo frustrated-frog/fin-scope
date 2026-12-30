@@ -550,18 +550,17 @@ export function QuantWorkspace({ addToast, setMessage, entryIntent, onEntryInten
       setPane('portfolioPlan');
     }}>查看组合方案的行业归因 ↗</button></div></div>}
     {pane==='opportunities' && <OpportunityTerminal/>}
-    {(pane in investmentTitles) && <InvestmentDesk key={pane} mode={pane as keyof typeof investmentTitles} versions={pane==='signals'||pane==='opportunities'?gridBases:paperCatalog.rows} onCompare={(v,q)=>openPaper({hypothesis:q??''},v)}/>}
+    {(pane in investmentTitles) && <InvestmentDesk key={pane} mode={pane as keyof typeof investmentTitles} versions={pane==='signals'||pane==='opportunities'||pane==='riskModel'?gridBases:paperCatalog.rows} onCompare={(v,q)=>openPaper({hypothesis:q??''},v)}/>}
     {pane==='classroom' && <StudyClassroom versions={gridBases}/>}
     {pane === 'portfolioPlan' && <PortfolioPlan versions={gridBases} loading={paperCatalog.loading} error={paperCatalog.error}/>}
     {pane === 'portfolioRisk' && <PortfolioRiskDesk accounts={accounts} preferred={paperId} loading={paperCatalog.loading} error={paperCatalog.error} open={showAccount}/>}
     {pane === 'basket' && <StrategyBasket onBack={()=>setPane('overview')} />}
     {pane === 'capital' && <CapitalStudy onBack={()=>setPane('overview')} onAccount={id=>{paperCatalog.refresh();showAccount(id);}}/>}
-    {pane === 'statistics' && <div className="desk-study ds-controls"><button onClick={() => setPane('researchPanel')}>研究股票池与市场事件 ↗</button></div>}
     {pane === 'researchPanel' && <FinancialResearch query={panelQuery} apply={setPanelQuery} openDay={day => {
       setMatrixDay(day);
       setPane('dailyMatrix');
     }}/>}
-    {pane === 'statistics' && <FinancialStatistics accounts={paperCatalog.rows.filter(v=>v.started)} onBack={()=>setPane('overview')} />}
+    {pane === 'statistics' && <FinancialStatistics accounts={paperCatalog.rows.filter(v=>v.started)} onBack={()=>setPane('overview')} onResearchPanel={() => setPane('researchPanel')} />}
     {pane === 'studies' && <AutonomousStudies onStrategies={()=>setPane('overview')}
       onSource={m=>m.tool==='EXECUTION'?showAccount(m.version,m.first):showPaperVersion(m.version)}/>}
     {pane === 'overview' && <QuantHome research={<ResearchBrief onBasket={()=>setPane('basket')} onCapital={()=>setPane('capital')} onStatistics={()=>setPane('statistics')} onStudies={id=>{

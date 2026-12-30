@@ -447,7 +447,7 @@ function Findings({ r, q, names, accounts }: { r: Result; q: Query; names: Recor
     </>
   );
 }
-export function FinancialStatistics({ onBack, accounts = [] }: { onBack: () => void; accounts?: PaperVersion[] }) {
+export function FinancialStatistics({ onBack, onResearchPanel, accounts = [] }: { onBack: () => void; onResearchPanel?: () => void; accounts?: PaperVersion[] }) {
   const [form, setForm] = useState<Query>(() => ({
     asset: 'SH:000001',
     peer: 'SZ:399006',
@@ -518,7 +518,14 @@ export function FinancialStatistics({ onBack, accounts = [] }: { onBack: () => v
           </div>
           <p className="pr-heading-sub">基于归档收盘序列检验收益分布、滚动相关性、市场状态与资产定价前沿</p>
         </div>
-        <button type="button" className="fs-back" onClick={onBack}>返回研究总览</button>
+        <div className="fs-head-actions">
+          {onResearchPanel && (
+            <button type="button" className="fs-back is-accent" onClick={onResearchPanel}>
+              研究股票池与市场事件 ↗
+            </button>
+          )}
+          <button type="button" className="fs-back" onClick={onBack}>返回研究总览</button>
+        </div>
       </header>
       <PortfolioAllocation
         key={'allocation-' + JSON.stringify(query)}

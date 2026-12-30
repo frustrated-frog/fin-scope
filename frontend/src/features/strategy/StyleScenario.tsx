@@ -34,13 +34,17 @@ export function StyleScenario({ version, attribution = false }: { version: numbe
   }, [version, attempt]);
   if (error) {
     return (
-      <p role="alert">
-        {error} <button onClick={() => retry(attempt + 1)}>重试</button>
-      </p>
+      <div className="pr-alert-card" role="alert">
+        <div className="pr-alert-copy">
+          <strong>风格因子情景暂未生成</strong>
+          <small>{error}</small>
+        </div>
+        <button type="button" onClick={() => retry(attempt + 1)}>重试</button>
+      </div>
     );
   }
   if (!report) {
-    return <p role="status">正在对齐股票池因子与策略收益…</p>;
+    return <p className="pr-loading-card" role="status">正在对齐股票池因子与策略收益…</p>;
   }
   const model = report.model;
   const change = model.factors.reduce((sum, f) => sum + (f.beta ?? 0) * (shocks[f.key] ?? 0), 0);
