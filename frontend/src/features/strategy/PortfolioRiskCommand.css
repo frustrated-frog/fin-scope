@@ -848,6 +848,56 @@
   color: #ffffff;
 }
 
+.strategy-mode-shell .fs-work .fs-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--pr-line-soft);
+  border-radius: 11px;
+  background: linear-gradient(155deg, rgba(20, 33, 46, 0.68), rgba(13, 21, 29, 0.84));
+  backdrop-filter: blur(10px);
+}
+
+.strategy-mode-shell .fs-work .fs-form :is(select, input) {
+  background: var(--pr-control);
+  border: 1px solid var(--pr-line);
+  border-radius: 8px;
+  color: var(--pr-ink);
+  padding: 6px 10px;
+}
+
+.strategy-mode-shell .fs-work .fs-calculate {
+  border: 1px solid rgba(91, 224, 207, 0.55);
+  background: linear-gradient(135deg, rgba(67, 143, 224, 0.92), rgba(50, 178, 174, 0.92));
+  color: #07131c;
+  font-weight: 720;
+  border-radius: 8px;
+  padding: 7px 16px;
+  min-height: 34px;
+}
+
+.fs-corr-gauge {
+  position: relative;
+  height: 5px;
+  margin: 4px 0 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--pr-down) 0%, rgba(130, 178, 224, 0.25) 50%, var(--pr-up) 100%);
+}
+
+.fs-corr-gauge i {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid var(--pr-cyan);
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 8px var(--pr-cyan);
+}
+
 .strategy-mode-shell .fs-work .fs-controls {
   padding: 12px 16px;
   border: 1px solid var(--pr-line-soft);
@@ -1715,6 +1765,306 @@
     position: static;
   }
   .cs-podium-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================================
+   Batch C & D Architectural Layouts:
+   5. 动态调仓 Tradeoff Frontier Cards
+   6. 多策略资本 Split-Screen Policy Studio
+   7. 因子压力 Interactive Stress Simulator Stage
+   ============================================================================ */
+
+.da-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.da-clock {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--pr-cyan-soft);
+  color: var(--pr-cyan);
+  font: 650 11.5px/1.2 var(--pr-mono);
+}
+
+.da-tradeoff-stage {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--pr-line);
+  border-radius: 12px;
+  background: linear-gradient(155deg, rgba(20, 33, 46, 0.7), rgba(13, 21, 29, 0.84));
+  backdrop-filter: blur(12px);
+}
+
+.da-stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.da-stage-head small {
+  font-size: 11px;
+  color: var(--pr-muted);
+}
+
+.da-tradeoff-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.da-option-card {
+  appearance: none;
+  cursor: pointer;
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--pr-line-soft);
+  border-radius: 11px;
+  background: var(--pr-inset);
+  text-align: left;
+  color: var(--pr-ink);
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.da-option-card:hover {
+  border-color: rgba(91, 224, 207, 0.45);
+  transform: translateY(-1px);
+}
+
+.da-option-card.is-selected {
+  border-color: rgba(91, 224, 207, 0.7);
+  background:
+    radial-gradient(ellipse 60% 80% at 10% 0%, rgba(91, 224, 207, 0.12), transparent 68%),
+    var(--pr-inset);
+}
+
+.da-opt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.da-opt-top strong {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.da-best-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--pr-cyan-soft);
+  border: 1px solid rgba(91, 224, 207, 0.42);
+  color: var(--pr-cyan);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.da-opt-utility {
+  display: grid;
+  gap: 2px;
+}
+
+.da-opt-utility small {
+  font-size: 10.5px;
+  color: var(--pr-muted);
+}
+
+.da-opt-utility b {
+  font: 760 22px/1.1 var(--pr-mono);
+}
+
+.da-opt-bars {
+  display: grid;
+  gap: 6px;
+}
+
+.da-opt-bars > div {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) 72px;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.da-opt-bars span {
+  color: var(--pr-muted);
+}
+
+.da-opt-bars i {
+  display: block;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(130, 178, 224, 0.14);
+  overflow: hidden;
+}
+
+.da-opt-bars b {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.da-opt-bars b.is-gross {
+  background: var(--pr-cyan);
+}
+
+.da-opt-bars b.is-cost {
+  background: var(--pr-warn);
+}
+
+.da-opt-bars b.is-risk {
+  background: var(--pr-up);
+}
+
+.da-opt-bars em {
+  font-style: normal;
+  font: 600 11px/1 var(--pr-mono);
+  text-align: right;
+  color: var(--pr-ink-soft);
+}
+
+.da-opt-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid var(--pr-line-soft);
+  font-size: 11px;
+  color: var(--pr-muted);
+}
+
+/* Tab 6: 多策略资本 Split Studio */
+.cm-studio-grid {
+  display: grid;
+  grid-template-columns: 266px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+/* Tab 7: 因子压力 Interactive Stress Lab */
+.fs-stress-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fs-stress-presets button {
+  padding: 4px 10px;
+  border: 1px solid var(--pr-line);
+  border-radius: 7px;
+  background: var(--pr-control);
+  color: var(--pr-ink-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fs-stress-presets button:hover {
+  border-color: rgba(245, 184, 76, 0.55);
+  color: var(--pr-warn);
+}
+
+.fs-stress-stage {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 14px;
+  padding: 14px 16px;
+  align-items: stretch;
+}
+
+.fs-stress-hero {
+  display: grid;
+  align-content: center;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--pr-line);
+  border-radius: 11px;
+  background: var(--pr-inset);
+}
+
+.fs-stress-hero span {
+  font-size: 11px;
+  color: var(--pr-muted);
+}
+
+.fs-stress-hero strong {
+  font: 760 30px/1.1 var(--pr-mono);
+}
+
+.fs-stress-hero small {
+  font-size: 11px;
+  color: var(--pr-faint);
+}
+
+.fs-stress-sliders {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.fs-shock-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--pr-line-soft);
+  border-radius: 10px;
+  background: var(--pr-inset);
+}
+
+.fs-shock-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fs-shock-top strong {
+  font-size: 12.5px;
+  color: var(--pr-ink);
+}
+
+.fs-beta-pill {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--pr-blue-soft);
+  color: #9ecaff;
+  font: 650 10.5px/1 var(--pr-mono);
+}
+
+.fs-shock-card label {
+  display: grid;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--pr-muted);
+}
+
+.fs-shock-card select {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--pr-line);
+  border-radius: 7px;
+  background: var(--pr-control);
+  color: var(--pr-ink);
+  font: 600 12px/1 var(--pr-mono);
+}
+
+.fs-shock-card small {
+  font-size: 11px;
+  color: var(--pr-faint);
+}
+
+@media (max-width: 1160px) {
+  .da-tradeoff-grid,
+  .cm-studio-grid,
+  .fs-stress-stage,
+  .fs-stress-sliders {
     grid-template-columns: 1fr;
   }
 }

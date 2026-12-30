@@ -472,17 +472,27 @@ function AllocationStudy({
   const codes = [
     ...new Set([...Object.keys(value.positions), ...Object.keys(option.shares), ...Object.keys(option.limits)]),
   ];
+  const maxMetric = Math.max(
+    1,
+    ...value.alternatives.flatMap((o) => [
+      Math.abs(o.gross ?? 0),
+      Math.abs(o.cost ?? 0),
+      Math.abs(o.riskPenalty ?? 0),
+    ]),
+  );
   return (
     <>
-      <label className="ds-parent">
-        配置时点
-        <select value={value.day} onChange={(e) => choose(e.target.value)}>
-          {value.dates.map((d) => (
-            <option key={d}>{d}</option>
-          ))}
-        </select>
-        {value.at.slice(11, 16)}
-      </label>
+      <div className="da-toolbar">
+        <label className="ds-parent">
+          配置时点
+          <select value={value.day} onChange={(e) => choose(e.target.value)}>
+            {value.dates.map((d) => (
+              <option key={d}>{d}</option>
+            ))}
+          </select>
+          <span className="da-clock">{value.at.slice(11, 16)}</span>
+        </label>
+      </div>
       <KPIs
         items={[
           ['配置前权益', cny(value.equity)],
@@ -492,22 +502,60 @@ function AllocationStudy({
           ['所选方案波动', pct(option.annualVol)],
         ]}
       />
-      <Panel title="收益、成本与风险的取舍" aside={<small>点击比较方案</small>}>
-        <Table
-          columns={['方案', '成本前增益', '费用与滑点', '预计净增益', '增量风险代价', '效用（元）', '约束']}
-          rows={value.alternatives.map((o) => [
-            <button aria-pressed={o.key === key} onClick={() => setKey(o.key)}>
-              {choices[o.key]}
-            </button>,
-            cny(o.gross),
-            cny(o.cost),
-            cny(o.net),
-            cny(o.riskPenalty),
-            cny(o.utility),
-            o.blocked || '可选',
-          ])}
-        />
-      </Panel>
+      <section className="da-tradeoff-stage" aria-label="收益、成本与风险的取舍">
+        <header className="da-stage-head">
+          <div className="pr-pane-title">
+            <span className="pr-kicker">TRADEOFF FRONTIER</span>
+            <h5>收益、成本与风险的取舍</h5>
+          </div>
+          <small>点击切换下方逐股调仓明细</small>
+        </header>
+        <div className="da-tradeoff-grid">
+          {value.alternatives.map((o) => {
+            const isBest = o.key === value.choice;
+            const isActive = o.key === key;
+            return (
+              <button
+                type="button"
+                key={o.key}
+                className={`da-option-card${isActive ? ' is-selected' : ''}${isBest ? ' is-best' : ''}`}
+                aria-pressed={isActive}
+                onClick={() => setKey(o.key)}
+              >
+                <div className="da-opt-top">
+                  <strong>{choices[o.key]}</strong>
+                  {isBest && <span className="da-best-badge">情景最优</span>}
+                </div>
+                <div className="da-opt-utility" data-sign={Math.sign(o.utility ?? 0)}>
+                  <small>综合效用</small>
+                  <b>{cny(o.utility)}</b>
+                </div>
+                <div className="da-opt-bars">
+                  <div>
+                    <span>成本前增益</span>
+                    <i><b className="is-gross" style={{ width: `${(Math.abs(o.gross ?? 0) / maxMetric) * 100}%` }} /></i>
+                    <em>{cny(o.gross)}</em>
+                  </div>
+                  <div>
+                    <span>费用与滑点</span>
+                    <i><b className="is-cost" style={{ width: `${(Math.abs(o.cost ?? 0) / maxMetric) * 100}%` }} /></i>
+                    <em>{cny(o.cost)}</em>
+                  </div>
+                  <div>
+                    <span>增量风险代价</span>
+                    <i><b className="is-risk" style={{ width: `${(Math.abs(o.riskPenalty ?? 0) / maxMetric) * 100}%` }} /></i>
+                    <em>{cny(o.riskPenalty)}</em>
+                  </div>
+                </div>
+                <div className="da-opt-foot">
+                  <span>预计净增益 <b data-sign={Math.sign(o.net ?? 0)}>{cny(o.net)}</b></span>
+                  <small>{o.blocked || '可执行'}</small>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
       <Panel title={choices[key] + ' · 逐股变化'}>
         <Table
           columns={['股票', '原持有', '可卖', '方案股数', '调仓量', '预计权重', '约束']}

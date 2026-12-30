@@ -316,11 +316,18 @@ function Findings({ r, q, names, accounts }: { r: Result; q: Query; names: Recor
             />
             <Metric label="日均算术收益" value={pct(d.mean, true)} note={'日均对数收益 ' + pct(d.logMean, true)} sign={d.mean} />
             <Metric label="年化波动率" value={pct(d.volatility)} note="样本标准差 × √252" />
-            <Metric
-              label="两资产全期相关性"
-              value={fmt(r.pair.correlation)}
-              note={r.pair.n + ' 个共同收益日'}
-            />
+            <div className="fs-metric fs-corr-card">
+              <small>两资产全期相关性</small>
+              <strong>{fmt(r.pair.correlation)}</strong>
+              <div className="fs-corr-gauge" aria-hidden="true">
+                <i
+                  style={{
+                    left: r.pair.correlation != null ? `${((r.pair.correlation + 1) / 2) * 100}%` : '50%',
+                  }}
+                />
+              </div>
+              <span>{r.pair.n} 个共同收益日 · −1 至 +1</span>
+            </div>
           </div>
           <div className="fs-grid">
             <Histogram counts={d.bins} n={d.n} />
@@ -527,17 +534,6 @@ export function FinancialStatistics({ onBack, onResearchPanel, accounts = [] }: 
           <button type="button" className="fs-back" onClick={onBack}>返回研究总览</button>
         </div>
       </header>
-      <PortfolioAllocation
-        key={'allocation-' + JSON.stringify(query)}
-        source="STOCK"
-        names={names}
-        asOf={query.asOf}
-        days={query.days}
-        initial={[
-          { key: query.asset, weight: 50 },
-          { key: query.peer, weight: 50 },
-        ]}
-      />
       <form onSubmit={submit} className="fs-form">
         {(['asset', 'peer'] as const).map((key, i) => (
           <label key={key}>
@@ -620,6 +616,17 @@ export function FinancialStatistics({ onBack, onResearchPanel, accounts = [] }: 
       ) : (
         <p className="pr-loading-card" role="status">正在对齐收盘数据并计算研究结果…</p>
       )}
+      <PortfolioAllocation
+        key={'allocation-' + JSON.stringify(query)}
+        source="STOCK"
+        names={names}
+        asOf={query.asOf}
+        days={query.days}
+        initial={[
+          { key: query.asset, weight: 50 },
+          { key: query.peer, weight: 50 },
+        ]}
+      />
     </section>
   );
 }

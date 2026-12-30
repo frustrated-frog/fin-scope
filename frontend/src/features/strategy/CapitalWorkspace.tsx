@@ -118,54 +118,65 @@ export function CapitalWorkspace({
         </div>
       </header>
       {error && <div className="pr-alert-card" role="alert"><div className="pr-alert-copy"><strong>策略列表读取异常</strong><small>{error}</small></div></div>}
-      {first ? (
-        <div className="pf-controls">
-          <label>
-            第一成员
-            <select value={first} onChange={(e) => setOne(+e.target.value)}>
-              {choices.map((v) => (
-                <option value={v.id} key={v.id}>
-                  #{v.id} · {v.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            第二成员
-            <select value={second ?? 0} onChange={(e) => setTwo(+e.target.value)}>
-              <option value={0}>单策略</option>
-              {others.map((v) => (
-                <option value={v.id} key={v.id}>
-                  #{v.id} · {v.spec.rule.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            初始本金
-            <select value={capital} onChange={(e) => setCapital(+e.target.value)}>
-              {[10000, 100000, 1000000, 10000000].map((v) => (
-                <option key={v} value={v}>
-                  {v / 10000} 万元
-                </option>
-              ))}
-            </select>
-          </label>
+      <div className="cm-studio-grid">
+        <aside className="pf-rail" aria-label="资本池成员配置">
+          {first ? (
+            <div className="pf-rail-group">
+              <div className="pf-rail-title">
+                <span>01 · 成员策略与本金</span>
+                <b>{capital / 10000} 万</b>
+              </div>
+              <label>
+                第一成员
+                <select value={first} onChange={(e) => setOne(+e.target.value)}>
+                  {choices.map((v) => (
+                    <option value={v.id} key={v.id}>
+                      #{v.id} · {v.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                第二成员
+                <select value={second ?? 0} onChange={(e) => setTwo(+e.target.value)}>
+                  <option value={0}>单策略</option>
+                  {others.map((v) => (
+                    <option value={v.id} key={v.id}>
+                      #{v.id} · {v.spec.rule.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                初始本金
+                <select value={capital} onChange={(e) => setCapital(+e.target.value)}>
+                  {[10000, 100000, 1000000, 10000000].map((v) => (
+                    <option key={v} value={v}>
+                      {v / 10000} 万元
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          ) : (
+            <p className="ds-note">{loading ? '正在读取策略版本…' : '暂无可用于新建政策的归档策略版本。'}</p>
+          )}
+          <details className="cm-details" onToggle={(e) => setLegacy(e.currentTarget.open)}>
+            <summary>02 · 固定资金历史对照</summary>
+            {legacy && <DeskStudy mode="master" versions={versions} />}
+          </details>
+        </aside>
+
+        <div className="pf-canvas">
+          <ManagedPortfolio
+            body={body}
+            member={member}
+            choices={choices}
+            capitalDesk
+            preview={body && <CapitalPreview body={body} member={member} />}
+          />
         </div>
-      ) : (
-        <p className="ds-note">{loading ? '正在读取策略版本…' : '暂无可用于新建政策的归档策略版本。'}</p>
-      )}
-      <ManagedPortfolio
-        body={body}
-        member={member}
-        choices={choices}
-        capitalDesk
-        preview={body && <CapitalPreview body={body} member={member} />}
-      />
-      <details className="cm-details" onToggle={(e) => setLegacy(e.currentTarget.open)}>
-        <summary>固定资金的历史对照</summary>
-        {legacy && <DeskStudy mode="master" versions={versions} />}
-      </details>
+      </div>
     </section>
   );
 }
