@@ -218,148 +218,181 @@ function PlanDesk({ versions }: { versions: PaperVersion[] }) {
       </option>
     ));
   return (
-    <section className="desk-study pf-desk">
+    <section className="desk-study pf-desk pf-studio">
       <header className="ds-heading">
         <div className="pr-heading-left">
           <div className="pr-heading-row">
             <span className="pr-kicker">PORTFOLIO BUILDER</span>
             <h3>组合方案</h3>
           </div>
-          <p className="pr-heading-sub">双策略资金切分、风险预算约束与收盘调仓情景推演</p>
+          <p className="pr-heading-sub">左栏参数推演 · 右栏实时风险预算、配置对决与调仓落单</p>
         </div>
-        <small>{managing ? '收盘决策 · 模拟账户' : p ? p.at.slice(0, 16).replace('T', ' ') + ' 收盘情景' : '收盘情景'}</small>
-      </header>
-      <div className="pf-controls">
-        {selector('策略一', scenario.version, options(versions), (v) =>
-          patch({ version: +v, second: +v === scenario.second ? scenario.version : scenario.second, date: '' }),
-        )}
-        {selector(
-          '策略二',
-          scenario.second,
-          <>
-            <option value={0}>仅策略一</option>
-            {options(versions.filter((v) => v.id !== scenario.version))}
-          </>,
-          (v) => patch({ second: +v, date: '' }),
-        )}
-        {field('capital', '初始本金（元）')}
-        {scenario.second > 0 && field('split', '策略一预算（%）')}
-        {!managing && selector(
-          '持仓日',
-          scenario.date,
-          <>
-            <option value="">自动选择收盘日</option>
-            {(scenario.date && !dates.includes(scenario.date) ? [...dates, scenario.date] : dates).map((d) => (
-              <option key={d}>{d}</option>
+        <div className="pf-head-right">
+          <nav className="pf-nav" aria-label="组合方案视图">
+            {(Object.keys(views) as View[]).map((k) => (
+              <button key={k} aria-pressed={view === k} onClick={() => setView(k)}>
+                {views[k]}
+              </button>
             ))}
-          </>,
-          (v) => patch({ date: v }),
-        )}
-        {selector(
-          '归因基准',
-          scenario.benchmark,
-          <>
-            <option value="POOL">当日股票池等权</option>
-            <option value="FIRST">策略一目标组合</option>
-          </>,
-          (v) => patch({ benchmark: v }),
-        )}
-      </div>
-      <nav className="pf-nav" aria-label="组合方案视图">
-        {(Object.keys(views) as View[]).map((k) => (
-          <button key={k} aria-pressed={view === k} onClick={() => setView(k)}>
-            {views[k]}
-          </button>
-        ))}
-      </nav>
-      <div className="pf-tools">
-        {selector(
-          '配置',
-          scenario.method,
-          Object.entries(methods).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          )),
-          (v) => patch({ method: v as Method }),
-        )}
-        {selector(
-          '调整',
-          scenario.fraction,
-          <>
-            <option value={0}>维持持仓</option>
-            <option value={0.5}>调整一半</option>
-            <option value={1}>调整至目标</option>
-          </>,
-          (v) => patch({ fraction: +v }),
-        )}
-        <details className="pf-budgets" open={view === 'risk'} key={view === 'risk' ? 'risk' : 'compact'}>
-          <summary>风险与流动性参数</summary>
-          <div className="pf-controls">
-            {selector('风险模型', scenario.riskModel, Object.entries(riskModels).map(([k, v]) => (
-              <option key={k} value={k}>{v}</option>
-            )), (v) => patch({ riskModel: v as RiskModel, riskDays: v === 'STYLE6_V1' ? Math.max(20, scenario.riskDays) : scenario.riskDays }))}
-            {field('stockCap', '单股上限（%）', 100)}
-            {field('industryCap', '行业上限（%）', 100)}
-            {field('riskCap', '年化波动上限（%）', 100)}
-            {field('momentumCap', '动量暴露上限')}
-            {field('participation', '成交参与率（%）', 100)}
-            {field('riskDays', '风险窗口（交易日）')}
-            <PortfolioIndustryLimits industries={(p?.sectors ?? []).map(s => s.name)}
-              caps={scenario.industryCaps} limit={scenario.industryCap} change={industryCaps => patch({ industryCaps })} />
-          </div>
-        </details>
-      </div>
-      {managing ? (
-        <ManagedPortfolio body={body} choices={versions.map(v=>({ id:v.id, name:v.spec.rule.name }))} member={id=>versions.find(v=>v.id===id)?.spec.rule.name ?? '策略 #'+id}
-          loadPolicy={p=>{
-            const values = { ...defaults };
-            for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
-              values[key] = p[key];
-            }
-            setScenario({ ...values, version:p.version, second:p.second ?? 0, method:p.method, benchmark:p.benchmark, riskModel:p.riskModel ?? 'SHRINK_V1', industryCaps:p.industryCaps ?? {}, date:'' });
-            setView('build');
-          }}/>
-      ) : problem ? (
-        <div className="pr-alert-card" role="alert">
-          <div className="pr-alert-copy">
-            <strong>组合方案暂未生成</strong>
-            <small>{problem}</small>
-          </div>
-          <button type="button" onClick={() => retry((i) => i + 1)}>重新计算</button>
+          </nav>
+          <small className="pf-stamp">
+            {managing ? '收盘决策 · 模拟账户' : p ? p.at.slice(0, 16).replace('T', ' ') + ' 收盘' : '收盘情景'}
+          </small>
         </div>
-      ) : !p ? (
-        <p className="pr-loading-card" role="status">正在合并持仓并比较配置…</p>
-      ) : (
-        <>
-          <KPIs
-            items={[
-              ['调整前总权益', yuan(p.equity)],
-              ['调整后股票仓位', pct(p.selected.weight)],
-              ['调整后可用现金', yuan(p.selected.cash)],
-              ['预计年化波动', pct(p.selected.vol)],
-              ['预计调仓费用', yuan(p.selected.cost)],
-            ]}
-          />
-          {p.receivable > 0 && <small>权益含应收股利 {yuan(p.receivable)}。</small>}
-          {p.selected.blocked && <p className="pf-alert">{p.selected.blocked}</p>}
-          {p.selected.breaches.length > 0 && (
-            <p className="pf-alert">执行约束下仍超出预算 · {p.selected.breaches.join('、')}</p>
+      </header>
+
+      <div className="pf-studio-grid">
+        {/* Left Parameter Configuration Rail */}
+        <aside className="pf-rail" aria-label="组合方案参数配置">
+          <div className="pf-rail-group">
+            <div className="pf-rail-title">
+              <span>01 · 策略配比</span>
+              {scenario.second > 0 && (
+                <b>{scenario.split}% / {100 - scenario.split}%</b>
+              )}
+            </div>
+            {selector('策略一', scenario.version, options(versions), (v) =>
+              patch({ version: +v, second: +v === scenario.second ? scenario.version : scenario.second, date: '' }),
+            )}
+            {selector(
+              '策略二',
+              scenario.second,
+              <>
+                <option value={0}>仅策略一</option>
+                {options(versions.filter((v) => v.id !== scenario.version))}
+              </>,
+              (v) => patch({ second: +v, date: '' }),
+            )}
+            {scenario.second > 0 && (
+              <div className="pf-split-meter" aria-hidden="true">
+                <i className="is-a" style={{ width: `${scenario.split}%` }} />
+                <i className="is-b" style={{ width: `${100 - scenario.split}%` }} />
+              </div>
+            )}
+            <div className="pf-rail-pair">
+              {field('capital', '初始本金（元）')}
+              {scenario.second > 0 && field('split', '策略一预算（%）')}
+            </div>
+          </div>
+
+          <div className="pf-rail-group">
+            <div className="pf-rail-title">
+              <span>02 · 情景与调仓</span>
+            </div>
+            {!managing && selector(
+              '持仓日',
+              scenario.date,
+              <>
+                <option value="">自动选择收盘日</option>
+                {(scenario.date && !dates.includes(scenario.date) ? [...dates, scenario.date] : dates).map((d) => (
+                  <option key={d}>{d}</option>
+                ))}
+              </>,
+              (v) => patch({ date: v }),
+            )}
+            {selector(
+              '归因基准',
+              scenario.benchmark,
+              <>
+                <option value="POOL">当日股票池等权</option>
+                <option value="FIRST">策略一目标组合</option>
+              </>,
+              (v) => patch({ benchmark: v }),
+            )}
+            {selector(
+              '配置',
+              scenario.method,
+              Object.entries(methods).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              )),
+              (v) => patch({ method: v as Method }),
+            )}
+            {selector(
+              '调整',
+              scenario.fraction,
+              <>
+                <option value={0}>维持持仓</option>
+                <option value={0.5}>调整一半</option>
+                <option value={1}>调整至目标</option>
+              </>,
+              (v) => patch({ fraction: +v }),
+            )}
+          </div>
+
+          <details className="pf-budgets" open={view === 'risk'} key={view === 'risk' ? 'risk' : 'compact'}>
+            <summary>03 · 风险与流动性参数</summary>
+            <div className="pf-rail-group is-inner">
+              {selector('风险模型', scenario.riskModel, Object.entries(riskModels).map(([k, v]) => (
+                <option key={k} value={k}>{v}</option>
+              )), (v) => patch({ riskModel: v as RiskModel, riskDays: v === 'STYLE6_V1' ? Math.max(20, scenario.riskDays) : scenario.riskDays }))}
+              {field('stockCap', '单股上限（%）', 100)}
+              {field('industryCap', '行业上限（%）', 100)}
+              {field('riskCap', '年化波动上限（%）', 100)}
+              {field('momentumCap', '动量暴露上限')}
+              {field('participation', '成交参与率（%）', 100)}
+              {field('riskDays', '风险窗口（交易日）')}
+              <PortfolioIndustryLimits industries={(p?.sectors ?? []).map(s => s.name)}
+                caps={scenario.industryCaps} limit={scenario.industryCap} change={industryCaps => patch({ industryCaps })} />
+            </div>
+          </details>
+        </aside>
+
+        {/* Right Full-Height Live Portfolio Canvas */}
+        <div className="pf-canvas">
+          {managing ? (
+            <ManagedPortfolio body={body} choices={versions.map(v=>({ id:v.id, name:v.spec.rule.name }))} member={id=>versions.find(v=>v.id===id)?.spec.rule.name ?? '策略 #'+id}
+              loadPolicy={p=>{
+                const values = { ...defaults };
+                for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
+                  values[key] = p[key];
+                }
+                setScenario({ ...values, version:p.version, second:p.second ?? 0, method:p.method, benchmark:p.benchmark, riskModel:p.riskModel ?? 'SHRINK_V1', industryCaps:p.industryCaps ?? {}, date:'' });
+                setView('build');
+              }}/>
+          ) : problem ? (
+            <div className="pr-alert-card" role="alert">
+              <div className="pr-alert-copy">
+                <strong>组合方案暂未生成</strong>
+                <small>{problem}</small>
+              </div>
+              <button type="button" onClick={() => retry((i) => i + 1)}>重新计算</button>
+            </div>
+          ) : !p ? (
+            <p className="pr-loading-card" role="status">正在合并持仓并比较配置…</p>
+          ) : (
+            <>
+              <KPIs
+                items={[
+                  ['调整前总权益', yuan(p.equity)],
+                  ['调整后股票仓位', pct(p.selected.weight)],
+                  ['调整后可用现金', yuan(p.selected.cash)],
+                  ['预计年化波动', pct(p.selected.vol)],
+                  ['预计调仓费用', yuan(p.selected.cost)],
+                ]}
+              />
+              {p.receivable > 0 && <small className="pf-receivable-note">权益含应收股利 {yuan(p.receivable)}。</small>}
+              {p.selected.blocked && <p className="pf-alert">{p.selected.blocked}</p>}
+              {p.selected.breaches.length > 0 && (
+                <p className="pf-alert">执行约束下仍超出预算 · {p.selected.breaches.join('、')}</p>
+              )}
+              {view === 'build' && <Construction plan={p} name={name} pick={(method) => patch({ method })} />}
+              {view === 'capital' && <Capital plan={p} name={name} />}
+              {view === 'risk' && <Risk plan={p} name={name} limits={scenario} />}
+              {view === 'attribution' && <AttributionView plan={p} benchmark={benchmark} />}
+              <LessonPanel
+                key={body}
+                body={body}
+                apply={(method) => {
+                  patch(method === 'HOLD' ? { fraction: 0 } : { method });
+                  setView('build');
+                }}
+              />
+            </>
           )}
-          {view === 'build' && <Construction plan={p} name={name} pick={(method) => patch({ method })} />}
-          {view === 'capital' && <Capital plan={p} name={name} />}
-          {view === 'risk' && <Risk plan={p} name={name} limits={scenario} />}
-          {view === 'attribution' && <AttributionView plan={p} benchmark={benchmark} />}
-          <LessonPanel
-            key={body}
-            body={body}
-            apply={(method) => {
-              patch(method === 'HOLD' ? { fraction: 0 } : { method });
-              setView('build');
-            }}
-          />
-        </>
-      )}
+        </div>
+      </div>
     </section>
   );
 }

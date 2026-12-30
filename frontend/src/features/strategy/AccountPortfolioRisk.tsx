@@ -358,12 +358,122 @@ function Stress({ report }: { report: Report }) {
   );
 }
 
+function RiskPostureGauge({
+  vol,
+  beta,
+  topWeight,
+  maxRho,
+}: {
+  vol: Metric;
+  beta: Metric;
+  topWeight: Metric;
+  maxRho: number | null;
+}) {
+  const volScore = vol != null ? Math.min(40, (vol / 0.4) * 40) : 10;
+  const betaScore = beta != null ? Math.min(25, (Math.max(0, beta - 0.5) / 1.2) * 25) : 8;
+  const concScore = topWeight != null ? Math.min(20, (topWeight / 0.5) * 20) : 5;
+  const rhoScore = maxRho != null ? Math.min(15, Math.abs(maxRho) * 15) : 4;
+  const score = Math.round(Math.min(100, Math.max(5, volScore + betaScore + concScore + rhoScore)));
+  const tone = score >= 70 ? 'is-high' : score >= 45 ? 'is-warn' : 'is-calm';
+  const label = score >= 70 ? '高波动暴露' : score >= 45 ? '中高波动' : '稳健可控';
+  const strokeColor =
+    tone === 'is-high' ? 'var(--pr-up)' : tone === 'is-warn' ? 'var(--pr-warn)' : 'var(--pr-cyan)';
+  const radius = 44;
+  const circumference = 2 * Math.PI * radius;
+  const arcLen = circumference * 0.75;
+  const dashOffset = arcLen * (1 - score / 100);
+
+  return (
+    <div className={`pr-gauge-card ${tone}`} aria-label="综合风险态势仪表">
+      <div className="pr-gauge-ring">
+        <svg viewBox="0 0 112 112" aria-hidden="true">
+          <circle
+            cx="56"
+            cy="56"
+            r={radius}
+            fill="none"
+            stroke="rgba(130, 178, 224, 0.14)"
+            strokeWidth="8"
+            strokeDasharray={`${arcLen} ${circumference}`}
+            strokeLinecap="round"
+            transform="rotate(135 56 56)"
+          />
+          <circle
+            cx="56"
+            cy="56"
+            r={radius}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth="8"
+            strokeDasharray={`${arcLen} ${circumference}`}
+            strokeDashoffset={dashOffset}
+            strokeLinecap="round"
+            transform="rotate(135 56 56)"
+          />
+        </svg>
+        <div className="pr-gauge-center">
+          <strong style={{ color: strokeColor }}>{score}</strong>
+          <span>风险指数</span>
+        </div>
+      </div>
+      <div className="pr-gauge-meta">
+        <span className={`pr-kicker ${tone === 'is-high' ? 'is-up' : tone === 'is-warn' ? 'is-warn' : ''}`}>
+          {label}
+        </span>
+        <small>综合波动率、Beta、行业集中度与相关性估算</small>
+      </div>
+    </div>
+  );
+}
+
+function ShockWaterfall({ report }: { report: Report }) {
+  const maxAbs = Math.max(0.01, ...report.shocks.map((s) => Math.abs(s.change)));
+  return (
+    <div className="pr-waterfall-card" aria-label="压力情景冲击瀑布">
+      <header className="pr-mini-head">
+        <span>STRESS WATERFALL · 压力冲击</span>
+        <small>{report.shocks.length} 项情景</small>
+      </header>
+      {report.shocks.length ? (
+        <div className="pr-waterfall-list">
+          {report.shocks.map((s) => {
+            const label =
+              s.kind === 'EQUITY'
+                ? '全部持股 −10%'
+                : s.kind === 'MARKET'
+                  ? '沪深300 −5%'
+                  : s.kind === 'SECTOR'
+                    ? `${s.industry} −10%`
+                    : `最差日 ${s.day?.slice(5) ?? ''}`;
+            const width = Math.max(8, (Math.abs(s.change) / maxAbs) * 100);
+            return (
+              <div className="pr-wf-row" key={s.kind + (s.industry ?? '') + (s.day ?? '')}>
+                <div className="pr-wf-label">
+                  <span>{label}</span>
+                  <b>{percent(s.change, 1)}</b>
+                </div>
+                <div className="pr-wf-track">
+                  <i style={{ width: `${width}%` }} data-gain={s.change > 0} />
+                </div>
+                <small>{currency(report.equity * s.change)}</small>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="qt-empty">当前持仓暂无静态压力情景估算。</p>
+      )}
+    </div>
+  );
+}
+
 function RiskGrid({ report, name, focus, select, recipe, openDay, snapshot, setDay }: {
   report:Report; name:(code:string)=>string; focus:string; select:(code:string)=>void;
   recipe?:ClassicRecipe; openDay?:(day:string)=>void; snapshot?:RiskSnapshot; setDay:(day:string)=>void;
 }) {
   const [drawdownWindow,setDrawdownWindow]=useState(false);
   const [inspected,setInspected]=useState('');
+  const [drillTab, setDrillTab] = useState<'factor' | 'tape' | 'limits' | 'stress'>('factor');
   const start=report.drawdown.peakAt, end=report.drawdown.troughAt;
   const daily=(snapshot?.daily??[]).filter(d=>d.at<=report.at && (!drawdownWindow || !start || !end || (d.at.slice(0,10)>=start.slice(0,10) && d.at.slice(0,10)<=end.slice(0,10))));
   const index=daily.findIndex(d=>d.at===inspected), cursor=index<0?daily.length-1:index;
@@ -374,36 +484,219 @@ function RiskGrid({ report, name, focus, select, recipe, openDay, snapshot, setD
     ['股票仓位',report.exposure,recipe?.exposure],['最大单股权重',holdings.length && holdings.every(h=>h.weight!==null) ? Math.max(...holdings.map(h=>h.weight!)) : report.state==='CASH'?0:null,recipe?.maxWeight],
     ['年化波动目标',report.risk?.annualVol??null,recipe?.targetVol],['当前回撤',report.drawdown.current,recipe?.drawdownStop],
   ];
-  return <div className="qt-risk-grid">
-    <section className="qt-pane"><header><h5>资金分布与风险贡献</h5><small>{holdings.length} 只持仓</small></header>
-      <Positions report={report} name={name} focus={focus} select={select}/></section>
-    <section className="qt-pane"><header><h5>持仓收益相关性</h5><small>{report.risk?.days??0} 个共同收益日</small></header>
-      {pairs.length ? <><div className="risk-scale" aria-label="相关系数色标">
-        <span>负相关 −1</span><i aria-hidden="true" /><span>+1 正相关</span>
-      </div><div className="qt-matrix-scroll"><table className="qt-matrix" aria-label="持仓收益相关性"><thead><tr><th scope="col">股票</th>{holdings.map(h=><th scope="col" key={h.code} data-focus={h.code===focus}>
-        <button aria-pressed={focus===h.code} onClick={()=>select(h.code)}>{name(h.code)}</button>
-      </th>)}</tr></thead>
-      <tbody>{holdings.map(h=><tr key={h.code}><th scope="row"><button aria-pressed={focus===h.code} onClick={()=>select(h.code)}>{name(h.code)}</button></th>{holdings.map(k=>{
-        const rho=cells.get(h.code+'/'+k.code);
-        return <td key={k.code} data-focus={focus===h.code || focus===k.code} title={name(h.code)+' × '+name(k.code)}
-          data-selected={focus===h.code && focus===k.code}
-          style={rho==null?undefined:{'--rho-tone':rho<0?'var(--risk-negative)':'var(--risk-positive)', '--rho-intensity':Math.min(1,Math.abs(rho))*100+'%'} as CSSProperties}>{rho?.toFixed(2)??'—'}</td>;
-      })}</tr>)}</tbody></table></div></> : <p className="qt-empty">至少需要两组有波动的收益观测序列才能比较股票间相关性。当前无可用矩阵。</p>}
-      <CorrelationPair pair={report.risk?.strongestPair ?? null} name={name} />
-      <header><h5>策略约束与实际值</h5><small>归档策略版本</small></header>
-      {limits.map(([label,value,limit])=><div className="qt-limit" key={label}><span>{label}</span><meter min="0" max={Math.max(value??0,limit??0,.01)} value={value??0} hidden={value==null || !limit}/><b>{percent(value)}</b><small>{limit ? '设定 '+percent(limit) : '未设阈值'}</small></div>)}
-    </section>
-    <IndustryExposure report={report} focus={focus} />
-    <section className="qt-pane"><header><h5>市场暴露与尾部损失</h5></header><MarketRisk report={report} name={name} showPair={false}/></section>
-    <section className="qt-pane"><header><h5>压力情景与回撤</h5></header><Stress report={report}/>
-    {start && end && <button className="qt-range-action" aria-pressed={drawdownWindow} onClick={()=>setDrawdownWindow(!drawdownWindow)}>{drawdownWindow?'查看全部估值日':'定位最大回撤区间'}　{start.slice(5,10)} → {end.slice(5,10)}</button>}
-    {openDay && report.drawdown.troughAt && <button className="qt-range-action" onClick={()=>openDay(report.drawdown.troughAt!.slice(0,10))}>查看谷底日执行 ↗</button>}</section>
-    <section className="qt-pane"><header><h5>历日账户权益</h5><small>各日最后一笔估值 · {daily.length} 日</small></header>
-      <TerminalSeries title="日末估值（元）" labels={daily.map(d=>stamp(d.at))} lines={[{name:'账户权益',color:'#71baf1',values:daily.map(d=>d.equity)}]} selected={cursor} onPick={n=>setInspected(daily[n].at)} format={v=>v.toFixed(2)}/>
-      {daily[cursor] && <button className="qt-range-action" onClick={()=>setDay(daily[cursor].at.slice(0,10))}>检查 {daily[cursor].at.slice(0,10)} 的持仓与风险 ↗</button>}</section>
-    <section className="qt-pane"><header><h5>{focus?name(focus):'持仓'} · 当日执行</h5><small>{report.at.slice(0,10)}</small></header>
-    {stockEvents?<ExecutionTape name={name} events={stockEvents}/>:<p className="qt-empty">等待同一估值日的执行记录。</p>}</section>
-  </div>;
+  const configuredLimits = limits.filter(([, , lim]) => lim != null).length;
+  const risk = report.risk;
+  const topSector = report.industries.find((g) => g.industry && g.weight != null);
+  const cashPct = report.equity > 0 ? Math.max(0, Math.min(1, report.cash / report.equity)) : 0;
+  const expPct = report.exposure ?? 0;
+
+  return (
+    <div className="pr-cockpit">
+      {/* Row 1: Executive Risk Posture Stage (Gauge + 4 Core Telemetry Cards + Stress Waterfall) */}
+      <div className="pr-risk-stage">
+        <RiskPostureGauge
+          vol={risk?.annualVol ?? null}
+          beta={risk?.beta ?? null}
+          topWeight={topSector?.weight ?? null}
+          maxRho={risk?.strongestPair?.rho ?? null}
+        />
+
+        <dl className="pr-stage-kpis">
+          <div className="is-cyan">
+            <dt>组合总权益</dt>
+            <dd>{currency(report.equity)}</dd>
+            <div className="pr-mini-split" aria-hidden="true">
+              <span className="is-eq" style={{ width: `${expPct * 100}%` }} />
+              <span className="is-cash" style={{ width: `${cashPct * 100}%` }} />
+            </div>
+            <small>股票 {percent(report.exposure)} · 现金 {percent(cashPct)}</small>
+          </div>
+          <div className="is-warn">
+            <dt>年化波动 / 95% VaR</dt>
+            <dd>{percent(risk?.annualVol ?? null)}</dd>
+            <small>单日 VaR {percent(risk?.var95 ?? null, 2)} · ES {percent(risk?.es95 ?? null, 2)}</small>
+          </div>
+          <div className="is-blue">
+            <dt>组合 Beta / 市场解释度</dt>
+            <dd>{risk?.beta?.toFixed(2) ?? '—'}</dd>
+            <small>系统方差 {percent(risk?.systematicShare ?? null)} · 剩余 {percent(risk?.residualShare ?? null)}</small>
+          </div>
+          <div className="is-warn">
+            <dt>历史最大回撤</dt>
+            <dd>{percent(report.drawdown.maximum, 2)}</dd>
+            <small>距高点 {percent(report.drawdown.current, 2)} · 水下 {report.drawdown.underwaterDays} 日</small>
+          </div>
+        </dl>
+
+        <ShockWaterfall report={report} />
+      </div>
+
+      {/* Row 2: Synchronized Bento Arena (Capital & Risk Contribution | Correlation + Sector Stack) */}
+      <div className="pr-bento-main">
+        <section className="qt-pane pr-arena-card">
+          <header>
+            <div className="pr-pane-title">
+              <span className="pr-kicker">RISK CONTRIBUTION</span>
+              <h5>资金分布与风险贡献</h5>
+            </div>
+            <small>{holdings.length} 只持仓 · 点击个股联动右侧矩阵与行业</small>
+          </header>
+          <Positions report={report} name={name} focus={focus} select={select} />
+        </section>
+
+        <div className="pr-bento-side">
+          <section className="qt-pane">
+            <header>
+              <div className="pr-pane-title">
+                <span className="pr-kicker">CORRELATION</span>
+                <h5>持仓收益相关性</h5>
+              </div>
+              <small>{report.risk?.days ?? 0} 个共同收益日</small>
+            </header>
+            {pairs.length ? (
+              <>
+                <div className="risk-scale" aria-label="相关系数色标">
+                  <span>负相关 −1</span><i aria-hidden="true" /><span>+1 正相关</span>
+                </div>
+                <div className="qt-matrix-scroll">
+                  <table className="qt-matrix" aria-label="持仓收益相关性">
+                    <thead>
+                      <tr>
+                        <th scope="col">股票</th>
+                        {holdings.map((h) => (
+                          <th scope="col" key={h.code} data-focus={h.code === focus}>
+                            <button aria-pressed={focus === h.code} onClick={() => select(h.code)}>
+                              {name(h.code)}
+                            </button>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {holdings.map((h) => (
+                        <tr key={h.code}>
+                          <th scope="row">
+                            <button aria-pressed={focus === h.code} onClick={() => select(h.code)}>
+                              {name(h.code)}
+                            </button>
+                          </th>
+                          {holdings.map((k) => {
+                            const rho = cells.get(h.code + '/' + k.code);
+                            return (
+                              <td
+                                key={k.code}
+                                data-focus={focus === h.code || focus === k.code}
+                                title={name(h.code) + ' × ' + name(k.code)}
+                                data-selected={focus === h.code && focus === k.code}
+                                style={
+                                  rho == null
+                                    ? undefined
+                                    : ({
+                                        '--rho-tone': rho < 0 ? 'var(--risk-negative)' : 'var(--risk-positive)',
+                                        '--rho-intensity': Math.min(1, Math.abs(rho)) * 100 + '%',
+                                      } as CSSProperties)
+                                }
+                              >
+                                {rho?.toFixed(2) ?? '—'}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <p className="qt-empty">至少需要两组有波动的收益观测序列才能比较股票间相关性。</p>
+            )}
+            <CorrelationPair pair={report.risk?.strongestPair ?? null} name={name} />
+          </section>
+
+          <IndustryExposure report={report} focus={focus} />
+        </div>
+      </div>
+
+      {/* Row 3: Compact Synchronized Drilldown Deck (Equity Curve | Tabbed Deep Inspector) */}
+      <div className="pr-drilldown-deck">
+        <section className="qt-pane">
+          <header>
+            <div className="pr-pane-title">
+              <span className="pr-kicker">EQUITY CURVE</span>
+              <h5>历日账户权益</h5>
+            </div>
+            <small>各日最后一笔估值 · {daily.length} 日</small>
+          </header>
+          <TerminalSeries
+            title="日末估值（元）"
+            labels={daily.map((d) => stamp(d.at))}
+            lines={[{ name: '账户权益', color: '#5be0cf', values: daily.map((d) => d.equity) }]}
+            selected={cursor}
+            onPick={(n) => setInspected(daily[n].at)}
+            format={(v) => v.toFixed(2)}
+          />
+          <div className="pr-curve-actions">
+            {daily[cursor] && (
+              <button className="qt-range-action" onClick={() => setDay(daily[cursor].at.slice(0, 10))}>
+                检查 {daily[cursor].at.slice(0, 10)} 持仓风险 ↗
+              </button>
+            )}
+            {start && end && (
+              <button className="qt-range-action" aria-pressed={drawdownWindow} onClick={() => setDrawdownWindow(!drawdownWindow)}>
+                {drawdownWindow ? '查看全部估值日' : '定位最大回撤区间'} {start.slice(5, 10)} → {end.slice(5, 10)}
+              </button>
+            )}
+            {openDay && report.drawdown.troughAt && (
+              <button className="qt-range-action" onClick={() => openDay(report.drawdown.troughAt!.slice(0, 10))}>
+                查看谷底日执行 ↗
+              </button>
+            )}
+          </div>
+        </section>
+
+        <section className="qt-pane pr-drill-tabs-card">
+          <header className="pr-drill-header">
+            <nav className="pr-seg-tabs" aria-label="深度风险视角">
+              <button type="button" aria-pressed={drillTab === 'factor'} onClick={() => setDrillTab('factor')}>
+                市场与因子暴露
+              </button>
+              <button type="button" aria-pressed={drillTab === 'stress'} onClick={() => setDrillTab('stress')}>
+                压力与回撤明细
+              </button>
+              <button type="button" aria-pressed={drillTab === 'tape'} onClick={() => setDrillTab('tape')}>
+                {focus ? `${name(focus)} 执行` : '当日执行'}
+              </button>
+              <button type="button" aria-pressed={drillTab === 'limits'} onClick={() => setDrillTab('limits')}>
+                策略约束 ({configuredLimits}/4)
+              </button>
+            </nav>
+          </header>
+          <div className="pr-drill-body">
+            {drillTab === 'factor' && <MarketRisk report={report} name={name} showPair={false} />}
+            {drillTab === 'stress' && <Stress report={report} />}
+            {drillTab === 'tape' &&
+              (stockEvents ? (
+                <ExecutionTape name={name} events={stockEvents} />
+              ) : (
+                <p className="qt-empty">等待同一估值日的执行记录。</p>
+              ))}
+            {drillTab === 'limits' && (
+              <div className="pr-limits-list">
+                {limits.map(([label, value, limit]) => (
+                  <div className="qt-limit" key={label}>
+                    <span>{label}</span>
+                    <meter min="0" max={Math.max(value ?? 0, limit ?? 0, 0.01)} value={value ?? 0} hidden={value == null || !limit} />
+                    <b>{percent(value)}</b>
+                    <small>{limit ? '设定 ' + percent(limit) : '未设阈值'}</small>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
 }
 
 export function AccountPortfolioRisk({
@@ -528,58 +821,6 @@ export function AccountPortfolioRisk({
               全部持仓仅有 {risk.days} 个共同收益日，波动率和风险贡献至少需要 20 日。
             </p>
           )}
-          {terminal && (() => {
-            const vol = risk?.annualVol ?? null;
-            const beta = risk?.beta ?? null;
-            const topSector = report.industries.find((g) => g.industry && g.weight != null);
-            const worstShock = report.shocks.reduce<Shock | null>(
-              (worst, s) => (!worst || s.change < worst.change ? s : worst),
-              null,
-            );
-            const riskTone =
-              (vol != null && vol >= 0.3) || (beta != null && beta >= 1.35)
-                ? 'is-high'
-                : (vol != null && vol >= 0.2) || (beta != null && beta >= 1.1)
-                  ? 'is-warn'
-                  : '';
-            const riskLabel =
-              riskTone === 'is-high' ? '高波动暴露' : riskTone === 'is-warn' ? '中高波动' : '稳健可控';
-            return (
-              <div className={`pr-verdict-bar ${riskTone}`} aria-label="持仓风险诊断摘要">
-                <div className="pr-verdict-lead">
-                  <span className={`pr-kicker ${riskTone === 'is-high' ? 'is-up' : riskTone === 'is-warn' ? 'is-warn' : ''}`}>
-                    {riskLabel}
-                  </span>
-                  <strong>
-                    {report.holdings.length} 只持仓 · 仓位 {percent(report.exposure)}
-                  </strong>
-                </div>
-                <div className="pr-verdict-chips">
-                  {topSector && (
-                    <span className="pr-verdict-chip is-warn">
-                      主行业 <b>{topSector.industry} {percent(topSector.weight)}</b>
-                    </span>
-                  )}
-                  {risk?.strongestPair && (
-                    <span className={`pr-verdict-chip${Math.abs(risk.strongestPair.rho) >= 0.7 ? ' is-up' : ''}`}>
-                      最高相关 <b>{risk.strongestPair.rho.toFixed(2)}</b>
-                    </span>
-                  )}
-                  {risk?.var95 != null && (
-                    <span className="pr-verdict-chip">
-                      95% VaR <b>{percent(risk.var95, 2)}</b>
-                    </span>
-                  )}
-                  {worstShock && (
-                    <span className="pr-verdict-chip is-up">
-                      极端情景 <b>{percent(worstShock.change, 1)}</b>
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
-          {terminal && <dl className="qt-metrics">{[['组合权益（元）',currency(report.equity)],['股票仓位',percent(report.exposure)],['年化波动',percent(risk?.annualVol??null)],['组合 Beta',risk?.beta?.toFixed(2)??'—'],['历史最大回撤',percent(report.drawdown.maximum)]].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
           {terminal ? <RiskGrid snapshot={snapshot} setDay={onDay} report={report} name={atName} focus={report.holdings.find(h=>h.code===picked)?.code ?? report.holdings[0]?.code ?? ''} select={setPicked} recipe={recipe} openDay={openDay}/> : tab === '持仓与行业' ? (
             <Positions report={report} name={name} />
           ) : tab === '市场与尾部风险' ? (
