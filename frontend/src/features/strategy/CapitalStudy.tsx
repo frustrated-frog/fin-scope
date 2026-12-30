@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/client';
 import './CapitalStudy.css';
+import './PortfolioRiskCommand.css';
 
 const endpoint = '/api/quant/capital-studies';
 export const methods = { TREND: '指数趋势', VOLATILITY: '波动率目标', BREADTH: '市场宽度' };
@@ -283,13 +284,13 @@ function Evidence({
         </span>
       </div>
       <div className="cs-metrics">
-        <div>
+        <div data-sign={Math.sign(dynamic.net)}>
           <span>动态组扣费收益</span>
-          <strong>{signed(dynamic.net)}%</strong>
+          <strong data-sign={Math.sign(dynamic.net)}>{signed(dynamic.net)}%</strong>
         </div>
-        <div>
+        <div data-sign={Math.sign(dynamic.net - matched.net)}>
           <span>相对匹配固定组</span>
-          <strong>
+          <strong data-sign={Math.sign(dynamic.net - matched.net)}>
             {signed(dynamic.net - matched.net)} <small>个百分点</small>
           </strong>
         </div>
@@ -299,7 +300,7 @@ function Evidence({
             {signed(dynamic.meanActual - matched.meanActual)} <small>个百分点</small>
           </strong>
         </div>
-        <div>
+        <div className="is-warn">
           <span>动态组最大日末回撤</span>
           <strong>{pct(dynamic.drawdown, 2)}</strong>
         </div>
@@ -333,7 +334,7 @@ function Evidence({
                   <i style={{ background: colors[a.leg] }} />
                   {legName[a.leg]}
                 </th>
-                <td>{pct(a.net, 2)}</td>
+                <td data-sign={Math.sign(a.net)}>{a.net > 0 ? '+' : ''}{pct(a.net, 2)}</td>
                 <td>{pct(a.meanTarget)}</td>
                 <td>{pct(a.meanActual)}</td>
                 <td>{pct(a.drawdown, 2)}</td>
@@ -557,18 +558,23 @@ export function CapitalStudy({ onBack, onAccount }: { onBack: () => void; onAcco
   return (
     <section className="cs-work" aria-label="择时与资金管理">
       <div className="cs-heading">
-        <div>
-          <h2>择时与资金管理</h2>
-          <p>沿用每次选股的名单和相对权重，比较整个账户投入多少资金。</p>
+        <div className="pr-heading-left">
+          <div className="pr-heading-row">
+            <span className="pr-kicker">CAPITAL TIMING</span>
+            <h2>择时与资金管理</h2>
+          </div>
+          <p className="pr-heading-sub">沿用每次选股名单与相对权重，对比动态仓位、匹配固定仓位与原策略上限的扣费收益与回撤。</p>
         </div>
-        <button onClick={onBack}>返回研究总览</button>
-      </div>
-      <div className="cs-nav">
-        {['仓位对照实验', '历史市场状态'].map((s, i) => (
-          <button key={s} aria-pressed={market === Boolean(i)} onClick={() => showMarket(Boolean(i))}>
-            {s}
-          </button>
-        ))}
+        <div className="cs-head-actions">
+          <div className="cs-nav">
+            {['仓位对照实验', '历史市场状态'].map((s, i) => (
+              <button key={s} aria-pressed={market === Boolean(i)} onClick={() => showMarket(Boolean(i))}>
+                {s}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="cs-back" onClick={onBack}>返回研究总览</button>
+        </div>
       </div>
       {market ? (
         <MarketHistory />
@@ -615,14 +621,18 @@ export function CapitalStudy({ onBack, onAccount }: { onBack: () => void; onAcco
             </button>
           </div>
           {error && (
-            <p role="alert">
-              {error} <button onClick={() => refresh((n) => n + 1)}>重新读取</button>
-            </p>
+            <div className="pr-alert-card" role="alert">
+              <div className="pr-alert-copy">
+                <strong>仓位实验读取失败</strong>
+                <small>{error}</small>
+              </div>
+              <button type="button" onClick={() => refresh((n) => n + 1)}>重新读取</button>
+            </div>
           )}
           {visible ? (
             <Evidence key={visible.id} r={visible} onOpen={onAccount} onUpdate={setReport} />
           ) : (
-            <p role="status">
+            <p className="pr-loading-card" role="status">
               {!catalog || saved
                 ? '正在读取实验…'
                 : source

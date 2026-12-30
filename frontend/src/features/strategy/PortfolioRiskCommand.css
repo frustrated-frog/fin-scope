@@ -551,6 +551,191 @@
 }
 
 /* ============================================================================
+   Tab 3 & 4: 策略组合 (StrategyBasket) & 仓位管理 (CapitalStudy)
+   ============================================================================ */
+
+.strategy-mode-shell .sb-work,
+.strategy-mode-shell .cs-work {
+  display: grid;
+  gap: 12px;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+.strategy-mode-shell .sb-work > .sb-heading,
+.strategy-mode-shell .cs-work > .cs-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 0;
+  padding: 14px 18px;
+  border: 1px solid var(--pr-line);
+  border-radius: 13px;
+  background:
+    radial-gradient(ellipse 42% 120% at 4% 0%, rgba(91, 224, 207, 0.13), transparent 65%),
+    linear-gradient(155deg, rgba(20, 34, 48, 0.78), rgba(11, 19, 28, 0.88));
+  backdrop-filter: blur(12px) saturate(125%);
+  box-shadow: inset 0 1px 0 rgba(215, 236, 255, 0.1), 0 10px 24px rgba(4, 10, 18, 0.28);
+}
+
+.strategy-mode-shell :is(.sb-work > .sb-heading, .cs-work > .cs-heading) h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 740;
+  color: var(--pr-ink);
+}
+
+.strategy-mode-shell .sb-head-actions,
+.strategy-mode-shell .cs-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.strategy-mode-shell .sb-work .sb-switch,
+.strategy-mode-shell .cs-work .cs-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--pr-line);
+  border-radius: 9px;
+  background: var(--pr-inset);
+}
+
+.strategy-mode-shell .sb-work .sb-switch button,
+.strategy-mode-shell .cs-work .cs-nav button {
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--pr-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.strategy-mode-shell .sb-work .sb-switch button[aria-pressed="true"],
+.strategy-mode-shell .cs-work .cs-nav button[aria-pressed="true"] {
+  border-color: rgba(67, 143, 224, 0.55);
+  background: var(--pr-blue-soft);
+  color: #ffffff;
+  font-weight: 680;
+}
+
+.strategy-mode-shell .sb-work .sb-back,
+.strategy-mode-shell .cs-work .cs-back {
+  margin: 0;
+  padding: 5px 11px;
+  border: 1px solid var(--pr-line);
+  border-radius: 8px;
+  background: var(--pr-control);
+  color: var(--pr-ink-soft);
+  font-size: 12px;
+  font-weight: 560;
+}
+
+.strategy-mode-shell .sb-work .sb-back:hover,
+.strategy-mode-shell .cs-work .cs-back:hover {
+  border-color: rgba(91, 224, 207, 0.45);
+  color: #ffffff;
+}
+
+.strategy-mode-shell .sb-work .sb-builder,
+.strategy-mode-shell .sb-work .sb-panel,
+.strategy-mode-shell .sb-work .sb-plot,
+.strategy-mode-shell .cs-work .cs-controls,
+.strategy-mode-shell .cs-work .cs-results,
+.strategy-mode-shell .cs-work .cs-analysis,
+.strategy-mode-shell .cs-work .cs-deploy {
+  border: 1px solid var(--pr-line);
+  border-radius: 12px;
+  background: linear-gradient(155deg, rgba(20, 33, 46, 0.7), rgba(13, 21, 29, 0.84));
+  backdrop-filter: blur(12px) saturate(125%);
+  box-shadow: inset 0 1px 0 rgba(215, 236, 255, 0.08), 0 10px 24px rgba(4, 10, 18, 0.24);
+}
+
+.strategy-mode-shell .cs-work .cs-controls {
+  padding: 12px 16px;
+}
+
+.strategy-mode-shell .cs-work .cs-controls select {
+  background: var(--pr-control);
+  border-color: var(--pr-line);
+  border-radius: 8px;
+  color: var(--pr-ink);
+}
+
+.strategy-mode-shell .cs-work .cs-primary {
+  border: 1px solid rgba(91, 224, 207, 0.55);
+  background: linear-gradient(135deg, rgba(67, 143, 224, 0.92), rgba(50, 178, 174, 0.92));
+  color: #07131c;
+  font-weight: 700;
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgba(67, 143, 224, 0.28);
+}
+
+.strategy-mode-shell .cs-work .cs-results {
+  padding: 16px 18px;
+  display: grid;
+  gap: 14px;
+}
+
+.strategy-mode-shell .cs-work .cs-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.strategy-mode-shell .cs-work .cs-metrics > div {
+  padding: 12px 14px;
+  border: 1px solid var(--pr-line-soft);
+  border-top: 2px solid rgba(91, 224, 207, 0.45);
+  border-radius: 10px;
+  background: var(--pr-inset);
+}
+
+.strategy-mode-shell .cs-work .cs-metrics > div[data-sign="1"] {
+  border-top-color: rgba(244, 113, 116, 0.65);
+}
+
+.strategy-mode-shell .cs-work .cs-metrics > div[data-sign="-1"] {
+  border-top-color: rgba(52, 199, 123, 0.6);
+}
+
+.strategy-mode-shell .cs-work .cs-metrics > div.is-warn {
+  border-top-color: rgba(245, 184, 76, 0.6);
+}
+
+.strategy-mode-shell .cs-work .cs-metrics > div.is-warn strong {
+  color: var(--pr-warn);
+}
+
+.strategy-mode-shell .cs-work .cs-method {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--pr-line-soft);
+  border-left: 3px solid var(--pr-blue);
+  border-radius: 8px;
+  background: var(--pr-inset);
+  color: var(--pr-ink-soft);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.strategy-mode-shell .cs-work .cs-table {
+  border: 1px solid var(--pr-line-soft);
+  border-radius: 10px;
+  background: rgba(11, 19, 28, 0.56);
+  overflow-x: auto;
+}
+
+/* ============================================================================
    A-Share Polarity Unification Across All 8 Tabs
    ============================================================================ */
 

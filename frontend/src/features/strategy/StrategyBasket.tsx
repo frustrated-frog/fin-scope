@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { api } from '../../shared/api/client';
 import './StrategyBasket.css';
+import './PortfolioRiskCommand.css';
 import { PortfolioAllocation } from './PortfolioAllocation';
 
 const endpoint = '/api/quant/strategy-baskets';
@@ -638,27 +639,32 @@ export function StrategyBasket({ onBack }: { onBack: () => void }) {
   const dirty = JSON.stringify(draft) !== JSON.stringify(active);
   return (
     <section className="sb-work" aria-label="多策略组合观察">
-      <button className="sb-back" onClick={onBack}>
-        ← 研究总览
-      </button>
       <div className="sb-heading">
-        <div>
-          <h2>多策略组合观察</h2>
-          <p>把独立账本放在同一起点，查看组合收益、持仓重叠和回撤来源。</p>
-        </div>
-        {catalog && draft && (
-          <div className="sb-switch">
-            {(['HISTORY', 'FORWARD'] as Mode[]).map((m) => (
-              <button
-                key={m}
-                aria-pressed={draft.mode === m}
-                onClick={() => apply(defaults(m, catalog.sources))}
-              >
-                {modeName[m]}
-              </button>
-            ))}
+        <div className="pr-heading-left">
+          <div className="pr-heading-row">
+            <span className="pr-kicker">STRATEGY BASKET</span>
+            <h2>多策略组合观察</h2>
           </div>
-        )}
+          <p className="pr-heading-sub">把独立账本放在同一起点，查看组合净值、持仓穿透重叠与回撤来源。</p>
+        </div>
+        <div className="sb-head-actions">
+          {catalog && draft && (
+            <div className="sb-switch">
+              {(['HISTORY', 'FORWARD'] as Mode[]).map((m) => (
+                <button
+                  key={m}
+                  aria-pressed={draft.mode === m}
+                  onClick={() => apply(defaults(m, catalog.sources))}
+                >
+                  {modeName[m]}
+                </button>
+              ))}
+            </div>
+          )}
+          <button type="button" className="sb-back" onClick={onBack}>
+            ← 研究总览
+          </button>
+        </div>
       </div>
       {catalog && draft ? (
         <div className="sb-config">
