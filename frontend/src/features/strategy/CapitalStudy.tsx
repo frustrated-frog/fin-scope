@@ -100,8 +100,17 @@ function Trace({
   const values = series.flatMap((s) => s.values);
   const low = Math.min(0, ...values),
     high = Math.max(0, ...values);
-  const y = (v: number) => 66 - (55 * (v - low)) / (high - low || 1);
-  const x = (i: number) => 52 + (842 * i) / Math.max(1, days.length - 1);
+  const span = high - low || 0.01;
+  const y = (v: number) => 148 - (132 * (v - low)) / span;
+  const x = (i: number) => 56 + (836 * i) / Math.max(1, days.length - 1);
+  const ticks = [high, high - span / 3, high - (2 * span) / 3, low];
+  const primary = series[0];
+  const areaPath =
+    primary && days.length >= 2
+      ? `M ${x(0)},${y(0)} ` +
+        primary.values.map((v, i) => `L ${x(i)},${y(v)}`).join(' ') +
+        ` L ${x(days.length - 1)},${y(0)} Z`
+      : '';
   return (
     <figure className="cs-trace">
       <figcaption>
@@ -115,7 +124,7 @@ function Trace({
         </span>
       </figcaption>
       <svg
-        viewBox="0 0 904 82"
+        viewBox="0 0 904 168"
         role="img"
         aria-label={label + '，' + days[0] + ' 至 ' + days[days.length - 1]}
         onPointerDown={(event) => {
@@ -123,31 +132,37 @@ function Trace({
           const transform = svg.getScreenCTM();
           if (transform) {
             const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
-            select(Math.min(days.length - 1, Math.max(0, Math.round(((p.x - 52) / 842) * (days.length - 1)))));
+            select(Math.min(days.length - 1, Math.max(0, Math.round(((p.x - 56) / 836) * (days.length - 1)))));
           }
         }}
       >
-        {[...new Set([high, low])].map((v) => (
-          <g key={v}>
-            <line x1="52" x2="894" y1={y(v)} y2={y(v)} className="cs-grid" />
+        {ticks.map((v, idx) => (
+          <g key={idx}>
+            <line x1="56" x2="892" y1={y(v)} y2={y(v)} className="cs-grid" />
             <text x="0" y={y(v) + 4}>
               {pct(v)}
             </text>
           </g>
         ))}
+        {low < 0 && high > 0 && (
+          <line x1="56" x2="892" y1={y(0)} y2={y(0)} stroke="rgba(142, 166, 189, 0.42)" strokeDasharray="3 3" />
+        )}
+        {areaPath && <path d={areaPath} fill="rgba(91, 224, 207, 0.11)" />}
         {series.map((s) => (
           <polyline
             key={s.name}
             fill="none"
-            strokeWidth="2.3"
+            strokeWidth="2.5"
+            strokeLinejoin="round"
+            strokeLinecap="round"
             stroke={s.color}
             strokeDasharray={s.dashed ? '6 4' : undefined}
             points={s.values.map((v, i) => x(i) + ',' + y(v)).join(' ')}
           />
         ))}
-        <line x1={x(index)} x2={x(index)} y1="5" y2="73" className="cs-cursor" />
+        <line x1={x(index)} x2={x(index)} y1="8" y2="156" className="cs-cursor" />
         {series.map((s) => (
-          <circle key={s.name} cx={x(index)} cy={y(s.values[index])} r="3.2" fill={s.color} />
+          <circle key={s.name} cx={x(index)} cy={y(s.values[index])} r="4" fill={s.color} stroke="#0d151d" strokeWidth="1.5" />
         ))}
       </svg>
     </figure>
@@ -305,6 +320,46 @@ function Evidence({
           <strong>{pct(dynamic.drawdown, 2)}</strong>
         </div>
       </div>
+      {/* Hero 3-Arm Podium Showdown Cards */}
+      <div className="cs-podium-grid" aria-label="三组仓位方案对决">
+        {r.legs.map((a) => {
+          const isPrimary = a.leg === 'DYNAMIC';
+          const roleBadge = a.leg === 'DYNAMIC' ? '主方案 · 动态择时' : a.leg === 'MATCHED' ? '等仓基准' : '原策略对照';
+          return (
+            <article
+              key={a.leg}
+              className={`cs-podium-card${isPrimary ? ' is-primary' : ''}${leg === a.leg ? ' is-selected' : ''}`}
+              onClick={() => pickLeg(a.leg)}
+            >
+              <header>
+                <div className="cs-podium-name">
+                  <i style={{ background: colors[a.leg] }} />
+                  <strong>{legName[a.leg]}</strong>
+                </div>
+                <span className="cs-podium-role">{roleBadge}</span>
+              </header>
+              <div className="cs-podium-return" data-sign={Math.sign(a.net)}>
+                {a.net > 0 ? '+' : ''}{pct(a.net, 2)}
+              </div>
+              <div className="cs-podium-bar-wrap">
+                <div className="cs-podium-bar-label">
+                  <span>实际均仓 {pct(a.meanActual)}</span>
+                  <small>目标 {pct(a.meanTarget)}</small>
+                </div>
+                <div className="cs-podium-bar">
+                  <i style={{ width: `${Math.min(100, a.meanActual * 100)}%`, background: colors[a.leg] }} />
+                </div>
+              </div>
+              <div className="cs-podium-stats">
+                <span>回撤 <b>{pct(a.drawdown, 2)}</b></span>
+                <span>费用 <b>{money(a.fees)}</b></span>
+                <span>成交 <b>{a.fills} 笔</b></span>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
       <p className="cs-method">
         {explain[r.method]} 各组受原策略持股上限约束。开发期 {first} 至 {last} 共 {r.calibration.days}{' '}
         日，按日均目标仓位校准出固定上限 {pct(r.calibration.fixed)}。验证期各组从等额现金开始。

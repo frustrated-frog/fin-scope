@@ -668,143 +668,180 @@ export function StrategyBasket({ onBack }: { onBack: () => void }) {
           </button>
         </div>
       </div>
-      {catalog && draft ? (
-        <div className="sb-config">
-          <header>
-            <h3>期初配置</h3>
-            {catalog.saved.length > 0 && (
-              <select
-                aria-label="已保存的组合"
-                value=""
-                onChange={(e) => {
-                  const d = catalog.saved.find((s) => s.id === +e.target.value);
-                  if (d) {
-                    apply({ mode: d.mode, sleeves: d.sleeves });
-                  }
-                }}
-              >
-                <option value="">打开已保存组合</option>
-                {catalog.saved.map((s) => (
-                  <option value={s.id} key={s.id}>
-                    #{s.id} {modeName[s.mode]} ·{' '}
-                    {s.sleeves.map((v) => '#' + v.version + ' ' + v.bps / 100 + '%').join(' / ')}
-                  </option>
-                ))}
-              </select>
-            )}
-          </header>
-          <div className="sb-alloc">
-            {draft.sleeves.map((s, i) => (
-              <div key={i} className="sb-slot" style={{ borderTopColor: palette[i] }}>
-                <select
-                  aria-label={'策略 ' + (i + 1)}
-                  value={s.version}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      sleeves: draft.sleeves.map((v, j) => (j === i ? { ...v, version: +e.target.value } : v)),
-                    })
-                  }
-                >
-                  {sources.map((v) => (
-                    <option
-                      key={v.id}
-                      value={v.id}
-                      disabled={draft.sleeves.some((a, j) => j !== i && a.version === v.id)}
-                    >
-                      #{v.id} {v.name}
-                    </option>
-                  ))}
-                </select>
-                <label>
-                  <input
-                    aria-label={'策略 ' + (i + 1) + ' 权重'}
-                    type="number"
-                    min=".01"
-                    max="100"
-                    step=".01"
-                    value={s.bps ? s.bps / 100 : ''}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        sleeves: draft.sleeves.map((v, j) =>
-                          j === i ? { ...v, bps: Math.round(Number(e.target.value) * 100) } : v,
-                        ),
-                      })
-                    }
-                  />
-                  %
-                </label>
-                {draft.sleeves.length > 2 && (
-                  <button
-                    aria-label={'移除策略 ' + (i + 1)}
-                    onClick={() =>
-                      setDraft({
-                        ...draft,
-                        sleeves: equal(draft.sleeves.filter((_, j) => i !== j).map((v) => v.version)),
-                      })
-                    }
+      <div className="sb-studio-grid">
+        {/* Left Sticky Strategy Allocation Rail */}
+        <aside className="sb-rail" aria-label="策略组合配置栏">
+          {catalog && draft ? (
+            <div className="sb-config">
+              <header>
+                <span className="pf-rail-title">01 · 期初配置</span>
+                {catalog.saved.length > 0 && (
+                  <select
+                    aria-label="已保存的组合"
+                    value=""
+                    onChange={(e) => {
+                      const d = catalog.saved.find((s) => s.id === +e.target.value);
+                      if (d) {
+                        apply({ mode: d.mode, sleeves: d.sleeves });
+                      }
+                    }}
                   >
-                    ×
-                  </button>
+                    <option value="">打开已保存组合</option>
+                    {catalog.saved.map((s) => (
+                      <option value={s.id} key={s.id}>
+                        #{s.id} {modeName[s.mode]} ·{' '}
+                        {s.sleeves.map((v) => '#' + v.version + ' ' + v.bps / 100 + '%').join(' / ')}
+                      </option>
+                    ))}
+                  </select>
                 )}
+              </header>
+
+              {/* Live Proportional Stacked Allocation Bar */}
+              <div className="sb-weight-bar" aria-hidden="true">
+                {draft.sleeves.map((s, i) => (
+                  <i
+                    key={i}
+                    style={{
+                      width: `${total > 0 ? (s.bps / total) * 100 : 0}%`,
+                      background: palette[i % palette.length],
+                    }}
+                  />
+                ))}
               </div>
-            ))}
-          </div>
-          <div className="sb-actions">
-            <button
-              disabled={draft.sleeves.length >= 4 || draft.sleeves.length >= sources.length}
-              onClick={() => {
-                const next = sources.find((v) => !draft.sleeves.some((s) => s.version === v.id));
-                if (next) {
-                  setDraft({ ...draft, sleeves: equal([...draft.sleeves.map((v) => v.version), next.id]) });
-                }
-              }}
-            >
-              ＋ 加入策略
-            </button>
-            <button onClick={() => setDraft({ ...draft, sleeves: equal(draft.sleeves.map((v) => v.version)) })}>
-              等权分配
-            </button>
-            <span>
-              合计 {(total / 100).toFixed(2)}%{dirty ? ' · 待计算' : ''}
-            </span>
-            <button className="sb-accent" disabled={!valid || loading} onClick={() => apply(draft)}>
-              计算组合
-            </button>
-            <button disabled={!report || dirty || saving} onClick={save}>
-              {saving ? '保存中…' : '保存组合'}
-            </button>
-            {note && <small role="status">{note}</small>}
-          </div>
-          {draft.sleeves.length >= 2 &&
-            draft.sleeves.every(
-              (s) =>
-                sources.find((v) => v.id === s.version)?.family &&
-                sources.find((v) => v.id === s.version)?.family ===
-                  sources.find((v) => v.id === draft.sleeves[0].version)?.family,
-            ) && <p>所选版本属于同一策略家族，比较结果包含规则或仓位配置的差异。</p>}
+
+              <div className="sb-alloc">
+                {draft.sleeves.map((s, i) => (
+                  <div key={i} className="sb-slot" style={{ borderLeftColor: palette[i] }}>
+                    <select
+                      aria-label={'策略 ' + (i + 1)}
+                      value={s.version}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          sleeves: draft.sleeves.map((v, j) => (j === i ? { ...v, version: +e.target.value } : v)),
+                        })
+                      }
+                    >
+                      {sources.map((v) => (
+                        <option
+                          key={v.id}
+                          value={v.id}
+                          disabled={draft.sleeves.some((a, j) => j !== i && a.version === v.id)}
+                        >
+                          #{v.id} {v.name}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="sb-slot-foot">
+                      <label>
+                        <input
+                          aria-label={'策略 ' + (i + 1) + ' 权重'}
+                          type="number"
+                          min=".01"
+                          max="100"
+                          step=".01"
+                          value={s.bps ? s.bps / 100 : ''}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              sleeves: draft.sleeves.map((v, j) =>
+                                j === i ? { ...v, bps: Math.round(Number(e.target.value) * 100) } : v,
+                              ),
+                            })
+                          }
+                        />
+                        <span>%</span>
+                      </label>
+                      {draft.sleeves.length > 2 && (
+                        <button
+                          type="button"
+                          aria-label={'移除策略 ' + (i + 1)}
+                          onClick={() =>
+                            setDraft({
+                              ...draft,
+                              sleeves: equal(draft.sleeves.filter((_, j) => i !== j).map((v) => v.version)),
+                            })
+                          }
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="sb-rail-meta">
+                <span>
+                  合计 <b className={total === 10000 ? 'is-ok' : 'is-warn'}>{(total / 100).toFixed(2)}%</b>
+                  {dirty ? ' · 待计算' : ''}
+                </span>
+                <div className="sb-rail-mini-btns">
+                  <button
+                    type="button"
+                    disabled={draft.sleeves.length >= 4 || draft.sleeves.length >= sources.length}
+                    onClick={() => {
+                      const next = sources.find((v) => !draft.sleeves.some((s) => s.version === v.id));
+                      if (next) {
+                        setDraft({ ...draft, sleeves: equal([...draft.sleeves.map((v) => v.version), next.id]) });
+                      }
+                    }}
+                  >
+                    ＋ 加入策略
+                  </button>
+                  <button type="button" onClick={() => setDraft({ ...draft, sleeves: equal(draft.sleeves.map((v) => v.version)) })}>
+                    等权分配
+                  </button>
+                </div>
+              </div>
+
+              <div className="sb-rail-cta">
+                <button type="button" className="sb-accent" disabled={!valid || loading} onClick={() => apply(draft)}>
+                  计算组合
+                </button>
+                <button type="button" disabled={!report || dirty || saving} onClick={save}>
+                  {saving ? '保存中…' : '保存组合'}
+                </button>
+              </div>
+              {note && <small className="sb-note" role="status">{note}</small>}
+              {draft.sleeves.length >= 2 &&
+                draft.sleeves.every(
+                  (s) =>
+                    sources.find((v) => v.id === s.version)?.family &&
+                    sources.find((v) => v.id === s.version)?.family ===
+                      sources.find((v) => v.id === draft.sleeves[0].version)?.family,
+                ) && <p className="sb-family-hint">所选版本属于同一策略家族，比较结果包含规则或仓位配置的差异。</p>}
+            </div>
+          ) : (
+            !error && <p className="pr-loading-card" role="status">正在读取策略账本…</p>
+          )}
+        </aside>
+
+        {/* Right Full-Height Live Portfolio Lab Canvas */}
+        <div className="sb-canvas">
+          {dirty && report && <p className="pr-loading-card">下方仍显示上次计算的组合。调整完成后点击「计算组合」更新结果。</p>}
+          {loading && <p className="pr-loading-card" role="status">正在对齐收盘并核对各策略账本…</p>}
+          {error && (
+            <div className="pr-alert-card" role="alert">
+              <div className="pr-alert-copy">
+                <strong>组合账本读取失败</strong>
+                <small>{error}</small>
+              </div>
+              <button type="button" onClick={() => (active ? setActive({ ...active }) : setReload((x) => x + 1))}>重试</button>
+            </div>
+          )}
+          {report && active && <Results key={JSON.stringify(active)} report={report} definition={active} />}
+          {draft && catalog && (
+            <PortfolioAllocation
+              key={'allocation-' + JSON.stringify(draft)}
+              source={draft.mode}
+              names={Object.fromEntries(sources.map(s => [String(s.id), s.name + ' · #' + s.id]))}
+              initial={draft.sleeves.map(s => ({ key: String(s.version), weight: s.bps / 100 }))}
+            />
+          )}
         </div>
-      ) : (
-        !error && <p role="status">正在读取策略账本…</p>
-      )}
-      {draft && catalog && (
-        <PortfolioAllocation
-          key={'allocation-' + JSON.stringify(draft)}
-          source={draft.mode}
-          names={Object.fromEntries(sources.map(s => [String(s.id), s.name + ' · #' + s.id]))}
-          initial={draft.sleeves.map(s => ({ key: String(s.version), weight: s.bps / 100 }))}
-        />
-      )}
-      {dirty && report && <p>下方仍显示上次计算的组合。调整完成后点击「计算组合」更新结果。</p>}
-      {loading && <p role="status">正在对齐收盘并核对各策略账本…</p>}
-      {error && (
-        <p role="alert">
-          {error}{' '}
-          <button onClick={() => (active ? setActive({ ...active }) : setReload((x) => x + 1))}>重试</button>
-        </p>
-      )}
-      {report && active && <Results key={JSON.stringify(active)} report={report} definition={active} />}
+      </div>
     </section>
   );
 }
