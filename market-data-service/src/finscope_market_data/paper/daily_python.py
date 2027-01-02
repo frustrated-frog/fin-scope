@@ -1,7 +1,9 @@
 """Schedule complete Python research using the existing isolated experiment worker."""
+import asyncio
 from collections import Counter
 from datetime import date, datetime, time, timedelta
 import json
+import logging
 from math import isfinite
 import re
 from subprocess import TimeoutExpired
@@ -169,6 +171,22 @@ def research_day(day):
     return previous_session(day + timedelta(days=1)) == day
 
 
+async def maintain(jobs, stop):
+    """Archive settlement, provider failures and its backoff must not delay new research."""
+    while not stop.is_set():
+        now = datetime.now(SHANGHAI)
+        try:
+            if now.hour >= 20:
+                await asyncio.to_thread(queue, jobs, now)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Research scheduling failed day=%s error=%s",
+                                                now.date(), type(exc).__name__)
+        try:
+            await asyncio.wait_for(stop.wait(), 180)
+        except TimeoutError:
+            continue
+
+
 def queue(jobs, now):
     day = now.date()
     if now.time() < time(20) or not research_day(day):
@@ -183,7 +201,8 @@ def queue(jobs, now):
     cutoff = datetime.combine(day, time(15), SHANGHAI)
     regular = jobs.submit(dict(
         dailyPython=True, researchSdk=5, researchDate=str(day), researchCutoff=cutoff.isoformat(),
-        origin="每日 Astra · 完整 Python 策略研究", capital=DEFAULT_CAPITAL, strategyCapital=True, autoStart=False,
+        independentDaily=True, origin="每日 Astra · 完整 Python 策略研究",
+        capital=DEFAULT_CAPITAL, strategyCapital=True, autoStart=False,
     ), "daily-python:" + str(day))
     with jobs.lab.db() as db:
         row = db.execute("SELECT state,json_type(request,'$.dynamicParent') FROM paper_job WHERE id=?",

@@ -15,7 +15,8 @@ VERSION = "LOCAL_DISCOVERY_V1"
 METRIC = "NET"
 CRITERION = "同本金、同股票池和撮合规则，两组均有成交且成交不同。留出段主策略扣费净额未超过对照则未达目标。"
 GUIDE = """
-本轮是全市场新机制研究。只从提供的本地线索中选一条，按其 id 和 mechanism 原样填写 sourceId、mechanism。
+本轮是全市场新机制研究。只从提供的线索中选一条，按其 id 和 mechanism 原样填写 sourceId、mechanism。
+文献只提供待检验的方向，日期为发表年份。需按本地可用字段提出新规则，明确代理变量与原研究的区别。
 pool 固定 MARKET_DAILY，baseVersion 固定为 0。不要延续旧版本，不要使用旧成交的证券代码筛选。
 说明可检验的经济解释，独立设计择股、持有、退出及仓位，写出唯一对照差别和失败反例。
 window 的开发和留出区间已按指数实际交易日切分，均独立从现金开始。不可另设日期、交易费用、整手或撮合假设。
@@ -88,6 +89,22 @@ def check_window(request, days):
         raise ValueError("研究交易日与选题时冻结的开发及留出区间不一致")
 
 
+def independent_sources(db, root, cutoff, start):
+    """Prefer the least recently tested mechanism. Never select by holdout returns."""
+    cards = [c for c in observations.discover(db, root, cutoff, start)
+             if c["id"] != observations.FLOWS and c["end"] < start]
+    cards.extend(observations.prior_methods(start))
+    recent = db.execute("""
+        SELECT request->>'$.direction.mechanism',max(id) FROM paper_job
+        WHERE auto_key GLOB 'daily-python:*' AND created<? AND request->>'$.researchDate'<?
+          AND json_type(request,'$.discoveryPlan')='object' AND json_type(request,'$.programs')='array'
+        GROUP BY 1
+    """, (cutoff.isoformat(), cutoff.date().isoformat()))
+    used = dict(recent)
+    oldest = min((used.get(c["mechanism"], 0) for c in cards), default=0)
+    return [c for c in cards if used.get(c["mechanism"], 0) == oldest]
+
+
 def propose(jobs, request, cutoff, available, invoke, choose_direction, windows=()):
     pool = available.get("MARKET_DAILY")
     if (
@@ -102,19 +119,24 @@ def propose(jobs, request, cutoff, available, invoke, choose_direction, windows=
         return None
     with jobs.lab.db() as db:
         jobs.schema(db)
-        if not due(db, cutoff):
+        independent = request.get("independentDaily")
+        if not independent and not due(db, cutoff):
             return None
         programs, last = previous(db, cutoff)
         extended = None
-        for candidate in windows:
-            earlier = observations.discover(db, jobs.lab.path.parent, cutoff, candidate["start"])
-            # A flow study requires a separate raw tape. Preserve rotation to a different source.
-            cards = [c for c in earlier if c["id"] not in (observations.FLOWS, last) and c["end"] < candidate["start"]]
-            if cards:
-                extended = candidate
-                break
-        if not extended:
-            cards = observations.discover(db, jobs.lab.path.parent, cutoff, pool["start"])
+        if independent:
+            extended = windows[0] if windows else None
+            cards = independent_sources(db, jobs.lab.path.parent, cutoff, (extended or pool)["start"])
+        else:
+            for candidate in windows:
+                earlier = observations.discover(db, jobs.lab.path.parent, cutoff, candidate["start"])
+                # A flow study requires a separate raw tape. Preserve rotation to a different source.
+                cards = [c for c in earlier if c["id"] not in (observations.FLOWS, last) and c["end"] < candidate["start"]]
+                if cards:
+                    extended = candidate
+                    break
+            else:
+                cards = observations.discover(db, jobs.lab.path.parent, cutoff, pool["start"])
     if not cards:
         return None
     end = request["researchDate"]
@@ -316,6 +338,7 @@ def scope(request):
             "programs",
             "discoveryPlan",
             "dailyWindow",
+                "independentDaily",
         )
     }
 

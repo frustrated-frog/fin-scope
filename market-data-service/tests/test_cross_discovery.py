@@ -99,6 +99,25 @@ def candidate(field="industry"):
     return cross_protocol.AuthoredProgram.model_validate(data)
 
 
+def test_evening_slot_locks_long_window_and_rotates_without_using_holdout(jobs, monkeypatch):
+    history = discovery.cross_history_window
+    days = [str(CUTOFF.date() - timedelta(days=i)) for i in range(239, -1, -1)]
+    window = history.describe(days, 60)
+    monkeypatch.setattr(history, "options", lambda *_: [window])
+    auto = daily_python.queue(jobs, CUTOFF.replace(hour=20))
+    with jobs.lab.db() as db:
+        request = json.loads(db.execute("SELECT request FROM paper_job WHERE id=?", (auto["jobId"],)).fetchone()[0])
+    plan = daily_python.prepare(jobs, request, lambda *_: choose(sourceId="nber-30917"))
+    assert plan["dailyWindow"] == window and plan["discoveryPlan"]["window"] == window
+    assert len(plan["discoveryPlan"]["offered"]) == 4
+    assert plan["researchStart"] == days[0] and "dynamicParent" not in plan
+    assert all(source["end"] < days[0] for source in plan["discoveryPlan"]["offered"])
+    revision(jobs, "2026-12-18", discoveryPlan={"source": "nber-30917"}, direction=plan["direction"])
+    with jobs.lab.db() as db:
+        choices = discovery.independent_sources(db, jobs.lab.path.parent, CUTOFF, days[0])
+    assert {c["mechanism"] for c in choices} == {"风险溢价", "信息优势", "资金行为"}
+
+
 def test_long_window_avoids_lookahead_and_preserves_short_source_fallback(jobs, monkeypatch):
     history = discovery.cross_history_window
     days = [str(CUTOFF.date() - timedelta(days=i)) for i in range(239, -1, -1)]

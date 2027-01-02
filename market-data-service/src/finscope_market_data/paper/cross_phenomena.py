@@ -23,6 +23,27 @@ MAX_SESSIONS = 180
 INPUT_ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError)
 
 
+def prior_methods(before):
+    """Use the end of the publication year as a conservative cutoff. No local performance claims."""
+    methods = (
+        (11683, 2005, "信息优势", "披露后的低关注漂移", ["filing_age", "earnings_yoy", "amount_ratio_20"],
+         "盈利改善披露后，成交额反应较弱的股票是否有延迟定价？", "只移除成交额确认条件", "低关注也可能意味着流动性不足"),
+        (15940, 2010, "风险溢价", "盈利质量与估值", ["cash_roa_ttm", "pb"],
+         "同估值区间内，现金回报率能否识别便宜但经营恶化的公司？", "价值排序不加现金回报率", "现金流受季节性影响"),
+        (17653, 2011, "资金行为", "短期抛压和流动性补偿", ["return_1", "amount_ratio_20", "volatility_20"],
+         "异常成交伴随的短期下跌在不同波动状态下是否有不同的反转幅度？", "只取消波动状态限制", "基本面冲击可能持续"),
+        (30917, 2023, "行为偏差", "同行业内的短期反转", ["industry", "momentum_5"],
+         "剔除同期行业波动后，短期落后者是否更快修复？", "同一股票池按原始涨跌幅排序", "行业内可能发生持续分化"),
+    )
+    for number, year, mechanism, title, inputs, idea, contrast, risk in methods:
+        if f"{year}-12-31" < before:
+            card = dict(id=f"nber-{number}", kind="研究文献", mechanism=mechanism, title=title,
+                        url=f"https://www.nber.org/papers/w{number}", start=f"{year}-01-01", end=f"{year}-12-31",
+                        inputs=inputs, idea=idea, contrast=contrast, counterexample=risk,
+                        detail=f"NBER 工作论文 {number}（{year} 年）。采用本地可用字段设计独立检验，A 股效果未知。")
+            yield {**card, "fingerprint": digest(card)}
+
+
 def observation(key, title, mechanism, idea, contrast, risk, fields, first, last, sample, summary, *, job=None):
     return {
         "id": key,

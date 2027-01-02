@@ -61,14 +61,18 @@ def test_formula_is_numeric_only():
             compile_score(expr)
 
 
-def test_saved_proposal_is_reused(tmp_path):
-    from finscope_market_data.paper.alpha_daily import propose, save
+def test_archive_settlement_keeps_old_proposals_without_authoring(tmp_path, monkeypatch):
+    from finscope_market_data.paper import alpha_daily as archive
 
     path = tmp_path / "alpha-daily"
     path.mkdir()
     saved = {"spec": {"title": "趋势"}}
-    save(path / "2026-12-02.json", saved)
-    assert propose(tmp_path, "2026-12-02") == saved
+    archive.save(path / "2026-12-02.json", saved)
+    archive.save(tmp_path / "alpha-baseline.json", {})
+    monkeypatch.setattr(archive, "Panel", lambda _, end: SimpleNamespace(days=[end]))
+    archive.settle_archive(tmp_path, "2026-12-31", "2026-12-30")
+    assert [archive.get(f) for f in path.iterdir()] == [saved]
+    assert archive.get(tmp_path / "alpha-status.json")["scope"] == "ARCHIVE"
 
 
 def test_live_open_missed_day_never_creates_fills(monkeypatch):
