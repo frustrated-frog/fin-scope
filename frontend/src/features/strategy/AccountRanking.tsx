@@ -79,7 +79,7 @@ export function AccountRanking({ selected, onOpen, onChange, scope }: Props) {
   return (
     <section className="rw-panel ot-terminal account-ranking" aria-label="账户绩效与管理">
       <header>
-        <h4>账户绩效与管理</h4>
+        <div className="pa-panel-title"><span className="pa-kicker">RANKING &amp; CONTROL</span><h4>账户绩效与管理</h4></div>
         <span>模拟 · 15:00 收盘 · {span > 0 && `${span} 个收益日 · `}沪深 300
           <b data-sign={Math.sign(data?.benchmark ?? 0)}>{pct(data?.benchmark ?? null)}</b>
         </span>
@@ -186,7 +186,7 @@ export function AccountRanking({ selected, onOpen, onChange, scope }: Props) {
         <p>{error || '正在核对账户收盘记录…'}{error && <button onClick={() => update(v => v + 1)}>重试</button>}</p>
       )}
       {pending && (!scope || scope.has(pending.id)) && (
-        <div className="ot-controls">
+        <div className="ot-controls pa-confirm-bar">
           <strong>{pending.id}</strong>
           <span>
             {pending.action === 'SUCCESSOR'

@@ -81,7 +81,14 @@ export function ForwardExcess({ regular, research, preferredPair = [] }: {
   const chart = alignForward(curve(left?.id), curve(right?.id));
   return (
     <details className="rw-disclosure" onToggle={(e) => expand(e.currentTarget.open)}>
-      <summary>开户后超额收益对照 · 沪深 300</summary>
+      <summary>
+        <span>开户后超额收益对照 · 沪深 300</span>
+        {left && right && (
+          <span className="pa-excess-preview">
+            {left.name} vs {right.name}
+          </span>
+        )}
+      </summary>
       {open && (
         <div className="rw-body">
           <div className="rw-tools">
@@ -119,8 +126,8 @@ export function ForwardExcess({ regular, research, preferredPair = [] }: {
               height={170}
               baseline={0}
               lines={[
-                { name: left.name, color: '#52adff', values: chart.left },
-                { name: right.name, color: '#b99add', values: chart.right },
+                { name: left.name, color: '#5be0cf', values: chart.left },
+                { name: right.name, color: '#f5b84c', values: chart.right },
               ]}
             />
           )}

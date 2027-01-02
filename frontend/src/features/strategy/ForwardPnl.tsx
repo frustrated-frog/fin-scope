@@ -11,7 +11,8 @@ export interface ObservedPnl {
   residual: number | null;
   missedBars: number;
 }
-const amount = (v: number) =>
+const amount = (v: number, signed = false) =>
+  (signed && v > 0 ? '+' : '') +
   v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const moment = (at: string) => at.slice(5, 16).replace('T', ' ');
 export function ForwardPnl({ value: r, name }: { value: ObservedPnl; name: (code: string) => string }) {
@@ -27,7 +28,7 @@ export function ForwardPnl({ value: r, name }: { value: ObservedPnl; name: (code
         <div className="wf-kpis">
           <div>
             <span>扣费前盈亏（元）</span>
-            <strong>{amount(r.beforeFees)}</strong>
+            <strong data-sign={Math.sign(r.beforeFees)}>{amount(r.beforeFees, true)}</strong>
           </div>
           <div>
             <span>成交费用（元）</span>
@@ -35,7 +36,7 @@ export function ForwardPnl({ value: r, name }: { value: ObservedPnl; name: (code
           </div>
           <div>
             <span>扣费后盈亏（元）</span>
-            <strong>{amount(r.net)}</strong>
+            <strong data-sign={Math.sign(r.net)}>{amount(r.net, true)}</strong>
           </div>
         </div>
         <p>
@@ -61,7 +62,7 @@ export function ForwardPnl({ value: r, name }: { value: ObservedPnl; name: (code
                     {r.stocks.map((stock) => (
                       <tr key={stock.code}>
                         <th>{name(stock.code)}</th>
-                        <td>{amount(stock.net)}</td>
+                        <td data-sign={Math.sign(stock.net)}>{amount(stock.net, true)}</td>
                         <td>{amount(stock.fees)}</td>
                       </tr>
                     ))}

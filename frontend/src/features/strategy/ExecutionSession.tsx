@@ -106,7 +106,7 @@ export function ExecutionSession({
             ['累计收益', pct(capital > 0 ? point.equity / capital - 1 : null)],
             ['现金（元）', amount(point.cash ?? null)],
             ['股票市值（元）', amount(values[i])],
-            ['总仓位', pct(values[i] == null || point.equity <= 0 ? null : values[i]! / point.equity)],
+            ['总仓位', values[i] == null || point.equity <= 0 ? '—' : ((values[i]! / point.equity) * 100).toFixed(2) + '%'],
           ].map(([label, v]) => (
             <div key={label}>
               <dt>{label}</dt>

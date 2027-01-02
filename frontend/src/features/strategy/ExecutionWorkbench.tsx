@@ -5,6 +5,7 @@ import { amount, pct } from './deskPerformance';
 import { useAccountMonitors } from './accountMonitors';
 import { lifecycleLabel, type PaperVersion } from './PaperLab';
 import { paperTierLabels, paperTierNote } from './paperTier';
+import './PaperOperationsCommand.css';
 
 const accountGroups = ['全部账户', ...Object.values(paperTierLabels), '研究模拟', 'AI 管理', '固定规则'];
 
@@ -75,8 +76,103 @@ export function ExecutionWorkbench({ accounts, selected, loading, error, onSelec
   const pending = loading || regular.some(v => snapshots[v.id] === undefined);
   const awaitingClose = !alpha.length && regular.length > 0 && regular.every(v =>
     v.paperTier && v.lifecycle === 'RUNNING' && v.status === '等待首次收盘决策');
-  return <><div className="rw-desk rw-fleet">
-    <section className="rw-panel rw-records rw-accounts"><header><h4>模拟账户对照</h4><span>{alpha.length + regular.length} / {accounts.length + research.length} 个独立账户 · 人民币</span></header>
+  const runningRegular = accounts.filter(v => lifecycleLabel(v) === '模拟中').length;
+  const runningResearch = research.filter(a => a.lifecycle === 'RUNNING' || !a.lifecycle).length;
+  const totalCount = accounts.length + research.length;
+  const runningCount = runningRegular + runningResearch;
+  const stoppedCount = Math.max(0, totalCount - runningCount);
+
+  let fleetPnl = 0;
+  let fleetMeasured = 0;
+  let fleetWins = 0;
+  let fleetFlat = 0;
+  let fleetLosses = 0;
+  let totalFills = 0;
+  let totalBlocked = 0;
+  let missedAccounts = 0;
+  for (const v of regular) {
+    const s = snapshots[v.id];
+    if (s?.pnl != null && Number.isFinite(s.pnl)) {
+      fleetMeasured += 1;
+      fleetPnl += s.pnl;
+      if (s.pnl > 0.005) {
+        fleetWins += 1;
+      } else if (s.pnl < -0.005) {
+        fleetLosses += 1;
+      } else {
+        fleetFlat += 1;
+      }
+    }
+    if (s?.fills) {
+      totalFills += s.fills;
+    }
+    if (s?.blocked) {
+      totalBlocked += s.blocked;
+    }
+    if (s?.missed && s.missed > 0) {
+      missedAccounts += 1;
+    }
+  }
+  const distDenom = Math.max(1, fleetWins + fleetFlat + fleetLosses);
+
+  return <>
+    <section className="pa-fleet-kpis" aria-label="模拟账户运行总览">
+      <article className="pa-kpi-card">
+        <div className="pa-kpi-top">
+          <span>独立模拟账户</span>
+          <span className="pa-kpi-badge">FLEET</span>
+        </div>
+        <strong>{loading ? '—' : `${runningCount} / ${totalCount}`}<em>户</em></strong>
+        <span className="pa-kpi-sub">
+          运行中 {runningCount} 户{stoppedCount > 0 ? ` · 停用/风控 ${stoppedCount} 户` : ' · 全部正常运行'}
+        </span>
+      </article>
+      <article className="pa-kpi-card" data-sign={Math.sign(fleetPnl)}>
+        <div className="pa-kpi-top">
+          <span>当前筛选当日盈亏</span>
+          <span className="pa-kpi-badge">PNL</span>
+        </div>
+        <strong data-sign={Math.sign(fleetPnl)}>
+          {fleetMeasured ? amount(fleetPnl, true) : '—'}
+          {fleetMeasured > 0 && <em>元</em>}
+        </strong>
+        <div className="pa-dist-bar" aria-hidden="true">
+          <span className="is-up" style={{ width: `${(fleetWins / distDenom) * 100}%` }} />
+          <span className="is-flat" style={{ width: `${(fleetFlat / distDenom) * 100}%` }} />
+          <span className="is-down" style={{ width: `${(fleetLosses / distDenom) * 100}%` }} />
+        </div>
+        <span className="pa-kpi-sub">
+          {fleetMeasured ? `盈 ${fleetWins} · 平 ${fleetFlat} · 亏 ${fleetLosses}` : '等待盘中估值汇总'}
+        </span>
+      </article>
+      <article className="pa-kpi-card">
+        <div className="pa-kpi-top">
+          <span>当日撮合与拦截</span>
+          <span className="pa-kpi-badge">FILLS</span>
+        </div>
+        <strong>{totalFills}<em>笔成交</em></strong>
+        <span className="pa-kpi-sub">
+          未成交/拦截 {totalBlocked} 笔 · 筛选内 {alpha.length + regular.length} 户
+        </span>
+      </article>
+      <article className={`pa-kpi-card${missedAccounts > 0 ? ' is-warn' : ''}`}>
+        <div className="pa-kpi-top">
+          <span>运行健康监控</span>
+          <span className={`pa-kpi-badge${missedAccounts > 0 ? ' is-warn' : ''}`}>
+            {missedAccounts > 0 ? 'ALERT' : 'HEALTHY'}
+          </span>
+        </div>
+        <strong>{missedAccounts}<em>户漏跑</em></strong>
+        <span className="pa-kpi-sub">
+          {missedAccounts > 0 ? '请点击右侧漏跑记录核查缺口' : '最近到期交易日无漏跑告警'}
+        </span>
+      </article>
+    </section>
+
+    <div className="rw-desk rw-fleet">
+    <section className="rw-panel rw-records rw-accounts"><header>
+      <div className="pa-panel-title"><span className="pa-kicker">LIVE FLEET</span><h4>模拟账户对照</h4></div>
+      <span>{alpha.length + regular.length} / {totalCount} 个独立账户 · 人民币</span></header>
       <div className="rw-tools ar-account-filters"><div className="rw-switch" role="group" aria-label="账户类型">{accountGroups.map(g=>
         <button key={g} aria-pressed={group===g} onClick={()=>chooseGroup(g)}>{g} {visibleRegular(g).length + visibleResearch(g).length}</button>)}</div>
         <input type="search" aria-label="搜索模拟账户" placeholder="策略、账户或研究 #编号" value={search} onChange={e => {
@@ -90,14 +186,20 @@ export function ExecutionWorkbench({ accounts, selected, loading, error, onSelec
         <tbody>{alpha.map(a=>{
           const last=a.curve[a.curve.length-1], prior=a.curve[a.curve.length-2];
           const latest=a.sessions.find(s=>s.day===last?.day), exposure=a.equity>0 ? (a.equity-a.cash-(a.receivable??0))/a.equity : null;
+          const dayPnl = last ? (last.net - (prior?.net ?? 0)) * a.capital : null;
+          const stateLabel = ({OPENED:'已开户',RUNNING:'运行中',RISK_STOP:'风险停止',PAUSED:'已暂停',STOPPED:'已停止'} as Record<string,string>)[a.lifecycle??''] ?? a.sessions[0]?.status ?? a.state;
+          const isRunning = a.lifecycle === 'RUNNING' || (!a.lifecycle && stateLabel === '运行中');
+          const isStopped = a.lifecycle === 'RISK_STOP' || a.lifecycle === 'STOPPED';
           return <tr key={a.id} data-pick={alphaId===a.id?'main':undefined} onClick={()=>selectAlpha?.(a.id)}>
-            <th><button aria-pressed={alphaId===a.id} onClick={e=>{e.stopPropagation();selectAlpha?.(a.id);}}><small>研究</small>{a.title}</button>
-              <span className="rw-account-meta"><i className="rw-state" title={a.state}>{({OPENED:'已开户',RUNNING:'运行中',RISK_STOP:'风险停止',PAUSED:'已暂停',STOPPED:'已停止'} as Record<string,string>)[a.lifecycle??''] ?? a.sessions[0]?.status ?? a.state}</i><small>本金 {amount(a.capital)} 元</small><time>{last?.day??a.first+' 起'}</time></span></th>
+            <th><button aria-pressed={alphaId===a.id} title={a.title} onClick={e=>{e.stopPropagation();selectAlpha?.(a.id);}}><small className="is-ai">研究</small><span>{a.title}</span></button>
+              <span className="rw-account-meta"><i className="rw-state" data-running={isRunning} data-stopped={isStopped} title={a.state}>{stateLabel}</i><small>本金 {a.capital % 10000 === 0 ? `${a.capital / 10000} 万元` : `${amount(a.capital)} 元`}</small><time>{last?.day?.slice(5) ?? a.first.slice(5) + ' 起'}</time></span></th>
             <td>{a.curve.length>=2?<AccountTrend values={a.curve.slice(-20).map(p=>({at:p.day,equity:(1+p.net)*a.capital}))}/>:<small>等待收盘</small>}</td>
             <td>{amount(a.equity)}</td><td data-sign={Math.sign(last?.net??0)}>{pct(last?.net??null)}</td>
-            <td>{pct(exposure).replace('+','')}</td><td>{amount(last?(last.net-(prior?.net??0))*a.capital:null,true)}</td>
+            <td><div className="rw-exposure">{exposure == null ? '—' : (100 * exposure).toFixed(1) + '%'}
+              {exposure != null && <i><b style={{width: Math.min(100, Math.max(0, exposure * 100)) + '%'}}/></i>}</div></td>
+            <td data-sign={Math.sign(dayPnl ?? 0)}>{amount(dayPnl, true)}</td>
             <td>{latest?.orders.filter(o=>o.action==='成交').length??'—'}</td><td>{latest?.orders.filter(o=>o.action==='未成交').length??'—'}</td>
-            <td>{latest ? Number(latest.status.includes('漏跑')) : '—'}</td></tr>;
+            <td data-alert={!!latest?.status.includes('漏跑')}>{latest ? Number(latest.status.includes('漏跑')) : '—'}</td></tr>;
         })}{regular.map(v => {
           const s = snapshots[v.id], book = v.book, exposure = stockExposure(book);
           const net = book && v.spec.capital > 0 ? book.equity / v.spec.capital - 1 : null;
@@ -130,7 +232,8 @@ export function ExecutionWorkbench({ accounts, selected, loading, error, onSelec
       {!alpha.length && !regular.length && <p role="status">{loading ? '正在读取模拟账户…' : '当前筛选没有账户。'}</p>}
       <footer>{hasFailed ? '部分账户日内明细读取失败，稍后自动重试。' : '盈亏和成交按行内日期统计，未提交不计入未成交。漏跑按最近到期交易日统计。'}</footer>
     </section>
-    <section className="rw-panel rw-fills"><header><h4>最近执行记录</h4>
+    <section className="rw-panel rw-fills"><header>
+      <div className="pa-panel-title"><span className="pa-kicker">LIVE TAPE</span><h4>最近执行记录</h4></div>
       <div className="rw-switch">{['全部','信号','成交','未提交','未成交','漏跑'].map(action => <button key={action} aria-pressed={filter === action}
         onClick={() => setFilter(action)}>{action}</button>)}</div></header>
       <div className="rw-tape">{events.slice(0,12).map((e,i) => <button key={[e.id,e.at,i].join('/')} onClick={() => typeof e.id==='number' ? onSelect(e.id,e.at.slice(0,10)) : selectAlpha?.(e.id,'day' in e && typeof e.day==='string' ? e.day : e.at.slice(0,10))}>

@@ -96,6 +96,7 @@ export interface PaperVersion {
   researchJob?: number;
   isControl?: boolean;
   hasBacktest?: boolean;
+  backtestRemovedAt?: string | null;
   modelFeatures?:string[];
   modelFormulas?:Record<string,{formula:string;reason:string}>;
   modelWeights?:number[];
@@ -374,8 +375,9 @@ function valueTone(value: number) {
   return value < 0 ? 'negative' : 'neutral';
 }
 
-function LedgerAmount({ value }: { value: number }) {
-  return <><span className="paper-currency-mark">¥</span>{currency(value).replace(/^-/, '−')}</>;
+function LedgerAmount({ value, signed = false }: { value: number; signed?: boolean }) {
+  const prefix = signed && value > 0 ? '+' : '';
+  return <>{prefix}<span className="paper-currency-mark">¥</span>{currency(value).replace(/^-/, '−')}</>;
 }
 
 function Holdings({ book, capital, stockName }: {
@@ -384,23 +386,35 @@ function Holdings({ book, capital, stockName }: {
   stockName: (code: string) => string;
 }) {
   const unrealized = Math.round((book.equity - capital - book.realized) * 100) / 100;
-  const positions = Object.entries(book.positions);
+  const positions = Object.entries(book.positions)
+    .map(([code, pos]) => {
+      const shares = pos.lots.reduce((total, lot) => total + lot[1], 0);
+      const marketValue = shares * pos.price;
+      const pnl = marketValue - pos.cost;
+      const weight = book.equity > 0 ? marketValue / book.equity : 0;
+      return { code, pos, shares, marketValue, pnl, weight };
+    })
+    .sort((a, b) => b.marketValue - a.marketValue);
   return <section className="quant-readout paper-glass paper-holdings">
-    <header><h4>持仓与现金</h4><small>{book.fills} 笔成交 · 累计费用 ¥{currency(book.fees)}</small></header>
+    <header><h4>持仓与现金</h4><small>{positions.length} 只持仓 · {book.fills} 笔成交 · 累计费用 ¥{currency(book.fees)}</small></header>
     <dl className="paper-cash-ledger">
       <div><dt>可用现金</dt><dd key={book.cash}><LedgerAmount value={book.cash} /></dd></div>
       {!!book.dividendReceivable && <div><dt>应收股息</dt><dd><LedgerAmount value={book.dividendReceivable} /></dd></div>}
-      <div><dt>已实现盈亏</dt><dd key={book.realized} data-tone={valueTone(book.realized)}><LedgerAmount value={book.realized} /></dd></div>
-      <div><dt>未实现盈亏</dt><dd key={unrealized} data-tone={valueTone(unrealized)}><LedgerAmount value={unrealized} /></dd></div>
+      <div><dt>已实现盈亏</dt><dd key={book.realized} data-tone={valueTone(book.realized)}><LedgerAmount value={book.realized} signed /></dd></div>
+      <div><dt>未实现盈亏</dt><dd key={unrealized} data-tone={valueTone(unrealized)}><LedgerAmount value={unrealized} signed /></dd></div>
     </dl>
-    {positions.length > 0 ? <table className="paper-position-table" aria-label="当前持仓">
-      <thead><tr><th>股票</th><th>持股数</th><th>现价</th><th>持仓成本</th></tr></thead>
-      <tbody>{positions.map(([code, pos]) => <tr className="paper-position" key={code}>
-        <th scope="row"><b>{stockName(code)}</b></th>
-        <td>{pos.lots.reduce((total, lot) => total + lot[1], 0)} 股</td>
-        <td>¥{pos.price}{book.stale?.includes(code) && <small> · 最近估值 {pos.pricedAt?.slice(5,16).replace('T',' ')}</small>}</td><td>¥{currency(pos.cost)}</td>
+    {positions.length > 0 ? <div className="paper-table-scroll"><table className="paper-position-table" aria-label="当前持仓">
+      <thead><tr><th>股票</th><th>持股数</th><th>现价</th><th>持仓成本</th><th>持仓市值</th><th>账户权重</th><th>浮动盈亏</th></tr></thead>
+      <tbody>{positions.map(({ code, pos, shares, marketValue, pnl, weight }) => <tr className="paper-position" key={code}>
+        <th scope="row"><b>{stockName(code)}</b>{book.stale?.includes(code) && <small> · 最近估值 {pos.pricedAt?.slice(5,16).replace('T',' ')}</small>}</th>
+        <td>{shares.toLocaleString('zh-CN')} 股</td>
+        <td>¥{currency(pos.price)}</td>
+        <td>¥{currency(pos.cost)}</td>
+        <td>¥{currency(marketValue)}</td>
+        <td>{(weight * 100).toFixed(2)}%</td>
+        <td data-sign={Math.sign(pnl)}>{pnl > 0 ? '+' : ''}¥{currency(pnl).replace(/^-/, '−')}</td>
       </tr>)}</tbody>
-    </table> : <p>当前空仓</p>}
+    </table></div> : <p>当前空仓</p>}
   </section>;
 }
 
@@ -805,28 +819,32 @@ export function PaperLab({ seed, initialId, initialDay, onDayChange, initialAnal
                     </small>
                     <h4>{spec.rule.name}</h4>
                   </div>
-                  {accountsOnly && <button className="quant-action" onClick={() => onExperiment(active.id)}>查看原实验</button>}
-                  {!accountsOnly && onFactors && <button className="quant-action" onClick={()=>onFactors(active.id)}>查看本实验因子</button>}
-                  {!accountsOnly && active.started && <button className="quant-action" onClick={() => onAccount(active.id)}>查看模拟账户</button>}
-                  {!active.started && (
-                    <button
-                      disabled={busy}
-                      className="quant-action"
-                      onClick={deploy}
-                    >
-                      {spec.parent ? '启动对照模拟' : '启动模拟'}
-                    </button>
-                  )}
-                  {!accountsOnly && !(spec.rule.kind === 'python' && spec.rule.capitalPolicy) && <button className="quant-action" onClick={() => onCompare(active)}>{classic ? '沿用数据做对照' : spec.rule.kind === 'python' ? '衍生对照策略' : '新建因子对照'}</button>}
+                  <div className="paper-header-actions">
+                    {accountsOnly && <button className="quant-action" onClick={() => onExperiment(active.id)}>查看原实验</button>}
+                    {accountsOnly && active.started && (
+                      <div className="paper-account-actions">
+                        {(!active.lifecycle || active.lifecycle === 'RUNNING') &&
+                          <button type="button" data-action="pause" disabled={busy} onClick={() => operate('state/PAUSED')}>暂停模拟</button>}
+                        {active.lifecycle === 'PAUSED' && <button type="button" data-action="resume" disabled={busy} onClick={() => operate('state/RUNNING')}>恢复模拟</button>}
+                        {(!active.lifecycle || ['RUNNING','PAUSED'].includes(active.lifecycle)) &&
+                          <button type="button" data-action="stop" disabled={busy} onClick={() => operate('state/STOPPED')}>停止账户</button>}
+                        {active.lifecycle === 'STOPPED' && <button type="button" data-action="archive" disabled={busy} onClick={() => operate('state/ARCHIVED')}>归档账户</button>}
+                      </div>
+                    )}
+                    {!accountsOnly && onFactors && <button className="quant-action" onClick={()=>onFactors(active.id)}>查看本实验因子</button>}
+                    {!accountsOnly && active.started && <button className="quant-action" onClick={() => onAccount(active.id)}>查看模拟账户</button>}
+                    {!active.started && (
+                      <button
+                        disabled={busy}
+                        className="quant-action"
+                        onClick={deploy}
+                      >
+                        {spec.parent ? '启动对照模拟' : '启动模拟'}
+                      </button>
+                    )}
+                    {!accountsOnly && !(spec.rule.kind === 'python' && spec.rule.capitalPolicy) && <button className="quant-action" onClick={() => onCompare(active)}>{classic ? '沿用数据做对照' : spec.rule.kind === 'python' ? '衍生对照策略' : '新建因子对照'}</button>}
+                  </div>
                 </header>
-                {accountsOnly && active.started && <div className="paper-account-actions">
-                  {(!active.lifecycle || active.lifecycle === 'RUNNING') &&
-                    <button type="button" data-action="pause" disabled={busy} onClick={() => operate('state/PAUSED')}>暂停模拟</button>}
-                  {active.lifecycle === 'PAUSED' && <button type="button" data-action="resume" disabled={busy} onClick={() => operate('state/RUNNING')}>恢复模拟</button>}
-                  {(!active.lifecycle || ['RUNNING','PAUSED'].includes(active.lifecycle)) &&
-                    <button type="button" data-action="stop" disabled={busy} onClick={() => operate('state/STOPPED')}>停止账户</button>}
-                  {active.lifecycle === 'STOPPED' && <button type="button" data-action="archive" disabled={busy} onClick={() => operate('state/ARCHIVED')}>归档账户</button>}
-                </div>}
                 {!accountsOnly && <p>{spec.rule.hypothesis}</p>}
                 {classic && <ResearchBasis recipe={classic}/>}
                 {accountsOnly && classic && researchFamily(classic.family) && detail && !detail.points.length &&

@@ -44,9 +44,14 @@ export function TerminalSeries({
   }
   const min = Math.min(...values, columns ? 0 : (baseline ?? Infinity)),
     max = Math.max(...values, columns ? 0 : (baseline ?? -Infinity));
+  const ticks = [...new Set([min, (max + min) / 2, max])];
+  const maxTickChars = Math.max(...ticks.map((v) => format(v).length), 4);
+  const leftPad = Math.max(58, Math.min(104, Math.ceil(maxTickChars * 6.8) + 14));
+  const rightEdge = 658;
+  const plotWidth = rightEdge - leftPad;
   const centered = columns && lines.length === 1 && lines[0].signedColumns;
-  const spacing = 603 / Math.max(1, centered ? labels.length : labels.length - 1);
-  const x = (i: number) => 53 + spacing * (i + (centered ? 0.5 : 0));
+  const spacing = plotWidth / Math.max(1, centered ? labels.length : labels.length - 1);
+  const x = (i: number) => leftPad + spacing * (i + (centered ? 0.5 : 0));
   const bottom = height - 23;
   const y = (v: number) =>
     max === min ? (12 + bottom) / 2 : bottom - ((bottom - 12) * (v - min)) / (max - min);
@@ -96,22 +101,22 @@ export function TerminalSeries({
             onPick(
               Math.max(
                 0,
-                Math.min(labels.length - 1, Math.round((point.x - 53) / spacing - (centered ? 0.5 : 0))),
+                Math.min(labels.length - 1, Math.round((point.x - leftPad) / spacing - (centered ? 0.5 : 0))),
               ),
             );
           }
         }}
       >
         <desc id={id}>方向键切换观测时点</desc>
-        {[...new Set([min, (max + min) / 2, max])].map((v) => (
+        {ticks.map((v) => (
           <g key={v}>
-            <line x1="53" x2="656" y1={y(v)} y2={y(v)} stroke="#344756" strokeDasharray="2 4" />
-            <text x="47" y={y(v) + 3} textAnchor="end">
+            <line x1={leftPad} x2={rightEdge} y1={y(v)} y2={y(v)} stroke="#344756" strokeDasharray="2 4" />
+            <text x={leftPad - 7} y={y(v) + 3} textAnchor="end">
               {format(v)}
             </text>
           </g>
         ))}
-        {columns && <line x1="53" x2="656" y1={y(0)} y2={y(0)} stroke="#718491" />}
+        {columns && <line x1={leftPad} x2={rightEdge} y1={y(0)} y2={y(0)} stroke="#718491" />}
         {lines.map((l, lineIndex) => {
           if (columns) {
             const width = Math.min(centered ? 34 : 7, 400 / (labels.length * lines.length));
@@ -174,11 +179,11 @@ export function TerminalSeries({
           );
         })}
         <line x1={x(cursor)} x2={x(cursor)} y1="8" y2={bottom + 2} stroke="#9eb4c4" strokeDasharray="3 3" />
-        <text x={centered && labels.length === 1 ? x(0) : 53} y={height - 4}
-          textAnchor={centered && labels.length === 1 ? 'middle' : 'start'}>
+        <text x={labels.length === 1 ? (leftPad + rightEdge) / 2 : leftPad} y={height - 4}
+          textAnchor={labels.length === 1 ? 'middle' : 'start'}>
           {labels[0]}
         </text>
-        {(!centered || labels.length > 1) && <text x="656" y={height - 4} textAnchor="end">
+        {labels.length > 1 && <text x={rightEdge} y={height - 4} textAnchor="end">
           {labels[labels.length - 1]}
         </text>}
       </svg>

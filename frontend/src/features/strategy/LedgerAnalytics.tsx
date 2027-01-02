@@ -216,14 +216,20 @@ export function PerformanceWindows({
               </select>
             </label>
           </header>
-          <TerminalSeries
-            labels={rows.map((d) => d.end)}
-            lines={[{ name: metricName, color: '#77c8f4', values }]}
-            title={'滚动' + metricName}
-            format={(v) => (metric === 'vol' ? pct(v) : v.toFixed(2))}
-            selected={rows.findIndex((d) => d.end === selected)}
-            onPick={(i) => pick(rows[i].end)}
-          />
+          {values.some((v) => v != null) ? (
+            <TerminalSeries
+              labels={rows.map((d) => d.end)}
+              lines={[{ name: metricName, color: '#77c8f4', values }]}
+              title={'滚动' + metricName}
+              format={(v) => (metric === 'vol' ? pct(v) : v.toFixed(2))}
+              selected={rows.findIndex((d) => d.end === selected)}
+              onPick={(i) => pick(rows[i].end)}
+            />
+          ) : (
+            <p className="pl-rolling-compact">
+              <span>当前区间共有 {rows.length} 个连续日收益，滚动{metricName}至少需要 {window} 个连续日收益。</span>
+            </p>
+          )}
         </section>
         {inspector}
       </div>

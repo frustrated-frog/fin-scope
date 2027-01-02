@@ -30,7 +30,10 @@ function EquityChart({ r, selected, pick }: { r: ReadyLedger; selected: Interval
     ...r.rows.map(v => ({ day: v.end, account: v.closing, index: v.marketClosing }))];
   const numbers = points.flatMap(p => p.index === null ? [p.account] : [p.account, p.index]);
   const low = Math.min(...numbers), high = Math.max(...numbers);
-  const x = (i: number) => 68 + 600 * i / (points.length - 1);
+  const left = 96;
+  const plotW = 584;
+  const right = left + plotW;
+  const x = (i: number) => left + (plotW * i) / Math.max(1, points.length - 1);
   const y = (v: number) => high === low ? 91 : 158 - 133 * (v - low) / (high - low);
   function path(key: 'account' | 'index') {
     let previous = false, line = '';
@@ -56,26 +59,26 @@ function EquityChart({ r, selected, pick }: { r: ReadyLedger; selected: Interval
   const indexLabelY = Math.abs(indexY - y(last.account)) < 16 ? indexY + 16 : indexY;
   return <figure className="pl-chart">
     <figcaption><b>同额资金走势</b><span>账户权益 <i /> 沪深300</span></figcaption>
-    <svg viewBox="0 0 764 270" role="img" aria-label="账户权益与同额资金持有沪深300的收盘走势及回撤">
-      {[0, .25, .5, .75, 1].map(f => <line key={f} x1={68 + 600*f} x2={68 + 600*f} y1="12" y2="240" className="pl-grid-x"/>)}
-      <path className="pl-account-area" d={path('account') + ' L668 169 L68 169 Z'}/>
+    <svg viewBox="0 0 806 270" role="img" aria-label="账户权益与同额资金持有沪深300的收盘走势及回撤">
+      {[0, .25, .5, .75, 1].map(f => <line key={f} x1={left + plotW*f} x2={left + plotW*f} y1="12" y2="240" className="pl-grid-x"/>)}
+      <path className="pl-account-area" d={path('account') + ` L${right} 169 L${left} 169 Z`}/>
       {(high === low ? [low] : [low, (low + high) / 2, high]).map(v => <g key={v}>
-        <line x1="68" x2="668" y1={y(v)} y2={y(v)} /><text x="60" y={y(v) + 4} textAnchor="end">{amount(v)}</text>
+        <line x1={left} x2={right} y1={y(v)} y2={y(v)} /><text x={left - 8} y={y(v) + 4} textAnchor="end">{amount(v)}</text>
       </g>)}
       <path d={path('index')} className="pl-index-line"/><path d={path('account')} className="pl-account-line"/>
-      <text className="pl-end-account" x="674" y={y(last.account) + 3}>账户 {amount(last.account)}</text>
-      {last.index !== null && <text className="pl-end-index" x="674" y={indexLabelY + 3}>指数 {amount(last.index)}</text>}
-      <line x1="68" x2="668" y1="197" y2="197"/>
-      <text x="60" y="200" textAnchor="end">回撤 0%</text>
-      {r.maxDrawdown > 0 && <text x="60" y="241" textAnchor="end">−{rate(r.maxDrawdown, 1)}</text>}
-      <path className="pl-dd-area" d={dd + ' L668 197 L68 197 Z'}/>
+      <text className="pl-end-account" x={right + 8} y={y(last.account) + 3}>账户 {amount(last.account)}</text>
+      {last.index !== null && <text className="pl-end-index" x={right + 8} y={indexLabelY + 3}>指数 {amount(last.index)}</text>}
+      <line x1={left} x2={right} y1="197" y2="197"/>
+      <text x={left - 8} y="200" textAnchor="end">回撤 0%</text>
+      {r.maxDrawdown > 0 && <text x={left - 8} y="241" textAnchor="end">−{rate(r.maxDrawdown, 1)}</text>}
+      <path className="pl-dd-area" d={dd + ` L${right} 197 L${left} 197 Z`}/>
       <path className="pl-dd-line" d={dd}/>
       <line x1={selectedX} x2={selectedX} y1="12" y2="243" className="pl-marker"/>
-      <line x1="68" x2={selectedX} y1={y(selected.closing)} y2={y(selected.closing)} className="pl-marker"/>
+      <line x1={left} x2={selectedX} y1={y(selected.closing)} y2={y(selected.closing)} className="pl-marker"/>
       <circle cx={selectedX} cy={y(selected.closing)} r="4"/>
       <circle cx={selectedX} cy={depth(underwater[points.findIndex(p => p.day === selected.end)])} r="3"/>
-      <text x="68" y="263">{r.start}</text><text x="668" y="263" textAnchor="end">{r.end}</text>
-      {r.rows.map((row, i) => <rect key={row.end} data-day={row.end} x={x(i + .5)} y="6" width={600 / r.rows.length} height="240"
+      <text x={left} y="263">{r.start}</text><text x={right} y="263" textAnchor="end">{r.end}</text>
+      {r.rows.map((row, i) => <rect key={row.end} data-day={row.end} x={x(i + .5)} y="6" width={plotW / Math.max(1, r.rows.length)} height="240"
         fill="transparent" onPointerEnter={() => pick(row.end)} onClick={() => pick(row.end)}>
         <title>{row.end} · 账户 {amount(row.closing)} 元</title></rect>)}
     </svg>
@@ -174,16 +177,18 @@ function Results({ r, onRange, trades, version, source }: LedgerProps & { r: Rea
       <div><small>收盘最大回撤</small><strong>{rate(r.maxDrawdown, 1)}</strong><span>所选区间</span></div>
       <div><small>区间成交费用</small><strong>{amount(r.fees)}</strong><span>已计入净损益 · 元</span></div>
     </div>
-    <div className="pl-workbench">
+    <div className="pl-workbench" data-single={source !== 'HISTORY'}>
       <section className="pl-days">
         <div className="pl-detail-head"><h5>逐日差额</h5><select aria-label="逐日排序" value={sort} onChange={e => setSort(e.target.value as typeof sort)}>
           <option value="gap">按差额绝对值</option><option value="date">按日期倒序</option>
         </select></div>
         <div className="pl-days-scroll"><table>
-          <thead><tr><th>期末收盘</th><th>账户损益</th><th>收益差额</th></tr></thead>
+          <thead><tr><th>期末收盘</th><th>账户损益</th><th>沪深300</th><th>收益差额</th></tr></thead>
           <tbody>{sorted.map(d => <tr key={d.end} data-selected={d.end === selected.end}>
             <th><button type="button" aria-pressed={d.end === selected.end} onClick={() => pick(d.end)}>{d.end}{!d.daily && <small>跨收盘缺口</small>}</button></th>
-            <td>{amount(d.net, true)}</td><td data-sign={Math.sign(d.gap ?? 0)}>{amount(d.gap, true)}</td>
+            <td data-sign={Math.sign(d.net)}>{amount(d.net, true)}</td>
+            <td data-sign={Math.sign(d.market ?? 0)}>{amount(d.market, true)}</td>
+            <td data-sign={Math.sign(d.gap ?? 0)}>{amount(d.gap, true)}</td>
           </tr>)}</tbody>
         </table></div>
       </section>
