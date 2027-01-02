@@ -673,10 +673,12 @@ class ResearchJobs:
                     AND json_type(request,'$.programs') IS NULL""")
             now = datetime.now(SHANGHAI)
             if now.strftime("%H:%M") >= "15:10" and now.weekday() < 5:
+                retry_revisions = now.hour >= 20 and daily_python.research_day(now.date())
                 db.execute(
                     """UPDATE paper_job SET state='QUEUED' WHERE state='WAITING_DATA'
-                    AND json_extract(request,'$.checkedDay')<?""",
-                    (str(now.date()),),
+                    AND json_extract(request,'$.checkedDay')<?
+                    AND (json_type(request,'$.dataRetries') IS NULL OR ?)""",
+                    (str(now.date()), retry_revisions),
                 )
             return db.execute("SELECT id,request FROM paper_job WHERE state='QUEUED' ORDER BY id LIMIT 1").fetchone()
 

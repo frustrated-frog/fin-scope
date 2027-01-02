@@ -43,7 +43,7 @@ def archive_gaps(root, request, gaps):
     return path
 
 
-def evaluate(lab, job, *, record_gaps=False, review_basis=None):
+def evaluate(lab, job, *, record_gaps=False, review_basis=None, fill=False):
     with lab.db() as db:
         request = source(db, job)
     candidate = DynamicProgram.model_validate(request["programs"][0])
@@ -55,7 +55,7 @@ def evaluate(lab, job, *, record_gaps=False, review_basis=None):
     selection = DatedSelection(root, candidate.screen, "MARKET_DAILY")
     with PythonStrategy(candidate.code, image) as runtime, PythonStrategy(base["program"]["code"], image) as control:
         dev, hold, execution, validation = cross_revision.replay(
-            panel, candidate, runtime, control, request, selection, parent=parent)
+            panel, candidate, runtime, control, {**request, "fillRaw": fill}, selection, parent=parent)
     row = candidate.model_dump(mode="json", exclude={"code"})
     row.update(development=dev, holdout=hold, execution=execution, validation=validation, versions=[],
                portfolioAware=True, funding=request["funding"], source=request["researchSource"].get("url"),
@@ -126,6 +126,7 @@ def main():
     parser.add_argument("--job", type=int, required=True)
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--register", action="store_true", help="同时登记为只读历史研究")
+    parser.add_argument("--fill", action="store_true", help="按复验过程中新出现的持仓补查原始开盘价、停牌和权益")
     basis = parser.add_mutually_exclusive_group()
     basis.add_argument("--capture-review-basis", action="store_true", help="补查并冻结事后归因差异涉及的复权系数")
     basis.add_argument("--review-basis", metavar="SHA256", help="用已冻结的系数复算事后观察")
@@ -134,7 +135,7 @@ def main():
                    index_store=SnapshotStore(args.data_dir / "market-data-snapshots.db", read_only=True))
     try:
         ref = cross_review_basis.CAPTURE if args.capture_review_basis else args.review_basis
-        request, result = evaluate(lab, args.job, record_gaps=True, review_basis=ref)
+        request, result = evaluate(lab, args.job, record_gaps=True, review_basis=ref, fill=args.fill)
     except (cross_revision.IncompleteRevision, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(cross_mechanism_study.archive(args.data_dir, request, result))

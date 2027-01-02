@@ -11,6 +11,44 @@ from finscope_market_data.paper.lab import PaperLab
 NOW = datetime.fromisoformat("2026-12-14T20:55:00+08:00")
 
 
+def test_data_gaps_resume_only_frozen_revision_on_later_session_and_stop(tmp_path, monkeypatch):
+    from finscope_market_data.paper import research
+
+    class Clock:
+        @staticmethod
+        def now(zone):
+            return now
+
+    monkeypatch.setattr(research, "datetime", Clock)
+    jobs = PaperLab(tmp_path / "paper.db", None).jobs
+    now = NOW.replace(day=18)
+    request = dict(programs=[{"code": "frozen"}], mechanismRevision={"digest": "parent"})
+    job = jobs.submit(request, "daily-mechanism-revision:2026-12-18")["jobId"]
+    gaps = {"holdout": {"openingGaps": {"600000": ["2026-12-10"]}, "unresolved": []}}
+    error = cross_revision.IncompleteRevision(gaps)
+    for day in (18, 21, 22):
+        now = NOW.replace(day=day)
+        jobs.update(job, "DEVELOPMENT", "replay")
+        assert cross_revision.defer_missing_data(jobs, job, request, error, now)
+        assert not cross_revision.defer_missing_data(jobs, job, request, error, now)
+        assert jobs.poll_queue(True) is None
+        if day == 18:
+            now = NOW.replace(day=19)
+            assert jobs.poll_queue(False) is None
+        now = NOW.replace(day=max(day + 1, 21), hour=16)
+        assert jobs.poll_queue(False) is None
+        now = now.replace(hour=20)
+        row = jobs.poll_queue(False)
+        if day == 22:
+            assert row is None
+        else:
+            request = json.loads(row["request"])
+            assert request["programs"] == [{"code": "frozen"}] and request["dataGaps"] == gaps
+    with jobs.lab.db() as db:
+        state, log = db.execute("SELECT state,log FROM paper_job").fetchone()
+        assert state == "FAILED" and "补查次数已用完" in json.loads(log)[-1]
+
+
 def archive(lab, key="contracts"):
     program = cross_mechanisms.programs()[key]
     terms = dict(amount=10000, reason="保留原研究本金")

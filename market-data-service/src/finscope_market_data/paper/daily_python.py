@@ -19,6 +19,7 @@ from .research_capital import CapitalChoice, DEFAULT_CAPITAL, capital_title
 LEGACY_CAPITALS = (10000, 100000)
 BASES = ("COHORT", "DISCOVERY", "GEM", "SH_MAIN")
 MAX_CODES = 48
+NON_BLOCKING = ("DONE", "CONCLUDED", "FAILED", "WAITING_DATA")
 SOURCE_LIBRARY = (
     dict(id="qlib", kind="开源", title="Qlib",
          url="https://github.com/microsoft/qlib",
@@ -164,9 +165,13 @@ def market_observations(store, day):
             if b.trade_date <= str(day) and b.is_complete and b.volume > 0 and isfinite(b.close) and b.close > 0]
 
 
+def research_day(day):
+    return previous_session(day + timedelta(days=1)) == day
+
+
 def queue(jobs, now):
     day = now.date()
-    if now.time() < time(20) or previous_session(day + timedelta(days=1)) != day:
+    if now.time() < time(20) or not research_day(day):
         return None
     with jobs.lab.db() as db:
         jobs.schema(db)
@@ -183,18 +188,18 @@ def queue(jobs, now):
     with jobs.lab.db() as db:
         row = db.execute("SELECT state,json_type(request,'$.dynamicParent') FROM paper_job WHERE id=?",
                          (regular["jobId"],)).fetchone()
-    if row and row[0] in ("DONE", "CONCLUDED"):
+    if row and row[0] in NON_BLOCKING:
         correction = None if row[1] else queue_revision(jobs, cutoff)
         if correction:
             with jobs.lab.db() as db:
                 state = db.execute("SELECT state FROM paper_job WHERE id=?", (correction["jobId"],)).fetchone()
-            if state[0] not in ("DONE", "CONCLUDED", "FAILED"):
+            if state[0] not in NON_BLOCKING:
                 return correction
         leader = queue_revision(jobs, cutoff, leader=True)
         if leader:
             with jobs.lab.db() as db:
                 state = db.execute("SELECT state FROM paper_job WHERE id=?", (leader["jobId"],)).fetchone()
-            if state[0] not in ("DONE", "CONCLUDED", "FAILED"):
+            if state[0] not in NON_BLOCKING:
                 return leader
         from . import cross_revision
         return cross_revision.queue(jobs, now) or leader or correction or regular

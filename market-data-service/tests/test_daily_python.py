@@ -11,6 +11,18 @@ from finscope_market_data.paper.research import Program
 NOW = datetime.fromisoformat("2026-12-03T20:01:00+08:00")
 
 
+@pytest.mark.parametrize("state", ["FAILED", "WAITING_DATA"])
+def test_unavailable_regular_study_does_not_block_other_research(tmp_path, monkeypatch, state):
+    from finscope_market_data.paper import cross_revision
+
+    jobs = PaperLab(tmp_path / "paper.db", None).jobs
+    job = daily_python.queue(jobs, NOW)
+    jobs.update(job["jobId"], state, "unavailable")
+    monkeypatch.setattr(daily_python, "queue_revision", lambda *a, **kw: None)
+    monkeypatch.setattr(cross_revision, "queue", lambda *_: {"jobId": 42})
+    assert daily_python.queue(jobs, NOW) == {"jobId": 42}
+
+
 def test_daily_job_uses_one_dated_key_and_feedback_never_reads_future(tmp_path):
     lab = PaperLab(tmp_path / "paper.db", lambda: None)
     assert daily_python.queue(lab.jobs, NOW.replace(hour=10)) is None

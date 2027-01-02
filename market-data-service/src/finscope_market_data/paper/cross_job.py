@@ -387,6 +387,9 @@ def run(jobs, job, request, invoke, program_type):
                 row["execution"]["officialClosesAdded"] = completed_closes
                 row["execution"]["dataErrors"] = {c: tape.errors[c] for c in required.keys() & tape.errors.keys()}
         except (ValueError, OSError, BrokenPipeError) as exc:
+            if revision and isinstance(exc, cross_revision.IncompleteRevision):
+                if cross_revision.defer_missing_data(jobs, job, request, exc, datetime.now(SHANGHAI)):
+                    return
             jobs.update(job, "DEBUG", f"{candidate.name} · {str(exc)[:300]}")
             if dynamic:
                 raise

@@ -18,6 +18,7 @@ INPUTS = {
 }
 PHASES = ("development", "holdout")
 FORWARD_STEP = 5
+MAX_DATA_RETRIES = 2
 
 
 def parent_record(db, job):
@@ -174,6 +175,25 @@ class IncompleteRevision(ValueError):
         rights = sum(len(g["unresolved"] or []) for g in gaps.values())
         super().__init__(f"五分钟行情、估值或权益不完整（{'、'.join(gaps)}），开盘缺 {openings} 个证券日，"
                          f"权益未决 {rights} 个证券日，请补齐后重试冻结版本")
+
+
+def defer_missing_data(jobs, job, request, error, now):
+    """Only an automatic, already frozen comparison may resume on a later evening."""
+    retries = request.get("dataRetries", 0)
+    exhausted = retries >= MAX_DATA_RETRIES
+    state = "FAILED" if exhausted else "WAITING_DATA"
+    note = ("补查次数已用完，保留缺口清单" if exhausted
+            else f"等待后续交易日晚间补查 {retries + 1}/{MAX_DATA_RETRIES}")
+    with jobs.lab.db() as db:
+        changed = db.execute("""
+            UPDATE paper_job SET state=?, request=json_set(request,
+                '$.dataRetries',?, '$.checkedDay',?, '$.dataGaps',json(?)), log=json_insert(log,'$[#]',?)
+            WHERE id=? AND auto_key GLOB 'daily-mechanism-revision:*' AND state='DEVELOPMENT'
+              AND json_array_length(request, '$.programs')=1
+              AND coalesce(request->>'$.dataRetries',0)=?
+        """, (state, min(retries + 1, MAX_DATA_RETRIES), str(now.date()), json.dumps(error.gaps),
+              f"{error} · {note}", job, retries)).rowcount
+    return changed == 1
 
 
 def tape_gaps(study):
