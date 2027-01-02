@@ -7,6 +7,35 @@ from finscope_market_data.paper.cross_daily_execution import match_open
 from finscope_market_data.paper.engine import SHANGHAI, new_book
 
 
+@pytest.mark.parametrize("event", [True, False])
+def test_daily_research_supplements_held_dates_once_and_preserves_unknown_terms(tmp_path, monkeypatch, event):
+    from finscope_market_data.paper.cross_daily_execution import ResearchActions
+    from finscope_market_data.providers.baostock_actions import BaostockActionProvider
+
+    days = ["2026-12-01", "2026-12-02"]
+    calls = []
+
+    def fetch(self, symbol, first, last):
+        calls.append(symbol)
+        return dict(instrumentCode=symbol, fromDate=str(first), throughDate=str(last), status="COVERED",
+                    source=self.source, exDates=[days[0]] if event else [])
+
+    monkeypatch.setattr(BaostockActionProvider, "fetch", fetch)
+    lab = SimpleNamespace(path=tmp_path / "paper.db", index_store=SimpleNamespace(load_scoped=lambda *_: None))
+    review = ResearchActions(lab, days, max_symbols=1)
+    assert review("600001", days[0]) == (None if event else [])
+    assert review("600001", days[1]) == []
+    assert review("600002", days[0]) is None
+    assert review("600002", days[0]) is None
+    assert ("2026-12-01/600001" in review.unresolved) == event
+    # A missing dividend detail allows the existing provider one partial-response retry.
+    expected = ["600001.SH"] * (2 if event else 1)
+    assert calls == expected
+    cached = ResearchActions(lab, days, budget_seconds=0)
+    assert cached("600001", days[1]) == []
+    assert cached("600002", days[1]) is None and calls == expected
+
+
 def test_daily_open_uses_previous_volume_and_open_only():
     end = datetime(2026, 9, 1, 9, 35, tzinfo=SHANGHAI)
     at = end.replace(minute=30).isoformat()

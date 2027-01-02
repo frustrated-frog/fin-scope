@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from math import isfinite
+from time import monotonic
 from types import SimpleNamespace
 
 from ..providers.base import ProviderError
@@ -12,6 +13,52 @@ from . import cross_targets
 
 PARTICIPATION = 0.01
 METHOD = "TDX_DAILY_OPEN_V1"
+
+
+class ResearchActions:
+    """Supplement only held dates, outside the live ledger. Resolve each symbol at most once."""
+
+    def __init__(self, lab, days, *, max_symbols=32, budget_seconds=120):
+        from datetime import datetime
+        from .cross_decay_recheck import ReviewTape
+        from .engine import SHANGHAI
+        from .cross_trial_tape import TrialDailyTape
+
+        self.tape = ReviewTape(lab.path.parent, days, (days[0], days[-1]), lab.index_store, datetime.now(SHANGHAI))
+        self.supplement = TrialDailyTape(lab.path.parent, days, {}, days[0], days[-1], True)
+        self.remaining = max_symbols
+        self.budget = budget_seconds
+        self.confirmed = {}
+        self.unresolved = set()
+
+    def _verified(self, code, day):
+        try:
+            return self.tape.actions(code, day)
+        except ValueError:
+            # Missing, conflicting and incomplete evidence all leave the date unresolved.
+            return None
+
+    def __call__(self, code, day):
+        key = f"{day}/{code}"
+        if key in self.unresolved:
+            return None
+        if code not in self.tape.rights:
+            self.tape.rights[code] = self.tape.load(code)[1]
+        events = self._verified(code, day)
+        if events is None and self.remaining > 0 and self.budget > 0 and code not in self.supplement.checked:
+            started = monotonic()
+            self.remaining -= 1
+            self.supplement.actions(code, day)
+            self.budget -= monotonic() - started
+            # Reconcile all overlapping sources, including known ex-dates and conflicts.
+            self.tape.rights[code] = self.tape.load(code)[1]
+            events = self._verified(code, day)
+        if events is None:
+            self.unresolved.add(key)
+            return None
+        history = self.tape.full_history(code)
+        self.confirmed[key] = (history.evidence(day, day) if history else None) or {"source": "ARCHIVE"}
+        return events
 
 
 class DailyTape(ArchivedTape):

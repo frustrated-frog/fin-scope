@@ -329,19 +329,27 @@ def run(jobs, job, request, invoke, program_type):
                         elif revision:
                             development, holdout, execution, row["validation"] = cross_revision.replay(
                                 panel, candidate, runtime, baseline, request, selection, parent=frozen)
-                        elif fresh:
-                            from .cross_decay_recheck import EmptyDates
-                            review_dates = EmptyDates(jobs.lab, panel.days)
-                            development, holdout, execution = cross_managed.evaluate(
-                                panel, candidate, runtime, terms["amount"], selection, action_review=review_dates)
-                            row["actionReview"] = dict(confirmed=review_dates.confirmed,
-                                                       unresolved=sorted(set(review_dates.unresolved)))
                         else:
+                            review_dates = None
+                            settings = {}
+                            if daily and request.get("dailyPython") and not request.get("personalStudy"):
+                                if request.get("researchSdk") == 5:
+                                    review_dates = cross_daily_execution.ResearchActions(jobs.lab, panel.days)
+                                elif fresh:
+                                    from .cross_decay_recheck import EmptyDates
+                                    review_dates = EmptyDates(jobs.lab, panel.days)
+                                if review_dates:
+                                    settings["action_review"] = review_dates
+                            if not fresh:
+                                settings.update(fill=request.get("fillRaw", False), baseline=baseline,
+                                                timing=request.get("dailyTiming", False),
+                                                daily_quality=request.get("dailyQuality", False),
+                                                daily_cycle=request.get("dailyCycle"))
                             development, holdout, execution = cross_managed.evaluate(
-                                panel, candidate, runtime, terms["amount"], selection, fill=request.get("fillRaw", False),
-                                baseline=baseline, timing=request.get("dailyTiming", False),
-                                daily_quality=request.get("dailyQuality", False), daily_cycle=request.get("dailyCycle")
-                            )
+                                panel, candidate, runtime, terms["amount"], selection, **settings)
+                            if review_dates:
+                                row["actionReview"] = dict(confirmed=review_dates.confirmed,
+                                                           unresolved=sorted(set(review_dates.unresolved)))
                     if original and all(execution[p].get("matchesOriginalControl") for p in ("development", "holdout")):
                         row["replicatesControl"] = True
                     row["dailyExecution" if daily and not revision and not flow else "execution"] = execution
@@ -812,7 +820,7 @@ def reports(jobs, selected_job=None):
                 a06_regime = None
             for study in studies:
                 cross_discovery.annotate(study)
-                if request.get("discoveryPlan") and study.get("actionReview"):
+                if study.get("actionReview"):
                     review = study.pop("actionReview")
                     study["actionCoverage"] = dict(confirmed=len(review["confirmed"]), unresolved=len(review["unresolved"]))
                 revision = study.get("revisionOf")
