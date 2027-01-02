@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import date, timedelta
 
 from ..forecast.trading_calendar import verified_through
+from ..providers.base import ProviderError
 from ..research_archive import DB_NAME
 from ..research_calendar import FIRST, sessions
 from ..research_panel import valid_bar
@@ -15,6 +16,10 @@ TARGET = 240
 MINIMUM = 120
 MIN_UNIVERSE = 3500
 MIN_PRICE_SHARE = 0.90
+
+
+class PendingWindow(ValueError):
+    """A late close must not silently shorten a new study."""
 
 
 def describe(days, holdout):
@@ -61,6 +66,15 @@ def options(lab, request, first, last, cutoff):
         return []
     root = lab.path.parent
     cache = root / "paper-cross-daily-packages"
+    if request.get("independentDaily"):
+        from .cross_daily_execution import daily_packages
+
+        # The last package is often not yet cached when the evening author starts.
+        source = daily_packages(root)
+        try:
+            source.fetch(end)
+        except ProviderError as exc:
+            raise PendingWindow(f"{end} 盘后包尚未核验（{exc.error_type}）") from exc
     if not cache.is_dir():
         return []
     complete = partitions(root, days[0], last)

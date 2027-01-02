@@ -15,10 +15,15 @@ PARTICIPATION = 0.01
 METHOD = "TDX_DAILY_OPEN_V1"
 
 
+def daily_packages(root):
+    return TdxDailyPackageService(root / "paper-cross-daily-packages", a_shares_only=True,
+                                  max_packages=280, max_cache_bytes=840 * 1024**2)
+
+
 class ResearchActions:
     """Supplement only held dates, outside the live ledger. Resolve each symbol at most once."""
 
-    def __init__(self, lab, days, *, max_symbols=32, budget_seconds=120):
+    def __init__(self, lab, days, *, max_symbols=128, budget_seconds=180):
         from datetime import datetime
         from .cross_decay_recheck import ReviewTape
         from .engine import SHANGHAI
@@ -78,8 +83,7 @@ class DailyTape(ArchivedTape):
         # Separate bounded cache so minute-audit downloads cannot evict the replay window.
         def load_day(item):
             day, codes = item
-            source = TdxDailyPackageService(root / "paper-cross-daily-packages", a_shares_only=True,
-                                            max_packages=280, max_cache_bytes=840 * 1024**2)
+            source = daily_packages(root)
             try:
                 if local_only:
                     rows = source.read_cached(date.fromisoformat(day))

@@ -13,6 +13,7 @@ from .engine import SHANGHAI
 
 VERSION = "LOCAL_DISCOVERY_V1"
 METRIC = "NET"
+INDUSTRY_FIELDS = {"industry", "cash_roa_ttm", "accruals_to_assets", "cash_conversion_ttm"}
 CRITERION = "同本金、同股票池和撮合规则，两组均有成交且成交不同。留出段主策略扣费净额未超过对照则未达目标。"
 GUIDE = """
 本轮是全市场新机制研究。只从提供的线索中选一条，按其 id 和 mechanism 原样填写 sourceId、mechanism。
@@ -89,10 +90,18 @@ def check_window(request, days):
         raise ValueError("研究交易日与选题时冻结的开发及留出区间不一致")
 
 
-def independent_sources(db, root, cutoff, start):
+def industry_ready(root, start):
+    from .alpha_daily import get
+
+    history = get(root / "quant/industry-membership-history.json", [])
+    covered = {code for row in history if row["available_on"] <= start for code in row["codes"]}
+    return len(covered) >= cross_history_window.MIN_UNIVERSE
+
+
+def independent_sources(db, root, cutoff, start, excluded=()):
     """Prefer the least recently tested mechanism. Never select by holdout returns."""
     cards = [c for c in observations.discover(db, root, cutoff, start)
-             if c["id"] != observations.FLOWS and c["end"] < start]
+             if c["id"] != observations.FLOWS and c["end"] < start and not set(excluded).intersection(c["inputs"])]
     cards.extend(observations.prior_methods(start))
     recent = db.execute("""
         SELECT request->>'$.direction.mechanism',max(id) FROM paper_job
@@ -124,9 +133,13 @@ def propose(jobs, request, cutoff, available, invoke, choose_direction, windows=
             return None
         programs, last = previous(db, cutoff)
         extended = None
+        excluded = []
         if independent:
             extended = windows[0] if windows else None
-            cards = independent_sources(db, jobs.lab.path.parent, cutoff, (extended or pool)["start"])
+            start = (extended or pool)["start"]
+            if not industry_ready(jobs.lab.path.parent, start):
+                excluded = sorted(INDUSTRY_FIELDS)
+            cards = independent_sources(db, jobs.lab.path.parent, cutoff, start, excluded)
         else:
             for candidate in windows:
                 earlier = observations.discover(db, jobs.lab.path.parent, cutoff, candidate["start"])
@@ -151,7 +164,7 @@ def propose(jobs, request, cutoff, available, invoke, choose_direction, windows=
         return None
     choices = [c for c in cards if c["id"] != last] or cards
     prompt = GUIDE + json.dumps(
-        {"criterion": CRITERION, "window": periods, "sources": choices}, ensure_ascii=False
+        {"criterion": CRITERION, "window": periods, "sources": choices, "unavailableInputs": excluded}, ensure_ascii=False
     )
     direction, source, check = choose_direction(
         invoke, prompt, choices, ("MARKET_DAILY",), {}, {}, discovery=True
@@ -165,6 +178,7 @@ def propose(jobs, request, cutoff, available, invoke, choose_direction, windows=
         "offered": choices,
         "window": periods,
         "priorPrograms": programs,
+        "unavailableInputs": excluded,
         "chosenAt": datetime.now(SHANGHAI).isoformat(),
     }
     return {
@@ -188,6 +202,9 @@ def propose(jobs, request, cutoff, available, invoke, choose_direction, windows=
 
 def input_contract(request):
     if request["discoveryPlan"]["source"] != observations.FLOWS:
+        if request["discoveryPlan"].get("unavailableInputs"):
+            return AUTHOR + "区间起点缺少行业档案，不可使用行业相对排名或以下输入：" + "、".join(
+                request["discoveryPlan"]["unavailableInputs"])
         return AUTHOR
     from .cross_mechanisms import programs
 
@@ -265,6 +282,12 @@ def problem(candidate, request):
         return "策略语法无效"
     if signature in request["discoveryPlan"]["priorPrograms"]:
         return "源码重复了已有策略，需独立设计"
+    excluded = request["discoveryPlan"].get("unavailableInputs")
+    if excluded:
+        screen = candidate.screen
+        fields = {screen.rankBy, *(x.field for x in screen.filters), *(x.field for x in screen.factors)}
+        if screen.industryRelative or (fields | keys).intersection(excluded):
+            return "依赖开发期起点未覆盖的行业资料，须取消行业筛选及相关输入"
     missing = {"control", *request["researchSource"]["inputs"]} - keys
     if missing:
         return "缺少实际读取的字段 " + ", ".join(sorted(missing))

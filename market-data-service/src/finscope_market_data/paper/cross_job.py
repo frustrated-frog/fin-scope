@@ -365,6 +365,8 @@ def run(jobs, job, request, invoke, program_type):
             row.update(development=development, holdout=holdout)
             if fresh:
                 cross_discovery.attach(request, row)
+                if request.get("independentDaily"):
+                    row["stability"] = cross_enrollment.stability(row)
             if cross_effect.supported(request):
                 row["revisionEffect"] = cross_effect.report(request, row, runtime.revision_checks)
                 row["revisionEffect"]["created"] = datetime.now(SHANGHAI).isoformat()
@@ -424,6 +426,9 @@ def run(jobs, job, request, invoke, program_type):
             valid_observation = (review.observe and row["holdout"]["distinctDecisions"]
                                  and row["holdout"]["sessionsWithTargets"] and (not row.get("funding") or executable))
             if dynamic:
+                if request.get("independentDaily") and not row.get("stability", {}).get("eligible"):
+                    row["tierReasons"] = row.get("stability", {}).get("reasons") or ["缺少独立分段检验"]
+                    continue
                 if reason := cross_effect.untested_reason(row):
                     row["tierReasons"] = [reason]
                     continue
@@ -820,6 +825,9 @@ def reports(jobs, selected_job=None):
                 a06_regime = None
             for study in studies:
                 cross_discovery.annotate(study)
+                if (request.get("dailyPython") and study.get("portfolioAware") and not request.get("personalStudy")
+                        and "stability" not in study and (study.get("dailyExecution") or study.get("validation"))):
+                    study["stability"] = cross_enrollment.stability(study)
                 if study.get("actionReview"):
                     review = study.pop("actionReview")
                     study["actionCoverage"] = dict(confirmed=len(review["confirmed"]), unresolved=len(review["unresolved"]))

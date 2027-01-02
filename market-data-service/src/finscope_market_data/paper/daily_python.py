@@ -659,7 +659,8 @@ def prepare(jobs, request, invoke):
     from .cross_job import observed_window
 
     cutoff = datetime.fromisoformat(request["researchCutoff"])
-    available = pools(jobs.lab, cutoff)
+    independent = request.get("independentDaily")
+    available = {} if independent else pools(jobs.lab, cutoff)
     windows = []
     try:
         first, last = observed_window(jobs.lab.path.parent, str(cutoff.date()))
@@ -671,6 +672,8 @@ def prepare(jobs, request, invoke):
             for route in ("MARKET_DAILY", "MARKET_MINUTE"):
                 available[route] = dict(start=start, end=last, membership="每个信号日沪深估值名单与当日有效日线")
             windows = cross_history_window.options(jobs.lab, request, first, last, cutoff)
+    if independent and (not windows or windows[0]["sessions"] < cross_history_window.TARGET):
+        raise cross_history_window.PendingWindow("等待连续 240 个交易日的指数、估值成员与盘后包")
     if not available:
         raise ValueError("没有在开发期已登记且有足够历史跨度的候选股票池")
     discovered = cross_discovery.propose(jobs, request, cutoff, available, invoke, choose_direction, windows)

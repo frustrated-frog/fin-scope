@@ -112,10 +112,35 @@ def test_evening_slot_locks_long_window_and_rotates_without_using_holdout(jobs, 
     assert len(plan["discoveryPlan"]["offered"]) == 4
     assert plan["researchStart"] == days[0] and "dynamicParent" not in plan
     assert all(source["end"] < days[0] for source in plan["discoveryPlan"]["offered"])
+    assert "industry" in plan["discoveryPlan"]["unavailableInputs"]
+    assert "行业资料" in discovery.problem(candidate("industry"), plan)
     revision(jobs, "2026-12-18", discoveryPlan={"source": "nber-30917"}, direction=plan["direction"])
     with jobs.lab.db() as db:
         choices = discovery.independent_sources(db, jobs.lab.path.parent, CUTOFF, days[0])
     assert {c["mechanism"] for c in choices} == {"风险溢价", "信息优势", "资金行为"}
+
+
+@pytest.mark.parametrize("issue", ["clean", "concentrated", "short", "rights", "index"])
+def test_stability_counts_continuous_periods_and_never_promotes_missing_evidence(issue):
+    leg = dict(net=.10, fills=10, staleMarks=0, unresolvedActionDays=0, missingRaw=0)
+    days = DAYS[:59] if issue == "short" else DAYS
+    curve = [[d, 1. + i * .002, 1. + i * .001] for i, d in enumerate(days)]
+    if issue == "concentrated":
+        for row in curve[19:]:
+            row[1] = 1.2
+    hold = dict(strategy=leg, control=dict(leg, net=.05), benchmark=.02, start=days[0], end=days[-1],
+                days=len(days), curve=curve, indexCurve={d: 1. for d in days})
+    if issue == "rights":
+        leg["unresolvedActionDays"] = 1
+    if issue == "index":
+        del hold["indexCurve"][days[1]]
+    study = dict(development={"distinctDecisions": 5}, holdout={"distinctDecisions": 3},
+                 dailyExecution={"development": hold, "holdout": hold})
+    result = cross_job.cross_enrollment.stability(study)
+    assert result["eligible"] == (issue == "clean")
+    assert bool(result["reasons"]) == (issue != "clean")
+    if issue == "concentrated":
+        assert result["wins"] == 1 and result["blocks"][1]["net"] == 0
 
 
 def test_long_window_avoids_lookahead_and_preserves_short_source_fallback(jobs, monkeypatch):

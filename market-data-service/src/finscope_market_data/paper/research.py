@@ -676,9 +676,10 @@ class ResearchJobs:
                 retry_revisions = now.hour >= 20 and daily_python.research_day(now.date())
                 db.execute(
                     """UPDATE paper_job SET state='QUEUED' WHERE state='WAITING_DATA'
-                    AND json_extract(request,'$.checkedDay')<?
-                    AND (json_type(request,'$.dataRetries') IS NULL OR ?)""",
-                    (str(now.date()), retry_revisions),
+                    AND ((json_extract(request,'$.checkedDay')<?
+                          AND (json_type(request,'$.dataRetries') IS NULL OR ?))
+                         OR (? AND request->>'$.windowRetryAt'<=?))""",
+                    (str(now.date()), retry_revisions, retry_revisions, now.isoformat()),
                 )
             return db.execute("SELECT id,request FROM paper_job WHERE state='QUEUED' ORDER BY id LIMIT 1").fetchone()
 
@@ -1159,8 +1160,25 @@ class ResearchJobs:
             await self.verify(job, request["replay"])
             return
         if request.get("dailyPython") and not request.get("direction"):
+            from .cross_history_window import PendingWindow
+
             self.update(job, "CODING", "Astra 根据研究资料和真实模拟反馈确定投资假设")
-            request = await asyncio.to_thread(daily_python.prepare, self, request, invoke)
+            try:
+                request = await asyncio.to_thread(daily_python.prepare, self, request, invoke)
+            except PendingWindow as exc:
+                retries = request.get("windowRetries", 0)
+                if not request.get("independentDaily") or retries >= 4:
+                    raise
+                retry_at = datetime.now(SHANGHAI) + timedelta(minutes=15)
+                with self.lab.db() as db:
+                    changed = db.execute("""
+                        UPDATE paper_job SET state='WAITING_DATA',request=json_set(request,
+                            '$.windowRetries',?, '$.windowRetryAt',?),log=json_insert(log,'$[#]',?)
+                        WHERE id=? AND state='CODING'
+                    """, (retries + 1, retry_at.isoformat(), f"{exc} · 晚间补查 {retries + 1}/4", job)).rowcount
+                if changed != 1:
+                    raise
+                return
             with self.lab.db() as db:
                 db.execute("UPDATE paper_job SET request=? WHERE id=?", (json.dumps(request, ensure_ascii=False), job))
             if request.get("dynamicUniverse"):

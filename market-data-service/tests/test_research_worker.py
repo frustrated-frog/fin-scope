@@ -1,10 +1,41 @@
 import asyncio
 import json
 import sqlite3
+from datetime import datetime, timedelta
 
 import pytest
 
 from finscope_market_data.paper.lab import PaperLab
+
+
+async def test_late_daily_inputs_pause_before_authoring_and_retry_only_when_due(tmp_path, monkeypatch):
+    from finscope_market_data.paper import daily_python, research
+    from finscope_market_data.paper.cross_history_window import PendingWindow
+
+    class Clock:
+        @staticmethod
+        def now(zone):
+            return now
+
+    def unavailable(*args):
+        raise PendingWindow("盘后包未到")
+
+    now = datetime.fromisoformat("2026-12-31T20:00:00+08:00")
+    jobs = PaperLab(tmp_path / "paper.db", None).jobs
+    monkeypatch.setattr(research, "datetime", Clock)
+    monkeypatch.setattr(daily_python, "prepare", unavailable)
+    job = daily_python.queue(jobs, now)["jobId"]
+    for attempt in range(4):
+        row = jobs.poll_queue(False)
+        assert row["id"] == job
+        await jobs.process(job, json.loads(row["request"]))
+        now += timedelta(minutes=14)
+        assert not jobs.poll_queue(True)
+        now += timedelta(minutes=1)
+    request = json.loads(jobs.poll_queue(False)["request"])
+    assert "programs" not in request and request["windowRetries"] == 4
+    with pytest.raises(PendingWindow):
+        await jobs.process(job, request)
 
 
 def busy(code):

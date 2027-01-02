@@ -4,6 +4,9 @@ from math import isfinite
 
 from .cross_effect import untested_reason
 
+BLOCK_DAYS = 20
+MIN_BLOCKS = 3
+
 
 class PaperTier(StrEnum):
     CORE = "CORE"
@@ -60,6 +63,32 @@ def assess(study):
     if missing:
         return None, missing
     return (PaperTier.EXPLORATORY if shortfalls else PaperTier.CORE), shortfalls
+
+
+def stability(study):
+    """Independent daily intake only. Score contiguous blocks without resetting either book."""
+    from .cross_mechanism_study import validation_blocks
+
+    tier, reasons = assess(study)
+    sample = (study.get("dailyExecution") or study.get("execution") or {}).get("holdout") or {}
+    curve = sample.get("curve") or []
+    index = sample.get("indexCurve") or {}
+    report = dict(eligible=False, days=sample.get("days"), blocks=[], wins=0, reasons=reasons)
+    if not tier:
+        return report
+    if (len(curve) != sample.get("days") or not curve or curve[0][0] != sample.get("start")
+            or curve[-1][0] != sample.get("end")
+            or any(not finite(x) or x <= 0 for d, a, b in curve for x in (a, b, index.get(d)))):
+        reasons.append("留出期净值或基准序列不完整")
+        return report
+    blocks = [b for b in validation_blocks(sample, BLOCK_DAYS) if b["days"] == BLOCK_DAYS]
+    wins = sum(b["net"] > max(0, b["control"], b["benchmark"]) for b in blocks)
+    if len(blocks) < MIN_BLOCKS:
+        reasons.append(f"留出期不足 {MIN_BLOCKS * BLOCK_DAYS} 个交易日")
+    elif wins * 2 <= len(blocks):
+        reasons.append("过半的完整分段须盈利并同时跑赢对照和沪深300")
+    report.update(blocks=blocks, wins=wins, eligible=not reasons)
+    return report
 
 
 def bind_pair(db, job, family, tier, versions):

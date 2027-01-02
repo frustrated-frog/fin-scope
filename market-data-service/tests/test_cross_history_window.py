@@ -39,6 +39,26 @@ def options(lab, **changes):
     return history.options(lab, {**DAILY, **changes}, DAYS[0], DAYS[-1], CUTOFF)
 
 
+def test_evening_window_fetches_late_package_before_freezing(archive, monkeypatch):
+    from finscope_market_data.paper import cross_daily_execution
+    from finscope_market_data.providers.base import ProviderError
+
+    lab, _, cache, _ = archive
+    latest = cache / (DAYS[-1].replace("-", "") + ".zip")
+    latest.unlink()
+
+    def unavailable(day):
+        assert day == CUTOFF.date()
+        raise ProviderError("PACKAGE_CONNECTION_ERROR", "missing")
+
+    source = SimpleNamespace(fetch=unavailable)
+    monkeypatch.setattr(cross_daily_execution, "daily_packages", lambda root: source)
+    with pytest.raises(history.PendingWindow, match="盘后包"):
+        options(lab, independentDaily=True)
+    source.fetch = lambda day: latest.write_bytes(b"daily")
+    assert options(lab, independentDaily=True)[0]["sessions"] == 240
+
+
 def test_full_window_is_contiguous_and_shrinks_only_before_freeze(archive):
     lab, db, cache, index = archive
     windows = options(lab)
