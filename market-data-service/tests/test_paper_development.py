@@ -1,7 +1,9 @@
 from datetime import datetime, timedelta
 import gzip
 import json
+import subprocess
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -9,6 +11,40 @@ from finscope_market_data.paper import analysis, research
 from finscope_market_data.paper.lab import PaperLab
 
 START = datetime(2026, 11, 16, 9, 35, tzinfo=research.SHANGHAI)
+
+
+@pytest.mark.parametrize("clean", [True, False])
+def test_strategy_auto_remove_or_bounded_cleanup_preserves_outcome(monkeypatch, caplog, clean):
+    from finscope_market_data.paper.python_runtime import PythonStrategy
+
+    strategy = PythonStrategy("unused", "image")
+    strategy.process = Mock()
+    strategy.process.wait.side_effect = [0] if clean else [subprocess.TimeoutExpired("run", 1), -9]
+    remove = Mock(side_effect=subprocess.TimeoutExpired("rm", 3))
+    monkeypatch.setattr(subprocess, "run", remove)
+    strategy.__exit__(None, None, None)
+    strategy.process.stdout.close.assert_called_once()
+    if clean:
+        remove.assert_not_called()
+    else:
+        strategy.process.kill.assert_called_once()
+        assert remove.call_count == 2 and strategy.name in caplog.text
+
+
+def test_cleanup_retry_does_not_mask_research_error(monkeypatch):
+    from finscope_market_data.paper.python_runtime import PythonStrategy
+
+    strategy = PythonStrategy("unused", "image")
+    strategy.process = Mock()
+    strategy.process.wait.return_value = 1
+    monkeypatch.setattr(PythonStrategy, "__enter__", lambda self: self)
+    remove = Mock(side_effect=[OSError(), SimpleNamespace(returncode=1, stderr=b"No such container")])
+    monkeypatch.setattr(subprocess, "run", remove)
+    with pytest.raises(ValueError, match="original"):
+        with strategy:
+            raise ValueError("original")
+    assert remove.call_count == 2
+    assert remove.call_args.args[0] == ["docker", "rm", "-f", strategy.name]
 
 
 def panel(days=6, count=6, minutes=10):

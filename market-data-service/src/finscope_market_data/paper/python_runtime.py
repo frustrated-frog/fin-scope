@@ -1,6 +1,7 @@
 """FinScope Python strategy SDK. Only the Docker guest imports generated code."""
 
 import json
+import logging
 import math
 import os
 import selectors
@@ -202,17 +203,29 @@ class PythonStrategy:
     def __exit__(self, *_):
         self.process.stdin.close()
         try:
-            self.process.wait(timeout=1)
+            status = self.process.wait(timeout=1)
         except subprocess.TimeoutExpired:
             self.process.kill()
-            self.process.wait()
+            status = self.process.wait()
         finally:
             self.process.stdout.close()
-            subprocess.run(
-                ["docker", "rm", "-f", self.name],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=10,
+        # docker run --rm deletes a normally exited guest. Only a lost CLI needs recovery.
+        if status:
+            self._remove_container()
+
+    def _remove_container(self):
+        for attempt in (1, 2):
+            try:
+                result = subprocess.run(
+                    ["docker", "rm", "-f", self.name], capture_output=True, timeout=3,
+                )
+                if result.returncode == 0 or b"No such container" in result.stderr:
+                    return
+                reason = result.returncode
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                reason = type(exc).__name__
+            logging.getLogger(__name__).warning(
+                "Strategy cleanup failed container=%s attempt=%d reason=%s", self.name, attempt, reason
             )
 
     def send(self, obj):
