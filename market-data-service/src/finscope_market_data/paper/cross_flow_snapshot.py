@@ -80,6 +80,17 @@ def check_review(saved, current, *, legacy):
         return []
     if not legacy:
         raise ValueError("原主策略交易归因未复现")
+    differences = observation_differences(saved, current)
+    for change in differences:
+        if any(abs(x - y) > 1e-6 for x, y in zip(change["original"], change["replay"]) if x != y):
+            raise ValueError("事后复权价格变化超出旧档案复核范围")
+    return differences
+
+
+def observation_differences(saved, current):
+    """Locate numeric price observations for reconstruction. This is not an acceptance check."""
+    from math import isfinite
+
     differences = []
     for field in saved.keys() | current.keys():
         if field not in ("trades", "switches"):
@@ -96,7 +107,7 @@ def check_review(saved, current, *, legacy):
                 if key not in names or key not in before or key not in after:
                     raise ValueError("原主策略交易归因未复现")
                 for x, y in zip(before[key], after[key], strict=True):
-                    if x != y and (x is None or y is None or not abs(x - y) <= 1e-6):
+                    if x != y and (not all(type(v) in (float, int) and isfinite(v) for v in (x, y))):
                         raise ValueError("事后复权价格变化超出旧档案复核范围")
                 differences.append({"section": field, "index": i, "field": key,
                                     "original": before[key], "replay": after[key]})

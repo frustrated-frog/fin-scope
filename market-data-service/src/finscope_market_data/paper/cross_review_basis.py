@@ -1,4 +1,4 @@
-"""Rebuild ex-post return observations for a legacy flow replay at its original adjustment date."""
+"""Rebuild ex-post return observations at the original adjustment date."""
 import asyncio
 from copy import deepcopy
 from datetime import date, datetime
@@ -14,6 +14,7 @@ from ..research_panel import stock_key
 from . import cross_flow_snapshot, cross_revision, cross_trade_path
 from .alpha_daily import save
 from .cross_panel import CrossQuotes
+from .cross_trial_tape import verified_action_windows
 from .engine import SHANGHAI
 
 FORMAT = "REVIEW_BASIS_V1"
@@ -22,9 +23,9 @@ CAPTURE = object()
 
 def _affected(parent, row):
     """Use differences only to locate symbols. No archived return is an input to a price."""
-    if (parent["validation"].get("mechanism") not in ("inflow", "migration")
+    if (parent["validation"].get("mechanism") not in ("inflow", "migration", "reversal")
             or parent["validation"].get("flowSnapshot")):
-        raise ValueError("仅支持没有完整输入快照的旧版资金流研究")
+        raise ValueError("仅支持未冻结完整输入快照的资金流与反转研究")
     if gaps := cross_revision.tape_gaps(row):
         raise cross_revision.IncompleteRevision(gaps)
     symbols = set()
@@ -32,8 +33,7 @@ def _affected(parent, row):
         original, replay = parent["execution"][phase], row["execution"][phase]
         cross_revision.verify_parent_ledger(original, replay, phase)
         review = replay["controlReview"]
-        # The legacy diagnostic limits which fields may be investigated. Final equality is exact.
-        differences = cross_flow_snapshot.check_review(original["tradeReview"], review, legacy=True)
+        differences = _observations(parent, original["tradeReview"], review)
         for change in differences:
             item = review[change["section"]][change["index"]]
             if change["section"] == "trades":
@@ -47,6 +47,12 @@ def _affected(parent, row):
     if any(not stock_key(code) for code in symbols):
         raise ValueError("复权核验证券代码无效")
     return sorted(symbols)
+
+
+def _observations(parent, before, after):
+    if parent["validation"]["mechanism"] == "reversal":
+        return cross_flow_snapshot.observation_differences(before, after)
+    return cross_flow_snapshot.check_review(before, after, legacy=True)
 
 
 async def _capture(codes):
@@ -116,12 +122,41 @@ def _factor(series, day):
 class _ReviewPrices:
     """Exposed only to trade-path observations, after both accounts have completed execution."""
 
-    def __init__(self, root, panel, basis):
+    def __init__(self, root, panel, basis, *, cash_basis=False):
+        self.root = root
+        self.cash_basis = cash_basis
+        self.windows = {}
         self.panel = panel
         self.series = basis["series"]
         self.anchor = str(datetime.fromisoformat(basis["recordedAt"]).astimezone(SHANGHAI).date())
         self.daily = TdxDailyPackageService(root / "paper-cross-daily-packages", a_shares_only=True)
         self.evidence = {}
+
+    def _cash_shift(self, code, day, prices, original):
+        # Independent cash evidence must explain BOTH quoted prices. Do not infer it from the delta.
+        events = {d for d, _ in self.series[code] if day < d <= self.anchor}
+        if not events or self.series[code][-1][0] > self.anchor:
+            return None
+        if code not in self.windows:
+            scope = (self.series[code][0][0], self.anchor)
+            self.windows[code] = list(verified_action_windows(self.root, scope, code, include_exact=True))
+        values = {}
+        for record in self.windows[code]:
+            for ex in events:
+                if not record["fromDate"] <= ex <= record["throughDate"]:
+                    continue
+                if ex not in record["exDates"]:
+                    return None
+                for item in record.get("dividends", []):
+                    if item["ex_date"] != ex:
+                        continue
+                    amount = item["dividend_per_share"]
+                    if (item.get("source") != "BAOSTOCK_DIVIDEND_BEFORE_TAX" or item.get("per_share_bonus") != 0
+                            or not isfinite(amount) or amount <= 0 or values.setdefault(ex, amount) != amount):
+                        return None
+        if values.keys() != events or [round(p - sum(values.values()), 6) for p in prices] != [round(p, 6) for p in original]:
+            return None
+        return values
 
     def _prices(self, day, code):
         key = day + "/" + code
@@ -138,10 +173,18 @@ class _ReviewPrices:
         prices = [rows[0].open, rows[0].close]
         current = _factor(self.series[code], day)
         anchor = _factor(self.series[code], self.anchor)
-        if any(not isfinite(p) or p <= 0 for p in prices) or [round(p / current, 6) for p in prices] != original:
-            raise ValueError(f"{key} 未复权开收盘价和复权系数无法复现当前行情")
+        if any(not isfinite(p) or p <= 0 for p in prices):
+            raise ValueError(f"{key} 未复权开收盘价无效")
+        cash = None
+        if [round(p / current, 6) for p in prices] != original:
+            if self.cash_basis and all(p is not None for p in original):
+                cash = self._cash_shift(code, day, prices, original)
+            if not cash:
+                raise ValueError(f"{key} 未复权开收盘价和复权系数无法复现当前行情")
         rebased = [round(p / (current / anchor), 6) for p in prices]
         self.evidence[key] = dict(raw=prices, adjusted=original, rebased=rebased, factor=current, anchorFactor=anchor)
+        if cash:
+            self.evidence[key]["verifiedCash"] = cash
         return rebased
 
     def opening(self, day, code):
@@ -165,7 +208,7 @@ def reconcile(root, panel, parent, row, request, ref):
             raise ValueError("本次复验无复权差异，无法套用其他核验摘要")
         return
     digest, basis = _basis(root, ref, codes, parent["_recordedAt"], request["mechanismRevision"]["digest"])
-    prices = _ReviewPrices(root, panel, basis)
+    prices = _ReviewPrices(root, panel, basis, cash_basis=parent["validation"]["mechanism"] == "reversal")
     changes = {}
     execution = dict(row["execution"])
     for phase in cross_revision.PHASES:
@@ -178,7 +221,7 @@ def reconcile(root, panel, parent, row, request, ref):
                 raise ValueError(f"{phase} 原始事后观察记录不能独立复算")
             updated[side] = _rebuild(review, days, prices)
             if updated[side] != review:
-                differences = cross_flow_snapshot.check_review(review, updated[side], legacy=True)
+                differences = _observations(parent, review, updated[side])
                 changes[phase + "/" + side] = sorted(differences, key=lambda d: (d["section"], d["index"], d["field"]))
         if updated["controlReview"] != original:
             raise ValueError(f"{phase} 恢复复权基准后原主策略交易归因仍不一致")

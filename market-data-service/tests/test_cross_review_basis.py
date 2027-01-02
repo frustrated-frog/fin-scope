@@ -62,8 +62,37 @@ def trial(monkeypatch):
     return current, parent, row
 
 
-def test_both_accounts_use_independent_raw_prices_and_exact_archive_check(tmp_path, trial, monkeypatch):
+@pytest.mark.parametrize("amount", [0.42, 0.41, None])
+def test_cash_adjustment_needs_independent_evidence_and_exact_original_review(tmp_path, trial, monkeypatch, amount):
+    _, parent, row = trial
+    parent["validation"]["mechanism"] = row["validation"]["mechanism"] = "reversal"
+    series = deepcopy(SERIES[:2])
+    series[-1][1] = 1.
+    monkeypatch.setattr(basis, "_capture", AsyncMock(return_value={CODE: series}))
+    cash = SimpleNamespace(opening=lambda d, _: raw(d).open - .42, close=lambda d, _: raw(d).close - .42)
+    for phase in cross_revision.PHASES:
+        parent["execution"][phase]["tradeReview"] = report(adjusted(1.))
+        row["execution"][phase].update(tradeReview=report(cash), controlReview=report(cash))
+    ex = series[-1][0]
+    records = [dict(fromDate=DAYS[0], throughDate=ex, exDates=[ex], dividends=[dict(
+        ex_date=ex, source="BAOSTOCK_DIVIDEND_BEFORE_TAX", per_share_bonus=0, dividend_per_share=amount
+    )])] if amount else []
+    monkeypatch.setattr(basis, "verified_action_windows", lambda *args, **kw: records)
+    if amount != .42:
+        with pytest.raises(ValueError, match="复权系数"):
+            basis.reconcile(tmp_path, cash, parent, row, REQUEST, basis.CAPTURE)
+        assert "reviewBasis" not in row["validation"]
+        return
+    basis.reconcile(tmp_path, cash, parent, row, REQUEST, basis.CAPTURE)
+    basis.verify_evidence(tmp_path, cash, parent, row, REQUEST)
+    cross_revision.verify_comparison(parent, row)
+    assert all(v["verifiedCash"] == {ex: .42} for v in row["validation"]["reviewBasis"]["prices"].values())
+
+
+@pytest.mark.parametrize("mechanism", ["inflow", "reversal"])
+def test_both_accounts_use_independent_raw_prices_and_exact_archive_check(tmp_path, trial, monkeypatch, mechanism):
     panel, parent, row = trial
+    parent["validation"]["mechanism"] = row["validation"]["mechanism"] = mechanism
     unchanged, fresh = deepcopy(parent), deepcopy(row)
     with pytest.raises(ValueError, match="交易归因"):
         cross_revision.verify_comparison(parent, row)
