@@ -98,6 +98,20 @@ test('distinguishes research date, replay cutoff and failed stability checks', (
   expect(screen.getByText('留出期不足 60 个交易日')).toBeVisible();
 });
 
+test('links a failed task to its finished replay without replacing the original outcome', async () => {
+  const user = userEvent.setup();
+  const failed = { ...job, id: 35, state: 'FAILED', versions: [], message: '缺少开盘行情' };
+  const replay = { ...job, replayOf: 35, versions: [] };
+  render(<AstraDesk jobs={[replay, failed]} campaigns={[]}>{() => null}</AstraDesk>);
+  await user.type(screen.getByRole('searchbox'), '#35');
+  expect(screen.getByText('原任务失败记录 · 缺少开盘行情')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '查看已完成的历史复验 #40' }));
+  expect(screen.getByText('复验 #35 · 仅历史')).toBeVisible();
+  expect(screen.getByText('研究完成')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '查看原任务 #35' }));
+  expect(screen.getByText('原任务失败记录 · 缺少开盘行情')).toBeVisible();
+});
+
 test('retains the actual task message even when no Astra hypothesis exists', () => {
   render(<AstraDesk jobs={[{ ...job, state: 'FAILED', dynamicUniverse: false, message: '数据缺失', direction: undefined }]}
     campaigns={[]}>{() => null}</AstraDesk>);

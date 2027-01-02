@@ -219,6 +219,9 @@ export function AstraDesk({ jobs, campaigns, children }: {
   const job = current?.job;
   const stability = current?.study?.stability;
   const direction = job?.direction;
+  const related = job && jobs.find(item => job.replayOf
+    ? item.id === job.replayOf
+    : item.replayOf === job.id && item.state === 'DONE');
   return <article className="rw-panel rp-desk rp-astra" aria-label="Astra 完整策略研究">
     <header>
       <h4>Astra 完整策略研究</h4>
@@ -249,6 +252,13 @@ export function AstraDesk({ jobs, campaigns, children }: {
           <div className="rp-heading"><strong><em>#{job.id}</em> {current.name}</strong><time>{job.createdDay ?? job.day}</time></div>
           <div className="rp-byline">
             {job.replayOf && <b>复验 #{job.replayOf} · 仅历史</b>}
+            {related && <button className="rp-action" onClick={() => {
+              if (!entries.some(item => item.job === related)) {
+                search('');
+                narrow('');
+              }
+              select(related.id);
+            }}>{job.replayOf ? '查看原任务' : '查看已完成的历史复验'} #{related.id}</button>}
             {job.createdDay && job.createdDay !== job.day && <span>回测截至 {job.day}</span>}
             {direction?.mechanism && <b>{direction.mechanism}</b>}
             {job.directionCheck && <span>{job.directionCheck.attempts === 1
@@ -279,7 +289,8 @@ export function AstraDesk({ jobs, campaigns, children }: {
             <span>{stability.reasons.join('，')}</span>
           </div>}
           <div className="rp-outcome">
-            <div>{job.message}{job.enrollment && job.enrollment !== job.message && <small>{job.enrollment}</small>}</div>
+            <div>{related && job.state === 'FAILED' && '原任务失败记录 · '}{job.message}
+              {job.enrollment && job.enrollment !== job.message && <small>{job.enrollment}</small>}</div>
             {job.dynamicUniverse && <a className="rp-action" href={'#cross-research-' + job.id}>查看逐日股票池和回测对照 ↑</a>}
           </div>
         </section>
