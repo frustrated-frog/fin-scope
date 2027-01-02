@@ -36,6 +36,36 @@ def test_daily_research_supplements_held_dates_once_and_preserves_unknown_terms(
     assert cached("600002", days[1]) is None and calls == expected
 
 
+@pytest.mark.parametrize("amount,bonus,resolved", [(.1684, 0., True), (.168, 0., False), (.1684, .2, False)])
+def test_daily_research_only_completes_matching_cash_payments(tmp_path, monkeypatch, amount, bonus, resolved):
+    from finscope_market_data.paper.cross_daily_execution import DailyTape, ResearchActions
+    from finscope_market_data.providers.baostock_actions import BaostockActionProvider
+
+    code, day, payday = "601328", "2026-07-10", "2026-07-13"
+    days = [day, payday]
+    original = dict(ex_date=day, dividend_per_share=.1684, per_share_bonus=bonus, currency="CNY")
+    calls = []
+
+    def fetch(self, symbol, first, last):
+        calls.append(symbol)
+        detail = dict(ex_date=day, dividend_per_share=amount, per_share_bonus=0., pay_date=payday)
+        return dict(instrumentCode=symbol, fromDate=str(first), throughDate=str(last), status="COVERED",
+                    source=self.source, exDates=[day], dividends=[detail])
+
+    monkeypatch.setattr(BaostockActionProvider, "fetch", fetch)
+    lab = SimpleNamespace(path=tmp_path / "paper.db", index_store=SimpleNamespace(load_scoped=lambda *_: None))
+    review = ResearchActions(lab, days)
+    tape = DailyTape(tmp_path, days, {}, local_only=True, action_review=review)
+    tape.rights[code] = [(day, payday, [original], set())]
+    review.tape.rights[code] = [(day, payday, [original.copy()], set())]
+    for _ in range(2):
+        result = tape.actions(code, day)
+        assert result == [dict(original, pay_date=payday) if resolved else original]
+    assert "pay_date" not in original and calls == ["601328.SH"]
+    assert (f"{day}/{code}" in review.confirmed) == resolved
+    assert (f"{day}/{code}" in review.unresolved) != resolved
+
+
 def test_daily_open_uses_previous_volume_and_open_only():
     end = datetime(2026, 9, 1, 9, 35, tzinfo=SHANGHAI)
     at = end.replace(minute=30).isoformat()

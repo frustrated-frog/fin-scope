@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from ..providers.base import ProviderError
 from ..providers.tdx_package import TdxDailyPackageService
-from .cross_execution import ArchivedTape, needs, replay
+from .cross_execution import ArchivedTape, complete_cash_date, needs, replay
 from .engine import SLIPPAGE, execute_priced, money
 from . import cross_targets
 
@@ -38,10 +38,28 @@ class ResearchActions:
 
     def _verified(self, code, day):
         try:
-            return self.tape.actions(code, day)
+            events = self.tape.actions(code, day)
+            return None if self.missing_payment(events) else events
         except ValueError:
             # Missing, conflicting and incomplete evidence all leave the date unresolved.
             return None
+
+    @staticmethod
+    def missing_payment(events):
+        return any(e.get("dividend_per_share") and not e.get("pay_date") for e in events or ())
+
+    def complete_payment(self, code, day, known):
+        """Preserve the primary entitlement. Only copy a corroborated cash payment date."""
+        details = self(code, day)
+        if details:
+            enriched = [dict(event) for event in known]
+            complete_cash_date([(day, day, enriched, set())], day, details)
+            if not self.missing_payment(enriched):
+                return enriched
+        key = f"{day}/{code}"
+        self.confirmed.pop(key, None)
+        self.unresolved.add(key)
+        return known
 
     def __call__(self, code, day):
         key = f"{day}/{code}"
@@ -107,9 +125,11 @@ class DailyTape(ArchivedTape):
 
     def actions(self, code, day):
         known = super().actions(code, day)
-        if known is not None or self.action_review is None:
-            return known
-        return self.action_review(code, day)
+        if known is None and self.action_review is not None:
+            return self.action_review(code, day)
+        if known and isinstance(self.action_review, ResearchActions) and self.action_review.missing_payment(known):
+            return self.action_review.complete_payment(code, day, known)
+        return known
 
     def closes(self, day, codes):
         rows = self.sessions.get(day, {})
