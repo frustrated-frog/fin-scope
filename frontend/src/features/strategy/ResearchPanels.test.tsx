@@ -85,6 +85,19 @@ test('filters Astra research, reads the selected method and keeps the correct da
   expect(screen.queryByText(/选题纠正后通过/)).toBeNull();
 });
 
+test('distinguishes research date, replay cutoff and failed stability checks', () => {
+  const replay = { ...job, createdDay: '2027-01-02', replayOf: 35, versions: [] };
+  const study = { family: 'VALUE', name: '低估值', hypothesis: '折价', originalMethod: 'PB',
+    adaptation: '同池', falsifier: '亏损', controlDescription: '原版', versions: [],
+    stability: { days: 13, wins: 0, blocks: [], reasons: ['留出期不足 60 个交易日'], eligible: false } };
+  render(<AstraDesk jobs={[replay]} campaigns={[{ ...job, studies: [study] }]}>{() => null}</AstraDesk>);
+  expect(screen.getByText('2027-01-02')).toBeVisible();
+  expect(screen.getByText('复验 #35 · 仅历史')).toBeVisible();
+  expect(screen.getByText('回测截至 2026-12-11')).toBeVisible();
+  expect(screen.getByLabelText('历史分段验收')).toHaveTextContent('留出 13 日 · 分段未通过');
+  expect(screen.getByText('留出期不足 60 个交易日')).toBeVisible();
+});
+
 test('retains the actual task message even when no Astra hypothesis exists', () => {
   render(<AstraDesk jobs={[{ ...job, state: 'FAILED', dynamicUniverse: false, message: '数据缺失', direction: undefined }]}
     campaigns={[]}>{() => null}</AstraDesk>);

@@ -213,10 +213,11 @@ export function AstraDesk({ jobs, campaigns, children }: {
     return { job, name: researchName(job, campaign), plan: campaign?.discoveryPlan,
       study: campaign?.studies.length === 1 ? campaign.studies[0] : undefined };
   }).filter(({ job, name }) => (!filter || job.direction?.mechanism === filter)
-    && [name, '#' + job.id, job.day, job.direction?.hypothesis, job.source?.title]
+    && [name, '#' + job.id, job.day, job.createdDay, job.direction?.hypothesis, job.source?.title]
       .join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const current = entries.find(entry => entry.job.id === selected) ?? entries[0];
   const job = current?.job;
+  const stability = current?.study?.stability;
   const direction = job?.direction;
   return <article className="rw-panel rp-desk rp-astra" aria-label="Astra 完整策略研究">
     <header>
@@ -239,14 +240,16 @@ export function AstraDesk({ jobs, campaigns, children }: {
           <div className="rp-item"><span>编号</span><span>研究日</span><span>研究主题</span><span>机制</span><span>状态</span></div>
           {entries.map(({ job: item, name }) => <button className="rp-item" key={item.id}
             aria-pressed={item === job} onClick={() => select(item.id)}>
-            <span>#{item.id}</span><time dateTime={item.day}>{item.day.slice(5)}</time>
+            <span>#{item.id}</span><time dateTime={item.createdDay ?? item.day}>{(item.createdDay ?? item.day).slice(5)}</time>
             <strong title={name}>{name}</strong><span>{item.direction?.mechanism || '待生成'}</span>
             <span data-state={researchStatus(item)}>{researchStatus(item)}</span>
           </button>)}
         </div>
         <section className="rp-dossier" aria-label="选中研究" key={job.id}>
-          <div className="rp-heading"><strong><em>#{job.id}</em> {current.name}</strong><time>{job.day}</time></div>
+          <div className="rp-heading"><strong><em>#{job.id}</em> {current.name}</strong><time>{job.createdDay ?? job.day}</time></div>
           <div className="rp-byline">
+            {job.replayOf && <b>复验 #{job.replayOf} · 仅历史</b>}
+            {job.createdDay && job.createdDay !== job.day && <span>回测截至 {job.day}</span>}
             {direction?.mechanism && <b>{direction.mechanism}</b>}
             {job.directionCheck && <span>{job.directionCheck.attempts === 1
               ? '选题首次校验通过'
@@ -269,6 +272,12 @@ export function AstraDesk({ jobs, campaigns, children }: {
             ['研究假设', direction?.hypothesis], ['证伪条件', direction?.falsifier],
             ['对照方案', direction?.comparison], ['本金依据', job.funding?.reason],
           ]} />
+          {stability && <div className="rp-byline" aria-label="历史分段验收">
+            <b>留出 {stability.days ?? '—'} 日 · {stability.eligible ? '分段通过' : '分段未通过'}</b>
+            {stability.blocks.length > 0 && <span title="每段 20 个交易日，扣费后盈利并同时超过对照与沪深300">
+              达标 {stability.wins}/{stability.blocks.length} 段</span>}
+            <span>{stability.reasons.join('，')}</span>
+          </div>}
           <div className="rp-outcome">
             <div>{job.message}{job.enrollment && job.enrollment !== job.message && <small>{job.enrollment}</small>}</div>
             {job.dynamicUniverse && <a className="rp-action" href={'#cross-research-' + job.id}>查看逐日股票池和回测对照 ↑</a>}

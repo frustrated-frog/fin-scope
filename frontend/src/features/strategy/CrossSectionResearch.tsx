@@ -24,6 +24,8 @@ type Sample = {
 };
 
 type DailyStudy = {
+  stability?: { eligible: boolean; days?: number; wins: number; reasons: string[];
+    blocks: { start: string; end: string; net: number; control: number; benchmark: number }[] };
   paperTier?: PaperTier | null;
   tierReasons?: string[];
   family: string;

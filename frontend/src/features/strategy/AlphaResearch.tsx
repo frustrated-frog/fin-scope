@@ -74,6 +74,8 @@ type Account = {
 };
 export type PythonResearch = {
   dynamicUniverse?: boolean;
+  createdDay?: string;
+  replayOf?: number | null;
   id: number;
   day: string;
   state: string;
@@ -202,6 +204,7 @@ type Report = {
   } | null;
   crossResearch?: CrossCampaign[];
   pythonResearch?: PythonResearch[];
+  latestBatch?: { day: string; total: number; completed: number; waiting: number; failed: number } | null;
   status: { date?: string; state?: string };
   dates: string[];
   active?: string[];
@@ -573,7 +576,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
       });
     return () => ctrl.abort();
   }, [day, tick, studyHash]);
-  const { daily } = data ?? {};
+  const { daily, latestBatch } = data ?? {};
   const minuteAudit = data?.requestedDay === day ? data.minuteAudit : undefined;
   const baseline = (updated ? data?.revised : null) ?? data?.baseline;
   const forward = sample === '前向模拟';
@@ -597,11 +600,13 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
     <section className="desk-study alpha-lab">
       <header className="ds-controls">
         <strong>每日 AI 策略</strong>
-        <span>交易日晚间自主研究 · 冻结原策略按各自规则运行</span>
+        <span>{latestBatch
+          ? `${latestBatch.day} 自动研究 · 完成 ${latestBatch.completed}/${latestBatch.total} · 待补 ${latestBatch.waiting} · 失败 ${latestBatch.failed}`
+          : '交易日晚间自主研究'}</span>
         {view === 'daily' && (
           <>
             <select
-              aria-label="提案日期"
+              aria-label="历史提案日期"
               value={day}
               onChange={(e) => {
                 date(e.target.value);
@@ -610,7 +615,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
                 reset();
               }}
             >
-              <option value="">最新提案</option>
+              <option value="">历史提案{data?.dates[0] && ' · ' + data.dates[0]}</option>
               {data?.dates.map((d) => (
                 <option key={d} value={d}>
                   {d}
@@ -619,7 +624,7 @@ export function AlphaResearch({onAccounts, onPaperAccount, onExperiment}: {
               ))}
             </select>
             <span>
-              {data?.status.date} {data?.status.state ?? '等待本机任务'}
+              历史账户结算 {data?.status.date} {data?.status.state ?? '等待本机任务'}
             </span>
           </>
         )}

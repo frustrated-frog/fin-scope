@@ -11,6 +11,17 @@ from finscope_market_data.paper.research import Program
 NOW = datetime.fromisoformat("2026-12-03T20:01:00+08:00")
 
 
+def test_evening_counts_are_by_schedule_even_when_replaying_an_older_interval(tmp_path):
+    jobs = PaperLab(tmp_path / "paper.db", None).jobs
+    daily_python.queue(jobs, NOW)
+    for key, state in (("daily-managed-leader", "FAILED"), ("daily-managed-revision", "DONE"),
+                       ("daily-mechanism-revision", "WAITING_DATA"), ("verified-replay", "DONE")):
+        job = jobs.submit({"researchDate": "2026-11-30"}, key + ":2026-12-03")
+        jobs.update(job["jobId"], state, "test")
+    with jobs.lab.db() as db:
+        assert daily_python.latest_batch(db) == dict(day="2026-12-03", total=4, failed=1, completed=1, waiting=1)
+
+
 @pytest.mark.parametrize("state", ["FAILED", "WAITING_DATA"])
 def test_unavailable_regular_study_does_not_block_other_research(tmp_path, monkeypatch, state):
     from finscope_market_data.paper import cross_revision

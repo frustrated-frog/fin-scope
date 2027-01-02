@@ -22,7 +22,7 @@ type ObjectiveResult = { fillDays?: number } & (
   { reason: string } | { met: boolean; gap: number; netGap: number }
 );
 export type DiscoveryPlan = {
-  source: { id: string; title: string; start: string; end: string; job?: number | null; mechanism: string;
+  source: { id: string; title: string; start: string; end: string; job?: number | null; mechanism: string; kind?: string;
     detail: string; idea: string; contrast: string; counterexample: string; fingerprint: string };
   hypothesis: string; comparison: string; falsifier: string; alternatives: string[]; criterion: string;
   capital: number; chosenAt: string; frozenAt: string | null; fingerprint: string;
@@ -208,7 +208,8 @@ function DiscoveryReview({ plan, study, phase, change, message }: {
     </p>}
     <div className="dr-discovery-body">
       <div>
-        <p><b>历史观察{source.job && ' #' + source.job}</b>{source.start} 至 {source.end}　{source.detail}</p>
+        {source.kind === '研究文献' ? <p><b>文献依据</b>{source.detail}</p> :
+          <p><b>历史观察{source.job && ' #' + source.job}</b>{source.start} 至 {source.end}　{source.detail}</p>}
         <p><b>待检验假设</b>{study?.hypothesis || source.idea}</p>
         <p><b>对照设计</b>{study?.controlDescription || source.contrast}</p>
         <p><b>可能的反例</b>{source.counterexample}</p>

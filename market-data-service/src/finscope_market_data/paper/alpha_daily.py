@@ -143,10 +143,14 @@ def settle_archive(root, today, end):
 
 def snapshot(root, date=None):
     from .alpha_feedback import account_feedback
+    from .daily_python import latest_batch
 
     current_accounts = accounts(root)
+    with read(root, "paper-trading.db") as db:
+        batch = latest_batch(db)
     paths = sorted((root / "alpha-daily").glob("*.json"), reverse=True)
     return dict(
+        latestBatch=batch,
         status={**get(root / "alpha-status.json", {}), "scope": "ARCHIVE"},
         baseline=get(root / "alpha-baseline.json"),
         revised=get(root / "alpha-revised.json"),

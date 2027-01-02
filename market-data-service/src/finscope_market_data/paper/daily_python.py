@@ -678,7 +678,13 @@ def prepare(jobs, request, invoke):
         raise ValueError("没有在开发期已登记且有足够历史跨度的候选股票池")
     discovered = cross_discovery.propose(jobs, request, cutoff, available, invoke, choose_direction, windows)
     if discovered:
+        if independent:
+            with jobs.lab.db() as db:
+                signals = signal_studies.collect(jobs, db, cutoff)
+            signal_studies.publish(jobs.lab.path.parent, signals)
         return discovered
+    if independent:
+        raise cross_history_window.PendingWindow("尚无匹配冻结日期的独立选题")
     with jobs.lab.db() as db:
         jobs.schema(db)
         signal_feedback = signal_studies.collect(jobs, db, cutoff)
@@ -879,12 +885,27 @@ def forward_pair(db, versions, store):
     return result
 
 
+def latest_batch(db):
+    """Count scheduled jobs by their trading date, excluding manual and history-only replays."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='paper_job'").fetchone():
+        return None
+    day = db.execute("SELECT max(auto_key) FROM paper_job WHERE auto_key GLOB 'daily-python:????-??-??'").fetchone()[0]
+    if not day:
+        return None
+    day = day[-10:]
+    keys = [name + ":" + day for name in ("daily-python", "daily-managed-revision",
+                                            "daily-managed-leader", "daily-mechanism-revision")]
+    states = Counter(state for state, in db.execute("SELECT state FROM paper_job WHERE auto_key IN (?,?,?,?)", keys))
+    return dict(day=day, total=states.total(), completed=states["DONE"] + states["CONCLUDED"],
+                waiting=states["WAITING_DATA"], failed=states["FAILED"])
+
+
 def reports(jobs):
     with jobs.lab.db() as db:
         jobs.schema(db)
         rows = []
         for job in db.execute("""
-            SELECT id,request,state,log FROM paper_job WHERE json_extract(request,'$.dailyPython')=1
+            SELECT id,request,state,log,created FROM paper_job WHERE json_extract(request,'$.dailyPython')=1
             ORDER BY id DESC LIMIT 12
         """):
             request = json.loads(job["request"])
@@ -901,6 +922,7 @@ def reports(jobs):
             report = json.loads(versions[0]["report"]) if versions and versions[0]["report"] else {}
             rows.append(dict(
                 id=job["id"], day=request["researchDate"], state=job["state"], dynamicUniverse=bool(request.get("dynamicUniverse")),
+                createdDay=job["created"][:10], replayOf=request.get("replayOf"),
                 message=(json.loads(job["log"]) or ["等待实验任务"])[-1],
                 direction=request.get("direction"), source=request.get("researchSource"),
                 directionCheck=request.get("directionCheck"),
