@@ -83,3 +83,17 @@ def test_verified_distribution_is_gross_cash_on_exact_ex_day_only(tmp_path):
     assert tape.actions("600000", ex)[0]["pay_date"] == ex
     assert tape.actions("600000", "2026-09-29") == []
     assert tape.actions("600000", "2026-10-01") is None
+
+
+def test_per_ten_gross_cash_preserves_seventh_digit_only_with_matching_six_place_quote():
+    from finscope_market_data.providers.baostock_actions import cash_distribution
+
+    code, ex = "000858.SZ", "2026-07-16"
+    row = dict(code="sz.000858", dividRegistDate="2026-07-15", dividOperateDate=ex, dividPayDate=ex,
+               dividCashPsBeforeTax="2.579685", dividStocksPs="0.000000", dividReserveToStockPs="",
+               dividCashStock="10派25.796852元（含税，扣税后23.217167或25.796852元）")
+    assert cash_distribution(row, code, {ex})["dividend_per_share"] == 2.5796852
+    for change in (dict(dividCashPsBeforeTax="2.579686"), dict(dividCashPsBeforeTax="2.5796850"),
+                   dict(dividCashStock="10派25.796852元（税后）"), dict(dividCashStock="10派25.796852元（不含税）"),
+                   dict(dividCashStock="10派25.796852元"), dict(dividStocksPs=".1")):
+        assert cash_distribution(row | change, code, {ex}) is None

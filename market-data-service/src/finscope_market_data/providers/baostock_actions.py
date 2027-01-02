@@ -1,6 +1,6 @@
 """Bounded public ex-right-date verification; adjustment is not total return."""
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 import math
 import re
@@ -65,12 +65,20 @@ def cash_distribution(row, code, dates):
             return None
         text = row["dividCashStock"].strip()
         amount = re.fullmatch(r"10派([0-9]+(?:[.][0-9]+)?)元(?:[（(][^送转配]*[）)])?", text)
-        cash = Decimal(row["dividCashPsBeforeTax"])
-        if not amount or not cash.is_finite() or cash <= 0 or cash != Decimal(amount[1]) / 10:
+        printed = row["dividCashPsBeforeTax"]
+        cash = Decimal(printed)
+        if not amount or not cash.is_finite() or cash <= 0:
+            return None
+        gross = Decimal(amount[1]) / 10
+        # The six-place per-share field can lose the last digit of an explicit gross per-ten quote.
+        if cash != gross and not (re.fullmatch(r"[0-9]+\.[0-9]{6}", printed)
+                                  and re.fullmatch(r"[0-9]+\.[0-9]{6}", amount[1])
+                                  and re.search(r"元[（(]含税[，,）)]", text)
+                                  and gross.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP) == cash):
             return None
         if any(Decimal(row[k] or "0") != 0 for k in ("dividStocksPs", "dividReserveToStockPs")):
             return None
-        return dict(ex_date=ex, pay_date=row["dividPayDate"], dividend_per_share=float(cash), per_share_bonus=0.,
+        return dict(ex_date=ex, pay_date=row["dividPayDate"], dividend_per_share=float(gross), per_share_bonus=0.,
                     currency="CNY", source="BAOSTOCK_DIVIDEND_BEFORE_TAX")
     except (ValueError, KeyError, AttributeError, TypeError, InvalidOperation):
         return None
